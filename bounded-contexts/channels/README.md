@@ -181,10 +181,13 @@ transport maps that conflict to HTTP 403 `authorization-refused` without exposin
 pairing state.
 
 A claim body of `{}` is a heartbeat only. The connector advertises the exact
-operation kinds its registered executors support. A Live export or order pull
-reserves alone, in that priority order. Otherwise the oldest eligible listing
+operation kinds its registered executors support. A Live export reserves alone
+first. An order pull reserves alone if no eligible listing is older; a continuation
+also yields to an equally old listing. Otherwise the oldest eligible listing
 selects one advertised kind (`publish`, `update` or `delist`) for the entire
-reservation. Manual batches retain their existing listing rules.
+reservation. Manual and explicit server-side listing composition retain their
+existing batch rules. Only a newer generation of an acknowledged pre-dispatch
+abandonment can be retried after an executor upgrade.
 Background schedules new idle work on its
 persisted cadence boundary; the existing report transaction commits bounded
 discovery/checkpoint progress and exactly one due-now successor when traversal,

@@ -408,7 +408,7 @@ export function createOutboundOperationStore(
       input: ReserveConnectorClaimedOperationsInput,
     ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null> => {
       const { capabilities, canaryGrantId, ...reservation } = input;
-      assertReserveClaimedOutboundOperationsInput(reservation);
+      assertReserveClaimedOutboundOperationsInput(reservation, true);
       if (
         reservation.claimant.claimantKind !== "connector" ||
         !Array.isArray(capabilities) ||
@@ -424,7 +424,9 @@ export function createOutboundOperationStore(
   };
 }
 
-function assertReserveClaimedOutboundOperationsInput(input: ReserveClaimedOutboundOperationsInput): void {
+function assertReserveClaimedOutboundOperationsInput(input: ReserveClaimedOutboundOperationsInput, feed = false): void {
+  if (!feed && input.claimant.claimantKind === "connector" && input.purpose !== "listing-composition")
+    throw new OutboundSyncError("invalid-input", "Connector work requires a capability-gated claim.");
   assertOutboundClaimLeaseMs(input.leaseMs);
   if (input.maxLeaseExpiresAtMs !== undefined && !Number.isSafeInteger(input.maxLeaseExpiresAtMs))
     throw new OutboundSyncError("invalid-input", "Invalid lease expiry ceiling.");
@@ -493,22 +495,16 @@ async function reserveClaimedOutboundOperations(
     reservedAt,
     leaseExpiresAt,
   };
-  if (capabilities) {
-    if (capabilities.includes("tcgplayer-live-export")) {
-      const live = await reserveLiveExport(db, { ...reservation, attemptId: `coa_${randomUUID()}` });
-      if (live) return { ...reservation, operations: [live] };
-    }
-    if (capabilities.includes("tcgplayer-order-pull")) {
-      const pull = await reserveOrderPull(db, dependencies, { ...reservation, attemptId: `coa_${randomUUID()}` });
-      if (pull) return { ...reservation, operations: [pull] };
-    }
+  if (capabilities && capabilities.includes("tcgplayer-live-export")) {
+    const live = await reserveLiveExport(db, { ...reservation, attemptId: `coa_${randomUUID()}` });
+    if (live) return { ...reservation, operations: [live] };
   }
   const listingKinds = capabilities
     ? outboundOperationKinds.filter((kind) => capabilities.includes(kind))
     : outboundOperationKinds;
-  if (!listingKinds.length) return null;
-  const selected = await db.query<OperationRow>(
-    `SELECT ${operationColumns.replaceAll(/\b([a-z][a-z0-9_]*)\b/g, "operation.$1")}
+  const selected = listingKinds.length
+    ? await db.query<OperationRow>(
+        `SELECT ${operationColumns.replaceAll(/\b([a-z][a-z0-9_]*)\b/g, "operation.$1")}
            FROM channel_outbound_operations AS operation
            JOIN channel_outbound_lanes AS lane
              ON lane.connection_id = operation.connection_id
@@ -537,8 +533,17 @@ async function reserveClaimedOutboundOperations(
            ORDER BY operation.enqueued_at, operation.operation_id
            LIMIT $3
            FOR UPDATE OF operation SKIP LOCKED`,
-    [input.connectionId, reservedAt, input.maxOperations, listingKinds],
-  );
+        [input.connectionId, reservedAt, input.maxOperations, listingKinds],
+      )
+    : { rows: [] };
+  if (capabilities?.includes("tcgplayer-order-pull")) {
+    const pull = await reserveOrderPull(db, dependencies, {
+      ...reservation,
+      attemptId: `coa_${randomUUID()}`,
+      oldestListingAt: selected.rows[0] ? timestamp(selected.rows[0].enqueued_at)! : undefined,
+    });
+    if (pull) return { ...reservation, operations: [pull] };
+  }
   if (selected.rows.length === 0) return null;
   const operations: ClaimedSubjectOperation[] = [];
   for (const selectedRow of selected.rows) {

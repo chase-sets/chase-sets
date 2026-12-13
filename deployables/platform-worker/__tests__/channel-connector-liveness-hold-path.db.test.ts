@@ -41,6 +41,7 @@ describeDb("channel-connector-liveness-hold-path", () => {
 
   function reserve() {
     return f.h.services.outboundSync.reserveClaimedOutboundOperations({
+      purpose: "listing-composition",
       registry: channelProviderRegistry,
       connectionId: target.connectionId,
       claimant: { claimantKind: "connector", claimantId: f.h.pairingId },

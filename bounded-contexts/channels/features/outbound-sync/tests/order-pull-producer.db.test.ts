@@ -488,6 +488,46 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
     expect(await pullState()).toEqual(committed);
   });
 
+  it("an eligible listing outranks the next continuation even when every pull produces another", async () => {
+    await tick();
+    const both = { capabilities: ["tcgplayer-order-pull", "publish"] };
+    for (let round = 0; round < 3; round++) {
+      const reservation = await claim(both);
+      const member = pullMember(reservation);
+      at(round * 20_000 + 1);
+      await h.enqueue(`fair-${round}`);
+      at(round * 20_000 + 2);
+      const result = await h.request("report", {
+        reservationId: reservation!.reservationId,
+        outcomes: [
+          pullReport(member, {
+            ...complete(member),
+            kind: "continuation-required",
+            progress: syntheticProgress(member.payload, {
+              pages: [
+                syntheticPage([`ORDER-${round}`], {
+                  cursor: round === 0 ? null : `page-${round}`,
+                  nextCursor: `page-${round + 1}`,
+                  totalOrders: 4,
+                }),
+              ],
+            }),
+          }),
+        ],
+      });
+      expect(result.status).toBe(200);
+      at((round + 1) * 20_000);
+      const publication = await claim(both);
+      expect(publication?.operations.map((op) => op.operationKind)).toEqual(["publish"]);
+      const listing = publication!.operations[0];
+      if (!("listingId" in listing)) throw new Error("missing-listing");
+      expect(
+        (await h.request("report", { reservationId: publication!.reservationId, outcomes: [listingReport(listing)] }))
+          .status,
+      ).toBe(200);
+    }
+  });
+
   it("AC4 due follow-up tail uses the same atomic successor seam even with certified empty intake", async () => {
     await tick();
     const reservation = await claim();
