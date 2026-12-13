@@ -487,6 +487,7 @@ function caReconcileJob({ podTemplates = "skipped", confirmed = "success", concl
 
 async function executeAdvisoryPostWindow({
   caJob,
+  attemptJobs,
   token = true,
   overlap = false,
   superseded = false,
@@ -626,9 +627,11 @@ async function executeAdvisoryPostWindow({
         return send({ total_count: 0, workflow_runs: [] });
       if ((skippedTimestampFixture || skippedOverlapFixture) && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
-      if (caJob && workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
+      if ((caJob || attemptJobs) && workflow[1] !== "platform-production.yml")
+        return send({ total_count: 0, workflow_runs: [] });
       if (
         !caJob &&
+        !attemptJobs &&
         !overlap &&
         !cancelled &&
         !unsafeTimestamp &&
@@ -660,7 +663,7 @@ async function executeAdvisoryPostWindow({
             : {
                 id: 2001,
                 path: `.github/workflows/${workflow[1]}`,
-                run_attempt: 1,
+                run_attempt: attemptJobs ? attemptJobs.length : 1,
                 status: "completed",
                 created_at: new Date(Date.now() - 60_000).toISOString(),
                 updated_at: new Date().toISOString(),
@@ -703,6 +706,10 @@ async function executeAdvisoryPostWindow({
         return send(skippedOverlapJobsFixture);
       }
       if (caJob) return send({ total_count: 1, jobs: [caJob] });
+      if (attemptJobs) {
+        const attemptJobList = attemptJobs[Number(jobs[2]) - 1] ?? [];
+        return send({ total_count: attemptJobList.length, jobs: attemptJobList });
+      }
       return send({
         total_count: 1,
         jobs: [
@@ -7383,6 +7390,39 @@ describe("DigitalOcean platform configuration", () => {
       expect(result.outputs.freshness_status, label).toBe("stale");
       expect(result.outputs.freshness_reason, label).toContain("Reconcile Managed Postgres CA (staging)");
     }
+
+    // Re-run all jobs: attempt 1 changed staging CA state, so attempt 2 finds nothing left to change and skips its deploy.
+    const skippedDeploy = () => {
+      const at = new Date(Date.now() - 30_000).toISOString();
+      return {
+        name: "Deploy Staging",
+        status: "completed",
+        conclusion: "skipped",
+        started_at: at,
+        completed_at: at,
+        steps: [],
+      };
+    };
+    const rerunOverMutation = await executeAdvisoryPostWindow({
+      attemptJobs: [
+        [caReconcileJob({ confirmed: "skipped" }), skippedDeploy()],
+        [caReconcileJob(), skippedDeploy()],
+      ],
+    });
+    expect(rerunOverMutation.status).not.toBe(0);
+    expect(rerunOverMutation.outputs.freshness_status).toBe("stale");
+    expect(rerunOverMutation.outputs.freshness_reason).toContain(
+      "job Reconcile Managed Postgres CA (staging) mutated staging",
+    );
+
+    const rerunUnchanged = await executeAdvisoryPostWindow({
+      attemptJobs: [
+        [caReconcileJob(), skippedDeploy()],
+        [caReconcileJob(), skippedDeploy()],
+      ],
+    });
+    expect(rerunUnchanged.status, rerunUnchanged.stderr).toBe(0);
+    expect(rerunUnchanged.outputs.freshness_status).toBe("fresh");
   });
 
   it("publishes a parseable v2 summary for every post-window outcome", () => {
