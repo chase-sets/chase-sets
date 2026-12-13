@@ -225,6 +225,24 @@ const terraformPatterns = [/^infrastructure\/digitalocean\//];
 const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
 const helmPatterns = [/^infrastructure\/helm\//];
 const dockerPatterns = [/^Dockerfile$/, /^\.dockerignore$/, /^deployables\/[^/]+\/Dockerfile$/];
+// The root Dockerfile's category-host stage builds the native Discovery category host from
+// exactly these crates (its COPY lines); their sources ship in the platform image.
+export const categoryHostImageCrates = Object.freeze([
+  "bounded-contexts/discovery/features/categories/read-model/category-projection-backend",
+  "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
+  "bounded-contexts/discovery/support/runtime-support/slug-backend",
+  "bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker",
+  "infrastructure/bounded-context-runtime/native",
+  "infrastructure/bounded-context-runtime/native-projection-runner",
+  "infrastructure/event-core-postgres/native",
+  "infrastructure/event-core-postgres/native-read-model",
+  "infrastructure/platform-runtime/native",
+  "deployables/platform-worker/native",
+]);
+// Any file in those crates except build output under a target directory.
+const categoryHostImagePatterns = categoryHostImageCrates.map(
+  (dir) => new RegExp("^" + dir.replaceAll("/", "\\/") + "\\/(?!(?:[^/]+\\/)*target\\/)"),
+);
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
 const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
@@ -451,6 +469,7 @@ export function classifyChanges({
   let previewDeployTerraformChanged = false;
   let helmChanged = false;
   let dockerChanged = false;
+  let categoryHostChanged = false;
   let imageAssetChanged = false;
   let rootRuntimeChanged = false;
   let rootTestTypecheckChanged = false;
@@ -527,6 +546,8 @@ export function classifyChanges({
       );
     }
 
+    // A category host input rebuilds the platform image even where the workspace excludes Rust.
+    categoryHostChanged ||= matchesAny(filePath, categoryHostImagePatterns);
     const workspace = workspaceForFile(filePath, workspaces, baseDir);
     if (workspace) {
       nonDocumentationChanged = true;
@@ -613,7 +634,7 @@ export function classifyChanges({
     .filter((workspaceName) => runtimeAffectedWorkspaceSet.has(workspaceName));
 
   const runtimeChanged = runtimeAffectedWorkspaces.length > 0 || rootRuntimeChanged;
-  const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged;
+  const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged || categoryHostChanged;
   const terraformRequired = terraformChanged || deploymentScriptChanged;
   const deployRequired =
     dockerImageRequired ||

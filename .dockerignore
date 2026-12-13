@@ -20,6 +20,46 @@ infrastructure/**/*.rs
 infrastructure/**/Cargo.toml
 infrastructure/**/Cargo.lock
 infrastructure/**/target
+# The native Discovery category host is built into this image from exactly the platform worker's
+# native crate and its path dependencies (scripts/change-scope.mjs categoryHostImageCrates): only
+# their Rust inputs come back, and build output at any depth stays out of the context.
+!bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/*.rs
+!bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/Cargo.toml
+!bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/Cargo.lock
+!bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/*.rs
+!bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/Cargo.toml
+!bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/Cargo.lock
+!bounded-contexts/discovery/support/runtime-support/slug-backend/**/*.rs
+!bounded-contexts/discovery/support/runtime-support/slug-backend/**/Cargo.toml
+!bounded-contexts/discovery/support/runtime-support/slug-backend/**/Cargo.lock
+!bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/*.rs
+!bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/Cargo.toml
+!bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/Cargo.lock
+!infrastructure/bounded-context-runtime/native/**/*.rs
+!infrastructure/bounded-context-runtime/native/**/Cargo.toml
+!infrastructure/bounded-context-runtime/native/**/Cargo.lock
+!infrastructure/bounded-context-runtime/native-projection-runner/**/*.rs
+!infrastructure/bounded-context-runtime/native-projection-runner/**/Cargo.toml
+!infrastructure/bounded-context-runtime/native-projection-runner/**/Cargo.lock
+!infrastructure/event-core-postgres/native/**/*.rs
+!infrastructure/event-core-postgres/native/**/Cargo.toml
+!infrastructure/event-core-postgres/native/**/Cargo.lock
+!infrastructure/event-core-postgres/native-read-model/**/*.rs
+!infrastructure/event-core-postgres/native-read-model/**/Cargo.toml
+!infrastructure/event-core-postgres/native-read-model/**/Cargo.lock
+!infrastructure/platform-runtime/native/**/*.rs
+!infrastructure/platform-runtime/native/**/Cargo.toml
+!infrastructure/platform-runtime/native/**/Cargo.lock
+bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/target
+bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/target
+bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
+bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/target
+infrastructure/bounded-context-runtime/native/**/target
+infrastructure/bounded-context-runtime/native-projection-runner/**/target
+infrastructure/event-core-postgres/native/**/target
+infrastructure/event-core-postgres/native-read-model/**/target
+infrastructure/platform-runtime/native/**/target
+deployables/platform-worker/native/**/target
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
 # policy compile in the build stage still reads the pilot sources its facts cite, so exactly those
 # files come back for it; the runtime stage deletes them again. A cited path this file excludes
