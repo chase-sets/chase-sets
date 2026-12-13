@@ -654,6 +654,79 @@ describe("managed Postgres Rust client recognition", () => {
       for (const path of [hostManifest, hostMain, hostConfig, hostTests]) expectUnrecognizedRust(bad, path);
     },
   );
+
+  const searchWriterDir = "bounded-contexts/discovery/features/search/read-model/search-projection-runner";
+  function searchWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "../search-projection-backend/Cargo.toml",
+      "../search-projection-backend/src/aliases.rs",
+      "../search-projection-backend/src/apply.rs",
+      "../search-projection-backend/src/apply/cascade.rs",
+      "../search-projection-backend/src/apply/mirrors.rs",
+      "../search-projection-backend/src/apply/refresh.rs",
+      "../search-projection-backend/src/apply/sql.rs",
+      "../search-projection-backend/src/contents.rs",
+      "../search-projection-backend/src/document.rs",
+      "../search-projection-backend/src/embedding.rs",
+      "../search-projection-backend/src/envelope.rs",
+      "../search-projection-backend/src/fields.rs",
+      "../search-projection-backend/src/items.rs",
+      "../search-projection-backend/src/lib.rs",
+      "../search-projection-backend/src/localized.rs",
+      "../search-projection-backend/src/references.rs",
+      "../search-projection-backend/src/search_text.rs",
+      "../search-projection-backend/src/structures.rs",
+      "Cargo.toml",
+      "examples/search_projection_runner_parity.rs",
+      "src/envelope.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/postgres/statements.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(searchWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete search writer but not a sibling consumer of its session", () => {
+    const files = searchWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, searchWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/postgres/statements.rs", "examples/search_projection_runner_parity.rs"])
+      expect(member(report, searchWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = searchWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_search_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["../search-projection-backend/src/apply/sql.rs", "WHERE blueprint_id = $1", "WHERE blueprint_id <> $1"],
+    [
+      "../search-projection-backend/src/apply/sql.rs",
+      "last_global_position <= $3::bigint",
+      "last_global_position < $3::bigint",
+    ],
+    ["../search-projection-backend/src/apply/cascade.rs", "ids.truncate(BUDGET)", "ids.truncate(BUDGET + 1)"],
+    ["src/lib.rs", "version: 9", "version: 8"],
+    ["src/postgres/statements.rs", "statement.columns().is_empty()", "false"],
+    [runnerRelative + "/src/postgres/handler.rs", "SET cursor_id", "SET completed"],
+  ])("refuses the unchanged search writer manifest after changing %s: %s", (target, before, after) => {
+    const files = searchWriterFiles();
+    const path = posix.join(searchWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/search_projection_runner_parity.rs"])
+      expectUnrecognizedRust(bad, searchWriterDir + "/" + path);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
