@@ -221,6 +221,7 @@ export type ReserveClaimedOutboundOperationsInput = Readonly<{
   claimant: ClaimedOperationClaimant;
   maxOperations: number;
   leaseMs: number;
+  maxLeaseExpiresAtMs?: number;
 }>;
 
 /** Connection-subject members require their corresponding declared capability. */

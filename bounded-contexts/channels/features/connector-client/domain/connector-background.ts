@@ -57,6 +57,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let retentionDeadline: number | null = null;
   let revoking = false;
   let rotating: ReturnType<typeof rotate> | undefined;
+  let coordinating: Promise<unknown> | undefined;
   let rawUpgradeRequired = false;
   const starts = new Map<"boot" | "update", Promise<ConnectorStatus>>();
   function serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -238,6 +239,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     if (revoking) return;
     revoking = true;
     try {
+      // Startup, retry alarms and explicit unpair must all wait for Auth's replacement token.
+      await rotating;
       const captured = await serial(async () => {
         const profile = await read();
         if (!profile || profile.state !== "unpairing") return null;
@@ -246,6 +249,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       });
       if (!captured?.credential) return;
       let acknowledged = false;
+      let unconfirmed = false;
       try {
         const response = await ports.transport.request(
           new Request(`${origin.origin}/channel-connector/oauth/revoke`, {
@@ -260,15 +264,19 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         );
         const body: unknown = await response.json();
         acknowledged = response.ok && !!body && typeof body === "object" && "revoked" in body && body.revoked === true;
-        if (!response.ok && body && typeof body === "object" && "error" in body)
-          acknowledged = body.error === "revoked" || body.error === "invalid-credential";
+        if (!response.ok && body && typeof body === "object" && "error" in body) {
+          unconfirmed = body.error === "invalid-credential" && captured.credential.refreshPending === true;
+          acknowledged = body.error === "revoked" || (body.error === "invalid-credential" && !unconfirmed);
+        }
       } catch {
         /* A transport failure retains the credential for fenced revocation only. */
       }
       await serial(async () => {
         const profile = await current(captured.fence);
         if (!profile) return;
-        if (acknowledged) {
+        if (unconfirmed) {
+          await requirePairing(profile, "revocation-unconfirmed");
+        } else if (acknowledged) {
           retrySeconds = 30;
           await cleanup(profile, "unpaired", "unpair");
         } else {
@@ -382,8 +390,6 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
           if (!rawUpgradeRequired) await stopWork();
         }
       });
-      // The old access token is invalid as soon as Auth rotates; revoke the replacement instead.
-      await rotating;
       await coordinate("unpair");
     }
     await serial(async () => {
@@ -466,7 +472,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   }
   async function alarm({ name }: Readonly<{ name: string }>) {
     if (name === refreshAlarm) {
-      await readyCredential("deadline");
+      await coordinate("deadline");
       return;
     }
     if (name === retryAlarm) {
@@ -489,9 +495,11 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     if (!captured || !ports.transport.coordinate) return;
     await coordinate("work", captured);
   }
-  async function requirePairing(profile: ExtensionProfile) {
-    if ((await advance(profile, "re-pair-required")) !== "committed") return;
+  async function requirePairing(profile: ExtensionProfile, reason?: "revocation-unconfirmed") {
+    const pauseReason = profile.pauseReason === "protocol-violation" ? profile.pauseReason : (reason ?? null);
+    if ((await custody.advance(profile, { ...empty("re-pair-required"), pauseReason })) !== "committed") return;
     await stopWork();
+    await ports.alarms.clear(retryAlarm);
     await display();
     const next = await read();
     if (next?.state === "re-pair-required") await sweep(next, "unpair", true);
@@ -549,6 +557,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         await requirePairing(profile);
         return null;
       }
+      if (credential.refreshPending) return null;
       if (profile.state !== "paired-idle") return reason === "work" ? { capture } : null;
       const expiresAt = Date.parse(credential.accessExpiresAt);
       const lifetime = expiresAt - Date.parse(credential.rotatedAt);
@@ -569,7 +578,24 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     });
     return prepared?.pending ?? prepared?.capture;
   }
-  async function coordinate(
+  async function coordinate(reason: "boot" | "update" | "work" | "unpair" | "deadline", retained?: ExtensionFence) {
+    // Never interpret a live dispatch as an interrupted journal entry. Operator commands
+    // already changed the fence; unpair need not wait for an executor to finish.
+    if (coordinating) {
+      if (reason === "unpair" && !rotating) return;
+      if (reason !== "unpair" && rotating) return;
+      await coordinating;
+      if (coordinating) return;
+    }
+    const pending = reason === "deadline" ? readyCredential("deadline") : runCoordinator(reason, retained);
+    coordinating = pending;
+    try {
+      await pending;
+    } finally {
+      coordinating = undefined;
+    }
+  }
+  async function runCoordinator(
     reason: "boot" | "update" | "work" | "unpair",
     retained?: ExtensionFence,
     retryLease = false,
@@ -593,7 +619,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       Date.parse(captured.credential.accessExpiresAt) - Date.parse(captured.credential.rotatedAt) >
         result.requiredLeaseMs + claimMarginMs
     )
-      return coordinate(reason, captured.fence, true);
+      return runCoordinator(reason, captured.fence, true);
     await serial(async () => {
       const profile = await current(captured.fence);
       if (!profile) return;

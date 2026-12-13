@@ -76,19 +76,23 @@ export function createConnectorTransport(
       );
       // The committed authority transaction must release the connection stream before the canonical health hold reads it.
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
-      if (!admission.paused && admission.accessExpiresAtMs <= now().getTime() + resolved.leaseMs + 30_000)
+      const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
+      const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
+      const reservation =
+        admission.paused || insufficient()
+          ? null
+          : await deps.outboundSync.reserveConnectorClaimedOperations({
+              connectionId: input.connectionId,
+              claimant: { claimantKind: "connector", claimantId: admission.pairingId },
+              registry: deps.registry,
+              maxOperations: resolved.maxOperationsPerClaim,
+              leaseMs: resolved.leaseMs,
+              maxLeaseExpiresAtMs,
+              capabilities: value.capabilities ?? [],
+              ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
+            });
+      if (!reservation && !admission.paused && insufficient())
         return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
-      const reservation = admission.paused
-        ? null
-        : await deps.outboundSync.reserveConnectorClaimedOperations({
-            connectionId: input.connectionId,
-            claimant: { claimantKind: "connector", claimantId: admission.pairingId },
-            registry: deps.registry,
-            maxOperations: resolved.maxOperationsPerClaim,
-            leaseMs: resolved.leaseMs,
-            capabilities: value.capabilities ?? [],
-            ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
-          });
       return { reservation, pollWindowSeconds: resolved.pollWindowSeconds };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {

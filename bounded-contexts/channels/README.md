@@ -301,14 +301,19 @@ Successful exchange and refresh consume #7918's exact six-key token response.
 Refresh preserves connection identity and requires rotated tokens. The worker
 marks the bound credential `refreshPending` before sending the one-use request.
 Pause and unpair can rebind that same pending exchange but cannot restart it.
+Every revocation path waits for the replacement. If its response was lost
+and the old token is refused, the connector reports `revocation-unconfirmed`
+with the sign-in prompt instead of claiming successful remote unpair.
 Refusal, a lost response or a restart with an unresolved exchange requires
 sign-in (`re-pair-required`), not a revocation claim or a retry. Auth can commit
 before the final authority check or audit fails. A late loser cannot remove a
 winning rotation. An independent alarm renews access before expiry; work also
 renews before the default lease would exceed remaining access. The feed checks
 the actual lease plus a 30-second margin before reserving, returning an empty
-claim with `X-Channel-Required-Lease-Ms` when it cannot fit. The worker can
-rotate and retry once if a fresh token would cover that window.
+claim with `X-Channel-Required-Lease-Ms` when it cannot fit. The producer
+rechecks the expiry ceiling after lock and hold waits. The worker can rotate
+and retry once if a fresh token would cover that window. No renewal or second
+coordinator can interrupt an active dispatch; pause and unpair still fence it.
 Valid v1 inspection is byte/revision preserving; malformed owned v1 produces an
 advanced `re-pair-required` profile and removes the credential. Mixed newer or
 unknown versions report `upgrade-required` with zero writes or deletes, without

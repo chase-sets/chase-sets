@@ -17,6 +17,82 @@ function rotatingFixture() {
 }
 
 describe("seller connector access-token rotation", () => {
+  it("defers work and renewal while an earlier coordinator is executing", async () => {
+    const f = backgroundFixture("paired-idle");
+    const held = deferred<{ outcome: "ok" }>();
+    const coordinate = vi.mocked(f.ports.transport.coordinate!);
+    coordinate.mockReturnValueOnce(held.promise);
+    f.setTime(due - 60_000);
+    const first = f.alarm("connector-work");
+    await vi.waitFor(() => expect(coordinate).toHaveBeenCalledTimes(1));
+    f.setTime(due);
+    const second = f.alarm("connector-work");
+    await vi.waitFor(() => expect(f.ports.sweep.run).toHaveBeenCalledTimes(2));
+    expect(f.ports.transport.request).not.toHaveBeenCalled();
+    expect(await coordinate.mock.calls[0][0].authority!()).toBe("paired-idle");
+    expect(coordinate).toHaveBeenCalledTimes(1);
+    held.resolve({ outcome: "ok" });
+    await Promise.all([first, second]);
+    expect(f.ports.transport.request).toHaveBeenCalledTimes(1);
+    expect(coordinate).toHaveBeenCalledTimes(2);
+  });
+
+  it("unpair fences a live coordinator without waiting for dispatch or starting another coordinator", async () => {
+    const f = backgroundFixture("paired-idle");
+    const held = deferred<{ outcome: "ok" }>();
+    const coordinate = vi.mocked(f.ports.transport.coordinate!);
+    coordinate.mockReturnValueOnce(held.promise);
+    const first = f.alarm("connector-work");
+    await vi.waitFor(() => expect(coordinate).toHaveBeenCalledTimes(1));
+    await f.command("unpair");
+    expect((await f.background.status()).state).toBe("unpaired");
+    expect(coordinate).toHaveBeenCalledTimes(1);
+    held.resolve({ outcome: "ok" });
+    await first;
+    expect((await f.background.status()).state).toBe("unpaired");
+  });
+
+  it("boot during unpair cannot revoke an access token already replaced by Auth", async () => {
+    const f = rotatingFixture();
+    const rotated = wire();
+    const wake = f.alarm("connector-work");
+    const request = vi.mocked(f.ports.transport.request);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    const revoked: string[] = [];
+    request.mockImplementation(async (sent) => {
+      const { token } = await sent.json();
+      revoked.push(token);
+      return token === rotated.access_token
+        ? Response.json({ revoked: true })
+        : Response.json({ error: "invalid-credential" }, { status: 400 });
+    });
+    const unpair = f.command("unpair");
+    await vi.waitFor(async () => expect((await f.background.status()).state).toBe("unpairing"));
+    const boot = f.background.boot();
+    await vi.waitFor(() => expect(f.ports.sweep.run).toHaveBeenCalledWith({ reason: "boot", deleteAll: true }));
+    f.response.resolve(Response.json(rotated));
+    await Promise.all([boot, unpair, wake]);
+    expect(revoked).toEqual([rotated.access_token]);
+    expect((await f.background.status()).state).toBe("unpaired");
+  });
+
+  it("does not claim server revocation after a lost refresh and rejection of the superseded token", async () => {
+    const f = rotatingFixture();
+    const wake = f.alarm("connector-work");
+    const request = vi.mocked(f.ports.transport.request);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    request.mockResolvedValueOnce(Response.json({ error: "invalid-credential" }, { status: 400 }));
+    const unpair = f.command("unpair");
+    await vi.waitFor(async () => expect((await f.background.status()).state).toBe("unpairing"));
+    f.response.reject(new Error("lost"));
+    await Promise.all([unpair, wake]);
+    const expected = { state: "re-pair-required", pauseReason: "revocation-unconfirmed" };
+    expect(await f.background.status()).toMatchObject(expected);
+    expect(await createConnectorBackground(f.ports).boot()).toMatchObject(expected);
+    expect(f.fake.rows()[extensionCredentialKey]).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(f.ports.transport.coordinate).not.toHaveBeenCalled();
+  });
   it("wakes before expiry even with a one-hour work period, without claiming early", async () => {
     const f = backgroundFixture("paired-idle");
     vi.mocked(f.ports.transport.coordinate!).mockResolvedValue({ outcome: "ok", pollWindowSeconds: 3600 });

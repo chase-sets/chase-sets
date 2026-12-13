@@ -16,7 +16,7 @@ export const extensionPauseReasons = [
   "protocol-violation",
   "unsupported-operation",
 ] as const;
-export type ExtensionPauseReason = (typeof extensionPauseReasons)[number];
+export type ExtensionPauseReason = (typeof extensionPauseReasons)[number] | "revocation-unconfirmed";
 export type ExtensionProfile = Readonly<{
   schemaVersion: 1;
   revision: number;
@@ -106,7 +106,9 @@ export function parseExtensionProfile(value: unknown): ExtensionProfile {
   } else if (
     row.connectionId !== null ||
     row.servedPollWindowSeconds !== null ||
-    (row.pauseReason !== null && row.pauseReason !== "protocol-violation")
+    (row.pauseReason !== null &&
+      row.pauseReason !== "protocol-violation" &&
+      !(state === "re-pair-required" && row.pauseReason === "revocation-unconfirmed"))
   ) {
     throw new ExtensionCredentialError("invalid-record");
   }
