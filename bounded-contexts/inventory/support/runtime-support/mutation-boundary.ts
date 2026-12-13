@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { InventoryApiEnv } from "../../api";
 import { assert } from "./common";
+import { parseReceiptCost } from "./receipt-cost";
 import { withInventoryMutationAttempt } from "./mutation-attempt";
 
 const fields = {
@@ -12,6 +13,7 @@ const fields = {
     "totalQuantity",
     "acquisitionCostAmount",
     "acquisitionCostCurrencyCode",
+    "receiptCost",
     "acquisitionOccurredAt",
   ],
   ensure: [
@@ -30,6 +32,8 @@ const fields = {
     "note",
     "collisionMode",
     "confirmSellerCannotFulfill",
+    "receiptCost",
+    "correctsEntryId",
     "acquisitionOccurredAt",
   ],
   hold: ["quantity", "reason", "notes"],
@@ -51,6 +55,7 @@ function closed(value: unknown, allowed: readonly string[]) {
 
 export function validateInventoryMutationBody(value: unknown, allowed: readonly string[]) {
   const body = closed(value, allowed);
+  if (body.receiptCost !== undefined) parseReceiptCost(body.receiptCost);
   if (allowed.includes("expectedVersion")) {
     assert(
       typeof body.expectedVersion === "number" &&

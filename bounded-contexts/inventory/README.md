@@ -105,6 +105,19 @@ The separate Restock Decision Outcome `written-off` records the seller's decisio
 
 Connected channel sales use the producer-only `sold-external-channel` reason. Caller-facing adjustment APIs and MCP tools cannot choose it.
 
+## Receipt Lots
+
+Item creation and positive adjustments record one immutable `receipt` on the stock event. Its event ID identifies the lot. Item detail returns `receiptHistory`; entries not superseded by a later `correctsEntryId` are current. Legacy events without receipts are not recosted. Reductions never create lots.
+
+On item creation or a positive adjustment, omit `receiptCost` for unknown cost or supply one of:
+
+- `{"kind":"actual","totalAmount":"10.00","currencyCode":"USD"}` for a signed purchase total (`estimated` also accepts a total). Allocation runs cover the original quantity in order; the first units absorb any signed remainder.
+- `{"kind":"market-rate-v2","marketUnitAmount":"1.50"}` for an opt-in USD estimate using the seller's unit market value. Round 75% to cents, then subtract 30 cents per unit, including below zero. Override `rateBps` or `deductionCents` to change the rule.
+
+The existing per-unit acquisition amount and currency on creation and frozen import rows remain actual costs. They cannot be combined with another receipt cost. Adding inventory never changes the item's original acquisition fields.
+
+To replace a cost, post an adjustment with `quantityDelta: 0`, `reasonCode: "correction"`, a reason, the current `correctsEntryId` and a new `receiptCost`. This appends only a cost correction, not stock. Use the same `Inventory-Mutation-Attempt` header when retrying the same request.
+
 ## Offline Sales
 
 `inventory.item.offline-sale-recorded` preserves the applied quantity, optional per-unit sale price, Inventory-owned channel, Storage Location, per-unit Acquisition Cost snapshot, and server-recorded time. The companion `inventory.item.adjusted` event remains the only quantity truth.
