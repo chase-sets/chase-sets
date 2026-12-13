@@ -290,14 +290,16 @@ const searchWriter = {
   statements: {
     "../search-projection-backend/Cargo.toml": "d42160738c6e7af46f1336dfe9bd18719c0dfd250b1e2ca177f5921c80649cc5",
     "../search-projection-backend/src/aliases.rs": "f657a29aaf698c662967cfbe3fe22b8e15eee7b5d93c95683612d7ea6eb79181",
-    "../search-projection-backend/src/apply.rs": "f9715c3d1bc1cb3b33c277e205653afc95fd0565f111608dcf3b9ade0542b8b6",
+    "../search-projection-backend/src/apply.rs": "f3cfa3b3d6f14e1dae33b2fdb808fbe272b3e9b3d2923bb429869a2525f891bc",
     "../search-projection-backend/src/apply/cascade.rs":
       "55e347fea77c09c36d60d28017a4cba0823013414c34dd73edcad8737538e8de",
     "../search-projection-backend/src/apply/mirrors.rs":
       "60758fef3ff6d6204ed9915c78609277af51ff92cf556faca7461eaf5fcd79b8",
+    "../search-projection-backend/src/apply/rebuild.rs":
+      "e81d0bbeb9a1598bb87823fedf9a688a12afccba15782c072ffd74a54e717648",
     "../search-projection-backend/src/apply/refresh.rs":
-      "9a2a3ab60e04e8ca50f07d2bdbc341a3b317dcf204040ce506702b9fdeeb7441",
-    "../search-projection-backend/src/apply/sql.rs": "42a371b2eb15f788a929cb356aa79d1290549591de7dcbe916a321ffbae819d8",
+      "8ab693729a28ae58ef799321aba49b98bf7cd25dee604661fe776405658f027a",
+    "../search-projection-backend/src/apply/sql.rs": "d27b8cfd192fa5ce6177edc6f91e1d43a0b85a1105fd5521b5b21b43aee34a48",
     "../search-projection-backend/src/contents.rs": "2f1595e75d04409cbcce9131acf156e112e2ede3cde873936aae18c77b89de0f",
     "../search-projection-backend/src/document.rs": "1b64590151acf9d9c92d4678339ed280613878c94c36ec6139e23956a149dcad",
     "../search-projection-backend/src/embedding.rs": "56e4088bbf3e115ed59ce7550fc1ea2bece1e4b6b3dbf72691e55965e80aeadb",

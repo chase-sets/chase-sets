@@ -118,15 +118,30 @@ pub(super) const REDIRECT: &str = "INSERT INTO discovery_slug_redirects ( entity
  VALUES ($1, $2, $3, $4, $5) ON CONFLICT (entity_kind, slug) DO UPDATE SET
  entity_id = EXCLUDED.entity_id, target_slug = EXCLUDED.target_slug, updated_at = EXCLUDED.updated_at";
 
-pub(super) const MISSING: &str = "DELETE FROM discovery_search_items AS search_item
+macro_rules! missing {
+    ($table:literal) => {
+        concat!(
+            "DELETE FROM ",
+            $table,
+            " AS search_item
     WHERE search_item.catalog_item_id = $1
       AND NOT EXISTS (
         SELECT 1
         FROM discovery_search_catalog_items AS source_item
         WHERE source_item.catalog_item_id = search_item.catalog_item_id
-      )";
+      )"
+        )
+    };
+}
+pub(super) const MISSING: &str = missing!("discovery_search_items");
+pub(super) const SHADOW_MISSING: &str = missing!("discovery_search_items_rebuild");
 
-pub(super) const ARCHIVED: &str = "DELETE FROM discovery_search_items AS search_item
+macro_rules! archived {
+    ($table:literal) => {
+        concat!(
+            "DELETE FROM ",
+            $table,
+            " AS search_item
     WHERE search_item.catalog_item_id = $1
       AND EXISTS (
         SELECT 1
@@ -134,7 +149,12 @@ pub(super) const ARCHIVED: &str = "DELETE FROM discovery_search_items AS search_
         WHERE source_item.catalog_item_id = search_item.catalog_item_id
           AND source_item.status = 'archived'
           AND source_item.updated_at = $2
-      )";
+      )"
+        )
+    };
+}
+pub(super) const ARCHIVED: &str = archived!("discovery_search_items");
+pub(super) const SHADOW_ARCHIVED: &str = archived!("discovery_search_items_rebuild");
 
 pub(super) const CATEGORY: &str = "INSERT INTO discovery_search_catalog_categories (
        category_id,
@@ -240,21 +260,39 @@ pub(super) const UPDATE_LINES: &str = "UPDATE discovery_search_product_contents
 pub(super) const ITEM: &str =
     "SELECT * FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
 
-pub(super) const MISSING_TERMS: &str =
-    "DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1
-       AND NOT EXISTS (SELECT 1 FROM discovery_search_catalog_items WHERE catalog_item_id = $1)";
+macro_rules! missing_terms {
+    ($table:literal) => {
+        concat!("DELETE FROM ", $table, " WHERE catalog_item_id = $1
+       AND NOT EXISTS (SELECT 1 FROM discovery_search_catalog_items WHERE catalog_item_id = $1)")
+    };
+}
+pub(super) const MISSING_TERMS: &str = missing_terms!("discovery_search_item_identity_terms");
+pub(super) const SHADOW_MISSING_TERMS: &str =
+    missing_terms!("discovery_search_item_identity_terms_rebuild");
 
-pub(super) const ARCHIVED_TERMS: &str =
-    "DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1
+macro_rules! archived_terms {
+    ($table:literal) => {
+        concat!(
+            "DELETE FROM ",
+            $table,
+            " WHERE catalog_item_id = $1
        AND EXISTS (SELECT 1 FROM discovery_search_catalog_items
-         WHERE catalog_item_id = $1 AND status = 'archived' AND updated_at = $2)";
+         WHERE catalog_item_id = $1 AND status = 'archived' AND updated_at = $2)"
+        )
+    };
+}
+pub(super) const ARCHIVED_TERMS: &str = archived_terms!("discovery_search_item_identity_terms");
+pub(super) const SHADOW_ARCHIVED_TERMS: &str =
+    archived_terms!("discovery_search_item_identity_terms_rebuild");
 
 pub(super) const REPAIR: &str = "UPDATE discovery_search_catalog_items
        SET category_ids = $2
        WHERE catalog_item_id = $1
          AND updated_at = $3";
 
-pub(super) const UPSERT: &str = "INSERT INTO discovery_search_items (
+macro_rules! upsert {
+    ($table:literal) => {
+        concat!("INSERT INTO ", $table, " (
       catalog_item_id,
       slug,
       language_code,
@@ -323,18 +361,18 @@ pub(super) const UPSERT: &str = "INSERT INTO discovery_search_items (
       search_text = EXCLUDED.search_text,
       search_text_simple = EXCLUDED.search_text_simple,
       search_embedding = CASE
-        WHEN discovery_search_items.embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
-          THEN discovery_search_items.search_embedding
+        WHEN ", $table, ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
+          THEN ", $table, ".search_embedding
         ELSE NULL
       END,
       embedding_model = CASE
-        WHEN discovery_search_items.embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
-          THEN discovery_search_items.embedding_model
+        WHEN ", $table, ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
+          THEN ", $table, ".embedding_model
         ELSE NULL
       END,
       embedding_updated_at = CASE
-        WHEN discovery_search_items.embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
-          THEN discovery_search_items.embedding_updated_at
+        WHEN ", $table, ".embedded_text_hash IS NOT DISTINCT FROM EXCLUDED.embedded_text_hash
+          THEN ", $table, ".embedding_updated_at
         ELSE NULL
       END,
       embedded_text_hash = EXCLUDED.embedded_text_hash,
@@ -345,15 +383,31 @@ pub(super) const UPSERT: &str = "INSERT INTO discovery_search_items (
       WHERE source_item.catalog_item_id = EXCLUDED.catalog_item_id
         AND date_trunc('milliseconds', source_item.updated_at)
           = date_trunc('milliseconds', EXCLUDED.updated_at)
-    )";
+    )")
+    };
+}
+pub(super) const UPSERT: &str = upsert!("discovery_search_items");
+pub(super) const SHADOW_UPSERT: &str = upsert!("discovery_search_items_rebuild");
 
-pub(super) const TERMS: &str = "WITH removed AS (
-         DELETE FROM discovery_search_item_identity_terms
+macro_rules! terms {
+    ($table:literal) => {
+        concat!(
+            "WITH removed AS (
+         DELETE FROM ",
+            $table,
+            "
          WHERE catalog_item_id = $1 AND term <> ALL($2::text[])
        )
-       INSERT INTO discovery_search_item_identity_terms (catalog_item_id, term)
+       INSERT INTO ",
+            $table,
+            " (catalog_item_id, term)
        SELECT $1, unnest($2::text[])
-       ON CONFLICT (catalog_item_id, term) DO NOTHING";
+       ON CONFLICT (catalog_item_id, term) DO NOTHING"
+        )
+    };
+}
+pub(super) const TERMS: &str = terms!("discovery_search_item_identity_terms");
+pub(super) const SHADOW_TERMS: &str = terms!("discovery_search_item_identity_terms_rebuild");
 
 pub(super) const ITEM_SLUG: &str =
     "SELECT slug FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
