@@ -128,7 +128,11 @@ import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
 import { resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
 import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
-import { startDiscoveryCategoryNative } from "./discovery-category-host";
+import {
+  DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS,
+  hostsDiscoveryCategoryGroup,
+  startDiscoveryCategoryNative,
+} from "./discovery-category-host";
 import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
@@ -385,11 +389,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // (polling, operations and wakes) goes through one fenced dispatcher (#12455).
   mode: config.discoveryCategoryHost,
   projectionGroups: runtime.projectionGroups,
-  urls: {
-    catalog: config.contextDatabaseUrls.catalog,
-    discovery: config.contextDatabaseUrls.discovery,
-    control: config.controlDatabaseUrl,
-  },
+  urls: config.discoveryCategoryHostUrls,
   control: pools.control,
   logger,
 });
@@ -485,9 +485,13 @@ if (projectionWakeDisabledProjectionKeys.size > 0) {
     ),
   });
 }
+// A wake-disabled category group has no wake runner to hand over.
+const discoveryCategoryWakeDispatch = hostsDiscoveryCategoryGroup(projectionWakeSchedulerProjectionGroups)
+  ? discoveryCategoryDispatch
+  : undefined;
 const projectionWakeRunners = config.projectionWakeScheduler.enabled
   ? createProjectionWakeSchedulerRunners({
-      ...(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {}),
+      ...(discoveryCategoryWakeDispatch ? { dispatch: discoveryCategoryWakeDispatch } : {}),
       workerId: config.workerId,
       controlPlane,
       workSignalStore,
@@ -822,6 +826,9 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     databasePoolPressure: getDatabasePoolPressure(),
     loops: loopStatuses,
     durableWorkflows,
+    discoveryCategoryHost: discoveryCategoryHost
+      ? { mode: "native", ...discoveryCategoryHost.status() }
+      : { mode: config.discoveryCategoryHost },
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
       pushDispatchEnabled: config.projectionWakeScheduler.pushDispatchEnabled,
@@ -940,11 +947,17 @@ startGracefulHttpServer({
         }
       }
       if (discoveryCategoryHost) {
-        await runWithRuntimeLifecycleTimeout(
+        // Covers the host's own drain; the pod's termination grace must too.
+        const stopped = await runWithRuntimeLifecycleTimeout(
           "platform-worker.discovery-category-host-stop",
           () => discoveryCategoryHost.stop(),
-          { logger },
+          { logger, timeoutMs: DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS },
         );
+        if (stopped.value !== true) {
+          logger.warn("Discovery category host did not confirm a clean exit.", {
+            type: "discovery-category-host.stop_unconfirmed",
+          });
+        }
       }
     },
   ],

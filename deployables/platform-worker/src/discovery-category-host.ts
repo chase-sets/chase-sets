@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,12 +46,41 @@ export const DISCOVERY_CATEGORY_PROJECTION_BINDING: ProjectionBinding = Object.f
   ]),
 });
 
+/** Whether these groups include the category group the host replaces. */
+export function hostsDiscoveryCategoryGroup(groups: readonly ContextProjectionGroup[]) {
+  return groups.some(
+    (group) =>
+      group.targetContextName === DISCOVERY_CATEGORY_PROJECTION_BINDING.targetContextName &&
+      group.projectionName === DISCOVERY_CATEGORY_PROJECTION_BINDING.projectionName,
+  );
+}
+
 const DEPLOYED_BUILD = /^src-[0-9a-f]{40}$/u;
+// What the host's fingerprint admits for a database or role name. A DigitalOcean
+// transaction pool URL names its pool ("catalog-runtime"), never the database.
+const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
 const SCHEMA = "public";
 // The host drains an admitted pass (75 s envelope) before it exits on SIGTERM.
 const STOP_GRACE_MS = 85_000;
+/** How long the worker waits for host.stop(); the pod's termination grace must cover it. */
+export const DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS = STOP_GRACE_MS + 5_000;
+/** The host verifies its three bindings (with retries) before it binds its socket. */
+const READY_TIMEOUT_MS = 90_000;
 const RESTART_MIN_MS = 1_000;
 const RESTART_MAX_MS = 60_000;
+// A host that ran this long before exiting starts its backoff over.
+const HEALTHY_RUN_MS = 300_000;
+/**
+ * Inherited only to select the managed Postgres CA the way the host's connector
+ * does (pod or CI runner), or to make it refuse (preview, disabled TLS checks).
+ */
+const TRUST_ENVIRONMENT = [
+  "KUBERNETES_SERVICE_HOST",
+  "GITHUB_ACTIONS",
+  "RUNNER_TEMP",
+  "DEPLOYMENT_ENVIRONMENT",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+] as const;
 
 type HostLogger = Readonly<{
   info: (message: string, fields?: Record<string, unknown>) => void;
@@ -83,6 +113,7 @@ export function categoryHostTarget(url: string | undefined): HostTarget {
   } catch {
     refused();
   }
+  if (!IDENTIFIER.test(role) || !IDENTIFIER.test(database)) refused();
   return {
     url,
     database: { database, schema: SCHEMA, role, server: `${parsed.hostname}:${parsed.port || "5432"}` },
@@ -104,9 +135,17 @@ export function categoryHostTargets(urls: DiscoveryCategoryHostUrls) {
   return targets;
 }
 
-/** The host's whole environment: its socket and three bindings, nothing inherited. */
-export function categoryHostEnvironment(socket: string, targets: ReturnType<typeof categoryHostTargets>) {
+/** The host's whole environment: its socket, three bindings and the CA selectors, nothing else. */
+export function categoryHostEnvironment(
+  socket: string,
+  targets: ReturnType<typeof categoryHostTargets>,
+  inherited: Readonly<Record<string, string | undefined>> = process.env,
+) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
+  for (const name of TRUST_ENVIRONMENT) {
+    const value = inherited[name];
+    if (value !== undefined) env[name] = value;
+  }
   for (const [name, target] of [
     ["CATALOG", targets.catalog],
     ["DISCOVERY", targets.discovery],
@@ -134,6 +173,9 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   buildFile?: string;
   spawnProcess?: typeof spawn;
   socketRoot?: string;
+  environment?: Readonly<Record<string, string | undefined>>;
+  /** Where the worker's own exit is observed; the process unless a test substitutes it. */
+  processEvents?: Pick<NodeJS.EventEmitter, "once" | "removeListener">;
 }>;
 
 /**
@@ -149,24 +191,40 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   // mkdtemp creates the directory 0700 for this uid, which the host requires.
   const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
   const socket = join(directory, "host.sock");
-  const env = categoryHostEnvironment(socket, targets);
+  const env = categoryHostEnvironment(socket, targets, options.environment);
   let child: ChildProcess | undefined;
   let exited: Promise<number | null> = Promise.resolve(null);
   let stopping = false;
   let failures = 0;
+  let restarts = 0;
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
+  // If the worker exits without stop() (a later startup failure, for example),
+  // do not leave the host running unsupervised or its directory behind.
+  const onProcessExit = () => {
+    child?.kill("SIGKILL");
+    rmSync(directory, { recursive: true, force: true });
+  };
+  const processEvents = options.processEvents ?? process;
+  processEvents.once("exit", onProcessExit);
 
   const run = () => {
     const current = launch(binary, [], { env, stdio: "ignore" });
+    const startedAt = Date.now();
     child = current;
     exited = new Promise((resolve) => {
-      current.once("error", () => resolve(-1));
+      // After a successful spawn an error (a failed kill, say) is not an exit;
+      // only a spawn that never produced a process ends this child here.
+      current.on("error", () => {
+        if (current.pid === undefined) resolve(-1);
+      });
       current.once("exit", (code) => resolve(code));
     });
     void exited.then(async (code) => {
       if (stopping || child !== current) return;
       child = undefined;
+      if (Date.now() - startedAt >= HEALTHY_RUN_MS) failures = 0;
       failures += 1;
+      restarts += 1;
       // Only this child could have bound here, and it has exited.
       await unlink(socket).catch(() => {});
       const delay = Math.min(RESTART_MAX_MS, RESTART_MIN_MS * 2 ** Math.min(6, failures - 1));
@@ -176,6 +234,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
         restartInMs: delay,
       });
       restartTimer = setTimeout(() => {
+        restartTimer = undefined;
         if (!stopping) run();
       }, delay);
       restartTimer.unref?.();
@@ -201,19 +260,32 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       }
       return false;
     },
-    /** Resolves true when the host exited cleanly within its drain grace. */
+    /** Whether a host process is running now, and how often it has been restarted. */
+    status() {
+      return { running: child !== undefined && !stopping, restarts };
+    },
+    /**
+     * Resolves true only when the running host exited 0 within its drain grace.
+     * A host that had already crashed, or was killed, is not a clean handback.
+     */
     async stop() {
       stopping = true;
       clearTimeout(restartTimer);
       const current = child;
-      let clean = true;
-      if (current && current.exitCode === null && current.signalCode === null) {
-        current.kill("SIGTERM");
-        const timer = setTimeout(() => current.kill("SIGKILL"), STOP_GRACE_MS);
-        timer.unref?.();
-        clean = (await exited) === 0;
-        clearTimeout(timer);
+      let clean = false;
+      if (current) {
+        if (current.exitCode === null && current.signalCode === null) {
+          current.kill("SIGTERM");
+          const timer = setTimeout(() => current.kill("SIGKILL"), STOP_GRACE_MS);
+          timer.unref?.();
+          clean = (await exited) === 0;
+          clearTimeout(timer);
+        } else {
+          clean = current.exitCode === 0;
+        }
       }
+      child = undefined;
+      processEvents.removeListener("exit", onProcessExit);
       await rm(directory, { recursive: true, force: true });
       return clean;
     },
@@ -251,7 +323,8 @@ export async function startDiscoveryCategoryNative(
     control: PgQueryable;
     logger: HostLogger;
     /** Test seams only; deployed wiring uses the image paths. */
-    launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot">;
+    launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
+      Readonly<{ readyTimeoutMs?: number }>;
   }>,
 ) {
   if (input.mode !== "native") return null;
@@ -262,6 +335,10 @@ export async function startDiscoveryCategoryNative(
       host,
       control: input.control,
     });
+    // Fail the boot, not every later pass, when the host cannot verify its
+    // bindings (wrong URLs, missing CA, a privileged role).
+    if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
+      throw new Error("Discovery category host did not become ready.");
     return { host, dispatch };
   } catch (error) {
     await host.stop();

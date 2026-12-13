@@ -6,13 +6,14 @@ import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it } from "vitest";
 import { categoryHostFingerprint } from "@chase-sets/platform-runtime/worker";
-import { loadDiscoveryCategoryHostMode } from "../src/config";
+import { loadDiscoveryCategoryHostMode, loadDiscoveryCategoryHostUrls } from "../src/config";
 import {
   DISCOVERY_CATEGORY_PROJECTION_BINDING,
   categoryHostEnvironment,
   categoryHostTarget,
   categoryHostTargets,
   createDiscoveryCategoryDispatch,
+  hostsDiscoveryCategoryGroup,
   readDeployedCategoryHostBuild,
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
@@ -42,6 +43,7 @@ afterEach(async () => {
 class FakeChild extends EventEmitter {
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
+  pid: number | undefined = 4242;
   readonly signals: string[] = [];
   constructor(readonly env: Record<string, string>) {
     super();
@@ -95,18 +97,62 @@ describe("Discovery category host configuration", () => {
     expect(() => categoryHostTargets({ ...urls, discovery: undefined })).toThrow("refused");
   });
 
-  it("gives the host only its socket and three bindings", () => {
-    const env = categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls));
-    expect(Object.keys(env).sort()).toEqual(
-      [
-        "DISCOVERY_CATEGORY_SOCKET",
-        ...["CATALOG", "DISCOVERY", "CONTROL"].flatMap((name) =>
-          ["URL", "ROLE", "DATABASE", "SCHEMA"].map((key) => `DISCOVERY_CATEGORY_${name}_${key}`),
-        ),
-      ].sort(),
+  it("gives the host only its socket, three bindings and the CA selectors", () => {
+    const bindings = ["CATALOG", "DISCOVERY", "CONTROL"].flatMap((name) =>
+      ["URL", "ROLE", "DATABASE", "SCHEMA"].map((key) => `DISCOVERY_CATEGORY_${name}_${key}`),
     );
+    const env = categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls), {});
+    expect(Object.keys(env).sort()).toEqual(["DISCOVERY_CATEGORY_SOCKET", ...bindings].sort());
     expect(env.DISCOVERY_CATEGORY_CONTROL_URL).toBe(urls.control);
     expect(env.DISCOVERY_CATEGORY_CATALOG_SCHEMA).toBe("public");
+
+    // The host's connector picks the pod or runner CA from these, so a pod
+    // must pass them; nothing else in the worker's environment reaches it.
+    const pod = categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls), {
+      KUBERNETES_SERVICE_HOST: "10.0.0.1",
+      DEPLOYMENT_ENVIRONMENT: "production",
+      DATABASE_URL_CATALOG: "postgresql://pooled",
+      PLATFORM_CONTROL_DATABASE_URL: "postgresql://pooled",
+      OTEL_EXPORTER_OTLP_HEADERS: "secret",
+    });
+    expect(Object.keys(pod).sort()).toEqual(
+      ["DISCOVERY_CATEGORY_SOCKET", ...bindings, "KUBERNETES_SERVICE_HOST", "DEPLOYMENT_ENVIRONMENT"].sort(),
+    );
+    const runner = categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls), {
+      GITHUB_ACTIONS: "true",
+      RUNNER_TEMP: "/home/runner/work/_temp",
+      NODE_TLS_REJECT_UNAUTHORIZED: "1",
+    });
+    expect(runner).toMatchObject({
+      GITHUB_ACTIONS: "true",
+      RUNNER_TEMP: "/home/runner/work/_temp",
+      NODE_TLS_REJECT_UNAUTHORIZED: "1",
+    });
+  });
+
+  it("binds the host to the direct app-role URLs, never the pooled query URLs", () => {
+    expect(
+      loadDiscoveryCategoryHostUrls({
+        DATABASE_URL_CATALOG: "pooled-catalog",
+        DATABASE_URL_DISCOVERY: "pooled-discovery",
+        PLATFORM_CONTROL_DATABASE_URL: "pooled-control",
+        BOOTSTRAP_DATABASE_URL_CATALOG: " direct-catalog ",
+        BOOTSTRAP_DATABASE_URL_DISCOVERY: "direct-discovery",
+        BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL: "direct-control",
+      }),
+    ).toEqual({ catalog: "direct-catalog", discovery: "direct-discovery", control: "direct-control" });
+    expect(loadDiscoveryCategoryHostUrls({ DATABASE_URL_CATALOG: "pooled-catalog" })).toEqual({
+      catalog: undefined,
+      discovery: undefined,
+      control: undefined,
+    });
+    // A DigitalOcean transaction pool URL names the pool, not a database the host can verify.
+    expect(() =>
+      categoryHostTargets({
+        ...urls,
+        catalog: url("cs_production_catalog", "catalog-runtime", "private-db.example.ondigitalocean.com:25061"),
+      }),
+    ).toThrow("refused");
   });
 
   it("accepts only an image build id, never an unversioned host", async () => {
@@ -233,6 +279,72 @@ describe("Discovery category host supervisor", () => {
     expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
   });
 
+  it("restarts only on a real exit, reports a crashed host as unclean and kills it if the worker exits", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const processEvents = new EventEmitter();
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger,
+      spawnProcess,
+      processEvents,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    expect(host.status()).toEqual({ running: true, restarts: 0 });
+
+    // An error from a live child (a failed kill) is not an exit.
+    children[0]!.emit("error", new Error("kill failed"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(children).toHaveLength(1);
+
+    // A spawn that never produced a process is.
+    children[0]!.pid = undefined;
+    children[0]!.emit("error", new Error("spawn failed"));
+    await waitFor(() => children.length === 2, 5_000);
+    expect(host.status()).toEqual({ running: true, restarts: 1 });
+
+    // The worker exiting without stop() takes the host and its directory with it.
+    processEvents.emit("exit", 1);
+    expect(children[1]!.signals).toEqual(["SIGKILL"]);
+    expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
+
+    children[1]!.exit(1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(host.stop()).resolves.toBe(false);
+    expect(processEvents.listenerCount("exit")).toBe(0);
+  });
+
+  it("waits for the host's socket and gives up at the deadline", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger,
+      spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    await expect(host.waitForSocket(150)).resolves.toBe(false);
+    if (process.platform !== "win32") {
+      const { createServer } = await import("node:net");
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(host.socket, resolve));
+      await expect(host.waitForSocket(1_000)).resolves.toBe(true);
+      await new Promise((resolve) => server.close(resolve));
+    }
+    const stopping = host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
+
+  it("selects the category group only where it is hosted", () => {
+    const group = { targetContextName: "discovery", projectionName: "discovery-category-projection" } as never;
+    const other = { targetContextName: "discovery", projectionName: "discovery-search-item-projection" } as never;
+    expect(hostsDiscoveryCategoryGroup([other, group])).toBe(true);
+    expect(hostsDiscoveryCategoryGroup([other])).toBe(false);
+  });
+
   it("refuses to start without a deployed build or with unusable bindings", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -279,27 +391,29 @@ describe("platform-worker category host wiring", () => {
     ts.forEachChild(node, visit);
   };
   visit(source);
-  const spreadsDispatch = (call: ts.CallExpression) =>
+  const spreadsDispatch = (call: ts.CallExpression, name = "discoveryCategoryDispatch") =>
     call.arguments.some(
       (argument) =>
         ts.isObjectLiteralExpression(argument) &&
         argument.properties.some(
           (property) =>
             ts.isSpreadAssignment(property) &&
-            property.expression.getText(source).replace(/\s+/gu, " ") ===
-              "(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {})",
+            property.expression.getText(source).replace(/\s+/gu, " ") === `(${name} ? { dispatch: ${name} } : {})`,
         ),
     );
 
   it("hands the one dispatcher to polling, operations and wakes", () => {
-    for (const name of [
-      "collectWorkerRunners",
-      "collectProjectionOperationRunners",
-      "createProjectionWakeSchedulerRunners",
-    ]) {
+    for (const name of ["collectWorkerRunners", "collectProjectionOperationRunners"]) {
       expect(calls.get(name)?.length, name).toBe(1);
       expect(spreadsDispatch(calls.get(name)![0]!), name).toBe(true);
     }
+    // Wakes get the same dispatcher unless the category group is wake-disabled.
+    const wakes = calls.get("createProjectionWakeSchedulerRunners");
+    expect(wakes).toHaveLength(1);
+    expect(spreadsDispatch(wakes![0]!, "discoveryCategoryWakeDispatch")).toBe(true);
+    expect(mainSource.replace(/\s+/gu, " ")).toContain(
+      "const discoveryCategoryWakeDispatch = hostsDiscoveryCategoryGroup(projectionWakeSchedulerProjectionGroups) ? discoveryCategoryDispatch : undefined;",
+    );
     expect(calls.get("startProjectionDispatchPump")).toHaveLength(1);
   });
 
