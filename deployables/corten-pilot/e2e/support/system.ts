@@ -3,9 +3,7 @@
 // shape is skipped there with the reason it differs.
 export const onCortenMarketplace = process.env.CHASE_SETS_BROWSER_E2E_SYSTEM === "corten-marketplace";
 
-// A configured non-loopback MARKETPLACE_WEB_URL is a deployed marketplace (the staging advisory sets one).
-// Deployed catalogs omit the local and dev seed's browse pagination fixtures.
-const configuredMarketplaceUrl = process.env.MARKETPLACE_WEB_URL?.trim();
-export const onDeployedMarketplace =
-  !!configuredMarketplaceUrl &&
-  !["localhost", "127.0.0.1", "[::1]"].includes(new URL(configuredMarketplaceUrl).hostname);
+// A run against a deployed host, the same signal as playwright.config.ts's deployed profile (the staging
+// advisory sets it; the required PR browser gate starts the seeded sandbox instead). Deployed catalogs omit
+// the local and dev seed's browse pagination fixtures, and deployed registration is invitation-only.
+export const onDeployedMarketplace = process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "true";
