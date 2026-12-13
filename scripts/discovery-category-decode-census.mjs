@@ -53,6 +53,9 @@ const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM ev
  * What the incumbent TypeScript projection does with an event the native
  * decoder refuses, from category-decode-binding.db.test.ts. Anything not
  * characterized there is `unknown` and must be inspected before cutover.
+ * Extrapolated rather than characterized: the `displayOrder` and `key` rows on
+ * `category.revised` (same binding as created) and out-of-int32 integer text
+ * (int4 input rejects it with 22003).
  */
 export function incumbentOutcome(eventType, outcome) {
   const [, field, shape] = outcome.split(":");
@@ -252,8 +255,12 @@ export function parseDecoderReport(text, expectedEvents) {
       : { ...classified, incumbent: incumbentOutcome(entry.eventType, entry.outcome) };
   });
   if (total !== expectedEvents) refuse();
-  const anyRefused = classes.some((entry) => entry.outcome.startsWith("refused:"));
-  if (anyRefused !== report.refusedStreams > 0) refuse();
+  // Each stream is quarantined by its first refusal; a later unreadable payload
+  // in that stream is still a refused event, so streams never exceed events.
+  const refusedEvents = classes
+    .filter((entry) => entry.outcome.startsWith("refused:"))
+    .reduce((sum, entry) => sum + entry.events, 0);
+  if (report.refusedStreams > refusedEvents || (refusedEvents > 0 && report.refusedStreams < 1)) refuse();
   return { classes, refusedStreams: report.refusedStreams };
 }
 

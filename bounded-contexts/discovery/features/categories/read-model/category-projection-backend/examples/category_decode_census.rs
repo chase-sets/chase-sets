@@ -67,7 +67,8 @@ fn shape(data: &Value, field: &str) -> &'static str {
 
 /// How PostgreSQL's int4 input would read the text the incumbent binds:
 /// surrounding whitespace, an optional sign, then decimal, 0x, 0o or 0b digits
-/// with single underscores between digits (PostgreSQL 16 and later).
+/// with single underscores between digits (PostgreSQL 16 and later). Only
+/// decimal digits may not start with an underscore; `0x_1` is accepted.
 fn text_shape(s: &str) -> &'static str {
     let trimmed = s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'));
     if trimmed.is_empty() {
@@ -86,7 +87,7 @@ fn text_shape(s: &str) -> &'static str {
         _ => (10, unsigned),
     };
     let bytes = digits.as_bytes();
-    if bytes.is_empty() || bytes[0] == b'_' || bytes[bytes.len() - 1] == b'_' {
+    if bytes.is_empty() || (radix == 10 && bytes[0] == b'_') || bytes[bytes.len() - 1] == b'_' {
         return "text";
     }
     let mut value: i128 = 0;
@@ -157,26 +158,24 @@ fn census(input: impl BufRead) -> Result<Value, &'static str> {
             .copied()
             .ok_or("census input refused")?;
         events += 1;
-        let outcome = if refused_streams.contains(&header.stream_id) {
-            "deferred".to_owned()
-        } else {
-            // A payload the runner's own JSON read cannot parse fails its pass
-            // rather than quarantining the stream; it is classified, not fatal here.
-            match serde_json::from_str::<Value>(payload) {
-                Err(_) => "refused:unreadable-payload".to_owned(),
-                Ok(data) => {
-                    let envelope = json!({
-                        "type": header.event_type,
-                        "streamId": header.stream_id,
-                        "data": data,
-                        "timing": {"recordedAt": ""},
-                    });
-                    let result = serde_json::from_value::<CatalogTransportEvent>(envelope)
-                        .map_err(|_| "census input refused")?
-                        .plan()
-                        .map(|_| ());
-                    outcome(&data, result)
-                }
+        // The runner reads every fetched payload, including events it will
+        // defer, so a payload its own JSON read cannot parse fails the pass even
+        // in an already-quarantined stream. It is classified, not fatal here.
+        let outcome = match serde_json::from_str::<Value>(payload) {
+            Err(_) => "refused:unreadable-payload".to_owned(),
+            Ok(_) if refused_streams.contains(&header.stream_id) => "deferred".to_owned(),
+            Ok(data) => {
+                let envelope = json!({
+                    "type": header.event_type,
+                    "streamId": header.stream_id,
+                    "data": data,
+                    "timing": {"recordedAt": ""},
+                });
+                let result = serde_json::from_value::<CatalogTransportEvent>(envelope)
+                    .map_err(|_| "census input refused")?
+                    .plan()
+                    .map(|_| ());
+                outcome(&data, result)
             }
         };
         let accepted = outcome == "accepted";
@@ -241,12 +240,14 @@ mod tests {
                  r#"{"categoryId": "f", "key": "k", "name": {"values": {"jp": "x"}}, "displayOrder": 1}"#),
             line(EVENT_TYPES[2], "catalog.category-zq-secret-g", "[[[[[[[[[["),
             line(EVENT_TYPES[2], "catalog.category-zq-secret-g", "{}"),
+            // Unreadable after its stream is quarantined: the runner still reads it.
+            line(EVENT_TYPES[2], "catalog.category-zq-secret-b", "[["),
         ]
         .concat();
         let report = census(input.as_bytes()).unwrap();
         assert_eq!(
             report,
-            json!({"events": 10, "refusedStreams": 6, "classes": [
+            json!({"events": 11, "refusedStreams": 6, "classes": [
                 {"eventType": "catalog.catalog-item.category-assigned", "outcome": "refused:categoryId:int32", "events": 1, "streams": 1},
                 {"eventType": "catalog.catalog-item.category-removed", "outcome": "refused:categoryId:absent", "events": 1, "streams": 1},
                 {"eventType": "catalog.catalog-item.published", "outcome": "refused:wrong-stream", "events": 1, "streams": 1},
@@ -254,7 +255,7 @@ mod tests {
                 {"eventType": "catalog.category.created", "outcome": "refused:displayOrder:integer-text", "events": 1, "streams": 1},
                 {"eventType": "catalog.category.created", "outcome": "refused:invalid-locale", "events": 1, "streams": 1},
                 {"eventType": "catalog.category.published", "outcome": "deferred", "events": 2, "streams": 2},
-                {"eventType": "catalog.category.published", "outcome": "refused:unreadable-payload", "events": 1, "streams": 1},
+                {"eventType": "catalog.category.published", "outcome": "refused:unreadable-payload", "events": 2, "streams": 2},
                 {"eventType": "catalog.category.revised", "outcome": "deferred", "events": 1, "streams": 1},
             ]})
         );
@@ -303,7 +304,11 @@ mod tests {
             ("_1", "text"),
             ("1_", "text"),
             ("0x", "text"),
-            ("0x_1", "text"),
+            ("0x_1", "integer-text"),
+            ("0o_17", "integer-text"),
+            ("0B_1", "integer-text"),
+            ("0x_", "text"),
+            ("0x__1", "text"),
             ("+", "text"),
             ("--1", "text"),
             ("0b2", "text"),
