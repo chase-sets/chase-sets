@@ -95,9 +95,13 @@ impl Config {
     /// The database binding the host attests: names only, never URLs or secrets.
     pub fn binding(&self) -> String {
         let [catalog, discovery, control] = &self.targets;
-        [("catalog", catalog), ("discovery", discovery), ("control", control)]
-            .map(|(name, t)| format!("{name}={}.{}.{}", t.database, t.schema, t.role))
-            .join(" ")
+        [
+            ("catalog", catalog),
+            ("discovery", discovery),
+            ("control", control),
+        ]
+        .map(|(name, t)| format!("{name}={}.{}.{}", t.database, t.schema, t.role))
+        .join(" ")
     }
 
     pub fn endpoints(&self) -> Endpoints<'_> {

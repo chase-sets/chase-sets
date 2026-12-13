@@ -57,9 +57,12 @@ export function createProjectionDispatch(
     binding: ProjectionBinding;
     port: ProjectionPort;
     publish: ReturnType<typeof createProjectionReceiptPublisher>;
+    /** The host fingerprint this worker's own configuration expects (categoryHostFingerprint). */
+    fingerprint: string;
   }>,
 ) {
   const { port, publish } = input;
+  if (!input.fingerprint.startsWith("fingerprint v1 ") || !input.fingerprint.endsWith("\n")) refuse();
   const binding = Object.freeze({ ...input.binding, eventTypes: Object.freeze([...input.binding.eventTypes]) });
   const matches = (candidate: ContextProjectionGroup) =>
     candidate.targetContextName === binding.targetContextName && candidate.projectionName === binding.projectionName;
@@ -181,10 +184,10 @@ export function createProjectionDispatch(
       return { status, position, writer, snapshot };
     }
     check();
-    if (admission.requiredPosition !== undefined) {
-      await port.probe("ready", signal);
-      check();
-    }
+    // Every pass first proves the host runs this build and replay contract against
+    // these databases; a restarted or misconfigured host is refused before any read.
+    if ((await port.attest(signal)) !== input.fingerprint) refuse();
+    check();
     const before = await read();
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)

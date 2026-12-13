@@ -64,7 +64,10 @@ async fn probes_and_refusals_never_dispatch() {
         ("category.run\0", "refused\n"),
     ] {
         let (a, b) = UnixStream::pair().unwrap();
-        let (response, dispatch) = tokio::join!(send(a, frame), request(b, Arc::from("fingerprint fixture\n")));
+        let (response, dispatch) = tokio::join!(
+            send(a, frame),
+            request(b, Arc::from("fingerprint fixture\n"))
+        );
         assert_eq!(response, expected);
         assert!(dispatch.is_none());
     }

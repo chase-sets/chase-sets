@@ -214,6 +214,16 @@ function request(path: string, frame: string) {
   });
 }
 
+/** The database names a category host started by withCategoryHost is bound to. */
+export function hostDatabases(fixture: Awaited<ReturnType<typeof setup>>) {
+  const schemas = ["category_events", "category_native", "category_control"] as const;
+  const [catalog, discovery, control] = schemas.map((schema, i) => ({
+    database: name,
+    schema,
+    role: fixture.roles[i]!,
+  }));
+  return { catalog: catalog!, discovery: discovery!, control: control! };
+}
 export async function withCategoryHost(
   config: NonNullable<ReturnType<typeof configuration>>,
   fixture: Awaited<ReturnType<typeof setup>>,

@@ -16,6 +16,7 @@ import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import { createProjectionWakeSchedulerRunners } from "@chase-sets/platform-runtime/projection-wake-scheduler";
 import {
+  categoryHostFingerprint,
   createCategoryProjectionSocket,
   createProjectionDispatch,
   createProjectionReceiptPublisher,
@@ -43,6 +44,7 @@ import {
   setup,
   withProbe,
   withCategoryHost,
+  hostDatabases,
   leased,
   token,
   checkpoint,
@@ -194,29 +196,37 @@ it.skipIf(!config?.host)(
           let delayIdle = false;
           let supersede = false;
           let owner = "";
+          const binding = {
+            ...target,
+            subscriptionVersion: 2,
+            subscriptionName: "discovery.catalog-category-projection",
+            projectionRevision: 1,
+            order: 10,
+            eventTypes: [
+              "catalog.category.created",
+              "catalog.category.revised",
+              "catalog.category.published",
+              "catalog.category.deprecated",
+              "catalog.category.archived",
+              "catalog.catalog-item.created",
+              "catalog.catalog-item.category-assigned",
+              "catalog.catalog-item.category-removed",
+              "catalog.catalog-item.published",
+              "catalog.catalog-item.retired",
+              "catalog.catalog-item.archived",
+            ],
+          };
+          const fingerprint = categoryHostFingerprint({
+            build: "unversioned",
+            binding,
+            databases: hostDatabases(fixture),
+          });
+          expect(await adapter.attest(AbortSignal.timeout(10_000))).toBe(fingerprint);
           const dispatch = createProjectionDispatch({
             projectionGroups: [group],
             publish: createProjectionReceiptPublisher(control),
-            binding: {
-              ...target,
-              subscriptionVersion: 2,
-              subscriptionName: "discovery.catalog-category-projection",
-              projectionRevision: 1,
-              order: 10,
-              eventTypes: [
-                "catalog.category.created",
-                "catalog.category.revised",
-                "catalog.category.published",
-                "catalog.category.deprecated",
-                "catalog.category.archived",
-                "catalog.catalog-item.created",
-                "catalog.catalog-item.category-assigned",
-                "catalog.catalog-item.category-removed",
-                "catalog.catalog-item.published",
-                "catalog.catalog-item.retired",
-                "catalog.catalog-item.archived",
-              ],
-            },
+            binding,
+            fingerprint,
             port: {
               ...adapter,
               run: async (signal) => {

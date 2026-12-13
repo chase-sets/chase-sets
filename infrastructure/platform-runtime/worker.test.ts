@@ -7,6 +7,7 @@ import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PlatformControlPlane, PlatformLease, ProjectionOperationRecord } from "./control-plane";
 import {
+  categoryHostFingerprint,
   collectProjectionOperationRunners,
   collectWorkerRunners,
   createCategoryProjectionSocket,
@@ -93,6 +94,95 @@ describe("native projection transport", () => {
     } finally {
       connect.mockRestore();
       vi.useRealTimers();
+    }
+  });
+  it("builds the same fingerprint line the native host attests and refuses unsafe names", () => {
+    // Byte-for-byte the line pinned by the native host's fingerprint unit test.
+    const expected =
+      "fingerprint v1 build=0123abc source=catalog target=discovery " +
+      "subscription=discovery.catalog-category-projection@2 " +
+      "projection=discovery-category-projection@1 " +
+      "checkpoint=discovery-category-projection:catalog:v2 " +
+      "lease=projection-group:discovery.discovery-category-projection " +
+      "events=catalog.catalog-item.archived,catalog.catalog-item.category-assigned," +
+      "catalog.catalog-item.category-removed,catalog.catalog-item.created," +
+      "catalog.catalog-item.published,catalog.catalog-item.retired,catalog.category.archived," +
+      "catalog.category.created,catalog.category.deprecated,catalog.category.published," +
+      "catalog.category.revised " +
+      "catalog=catalog_db.catalog.catalog_role discovery=discovery_db.discovery.discovery_role " +
+      "control=control_db.control.control_role\n";
+    const binding = {
+      sourceContextName: "catalog",
+      targetContextName: "discovery",
+      projectionName: "discovery-category-projection",
+      checkpointKey: "discovery-category-projection:catalog:v2",
+      subscriptionName: "discovery.catalog-category-projection",
+      subscriptionVersion: 2,
+      projectionRevision: 1,
+      order: 10,
+      eventTypes: [
+        "catalog.category.created",
+        "catalog.category.revised",
+        "catalog.category.published",
+        "catalog.category.deprecated",
+        "catalog.category.archived",
+        "catalog.catalog-item.created",
+        "catalog.catalog-item.category-assigned",
+        "catalog.catalog-item.category-removed",
+        "catalog.catalog-item.published",
+        "catalog.catalog-item.retired",
+        "catalog.catalog-item.archived",
+      ],
+    };
+    const named = (name: string) => ({ database: name + "_db", schema: name, role: name + "_role" });
+    const databases = { catalog: named("catalog"), discovery: named("discovery"), control: named("control") };
+    expect(categoryHostFingerprint({ build: "0123abc", binding, databases })).toBe(expected);
+    for (const build of ["", "a b", "x".repeat(65), "caf\u00e9"])
+      expect(() => categoryHostFingerprint({ build, binding, databases })).toThrow("unavailable");
+    for (const unsafe of ["pg_catalog", "Upper", "a.b", "", "x".repeat(64)])
+      expect(() =>
+        categoryHostFingerprint({
+          build: "0123abc",
+          binding,
+          databases: { ...databases, control: { ...databases.control, schema: unsafe } },
+        }),
+      ).toThrow("unavailable");
+  });
+  it("attests one fingerprint frame of up to 1024 bytes and refuses anything else", async () => {
+    const line = "fingerprint v1 build=abc source=catalog " + "x".repeat(1024 - 41) + "\n";
+    expect(line).toHaveLength(1024);
+    const { connect, peer, writes, port } = socket();
+    try {
+      const attested = port.attest(new AbortController().signal);
+      expect(writes).toEqual(["fingerprint\n"]);
+      expect(peer.writableEnded).toBe(true);
+      peer.push(line.slice(0, 500));
+      peer.push(line.slice(500));
+      peer.push(null);
+      expect(await attested).toBe(line);
+    } finally {
+      connect.mockRestore();
+    }
+  });
+  it.each([
+    "fingerprint v1 build=abc source=catalog " + "x".repeat(1024 - 40) + "\n",
+    "fingerprint v2 build=abc\n",
+    "fingerprint v1 build=abc",
+    "fingerprint v1 build=\u00e9\n",
+    "fingerprint v1 build=abc\tsource=catalog\n",
+    "fingerprint v1 build=abc\nfingerprint v1 build=abc\n",
+    "fingerprint v1 \n".slice(0, 15),
+    "refused\n",
+    "ready\n",
+  ])("refuses malformed fingerprint %# without echoing it", async (bad) => {
+    const { connect, peer, port } = socket();
+    try {
+      const attested = port.attest(new AbortController().signal);
+      peer.push(bad);
+      peer.push(null);
+      await expect(attested).rejects.toThrow(/^Projection host unavailable or invalid reply\.$/u);
+    } finally {
+      connect.mockRestore();
     }
   });
 });

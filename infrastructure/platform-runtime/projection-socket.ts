@@ -1,4 +1,6 @@
 import net from "node:net";
+import type { ProjectionBinding } from "./projection-dispatch";
+import { createProjectionGroupRunnerLeaseName } from "./worker-lease";
 
 export type ProjectionReply =
   | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; checkpoint: bigint; processed: number }>
@@ -6,6 +8,8 @@ export type ProjectionReply =
 
 export type ProjectionPort = Readonly<{
   probe: (verb: "live" | "ready", signal: AbortSignal) => Promise<void>;
+  /** The host's fingerprint line, answered only after its startup verification. */
+  attest: (signal: AbortSignal) => Promise<string>;
   run: (signal: AbortSignal) => Promise<ProjectionReply>;
 }>;
 
@@ -16,6 +20,52 @@ const MAX_I64 = (1n << 63n) - 1n;
 
 function unavailable() {
   return new Error("Projection host unavailable or invalid reply.");
+}
+
+export type CategoryHostDatabase = Readonly<{ database: string; schema: string; role: string }>;
+
+const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
+const BUILD = /^[A-Za-z0-9._-]{1,64}$/u;
+
+/**
+ * The exact fingerprint line a category host must attest for this worker: the
+ * same build, replay contract and database names the worker configured it with.
+ */
+export function categoryHostFingerprint(
+  input: Readonly<{
+    build: string;
+    binding: ProjectionBinding;
+    databases: Readonly<{
+      catalog: CategoryHostDatabase;
+      discovery: CategoryHostDatabase;
+      control: CategoryHostDatabase;
+    }>;
+  }>,
+) {
+  const { build, binding, databases } = input;
+  const named = (name: "catalog" | "discovery" | "control") => {
+    const { database, schema, role } = databases[name];
+    if (![database, schema, role].every((value) => IDENTIFIER.test(value))) throw unavailable();
+    return `${name}=${database}.${schema}.${role}`;
+  };
+  if (!BUILD.test(build)) throw unavailable();
+  const events = [...binding.eventTypes].sort().join(",");
+  return (
+    [
+      "fingerprint v1",
+      `build=${build}`,
+      `source=${binding.sourceContextName}`,
+      `target=${binding.targetContextName}`,
+      `subscription=${binding.subscriptionName}@${binding.subscriptionVersion}`,
+      `projection=${binding.projectionName}@${binding.projectionRevision}`,
+      `checkpoint=${binding.checkpointKey}`,
+      `lease=${createProjectionGroupRunnerLeaseName(binding)}`,
+      `events=${events}`,
+      named("catalog"),
+      named("discovery"),
+      named("control"),
+    ].join(" ") + "\n"
+  );
 }
 
 function parseReply(frame: string): ProjectionReply {
@@ -35,7 +85,7 @@ function parseReply(frame: string): ProjectionReply {
 
 export function createCategoryProjectionSocket(path: string): ProjectionPort {
   let busy = false;
-  const request = async (verb: "category.run" | "live" | "ready", signal: AbortSignal) => {
+  const request = async (verb: "category.run" | "fingerprint" | "live" | "ready", signal: AbortSignal) => {
     if (busy || signal.aborted) throw unavailable();
     busy = true;
     try {
@@ -55,7 +105,7 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
           reject(unavailable());
         });
         socket.on("data", (chunk: Buffer) => {
-          if (frame.length + chunk.length > 128) return fail();
+          if (frame.length + chunk.length > (verb === "fingerprint" ? 1024 : 128)) return fail();
           frame += chunk.toString("latin1");
         });
         socket.once("end", () => {
@@ -74,6 +124,11 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
   return {
     probe: async (verb, signal) => {
       if ((verb !== "live" && verb !== "ready") || (await request(verb, signal)) !== verb + "\n") throw unavailable();
+    },
+    attest: async (signal) => {
+      const frame = await request("fingerprint", signal);
+      if (!/^fingerprint v1 [\x21-\x7e ]+\n$/u.test(frame)) throw unavailable();
+      return frame;
     },
     run: async (signal) => parseReply(await request("category.run", signal)),
   };
