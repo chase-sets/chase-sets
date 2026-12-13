@@ -53,11 +53,16 @@ describe("connector journal at volume", () => {
     const f = await coordinatorFixture();
     const platform = f.request.getMockImplementation()!;
     const skewed = { "X-Channel-Server-Time": new Date(f.now() - 120_000).toISOString() };
-    f.request
-      .mockImplementationOnce(platform)
-      .mockResolvedValueOnce(new Response("{}", { headers: source === "report" ? skewed : {} }))
-      .mockResolvedValueOnce(Response.json({ reservation: null, pollWindowSeconds: 60 }));
+    f.request.mockImplementation(async (request) => {
+      const response = await platform(request);
+      response.headers.delete("X-Channel-Server-Time");
+      if (source === "report" && request.url.endsWith("/report"))
+        response.headers.set("X-Channel-Server-Time", skewed["X-Channel-Server-Time"]);
+      return response;
+    });
     await f.coordinator().coordinate(f.input);
+    f.request.mockImplementation(platform);
+    expect((await f.journal.read(f.input.connectionId)).reservations[0].phase).toBe("acked");
     if (source === "heartbeat") {
       f.request.mockResolvedValueOnce(Response.json({ reservation: null, pollWindowSeconds: 60 }, { headers: skewed }));
       await f.coordinator().coordinate(f.input);
@@ -79,13 +84,16 @@ describe("connector journal at volume", () => {
 
   it("retains headerless acknowledgements for a full day after the first timed heartbeat", async () => {
     const f = await coordinatorFixture();
-    const heartbeat = () => Response.json({ reservation: null, pollWindowSeconds: 60 });
-    f.request
-      .mockResolvedValueOnce(Response.json({ reservation: f.claims.shift(), pollWindowSeconds: 60 }))
-      .mockResolvedValueOnce(new Response("{}"))
-      .mockResolvedValueOnce(heartbeat());
+    const platform = f.request.getMockImplementation()!;
+    f.request.mockImplementation(async (request) => {
+      const response = await platform(request);
+      response.headers.delete("X-Channel-Server-Time");
+      return response;
+    });
     await f.coordinator().coordinate(f.input);
+    f.request.mockImplementation(platform);
     const read = () => f.journal.read(f.input.connectionId);
+    expect((await read()).reservations[0].phase).toBe("acked");
     expect((await read()).reservations[0]).not.toHaveProperty("serverAckedAt");
     f.setNow(f.now() + 2 * 86_400_000);
     await f.coordinator().coordinate(f.input);
