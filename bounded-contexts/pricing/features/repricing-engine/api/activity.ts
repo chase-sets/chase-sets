@@ -36,6 +36,8 @@ export type RepricingActivityRow = Readonly<{
   productKey: Readonly<{ catalogItemId: string; productId: string }>;
   evaluatedAt: string;
   trace: RepricingPolicyListingTrace;
+  /** Subsequent orders observed at this published price, not causal attribution. */
+  shippingThresholdSales?: Readonly<{ units: number; firstSoldAt: string | null }>;
   floorBindingSince: string | null;
   frozenUntil: string | null;
   affectedListingCount: number;
@@ -81,7 +83,19 @@ export async function listRepricingActivity(
        'floorBindingSince', outcome.floor_binding_since, 'frozenUntil', outcome.frozen_until,
        'affectedListingCount', COALESCE((SELECT frozen.affected FROM frozen
          WHERE frozen.catalog_catalog_item_id = outcome.catalog_catalog_item_id
-           AND frozen.product_id = outcome.product_id), 0)) AS row
+           AND frozen.product_id = outcome.product_id), 0))
+       || CASE WHEN outcome.trace ? 'shippingThresholdSnap' AND outcome.trace->>'outcome' = 'changed'
+         THEN jsonb_build_object('shippingThresholdSales', (
+           SELECT jsonb_build_object('units', COALESCE(sum(trade.quantity), 0), 'firstSoldAt', min(trade.sold_at))
+           FROM pricing_market_listing_inputs AS listing
+           JOIN pricing_market_trades AS trade
+             ON trade.seller_account_id = listing.seller_account_id AND trade.inventory_item_id = listing.inventory_item_id
+           WHERE listing.listing_id = outcome.listing_id AND listing.seller_account_id = outcome.seller_account_id
+             AND trade.catalog_catalog_item_id = outcome.catalog_catalog_item_id AND trade.product_id = outcome.product_id
+             AND trade.currency_code = listing.price_currency_code AND NOT trade.excluded
+             AND trade.unit_price_amount = (outcome.trace->>'targetPriceAmount')::numeric
+             AND trade.order_created_at > outcome.evaluated_at AND trade.sold_at <= $3::timestamptz
+         )) ELSE '{}'::jsonb END AS row
      ${activityFromSql}
        AND (${input.filter ? activityFilterSql[input.filter] : "true"})
        AND ($4::text IS NULL OR outcome.listing_id > $4)

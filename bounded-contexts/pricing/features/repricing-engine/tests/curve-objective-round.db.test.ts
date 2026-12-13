@@ -348,6 +348,97 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     ]);
   });
 
+  it("learns only the seller's eligible baskets in preview, dry run and live, then reports later sales at the applied price", async () => {
+    await seed();
+    const shippingRules: RepricingRule[] = [
+      {
+        conditions: [],
+        directive: goalDirective({
+          anchorChain: [{ source: "market-estimate" }],
+          guardrails: [
+            {
+              kind: "shipping-threshold-snap",
+              thresholdsCents: [900],
+              netCostCents: [0, 100],
+              minimumSamples: 20,
+              rangeBps: 1000,
+            },
+          ],
+        }),
+      },
+    ];
+    await pool.query("UPDATE pricing_repricing_policies SET rules = $1::jsonb WHERE policy_id = $2", [
+      JSON.stringify(shippingRules),
+      policyId,
+    ]);
+    await pool.query(
+      `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,
+         catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,
+         sold_at,updated_at,excluded,exclusion_reason)
+       SELECT 'ord_' || n,'line',CASE WHEN n = 22 THEN 'acc_other' ELSE $1 END,'buyer','other','product',
+         9,CASE WHEN n=23 THEN 'CAD' ELSE 'USD' END,CASE WHEN n=21 THEN 2 ELSE 1 END,'listing',
+         now() - CASE WHEN n=24 THEN interval '91 days' ELSE interval '1 day' END, now() - interval '1 hour',
+         n=25,CASE WHEN n=25 THEN 'cancelled' END
+       FROM generate_series(1,25) AS n`,
+      [seller],
+    );
+    const { eventStore, services, runLive } = harness();
+    const preview = await services.previewProductRound({ ...product, now: new Date().toISOString() });
+    const run = await services.enqueueDryRun(
+      {
+        sellerAccountId: seller,
+        body: { scope: { kind: "all-listings" }, rules: shippingRules, maxChangesPerDay: 100 },
+        replacingPolicyId: policyId,
+      },
+      context,
+    );
+    await services.processNextDryRunJob({ claimOwnerId: "shipping-dry", claimTtlMs: 30_000 });
+    const dry = await services.listDryRunTraces(seller, run!.dryRunId);
+    await expect(runLive()).resolves.toBe(1);
+    const event = (await eventStore.readAll()).find((entry) => entry.eventType === repricingPolicyEvaluatedEventType)!;
+    const data = event.payload as RepricingPolicyEvaluatedEvent["data"];
+    for (const traces of [preview, dry, data.listings]) {
+      const priced = traces.find((trace) => trace.listingId === listings.percentile)!;
+      expect(priced).toMatchObject({
+        targetPriceAmount: "8.99",
+        shippingThresholdSnap: {
+          outcome: "snapped",
+          sampleCount: 22,
+          curveVersion: 1,
+          basketVersion: expect.any(String),
+          economicsRevision: expect.any(String),
+        },
+      });
+      expect(priced.shippingThresholdSnap!.policy!.expectedCost).toBeCloseTo(20 / 22);
+      expect(traces.find((trace) => trace.listingId === listings.noInventoryItem)).toMatchObject({
+        targetPriceAmount: "9.00",
+        shippingThresholdSnap: { outcome: "kept", reason: "economics-unavailable" },
+      });
+    }
+    await services.projectors[0]!.handlers[event.eventType]!(toTransportEvent(event));
+    await pool.query(
+      `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,inventory_item_id,
+         catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,
+         order_created_at,sold_at,updated_at)
+       SELECT 'later_' || n,'line',$1,'buyer','inv_goal_percentile',$2,$3,
+         CASE WHEN n=2 THEN 9 ELSE 8.99 END,'USD',2,'listing',
+         $4::timestamptz + CASE WHEN n=3 THEN interval '-1 day' ELSE interval '1 hour' END,
+         $4::timestamptz + interval '2 hours',$4::timestamptz + interval '2 hours'
+       FROM generate_series(1,3) AS n`,
+      [seller, product.catalogItemId, product.productId, data.evaluatedAt],
+    );
+    const activity = await listRepricingActivity(pool, {
+      accountId: seller,
+      policyId,
+      limit: 10,
+      now: new Date(Date.parse(data.evaluatedAt) + 86_400_000).toISOString(),
+    });
+    expect(activity.rows.find((row) => row.listingId === listings.percentile)).toMatchObject({
+      trace: { shippingThresholdSnap: { outcome: "snapped" } },
+      shippingThresholdSales: { units: 2, firstSoldAt: expect.any(String) },
+    });
+  });
+
   it("applies the daily change budget to goal-priced listings exactly as to existing anchors", async () => {
     await seed(2);
     const { eventStore, runLive } = harness();

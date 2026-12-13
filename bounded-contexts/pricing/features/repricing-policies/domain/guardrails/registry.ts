@@ -1,4 +1,7 @@
+import type { ShippingEvidence, ShippingThresholdSettings, ShippingThresholdTrace } from "./shipping-threshold-snap";
+
 export type RepricingGuardrail =
+  | (Readonly<{ kind: "shipping-threshold-snap" }> & ShippingThresholdSettings)
   | Readonly<{ kind: "market-evidence-floor"; percentOfEstimate: number }>
   | Readonly<{ kind: "hopeless-forecast-hold" }>;
 
@@ -21,7 +24,8 @@ export type GuardrailContext = Readonly<{
   currentCents: bigint;
   targetCents: bigint;
   resolvedAnchorSource: string;
-  parameters: Readonly<Record<string, number>>;
+  parameters: Readonly<Record<string, number>> | ShippingThresholdSettings;
+  shipping?: ShippingEvidence;
   marketEstimate: UnavailableEvidence | Readonly<{ state: "present"; currencyCode: string; amountCents: bigint }>;
   otherSellerHardAsks: readonly Readonly<{
     sellerAccountId: string;
@@ -34,18 +38,19 @@ export type GuardrailContext = Readonly<{
 }>;
 
 export type GuardrailOutcome =
+  | Readonly<{ outcome: "comparison"; trace: ShippingThresholdTrace }>
   | Readonly<{ outcome: "hold"; reason: "hopeless-forecast-hold" }>
   | Readonly<{ outcome: "clamp"; amountCents: bigint }>
   | Readonly<{ outcome: "inert" }>;
 
 export type GuardrailParameterValidation =
-  | Readonly<{ kind: "valid"; parameters: Readonly<Record<string, number>> }>
+  | Readonly<{ kind: "valid"; parameters: GuardrailContext["parameters"] }>
   | Readonly<{ kind: "rejected"; reason: "guardrail-parameter-unknown" | "guardrail-parameter-out-of-bounds" }>;
 
 export type GuardrailDefinition = Readonly<{
   kind: RepricingGuardrail["kind"];
   version: number;
-  slot: "pre-offset" | "post-max-move";
+  slot: "pre-offset" | "post-max-move" | "shipping-threshold";
   validateParameters(parameters: Readonly<Record<string, unknown>>): GuardrailParameterValidation;
   /** Parameters have passed validateParameters before the engine builds this context. */
   apply(context: GuardrailContext): GuardrailOutcome;
