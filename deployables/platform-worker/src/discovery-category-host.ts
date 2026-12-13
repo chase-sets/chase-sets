@@ -101,7 +101,8 @@ type HostTarget = Readonly<{ url: string; database: CategoryHostDatabase }>;
 
 /** The identity the host will verify for one context URL, derived without exposing it. */
 export function categoryHostTarget(url: string | undefined): HostTarget {
-  if (!url) refused();
+  // The host receives the raw string, so refuse what URL parsing would silently trim.
+  if (!url || !/^[\x21-\x7e]+$/u.test(url)) refused();
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -244,7 +245,14 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       restartTimer.unref?.();
     });
   };
-  run();
+  try {
+    run();
+  } catch {
+    // A spawn that throws synchronously (its message can echo the environment).
+    processEvents.removeListener("exit", onProcessExit);
+    await rm(directory, { recursive: true, force: true });
+    throw new Error("Discovery category host could not be spawned.");
+  }
   options.logger.info("Discovery category host started.", { type: "discovery-category-host.started", build });
 
   return {
@@ -325,8 +333,10 @@ export type DiscoveryCategoryNative =
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
  * dispatcher, it stops the host and falls back to the TypeScript runner. No
- * native pass has run in this process, and every later pass from any replica is
- * fenced against the lease and the durable writer receipt, so a mixed fleet is safe.
+ * native pass has run in this process. A mixed fleet is safe: the TypeScript
+ * runner and the host share the group's lease and its monotonic fencing token,
+ * checkpoint writes refuse a lower token, and a native dispatcher that sees
+ * another writer advance the checkpoint refuses its pass.
  */
 export async function startDiscoveryCategoryNative(
   input: Readonly<{
@@ -342,8 +352,11 @@ export async function startDiscoveryCategoryNative(
 ): Promise<DiscoveryCategoryNative> {
   if (input.mode !== "native") return { state: "off" };
   let host: DiscoveryCategoryHost | undefined;
+  // Log the stage, never an error message: some can echo a configured URL.
+  let stage: "host" | "dispatcher" | "ready" = "host";
   try {
     host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger });
+    stage = "dispatcher";
     const dispatch = createDiscoveryCategoryDispatch({
       projectionGroups: input.projectionGroups,
       host,
@@ -351,14 +364,15 @@ export async function startDiscoveryCategoryNative(
     });
     // Decide at boot, not on every later pass, whether the host can verify its
     // bindings (wrong URLs, missing CA, a privileged role).
+    stage = "ready";
     if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
       throw new Error("Discovery category host did not become ready.");
     return { state: "native", host, dispatch };
-  } catch (error) {
+  } catch {
     const clean = host ? await host.stop() : true;
     input.logger.error("Discovery category host refused at boot; the TypeScript runner keeps the group.", {
       type: "discovery-category-host.boot_refused",
-      reason: error instanceof Error ? error.message : "unknown",
+      stage,
       hostStoppedCleanly: clean,
     });
     return { state: "fallback" };
