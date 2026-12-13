@@ -53,6 +53,10 @@ export async function prepareRetention(worker: Worker) {
     const product = globalThis.__retentionProduct;
     const now = Date.now();
     const state = "paired-idle";
+    const localHost = chrome.runtime
+      .getManifest()
+      .host_permissions?.find((host) => /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/\*$/.test(host));
+    if (!localHost) throw new Error("synthetic-retention-loopback-origin-required");
     await chrome.storage.local.set({
       "channel-connector-profile": {
         schemaVersion: 1,
@@ -64,7 +68,7 @@ export async function prepareRetention(worker: Worker) {
       },
       "channel-connector-credential": {
         schemaVersion: 1,
-        issuer: "https://platform.example",
+        issuer: new URL(localHost).origin,
         clientId: "cc_client_synthetic",
         connectionId: "connection_A",
         accessToken: "cc_at_SYNTHETIC_RETENTION_TOKEN",
