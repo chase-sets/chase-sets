@@ -1,7 +1,7 @@
 import { centsToMoneyAmount } from "@chase-sets/primitives/money";
 import { z } from "zod";
 import type { EconomicsForPricingGoal } from "../../../economics/domain/resolution";
-import { netProceedsAtPrice, readBackAtPrice, type GoalCurveViews } from "../goals/curve-math";
+import { netProceedsInMillionths, readBackAtPrice, type GoalCurveViews } from "../goals/curve-math";
 import type { GuardrailDefinition } from "./registry";
 
 const founderUsd = [500, 5_000, 25_000];
@@ -126,27 +126,29 @@ export const shippingThresholdSnap: GuardrailDefinition = {
     // order. Other copies and other lines remain in the basket at both prices.
     const cost = (total: number) =>
       total === 0 ? 0 : parameters.netCostCents[thresholds.filter((boundary) => total >= boundary).length]!;
-    const valueAt = (cents: number) => {
-      const price = cents / 100;
+    const valueAt = (cents: bigint) => {
+      const price = Number(cents) / 100;
       const forecast = shipping.curve && readBackAtPrice(shipping.curve, price).forecast;
       const days = forecast?.medianSellDays;
       if (forecast?.status !== "interpolated" || !days || days <= 0 || !Number.isFinite(days)) return null;
       const totalCost = samples.reduce(
-        (total, { remainingCents, units }) => total + (cost(remainingCents + cents) - cost(remainingCents)) * units,
-        0,
+        (total, { remainingCents, units }) =>
+          total + BigInt(cost(remainingCents + Number(cents)) - cost(remainingCents)) * BigInt(units),
+        0n,
       );
-      const expectedCost = totalCost / sampleCount / 100;
-      const net = netProceedsAtPrice(price, economics) - expectedCost;
+      // Combine both terms before division. Equal proceeds must yield the
+      // same floating-point input to discounting even for different costs.
+      const netTotal = netProceedsInMillionths(cents, economics) * BigInt(sampleCount) - totalCost * 10_000n;
+      const net = Number(netTotal) / (sampleCount * 1_000_000);
+      const expectedCost = Number(totalCost) / sampleCount / 100;
       const discountedNet = net > 0 ? net * Math.exp(-economics.dailyReturnHurdle.effectiveValue * days) : net;
       return Number.isFinite(discountedNet) ? { medianSellDays: days, expectedCost, discountedNet } : null;
     };
-    const policy = valueAt(Number(context.targetCents));
-    const candidate = valueAt(Number(candidateCents));
+    const policy = valueAt(context.targetCents);
+    const candidate = valueAt(candidateCents);
     if (!policy || !candidate)
       return { outcome: "comparison", trace: { ...trace, policy, candidate, reason: "forecast-unavailable" } };
-    const improvement = candidate.discountedNet - policy.discountedNet;
-    const tolerance = Number.EPSILON * Math.max(1, Math.abs(candidate.discountedNet), Math.abs(policy.discountedNet));
-    const snap = improvement > tolerance;
+    const snap = candidate.discountedNet > policy.discountedNet;
     return {
       outcome: "comparison",
       trace: {

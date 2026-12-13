@@ -99,6 +99,7 @@ requiring at least 20 units sold between half and twice the threshold. It never 
 baskets for channel connections without order evidence. Only a higher discounted net with
 observed forecasts at both prices can move a bounded target. The trace records the comparison,
 and activity reports subsequent matching units for the latest applied decision, not attribution.
+A skipped evaluation does not restart the applied price's sales window. A new publication replaces it.
 
 `/account/repricing-policies` exposes account-scoped policy controls, scope preview, daily budget use,
 category names and a Repricing Halt (`pricing.view` reads, `pricing.manage` writes). ID-addressed foreign

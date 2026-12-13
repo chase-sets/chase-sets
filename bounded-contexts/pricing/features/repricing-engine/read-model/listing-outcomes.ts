@@ -66,17 +66,32 @@ export async function projectListingOutcomeFacts(
      ), current AS (
        SELECT DISTINCT ON (listing_id) * FROM runs
        ORDER BY listing_id, evaluated_at DESC, evaluation_id DESC
+     ), last_change AS (
+       SELECT DISTINCT ON (listing_id) * FROM ordered
+       WHERE trace->>'outcome' = 'changed'
+       ORDER BY listing_id, evaluated_at DESC, evaluation_id DESC
      )
      UPDATE pricing_repricing_listing_outcomes AS outcome SET
        evaluation_id = current.evaluation_id, seller_account_id = current.seller_account_id,
        policy_id = current.policy_id, catalog_catalog_item_id = current.catalog_catalog_item_id,
        product_id = current.product_id, evaluated_at = current.evaluated_at,
        global_position = current.global_position, trace = current.trace,
+       -- Recompute in event order on replay. When the applied fact has
+       -- compacted away, only a subsequent publication replaces it.
+       shipping_application = CASE
+         WHEN last_change.evaluation_id IS NULL THEN outcome.shipping_application
+         WHEN last_change.trace ? 'shippingThresholdSnap' THEN jsonb_build_object(
+           'sellerAccountId', last_change.seller_account_id, 'policyId', last_change.policy_id,
+           'evaluationId', last_change.evaluation_id, 'appliedAt', last_change.evaluated_at,
+           'priceAmount', last_change.trace->>'targetPriceAmount',
+           'decision', last_change.trace->'shippingThresholdSnap'->>'outcome')
+         ELSE NULL END,
        floor_binding = current.floor_binding, frozen_until = current.frozen_until,
        floor_binding_since = CASE WHEN NOT current.floor_binding THEN NULL
          WHEN current.run = 0 THEN COALESCE(current.compaction_run_since, current.run_since)
          ELSE current.run_since END
-     FROM current WHERE outcome.listing_id = current.listing_id`,
+     FROM current LEFT JOIN last_change USING (listing_id)
+     WHERE outcome.listing_id = current.listing_id`,
     [data.listings.map(({ listingId }) => listingId), data.evaluatedAt, data.evaluationId],
   );
 }

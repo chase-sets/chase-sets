@@ -431,11 +431,15 @@ async function readShippingBaskets(db: PgQueryable, sellers: readonly string[], 
     currency_code: string;
     samples: ShippingBaskets["samples"];
   }>(
-    `WITH orders AS (
-       SELECT seller_account_id, order_id, min(currency_code) AS currency_code,
-         sum(unit_price_amount * quantity) AS total
+    `WITH candidates AS MATERIALIZED (
+       SELECT DISTINCT seller_account_id, order_id
        FROM pricing_market_trades
        WHERE seller_account_id = ANY($1::text[])
+         AND sold_at BETWEEN $2::timestamptz - interval '90 days' AND $2::timestamptz
+     ), orders AS (
+       SELECT seller_account_id, order_id, min(currency_code) AS currency_code,
+         sum(unit_price_amount * quantity) AS total
+       FROM candidates JOIN pricing_market_trades USING (seller_account_id, order_id)
        GROUP BY seller_account_id, order_id
        HAVING bool_and(NOT excluded AND currency_code IS NOT NULL AND sold_at IS NOT NULL
          AND sold_at BETWEEN $2::timestamptz - interval '90 days' AND $2::timestamptz

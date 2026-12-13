@@ -97,6 +97,18 @@ describe("seller shipping thresholds", () => {
       shippingThresholdSnap: { outcome: "kept", reason: "no-improvement" },
     });
   });
+  it("keeps identical $1.97 proceeds when both prices pay different nonzero tier costs", () => {
+    const result = evaluate("6.00", {}, { guardrails: [{ ...settings, netCostCents: [402, 403] }] });
+    expect(result).toMatchObject({
+      targetPriceAmount: "6.00",
+      shippingThresholdSnap: {
+        outcome: "kept",
+        reason: "no-improvement",
+        policy: { discountedNet: 1.97 },
+        candidate: { discountedNet: 1.97 },
+      },
+    });
+  });
   it("learns that add-ons cross the threshold either way", () => {
     expect(evaluate("6.10", { shippingBaskets: baskets(20, 1) })).toMatchObject({
       targetPriceAmount: "6.10",
