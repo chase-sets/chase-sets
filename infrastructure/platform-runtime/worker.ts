@@ -28,6 +28,10 @@ import {
   type ProjectionOperationRecord,
 } from "./control-plane";
 import { randomUUID } from "node:crypto";
+import type { ProjectionDispatch } from "./projection-dispatch";
+export { createProjectionDispatch, type ProjectionDispatch, type ProjectionBinding } from "./projection-dispatch";
+export { createCategoryProjectionSocket, type ProjectionPort } from "./projection-socket";
+export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
@@ -403,6 +407,7 @@ function isPgTransactionalPool(value: unknown): value is PgTransactionalPool {
 export function collectWorkerRunners(
   runtime: WorkerHostRuntime,
   options: Readonly<{
+    dispatch?: ProjectionDispatch;
     projectionTransactionIdleTimeoutMs?: number;
     workSignalStore?: Pick<PostgresWorkSignalStore, "recordCheckpointReady" | "clearCheckpointReadiness">;
   }> = {},
@@ -416,8 +421,13 @@ export function collectWorkerRunners(
       }
     : undefined;
 
+  const dispatch = options.dispatch;
+  dispatch?.assertBound(runtime.projectionGroups);
+  const scheduled = dispatch
+    ? runtime.projectionGroups.filter((group) => group !== dispatch.group)
+    : runtime.projectionGroups;
   return [
-    ...runtime.projectionGroups.map((group) =>
+    ...scheduled.map((group) =>
       createProjectionGroupWorkerRunner(group, {
         idleInTransactionSessionTimeoutMs:
           options.projectionTransactionIdleTimeoutMs ?? DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
@@ -428,6 +438,53 @@ export function collectWorkerRunners(
     createSubscriptionLedgerCompactionRunner(runtime),
     createProjectionGenerationRetentionRunner(runtime),
   ];
+}
+
+// This pump owns no lease: the socket host acquires and releases the group.
+export function startProjectionDispatchPump(
+  options: Readonly<{
+    dispatch: ProjectionDispatch;
+    pollIntervalMs: number;
+    workSignalStore: Pick<PostgresWorkSignalStore, "recordCheckpointReady">;
+    onFailure: () => void;
+  }>,
+) {
+  const record = createCheckpointReadinessRecorder(options.workSignalStore);
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  let current: Promise<void>;
+  async function tick() {
+    let delay = Math.max(1, options.pollIntervalMs);
+    try {
+      const result = await options.dispatch.pass({ signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (result.kind === "applied") {
+        await record(result.after.snapshot, result.before.snapshot);
+        failures = 0;
+        if (result.processed > 0) delay = 1;
+      } else failures++;
+    } catch {
+      if (controller.signal.aborted) return;
+      failures++;
+      options.onFailure();
+    }
+    if (controller.signal.aborted) return;
+    if (failures) delay = Math.min(60_000, delay * 2 ** Math.min(6, failures - 1));
+    timer = setTimeout(() => {
+      current = tick();
+    }, delay);
+    timer.unref?.();
+  }
+  current = tick();
+  return {
+    stop: async () => {
+      controller.abort();
+      clearTimeout(timer);
+      await options.dispatch.stop();
+      await current;
+    },
+  };
 }
 
 /**
@@ -441,6 +498,7 @@ export function collectWorkerRunners(
 export function collectProjectionOperationRunners(
   runtime: WorkerHostRuntime,
   options: Readonly<{
+    dispatch?: ProjectionDispatch;
     controlPlane: PlatformControlPlane;
     runnerCount?: number;
     claimTtlMs?: number;
@@ -465,7 +523,9 @@ export function collectProjectionOperationRunners(
         await options.workSignalStore?.clearCheckpointReadiness({ checkpointKeys });
       }
     : undefined;
+  options.dispatch?.assertBound(runtime.projectionGroups);
   const runnerOptions: ProjectionOperationRunnerOptions = {
+    ...(options.dispatch ? { dispatch: options.dispatch } : {}),
     controlPlane: options.controlPlane,
     claimTtlMs: options.claimTtlMs ?? DEFAULT_PROJECTION_OPERATION_CLAIM_TTL_MS,
     leaseTtlMs: options.leaseTtlMs ?? DEFAULT_PROJECTION_OPERATION_LEASE_TTL_MS,
@@ -1611,6 +1671,7 @@ export function createProjectionGroupWorkerRunner(
 }
 
 type ProjectionOperationRunnerOptions = Readonly<{
+  dispatch?: ProjectionDispatch;
   controlPlane: PlatformControlPlane;
   claimTtlMs: number;
   leaseTtlMs: number;
@@ -1664,6 +1725,21 @@ function createProjectionOperationWorkerRunner(
         options.observer?.projectionOperationStarted?.(
           projectionOperationEvent(operation, ownerId, operation.claimFencingToken),
         );
+        const selected = options.dispatch;
+        if (selected) {
+          selected.assertBound(runtime.projectionGroups);
+          // Preflight the whole context, before even the first sibling reset.
+          const touchesSelected =
+            operation.operationKind === "retry-blocked-stream"
+              ? findProjectionGroupForProjectionKey(
+                  runtime,
+                  requireProjectionOperationField(operation, "projectionKey"),
+                ) === selected.group
+              : operation.contextName === selected.binding.targetContextName &&
+                (operation.operationKind === "rebuild-context" ||
+                  operation.projectionName === selected.binding.projectionName);
+          if (touchesSelected) throw new Error("Native projection selected: handback required.");
+        }
         const runningProgress = {
           ...operation.progress,
           state: "running",

@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+import net from "node:net";
+import { createHash } from "node:crypto";
+import { Duplex } from "node:stream";
+import { listConsumedEventTypes } from "./worker-event-capability";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PlatformControlPlane, PlatformLease, ProjectionOperationRecord } from "./control-plane";
 import {
   collectProjectionOperationRunners,
   collectWorkerRunners,
+  createCategoryProjectionSocket,
+  type ProjectionDispatch,
   createDurableJobLaneRunners,
   createWorkerRunnerLeaseName,
   createWorkerRunnerLoop,
@@ -14,6 +20,234 @@ import {
   type WorkerRuntimeObserver,
   type WorkerRunner,
 } from "./worker";
+
+describe("native projection transport", () => {
+  const owner = "native-category-" + "a".repeat(32);
+  const frame = `applied ${owner} 9007199254740993 9007199254740994 1\n`;
+  function socket() {
+    const writes: string[] = [];
+    const peer = new Duplex({
+      allowHalfOpen: true,
+      read() {},
+      write(chunk: Buffer, _encoding, done) {
+        writes.push(chunk.toString());
+        done();
+      },
+    });
+    const connect = vi.spyOn(net, "createConnection").mockReturnValue(peer as net.Socket);
+    return { connect, peer, writes, port: createCategoryProjectionSocket("/private/fixture.sock") };
+  }
+  it("writes one frame and EOF; waits for fragmented receipt and peer EOF without rounding", async () => {
+    const { connect, peer, writes, port } = socket();
+    try {
+      const pass = port.run(new AbortController().signal);
+      expect(writes).toEqual(["category.run\n"]);
+      expect(peer.writableEnded).toBe(true);
+      peer.push(frame.slice(0, 10));
+      peer.push(frame.slice(10));
+      peer.push(null);
+      expect(await pass).toEqual({
+        kind: "applied",
+        ownerId: owner,
+        fencingToken: 9007199254740993n,
+        checkpoint: 9007199254740994n,
+        processed: 1,
+      });
+    } finally {
+      connect.mockRestore();
+    }
+  });
+  it.each([
+    frame + frame,
+    frame.slice(0, -1),
+    frame.replace(" 1\n", " 101\n"),
+    frame.replace("9007199254740993", "0"),
+    frame.replace("9007199254740994", "9223372036854775808"),
+    frame.replace(owner, owner.toUpperCase()),
+    "ready\n",
+    "x".repeat(129),
+  ])("refuses malformed receipt %# without echoing it", async (bad) => {
+    const { connect, peer, port } = socket();
+    try {
+      const pass = port.run(new AbortController().signal);
+      peer.push(bad);
+      peer.push(null);
+      await expect(pass).rejects.toThrow(/^Projection host unavailable or invalid reply\.$/u);
+    } finally {
+      connect.mockRestore();
+    }
+  });
+  it.each(["abort", "deadline"])("destroys a stalled connection on %s even with partial bytes", async (mode) => {
+    vi.useFakeTimers();
+    const { connect, peer, port } = socket();
+    try {
+      const controller = new AbortController();
+      const rejected = expect(port.run(controller.signal)).rejects.toThrow("unavailable");
+      await vi.advanceTimersByTimeAsync(159999);
+      peer.push("applied ");
+      expect(peer.destroyed).toBe(false);
+      if (mode === "abort") controller.abort();
+      else await vi.advanceTimersByTimeAsync(1);
+      await rejected;
+      expect(peer.destroyed).toBe(true);
+    } finally {
+      connect.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("projection dispatch selection", () => {
+  it.each(["rebuild-context", "rebuild-projection-group", "retry-blocked-stream"] as const)(
+    "refuses %s after claim and before the first sibling mutation",
+    async (operationKind) => {
+      const projectionKey = "inventory-catalog-item-projection:catalog:v2";
+      const operation = createClaimedOperationRecord({ operationKind, projectionKey, streamId: "item-1" });
+      const subscription = {
+        checkpointKey: projectionKey,
+        projectionName: operation.projectionName,
+        targetContextName: operation.contextName,
+      };
+      const reset = vi.fn();
+      const group = createProjectionGroup({ subscriptionRunners: [subscription], reset });
+      const sibling = { ...createProjectionGroup({ reset }), projectionName: "sibling" };
+      const runtime = { projectionGroups: [sibling, group], subscriptionRunners: [subscription] };
+      const dispatch = { group, binding: group, assertBound: vi.fn() } as unknown as ProjectionDispatch;
+      expect(collectWorkerRunners(runtime as never, { dispatch }).map((r) => r.name)).toEqual([
+        "inventory.sibling",
+        "projection-ledger-compaction",
+        "projection-generation-retention",
+      ]);
+      expect(runtime.projectionGroups).toEqual([sibling, group]);
+      const failProjectionOperation = vi.fn(async () => true);
+      const acquireLease = vi.fn(async () => null);
+      const clearCheckpointReadiness = vi.fn(async () => 0);
+      const controlPlane = createAlwaysLeasedControlPlane({
+        claimProjectionOperation: async () => operation,
+        acquireLease,
+        failProjectionOperation,
+      });
+      const [runner] = collectProjectionOperationRunners(runtime as never, {
+        dispatch,
+        controlPlane,
+        workSignalStore: { clearCheckpointReadiness },
+      });
+      await expect(runner.runOnce()).rejects.toThrow("handback required");
+      expect(failProjectionOperation).toHaveBeenCalledWith(expect.objectContaining({ retryable: false }));
+      for (const call of [acquireLease, clearCheckpointReadiness, reset]) expect(call).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the unselected runner, timer, heartbeat, readiness and status trace byte-identical", async () => {
+    vi.useFakeTimers();
+    const socket = vi.spyOn(net, "createConnection");
+    try {
+      async function trace(options: { dispatch?: ProjectionDispatch }) {
+        vi.clearAllTimers();
+        vi.setSystemTime(0);
+        const calls: unknown[] = [];
+        const record = (kind: string, value: unknown) => {
+          calls.push([kind, value]);
+        };
+        const sub = {
+          order: 1,
+          eventTypes: ["catalog.b", "catalog.a"],
+          checkpointKey: "item:catalog:v1",
+          runOnce: async () => {
+            record("pass", 1);
+            return { processed: 1, lastGlobalPosition: "1" };
+          },
+        };
+        const status = {
+          ...createProjectionGroup().getStatus(),
+          revisionStale: false,
+          storedProjectionRevision: 2,
+          subscriptions: [{ ...sub, lastGlobalPosition: "1" }],
+        };
+        const group = {
+          ...createProjectionGroup({ subscriptionRunners: [sub] }),
+          refreshStatus: async () => ({ ...status, subscriptions: [] }),
+          getStatus: () => status,
+        };
+        const runtime = { projectionGroups: [group], subscriptionRunners: [sub] };
+        const base = createAlwaysLeasedControlPlane();
+        const controlPlane = createAlwaysLeasedControlPlane({
+          acquireLease: async (input) => {
+            record("lease", input);
+            return base.acquireLease(input);
+          },
+          releaseLease: async (lease) => {
+            record("release", lease);
+          },
+          recordRunnerStatus: async (input) => record("runner", input),
+          recordProjectionStatusSnapshot: async (input) => record("snapshot", input),
+          heartbeatWorker: async (input) => record("heartbeat", input),
+        });
+        const runners = collectWorkerRunners(runtime as never, {
+          ...options,
+          workSignalStore: {
+            clearCheckpointReadiness: async () => 0,
+            recordCheckpointReady: async (input) => {
+              record("ready", input);
+              return {} as never;
+            },
+          },
+        });
+        record(
+          "names",
+          runners.map((r) => r.name),
+        );
+        await controlPlane.heartbeatWorker({
+          workerId: "worker-a",
+          workerKind: "platform-worker",
+          metadata: { consumedEventTypes: listConsumedEventTypes(runtime.subscriptionRunners) },
+        });
+        const loop = createWorkerRunnerLoop({
+          runners: [runners[0]],
+          workerId: "worker-a",
+          controlPlane,
+          pollIntervalMs: 1000,
+          leaseTtlMs: 30000,
+          leaseRenewIntervalMs: 10000,
+          maxConcurrentRunners: 1,
+        });
+        loop.start();
+        await vi.advanceTimersByTimeAsync(0);
+        record("active", [loop.status(), vi.getTimerCount()]);
+        await loop.stop();
+        record("done", [loop.status(), vi.getTimerCount()]);
+        expect(calls.map((row) => (row as string[])[0])).toEqual([
+          "names",
+          "heartbeat",
+          "lease",
+          "runner",
+          "pass",
+          "ready",
+          "runner",
+          "snapshot",
+          "pass",
+          "ready",
+          "runner",
+          "snapshot",
+          "active",
+          "release",
+          "done",
+        ]);
+        return JSON.stringify(calls);
+      }
+      const ordinary = await trace({});
+      expect(await trace({ dispatch: undefined })).toBe(ordinary);
+      // Serialized by this fixture against the unmodified 7db2ead3 worker.
+      expect(createHash("sha256").update(ordinary).digest("hex")).toBe(
+        "41b5ba5d1d3977ab3132e55c729e2ef639d9a1f727a8cdb1cafdf843f95338b6",
+      );
+      expect(socket).not.toHaveBeenCalled();
+    } finally {
+      socket.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("durable job lane runners", () => {
   it("creates stable platform runner names for same-job lanes", async () => {

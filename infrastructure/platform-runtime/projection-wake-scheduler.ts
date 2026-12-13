@@ -5,6 +5,7 @@ import type { ProjectionRunContext, ProjectorRunResult } from "@chase-sets/event
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PlatformControlPlane } from "./control-plane";
+import type { ProjectionDispatch } from "./projection-dispatch";
 import {
   createPostgresWorkSignalWaiter,
   type PostgresWorkSignalNotification,
@@ -132,6 +133,7 @@ export type PostgresProjectionWakePushDispatcherInput = Omit<ProjectionWakePushD
   }>;
 
 export type ProjectionWakeSchedulerOptions = Readonly<{
+  dispatch?: ProjectionDispatch;
   workerId: string;
   controlPlane: PlatformControlPlane;
   workSignalStore: ProjectionWakeSchedulerStore;
@@ -156,7 +158,7 @@ export type ProjectionWakeSchedulerOptions = Readonly<{
 
 type ProjectionGroupIndexEntry = Readonly<{
   group: ContextProjectionGroup;
-  runner: WorkerRunner;
+  runner: WorkerRunner | undefined;
   subscriptionsByCheckpointKey: ReadonlyMap<string, ContextSubscriptionRunner>;
 }>;
 
@@ -211,7 +213,8 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
   );
   const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? DEFAULT_PROJECTION_WAKE_MAX_ATTEMPTS));
   const lanes = (options.lanes ?? DEFAULT_LANES).filter((lane) => lane.runnerCount > 0);
-  const groupIndex = buildProjectionGroupIndex(options.projectionGroups);
+  options.dispatch?.assertBound(options.projectionGroups);
+  const groupIndex = buildProjectionGroupIndex(options.projectionGroups, options.dispatch);
   const hostedTargetContextNames = [
     ...new Set(options.projectionGroups.map((group) => group.targetContextName)),
   ].sort();
@@ -284,7 +287,9 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     checkpointPosition: bigint,
     outcome: "ran" | "already-satisfied",
     claimedAtMs: number,
+    check?: () => void,
   ): Promise<ProcessedWakeIntentOutcome> => {
+    check?.();
     try {
       await options.workSignalStore.recordCheckpointReady({
         checkpointKey: intent.checkpointKey,
@@ -303,6 +308,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       options.observer?.checkpointReadinessRecordFailed?.({ ...event, error });
     }
 
+    check?.();
     if (!intent.claimFencingToken) {
       options.observer?.wakeIntentClaimLost?.(event);
       return "claim-lost";
@@ -313,6 +319,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       claimOwnerId: requireClaimOwnerId(intent),
       claimFencingToken: intent.claimFencingToken,
     });
+    check?.();
     if (completion === "lost") {
       options.observer?.wakeIntentClaimLost?.(event);
       return "claim-lost";
@@ -347,15 +354,16 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     }
 
     const requiredPosition = intent.claimedRequiredPosition ?? intent.requiredPosition;
-    const statusBefore = await subscription.refreshStatus();
-    const positionBefore = BigInt(statusBefore.lastGlobalPosition);
-    if (positionBefore >= requiredPosition) {
+    const dispatch = options.dispatch?.group === entry.group ? options.dispatch : undefined;
+    const statusBefore = dispatch ? undefined : await subscription.refreshStatus();
+    const positionBefore = BigInt(statusBefore?.lastGlobalPosition ?? 0);
+    if (statusBefore && positionBefore >= requiredPosition) {
       return completeIntentAndRecordReadiness(intent, event, positionBefore, "already-satisfied", claimedAtMs);
     }
 
     let checkpointPosition = positionBefore;
-    let blockedStreamCount = statusBefore.blockedStreamCount;
-    let poisonEventCount = statusBefore.poisonEventCount;
+    let blockedStreamCount = statusBefore?.blockedStreamCount ?? 0;
+    let poisonEventCount = statusBefore?.poisonEventCount ?? 0;
     let runOutcome: Readonly<{ acquired: boolean }>;
     let wakeClaimActive = true;
     let wakeClaimRenewalStopped = false;
@@ -371,6 +379,13 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       context?.signal?.addEventListener("abort", abortFromParent, { once: true });
     }
     const throwIfWakeClaimLost = () => {
+      if (dispatch) {
+        try {
+          context?.throwIfLeaseLost?.();
+        } catch {
+          abortFromParent();
+        }
+      }
       if (!wakeClaimActive || wakeClaimAbortController.signal.aborted) {
         throw new ProjectionWakeIntentClaimLostError(intent.wakeIntentId);
       }
@@ -407,6 +422,65 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     wakeClaimRenewalTimer.unref?.();
 
     try {
+      if (dispatch) {
+        const check = throwIfWakeClaimLost;
+        check();
+        if (
+          !intent.claimFencingToken ||
+          intent.sourceContextName !== dispatch.binding.sourceContextName ||
+          intent.claimedRequiredPosition === null
+        )
+          throw new Error("Invalid delegated wake claim.");
+        // Keep renewal running through preflight, IPC, durable refresh and
+        // completion. A coalesced later horizon belongs to the next claim.
+        const signal = AbortSignal.any([wakeClaimAbortController.signal, AbortSignal.timeout(330_000)]);
+        let initial: bigint | undefined;
+        for (let runs = 0; runs < maxRunsPerClaim; runs++) {
+          check();
+          const pass = await dispatch.pass({ signal, check, requiredPosition });
+          check();
+          initial ??= pass.before.position;
+          const { position, status } = pass.after;
+          if (position >= requiredPosition) {
+            return await completeIntentAndRecordReadiness(
+              intent,
+              event,
+              position,
+              pass.kind === "applied" ? "ran" : "already-satisfied",
+              claimedAtMs,
+              check,
+            );
+          }
+          if (pass.kind === "contended") {
+            const deferred = await deferIntent(intent, deferredRetryMs, {
+              reason: "projection-group-lease-busy",
+              workerId: options.workerId,
+            });
+            check();
+            if (!deferred) throw new ProjectionWakeIntentClaimLostError(intent.wakeIntentId);
+            options.observer?.wakeIntentDeferred?.({ ...event, retryAfterMs: deferredRetryMs });
+            return "deferred";
+          }
+          if (position > pass.before.position && runs + 1 < maxRunsPerClaim) continue;
+          const progressed = position > initial;
+          const retryAfterMs = progressed ? deferredRetryMs : computeRetryBackoffMs(intent.attemptCount);
+          const failed = await failIntent(intent, retryAfterMs, {
+            reason: progressed ? "checkpoint-progressing" : "checkpoint-not-ready",
+            checkpointPosition: String(position),
+            requiredPosition: String(requiredPosition),
+            blockedStreamCount: status.blockedStreamCount,
+            poisonEventCount: status.poisonEventCount,
+            workerId: options.workerId,
+          });
+          check();
+          if (!failed) throw new ProjectionWakeIntentClaimLostError(intent.wakeIntentId);
+          options.observer?.wakeIntentNotReady?.({ ...event, retryAfterMs });
+          if (!progressed && intent.attemptCount === maxAttempts)
+            options.observer?.wakeIntentAttemptsExhausted?.(event);
+          return "not-ready";
+        }
+        throw new Error("Invalid dispatch limit.");
+      }
       runOutcome = await tryRunWithRenewedLease(
         options.controlPlane,
         {
@@ -442,7 +516,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
           // multi-batch backlog does not burn one claim cycle per batch.
           for (let runs = 0; runs < maxRunsPerClaim; runs += 1) {
             wakeRunContext.throwIfLeaseLost?.();
-            await entry.runner.runOnce(wakeRunContext);
+            await entry.runner!.runOnce(wakeRunContext);
             const status = subscription.getStatus();
             const position = BigInt(status.lastGlobalPosition);
             const progressed = position > checkpointPosition;
@@ -464,6 +538,14 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
         },
       );
     } catch (error) {
+      if (dispatch) {
+        try {
+          throwIfWakeClaimLost();
+        } catch {
+          options.observer?.wakeIntentClaimLost?.(event);
+          return "claim-lost";
+        }
+      }
       if (error instanceof ProjectionWakeIntentClaimLostError) {
         options.observer?.wakeIntentClaimLost?.(event);
         return "claim-lost";
@@ -481,12 +563,17 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       }
 
       const retryAfterMs = computeRetryBackoffMs(intent.attemptCount);
-      await failIntent(intent, retryAfterMs, {
+      const failure = dispatch ? new Error("Projection host pass not confirmed.") : error;
+      const recorded = await failIntent(intent, retryAfterMs, {
         reason: "projection-run-failed",
-        message: error instanceof Error ? error.message : String(error),
+        message: failure instanceof Error ? failure.message : String(failure),
         workerId: options.workerId,
       });
-      options.observer?.wakeIntentRunFailed?.({ ...event, retryAfterMs, error });
+      if (dispatch && (!recorded || !wakeClaimActive)) {
+        options.observer?.wakeIntentClaimLost?.(event);
+        return "claim-lost";
+      }
+      options.observer?.wakeIntentRunFailed?.({ ...event, retryAfterMs, error: failure });
       if (intent.attemptCount === maxAttempts) {
         options.observer?.wakeIntentAttemptsExhausted?.(event);
       }
@@ -759,12 +846,16 @@ function notificationMatchesProjectionWakeIntent(
 
 function buildProjectionGroupIndex(
   projectionGroups: readonly ContextProjectionGroup[],
+  dispatch?: ProjectionDispatch,
 ): ReadonlyMap<string, ProjectionGroupIndexEntry> {
   const index = new Map<string, ProjectionGroupIndexEntry>();
   for (const group of projectionGroups) {
     index.set(createProjectionGroupKey(group.targetContextName, group.projectionName), {
       group,
-      runner: createProjectionGroupWorkerRunner(group, { revisionStaleBehavior: "reject" }),
+      runner:
+        dispatch?.group === group
+          ? undefined
+          : createProjectionGroupWorkerRunner(group, { revisionStaleBehavior: "reject" }),
       subscriptionsByCheckpointKey: new Map(group.subscriptionRunners.map((runner) => [runner.checkpointKey, runner])),
     });
   }
