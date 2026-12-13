@@ -42,12 +42,16 @@ box-a-001,Main shelf,2,75.00,USD,125.00,USD,1,Restock by account SKU
 
 ## TCGplayer CSV
 
-Use this when importing a TCGplayer inventory export. The importer resolves `TCGplayer SKU` first, then falls back to `Product ID`.
+For a Live export, select **Replace stock**. Inventory uses `Total Quantity` as the balance, including zero. `Add to Quantity` is a pending change, not stock to apply. An additive import is refused. Low, market and marketplace (asking) prices are evidence only; a Live export never creates listing drafts or supplies a currency.
+
+`TCGplayer Id` is the SKU. Only a separately supplied `Product ID` can identify the Catalog Item. An unmapped SKU without that separate reference stays in review, even if its number matches an unrelated product.
+
+Other TCGplayer CSVs can use explicit SKU, quantity and listing columns:
 
 ```csv
-TCGplayer SKU,Product Name,Set Name,Condition,Quantity,TCG Marketplace Price,Seller SKU
-tcg_sku_1,Charizard,Base Set,Near Mint,2,125.00,box-a-001
-tcg_sku_pikachu_jungle_nm,Pikachu,Jungle,Near Mint,5,8.50,box-a-002
+TCGplayer SKU,Product Name,Set Name,Condition,Quantity,TCG Marketplace Price,Currency,Seller SKU
+tcg_sku_1,Charizard,Base Set,Near Mint,2,125.00,USD,box-a-001
+tcg_sku_pikachu_jungle_nm,Pikachu,Jungle,Near Mint,5,8.50,USD,box-a-002
 ```
 
 `TCGplayer SKU` maps to a Chase Sets product, including the selected options. `Product ID` maps only to the Catalog Item, so rows resolved by Product ID still need option values from the file or review before they can become inventory.

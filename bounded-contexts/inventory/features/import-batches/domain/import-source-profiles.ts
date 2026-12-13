@@ -126,15 +126,15 @@ export const inventoryImportSourceProfiles = [
       { targetKey: "tcgplayerSku", headers: ["SKU", "TCGplayer SKU", "TCGplayerSku", "Product SKU"] },
       {
         targetKey: "tcgplayerProductId",
-        headers: ["Product ID", "ProductId", "TCGplayer Product ID", "TCGplayerProductId", "TCGplayer ID"],
+        headers: ["Product ID", "ProductId", "TCGplayer Product ID", "TCGplayerProductId"],
       },
       {
         targetKey: "totalQuantity",
-        headers: ["Quantity", "Qty", "Add to Quantity", "Total Quantity", "Inventory Quantity"],
+        headers: ["Quantity", "Qty", "Total Quantity", "Inventory Quantity"],
       },
       {
         targetKey: "listingPriceAmount",
-        headers: ["TCG Marketplace Price", "Marketplace Price", "My Price", "Price", "Listing Price", "TCG Low Price"],
+        headers: ["TCG Marketplace Price", "Marketplace Price", "My Price", "Price", "Listing Price"],
         transform: "decimal",
       },
       listingPriceCurrencyCode,
