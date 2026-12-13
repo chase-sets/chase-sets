@@ -28,7 +28,8 @@ export type CategoryHostDatabase = Readonly<{ database: string; schema: string; 
 
 const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
 const BUILD = /^[A-Za-z0-9._-]{1,64}$/u;
-const SERVER = /^[\x21-\x7e]{1,262}:\d{1,5}$/u;
+// A DNS name and nonzero port, as the host's connector accepts and formats them.
+const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
 // Both sides bound the line; the host never starts with a longer one.
 const FINGERPRINT_LIMIT = 4096;
 const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
@@ -51,7 +52,12 @@ export function categoryHostFingerprint(
   const { build, binding, databases } = input;
   const named = (name: "catalog" | "discovery" | "control") => {
     const { database, schema, role, server } = databases[name];
-    if (![database, schema, role].every((value) => IDENTIFIER.test(value)) || !SERVER.test(server)) throw unavailable();
+    if (
+      ![database, schema, role].every((value) => IDENTIFIER.test(value)) ||
+      !SERVER.test(server) ||
+      Number(server.slice(server.lastIndexOf(":") + 1)) > 65535
+    )
+      throw unavailable();
     return `${name}=${database}.${schema}.${role}@${server}`;
   };
   if (!BUILD.test(build)) throw unavailable();

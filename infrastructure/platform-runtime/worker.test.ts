@@ -161,7 +161,13 @@ describe("native projection transport", () => {
       "local host:5433",
       "localhost:",
       "localhost:5433\n",
-      "x".repeat(263) + ":5433",
+      "x".repeat(254) + ":5433",
+      "localhost:0",
+      "localhost:05433",
+      "localhost:65536",
+      "LocalHost:5433",
+      "[::1]:5433",
+      "-db:5433",
     ])
       expect(() =>
         categoryHostFingerprint({
@@ -175,8 +181,16 @@ describe("native projection transport", () => {
       database: "d".repeat(63),
       schema: "s".repeat(63),
       role: "r".repeat(63),
-      server: "h".repeat(262) + ":5432",
+      server: "h".repeat(253) + ":65535",
     };
+    // Each part alone is valid; only the combined length is refused.
+    expect(
+      categoryHostFingerprint({
+        build: "x".repeat(64),
+        binding,
+        databases: { catalog: long, discovery: long, control: long },
+      }),
+    ).toHaveLength(2045);
     expect(() =>
       categoryHostFingerprint({
         build: "0123abc",
