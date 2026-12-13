@@ -4,7 +4,8 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { InventoryReceiptFact } from "@chase-sets/event-core/public-event-payloads";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assert } from "../../../support/runtime-support/common";
-import { receiptFact, type ReceiptCost, type ReceiptEntry } from "../../../support/runtime-support/receipt-cost";
+import { normalizeInventoryAdjustmentNote } from "../../../support/runtime-support/inventory-adjustment-idempotency";
+import { receiptFact, type ReceiptCost, type ReceiptEntry } from "../domain/receipt-cost";
 
 const correctionStream = (itemId: string) => `inventory.receipt-cost-${itemId}`;
 
@@ -82,6 +83,7 @@ export async function correctReceiptCost(
     correctsEntryId: string;
     receiptCost: ReceiptCost;
     reason: string;
+    note?: string | null;
   }>,
   context: EventStoreContext,
 ) {
@@ -104,6 +106,7 @@ export async function correctReceiptCost(
           receiptId: prior.receiptId,
           correctsEntryId,
           reason: input.reason.trim(),
+          ...(input.note !== undefined ? { note: normalizeInventoryAdjustmentNote(input.note) } : {}),
           receipt: receiptFact(prior.receipt.quantity, input.receiptCost),
         },
       },

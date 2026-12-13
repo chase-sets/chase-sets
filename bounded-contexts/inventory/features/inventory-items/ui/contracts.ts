@@ -1,5 +1,5 @@
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
-import type { ReceiptEntry } from "../../../support/runtime-support/receipt-cost";
+import type { ReceiptEntry } from "../domain/receipt-cost";
 import type {
   InventoryAdjustmentReason,
   InventoryHoldPurpose,

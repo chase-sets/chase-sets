@@ -15,7 +15,7 @@ import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import type { AccountId, CatalogItemId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import { receiptFact, type ReceiptCost } from "../../../support/runtime-support/receipt-cost";
+import { receiptFact, type ReceiptCost } from "./receipt-cost";
 import type { InventorySelectedOptionEntry } from "../integrations/catalog/versioning";
 import {
   assert,

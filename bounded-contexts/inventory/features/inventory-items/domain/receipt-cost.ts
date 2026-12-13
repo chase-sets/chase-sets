@@ -7,7 +7,7 @@ import {
   tryMoneyToCents,
   trySignedMoneyToCents,
 } from "@chase-sets/primitives/money";
-import { assert } from "./common";
+import { assert } from "../../../support/runtime-support/common";
 
 export type ReceiptEntry = Readonly<{
   receiptId: string;

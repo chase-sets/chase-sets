@@ -14,7 +14,7 @@ import { isCanonicalMoneyAmount, normalizeMoneyAmount } from "@chase-sets/primit
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import type { InventoryOfflineSaleRequest, InventoryOfflineSaleResult } from "./contracts";
 import { parseGradedCardShape } from "./graded-card-shape";
-import { parseReceiptCost } from "../../../support/runtime-support/receipt-cost";
+import { parseReceiptCost } from "../domain/receipt-cost";
 
 function sellerSuppliedAcquisitionOccurrence(value: unknown) {
   if (value === undefined || value === null || value === "") return { kind: "unknown" as const };

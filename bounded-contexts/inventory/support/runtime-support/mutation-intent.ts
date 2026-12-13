@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import { InventoryDomainError, assert, normalizeOptionalText } from "./common";
-import { parseReceiptCost } from "./receipt-cost";
+import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 
 export const inventoryMutationFamilies = [
   "item-create",

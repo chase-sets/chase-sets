@@ -9,7 +9,7 @@ import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { InventoryOfflineSaleChannel } from "@chase-sets/event-core/public-event-payloads";
 import type { InventoryHoldCollisionMode, InventoryHoldCollisionPlan } from "../../hold-collisions/domain/domain";
 import type { GradedCardDetails } from "../domain/domain";
-import type { ReceiptCost } from "../../../support/runtime-support/receipt-cost";
+import type { ReceiptCost } from "../domain/receipt-cost";
 import type { InventorySelectedOptionEntry } from "../integrations/catalog/versioning";
 
 export type InventoryCreateItemRequest = Readonly<

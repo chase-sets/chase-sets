@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { centsToSignedMoneyAmount } from "@chase-sets/primitives/money";
-import { receiptFact, parseReceiptCost } from "../../../support/runtime-support/receipt-cost";
+import { receiptFact, parseReceiptCost } from "../domain/receipt-cost";
 import { decideInventoryItem, evolveInventoryItem, initialInventoryItemState } from "../domain/domain";
 import { correctReceiptCost, readReceiptHistory } from "./receipt-history";
 
@@ -108,10 +108,14 @@ describe("Inventory receipt lots", () => {
           correctsEntryId,
           receiptCost: actual(total),
           reason: "Invoice",
+          note: "  vendor credit  ",
         },
         context,
       );
     const first = await correct(receiptId, "-0.02");
+    expect((await eventStore.readStream({ streamId: `inventory.receipt-cost-${itemId}` }))[0]?.payload.note).toBe(
+      "vendor credit",
+    );
     await expect(correct(receiptId, "2.00")).rejects.toThrow("current cost entry");
     await correct(first.receiptEntryId, "2.00");
     await expect(readReceiptHistory(eventStore, itemId, "acc_other")).rejects.toThrow("unavailable");

@@ -25,7 +25,7 @@ import {
 } from "../integrations/catalog/graded-selection";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
 import { assert, InventoryDomainError, normalizeOptionalText } from "../../../support/runtime-support/common";
-import { parseReceiptCost, type ReceiptCost, type ReceiptEntry } from "../../../support/runtime-support/receipt-cost";
+import { parseReceiptCost, type ReceiptCost, type ReceiptEntry } from "../domain/receipt-cost";
 import { correctReceiptCost, readReceiptHistory } from "./receipt-history";
 import {
   claimInventoryAdjustmentIdempotency,

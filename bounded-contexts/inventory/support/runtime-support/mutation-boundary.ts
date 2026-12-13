@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { InventoryApiEnv } from "../../api";
 import { assert } from "./common";
-import { parseReceiptCost } from "./receipt-cost";
+import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 import { withInventoryMutationAttempt } from "./mutation-attempt";
 
 const fields = {

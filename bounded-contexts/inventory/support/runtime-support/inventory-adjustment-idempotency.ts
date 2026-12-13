@@ -7,7 +7,7 @@ import type {
   InventoryOfflineSaleChannel,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { InventoryRuntimeDeps } from "./index";
-import type { ReceiptCost } from "./receipt-cost";
+import type { ReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 
 type ExistingInventoryAdjustmentCommandFingerprintInput = Readonly<{
   accountId: string;
