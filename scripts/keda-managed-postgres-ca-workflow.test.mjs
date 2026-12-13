@@ -135,7 +135,7 @@ describe("day-after staging CA no-op confirmation", () => {
   // Runs a state step with a stub kubectl that reports the given versions, or fails for one resource.
   function readState(
     name,
-    { secret = "100", configMaps = "chase-sets-managed-postgres-ca-aa=200,", generation = "2", fail, env = {} },
+    { secret = "100", configMaps = "chase-sets-managed-postgres-ca-aa=200,", operatorVersion = "500", fail, env = {} },
   ) {
     const root = mkdtempSync(path.join(tmpdir(), "ca-state-"));
     roots.push(root);
@@ -147,7 +147,11 @@ describe("day-after staging CA no-op confirmation", () => {
         'case "$*" in\n' +
         `  *"get secret"*) ${fail === "secret" ? "exit 1" : `printf '%s' '${secret}'`} ;;\n` +
         `  *"get configmap"*) ${fail === "configmap" ? "exit 1" : `printf '%s' '${configMaps}'`} ;;\n` +
-        `  *"get deployment"*) ${fail === "deployment" ? "exit 1" : `printf '%s' '${generation}'`} ;;\n` +
+        // Only the resourceVersion projection reports the operator's version; its generation never changes here,
+        // so reading generation instead would miss a write that only took field ownership.
+        `  *"get deployment keda-operator --ignore-not-found --output jsonpath={.metadata.resourceVersion}"*) ${fail === "deployment" ? "exit 1" : `printf '%s' '${operatorVersion}'`} ;;\n` +
+        `  *"get deployment keda-operator --ignore-not-found --output jsonpath={.metadata.generation}"*) printf '%s' '2' ;;\n` +
+        `  *) exit 1 ;;\n` +
         "esac\n",
       { mode: 0o755 },
     );
@@ -193,7 +197,7 @@ describe("day-after staging CA no-op confirmation", () => {
 
   it("records unchanged only when every written object kept its version and no pod template was reconciled", () => {
     const state = stateBefore();
-    expect(state).toBe("secret:100;configmaps:chase-sets-managed-postgres-ca-aa=200,;operator:2");
+    expect(state).toBe("secret:100;configmaps:chase-sets-managed-postgres-ca-aa=200,;operator:500");
     expect(unchanged(state)).toBe("unchanged=true\n");
     for (const [label, overrides, podTemplatesChanged] of [
       ["Secret rewritten", { secret: "101" }],
@@ -202,7 +206,7 @@ describe("day-after staging CA no-op confirmation", () => {
         "new CA ConfigMap",
         { configMaps: "chase-sets-managed-postgres-ca-aa=200,chase-sets-managed-postgres-ca-bb=300," },
       ],
-      ["operator rolled", { generation: "3" }],
+      ["operator rewritten at the same generation", { operatorVersion: "501" }],
       ["pod templates reconciled", {}, "true"],
       ["pod-template decision missing", {}, ""],
       ["Secret unreadable", { fail: "secret" }],
