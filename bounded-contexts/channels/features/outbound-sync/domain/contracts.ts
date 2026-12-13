@@ -225,7 +225,11 @@ export type ReserveClaimedOutboundOperationsInput = Readonly<{
 }>;
 
 /** Connection-subject members require their corresponding declared capability. */
-export const connectorClaimCapabilities = ["tcgplayer-order-pull", "tcgplayer-live-export"] as const;
+export const connectorClaimCapabilities = [
+  "tcgplayer-order-pull",
+  "tcgplayer-live-export",
+  ...outboundOperationKinds,
+] as const;
 export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[number];
 
 export type ReserveConnectorClaimedOperationsInput = ReserveClaimedOutboundOperationsInput &

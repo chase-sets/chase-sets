@@ -180,9 +180,12 @@ raises a domain conflict rather than silently losing a heartbeat. The existing
 transport maps that conflict to HTTP 403 `authorization-refused` without exposing
 pairing state.
 
-A claim body of `{}` is incapable and only ever receives listing operations. A
-claim declaring `{"capabilities":["tcgplayer-order-pull"]}` may also receive the
-connection's single Channel Order Pull. Background schedules new idle work on its
+A claim body of `{}` is a heartbeat only. The connector advertises the exact
+operation kinds its registered executors support. A Live export or order pull
+reserves alone, in that priority order. Otherwise the oldest eligible listing
+selects one advertised kind (`publish`, `update` or `delist`) for the entire
+reservation. Manual batches retain their existing listing rules.
+Background schedules new idle work on its
 persisted cadence boundary; the existing report transaction commits bounded
 discovery/checkpoint progress and exactly one due-now successor when traversal,
 unread references or a due follow-up tail remain. Claim does not schedule work.

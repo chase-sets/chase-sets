@@ -788,15 +788,21 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
     expect(Date.parse(schedule!.row.next_due_at)).toBe(startedAt + 180_000);
   });
 
-  it("AC2 mixed reservation: partial, stale and subject-bypass reports refuse atomically; unknown settles without Link writes", async () => {
+  it("AC2 legacy mixed reservation: partial, stale and subject-bypass reports refuse atomically; unknown settles without Link writes", async () => {
     await h.enqueue("pull_mix");
     expect(await tick()).toBe(1);
     const reservation = await claim();
-    expect(reservation?.operations).toHaveLength(2);
+    expect(reservation?.operations).toHaveLength(1);
     const member = pullMember(reservation);
-    const listing = reservation!.operations.find(
-      (operation): operation is ClaimedOutboundOperation => operation.operationKind !== "tcgplayer-order-pull",
+    const publication = await claim({ capabilities: ["publish"] });
+    const listing = publication!.operations.find(
+      (operation): operation is ClaimedOutboundOperation => "listingId" in operation,
     )!;
+    // Simulate pre-upgrade membership while keeping the original atomic report checks.
+    await h.db.query("UPDATE channel_outbound_operations SET reservation_id = $1 WHERE operation_id = $2", [
+      reservation!.reservationId,
+      listing.operationId,
+    ]);
     const unknown = pullReport(member, { kind: "order-pull-unknown", reason: "completeness-unproven" });
     const before = { pulls: await pullState(), listing: await listingEffects() };
     for (const refused of [

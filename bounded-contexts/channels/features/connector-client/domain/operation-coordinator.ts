@@ -105,11 +105,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     }
     executors.set(executor.key, executor);
   }
-  // A connection-subject capability is advertised exactly when a registered executor accepts its pair.
-  const capabilities = (["tcgplayer-order-pull", "tcgplayer-live-export"] as const).filter((kind) =>
-    [...executors.values()].some(
-      (executor) => !executor.readyToShipCanary && executor.accepts.some(([accepted]) => accepted === kind),
-    ),
+  // Each supported kind has exactly one valid payload pair. Canary grants stay separate.
+  const capabilities = [...executors.values()].flatMap((executor) =>
+    executor.readyToShipCanary ? [] : executor.accepts.map(([kind]) => kind),
   );
   const readyToShipCanary = [...executors.values()].some((executor) => executor.readyToShipCanary);
   const origin = new URL(ports.platformOrigin);

@@ -87,36 +87,44 @@ function harness(paused = false, member = true, remainingMs = 3_600_000) {
 }
 
 describe("connector authority and producer boundary", () => {
-  it.each([0, 61_000])("rechecks the expiry ceiling after a %i ms hold read before reserving", async (delay) => {
-    let time = Date.parse("2026-10-07T12:00:00Z");
-    const query = vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => ({
-      rows: sql.includes("FROM channel_connections")
-        ? [{ connection_id: "connection_test", provider_key: "tcgplayer", environment: "sandbox", status: "active" }]
-        : [],
-    }));
-    const store = createOutboundOperationStore(
-      {
-        db: { query, connect: async () => ({ query, release: () => undefined }) },
-        clock: { now: () => new Date(time) },
-        readAdditionalOutboundHold: async () => {
-          time += delay;
-          return { held: false, sources: [] };
+  it.each([
+    { capabilities: [], delay: 0, selectsListings: false },
+    { capabilities: ["tcgplayer-order-pull"], delay: 0, selectsListings: false },
+    { capabilities: ["publish"], delay: 0, selectsListings: true },
+    { capabilities: ["publish"], delay: 61_000, selectsListings: false },
+  ] as const)(
+    "gates listing selection on capability and lease: %o",
+    async ({ capabilities, delay, selectsListings }) => {
+      let time = Date.parse("2026-10-07T12:00:00Z");
+      const query = vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => ({
+        rows: sql.includes("FROM channel_connections")
+          ? [{ connection_id: "connection_test", provider_key: "tcgplayer", environment: "sandbox", status: "active" }]
+          : [],
+      }));
+      const store = createOutboundOperationStore(
+        {
+          db: { query, connect: async () => ({ query, release: () => undefined }) },
+          clock: { now: () => new Date(time) },
+          readAdditionalOutboundHold: async () => {
+            time += delay;
+            return { held: false, sources: [] };
+          },
         },
-      },
-      { assertDelistDirective: () => {} },
-    );
-    const reservation = await store.reserveConnectorClaimedOperations({
-      connectionId: "connection_test",
-      claimant: { claimantKind: "connector", claimantId: "pair_test" },
-      registry: channelProviderRegistry,
-      maxOperations: 1,
-      capabilities: [],
-      leaseMs: 1_800_000,
-      maxLeaseExpiresAtMs: time + 1_830_000,
-    });
-    expect(reservation).toBeNull();
-    expect(query.mock.calls.some(([sql]) => sql.includes("FROM channel_outbound_operations"))).toBe(delay === 0);
-  });
+        { assertDelistDirective: () => {} },
+      );
+      const reservation = await store.reserveConnectorClaimedOperations({
+        connectionId: "connection_test",
+        claimant: { claimantKind: "connector", claimantId: "pair_test" },
+        registry: channelProviderRegistry,
+        maxOperations: 1,
+        capabilities,
+        leaseMs: 1_800_000,
+        maxLeaseExpiresAtMs: time + 1_830_000,
+      });
+      expect(reservation).toBeNull();
+      expect(query.mock.calls.some(([sql]) => sql.includes("FROM channel_outbound_operations"))).toBe(selectsListings);
+    },
+  );
   it("keeps the heartbeat but refuses to reserve a lease that outlives access", async () => {
     const h = harness(false, true, connectorPolicyDefaults.leaseMs + 30_000);
     expect(await h.services.claim(h.input, {}, h.identify)).toEqual({

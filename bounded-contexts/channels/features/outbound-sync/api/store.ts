@@ -5,6 +5,7 @@ import { assertAdditionalOutboundHold, resolveConnectionExecutionAdmission } fro
 import {
   OutboundSyncError,
   connectorClaimCapabilities,
+  outboundOperationKinds,
   type ClaimedOperationReservation,
   type ClaimedSubjectOperation,
   type EnqueueOutboundOperation,
@@ -392,9 +393,7 @@ export function createOutboundOperationStore(
       input: ReserveClaimedOutboundOperationsInput,
     ): Promise<ClaimedOperationReservation | null> => {
       assertReserveClaimedOutboundOperationsInput(input);
-      return withPgTransaction(dependencies.db, (db) =>
-        reserveClaimedOutboundOperations(dependencies, db, input, now, false),
-      );
+      return withPgTransaction(dependencies.db, (db) => reserveClaimedOutboundOperations(dependencies, db, input, now));
     },
 
     reserveClaimedOutboundOperationsInTransaction: async (
@@ -402,7 +401,7 @@ export function createOutboundOperationStore(
       db: PgQueryable,
     ): Promise<ClaimedOperationReservation | null> => {
       assertReserveClaimedOutboundOperationsInput(input);
-      return reserveClaimedOutboundOperations(dependencies, db, input, now, false);
+      return reserveClaimedOutboundOperations(dependencies, db, input, now);
     },
 
     reserveConnectorClaimedOperations: async (
@@ -418,18 +417,8 @@ export function createOutboundOperationStore(
       ) {
         throw new OutboundSyncError("invalid-input", "connector claim capabilities are invalid.");
       }
-      // An incapable connector excludes connection-subject pulls before anything is reserved.
-      const orderPull = capabilities.includes("tcgplayer-order-pull");
       return withPgTransaction(dependencies.db, (db) =>
-        reserveClaimedOutboundOperations(
-          dependencies,
-          db,
-          reservation,
-          now,
-          orderPull,
-          capabilities.includes("tcgplayer-live-export"),
-          canaryGrantId,
-        ),
+        reserveClaimedOutboundOperations(dependencies, db, reservation, now, capabilities, canaryGrantId),
       );
     },
   };
@@ -452,15 +441,13 @@ async function reserveClaimedOutboundOperations(
   db: PgQueryable,
   input: ReserveClaimedOutboundOperationsInput,
   now: () => string,
-  orderPull: false,
 ): Promise<ClaimedOperationReservation | null>;
 async function reserveClaimedOutboundOperations(
   dependencies: OutboundSyncRuntimeDependencies,
   db: PgQueryable,
   input: ReserveClaimedOutboundOperationsInput,
   now: () => string,
-  orderPull: boolean,
-  liveExport?: boolean,
+  capabilities: ReserveConnectorClaimedOperationsInput["capabilities"],
   canaryGrantId?: string,
 ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null>;
 async function reserveClaimedOutboundOperations(
@@ -468,8 +455,7 @@ async function reserveClaimedOutboundOperations(
   db: PgQueryable,
   input: ReserveClaimedOutboundOperationsInput,
   now: () => string,
-  orderPull: boolean,
-  liveExport = false,
+  capabilities?: ReserveConnectorClaimedOperationsInput["capabilities"],
   canaryGrantId?: string,
 ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null> {
   const connection = await readConnection(db, input.connectionId, true);
@@ -499,40 +485,28 @@ async function reserveClaimedOutboundOperations(
     });
     if (canary) return canary;
   }
-  const live = liveExport
-    ? await reserveLiveExport(db, {
-        connectionId: input.connectionId,
-        providerIdentity: admission.providerIdentity,
-        claimant: input.claimant,
-        reservationId,
-        reservedAt,
-        leaseExpiresAt,
-        attemptId: `coa_${randomUUID()}`,
-      })
-    : null;
-  // Live exports have precedence and reserve alone; otherwise preserve the existing pull/listing shape.
-  if (live)
-    return {
-      reservationId,
-      connectionId: input.connectionId,
-      providerIdentity: admission.providerIdentity,
-      claimant: input.claimant,
-      reservedAt,
-      leaseExpiresAt,
-      operations: [live],
-    };
-  const pull = orderPull
-    ? await reserveOrderPull(db, dependencies, {
-        connectionId: input.connectionId,
-        providerIdentity: admission.providerIdentity,
-        claimant: input.claimant,
-        reservationId,
-        reservedAt,
-        leaseExpiresAt,
-        attemptId: `coa_${randomUUID()}`,
-      })
-    : null;
-  const listingLimit = input.maxOperations - (pull ? 1 : 0);
+  const reservation = {
+    reservationId,
+    connectionId: input.connectionId,
+    providerIdentity: admission.providerIdentity,
+    claimant: input.claimant,
+    reservedAt,
+    leaseExpiresAt,
+  };
+  if (capabilities) {
+    if (capabilities.includes("tcgplayer-live-export")) {
+      const live = await reserveLiveExport(db, { ...reservation, attemptId: `coa_${randomUUID()}` });
+      if (live) return { ...reservation, operations: [live] };
+    }
+    if (capabilities.includes("tcgplayer-order-pull")) {
+      const pull = await reserveOrderPull(db, dependencies, { ...reservation, attemptId: `coa_${randomUUID()}` });
+      if (pull) return { ...reservation, operations: [pull] };
+    }
+  }
+  const listingKinds = capabilities
+    ? outboundOperationKinds.filter((kind) => capabilities.includes(kind))
+    : outboundOperationKinds;
+  if (!listingKinds.length) return null;
   const selected = await db.query<OperationRow>(
     `SELECT ${operationColumns.replaceAll(/\b([a-z][a-z0-9_]*)\b/g, "operation.$1")}
            FROM channel_outbound_operations AS operation
@@ -540,6 +514,7 @@ async function reserveClaimedOutboundOperations(
              ON lane.connection_id = operation.connection_id
             AND lane.channel_listing_id = operation.channel_listing_id
            WHERE operation.connection_id = $1
+             AND operation.operation_kind = ANY($4::text[])
              AND operation.status = 'pending'
              AND operation.next_attempt_at <= $2
              AND lane.blocked_operation_id IS NULL
@@ -562,11 +537,13 @@ async function reserveClaimedOutboundOperations(
            ORDER BY operation.enqueued_at, operation.operation_id
            LIMIT $3
            FOR UPDATE OF operation SKIP LOCKED`,
-    [input.connectionId, reservedAt, listingLimit],
+    [input.connectionId, reservedAt, input.maxOperations, listingKinds],
   );
-  if (selected.rows.length === 0 && !pull) return null;
-  const operations: ClaimedSubjectOperation[] = pull ? [pull] : [];
+  if (selected.rows.length === 0) return null;
+  const operations: ClaimedSubjectOperation[] = [];
   for (const selectedRow of selected.rows) {
+    // One connector executor must own the entire reservation. Manual batches are unchanged.
+    if (capabilities && selectedRow.operation_kind !== selected.rows[0]!.operation_kind) continue;
     const attemptId = `coa_${randomUUID()}`;
     const updated = await db.query<OperationRow>(
       `UPDATE channel_outbound_operations
@@ -606,15 +583,7 @@ async function reserveClaimedOutboundOperations(
       enqueuedAt: timestamp(row.enqueued_at)!,
     });
   }
-  return {
-    reservationId,
-    connectionId: input.connectionId,
-    providerIdentity: admission.providerIdentity,
-    claimant: input.claimant,
-    reservedAt,
-    leaseExpiresAt,
-    operations,
-  };
+  return { ...reservation, operations };
 }
 
 async function readConnection(
