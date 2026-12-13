@@ -1074,6 +1074,9 @@
       "@chase-sets/tcgplayer-market-observations": [
         "./contracts/tcgplayer-market-observations/index.ts"
       ],
+      "@chase-sets/tcgplayer-market-observations/live-export": [
+        "./contracts/tcgplayer-market-observations/live-export.ts"
+      ],
       "@chase-sets/twilio-messaging": [
         "./infrastructure/twilio-messaging/index.ts"
       ],

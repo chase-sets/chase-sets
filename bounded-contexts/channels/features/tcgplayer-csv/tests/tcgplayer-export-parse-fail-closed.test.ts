@@ -55,6 +55,22 @@ describe("tcgplayer-export-parse-fail-closed", () => {
     expect(parseTcgplayerMoneyToMinorUnits(text)).toBe(expected);
   });
 
+  it("keeps extra Staged columns as opaque evidence and the original SKU-based Channels key", () => {
+    const csv = `${stagedHeader.join(",")},Product ID\n12345,Near Mint,4,-2,4.2600,unverified`;
+    expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 1 })).toMatchObject({
+      kind: "parsed",
+      rows: [
+        {
+          externalKey: "product:12345",
+          totalQuantity: 4,
+          pendingQuantityDelta: -2,
+          priceAmountMinor: 426,
+          referenceColumns: { "Product ID": "unverified" },
+        },
+      ],
+    });
+  });
+
   it("refuses a later Staged header drift without re-pinning", () => {
     const csv = `${stagedHeader.join(",")}\n90000001,Near Mint,1,0,1.00`;
     expect(

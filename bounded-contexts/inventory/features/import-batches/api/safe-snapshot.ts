@@ -31,6 +31,14 @@ const valueKeys = new Set([
   "sourceQuantity",
   "storageLocation",
 ]);
+const liveEvidenceKeys = new Set([
+  "tcgplayerSku",
+  "tcgplayerProductId",
+  "pendingQuantityDelta",
+  "lowPriceAmount",
+  "marketPriceAmount",
+  "askingPriceAmount",
+]);
 const rowKeys = [
   "rowNumber",
   "values",
@@ -161,8 +169,10 @@ export function sanitizeInventoryImportLegacyText(value: unknown): string {
   }
 }
 
-function isValueKey(key: string) {
-  return valueKeys.has(key) || /^option:[A-Za-z0-9_-]+$/.test(key);
+function isValueKey(key: string, includeLiveEvidence = true) {
+  return (
+    valueKeys.has(key) || (includeLiveEvidence && liveEvidenceKeys.has(key)) || /^option:[A-Za-z0-9_-]+$/.test(key)
+  );
 }
 
 function isSafeStoredText(value: unknown) {
@@ -201,9 +211,10 @@ function safeValues(value: unknown): Readonly<Record<string, string>> {
 }
 
 function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRow {
+  const live = row.externalReference?.providerKey === "tcgplayer" && row.values.pendingQuantityDelta !== undefined;
   const values = Object.fromEntries(
     Object.entries({ ...row.rawRow, ...row.values })
-      .filter(([key]) => isValueKey(key))
+      .filter(([key]) => isValueKey(key, live))
       .map(([key, text]) => [key, safeText(text)]),
   );
   const externalReferences = row.externalReferences.map((reference) => ({
@@ -359,6 +370,12 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
   if (adapter.sourceKey === "saved-list" && parsedRows.length > 10_000) invalid();
   const rows = adapter.normalize({ ...input, parsedRows, quantityMode }).map(safeRow);
   for (const row of rows) readInventoryImportSnapshotRow(row);
+  if (adapter.sourceKey === "tcgplayer-csv" && rows.some((row) => row.values.pendingQuantityDelta !== undefined)) {
+    if (input.quantityMode === "add" || rows.some((row) => row.values.pendingQuantityDelta === undefined)) {
+      throw new InventoryDomainError("TCGplayer Live snapshots require a separate replace import.");
+    }
+    return snapshotFromRows({ ...input, quantityMode: "replace" }, rows);
+  }
   return snapshotFromRows(input, rows);
 }
 
