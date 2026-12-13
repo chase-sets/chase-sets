@@ -444,6 +444,8 @@ export function createHostAdmission(
   const retryMs = options.retryMs ?? HOST_ADMISSION_RETRY_MS;
   let lease: PlatformLease | null = null;
   let busy: "idle" | "pass" | "unanswered" | "starting" = "idle";
+  // The host process exited while a pass was outstanding: its sessions are gone.
+  let exitedDuringPass = false;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
   let unansweredTimer: ReturnType<typeof setTimeout> | undefined;
   // Every change to the lease and busy state runs in order.
@@ -491,6 +493,7 @@ export function createHostAdmission(
         if (busy !== "idle" || signal.aborted) return false;
         if (!(await acquire())) return false;
         busy = "pass";
+        exitedDuringPass = false;
         return true;
       });
       if (!admitted) {
@@ -511,6 +514,10 @@ export function createHostAdmission(
         // Without a reply the host may still be running this pass.
         await serial(async () => {
           if (busy !== "pass") return;
+          if (exitedDuringPass) {
+            await release();
+            return;
+          }
           busy = "unanswered";
           unansweredTimer = setTimeout(() => {
             void serial(async () => {
@@ -536,9 +543,11 @@ export function createHostAdmission(
           return true;
         });
         if (admitted) {
+          // Ends only this start's hold, never a later one.
+          const mine = lease;
           return () =>
             serial(async () => {
-              if (busy === "starting") await release();
+              if (busy === "starting" && lease === mine) await release();
             });
         }
         await new Promise((resolve) => setTimeout(resolve, retryMs));
@@ -546,7 +555,8 @@ export function createHostAdmission(
     },
     exited() {
       return serial(async () => {
-        if (busy === "unanswered" || busy === "starting") await release();
+        if (busy === "pass") exitedDuringPass = true;
+        else if (busy === "unanswered" || busy === "starting") await release();
       });
     },
   };

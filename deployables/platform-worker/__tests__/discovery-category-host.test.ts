@@ -369,6 +369,22 @@ describe("Discovery category host admission", () => {
     expect(calls).toEqual([acquire, "release 1"]);
   });
 
+  it("releases a failed pass at once when the host exited before the failure was seen", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
+    let fail!: (error: Error) => void;
+    const running = admittedHostPort(
+      socket(() => new Promise((_, reject) => (fail = reject))),
+      admission,
+    ).run("fp", live());
+    await waitFor(() => fail !== undefined, 1_000);
+    await admission.exited();
+    expect(calls).toEqual([acquire]);
+    fail(new Error("Projection host unavailable or invalid reply."));
+    await expect(running).rejects.toThrow("unavailable");
+    expect(calls).toEqual([acquire, "release 1"]);
+  });
+
   it("releases at once when cancelled before the request is sent", async () => {
     const controller = new AbortController();
     const { calls, port } = leases({
