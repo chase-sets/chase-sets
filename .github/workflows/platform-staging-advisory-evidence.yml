@@ -861,6 +861,8 @@ jobs:
                   const completed = parseTime(job.completed_at);
                   const nonExecuting = job.status === "completed" && nonExecutingTerminalConclusions.has(job.conclusion);
                   if (!nonExecuting && (started === null || (completed !== null && completed < started))) throw new Error(`GitHub authority job census returned unsafe timestamps for ${workflow} run ${run.id}`);
+                  // A skipped job never ran; GitHub still stamps it with a zero-length span when its run reaches it.
+                  if (nonExecuting) continue;
                   const active = activeJobStatuses.has(job.status) || (activeRunStatuses.has(run.status) && completed === null && !job.conclusion);
                   const overlap = started < to && (completed === null || completed > from);
                   if (overlap && isUnchangedCaReconcile(workflow, job)) {

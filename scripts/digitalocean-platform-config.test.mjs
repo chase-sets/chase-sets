@@ -44,6 +44,19 @@ const skippedTimestampRunFixture = JSON.parse(
     "utf8",
   ),
 );
+// The deploy run whose skipped Deploy Staging job failed advisory run 49051118603 as an overlap.
+const skippedOverlapJobsFixture = JSON.parse(
+  readFileSync(
+    resolve("scripts/fixtures/platform-staging-advisory-evidence/platform-production-49050475652-jobs.json"),
+    "utf8",
+  ),
+);
+const skippedOverlapRunFixture = JSON.parse(
+  readFileSync(
+    resolve("scripts/fixtures/platform-staging-advisory-evidence/platform-production-49050475652-run.json"),
+    "utf8",
+  ),
+);
 
 // These are the finite input contracts in #8993, executed by Bash's own ERE
 // implementation, not a second regex classifier or a provider integration.
@@ -486,6 +499,7 @@ async function executeAdvisoryPostWindow({
   unsafeTimestamp = false,
   executedReversedTimestamp = false,
   skippedTimestampFixture = false,
+  skippedOverlapFixture = false,
   cancelledReversedTimestamp = false,
   skippedNoncompletedTimestamp = false,
   admissionAt,
@@ -610,7 +624,7 @@ async function executeAdvisoryPostWindow({
       if (driftOnly && workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
       if (completedOverlap && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
-      if (skippedTimestampFixture && workflow[1] !== "platform-production.yml")
+      if ((skippedTimestampFixture || skippedOverlapFixture) && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
       if (caJob && workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
       if (
@@ -624,6 +638,7 @@ async function executeAdvisoryPostWindow({
         !mutator &&
         !completedOverlap &&
         !skippedTimestampFixture &&
+        !skippedOverlapFixture &&
         !cancelledReversedTimestamp &&
         !skippedNoncompletedTimestamp
       )
@@ -640,21 +655,25 @@ async function executeAdvisoryPostWindow({
           }
         : skippedTimestampFixture
           ? skippedTimestampRunFixture
-          : {
-              id: 2001,
-              path: `.github/workflows/${workflow[1]}`,
-              run_attempt: 1,
-              status: "completed",
-              created_at: new Date(Date.now() - 60_000).toISOString(),
-              updated_at: new Date().toISOString(),
-              run_started_at: new Date(Date.now() - 60_000).toISOString(),
-            };
+          : skippedOverlapFixture
+            ? skippedOverlapRunFixture
+            : {
+                id: 2001,
+                path: `.github/workflows/${workflow[1]}`,
+                run_attempt: 1,
+                status: "completed",
+                created_at: new Date(Date.now() - 60_000).toISOString(),
+                updated_at: new Date().toISOString(),
+                run_started_at: new Date(Date.now() - 60_000).toISOString(),
+              };
       return send({
         total_count: 1,
         workflow_runs: [workflowRun],
       });
     }
-    const jobs = route.match(/^actions\/runs\/(2001|2002|3001|3\d{3}|5200|40605810706)\/attempts\/(1|2)\/jobs\?/u);
+    const jobs = route.match(
+      /^actions\/runs\/(2001|2002|3001|3\d{3}|5200|40605810706|49050475652)\/attempts\/(1|2)\/jobs\?/u,
+    );
     if (jobs) {
       if (activeCompleted && jobs[1] === "3001") {
         return send({
@@ -679,6 +698,9 @@ async function executeAdvisoryPostWindow({
       }
       if (skippedTimestampFixture && jobs[1] === "40605810706") {
         return send(skippedTimestampJobsFixture);
+      }
+      if (skippedOverlapFixture && jobs[1] === "49050475652") {
+        return send(skippedOverlapJobsFixture);
       }
       if (caJob) return send({ total_count: 1, jobs: [caJob] });
       return send({
@@ -7250,6 +7272,41 @@ describe("DigitalOcean platform configuration", () => {
     expect(skippedTimestamp.status, skippedTimestamp.stderr).toBe(0);
     expect(skippedTimestamp.outputs.freshness_status).toBe("fresh");
     expect(JSON.parse(skippedTimestamp.outputs.window_census)).toMatchObject({ admissionAt, overlaps: [] });
+
+    // GitHub records a skipped job with a zero-length span at the instant its run reached it. Deploy Staging never
+    // executed in deploy run 49050475652, yet that span sat inside advisory run 49051118603's evidence window.
+    const skippedDeployStaging = skippedOverlapJobsFixture.jobs.find((job) => job.name === "Deploy Staging");
+    expect(skippedDeployStaging).toMatchObject({ status: "completed", conclusion: "skipped", steps: [] });
+    expect(skippedOverlapJobsFixture.total_count).toBe(17);
+    expect(skippedOverlapJobsFixture.jobs).toHaveLength(17);
+    expect(skippedOverlapRunFixture).toMatchObject({
+      id: 49050475652,
+      path: ".github/workflows/platform-production.yml",
+      run_attempt: 1,
+      status: "completed",
+      conclusion: "success",
+    });
+    const skippedOverlapAdmissionAt = "2026-12-13T01:30:55.726Z";
+    expect(Date.parse(skippedDeployStaging.started_at)).toBeGreaterThan(Date.parse(skippedOverlapAdmissionAt));
+    const skippedOverlap = await executeAdvisoryPostWindow({
+      skippedOverlapFixture: true,
+      admissionAt: skippedOverlapAdmissionAt,
+    });
+    expect(skippedOverlap.status, skippedOverlap.stderr).toBe(0);
+    expect(skippedOverlap.outputs.freshness_status).toBe("fresh");
+    expect(JSON.parse(skippedOverlap.outputs.window_census)).toMatchObject({
+      admissionAt: skippedOverlapAdmissionAt,
+      overlaps: [
+        {
+          workflow: "platform-production.yml",
+          runId: 49050475652,
+          job: "Reconcile Managed Postgres CA (staging)",
+          conclusion: "success",
+          status: "completed",
+          unchanged: true,
+        },
+      ],
+    });
 
     const executedReversedTimestamp = await executeAdvisoryPostWindow({ executedReversedTimestamp: true });
     expect(executedReversedTimestamp.status).not.toBe(0);
