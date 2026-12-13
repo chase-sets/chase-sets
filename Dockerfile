@@ -40,7 +40,7 @@ COPY deployables/platform-worker/native/ deployables/platform-worker/native/
 
 WORKDIR /src/deployables/platform-worker/native
 # The build id digests exactly these sources and how they are built (toolchain,
-# target, features, linker flags and C toolchain), so the host attests the binary it
+# target, features, linker flags and C toolchain; any input that fails aborts), so the host attests the binary it
 # runs. The worker reads it from the image, never from deploy configuration. The
 # host ships only if its tests pass; build output never stays in a cached layer.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -54,11 +54,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     test -x "$linker"; \
     rustflags="-C linker-flavor=ld.lld -C link-self-contained=yes"; \
     set -- --release --locked --target "$target" --features discovery-category --bin discovery-projections; \
-    build="src-$( { \
-      (cd /src && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); \
-      rustc -vV; cargo -V; printf '%s\n' "$target" "$*" "$rustflags"; \
-      dpkg-query -W -f '${Package} ${Version}\n' build-essential musl-tools gcc libc6-dev; \
-    } | sha256sum | cut -c1-40)"; \
+    sources="$(cd /src && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)"; \
+    toolchain="$(rustc -vV && cargo -V && musl-gcc -dumpfullversion)"; \
+    cdeps="$(dpkg-query -W -f '${Package} ${Version}\n' build-essential musl-tools musl-dev gcc-12 libc6-dev)"; \
+    build="src-$(printf '%s\n' "$sources" "$toolchain" "$cdeps" "$target" "$*" "$rustflags" | sha256sum | cut -c1-40)"; \
     export "CARGO_TARGET_${target_env}_LINKER=$linker" \
       "CARGO_TARGET_${target_env}_RUSTFLAGS=$rustflags" \
       "CC_${cc_env}=musl-gcc" \

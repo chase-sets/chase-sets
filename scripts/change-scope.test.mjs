@@ -5122,9 +5122,15 @@ describe("change-scope", () => {
     expect(copied.sort()).toEqual([...categoryHostImageCrates].sort());
     const ignore = readFileSync(path.join(repoRoot, ".dockerignore"), "utf8").split(/\r?\n/u);
     for (const crate of categoryHostImageCrates) {
-      expect(ignore).toContain(crate + "/**/target");
+      const target = ignore.indexOf(crate + "/**/target");
+      expect(target).toBeGreaterThan(-1);
       if (crate.startsWith("deployables/")) continue;
-      for (const input of ["*.rs", "Cargo.toml", "Cargo.lock"]) expect(ignore).toContain(`!${crate}/**/${input}`);
+      for (const input of ["*.rs", "Cargo.toml", "Cargo.lock"]) {
+        const negation = ignore.indexOf(`!${crate}/**/${input}`);
+        expect(negation).toBeGreaterThan(-1);
+        // The later rule wins: build output stays excluded even where it holds .rs files.
+        expect(target).toBeGreaterThan(negation);
+      }
     }
   });
 
