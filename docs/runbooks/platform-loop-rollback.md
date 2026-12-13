@@ -1,4 +1,9 @@
-# Runbook: take an issue back from the platform loop
+# Historical: taking an issue back from the platform loop
+
+Do not perform this procedure. The controller no longer acknowledges returns.
+For current work, check the issue, linked PRs and existing ownership directly.
+Resolve conflicts with the owner before editing; do not change dispatch labels
+or restart a loop. Follow [direct delivery](../../AGENTS.md#direct-delivery).
 
 This procedure returns one issue from the platform loop to the host product
 loop. It does not roll back a milestone, stop a platform process, or change

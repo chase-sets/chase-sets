@@ -1,3 +1,33 @@
+## Direct delivery
+
+Own the requested outcome from the first change through verification. Check
+current behavior, existing work and real dependencies before editing. Use a
+separate branch and worktree per change, with one writer. Split work only
+when it makes implementation, review or rollout safer.
+
+Use issues for scope, blockers and decisions, not as a dispatch protocol.
+The old planning and delivery skills describe the retired controller, not
+the default process. No lease, dispatch brief, readiness receipt, quality
+packet, capacity target or board update is needed. Keep PRs short: what
+changed, how it was checked, and any remaining risks or rollout steps.
+
+Get independent review of the current change, resolve blockers, require
+green checks on the actual head and land through the merge queue. Never
+count a skipped check as a pass. Verify the deployed behavior when relevant.
+Check deploy health promptly after money movement, schema or deploy tooling changes.
+Respect publication permissions, production and payment approvals, provider
+restrictions, operator-only steps, and paid or one-shot limits. Chase Sets
+never contacts TCGplayer servers or stores or uses TCGplayer credentials.
+For external provider contract changes, identify the provider's test-mode
+surface and verify against it when available and authorized. Mocks alone
+do not prove compatibility. Report missing authorization or evidence as a
+blocker, not permission to use a live service.
+For operational work, the [operator boundary](.agents/skills/delivery/SKILL.md#operator-boundary)
+and [target reachability checks](.agents/skills/delivery/SKILL.md#operator-package-target-reachability)
+still apply.
+
+## Engineering
+
 Greenfield project: breaking changes are welcome when they reduce entropy, refactors toward the optimal solution are always accepted, and legacy patterns are removed. The system is horizontally scalable, event-sourced, event-driven and built from vertical slices. Bounded contexts are the canonical home for behavior, read models, UI and tests, and use ubiquitous language that matches internal and external terms; deployables are thin composition roots only. Keep shared folders tiny and explicit: code used by one slice lives in that slice, code used across contexts lives in contracts/infrastructure, never in a deployable. The design system is the canonical source for all UI components and patterns, with no custom overrides. Pressure-test solutions against alternatives, tradeoffs and edge cases.
 
 The ordinary lane pre-push set is changed-file Prettier, `pnpm run format:check -- --changed`, `pnpm run typecheck:changed`, named non-DB focused tests, and `scripts/check-structure/issue-reference-comments.test.mjs` when non-test source changed. The scoped `typecheck:changed` runs without heavy admission; hosted exact-head `Typecheck` remains authoritative. Exit 3 from `typecheck:changed` means full Typecheck is required and no local compiler ran; disclose it as not executed, not a pass. Prettier is `--write` on committed changed files. On concurrent-lane hosts, set `CHASE_SETS_LANE_MODE=1` for local Vitest commands so the shared config uses lane-safe timeouts and capped workers; leave it unset for the strict default and hosted CI profile. Lanes run no `verify:*` gate (including `verify:static:scoped`), local DB test, workspace-wide or full battery, or other unadmitted heavy command; hosted CI owns full Static, Typecheck, Unit and DB Profile proof.

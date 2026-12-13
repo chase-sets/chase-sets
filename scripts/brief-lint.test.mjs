@@ -327,12 +327,10 @@ describe("supersedes declaration", () => {
 });
 
 describe("planning integration", () => {
-  it("carries the ruled limits verbatim in both skill mirrors and the slice template", () => {
-    const paths = [
-      ".agents/skills/planning/SKILL.md",
-      ".claude/skills/planning/SKILL.md",
-      ".github/ISSUE_TEMPLATE/slice.yml",
-    ];
+  it("keeps legacy brief limits in the historical skill mirrors, not the live issue form", () => {
+    const paths = [".agents/skills/planning/SKILL.md", ".claude/skills/planning/SKILL.md"];
+    const form = readFileSync(path.join(repoRoot, ".github/ISSUE_TEMPLATE/slice.yml"), "utf8");
+    expect(form).not.toMatch(/brief-lint|dispatch brief|collision census|routing hint|review packet/i);
     for (const relativePath of paths) {
       const source = readFileSync(path.join(repoRoot, relativePath), "utf8");
       for (const line of ruleLines) expect(source).toContain(line);
