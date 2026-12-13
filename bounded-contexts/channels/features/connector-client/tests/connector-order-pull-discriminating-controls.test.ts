@@ -124,6 +124,9 @@ describe("connector-order-pull discriminating controls", () => {
         member = { ...member, handoff } as typeof member;
       },
       fence: async () => true,
+      recoverRead: async () => {
+        throw new Error("unexpected provider read in post-only control");
+      },
       now: () => f.now() + f.payload.bounds.budgetMs + 1,
       signal: new AbortController().signal,
     });
