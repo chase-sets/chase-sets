@@ -19,6 +19,7 @@ import {
   categoryHostFingerprint,
   createCategoryProjectionSocket,
   createProjectionDispatch,
+  IDLE_HOST_PASS_INTERVAL_MS,
   createProjectionReceiptPublisher,
   createCheckpointReadinessRecorder,
   createProjectionGroupWorkerRunner,
@@ -195,6 +196,7 @@ it.skipIf(!config?.host)(
           });
           let delayIdle = false;
           let supersede = false;
+          let clock = 0;
           let owner = "";
           const binding = {
             ...target,
@@ -230,6 +232,7 @@ it.skipIf(!config?.host)(
             publish: createProjectionReceiptPublisher(control),
             binding,
             host,
+            now: () => clock,
             port: {
               ...adapter,
               run: async (expected, signal) => {
@@ -312,10 +315,14 @@ it.skipIf(!config?.host)(
             expect(await concurrent).toBe(1);
             await confirm(third, owner, [parent, child, parent]);
             const stable = await checkpoint(native);
+            // A caught-up poll leaves the host alone until the idle interval elapses.
+            expect(await dispatch.pass()).toMatchObject({ kind: "satisfied", processed: 0 });
+            clock += IDLE_HOST_PASS_INTERVAL_MS;
             expect(await dispatch.pass()).toMatchObject({ kind: "applied", processed: 0 });
             expect(await checkpoint(native)).toEqual(stable);
             const published = await plane.listProjectionStatusSnapshots();
             supersede = true;
+            clock += IDLE_HOST_PASS_INTERVAL_MS;
             await expect(dispatch.pass()).rejects.toThrow("handback required");
             expect(await plane.listProjectionStatusSnapshots()).toEqual(published);
             previous = await token(control);
