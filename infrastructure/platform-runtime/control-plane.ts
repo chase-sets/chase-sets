@@ -895,6 +895,18 @@ export function createProjectionReceiptPublisher(db: PgQueryable) {
   };
 }
 
+/** Whether an unexpired owner holds the projection group's lease, by the database clock. */
+export function createProjectionLeaseProbe(db: PgQueryable) {
+  return async (runnerName: string) => {
+    const result = await db.query(
+      `SELECT 1 FROM platform_control_leases
+       WHERE lease_name = 'projection-group:' || $1 AND expires_at > now()`,
+      [runnerName],
+    );
+    return result.rows.length > 0;
+  };
+}
+
 export function createPostgresPlatformControlPlane(
   db: PgTransactionalPool,
   options: Readonly<{ lifecycle?: RuntimeLifecycleRegistry }> = {},

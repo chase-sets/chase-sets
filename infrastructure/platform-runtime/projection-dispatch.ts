@@ -23,6 +23,11 @@ function refuse(): never {
 // readback. Two serialized passes fit a 330 s delegated wake claim.
 const PASS_LIMIT_MS = 165_000;
 
+// Every host pass opens three direct database sessions, so a poll that finds the
+// group caught up skips the host. It still runs one this often while idle so the
+// published status stays current.
+export const IDLE_HOST_PASS_INTERVAL_MS = 300_000;
+
 // A cleared timer, not AbortSignal.timeout, so no expired pass keeps a timer
 // alive and fake clocks drive it in tests.
 export function deadlineSignal(ms: number) {
@@ -57,6 +62,13 @@ export function createProjectionDispatch(
     binding: ProjectionBinding;
     port: ProjectionPort;
     publish: ReturnType<typeof createProjectionReceiptPublisher>;
+    /**
+     * Whether another owner holds the group lease right now. While it does, a pass
+     * reports contention without calling the host, which would only open sessions
+     * to be refused.
+     */
+    leaseHeld?: (signal: AbortSignal) => Promise<boolean>;
+    now?: () => number;
     /**
      * The host this worker expects: the build it deployed and the databases it
      * configured the host with. An "unversioned" (local) build is refused unless
@@ -152,6 +164,8 @@ export function createProjectionDispatch(
   let generation: string | undefined;
   let lastPosition = 0n;
   let lastToken = 0n;
+  const clock = input.now ?? Date.now;
+  let lastHostPassAt = Number.NEGATIVE_INFINITY;
   type Admission = Readonly<{ signal?: AbortSignal; check?: () => void; requiredPosition?: bigint }>;
   async function execute(admission: Admission) {
     const limit = deadlineSignal(PASS_LIMIT_MS);
@@ -212,6 +226,17 @@ export function createProjectionDispatch(
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
       return { kind: "satisfied" as const, before, after: before, processed: 0 };
+    if (
+      admission.requiredPosition === undefined &&
+      BigInt(before.status.sourceHeadGlobalPosition) <= before.position &&
+      clock() - lastHostPassAt < IDLE_HOST_PASS_INTERVAL_MS
+    )
+      return { kind: "satisfied" as const, before, after: before, processed: 0 };
+    if (input.leaseHeld) {
+      const held = await bounded(input.leaseHeld(signal), signal);
+      check();
+      if (held) return { kind: "contended" as const, before, after: before, processed: 0 };
+    }
     // The run frame repeats the expectation, so a host that replaced the attested
     // one between attestation and this request refuses instead of running.
     const reply = await port.run(fingerprint, signal);
@@ -249,6 +274,7 @@ export function createProjectionDispatch(
       refuse();
     check();
     lastToken = reply.fencingToken;
+    lastHostPassAt = clock();
     return { kind: "applied" as const, before, after, processed: reply.processed };
   }
 
