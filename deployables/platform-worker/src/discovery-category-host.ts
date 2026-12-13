@@ -5,10 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createProjectionReceiptPublisher } from "@chase-sets/platform-runtime/control-plane";
+import {
+  createProjectionLeaseProbe,
+  createProjectionReceiptPublisher,
+} from "@chase-sets/platform-runtime/control-plane";
 import {
   createCategoryProjectionSocket,
   createProjectionDispatch,
+  createProjectionGroupRunnerName,
   type CategoryHostDatabase,
   type ProjectionBinding,
   type ProjectionDispatch,
@@ -338,6 +342,7 @@ export function createDiscoveryCategoryDispatch(
     port: createCategoryProjectionSocket(input.host.socket),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases },
+    leaseHeld: discoveryCategoryLeaseHeld(input.control),
   });
 }
 
@@ -346,6 +351,17 @@ export type DiscoveryCategoryNative =
   | Readonly<{ state: "native"; host: DiscoveryCategoryHost; dispatch: ProjectionDispatch }>
   /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
   | Readonly<{ state: "fallback" }>;
+
+/**
+ * Whether another owner holds the category group's lease, so a pass can skip the
+ * host and its three direct sessions. The dispatcher holds the live group to the
+ * binding's names, so they name the same lease.
+ */
+export function discoveryCategoryLeaseHeld(control: PgQueryable) {
+  const probe = createProjectionLeaseProbe(control);
+  const runnerName = createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
+  return () => probe(runnerName);
+}
 
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot

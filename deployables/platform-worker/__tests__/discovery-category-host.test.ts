@@ -13,6 +13,7 @@ import {
   categoryHostTarget,
   categoryHostTargets,
   createDiscoveryCategoryDispatch,
+  discoveryCategoryLeaseHeld,
   hostsDiscoveryCategoryGroup,
   readDeployedCategoryHostBuild,
   startDiscoveryCategoryHost,
@@ -188,6 +189,27 @@ describe("Discovery category host configuration", () => {
         control: { query: async () => ({ rows: [] }) } as never,
       }),
     ).toThrow("Unverified projection dispatch");
+  });
+
+  it("probes the category group's own lease by the database clock", async () => {
+    const calls: unknown[][] = [];
+    let rows: unknown[] = [{ "?column?": 1 }];
+    const held = discoveryCategoryLeaseHeld({
+      query: async (sql: string, args: unknown[]) => {
+        calls.push([sql.replace(/\s+/gu, " ").trim(), args]);
+        return { rows };
+      },
+    } as never);
+    await expect(held()).resolves.toBe(true);
+    rows = [];
+    await expect(held()).resolves.toBe(false);
+    expect(calls).toEqual([
+      [
+        "SELECT 1 FROM platform_control_leases WHERE lease_name = 'projection-group:' || $1 AND expires_at > now()",
+        ["discovery.discovery-category-projection"],
+      ],
+      [expect.any(String), ["discovery.discovery-category-projection"]],
+    ]);
   });
 
   it("reads the selector as off by default and refuses anything but off or native", () => {

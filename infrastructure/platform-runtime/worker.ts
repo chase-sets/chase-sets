@@ -31,6 +31,7 @@ import { randomUUID } from "node:crypto";
 import { ProjectionDispatchBusyError, raceAbort, type ProjectionDispatch } from "./projection-dispatch";
 export {
   createProjectionDispatch,
+  IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   type ProjectionDispatch,
   type ProjectionBinding,
@@ -479,7 +480,8 @@ export function startProjectionDispatchPump(
         );
         failures = 0;
         if (result.processed > 0) delay = 1;
-      } else failures++;
+      } else if (result.kind === "satisfied") failures = 0;
+      else failures++;
     } catch (error) {
       if (controller.signal.aborted) return;
       // Queued wakes already cover this horizon; retry on the normal cadence.
