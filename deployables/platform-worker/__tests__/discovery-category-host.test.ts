@@ -539,6 +539,15 @@ describe("Discovery category host admission", () => {
     );
     expect(String(queries[0]![0])).toMatch(/owner_id <> \$2 AND expires_at > now\(\)/u);
     expect(queries[0]![1]).toEqual([DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE, "worker-a"]);
+    // The lease port the marker is written through keeps its rows in the same table and columns.
+    const port = readFileSync(
+      new URL("../../../infrastructure/platform-runtime/worker-lease.ts", import.meta.url),
+      "utf8",
+    ).replace(/\s+/gu, " ");
+    expect(port).toContain("INSERT INTO platform_control_leases ( lease_name, owner_id, fencing_token, expires_at,");
+    expect(String(queries[0]![0]).replace(/\s+/gu, " ")).toContain(
+      "FROM platform_control_leases WHERE lease_name = $1",
+    );
   });
 
   it("admits a restart's verification only when no pass holds the admission, and refuses passes meanwhile", async () => {
