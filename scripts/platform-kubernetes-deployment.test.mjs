@@ -784,8 +784,8 @@ describe("platform Kubernetes deployment", () => {
     expect(calls.at(-1).args[0]).toBe("delete");
   });
 
-  // Advisory run 49042648714: the seed finished 483 s after the Job was created, past its 480 s active deadline.
-  // The Job had already counted the failed pod but had not yet written its Failed condition.
+  // Advisory run 49042648714: the seed printed success 483 s after the Job was created, near its 480 s active
+  // deadline, and the Job had counted a failed pod with no Failed condition yet.
   it.each([
     [
       "a FailureTarget condition",
@@ -802,10 +802,29 @@ describe("platform Kubernetes deployment", () => {
       },
       "DeadlineExceeded",
     ],
-    ["an elapsed active deadline", { failed: 1, startTime: "2026-12-12T23:57:55Z" }, "DeadlineExceeded"],
+    [
+      "a Failed condition",
+      {
+        failed: 1,
+        conditions: [
+          {
+            type: "Failed",
+            status: "True",
+            reason: "DeadlineExceeded",
+            message: "Job was active longer than specified deadline",
+          },
+        ],
+      },
+      "DeadlineExceeded",
+    ],
+    [
+      "a failed pod observed after the active deadline",
+      { failed: 1, startTime: "2026-12-12T23:57:55Z" },
+      "container-exited",
+    ],
     ["a failed pod before the active deadline", { failed: 1, startTime: "2026-12-13T00:05:00Z" }, "container-exited"],
     ["a failed pod with no start time", { failed: 1 }, "container-exited"],
-  ])("reports the scenario seed Job failure reason from %s", async (_label, status, reason) => {
+  ])("reports the scenario seed Job failure reason from %s", async (label, status, reason) => {
     const failure = await runScenarioSeedOnKubernetes({
       release: "chase-sets-platform",
       namespace: "chase-sets-platform",
@@ -829,6 +848,10 @@ describe("platform Kubernetes deployment", () => {
     expect(failure).toBeInstanceOf(Error);
     expect(failure.evidence).toMatchObject({ result: "failure", reason });
     expect(failure.message).toContain(`failed: ${reason}`);
+    // A runner-clock comparison is only a note; it never becomes the recorded reason.
+    const unconfirmed = "active deadline of 480s had elapsed when observed; termination cause not confirmed";
+    if (label === "a failed pod observed after the active deadline") expect(failure.message).toContain(unconfirmed);
+    else expect(failure.message).not.toContain(unconfirmed);
   });
 
   it("leaves run-specific quiesce access in place when a Job is still active at CLI timeout", async () => {

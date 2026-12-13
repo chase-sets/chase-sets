@@ -384,7 +384,8 @@ jobs:
             exit 1
           fi
           # The seed Job's active deadline is this timeout less 60 seconds. Recent successful seeds finish 7 to 8
-          # minutes after the Job is created, so a 9-minute timeout (8-minute deadline) killed one that had finished.
+          # minutes after the Job is created; with a 9-minute timeout (8-minute deadline) a seed that printed success
+          # near the deadline was then reported failed, most likely by the deadline.
           pnpm run platform:kubernetes-deployment -- scenario-seed \
             --image "$PLATFORM_IMAGE_REF" \
             --image-pull-secret chase-sets \

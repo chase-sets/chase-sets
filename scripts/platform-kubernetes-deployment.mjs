@@ -3550,9 +3550,9 @@ export async function runScenarioSeedOnKubernetes(options = {}) {
 }
 
 /**
- * A Job can count its failed pod before it writes the Failed condition. A deadline kill first records a
- * FailureTarget condition, and the Job's own start time and active deadline still identify it when neither
- * condition is visible yet.
+ * Only the Job's own Failed or FailureTarget condition names a termination cause. A Job can count its failed
+ * pod before either is visible; an elapsed active deadline is then noted as unconfirmed, because this runner's
+ * observation time is neither the pod's failure time nor the cluster's clock.
  */
 function scenarioSeedJobFailureCause(job, now) {
   const conditions = job.status?.conditions ?? [];
@@ -3561,14 +3561,14 @@ function scenarioSeedJobFailureCause(job, now) {
   if (recorded?.reason) return { reason: recorded.reason, message: recorded.message ?? "" };
   const startedAt = Date.parse(job.status?.startTime ?? "");
   const deadlineSeconds = job.spec?.activeDeadlineSeconds;
-  if (
-    Number.isFinite(startedAt) &&
-    Number.isSafeInteger(deadlineSeconds) &&
-    now >= startedAt + deadlineSeconds * 1000
-  ) {
-    return { reason: "DeadlineExceeded", message: `Job was active longer than its ${deadlineSeconds}s deadline` };
-  }
-  return { reason: "container-exited", message: "" };
+  const deadlineElapsed =
+    Number.isFinite(startedAt) && Number.isSafeInteger(deadlineSeconds) && now >= startedAt + deadlineSeconds * 1000;
+  return {
+    reason: "container-exited",
+    message: deadlineElapsed
+      ? `(active deadline of ${deadlineSeconds}s had elapsed when observed; termination cause not confirmed)`
+      : "",
+  };
 }
 
 /**
