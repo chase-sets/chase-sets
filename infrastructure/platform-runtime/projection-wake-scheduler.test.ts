@@ -217,23 +217,62 @@ describe("delegated projection wakes", () => {
     }
     expect(f.port.run).toHaveBeenCalledTimes(2);
   });
-  it("cancels a stalled durable read on stop and on the pass limit without a receipt", async () => {
-    const f = selectedProjection();
+  it("reports an uncertain drain while an abandoned read or publication can still land", async () => {
     const stalled = new Promise<never>(() => {});
-    const group = f.group as { refreshStatus: typeof f.group.refreshStatus };
-    const ordinary = group.refreshStatus;
-    group.refreshStatus = () => stalled;
-    const pass = f.dispatch.pass();
-    await expect(f.dispatch.stop()).resolves.toBeUndefined();
-    await expect(pass).rejects.toThrow("handback");
-    group.refreshStatus = ordinary;
+    for (const phase of ["read", "publication"] as const) {
+      const f = selectedProjection();
+      let begin!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        begin = resolve;
+      });
+      if (phase === "read") {
+        const group = f.group as { refreshStatus: typeof f.group.refreshStatus };
+        group.refreshStatus = () => {
+          begin();
+          return stalled;
+        };
+      } else
+        f.publish.mockImplementation(() => {
+          begin();
+          return stalled;
+        });
+      const pass = f.dispatch.pass();
+      await entered;
+      expect(await f.dispatch.stop()).toBe(false);
+      await expect(pass).rejects.toThrow("handback");
+    }
+    const quiet = selectedProjection();
+    await quiet.dispatch.pass();
+    expect(await quiet.dispatch.stop()).toBe(true);
+  });
+  it("releases a cancelled queued caller at once and never runs its pass", async () => {
+    const f = selectedProjection();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.port.run.mockImplementationOnce(async () => {
+      await gate;
+      return f.applied(10n);
+    });
+    const running = f.dispatch.pass();
+    const cancel = new AbortController();
+    const queued = f.dispatch.pass({ signal: cancel.signal });
+    cancel.abort();
+    await expect(queued).rejects.toThrow("unavailable");
+    release();
+    await running;
+    expect(await f.dispatch.stop()).toBe(true);
+    expect(f.port.run).toHaveBeenCalledTimes(1);
+  });
+  it("bounds a stalled durable readback by the pass limit without a receipt", async () => {
     vi.useFakeTimers();
     try {
       const g = selectedProjection();
       const gGroup = g.group as { refreshStatus: typeof g.group.refreshStatus };
       g.port.run.mockImplementation(async () => {
         const reply = g.applied(10n);
-        gGroup.refreshStatus = () => stalled;
+        gGroup.refreshStatus = () => new Promise<never>(() => {});
         return reply;
       });
       const result = g.runner.runOnce();
@@ -246,23 +285,57 @@ describe("delegated projection wakes", () => {
       vi.useRealTimers();
     }
   });
-  it("does not complete a wake whose deadline passed during readiness recording", async () => {
-    vi.useFakeTimers();
-    try {
-      const f = selectedProjection();
-      const record = f.store.store.recordCheckpointReady;
-      f.store.store.recordCheckpointReady = async (input) => {
-        await new Promise<void>((resolve) => setTimeout(resolve, 331_000));
-        return record(input);
-      };
-      const result = f.runner.runOnce();
-      await vi.advanceTimersByTimeAsync(332_000);
-      await result;
-      expect(f.store.completions).toEqual([]);
-      expect(f.store.failures).toHaveLength(1);
-    } finally {
-      vi.useRealTimers();
-    }
+  it.each(["readiness", "completion"] as const)(
+    "abandons a wake whose %s write outlives the deadline and never renews past it",
+    async (phase) => {
+      vi.useFakeTimers();
+      try {
+        const f = selectedProjection();
+        const stalled = () => new Promise<never>(() => {});
+        if (phase === "readiness") f.store.store.recordCheckpointReady = stalled;
+        else f.store.store.completeProjectionWakeIntent = stalled;
+        const ends: number[] = [];
+        const renew = f.store.store.renewProjectionWakeIntent;
+        f.store.store.renewProjectionWakeIntent = (input) => {
+          ends.push(Date.now() + input.claimTtlMs);
+          return renew(input);
+        };
+        const startedAt = Date.now();
+        const result = f.runner.runOnce();
+        await vi.advanceTimersByTimeAsync(331_000);
+        await result;
+        const renewed = f.store.renewals.length;
+        expect(renewed).toBeGreaterThan(300);
+        // The claim is renewed right up to, and never past, the delegated deadline.
+        expect(Math.max(...ends)).toBe(startedAt + 330_000);
+        expect(f.lost).toHaveBeenCalledOnce();
+        expect([f.store.completions, f.store.failures, f.store.deferrals]).toEqual([[], [], []]);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(f.store.renewals).toHaveLength(renewed);
+        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(330_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it("stops the pump while its readiness write is still held", async () => {
+    const f = selectedProjection();
+    let begin!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
+    f.store.store.recordCheckpointReady = () => {
+      begin();
+      return new Promise<never>(() => {});
+    };
+    const pump = startProjectionDispatchPump({
+      dispatch: f.dispatch,
+      workSignalStore: f.store.store,
+      pollIntervalMs: 60000,
+      onFailure: vi.fn(),
+    });
+    await entered;
+    expect(await pump.stop()).toBe(true);
   });
   it("defers contention without charging or publishing", async () => {
     const f = selectedProjection();

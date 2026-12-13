@@ -5,7 +5,7 @@ import type { ProjectionRunContext, ProjectorRunResult } from "@chase-sets/event
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PlatformControlPlane } from "./control-plane";
-import { deadlineSignal, ProjectionDispatchBusyError, type ProjectionDispatch } from "./projection-dispatch";
+import { deadlineSignal, ProjectionDispatchBusyError, raceAbort, type ProjectionDispatch } from "./projection-dispatch";
 import {
   createPostgresWorkSignalWaiter,
   type PostgresWorkSignalNotification,
@@ -42,6 +42,8 @@ export const DEFAULT_PROJECTION_WAKE_UNKNOWN_TARGET_RETRY_MS = 30_000;
 export const DEFAULT_PROJECTION_WAKE_REVISION_STALE_RETRY_MS = 30_000;
 export const DEFAULT_PROJECTION_WAKE_MAX_ATTEMPTS = 10;
 export const DEFAULT_WORK_SIGNAL_CLEANUP_INTERVAL_MS = 60_000;
+// Two serialized delegated passes (165 s each) per claim.
+const DELEGATED_WAKE_DEADLINE_MS = 330_000;
 export const DEFAULT_PROJECTION_WAKE_PUSH_DISPATCH_WAIT_TIMEOUT_MS = 60_000;
 
 export type ProjectionWakeSchedulerStore = Pick<
@@ -288,22 +290,25 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     outcome: "ran" | "already-satisfied",
     claimedAtMs: number,
     check?: () => void,
+    guard: <T>(work: Promise<T>) => Promise<T> = (work) => work,
   ): Promise<ProcessedWakeIntentOutcome> => {
     check?.();
     try {
-      await options.workSignalStore.recordCheckpointReady({
-        checkpointKey: intent.checkpointKey,
-        sourceContextName: intent.sourceContextName,
-        targetContextName: intent.targetContextName,
-        projectionName: intent.projectionName,
-        readyPosition: checkpointPosition,
-        correlationId: intent.correlationId,
-        metadata: {
-          recordedBy: PROJECTION_WAKE_SCHEDULER_RUNNER_PREFIX,
-          wakeIntentId: intent.wakeIntentId,
-          origin: intent.origin,
-        },
-      });
+      await guard(
+        options.workSignalStore.recordCheckpointReady({
+          checkpointKey: intent.checkpointKey,
+          sourceContextName: intent.sourceContextName,
+          targetContextName: intent.targetContextName,
+          projectionName: intent.projectionName,
+          readyPosition: checkpointPosition,
+          correlationId: intent.correlationId,
+          metadata: {
+            recordedBy: PROJECTION_WAKE_SCHEDULER_RUNNER_PREFIX,
+            wakeIntentId: intent.wakeIntentId,
+            origin: intent.origin,
+          },
+        }),
+      );
     } catch (error) {
       options.observer?.checkpointReadinessRecordFailed?.({ ...event, error });
     }
@@ -314,11 +319,13 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       return "claim-lost";
     }
 
-    const completion = await options.workSignalStore.completeProjectionWakeIntent({
-      wakeIntentId: intent.wakeIntentId,
-      claimOwnerId: requireClaimOwnerId(intent),
-      claimFencingToken: intent.claimFencingToken,
-    });
+    const completion = await guard(
+      options.workSignalStore.completeProjectionWakeIntent({
+        wakeIntentId: intent.wakeIntentId,
+        claimOwnerId: requireClaimOwnerId(intent),
+        claimFencingToken: intent.claimFencingToken,
+      }),
+    );
     check?.();
     if (completion === "lost") {
       options.observer?.wakeIntentClaimLost?.(event);
@@ -369,6 +376,13 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     let wakeClaimRenewalStopped = false;
     let wakeClaimRenewalInFlight = false;
     const wakeClaimAbortController = new AbortController();
+    // Delegated writes stop waiting once the claim is lost or abandoned.
+    const guard = <T>(work: Promise<T>) =>
+      raceAbort(
+        work,
+        wakeClaimAbortController.signal,
+        () => new ProjectionWakeIntentClaimLostError(intent.wakeIntentId),
+      );
     const abortFromParent = () => {
       wakeClaimActive = false;
       wakeClaimAbortController.abort();
@@ -390,13 +404,18 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
         throw new ProjectionWakeIntentClaimLostError(intent.wakeIntentId);
       }
     };
+    // A delegated wake never extends its claim past its deadline, so a durable
+    // completion arriving later is rejected by the claim itself.
+    let renewTtlMs = () => claimTtlMs;
     const renewWakeClaim = async () => {
       throwIfWakeClaimLost();
+      const ttlMs = renewTtlMs();
+      if (ttlMs <= 0) return;
       const renewed = await options.workSignalStore.renewProjectionWakeIntent({
         wakeIntentId: intent.wakeIntentId,
         claimOwnerId: requireClaimOwnerId(intent),
         claimFencingToken: intent.claimFencingToken!,
-        claimTtlMs,
+        claimTtlMs: ttlMs,
       });
       if (!renewed) {
         wakeClaimActive = false;
@@ -426,13 +445,22 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       if (dispatch) {
         // Keep renewal running through preflight, IPC, durable refresh and
         // completion. A coalesced later horizon belongs to the next claim.
-        const deadline = deadlineSignal(330_000);
+        const deadlineAtMs = Date.now() + DELEGATED_WAKE_DEADLINE_MS;
+        renewTtlMs = () => Math.min(claimTtlMs, deadlineAtMs - Date.now());
+        const deadline = deadlineSignal(DELEGATED_WAKE_DEADLINE_MS);
         clearDeadline = deadline.clear;
-        const signal = AbortSignal.any([wakeClaimAbortController.signal, deadline.signal]);
-        const check = () => {
-          throwIfWakeClaimLost();
-          if (signal.aborted) throw new Error("Delegated wake deadline exceeded.");
-        };
+        // At the deadline the claim is abandoned: renewal stops and every wait
+        // below is released. The capped claim then lapses on its own.
+        deadline.signal.addEventListener(
+          "abort",
+          () => {
+            wakeClaimRenewalStopped = true;
+            abortFromParent();
+          },
+          { once: true },
+        );
+        const signal = wakeClaimAbortController.signal;
+        const check = throwIfWakeClaimLost;
         check();
         if (
           !intent.claimFencingToken ||
@@ -455,13 +483,16 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
               pass.kind === "applied" ? "ran" : "already-satisfied",
               claimedAtMs,
               check,
+              guard,
             );
           }
           if (pass.kind === "contended") {
-            const deferred = await deferIntent(intent, deferredRetryMs, {
-              reason: "projection-group-lease-busy",
-              workerId: options.workerId,
-            });
+            const deferred = await guard(
+              deferIntent(intent, deferredRetryMs, {
+                reason: "projection-group-lease-busy",
+                workerId: options.workerId,
+              }),
+            );
             check();
             if (!deferred) throw new ProjectionWakeIntentClaimLostError(intent.wakeIntentId);
             options.observer?.wakeIntentDeferred?.({ ...event, retryAfterMs: deferredRetryMs });
@@ -470,14 +501,16 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
           if (position > pass.before.position && runs + 1 < maxRunsPerClaim) continue;
           const progressed = position > initial;
           const retryAfterMs = progressed ? deferredRetryMs : computeRetryBackoffMs(intent.attemptCount);
-          const failed = await failIntent(intent, retryAfterMs, {
-            reason: progressed ? "checkpoint-progressing" : "checkpoint-not-ready",
-            checkpointPosition: String(position),
-            requiredPosition: String(requiredPosition),
-            blockedStreamCount: status.blockedStreamCount,
-            poisonEventCount: status.poisonEventCount,
-            workerId: options.workerId,
-          });
+          const failed = await guard(
+            failIntent(intent, retryAfterMs, {
+              reason: progressed ? "checkpoint-progressing" : "checkpoint-not-ready",
+              checkpointPosition: String(position),
+              requiredPosition: String(requiredPosition),
+              blockedStreamCount: status.blockedStreamCount,
+              poisonEventCount: status.poisonEventCount,
+              workerId: options.workerId,
+            }),
+          );
           check();
           if (!failed) throw new ProjectionWakeIntentClaimLostError(intent.wakeIntentId);
           options.observer?.wakeIntentNotReady?.({ ...event, retryAfterMs });
@@ -560,10 +593,12 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       if (dispatch && error instanceof ProjectionDispatchBusyError) {
         // Another pass is already queued locally; this claim never reached the host.
         if (
-          !(await deferIntent(intent, deferredRetryMs, {
-            reason: "projection-group-lease-busy",
-            workerId: options.workerId,
-          }))
+          !(await guard(
+            deferIntent(intent, deferredRetryMs, {
+              reason: "projection-group-lease-busy",
+              workerId: options.workerId,
+            }),
+          ).catch(() => false))
         ) {
           options.observer?.wakeIntentClaimLost?.(event);
           return "claim-lost";
@@ -585,11 +620,12 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
 
       const retryAfterMs = computeRetryBackoffMs(intent.attemptCount);
       const failure = dispatch ? new Error("Projection host pass not confirmed.") : error;
-      const recorded = await failIntent(intent, retryAfterMs, {
+      const failing = failIntent(intent, retryAfterMs, {
         reason: "projection-run-failed",
         message: failure instanceof Error ? failure.message : String(failure),
         workerId: options.workerId,
       });
+      const recorded = dispatch ? await guard(failing).catch(() => false) : await failing;
       if (dispatch && (!recorded || !wakeClaimActive)) {
         options.observer?.wakeIntentClaimLost?.(event);
         return "claim-lost";

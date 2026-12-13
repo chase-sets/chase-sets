@@ -32,11 +32,11 @@ export function deadlineSignal(ms: number) {
   return { signal: controller.signal, clear: () => clearTimeout(timer) };
 }
 
-// Rejects on abort even if the database call stalls. A detached read changes
-// nothing; a detached publication still loses to any newer fence.
-function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+// Stops waiting on abort. The work itself is not cancelled; callers that need
+// quiescence must account for it separately.
+export function raceAbort<T>(work: Promise<T>, signal: AbortSignal, reason: () => Error): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(new Error("Unverified projection dispatch; handback required."));
+    const abort = () => reject(reason());
     if (signal.aborted) abort();
     signal.addEventListener("abort", abort, { once: true });
     work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
@@ -104,6 +104,17 @@ export function createProjectionDispatch(
   }
   assertBound(input.projectionGroups);
   const drain = new AbortController();
+  // Database calls this dispatcher stopped waiting for but could not cancel.
+  // stop() reports an uncertain drain until every one has settled.
+  let detached = 0;
+  function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+    detached++;
+    work.then(
+      () => detached--,
+      () => detached--,
+    );
+    return raceAbort(work, signal, () => new Error("Unverified projection dispatch; handback required."));
+  }
   let generation: string | undefined;
   let lastPosition = 0n;
   let lastToken = 0n;
@@ -223,16 +234,22 @@ export function createProjectionDispatch(
       () => undefined,
       () => undefined,
     );
-    return result;
+    // A queued caller stops waiting as soon as it is cancelled; its callback
+    // later refuses at its first check without touching the host.
+    return admission.signal
+      ? raceAbort(result, admission.signal, () => new Error("Projection dispatch unavailable."))
+      : result;
   }
   return Object.freeze({
     group,
     binding,
     assertBound,
     pass,
-    stop: () => {
+    /** Resolves true only when no abandoned database call can still land. */
+    stop: async () => {
       drain.abort();
-      return tail;
+      await tail;
+      return detached === 0;
     },
   });
 }

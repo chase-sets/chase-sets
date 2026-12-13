@@ -28,7 +28,7 @@ import {
   type ProjectionOperationRecord,
 } from "./control-plane";
 import { randomUUID } from "node:crypto";
-import { ProjectionDispatchBusyError, type ProjectionDispatch } from "./projection-dispatch";
+import { ProjectionDispatchBusyError, raceAbort, type ProjectionDispatch } from "./projection-dispatch";
 export {
   createProjectionDispatch,
   ProjectionDispatchBusyError,
@@ -465,7 +465,13 @@ export function startProjectionDispatchPump(
       const result = await options.dispatch.pass({ signal: controller.signal });
       if (controller.signal.aborted) return;
       if (result.kind === "applied") {
-        await record(result.after.snapshot, result.before.snapshot);
+        // Readiness reports a durable checkpoint already confirmed above, so a
+        // write still in flight after stop() cannot advertise anything false.
+        await raceAbort(
+          record(result.after.snapshot, result.before.snapshot),
+          controller.signal,
+          () => new Error("Projection dispatch pump stopped."),
+        );
         failures = 0;
         if (result.processed > 0) delay = 1;
       } else failures++;
@@ -486,11 +492,13 @@ export function startProjectionDispatchPump(
   }
   current = tick();
   return {
+    /** Resolves true only when the dispatcher confirmed a quiescent drain. */
     stop: async () => {
       controller.abort();
       clearTimeout(timer);
-      await options.dispatch.stop();
+      const drained = await options.dispatch.stop();
       await current;
+      return drained;
     },
   };
 }
