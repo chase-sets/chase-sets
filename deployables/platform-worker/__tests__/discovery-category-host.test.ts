@@ -1,0 +1,291 @@
+import { EventEmitter } from "node:events";
+import { mkdtemp, readdir, readFileSync, rm, stat } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import ts from "@chase-sets/typescript-compiler-api";
+import { afterEach, describe, expect, it } from "vitest";
+import { categoryHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { loadDiscoveryCategoryHostMode } from "../src/config";
+import {
+  DISCOVERY_CATEGORY_PROJECTION_BINDING,
+  categoryHostEnvironment,
+  categoryHostTarget,
+  categoryHostTargets,
+  createDiscoveryCategoryDispatch,
+  readDeployedCategoryHostBuild,
+  startDiscoveryCategoryHost,
+} from "../src/discovery-category-host";
+
+const url = (role: string, db: string, host = "private-db.example.ondigitalocean.com:25060") =>
+  `postgresql://${role}:s3cret-value@${host}/${db}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
+const urls = {
+  catalog: url("cs_production_catalog", "chase_sets_production_catalog"),
+  discovery: url("cs_production_discovery", "chase_sets_production_discovery"),
+  control: url("cs_production_control", "chase_sets_production_control"),
+};
+const build = "src-" + "a".repeat(40);
+const logger = { info: () => {}, warn: () => {}, error: () => {} };
+const temporary: string[] = [];
+
+async function socketRoot() {
+  const dir = await promisify(mkdtemp)(join(tmpdir(), "category-host-test-"));
+  temporary.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  for (const dir of temporary.splice(0)) await promisify(rm)(dir, { recursive: true, force: true });
+});
+
+class FakeChild extends EventEmitter {
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  readonly signals: string[] = [];
+  constructor(readonly env: Record<string, string>) {
+    super();
+  }
+  kill(signal: NodeJS.Signals) {
+    this.signals.push(signal);
+    return true;
+  }
+  exit(code: number) {
+    this.exitCode = code;
+    this.emit("exit", code, null);
+  }
+}
+
+function fakeSpawn() {
+  const children: FakeChild[] = [];
+  const spawnProcess = ((_binary: string, _args: string[], options: { env: Record<string, string> }) => {
+    const child = new FakeChild(options.env);
+    children.push(child);
+    return child;
+  }) as unknown as typeof import("node:child_process").spawn;
+  return { children, spawnProcess };
+}
+
+describe("Discovery category host configuration", () => {
+  it("derives each binding from its context URL without exposing it", () => {
+    expect(categoryHostTarget(urls.catalog).database).toEqual({
+      database: "chase_sets_production_catalog",
+      schema: "public",
+      role: "cs_production_catalog",
+      server: "private-db.example.ondigitalocean.com:25060",
+    });
+    expect(categoryHostTarget(url("r", "d", "db.internal")).database.server).toBe("db.internal:5432");
+    for (const bad of [undefined, "", "not a url", "mysql://u:p@h/d", "postgresql://u@h/d"]) {
+      let message = "";
+      try {
+        categoryHostTarget(bad);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message, String(bad)).toBe("Discovery category host configuration refused.");
+    }
+  });
+
+  it("refuses shared roles or databases, as the host would", () => {
+    expect(() => categoryHostTargets(urls)).not.toThrow();
+    expect(() => categoryHostTargets({ ...urls, control: urls.catalog })).toThrow("refused");
+    expect(() =>
+      categoryHostTargets({ ...urls, control: url("cs_production_control", "chase_sets_production_catalog") }),
+    ).toThrow("refused");
+    expect(() => categoryHostTargets({ ...urls, discovery: undefined })).toThrow("refused");
+  });
+
+  it("gives the host only its socket and three bindings", () => {
+    const env = categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls));
+    expect(Object.keys(env).sort()).toEqual(
+      [
+        "DISCOVERY_CATEGORY_SOCKET",
+        ...["CATALOG", "DISCOVERY", "CONTROL"].flatMap((name) =>
+          ["URL", "ROLE", "DATABASE", "SCHEMA"].map((key) => `DISCOVERY_CATEGORY_${name}_${key}`),
+        ),
+      ].sort(),
+    );
+    expect(env.DISCOVERY_CATEGORY_CONTROL_URL).toBe(urls.control);
+    expect(env.DISCOVERY_CATEGORY_CATALOG_SCHEMA).toBe("public");
+  });
+
+  it("accepts only an image build id, never an unversioned host", async () => {
+    const read = (value: string) => (async () => value) as never;
+    await expect(readDeployedCategoryHostBuild("f", read(build + "\n"))).resolves.toBe(build);
+    for (const value of ["unversioned", "src-abc", "src-" + "A".repeat(40), ""]) {
+      await expect(readDeployedCategoryHostBuild("f", read(value)), value).rejects.toThrow("refused");
+    }
+  });
+
+  it("produces a fingerprint the dispatcher accepts for the derived bindings", () => {
+    const targets = categoryHostTargets(urls);
+    const line = categoryHostFingerprint({
+      build,
+      binding: DISCOVERY_CATEGORY_PROJECTION_BINDING,
+      databases: {
+        catalog: targets.catalog.database,
+        discovery: targets.discovery.database,
+        control: targets.control.database,
+      },
+    });
+    expect(line).toContain(
+      "catalog=chase_sets_production_catalog.public.cs_production_catalog@private-db.example.ondigitalocean.com:25060",
+    );
+    expect(line).not.toContain("s3cret");
+  });
+
+  it("refuses a dispatcher when the worker does not host the exact category group", () => {
+    expect(() =>
+      createDiscoveryCategoryDispatch({
+        projectionGroups: [],
+        host: { build, socket: "/tmp/none.sock", databases: hostDatabases() },
+        control: { query: async () => ({ rows: [] }) } as never,
+      }),
+    ).toThrow("Unverified projection dispatch");
+  });
+
+  it("reads the selector as off by default and refuses anything but off or native", () => {
+    expect(loadDiscoveryCategoryHostMode(undefined)).toBe("off");
+    expect(loadDiscoveryCategoryHostMode(" ")).toBe("off");
+    expect(loadDiscoveryCategoryHostMode("native")).toBe("native");
+    expect(() => loadDiscoveryCategoryHostMode("on")).toThrow("off or native");
+  });
+});
+
+function hostDatabases() {
+  const targets = categoryHostTargets(urls);
+  return { catalog: targets.catalog.database, discovery: targets.discovery.database, control: targets.control.database };
+}
+
+describe("Discovery category host supervisor", () => {
+  it("runs the host in a private directory, restarts it after an exit and drains it on stop", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger,
+      spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    expect(host.build).toBe(build);
+    const [directory] = await promisify(readdir)(root).then((names) => names.filter((n) => n.startsWith("chase")));
+    expect(host.socket).toBe(join(root, directory!, "host.sock"));
+    if (process.platform !== "win32") {
+      expect((await promisify(stat)(join(root, directory!))).mode & 0o777).toBe(0o700);
+    }
+    expect(children).toHaveLength(1);
+    expect(children[0]!.env.DISCOVERY_CATEGORY_SOCKET).toBe(host.socket);
+
+    children[0]!.exit(1);
+    await waitFor(() => children.length === 2, 5_000);
+
+    const stopping = host.stop();
+    expect(children[1]!.signals).toEqual(["SIGTERM"]);
+    children[1]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+    expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
+  });
+
+  it("does not restart a host after stop and reports an unclean exit", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger,
+      spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    const stopping = host.stop();
+    children[0]!.exit(1);
+    await expect(stopping).resolves.toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(children).toHaveLength(1);
+  });
+
+  it("refuses to start without a deployed build or with unusable bindings", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const file = join(root, "build");
+    await import("node:fs/promises").then(({ writeFile }) => writeFile(file, "unversioned\n"));
+    await expect(startDiscoveryCategoryHost({ urls, logger, spawnProcess, socketRoot: root, buildFile: file })).rejects.toThrow(
+      "refused",
+    );
+    await expect(
+      startDiscoveryCategoryHost({
+        urls: { ...urls, catalog: undefined },
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+      }),
+    ).rejects.toThrow("refused");
+    expect(children).toHaveLength(0);
+  });
+});
+
+async function buildFile(root: string) {
+  const file = join(root, "build");
+  await import("node:fs/promises").then(({ writeFile }) => writeFile(file, build + "\n"));
+  return file;
+}
+
+async function waitFor(condition: () => boolean, timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("condition not met");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+describe("platform-worker category host wiring", () => {
+  const mainSource = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const source = ts.createSourceFile("main.ts", mainSource, ts.ScriptTarget.ES2022, true);
+  const calls = new Map<string, ts.CallExpression[]>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      calls.set(node.expression.text, [...(calls.get(node.expression.text) ?? []), node]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  const spreadsDispatch = (call: ts.CallExpression) =>
+    call.arguments.some(
+      (argument) =>
+        ts.isObjectLiteralExpression(argument) &&
+        argument.properties.some(
+          (property) =>
+            ts.isSpreadAssignment(property) &&
+            property.expression.getText(source).replace(/\s+/gu, " ") ===
+              "(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {})",
+        ),
+    );
+
+  it("hands the one dispatcher to polling, operations and wakes", () => {
+    for (const name of [
+      "collectWorkerRunners",
+      "collectProjectionOperationRunners",
+      "createProjectionWakeSchedulerRunners",
+    ]) {
+      expect(calls.get(name)?.length, name).toBe(1);
+      expect(spreadsDispatch(calls.get(name)![0]!), name).toBe(true);
+    }
+    expect(calls.get("startProjectionDispatchPump")).toHaveLength(1);
+  });
+
+  it("stops the dispatcher after the runner loops and before the host", () => {
+    const drain = mainSource.slice(mainSource.indexOf("onDrainStart:"), mainSource.indexOf("onShutdown:"));
+    const loops = drain.indexOf("stopRunnerLoops(");
+    const pump = drain.indexOf("discoveryCategoryPump.stop()");
+    const host = drain.indexOf("discoveryCategoryHost.stop()");
+    expect(loops).toBeGreaterThan(0);
+    expect(pump).toBeGreaterThan(loops);
+    expect(host).toBeGreaterThan(pump);
+  });
+
+  it("never accepts an unversioned host in deployed wiring", () => {
+    for (const file of ["../src/main.ts", "../src/discovery-category-host.ts"]) {
+      expect(readFileSync(new URL(file, import.meta.url), "utf8"), file).not.toMatch(/allowUnversioned/u);
+    }
+  });
+});

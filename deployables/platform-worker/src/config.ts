@@ -103,6 +103,11 @@ export type PlatformWorkerConfig = Readonly<{
   projectionWakeScheduler: PlatformWorkerProjectionWakeSchedulerConfig;
   projectionWakeRelay: PlatformWorkerProjectionWakeRelayConfig;
   projectionWakeDisabledProjections: readonly string[];
+  /**
+   * Which runtime serves the Discovery category projection. `off` keeps the
+   * TypeScript group; `native` hands it to the image's Rust host (#12455).
+   */
+  discoveryCategoryHost: "off" | "native";
   paymentReconciliationIntervalMs: number | null;
   paymentDeadlineSweepIntervalMs: number | null;
   channelsConnectorLivenessSweepIntervalMs: number | null;
@@ -480,6 +485,7 @@ export function loadConfig(): PlatformWorkerConfig {
       failureBackoffMaxMs: getPositiveNumberEnv("WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS", 60_000),
     },
     projectionWakeDisabledProjections: getProjectionKeyListEnv("WORKER_WAKE_DISABLED_PROJECTIONS"),
+    discoveryCategoryHost: loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
     paymentDeadlineSweepIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_DEADLINE_SWEEP_INTERVAL_MS", 60_000),
     channelsConnectorLivenessSweepIntervalMs: getOptionalPositiveNumberEnv(
@@ -725,3 +731,11 @@ function getUserIdListEnv(name: string): readonly string[] {
   return userIds.sort((left, right) => left.localeCompare(right));
 }
 import { loadCatalogProviderSendWindowEnabled } from "@chase-sets/platform-runtime/config-schema";
+
+export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_DISCOVERY_CATEGORY_HOST must be off or native.");
+  }
+  return mode;
+}
