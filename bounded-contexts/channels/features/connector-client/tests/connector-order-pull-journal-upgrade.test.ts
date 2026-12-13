@@ -68,7 +68,12 @@ describe("connector-order-pull-journal-upgrade", () => {
       expect(await journal.read(f.connectionId)).toEqual(f.snapshot);
       const db = await openConnectorDatabase(f.indexedDB);
       expect(db.version).toBe(connectorDatabaseVersion);
-      expect([...db.objectStoreNames]).toEqual(["operation-attempts", "raw-exports", "reservations"]);
+      expect([...db.objectStoreNames]).toEqual([
+        "operation-attempts",
+        "raw-exports",
+        "replay-receipts",
+        "reservations",
+      ]);
       db.close();
     }
   });

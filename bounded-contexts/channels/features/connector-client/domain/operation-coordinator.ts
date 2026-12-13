@@ -23,6 +23,7 @@ import {
   assertTotalResult,
   browserPayloadDigest,
   identifier,
+  journalLimit,
   nextRevision,
   parseExecutorResult,
   parseOperationClaim,
@@ -112,6 +113,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     ),
   );
   const readyToShipCanary = [...executors.values()].some((executor) => executor.readyToShipCanary);
+  const canBatch = [...executors.values()].some((executor) =>
+    executor.accepts.some(([kind]) => kind === "publish" || kind === "update" || kind === "delist"),
+  );
   const origin = new URL(ports.platformOrigin);
   if (
     origin.origin !== ports.platformOrigin ||
@@ -827,9 +831,25 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
         if (input.reason === "unpair" || (await authority(input)) !== "paired-idle") break;
+        state = await journal.read(input.connectionId);
+        if (state.members.length >= 64) {
+          const archive = state.reservations.filter(
+            (row) =>
+              row.phase === "acked" &&
+              !row.reservationId.startsWith(canaryReservationPrefix) &&
+              // A later generation may rebind an abandonment that never reached dispatch.
+              !row.reportEnvelope?.outcomes.some((result) => result.outcome.kind === "abandoned") &&
+              (!row.stagedImport || row.stagedImport.state === "released"),
+          );
+          if (archive.length)
+            await journal.archive(input.connectionId, state, new Set(archive.map((row) => row.reservationId)));
+        }
+        const available = await journal.capacity(input.connectionId, ports.clock.now());
+        if ((await authority(input)) !== "paired-idle") break;
         const response = await request(input, "claim", {
-          ...(capabilities.length ? { capabilities } : {}),
-          ...(readyToShipCanary ? { readyToShipCanary: true } : {}),
+          ...(available && capabilities.length ? { capabilities } : {}),
+          ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
+          ...(available === 0 || (canBatch && available < journalLimit) ? { maxOperations: available } : {}),
         });
         if (!response.ok)
           return {
@@ -867,6 +887,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           if (error instanceof OperationProtocolError && error.code === "incomplete-authority") throw error;
           refuse();
         }
+        if (claim.operations.length > available) return { outcome: "unknown" };
         if (seen.has(claim.reservationId)) break;
         seen.add(claim.reservationId);
         state = await journal.read(input.connectionId);

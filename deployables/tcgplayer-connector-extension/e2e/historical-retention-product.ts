@@ -12,7 +12,7 @@ import { platformOrigin } from "../__tests__/harness/origins";
 import { synthetic } from "./loopback-platform";
 
 /** The product connector database version; a synthetic newer owner is one above it. */
-export const currentSchemaVersion = 4;
+export const currentSchemaVersion = 5;
 import { parseReplacementRecord } from "../__tests__/support/replacement-record";
 import type { BundleIdentity } from "./extension-installation";
 
@@ -132,7 +132,7 @@ export function installUpgradeObserver() {
   };
 }
 
-export const currentStores = ["operation-attempts", "raw-exports", "reservations"];
+export const currentStores = ["operation-attempts", "raw-exports", "replay-receipts", "reservations"];
 export function assertUpgradeWitness(
   state: {
     identity: { bundle: BundleIdentity | null };

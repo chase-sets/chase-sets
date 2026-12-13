@@ -15,9 +15,11 @@ import {
 } from "../domain/operation-protocol";
 
 export const connectorDatabaseName = "connector-raw-exports";
-// Version 4 admits live-export journal rows; an older client opening it refuses as upgrade-required.
-export const connectorDatabaseVersion = 4;
-export const connectorStores = ["raw-exports", "operation-attempts", "reservations"] as const;
+// Older clients must not dispatch from just the active stores after compaction.
+export const connectorDatabaseVersion = 5;
+const previousStores = ["raw-exports", "operation-attempts", "reservations"] as const;
+export const connectorStores = [...previousStores, "replay-receipts"] as const;
+export const receiptLimit = 160_000;
 
 export function openConnectorDatabase(indexedDB: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -41,8 +43,8 @@ export function openConnectorDatabase(indexedDB: IDBFactory): Promise<IDBDatabas
         (event.oldVersion === 1 &&
           (db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains("raw-exports"))) ||
         (event.oldVersion >= 2 &&
-          (db.objectStoreNames.length !== connectorStores.length ||
-            connectorStores.some((name) => !db.objectStoreNames.contains(name))))
+          (db.objectStoreNames.length !== previousStores.length ||
+            previousStores.some((name) => !db.objectStoreNames.contains(name))))
       ) {
         request.transaction!.abort();
         return;
@@ -53,6 +55,9 @@ export function openConnectorDatabase(indexedDB: IDBFactory): Promise<IDBDatabas
         db.createObjectStore("operation-attempts", { keyPath: ["connectionId", "operationId"] });
         db.createObjectStore("reservations", { keyPath: ["connectionId", "reservationId"] });
       }
+      const receipts = db.createObjectStore("replay-receipts", { keyPath: ["connectionId", "reservationId"] });
+      receipts.createIndex("operation", "operationKeys", { unique: true, multiEntry: true });
+      receipts.createIndex("expires", ["connectionId", "expiresAt"]);
     };
     request.onsuccess = () => {
       clearTimeout(timer);
@@ -120,15 +125,48 @@ export function assertCompleteJournal(journal: OperationJournal): void {
 }
 
 export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDBKeyRange) {
+  const connectionRange = (connectionId: string) => ranges.bound([connectionId], [connectionId, []]);
+
+  async function capacity(connectionId: string, now: number) {
+    const db = await openConnectorDatabase(indexedDB);
+    try {
+      return await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction(["operation-attempts", "replay-receipts"], "readwrite");
+        const receipts = tx.objectStore("replay-receipts");
+        const active = tx.objectStore("operation-attempts").count(connectionRange(connectionId));
+        const expired = receipts.index("expires").getAllKeys(ranges.bound([connectionId], [connectionId, now]), 256);
+        let remaining = 0;
+        expired.onsuccess = () => {
+          for (const key of expired.result) receipts.delete(key);
+          const count = receipts.index("operation").count(connectionRange(connectionId));
+          count.onsuccess = () => {
+            remaining = Math.max(
+              0,
+              Math.min(journalLimit - active.result, receiptLimit - count.result - active.result),
+            );
+          };
+        };
+        tx.onabort = tx.onerror = () => reject(new OperationProtocolError("incomplete-authority"));
+        tx.oncomplete = () => resolve(remaining);
+      });
+    } finally {
+      db.close();
+    }
+  }
+
   async function transaction(
     connectionId: string,
     expected?: OperationJournal,
     replacement?: OperationJournal,
+    archive = false,
   ): Promise<OperationJournal> {
     const db = await openConnectorDatabase(indexedDB);
     try {
       return await new Promise<OperationJournal>((resolve, reject) => {
-        const tx = db.transaction(["operation-attempts", "reservations"], expected ? "readwrite" : "readonly");
+        const tx = db.transaction(
+          ["operation-attempts", "reservations", "replay-receipts"],
+          expected ? "readwrite" : "readonly",
+        );
         let failure: unknown;
         let result: OperationJournal;
         const abort = (error: unknown) => {
@@ -162,6 +200,16 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
             replacement.members.forEach(parseOperationAttempt);
             replacement.reservations.forEach(parseOperationReservation);
             assertCompleteJournal(replacement);
+            const receipts = tx.objectStore("replay-receipts");
+            // Admission races with other workers and compaction. Recheck room and
+            // both identities inside the same transaction as the prepared intent.
+            if (replacement.members.length > result.members.length) {
+              const count = receipts.index("operation").count(connectionRange(connectionId));
+              count.onsuccess = () => {
+                if (count.result + replacement.members.length > receiptLimit)
+                  abort(new OperationProtocolError("incomplete-authority"));
+              };
+            }
             for (const [index, name] of ["operation-attempts", "reservations"].entries()) {
               const store = tx.objectStore(name);
               const before = index === 0 ? result.members : result.reservations;
@@ -172,6 +220,13 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
               for (const row of after) {
                 if (row.connectionId !== connectionId) throw new OperationProtocolError("incomplete-authority");
                 const prior = old.get(id(row));
+                if (!prior) {
+                  const key = [connectionId, id(row)];
+                  const retained = index === 0 ? receipts.index("operation").getKey(key) : receipts.getKey(key);
+                  retained.onsuccess = () => {
+                    if (retained.result !== undefined) abort(new OperationProtocolError("stale-fence"));
+                  };
+                }
                 if (prior && "executorKey" in prior && prior.stagedImport) {
                   if (!("executorKey" in row)) throw new OperationProtocolError("stale-fence");
                   if (
@@ -239,6 +294,15 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
                   (row.phase !== "acked" || row.stagedImport.state !== "released")
                 )
                   throw new OperationProtocolError("stale-fence");
+                if (archive && "executorKey" in row) {
+                  if (row.phase !== "acked") throw new OperationProtocolError("stale-fence");
+                  receipts.add({
+                    connectionId,
+                    reservationId: row.reservationId,
+                    expiresAt: Date.parse(row.ackedAt!) + 86_400_000,
+                    operationKeys: row.memberOperationIds.map((operationId) => [connectionId, operationId]),
+                  });
+                }
                 store.delete([connectionId, key]);
               }
             }
@@ -290,6 +354,17 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
     }
   }
   return {
+    capacity,
+    archive: (connectionId: string, expected: OperationJournal, reservationIds: ReadonlySet<string>) =>
+      transaction(
+        connectionId,
+        expected,
+        {
+          members: expected.members.filter((row) => !reservationIds.has(row.reservationId)),
+          reservations: expected.reservations.filter((row) => !reservationIds.has(row.reservationId)),
+        },
+        true,
+      ),
     read: (connectionId: string) => transaction(connectionId),
     change: (connectionId: string, expected: OperationJournal, replacement: OperationJournal) =>
       transaction(connectionId, expected, replacement),

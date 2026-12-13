@@ -1,4 +1,5 @@
 import {
+  connectorJournalMemberLimit,
   outboundOperationKinds,
   type ClaimedSubjectOutcome,
   type ClaimedSubjectOperation,
@@ -56,7 +57,7 @@ export const operationStates = [
   "acked",
 ] as const;
 export type OperationState = (typeof operationStates)[number];
-export const journalLimit = 4096;
+export const journalLimit = connectorJournalMemberLimit;
 export type ExecutorResult = Readonly<{
   outcomes: readonly ClaimedSubjectOutcome[];
   runSettlement?: ConnectorRunSettlement;

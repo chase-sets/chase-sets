@@ -1,0 +1,136 @@
+import { IDBIndex, IDBObjectStore } from "fake-indexeddb";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { coordinatorFixture } from "./coordinator-test-support";
+import { openConnectorDatabase } from "../integrations/connector-indexeddb";
+
+afterEach(() => vi.restoreAllMocks());
+
+async function batch() {
+  const f = await coordinatorFixture("reservation");
+  const operations = Array.from({ length: 100 }, (_, n) => ({
+    ...f.claim.operations[0],
+    operationId: `listed-${n}`,
+    attemptId: `attempt-${n}`,
+  }));
+  f.claims[0] = { ...f.claim, operations };
+  return { ...f, operations };
+}
+
+describe("connector journal at volume", () => {
+  it("indexes a day of minute batches, pulls and six-hour exports; backpressure ends at the first expiry", async () => {
+    const f = await coordinatorFixture();
+    const { connectionId } = f.input;
+    const db = await openConnectorDatabase(f.indexedDB);
+    const day = 86_400_000;
+    // Load the durable receipt shape, not 24 hours of simulated provider traffic.
+    const seed = (fill: boolean) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("replay-receipts", "readwrite");
+        const store = tx.objectStore("replay-receipts");
+        const add = (reservationId: string, count: number, minute: number) =>
+          store.add({
+            connectionId,
+            reservationId,
+            expiresAt: f.now() + day + minute * 60_000,
+            operationKeys: Array.from({ length: count }, (_, n) => [connectionId, `${reservationId}-${n}`]),
+          });
+        if (fill) {
+          // 144,000 listings + 1,440 pulls + 4 exports leave 14,556 slots.
+          for (let n = 0; n < 145; n++) add(`burst-${n}`, 100, 1439);
+          add("last-burst", 56, 1439);
+        } else {
+          for (let minute = 0; minute < 1440; minute++) {
+            add(`listing-${minute}`, 100, minute);
+            add(`pull-${minute}`, 1, minute);
+            if (minute % 360 === 0) add(`export-${minute}`, 1, minute);
+          }
+        }
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    try {
+      await seed(false);
+      expect(await f.journal.capacity(connectionId, f.now() + day - 1)).toBe(4096);
+      await seed(true);
+      expect(await f.journal.capacity(connectionId, f.now() + day - 1)).toBe(0);
+      expect(await f.journal.capacity("another-seller", f.now() + day - 1)).toBe(4096);
+      expect(await f.journal.capacity(connectionId, f.now() + day)).toBe(102);
+      expect(await f.journal.capacity(connectionId, f.now() + day)).toBe(102);
+    } finally {
+      db.close();
+    }
+  });
+  it("archives an acknowledged batch and fences both operation and reservation redelivery across restarts", async () => {
+    const f = await batch();
+    expect((await f.coordinator().coordinate(f.input)).outcome).toBe("ok");
+    expect((await f.journal.read(f.input.connectionId)).members).toHaveLength(0);
+    const db = await openConnectorDatabase(f.indexedDB);
+    try {
+      const store = db.transaction("replay-receipts").objectStore("replay-receipts");
+      const receipt = await new Promise<unknown>((resolve, reject) => {
+        const request = store.index("operation").get([f.input.connectionId, "listed-42"]);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      expect(receipt).toEqual({
+        connectionId: f.input.connectionId,
+        reservationId: f.claim.reservationId,
+        expiresAt: f.now() + 86_400_000,
+        operationKeys: f.operations.map((m) => [f.input.connectionId, m.operationId]).sort(),
+      });
+    } finally {
+      db.close();
+    }
+    f.setNow(f.now() + 86_399_999);
+    for (const [reservationId, operationId] of [
+      ["new-reservation", "listed-42"],
+      [f.claim.reservationId, "new-operation"],
+    ]) {
+      f.claims.push({
+        ...f.claim,
+        reservationId,
+        reservedAt: new Date(f.now()).toISOString(),
+        leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+        operations: [{ ...f.operations[0], operationId, attemptId: "next", claimGeneration: 2 }],
+      });
+      expect((await f.coordinator().coordinate(f.input)).outcome).not.toBe("ok");
+    }
+    expect(f.dispatchOnce).toHaveBeenCalledTimes(1);
+    expect(f.reports).toHaveLength(1);
+  });
+
+  it("an interrupted receipt write preserves the entire active journal and can be retried without dispatch", async () => {
+    const f = await batch();
+    const original = IDBObjectStore.prototype.add;
+    const add = vi.spyOn(IDBObjectStore.prototype, "add").mockImplementation(function (this: IDBObjectStore, ...args) {
+      const request = original.apply(this, args);
+      if (this.name === "replay-receipts") this.transaction.abort();
+      return request;
+    });
+    expect((await f.coordinator().coordinate(f.input)).outcome).toBe("unknown");
+    const before = await f.journal.read(f.input.connectionId);
+    expect(before.members).toHaveLength(100);
+    expect(before.reservations[0].phase).toBe("acked");
+    add.mockRestore();
+    expect((await f.coordinator().coordinate(f.input)).outcome).toBe("ok");
+    expect((await f.journal.read(f.input.connectionId)).members).toHaveLength(0);
+    expect(f.dispatchOnce).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["before-claim", "during-claim"])("a full receipt index fences stale work: %s", async (when) => {
+    const f = await coordinatorFixture();
+    let counts = 0;
+    const original = IDBIndex.prototype.count;
+    vi.spyOn(IDBIndex.prototype, "count").mockImplementation(function (this: IDBIndex, ...args) {
+      const request = original.apply(this, args);
+      if (this.name === "operation" && (++counts > 1 || when === "before-claim"))
+        request.addEventListener("success", () => Object.defineProperty(request, "result", { value: 160_000 }));
+      return request;
+    });
+    await f.coordinator().coordinate(f.input);
+    if (when === "before-claim") expect(await f.request.mock.calls[0][0].clone().json()).toEqual({ maxOperations: 0 });
+    else expect(counts).toBe(2);
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+    expect((await f.journal.read(f.input.connectionId)).members).toHaveLength(0);
+  });
+});
