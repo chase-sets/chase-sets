@@ -25,6 +25,8 @@ export function configuration() {
     marker = process.env.DISCOVERY_CATEGORY_RUNNER_MARKER,
     probe = process.env.DISCOVERY_CATEGORY_RUNNER_BINARY,
     host = process.env.DISCOVERY_CATEGORY_HOST_BINARY,
+    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
+    major = process.env.DISCOVERY_CATEGORY_RUNNER_PG_MAJOR ?? "18",
     binary = host ?? probe;
   if ([url, marker, probe, host].every((v) => v === undefined)) return undefined;
   const u =
@@ -39,13 +41,14 @@ export function configuration() {
     !/^[a-f0-9]{64}$/u.test(marker) ||
     (host !== undefined && probe !== undefined) ||
     !binary ||
+    !["16", "18"].includes(major) ||
     !isAbsolute(binary) ||
     /^[/\\]{2}/u.test(binary)
   )
     throw new Error("invalid category runner fixture");
-  return { url: u, marker, binary, host: host !== undefined };
+  return { url: u, marker, binary, host: host !== undefined, major: Number(major) };
 }
-export async function setup(raw: PgTransactionalPool, marker: string) {
+export async function setup(raw: PgTransactionalPool, marker: string, major = 18) {
   const roles = ["category_source_reader", "category_target_writer", "category_lease_writer"] as const;
   const schemas = [
     "category_events",
@@ -60,11 +63,11 @@ export async function setup(raw: PgTransactionalPool, marker: string) {
       (
         await db.query(
           `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
-        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=18
+        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
         AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
         AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
         FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
-          [name, "category-runner-parity:" + marker, roles],
+          [name, "category-runner-parity:" + marker, roles, major],
         )
       ).rows,
     ).toEqual([{ fresh: true }]);
