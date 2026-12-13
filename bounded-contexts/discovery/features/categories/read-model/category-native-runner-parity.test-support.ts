@@ -19,6 +19,31 @@ import { schemaPool, item, key } from "./category-projection-replay.test-support
 
 const name = "category_runner_parity";
 export const leaseName = "projection-group:discovery.discovery-category-projection";
+
+// Withhold just the optional push hints. Claims, readiness and waiter updates
+// still execute on the real control database, including transaction clients.
+export function withoutNotifications(pool: PgTransactionalPool) {
+  let withheld = 0;
+  const query =
+    (db: PgQueryable) =>
+    async <Row>(sql: string, args?: readonly unknown[]) => {
+      if (sql === "SELECT pg_notify($1, $2)") {
+        withheld++;
+        return { rows: [], rowCount: 1 };
+      }
+      return db.query<Row>(sql, args);
+    };
+  return {
+    pool: {
+      query: query(pool),
+      connect: async () => {
+        const client = await pool.connect();
+        return { query: query(client), release: (error?: unknown) => client.release(error) };
+      },
+    } satisfies PgTransactionalPool,
+    withheld: () => withheld,
+  };
+}
 export function configuration() {
   const url = process.env.DISCOVERY_CATEGORY_RUNNER_URL,
     marker = process.env.DISCOVERY_CATEGORY_RUNNER_MARKER,
@@ -216,7 +241,7 @@ function request(path: string, frame: string) {
 export async function withCategoryHost(
   config: NonNullable<ReturnType<typeof configuration>>,
   fixture: Awaited<ReturnType<typeof setup>>,
-  work: (run: () => Promise<string>) => Promise<void>,
+  work: (run: () => Promise<string>, socket: string) => Promise<void>,
 ) {
   await withEndpoints(config, fixture, async (dir, urls) => {
     const socket = join(dir, "host.sock");
@@ -247,7 +272,7 @@ export async function withCategoryHost(
       }
       expect(await request(socket, "live\n")).toBe("live\n");
       expect(await request(socket, "ready\n")).toBe("ready\n");
-      await work(() => request(socket, "category.run\n"));
+      await work(() => request(socket, "category.run\n"), socket);
     } finally {
       child.kill("SIGTERM");
       const limit = setTimeout(() => child.kill("SIGKILL"), 85_000);
