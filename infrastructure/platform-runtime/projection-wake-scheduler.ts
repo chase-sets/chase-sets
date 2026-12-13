@@ -290,11 +290,11 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     outcome: "ran" | "already-satisfied",
     claimedAtMs: number,
     check?: () => void,
-    guard: <T>(work: Promise<T>) => Promise<T> = (work) => work,
+    guard: <T>(start: () => Promise<T>) => Promise<T> = (start) => start(),
   ): Promise<ProcessedWakeIntentOutcome> => {
     check?.();
     try {
-      await guard(
+      await guard(() =>
         options.workSignalStore.recordCheckpointReady({
           checkpointKey: intent.checkpointKey,
           sourceContextName: intent.sourceContextName,
@@ -314,16 +314,17 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     }
 
     check?.();
-    if (!intent.claimFencingToken) {
+    const claimFencingToken = intent.claimFencingToken;
+    if (!claimFencingToken) {
       options.observer?.wakeIntentClaimLost?.(event);
       return "claim-lost";
     }
 
-    const completion = await guard(
+    const completion = await guard(() =>
       options.workSignalStore.completeProjectionWakeIntent({
         wakeIntentId: intent.wakeIntentId,
         claimOwnerId: requireClaimOwnerId(intent),
-        claimFencingToken: intent.claimFencingToken,
+        claimFencingToken,
       }),
     );
     check?.();
@@ -377,9 +378,11 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     let wakeClaimRenewalInFlight = false;
     const wakeClaimAbortController = new AbortController();
     // Delegated writes stop waiting once the claim is lost or abandoned.
-    const guard = <T>(work: Promise<T>) =>
+    // Each write is tracked by the dispatcher until it settles, so stop() never
+    // reports a clean drain while one can still land.
+    const guard = <T>(start: () => Promise<T>) =>
       raceAbort(
-        work,
+        dispatch ? dispatch.track(start) : start(),
         wakeClaimAbortController.signal,
         () => new ProjectionWakeIntentClaimLostError(intent.wakeIntentId),
       );
@@ -411,12 +414,14 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       throwIfWakeClaimLost();
       const ttlMs = renewTtlMs();
       if (ttlMs <= 0) return;
-      const renewed = await options.workSignalStore.renewProjectionWakeIntent({
-        wakeIntentId: intent.wakeIntentId,
-        claimOwnerId: requireClaimOwnerId(intent),
-        claimFencingToken: intent.claimFencingToken!,
-        claimTtlMs: ttlMs,
-      });
+      const renewing = () =>
+        options.workSignalStore.renewProjectionWakeIntent({
+          wakeIntentId: intent.wakeIntentId,
+          claimOwnerId: requireClaimOwnerId(intent),
+          claimFencingToken: intent.claimFencingToken!,
+          claimTtlMs: ttlMs,
+        });
+      const renewed = await (dispatch ? dispatch.track(renewing) : renewing());
       if (!renewed) {
         wakeClaimActive = false;
         wakeClaimAbortController.abort();
@@ -487,7 +492,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
             );
           }
           if (pass.kind === "contended") {
-            const deferred = await guard(
+            const deferred = await guard(() =>
               deferIntent(intent, deferredRetryMs, {
                 reason: "projection-group-lease-busy",
                 workerId: options.workerId,
@@ -501,7 +506,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
           if (position > pass.before.position && runs + 1 < maxRunsPerClaim) continue;
           const progressed = position > initial;
           const retryAfterMs = progressed ? deferredRetryMs : computeRetryBackoffMs(intent.attemptCount);
-          const failed = await guard(
+          const failed = await guard(() =>
             failIntent(intent, retryAfterMs, {
               reason: progressed ? "checkpoint-progressing" : "checkpoint-not-ready",
               checkpointPosition: String(position),
@@ -593,7 +598,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       if (dispatch && error instanceof ProjectionDispatchBusyError) {
         // Another pass is already queued locally; this claim never reached the host.
         if (
-          !(await guard(
+          !(await guard(() =>
             deferIntent(intent, deferredRetryMs, {
               reason: "projection-group-lease-busy",
               workerId: options.workerId,
@@ -620,12 +625,13 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
 
       const retryAfterMs = computeRetryBackoffMs(intent.attemptCount);
       const failure = dispatch ? new Error("Projection host pass not confirmed.") : error;
-      const failing = failIntent(intent, retryAfterMs, {
-        reason: "projection-run-failed",
-        message: failure instanceof Error ? failure.message : String(failure),
-        workerId: options.workerId,
-      });
-      const recorded = dispatch ? await guard(failing).catch(() => false) : await failing;
+      const failing = () =>
+        failIntent(intent, retryAfterMs, {
+          reason: "projection-run-failed",
+          message: failure instanceof Error ? failure.message : String(failure),
+          workerId: options.workerId,
+        });
+      const recorded = dispatch ? await guard(failing).catch(() => false) : await failing();
       if (dispatch && (!recorded || !wakeClaimActive)) {
         options.observer?.wakeIntentClaimLost?.(event);
         return "claim-lost";

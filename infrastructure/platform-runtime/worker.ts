@@ -465,10 +465,10 @@ export function startProjectionDispatchPump(
       const result = await options.dispatch.pass({ signal: controller.signal });
       if (controller.signal.aborted) return;
       if (result.kind === "applied") {
-        // Readiness reports a durable checkpoint already confirmed above, so a
-        // write still in flight after stop() cannot advertise anything false.
+        // The dispatcher tracks this write until it settles, so stop() reports
+        // an uncertain drain while it can still land.
         await raceAbort(
-          record(result.after.snapshot, result.before.snapshot),
+          options.dispatch.track(() => record(result.after.snapshot, result.before.snapshot)),
           controller.signal,
           () => new Error("Projection dispatch pump stopped."),
         );

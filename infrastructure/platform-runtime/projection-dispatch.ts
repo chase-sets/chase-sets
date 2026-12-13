@@ -38,7 +38,7 @@ export function raceAbort<T>(work: Promise<T>, signal: AbortSignal, reason: () =
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(reason());
     if (signal.aborted) abort();
-    signal.addEventListener("abort", abort, { once: true });
+    else signal.addEventListener("abort", abort, { once: true });
     work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 }
@@ -104,9 +104,20 @@ export function createProjectionDispatch(
   }
   assertBound(input.projectionGroups);
   const drain = new AbortController();
-  // Database calls this dispatcher stopped waiting for but could not cancel.
-  // stop() reports an uncertain drain until every one has settled.
+  // Database calls this dispatcher, or a caller acting on its passes, started
+  // and may stop waiting for but cannot cancel. stop() reports an uncertain
+  // drain until every one has settled, and no new one starts once it begins.
   let detached = 0;
+  function track<T>(start: () => Promise<T>): Promise<T> {
+    if (drain.signal.aborted) return Promise.reject(new Error("Projection dispatch stopped; handback required."));
+    const work = start();
+    detached++;
+    work.then(
+      () => detached--,
+      () => detached--,
+    );
+    return work;
+  }
   function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     detached++;
     work.then(
@@ -245,6 +256,8 @@ export function createProjectionDispatch(
     binding,
     assertBound,
     pass,
+    /** Starts a store write on behalf of a pass; refused once stop() begins. */
+    track,
     /** Resolves true only when no abandoned database call can still land. */
     stop: async () => {
       drain.abort();

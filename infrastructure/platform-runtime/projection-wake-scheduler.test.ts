@@ -318,15 +318,52 @@ describe("delegated projection wakes", () => {
       }
     },
   );
+  it.each([
+    ["readiness", "recordCheckpointReady"],
+    ["completion", "completeProjectionWakeIntent"],
+    ["deferral", "deferProjectionWakeIntent"],
+    ["failure", "failProjectionWakeIntent"],
+  ] as const)("keeps the drain uncertain while a delegated %s write is held", async (phase, method) => {
+    const f = selectedProjection();
+    if (phase === "deferral") f.port.run.mockResolvedValue({ kind: "contended" });
+    if (phase === "failure") f.port.run.mockRejectedValue(new Error("host unavailable"));
+    let begin!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
+    let settle!: () => void;
+    const held = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const store = f.store.store as unknown as Record<string, (input: unknown) => Promise<unknown>>;
+    const original = store[method].bind(store);
+    store[method] = async (input) => {
+      begin();
+      await held;
+      return original(input);
+    };
+    const run = f.runner.runOnce();
+    await entered;
+    expect(await f.dispatch.stop()).toBe(false);
+    settle();
+    await run;
+    expect(await f.dispatch.stop()).toBe(true);
+  });
   it("stops the pump while its readiness write is still held", async () => {
     const f = selectedProjection();
     let begin!: () => void;
     const entered = new Promise<void>((resolve) => {
       begin = resolve;
     });
-    f.store.store.recordCheckpointReady = () => {
+    let settle!: () => void;
+    const held = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const record = f.store.store.recordCheckpointReady;
+    f.store.store.recordCheckpointReady = async (input) => {
       begin();
-      return new Promise<never>(() => {});
+      await held;
+      return record(input);
     };
     const pump = startProjectionDispatchPump({
       dispatch: f.dispatch,
@@ -335,7 +372,12 @@ describe("delegated projection wakes", () => {
       onFailure: vi.fn(),
     });
     await entered;
-    expect(await pump.stop()).toBe(true);
+    // The held write can still land after a handback reset, so the drain is uncertain.
+    expect(await pump.stop()).toBe(false);
+    await expect(f.dispatch.track(async () => true)).rejects.toThrow("handback");
+    settle();
+    await vi.waitFor(() => expect(f.store.readiness).toHaveLength(1));
+    expect(await f.dispatch.stop()).toBe(true);
   });
   it("defers contention without charging or publishing", async () => {
     const f = selectedProjection();
