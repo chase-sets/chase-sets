@@ -97,7 +97,9 @@ fn census(input: impl BufRead) -> Result<Value, &'static str> {
     loop {
         line.clear();
         reader.set_limit(LINE_LIMIT + 1);
-        let read = reader.read_line(&mut line).map_err(|_| "census input refused")?;
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|_| "census input refused")?;
         if read == 0 {
             break;
         }
@@ -168,19 +170,19 @@ mod tests {
     fn counts_accepted_and_refused_classes_without_values() {
         let name = json!({"defaultLocale": "en", "values": {"en": "Secret Name"}});
         let report = run(&[
-            json!({"type": "catalog.category.created", "streamId": "catalog.category-a",
+            json!({"type": "catalog.category.created", "streamId": "catalog.category-zq-secret-a",
                    "data": {"categoryId": "a", "key": "k", "name": name, "displayOrder": 1}}),
-            json!({"type": "catalog.category.created", "streamId": "catalog.category-b",
+            json!({"type": "catalog.category.created", "streamId": "catalog.category-zq-secret-b",
                    "data": {"categoryId": "b", "key": "k", "name": name, "displayOrder": " +7 "}}),
-            json!({"type": "catalog.category.revised", "streamId": "catalog.category-b",
+            json!({"type": "catalog.category.revised", "streamId": "catalog.category-zq-secret-b",
                    "data": {"key": "k", "name": name, "displayOrder": "7"}}),
-            json!({"type": "catalog.catalog-item.category-removed", "streamId": "catalog.item-c",
+            json!({"type": "catalog.catalog-item.category-removed", "streamId": "catalog.item-zq-secret-c",
                    "data": {}}),
-            json!({"type": "catalog.catalog-item.category-assigned", "streamId": "catalog.item-c",
+            json!({"type": "catalog.catalog-item.category-assigned", "streamId": "catalog.item-zq-secret-c",
                    "data": {"categoryId": 7}}),
-            json!({"type": "catalog.catalog-item.published", "streamId": "catalog.other-d",
+            json!({"type": "catalog.catalog-item.published", "streamId": "catalog.other-zq-secret-d",
                    "data": {}}),
-            json!({"type": "catalog.category.created", "streamId": "catalog.category-e",
+            json!({"type": "catalog.category.created", "streamId": "catalog.category-zq-secret-e",
                    "data": {"categoryId": "e", "key": "k", "name": {"values": {"jp": "x"}}, "displayOrder": 1}}),
         ])
         .unwrap();
@@ -197,7 +199,7 @@ mod tests {
             ]})
         );
         let text = report.to_string();
-        for secret in ["Secret Name", "category-a", "item-c", "\"k\""] {
+        for secret in ["Secret Name", "zq-secret", "\"k\""] {
             assert!(!text.contains(secret), "{secret} leaked");
         }
     }
@@ -207,9 +209,17 @@ mod tests {
         let data = json!({"n": null, "b": true, "f": 1.5, "o": 2147483648i64, "e": " ", "t": "3.0",
                           "s": "-12", "a": [], "m": {}, "i": -2147483648i64});
         for (field, expected) in [
-            ("missing", "absent"), ("n", "null"), ("b", "boolean"), ("f", "fraction"),
-            ("o", "integer-out-of-int32"), ("e", "blank-text"), ("t", "text"),
-            ("s", "integer-text"), ("a", "array"), ("m", "object"), ("i", "int32"),
+            ("missing", "absent"),
+            ("n", "null"),
+            ("b", "boolean"),
+            ("f", "fraction"),
+            ("o", "integer-out-of-int32"),
+            ("e", "blank-text"),
+            ("t", "text"),
+            ("s", "integer-text"),
+            ("a", "array"),
+            ("m", "object"),
+            ("i", "int32"),
         ] {
             assert_eq!(shape(&data, field), expected, "{field}");
         }
@@ -223,15 +233,22 @@ mod tests {
         let extra = json!({"type": EVENT_TYPES[0], "streamId": "s", "data": {}, "eventId": "e"});
         assert_eq!(run(&[extra]), Err("census input refused"));
         assert_eq!(census(&b"{}\n"[..]), Err("census input refused"));
-        let line = json!({"type": EVENT_TYPES[2], "streamId": "catalog.category-a", "data": {}});
-        assert_eq!(census(line.to_string().as_bytes()), Err("census input refused"));
+        let line = json!({"type": EVENT_TYPES[2], "streamId": "catalog.category-zq-secret-a", "data": {}});
+        assert_eq!(
+            census(line.to_string().as_bytes()),
+            Err("census input refused")
+        );
         assert_eq!(run(&[]).unwrap(), json!({"events": 0, "classes": []}));
     }
 
     #[test]
     fn refuses_an_oversize_line_instead_of_truncating_it() {
         let big = "x".repeat(LINE_LIMIT as usize);
-        let line = json!({"type": EVENT_TYPES[2], "streamId": "catalog.category-a", "data": {"pad": big}});
-        assert_eq!(census(format!("{line}\n").as_bytes()), Err("census input refused"));
+        let line =
+            json!({"type": EVENT_TYPES[2], "streamId": "catalog.category-zq-secret-a", "data": {"pad": big}});
+        assert_eq!(
+            census(format!("{line}\n").as_bytes()),
+            Err("census input refused")
+        );
     }
 }

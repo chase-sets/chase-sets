@@ -68,6 +68,11 @@ export const SUBCOMMANDS = {
     description:
       "Validate a new assisted credential value, write it to one value group, and dispatch its proof workflows.",
   },
+  "discovery:category-decode-census": {
+    script: "discovery-category-decode-census.mjs",
+    description:
+      "Read-only census of stored Catalog events by whether the native Discovery category decoder accepts them.",
+  },
   "emergency-recovery:guide": {
     script: "emergency-recovery-guide.mjs",
     description: "Emergency recovery guide record for platform incidents.",
