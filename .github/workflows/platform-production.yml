@@ -1188,6 +1188,18 @@ jobs:
           KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null
           echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
 
+      # This job can write the runtime Secret's CA, the KEDA CA ConfigMaps and the keda-operator pod template.
+      # Their versions before and after the writes show whether the run changed staging; any failed read
+      # counts as changed.
+      - name: Read staging CA state before reconciliation
+        id: ca_state_before
+        run: |
+          set -euo pipefail
+          secret="$(kubectl -n "$CHASE_SETS_KUBERNETES_NAMESPACE" get secret chase-sets-platform-runtime --output 'jsonpath={.metadata.resourceVersion}')" || secret=unknown
+          config_maps="$(kubectl -n keda get configmap --selector app.kubernetes.io/name=chase-sets-managed-postgres-ca --output 'jsonpath={range .items[*]}{.metadata.name}={.metadata.resourceVersion},{end}')" || config_maps=unknown
+          operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output 'jsonpath={.metadata.generation}')" || operator=unknown
+          echo "state=secret:${secret:-unknown};configmaps:${config_maps};operator:${operator}" >> "$GITHUB_OUTPUT"
+
       - name: Reconcile day-after managed Postgres CA trust
         id: managed_postgres_ca
         uses: ./.github/actions/export-managed-postgres-authority
@@ -1205,11 +1217,7 @@ jobs:
 
       # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
       # so it gets a read-only copy of the rotated CA certificate (and nothing else).
-      # The read-only evaluation is separate from the write so that, when the operator already mounts this
-      # digest, the write step is skipped in the job record. The staging advisory evaluator relies on that
-      # record to treat an unchanged day-after run as no staging mutation.
-      - name: Evaluate day-after staging KEDA managed Postgres CA
-        id: keda_managed_postgres_ca
+      - name: Reconcile day-after staging KEDA managed Postgres CA
         env:
           MANAGED_POSTGRES_CA_SHA256: ${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
         run: |
@@ -1219,39 +1227,13 @@ jobs:
           scaler_contract='connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"'
           if ! grep -qF "$scaler_contract" infrastructure/helm/platform/values.staging.yaml; then
             echo "The selected release's staging scaler does not read the KEDA-mounted CA; skipping KEDA CA reconciliation."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-          if [[ ! "$MANAGED_POSTGRES_CA_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "The reconciled managed Postgres CA digest is missing or malformed." >&2
-            exit 1
           fi
           operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output name)"
           if [ -z "$operator" ]; then
             echo "Missing prerequisite: the selected release's staging scaler reads the managed Postgres CA from the KEDA operator, but deployment keda/keda-operator is not installed." >&2
             exit 1
           fi
-          config_map="chase-sets-managed-postgres-ca-${MANAGED_POSTGRES_CA_SHA256}"
-          mounted="$(
-            kubectl -n keda get deployment keda-operator \
-              --output 'jsonpath={.spec.template.metadata.annotations.chase-sets\.com/managed-postgres-ca-sha256}{" "}{.spec.template.spec.volumes[?(@.name=="chase-sets-managed-postgres-ca")].configMap.name}'
-          )"
-          published="$(kubectl -n keda get configmap "$config_map" --ignore-not-found --output name)"
-          if [ "$mounted" = "${MANAGED_POSTGRES_CA_SHA256} ${config_map}" ] && [ -n "$published" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "The KEDA operator already mounts this managed Postgres CA digest; skipping KEDA CA reconciliation."
-            kubectl -n keda rollout status deployment/keda-operator --timeout=300s
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "The KEDA operator's managed Postgres CA differs from the reconciled digest; reconciling it."
-          fi
-
-      - name: Reconcile day-after staging KEDA managed Postgres CA
-        if: steps.keda_managed_postgres_ca.outputs.changed == 'true'
-        env:
-          MANAGED_POSTGRES_CA_SHA256: ${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
-        run: |
-          set -euo pipefail
           node ./scripts/platform-kubernetes-secret.mjs \
             --keda-managed-postgres-ca-sha256 "$MANAGED_POSTGRES_CA_SHA256" \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
@@ -1287,6 +1269,30 @@ jobs:
             --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
             --managed-postgres-ca-sha256 "${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}" \
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
+
+      - name: Read staging CA state after reconciliation
+        id: ca_state_after
+        env:
+          STATE_BEFORE: ${{ steps.ca_state_before.outputs.state }}
+          POD_TEMPLATES_CHANGED: ${{ steps.managed_postgres_ca_rollout.outputs.changed }}
+        run: |
+          set -euo pipefail
+          secret="$(kubectl -n "$CHASE_SETS_KUBERNETES_NAMESPACE" get secret chase-sets-platform-runtime --output 'jsonpath={.metadata.resourceVersion}')" || secret=unknown
+          config_maps="$(kubectl -n keda get configmap --selector app.kubernetes.io/name=chase-sets-managed-postgres-ca --output 'jsonpath={range .items[*]}{.metadata.name}={.metadata.resourceVersion},{end}')" || config_maps=unknown
+          operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output 'jsonpath={.metadata.generation}')" || operator=unknown
+          state="secret:${secret:-unknown};configmaps:${config_maps};operator:${operator}"
+          unchanged=false
+          if [ "$POD_TEMPLATES_CHANGED" = "false" ] && [ -n "$STATE_BEFORE" ] && [ "$state" = "$STATE_BEFORE" ] &&
+            [[ "$state" != *unknown* ]]; then
+            unchanged=true
+          fi
+          echo "unchanged=${unchanged}" >> "$GITHUB_OUTPUT"
+
+      # The staging advisory evaluator reads this step's conclusion from the job record: it succeeds only when
+      # the run left staging exactly as it found it.
+      - name: Confirm the staging CA reconciliation changed nothing
+        if: steps.ca_state_after.outputs.unchanged == 'true'
+        run: "true"
 
       - name: Record successful staging managed Postgres CA reconciliation
         run: |

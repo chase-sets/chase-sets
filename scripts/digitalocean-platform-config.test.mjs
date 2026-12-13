@@ -298,14 +298,8 @@ function resolveAdvisoryEnvValue(value, { inputs, steps, needs = {}, token }) {
 }
 
 const caReconcileStep = (name, conclusion = "success") => ({ name, status: "completed", conclusion });
-// The day-after staging CA job's write-relevant steps, as GitHub's job census reports them.
-function caReconcileJob({
-  keda = "skipped",
-  podTemplates = "skipped",
-  split = true,
-  conclusion = "success",
-  steps,
-} = {}) {
+// The day-after staging CA job's state-reading, write and confirmation steps, as GitHub's job census reports them.
+function caReconcileJob({ podTemplates = "skipped", confirmed = "success", conclusion = "success", steps } = {}) {
   return {
     name: "Reconcile Managed Postgres CA (staging)",
     status: "completed",
@@ -313,11 +307,13 @@ function caReconcileJob({
     started_at: new Date(Date.now() - 60_000).toISOString(),
     completed_at: new Date(Date.now() - 1_000).toISOString(),
     steps: steps ?? [
+      caReconcileStep("Read staging CA state before reconciliation"),
       caReconcileStep("Reconcile day-after managed Postgres CA trust"),
-      ...(split ? [caReconcileStep("Evaluate day-after staging KEDA managed Postgres CA")] : []),
-      caReconcileStep("Reconcile day-after staging KEDA managed Postgres CA", split ? keda : "success"),
+      caReconcileStep("Reconcile day-after staging KEDA managed Postgres CA"),
       caReconcileStep("Evaluate managed Postgres CA pod-template reconciliation"),
       caReconcileStep("Reconcile managed Postgres CA pod templates", podTemplates),
+      caReconcileStep("Read staging CA state after reconciliation"),
+      caReconcileStep("Confirm the staging CA reconciliation changed nothing", confirmed),
     ],
   };
 }
@@ -675,7 +671,7 @@ function executeAdvisorySummary({
     freshness_status: freshness,
     freshness_reason:
       freshness === "fresh"
-        ? "complete staging evidence window contained no staging-scope overlap"
+        ? "complete staging evidence window contained no staging mutation"
         : "synthetic non-fresh case",
     error: postWindow === "success" ? "" : "synthetic post-window error",
   };
@@ -7128,7 +7124,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(completedOverlap.outputs.freshness_reason).toContain("overlaps the evidence window");
   });
 
-  it("treats only a day-after CA job that skipped every staging write as no staging mutation", async () => {
+  it("treats only a day-after CA job that confirmed it changed nothing as no staging mutation", async () => {
     const caJobSteps = parse(platformProductionWorkflow).jobs["reconcile-managed-postgres-ca-staging"].steps.map(
       (step) => step.name,
     );
@@ -7149,22 +7145,23 @@ describe("DigitalOcean platform configuration", () => {
     ]);
 
     const duplicated = caReconcileJob();
-    duplicated.steps.push(caReconcileStep("Reconcile managed Postgres CA pod templates"));
-    const missingEvaluation = caReconcileJob();
-    missingEvaluation.steps = missingEvaluation.steps.filter(
-      (step) => step.name !== "Evaluate day-after staging KEDA managed Postgres CA",
+    duplicated.steps.push(caReconcileStep("Confirm the staging CA reconciliation changed nothing"));
+    const inProgressConfirmation = caReconcileJob();
+    inProgressConfirmation.steps.at(-1).status = "in_progress";
+    // The step record GitHub kept for run 49025424136, before the confirmation step existed.
+    const recordedBeforeConfirmation = caReconcileJob();
+    recordedBeforeConfirmation.steps = recordedBeforeConfirmation.steps.filter(
+      (step) => !/state|Confirm/u.test(step.name),
     );
-    const inProgressWrite = caReconcileJob();
-    inProgressWrite.steps.at(-1).status = "in_progress";
     for (const [label, caJob] of [
-      ["pod templates reconciled", caReconcileJob({ podTemplates: "success" })],
-      ["KEDA mount reconciled", caReconcileJob({ keda: "success" })],
-      ["recorded before the KEDA write was split out", caReconcileJob({ split: false })],
+      ["staging state changed", caReconcileJob({ confirmed: "skipped" })],
+      ["pod templates reconciled", caReconcileJob({ podTemplates: "success", confirmed: "skipped" })],
+      ["pod templates reconciled despite a confirmation", caReconcileJob({ podTemplates: "success" })],
+      ["recorded before the confirmation step existed", recordedBeforeConfirmation],
       ["failed", caReconcileJob({ conclusion: "failure" })],
       ["without a step record", { ...caReconcileJob(), steps: undefined }],
-      ["with a duplicated write step", duplicated],
-      ["without its KEDA evaluation", missingEvaluation],
-      ["with a write step still running", inProgressWrite],
+      ["with a duplicated confirmation", duplicated],
+      ["with its confirmation still running", inProgressConfirmation],
     ]) {
       const result = await executeAdvisoryPostWindow({ caJob });
       expect(result.status, label).not.toBe(0);

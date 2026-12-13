@@ -574,12 +574,13 @@ jobs:
           const activeJobStatuses = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
           const nonExecutingTerminalConclusions = new Set(["skipped"]);
           const productionStagingJobs = new Set(["Reconcile Managed Postgres CA (staging)", "Deploy Staging"]);
-          // A day-after CA run whose digest matched what staging already runs evaluates both writes and skips
-          // them; its job record proves it changed no pods and no KEDA mount, so it is not a staging mutation.
-          // Any other shape, including runs from before these steps were split, still counts.
+          // A day-after CA run proves it was a no-op by its own job record: it compares the versions of everything
+          // it can write (runtime Secret, KEDA CA ConfigMaps, keda-operator generation) before and after its
+          // writes, and its confirmation step runs only when they are equal and no pod template was reconciled.
+          // Any other shape, including runs recorded before that step existed, still counts as a mutation.
           const unchangedCaReconcileSteps = {
-            evaluated: ["Evaluate day-after staging KEDA managed Postgres CA", "Evaluate managed Postgres CA pod-template reconciliation"],
-            skipped: ["Reconcile day-after staging KEDA managed Postgres CA", "Reconcile managed Postgres CA pod templates"],
+            succeeded: ["Confirm the staging CA reconciliation changed nothing"],
+            skipped: ["Reconcile managed Postgres CA pod templates"],
           };
           const isUnchangedCaReconcile = (workflow, job) => {
             if (workflow !== "platform-production.yml" || job.name !== "Reconcile Managed Postgres CA (staging)") return false;
@@ -589,7 +590,7 @@ jobs:
               return matches.length === 1 && matches[0].status === "completed" ? matches[0] : null;
             };
             return (
-              unchangedCaReconcileSteps.evaluated.every((name) => only(name)?.conclusion === "success") &&
+              unchangedCaReconcileSteps.succeeded.every((name) => only(name)?.conclusion === "success") &&
               unchangedCaReconcileSteps.skipped.every((name) => only(name)?.conclusion === "skipped")
             );
           };
@@ -754,7 +755,7 @@ jobs:
               throw new Error(`advisory post-window stale: ${staleReason}`);
             }
             output("freshness_status", "fresh");
-            output("freshness_reason", "complete staging evidence window contained no staging-scope overlap");
+            output("freshness_reason", "complete staging evidence window contained no staging mutation");
             output("error", "");
           };
           try {
