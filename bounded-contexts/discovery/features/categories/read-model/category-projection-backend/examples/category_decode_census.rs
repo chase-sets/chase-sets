@@ -119,7 +119,9 @@ fn outcome(data: &Value, result: Result<(), DecodeError>) -> String {
         Err(DecodeError::UnknownEvent) => "refused:unknown-event".into(),
         Err(DecodeError::WrongStream) => "refused:wrong-stream".into(),
         Err(DecodeError::InvalidLocale) => "refused:invalid-locale".into(),
-        Err(DecodeError::InvalidPayload(field)) => format!("refused:{field}:{}", shape(data, field)),
+        Err(DecodeError::InvalidPayload(field)) => {
+            format!("refused:{field}:{}", shape(data, field))
+        }
     }
 }
 
@@ -215,7 +217,10 @@ mod tests {
     use super::*;
 
     fn line(event_type: &str, stream: &str, data: &str) -> String {
-        format!("{}\t{data}\n", json!({"type": event_type, "streamId": stream}))
+        format!(
+            "{}\t{data}\n",
+            json!({"type": event_type, "streamId": stream})
+        )
     }
 
     #[test]
@@ -311,8 +316,14 @@ mod tests {
     #[test]
     fn refuses_foreign_types_malformed_and_unterminated_input() {
         let refused = Err("census input refused");
-        assert_eq!(census(line("catalog.unrelated", "s", "{}").as_bytes()), refused);
-        let extra = format!("{}\t{{}}\n", json!({"type": EVENT_TYPES[0], "streamId": "s", "eventId": "e"}));
+        assert_eq!(
+            census(line("catalog.unrelated", "s", "{}").as_bytes()),
+            refused
+        );
+        let extra = format!(
+            "{}\t{{}}\n",
+            json!({"type": EVENT_TYPES[0], "streamId": "s", "eventId": "e"})
+        );
         assert_eq!(census(extra.as_bytes()), refused);
         assert_eq!(census(&b"{}\n"[..]), refused);
         let unterminated = line(EVENT_TYPES[2], "catalog.category-s", "{}");
