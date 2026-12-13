@@ -386,15 +386,16 @@ if (config.runtimeProfile === "landing") {
 const discoveryCategory = await startDiscoveryCategoryNative({
   // Default off. When native, the image's Rust host serves the Discovery category
   // projection on a private socket, and every TypeScript path to that group
-  // (polling, operations and wakes) goes through one fenced dispatcher.
+  // (polling, operations and wakes) goes through one fenced dispatcher. A host
+  // that cannot start falls back to the TypeScript runner instead of failing boot.
   mode: config.discoveryCategoryHost,
   projectionGroups: runtime.projectionGroups,
   urls: config.discoveryCategoryHostUrls,
   control: pools.control,
   logger,
 });
-const discoveryCategoryDispatch = discoveryCategory?.dispatch;
-const discoveryCategoryHost = discoveryCategory?.host;
+const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
+const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
 const projectionRunners = collectWorkerRunners(runtime, {
   ...(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {}),
   workSignalStore,
@@ -828,7 +829,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     durableWorkflows,
     discoveryCategoryHost: discoveryCategoryHost
       ? { mode: "native", ...discoveryCategoryHost.status() }
-      : { mode: config.discoveryCategoryHost },
+      : { mode: config.discoveryCategoryHost, ...(discoveryCategory.state === "fallback" ? { fallback: true } : {}) },
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
       pushDispatchEnabled: config.projectionWakeScheduler.pushDispatchEnabled,

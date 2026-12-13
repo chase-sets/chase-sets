@@ -315,9 +315,18 @@ export function createDiscoveryCategoryDispatch(
   });
 }
 
+export type DiscoveryCategoryNative =
+  | Readonly<{ state: "off" }>
+  | Readonly<{ state: "native"; host: DiscoveryCategoryHost; dispatch: ProjectionDispatch }>
+  /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
+  | Readonly<{ state: "fallback" }>;
+
 /**
- * Starts the native host and its dispatcher when selected, or returns null. A
- * dispatcher the live projection groups refuse stops the host before failing.
+ * Starts the native host and its dispatcher when selected. When the host cannot
+ * start or verify its bindings, or the live projection groups refuse the
+ * dispatcher, it stops the host and falls back to the TypeScript runner. No
+ * native pass has run in this process, and every later pass from any replica is
+ * fenced against the lease and the durable writer receipt, so a mixed fleet is safe.
  */
 export async function startDiscoveryCategoryNative(
   input: Readonly<{
@@ -330,22 +339,28 @@ export async function startDiscoveryCategoryNative(
     launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
       Readonly<{ readyTimeoutMs?: number }>;
   }>,
-) {
-  if (input.mode !== "native") return null;
-  const host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger });
+): Promise<DiscoveryCategoryNative> {
+  if (input.mode !== "native") return { state: "off" };
+  let host: DiscoveryCategoryHost | undefined;
   try {
+    host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger });
     const dispatch = createDiscoveryCategoryDispatch({
       projectionGroups: input.projectionGroups,
       host,
       control: input.control,
     });
-    // Fail the boot, not every later pass, when the host cannot verify its
+    // Decide at boot, not on every later pass, whether the host can verify its
     // bindings (wrong URLs, missing CA, a privileged role).
     if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
       throw new Error("Discovery category host did not become ready.");
-    return { host, dispatch };
+    return { state: "native", host, dispatch };
   } catch (error) {
-    await host.stop();
-    throw error;
+    const clean = host ? await host.stop() : true;
+    input.logger.error("Discovery category host refused at boot; the TypeScript runner keeps the group.", {
+      type: "discovery-category-host.boot_refused",
+      reason: error instanceof Error ? error.message : "unknown",
+      hostStoppedCleanly: clean,
+    });
+    return { state: "fallback" };
   }
 }
