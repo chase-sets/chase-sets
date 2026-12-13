@@ -19,6 +19,38 @@ function refuse(): never {
   throw new Error("Unverified projection dispatch; handback required.");
 }
 
+// One pass, including queue-free preflight, socket IPC (160 s) and durable
+// readback. Two serialized passes fit a 330 s delegated wake claim.
+const PASS_LIMIT_MS = 165_000;
+
+// A cleared timer, not AbortSignal.timeout, so no expired pass keeps a timer
+// alive and fake clocks drive it in tests.
+export function deadlineSignal(ms: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  timer.unref?.();
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
+}
+
+// Rejects on abort even if the database call stalls. A detached read changes
+// nothing; a detached publication still loses to any newer fence.
+function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new Error("Unverified projection dispatch; handback required."));
+    if (signal.aborted) abort();
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+// Local admission pressure, not a host outcome: callers defer without charging.
+export class ProjectionDispatchBusyError extends Error {
+  constructor() {
+    super("Projection dispatch busy; a pass is already queued.");
+    this.name = "ProjectionDispatchBusyError";
+  }
+}
+
 export function createProjectionDispatch(
   input: Readonly<{
     projectionGroups: readonly ContextProjectionGroup[];
@@ -77,7 +109,15 @@ export function createProjectionDispatch(
   let lastToken = 0n;
   type Admission = Readonly<{ signal?: AbortSignal; check?: () => void; requiredPosition?: bigint }>;
   async function execute(admission: Admission) {
-    const signal = admission.signal ? AbortSignal.any([admission.signal, drain.signal]) : drain.signal;
+    const limit = deadlineSignal(PASS_LIMIT_MS);
+    try {
+      return await executeWithin(admission, limit.signal);
+    } finally {
+      limit.clear();
+    }
+  }
+  async function executeWithin(admission: Admission, limit: AbortSignal) {
+    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
     function check() {
       if (signal.aborted) refuse();
       admission.check?.();
@@ -85,11 +125,11 @@ export function createProjectionDispatch(
     }
     async function read() {
       check();
-      const status = await subscription.refreshStatus();
+      const status = await bounded(subscription.refreshStatus(), signal);
       check();
-      const writer = await loadSubscriptionWriterReceipt(pool, binding.checkpointKey);
+      const writer = await bounded(loadSubscriptionWriterReceipt(pool, binding.checkpointKey), signal);
       check();
-      const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
+      const revision = await bounded(group.refreshStatus({ captureRevisionSyncToken: true }), signal);
       check();
       const token = revision.revisionSyncToken;
       if (
@@ -133,22 +173,31 @@ export function createProjectionDispatch(
     const after = await read();
     check();
     if (reply.kind === "contended") return { kind: "contended" as const, before, after, processed: 0 };
+    // A new acquisition always outranks the durable writer fence, even across a
+    // dispatcher restart. This group does not cascade: each processed event
+    // occupies its own position in (before, after].
+    const priorToken = before.writer.token === null ? 0n : BigInt(before.writer.token);
     if (
       reply.kind !== "applied" ||
       reply.checkpoint !== after.position ||
       reply.fencingToken <= lastToken ||
+      reply.fencingToken <= priorToken ||
+      BigInt(reply.processed) > after.position - before.position ||
       (after.position > before.position &&
         (after.writer.owner !== reply.ownerId || after.writer.token !== String(reply.fencingToken)))
     )
       refuse();
     if (
-      !(await publish({
-        runnerName: createProjectionGroupRunnerName(group),
-        ownerId: reply.ownerId,
-        fencingToken: reply.fencingToken,
-        processed: reply.processed,
-        status: after.snapshot,
-      }))
+      !(await bounded(
+        publish({
+          runnerName: createProjectionGroupRunnerName(group),
+          ownerId: reply.ownerId,
+          fencingToken: reply.fencingToken,
+          processed: reply.processed,
+          status: after.snapshot,
+        }),
+        signal,
+      ))
     )
       refuse();
     check();
@@ -161,8 +210,9 @@ export function createProjectionDispatch(
   let tail = Promise.resolve();
   let admitted = 0;
   function pass(admission: Admission = {}) {
-    if (drain.signal.aborted || admitted >= 2)
+    if (drain.signal.aborted)
       return Promise.reject<Awaited<ReturnType<typeof execute>>>(new Error("Projection dispatch unavailable."));
+    if (admitted >= 2) return Promise.reject<Awaited<ReturnType<typeof execute>>>(new ProjectionDispatchBusyError());
     admitted++;
     const result = tail
       .then(() => execute(admission))

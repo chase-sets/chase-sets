@@ -5,7 +5,7 @@ import type { ProjectionRunContext, ProjectorRunResult } from "@chase-sets/event
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PlatformControlPlane } from "./control-plane";
-import type { ProjectionDispatch } from "./projection-dispatch";
+import { deadlineSignal, ProjectionDispatchBusyError, type ProjectionDispatch } from "./projection-dispatch";
 import {
   createPostgresWorkSignalWaiter,
   type PostgresWorkSignalNotification,
@@ -420,10 +420,19 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
         });
     }, wakeClaimRenewIntervalMs);
     wakeClaimRenewalTimer.unref?.();
+    let clearDeadline: (() => void) | undefined;
 
     try {
       if (dispatch) {
-        const check = throwIfWakeClaimLost;
+        // Keep renewal running through preflight, IPC, durable refresh and
+        // completion. A coalesced later horizon belongs to the next claim.
+        const deadline = deadlineSignal(330_000);
+        clearDeadline = deadline.clear;
+        const signal = AbortSignal.any([wakeClaimAbortController.signal, deadline.signal]);
+        const check = () => {
+          throwIfWakeClaimLost();
+          if (signal.aborted) throw new Error("Delegated wake deadline exceeded.");
+        };
         check();
         if (
           !intent.claimFencingToken ||
@@ -431,9 +440,6 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
           intent.claimedRequiredPosition === null
         )
           throw new Error("Invalid delegated wake claim.");
-        // Keep renewal running through preflight, IPC, durable refresh and
-        // completion. A coalesced later horizon belongs to the next claim.
-        const signal = AbortSignal.any([wakeClaimAbortController.signal, AbortSignal.timeout(330_000)]);
         let initial: bigint | undefined;
         for (let runs = 0; runs < maxRunsPerClaim; runs++) {
           check();
@@ -551,6 +557,21 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
         return "claim-lost";
       }
 
+      if (dispatch && error instanceof ProjectionDispatchBusyError) {
+        // Another pass is already queued locally; this claim never reached the host.
+        if (
+          !(await deferIntent(intent, deferredRetryMs, {
+            reason: "projection-group-lease-busy",
+            workerId: options.workerId,
+          }))
+        ) {
+          options.observer?.wakeIntentClaimLost?.(event);
+          return "claim-lost";
+        }
+        options.observer?.wakeIntentDeferred?.({ ...event, retryAfterMs: deferredRetryMs });
+        return "deferred";
+      }
+
       if (error instanceof ProjectionGroupRevisionStaleError) {
         // A pending revision rebuild belongs to the polling/operations paths;
         // wake runs must never reset projection state.
@@ -579,6 +600,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       }
       return "run-failed";
     } finally {
+      clearDeadline?.();
       wakeClaimRenewalStopped = true;
       clearInterval(wakeClaimRenewalTimer);
       context?.signal?.removeEventListener("abort", abortFromParent);

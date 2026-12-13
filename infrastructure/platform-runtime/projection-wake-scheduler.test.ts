@@ -8,6 +8,7 @@ import {
   createProjectionGroupWorkerRunner,
   createWorkerRunnerLoop,
   createProjectionDispatch,
+  ProjectionDispatchBusyError,
   startProjectionDispatchPump,
   type ProjectionPort,
   type ProjectionDispatch,
@@ -177,7 +178,7 @@ describe("delegated projection wakes", () => {
       await entered;
       const wake = f.runner.runOnce();
       await Promise.resolve();
-      await expect(f.dispatch.pass()).rejects.toThrow("unavailable");
+      await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
       release();
       await wake;
       expect(f.port.run).toHaveBeenCalledTimes(1);
@@ -193,6 +194,76 @@ describe("delegated projection wakes", () => {
       await pump.stop();
     }
   });
+  it("defers a wake on local queue pressure without charging an attempt or contacting the host", async () => {
+    const f = selectedProjection({ intent: { ...claimedIntent({ requiredPosition: 10n }), attemptCount: 10 } });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.port.run.mockImplementationOnce(async () => {
+      await gate;
+      return f.applied(10n);
+    });
+    const running = f.dispatch.pass();
+    const queued = f.dispatch.pass();
+    try {
+      await f.runner.runOnce();
+      expect(f.store.deferrals).toHaveLength(1);
+      expect(f.store.deferrals[0].error?.reason).toBe("projection-group-lease-busy");
+      expect([f.store.failures, f.store.completions]).toEqual([[], []]);
+    } finally {
+      release();
+      await Promise.allSettled([running, queued]);
+    }
+    expect(f.port.run).toHaveBeenCalledTimes(2);
+  });
+  it("cancels a stalled durable read on stop and on the pass limit without a receipt", async () => {
+    const f = selectedProjection();
+    const stalled = new Promise<never>(() => {});
+    const group = f.group as { refreshStatus: typeof f.group.refreshStatus };
+    const ordinary = group.refreshStatus;
+    group.refreshStatus = () => stalled;
+    const pass = f.dispatch.pass();
+    await expect(f.dispatch.stop()).resolves.toBeUndefined();
+    await expect(pass).rejects.toThrow("handback");
+    group.refreshStatus = ordinary;
+    vi.useFakeTimers();
+    try {
+      const g = selectedProjection();
+      const gGroup = g.group as { refreshStatus: typeof g.group.refreshStatus };
+      g.port.run.mockImplementation(async () => {
+        const reply = g.applied(10n);
+        gGroup.refreshStatus = () => stalled;
+        return reply;
+      });
+      const result = g.runner.runOnce();
+      await vi.advanceTimersByTimeAsync(166_000);
+      await result;
+      expect(g.store.failures).toHaveLength(1);
+      expect([g.store.completions, g.store.readiness]).toEqual([[], []]);
+      expect(g.publish).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("does not complete a wake whose deadline passed during readiness recording", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection();
+      const record = f.store.store.recordCheckpointReady;
+      f.store.store.recordCheckpointReady = async (input) => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 331_000));
+        return record(input);
+      };
+      const result = f.runner.runOnce();
+      await vi.advanceTimersByTimeAsync(332_000);
+      await result;
+      expect(f.store.completions).toEqual([]);
+      expect(f.store.failures).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("defers contention without charging or publishing", async () => {
     const f = selectedProjection();
     f.port.run.mockResolvedValue({ kind: "contended" });
@@ -202,33 +273,50 @@ describe("delegated projection wakes", () => {
     expect(f.projection.subscriptionRefreshCount()).toBe(2);
     expect(f.publish).not.toHaveBeenCalled();
   });
-  it.each(["host", "invalid", "owner", "generation", "missing revision", "marker", "fence", "source"])(
-    "fails closed on %s",
-    async (fault) => {
-      const f = selectedProjection({
-        intent: {
-          ...claimedIntent({ requiredPosition: 10n }),
-          sourceContextName: fault === "source" ? "other" : "checkout",
-        },
-      });
-      if (fault === "host") f.port.probe.mockRejectedValue(new Error("private data"));
-      if (fault === "missing revision") f.state.revision = 0;
-      if (fault === "fence") f.publish.mockResolvedValue(false);
-      f.port.run.mockImplementation(async () => {
-        const reply = f.applied(10n);
-        if (fault === "generation") f.state.generation = "2";
-        if (fault === "marker") f.state.marker = 9n;
-        if (fault === "owner") f.state.owner = "other";
-        return fault === "invalid" ? { ...reply, checkpoint: 11n } : reply;
-      });
-      await f.runner.runOnce();
-      expect(f.store.failures).toHaveLength(1);
-      expect(f.store.failures[0].error?.message).toBe("Projection host pass not confirmed.");
-      expect(f.store.completions).toEqual([]);
-      expect(f.store.readiness).toEqual([]);
-      expect([f.projection.runCount(), f.projection.resetCount()]).toEqual([0, 0]);
-    },
-  );
+  it.each([
+    "host",
+    "invalid",
+    "owner",
+    "generation",
+    "missing revision",
+    "marker",
+    "fence",
+    "source",
+    "replay",
+    "processed",
+  ])("fails closed on %s", async (fault) => {
+    const f = selectedProjection({
+      intent: {
+        ...claimedIntent({ requiredPosition: 10n }),
+        sourceContextName: fault === "source" ? "other" : "checkout",
+      },
+    });
+    if (fault === "host") f.port.probe.mockRejectedValue(new Error("private data"));
+    if (fault === "missing revision") f.state.revision = 0;
+    if (fault === "fence") f.publish.mockResolvedValue(false);
+    f.port.run.mockImplementation(async () => {
+      const reply = f.applied(10n);
+      if (fault === "generation") f.state.generation = "2";
+      if (fault === "marker") f.state.marker = 9n;
+      if (fault === "owner") f.state.owner = "other";
+      // A restarted dispatcher has no local high-water; the durable writer fence still applies.
+      if (fault === "replay") {
+        f.state.token = reply.fencingToken - 1n;
+        f.state.owner = "old";
+        f.state.position = f.state.marker = 9n;
+        f.projection.setPosition(9n);
+        return { ...reply, checkpoint: 9n, processed: 0, fencingToken: f.state.token };
+      }
+      if (fault === "processed") return { ...reply, processed: 2 };
+      return fault === "invalid" ? { ...reply, checkpoint: 11n } : reply;
+    });
+    await f.runner.runOnce();
+    expect(f.store.failures).toHaveLength(1);
+    expect(f.store.failures[0].error?.message).toBe("Projection host pass not confirmed.");
+    expect(f.store.completions).toEqual([]);
+    expect(f.store.readiness).toEqual([]);
+    expect([f.projection.runCount(), f.projection.resetCount()]).toEqual([0, 0]);
+  });
   it.each([false, true])("backs off after no progress or partial progress at the pass limit (%s)", async (progress) => {
     const f = selectedProjection({ intent: claimedIntent(), maxRuns: 2 });
     f.port.run.mockImplementation(async () => f.applied(f.state.position + (progress ? 1n : 0n)));

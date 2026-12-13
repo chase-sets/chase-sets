@@ -28,8 +28,13 @@ import {
   type ProjectionOperationRecord,
 } from "./control-plane";
 import { randomUUID } from "node:crypto";
-import type { ProjectionDispatch } from "./projection-dispatch";
-export { createProjectionDispatch, type ProjectionDispatch, type ProjectionBinding } from "./projection-dispatch";
+import { ProjectionDispatchBusyError, type ProjectionDispatch } from "./projection-dispatch";
+export {
+  createProjectionDispatch,
+  ProjectionDispatchBusyError,
+  type ProjectionDispatch,
+  type ProjectionBinding,
+} from "./projection-dispatch";
 export { createCategoryProjectionSocket, type ProjectionPort } from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
@@ -464,10 +469,13 @@ export function startProjectionDispatchPump(
         failures = 0;
         if (result.processed > 0) delay = 1;
       } else failures++;
-    } catch {
+    } catch (error) {
       if (controller.signal.aborted) return;
-      failures++;
-      options.onFailure();
+      // Queued wakes already cover this horizon; retry on the normal cadence.
+      if (!(error instanceof ProjectionDispatchBusyError)) {
+        failures++;
+        options.onFailure();
+      }
     }
     if (controller.signal.aborted) return;
     if (failures) delay = Math.min(60_000, delay * 2 ** Math.min(6, failures - 1));
