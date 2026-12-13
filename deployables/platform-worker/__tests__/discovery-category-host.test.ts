@@ -13,7 +13,9 @@ import {
   categoryHostTarget,
   categoryHostTargets,
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
+  DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,
   createHostAdmission,
+  createHostAdmissionWaitProbe,
   admittedHostPort,
   createDiscoveryCategoryDispatch,
   discoveryCategoryLeaseHeld,
@@ -65,9 +67,15 @@ class FakeChild extends EventEmitter {
 
 function startupLeases(acquire: () => boolean = () => true) {
   const calls: string[] = [];
+  // The wait marker a blocked start holds, recorded apart from the admission.
+  const waits: string[] = [];
   let token = 0;
   const port = {
     acquireLease: async (input: { leaseName: string; ownerId: string }) => {
+      if (input.leaseName === DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE) {
+        waits.push("wait");
+        return { leaseName: input.leaseName, ownerId: input.ownerId, fencingToken: "w", expiresAt: "" };
+      }
       calls.push("acquire");
       if (!acquire()) return null;
       token += 1;
@@ -75,10 +83,11 @@ function startupLeases(acquire: () => boolean = () => true) {
     },
     renewLease: async () => true,
     releaseLease: async (lease: { fencingToken: string }) => {
-      calls.push(`release ${lease.fencingToken}`);
+      if (lease.fencingToken === "w") waits.push("unwait");
+      else calls.push(`release ${lease.fencingToken}`);
     },
   };
-  return { calls, port: port as never };
+  return { calls, waits, port: port as never };
 }
 
 async function nativeStartup() {
@@ -272,6 +281,10 @@ describe("Discovery category host admission", () => {
       calls,
       port: {
         acquireLease: async (input: { leaseName: string; ownerId: string; ttlMs: number }) => {
+          if (input.leaseName === DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE) {
+            calls.push(`wait ${input.ownerId} ${input.ttlMs}`);
+            return { leaseName: input.leaseName, ownerId: input.ownerId, fencingToken: "w", expiresAt: "" };
+          }
           calls.push(`acquire ${input.leaseName} ${input.ownerId} ${input.ttlMs}`);
           if (!(options.acquire?.() ?? true)) return null;
           token += 1;
@@ -379,9 +392,6 @@ describe("Discovery category host admission", () => {
       expect(calls).toEqual([acquire, "renew"]);
       await vi.advanceTimersByTimeAsync(30_000);
       expect(calls).toEqual([acquire, "renew", "release 1"]);
-      // Then the usual pause after this worker's own pass.
-      await expect(failing.run("fp", live())).resolves.toEqual({ kind: "contended" });
-      await vi.advanceTimersByTimeAsync(5_000);
       await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
       expect(sent).toBe(2);
     } finally {
@@ -441,41 +451,94 @@ describe("Discovery category host admission", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("leaves the admission free after its own pass so a waiting start can take it", async () => {
-    vi.useFakeTimers();
-    try {
-      const { calls, port } = leases();
-      const admission = createHostAdmission(port, "worker-a", { cooldownMs: 5_000 });
-      let sent = 0;
-      const admitted = admittedHostPort(
-        socket(async () => ++sent),
-        admission,
-      );
-      await expect(admitted.run("fp", live())).resolves.toBe(1);
-      // A back-to-back pass is refused without touching the lease or the host.
-      await expect(admitted.run("fp", live())).resolves.toEqual({ kind: "contended" });
-      expect(sent).toBe(1);
-      expect(calls).toEqual([acquire, "release 1"]);
-      // A start is not held back by the pause.
-      const end = await admission.start(() => false);
-      expect(end).not.toBeNull();
-      await end!();
-      await vi.advanceTimersByTimeAsync(5_000);
-      await expect(admitted.run("fp", live())).resolves.toBe(2);
-    } finally {
-      vi.useRealTimers();
-    }
+  it("yields every pass while another owner's start waits, without touching the lease or the host", async () => {
+    const { calls, port } = leases();
+    let waiting = true;
+    let sent = 0;
+    const admitted = admittedHostPort(
+      socket(async () => ++sent),
+      createHostAdmission(port, "worker-a", { startWaiting: async () => waiting }),
+    );
+    await expect(admitted.run("fp", live())).resolves.toEqual({ kind: "contended" });
+    expect(sent).toBe(0);
+    expect(calls).toEqual([]);
+    waiting = false;
+    // Back to back with no start waiting: no pause.
+    await expect(admitted.run("fp", live())).resolves.toBe(1);
+    await expect(admitted.run("fp", live())).resolves.toBe(2);
+    // A probe that cannot answer does not hold passes back.
+    const failing = admittedHostPort(
+      socket(async () => ++sent),
+      createHostAdmission(port, "worker-a", {
+        startWaiting: async () => {
+          throw new Error("probe failed");
+        },
+      }),
+    );
+    await expect(failing.run("fp", live())).resolves.toBe(3);
   });
 
-  it("does not pause after a pass cancelled before its request was sent", async () => {
-    const { port } = leases();
-    const admission = createHostAdmission(port, "worker-a", { cooldownMs: 60_000 });
-    const controller = new AbortController();
-    let sent = 0;
-    const work = admission.pass(controller.signal, async () => ++sent);
-    controller.abort();
-    await expect(work).rejects.toThrow("cancelled");
-    await expect(admission.pass(live(), async () => ++sent)).resolves.toEqual({ admitted: true, value: 1 });
+  it("holds the wait marker while a start is blocked, logs the wait once, and drops the marker once admitted", async () => {
+    let free = false;
+    const { calls, port } = leases({ acquire: () => free });
+    const infos: unknown[][] = [];
+    const admission = createHostAdmission(port, "worker-a", {
+      retryMs: 10,
+      logger: { ...logger, info: (...args: unknown[]) => void infos.push(args) },
+    });
+    const starting = admission.start(() => false);
+    await waitFor(() => calls.filter((call) => call.startsWith("wait")).length >= 2, 2_000);
+    expect(calls[1]).toBe(`wait worker-a 10000`);
+    free = true;
+    const end = await starting;
+    expect(end).not.toBeNull();
+    expect(calls.at(-1)).toBe("release w");
+    expect(infos.map(([, fields]) => (fields as { type: string }).type)).toEqual([
+      "discovery-category-host.admission_waiting",
+      "discovery-category-host.admission_granted",
+    ]);
+    await end!();
+    expect(calls.at(-1)).toBe("release 1");
+  });
+
+  it("warns once when the admission cannot be read and drops the marker when stopped", async () => {
+    let stopping = false;
+    const port = {
+      acquireLease: async (input: { leaseName: string; ownerId: string }) => {
+        if (input.leaseName === DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE)
+          return { leaseName: input.leaseName, ownerId: input.ownerId, fencingToken: "w", expiresAt: "" };
+        throw new Error("postgresql://user:s3cret@host/db unavailable");
+      },
+      renewLease: async () => true,
+      releaseLease: async (lease: { fencingToken: string }) => void released.push(lease.fencingToken),
+    };
+    const released: string[] = [];
+    const warnings: unknown[][] = [];
+    const admission = createHostAdmission(port as never, "worker-a", {
+      retryMs: 10,
+      logger: { ...logger, warn: (...args: unknown[]) => void warnings.push(args) },
+    });
+    const starting = admission.start(() => stopping);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    stopping = true;
+    await expect(starting).resolves.toBeNull();
+    expect(released).toEqual(["w"]);
+    expect(warnings).toEqual([[expect.any(String), { type: "discovery-category-host.admission_unavailable" }]]);
+    expect(JSON.stringify(warnings)).not.toContain("s3cret");
+  });
+
+  it("probes for another owner's waiting start by the database clock", async () => {
+    const queries: unknown[][] = [];
+    const probe = createHostAdmissionWaitProbe(
+      { query: async (...args: unknown[]) => (queries.push(args), { rows: [{}] }) } as never,
+      "worker-a",
+    );
+    await expect(probe()).resolves.toBe(true);
+    expect(DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE).toBe(
+      "projection-host-admission-wait:discovery.discovery-category-projection",
+    );
+    expect(String(queries[0]![0])).toMatch(/owner_id <> \$2 AND expires_at > now\(\)/u);
+    expect(queries[0]![1]).toEqual([DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE, "worker-a"]);
   });
 
   it("admits a restart's verification only when no pass holds the admission, and refuses passes meanwhile", async () => {

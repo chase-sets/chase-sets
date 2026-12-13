@@ -409,11 +409,26 @@ export const HOST_UNANSWERED_PASS_MS = 90_000;
 const HOST_ADMISSION_RENEW_MS = 10_000;
 const HOST_ADMISSION_RETRY_MS = 2_000;
 /**
- * After its own pass, a worker leaves the admission free for longer than a
- * waiting start's retry interval, so back-to-back passes through a backlog
- * cannot starve a starting worker or a restart.
+ * Held by one start (a starting worker or a host restart) while it waits for the
+ * admission. Other owners' passes yield while it is held, so passes back to back
+ * through a backlog cannot starve a start; with no start waiting they never pause.
  */
-export const HOST_ADMISSION_COOLDOWN_MS = 5_000;
+export const DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE =
+  "projection-host-admission-wait:" + createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
+/** Outlasts a waiting start's retry interval; a start that dies stops holding passes back. */
+export const HOST_ADMISSION_WAIT_TTL_MS = 10_000;
+
+/** Whether another owner's start is waiting for the admission, by the database clock. */
+export function createHostAdmissionWaitProbe(control: PgQueryable, ownerId: string) {
+  return async () => {
+    const result = await control.query(
+      `SELECT 1 FROM platform_control_leases
+       WHERE lease_name = $1 AND owner_id <> $2 AND expires_at > now()`,
+      [DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE, ownerId],
+    );
+    return result.rows.length > 0;
+  };
+}
 
 export type HostAdmission = Readonly<{
   /**
@@ -447,17 +462,17 @@ export function createHostAdmission(
     renewIntervalMs?: number;
     unansweredMs?: number;
     retryMs?: number;
-    cooldownMs?: number;
+    /** Whether another owner's start is waiting; passes yield while it is. */
+    startWaiting?: () => Promise<boolean>;
+    logger?: HostLogger;
   }> = {},
 ): HostAdmission {
   const ttlMs = options.ttlMs ?? HOST_ADMISSION_TTL_MS;
   const renewIntervalMs = options.renewIntervalMs ?? HOST_ADMISSION_RENEW_MS;
   const unansweredMs = options.unansweredMs ?? HOST_UNANSWERED_PASS_MS;
   const retryMs = options.retryMs ?? HOST_ADMISSION_RETRY_MS;
-  const cooldownMs = options.cooldownMs ?? HOST_ADMISSION_COOLDOWN_MS;
+  const startWaiting = options.startWaiting ?? (async () => false);
   let lease: PlatformLease | null = null;
-  // This worker's next pass waits until then; starts do not.
-  let cooldownUntil = 0;
   let busy: "idle" | "pass" | "unanswered" | "starting" = "idle";
   // The host process exited while a pass was outstanding: its sessions are gone.
   let exitedDuringPass = false;
@@ -494,7 +509,6 @@ export function createHostAdmission(
     return true;
   };
   const release = async () => {
-    if (busy === "pass" || busy === "unanswered") cooldownUntil = Date.now() + cooldownMs;
     busy = "idle";
     clearTimeout(unansweredTimer);
     clearTimeout(renewTimer);
@@ -506,7 +520,9 @@ export function createHostAdmission(
   return {
     async pass<T>(signal: AbortSignal, work: () => Promise<T>): Promise<HostAdmissionResult<T>> {
       const admitted = await serial(async () => {
-        if (busy !== "idle" || signal.aborted || Date.now() < cooldownUntil) return false;
+        if (busy !== "idle" || signal.aborted) return false;
+        // A probe that cannot answer does not hold passes back.
+        if (await startWaiting().catch(() => false)) return false;
         if (!(await acquire())) return false;
         busy = "pass";
         exitedDuringPass = false;
@@ -517,11 +533,9 @@ export function createHostAdmission(
         return { admitted: false };
       }
       if (signal.aborted) {
-        // Nothing was sent, so the host holds nothing for this pass and nothing waits.
+        // Nothing was sent, so the host holds nothing for this pass.
         await serial(async () => {
-          if (busy !== "pass") return;
-          busy = "idle";
-          await release();
+          if (busy === "pass") await release();
         });
         throw new Error("Discovery category host admission cancelled.");
       }
@@ -552,23 +566,60 @@ export function createHostAdmission(
       return { admitted: true, value };
     },
     async start(stopping) {
-      for (;;) {
-        const admitted = await serial(async () => {
-          if (busy !== "idle") return false;
-          if (!(await acquire().catch(() => false))) return false;
-          busy = "starting";
-          return true;
-        });
-        if (admitted) {
-          // Ends only this start's hold, never a later one.
-          const mine = lease;
-          return () =>
-            serial(async () => {
-              if (busy === "starting" && lease === mine) await release();
+      const startedAt = Date.now();
+      let waiting = false;
+      let unavailable = false;
+      let marker: PlatformLease | null = null;
+      try {
+        for (;;) {
+          const admitted = await serial(async () => {
+            if (busy !== "idle") return false;
+            try {
+              if (!(await acquire())) return false;
+            } catch {
+              // A fixed event: a database error can echo connection details.
+              if (!unavailable)
+                options.logger?.warn("Discovery category host admission could not be read; retrying.", {
+                  type: "discovery-category-host.admission_unavailable",
+                });
+              unavailable = true;
+              return false;
+            }
+            busy = "starting";
+            return true;
+          });
+          if (admitted) {
+            if (waiting)
+              options.logger?.info("Discovery category host admission granted after waiting.", {
+                type: "discovery-category-host.admission_granted",
+                waitedMs: Date.now() - startedAt,
+              });
+            // Ends only this start's hold, never a later one.
+            const mine = lease;
+            return () =>
+              serial(async () => {
+                if (busy === "starting" && lease === mine) await release();
+              });
+          }
+          if (!waiting)
+            options.logger?.info("Discovery category host admission is not free; waiting.", {
+              type: "discovery-category-host.admission_waiting",
             });
+          waiting = true;
+          // Ask other owners' passes to yield until this start is admitted. One
+          // start holds the marker at a time; reacquiring by the same owner renews it.
+          marker = await leases
+            .acquireLease({
+              leaseName: DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,
+              ownerId,
+              ttlMs: HOST_ADMISSION_WAIT_TTL_MS,
+            })
+            .catch(() => marker);
+          if (stopping()) return null;
+          await new Promise((resolve) => setTimeout(resolve, retryMs));
         }
-        if (stopping()) return null;
-        await new Promise((resolve) => setTimeout(resolve, retryMs));
+      } finally {
+        if (marker) await leases.releaseLease(marker).catch(() => undefined);
       }
     },
     exited() {
@@ -642,15 +693,16 @@ export async function admitDiscoveryCategoryStartup(
     leases?: WorkerLeasePort;
     deadlineMs?: number;
     retryMs?: number;
+    startWaiting?: () => Promise<boolean>;
     /** Milliseconds since the process started. */
     uptimeMs?: () => number;
   }>,
 ): Promise<DiscoveryCategoryStartup> {
-  const admission = createHostAdmission(
-    input.leases ?? createPostgresWorkerLeasePort(input.control),
-    input.ownerId,
-    input.retryMs === undefined ? {} : { retryMs: input.retryMs },
-  );
+  const admission = createHostAdmission(input.leases ?? createPostgresWorkerLeasePort(input.control), input.ownerId, {
+    ...(input.retryMs === undefined ? {} : { retryMs: input.retryMs }),
+    startWaiting: input.startWaiting ?? createHostAdmissionWaitProbe(input.control, input.ownerId),
+    logger: input.logger,
+  });
   const uptimeMs = input.uptimeMs ?? (() => process.uptime() * 1_000);
   const deadlineMs = input.deadlineMs ?? STARTUP_ADMISSION_DEADLINE_MS;
   const startedAt = Date.now();

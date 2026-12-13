@@ -140,9 +140,8 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
       categoryHostSource.includes(
         'return input.mode === "native" ? { mode: "native", admission, end } : { mode: "off", end };',
       ) &&
-      categoryHostSource.includes(
-        'if (busy !== "idle" || signal.aborted || Date.now() < cooldownUntil) return false;',
-      ) &&
+      categoryHostSource.includes("if (await startWaiting().catch(() => false)) return false;") &&
+      categoryHostSource.includes("leaseName: DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,") &&
       categoryHostSource.includes(
         "} finally { // The first verification is over, or the host is stopped. await startup.end(); }",
       ) &&
