@@ -2,7 +2,12 @@
 //! Readiness is local admission after startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{self, Applied, Error};
 use std::{
-    future::Future, os::unix::fs::MetadataExt, path::Path, process::ExitCode, time::Duration,
+    fs::{self, Metadata, Permissions},
+    future::Future,
+    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
+    path::Path,
+    process::ExitCode,
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -74,6 +79,9 @@ async fn serve<F: Future<Output = Outcome>>(
     let mut status = Ok(());
     loop {
         if stopped {
+            if flight.is_none() {
+                next.append(&mut waiters);
+            }
             for stream in next.drain(..) {
                 respond(&mut clients, stream, "failed\n".into());
             }
@@ -84,7 +92,9 @@ async fn serve<F: Future<Output = Outcome>>(
         tokio::select! {
             biased;
             () = &mut shutdown, if !stopped => stopped = true,
-            result = async { flight.as_mut().unwrap().await }, if flight.is_some() => {
+            // A group is only scheduled until its first poll. Shutdown above
+            // wins before that poll; only an already started pass must drain.
+            result = async { flight.get_or_insert_with(|| Box::pin(run())).await }, if !waiters.is_empty() => {
                 flight = None;
                 // Control allows immediate reacquisition by the same owner. Never
                 // reuse it after an uncertain drain or an unconfirmed release.
@@ -98,7 +108,6 @@ async fn serve<F: Future<Output = Outcome>>(
                 }
                 if !stopped && !next.is_empty() {
                     std::mem::swap(&mut waiters, &mut next);
-                    flight = Some(Box::pin(run()));
                 }
             }
             Some(client) = clients.join_next(), if !clients.is_empty() => {
@@ -111,7 +120,6 @@ async fn serve<F: Future<Output = Outcome>>(
                         next.push(stream);
                     } else {
                         waiters.push(stream);
-                        flight = Some(Box::pin(run()));
                     }
                     #[cfg(test)]
                     admitted.notify_one();
@@ -130,15 +138,57 @@ async fn serve<F: Future<Output = Outcome>>(
     }
 }
 
+fn effective_uid() -> u32 {
+    // SAFETY: geteuid takes no arguments and has no preconditions.
+    unsafe { libc::geteuid() }
+}
+
+fn private_directory(path: &Path, uid: u32) -> Result<(), ()> {
+    let dir = fs::symlink_metadata(path.parent().ok_or(())?).map_err(|_| ())?;
+    // No other principal may reach the socket between bind and chmod.
+    if !dir.is_dir() || dir.uid() != uid || dir.mode() & 0o077 != 0 {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn bind_private(path: &Path) -> Result<(UnixListener, Metadata), ()> {
+    let uid = effective_uid();
+    private_directory(path, uid)?;
+    // Never unlink a preexisting socket (another process may still be draining).
+    let listener = UnixListener::bind(path).map_err(|_| ())?;
+    let bound = fs::symlink_metadata(path).map_err(|_| ())?;
+    if !bound.file_type().is_socket() || bound.uid() != uid {
+        return Err(());
+    }
+    if fs::set_permissions(path, Permissions::from_mode(0o600)).is_err()
+        || !fs::symlink_metadata(path)
+            .is_ok_and(|current| same_socket(&bound, &current) && current.mode() & 0o7777 == 0o600)
+    {
+        let _ = remove_bound(path, &bound);
+        return Err(());
+    }
+    Ok((listener, bound))
+}
+
+fn same_socket(bound: &Metadata, current: &Metadata) -> bool {
+    current.file_type().is_socket()
+        && bound.uid() == current.uid()
+        && (bound.dev(), bound.ino()) == (current.dev(), current.ino())
+}
+
+fn remove_bound(path: &Path, bound: &Metadata) -> Result<(), ()> {
+    if !same_socket(bound, &fs::symlink_metadata(path).map_err(|_| ())?) {
+        return Err(());
+    }
+    fs::remove_file(path).map_err(|_| ())
+}
+
 async fn host() -> Result<(), ()> {
     let mut term = signal(SignalKind::terminate()).map_err(|_| ())?;
     let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let path = Path::new(&config.socket);
-    let parent = path.parent().ok_or(())?;
-    let dir = std::fs::symlink_metadata(parent).map_err(|_| ())?;
-    if !dir.is_dir() || dir.mode() & 0o007 != 0 {
-        return Err(());
-    }
+    private_directory(path, effective_uid())?;
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| ())?;
     let owner = format!("native-category-{:032x}", u128::from_be_bytes(nonce));
@@ -147,9 +197,7 @@ async fn host() -> Result<(), ()> {
         _ = term.recv() => return Ok(()),
         result = config.verify() => result?,
     }
-    // Never unlink a preexisting socket (another process may still be draining).
-    let listener = UnixListener::bind(path).map_err(|_| ())?;
-    let bound = std::fs::symlink_metadata(path).map_err(|_| ())?;
+    let (listener, bound) = bind_private(path)?;
     let result = serve(
         listener,
         || async {
@@ -167,11 +215,7 @@ async fn host() -> Result<(), ()> {
         &tokio::sync::Notify::new(),
     )
     .await;
-    let current = std::fs::symlink_metadata(path).map_err(|_| ())?;
-    if (bound.dev(), bound.ino()) != (current.dev(), current.ino()) {
-        return Err(());
-    }
-    std::fs::remove_file(path).map_err(|_| ())?;
+    remove_bound(path, &bound)?;
     result
 }
 

@@ -73,7 +73,37 @@ fn contention_has_no_applied_receipt() {
     assert_eq!(reply(Ok(None)), "contended\n");
 }
 
-async fn overlapping(name: &str, count: usize, shutdown: bool, error: Option<Error>) {
+#[tokio::test]
+async fn socket_requires_a_private_owned_directory_and_enforces_owner_only_mode() {
+    use std::os::unix::fs::{DirBuilderExt, symlink};
+    let dir = std::env::temp_dir().join(format!("category-private-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let path = dir.join("worker.sock");
+    assert!(private_directory(&path, effective_uid() ^ 1).is_err());
+    symlink(&dir, dir.join("alias")).unwrap();
+    assert!(bind_private(&dir.join("alias/worker.sock")).is_err());
+    fs::remove_file(dir.join("alias")).unwrap();
+    for mode in [0o770, 0o707] {
+        fs::set_permissions(&dir, Permissions::from_mode(mode)).unwrap();
+        assert!(bind_private(&path).is_err());
+        assert!(!path.exists());
+    }
+    fs::set_permissions(&dir, Permissions::from_mode(0o700)).unwrap();
+    let (_listener, bound) = bind_private(&path).unwrap();
+    assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o7777, 0o600);
+    assert!(bind_private(&path).is_err());
+    remove_bound(&path, &bound).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Shutdown {
+    AfterReplies,
+    DuringPass,
+    OnCompletion,
+}
+
+async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option<Error>) {
     let path = std::env::temp_dir().join(format!("category-{name}-{}.sock", std::process::id()));
     let listener = UnixListener::bind(&path).unwrap();
     let starts = Cell::new(0);
@@ -87,10 +117,16 @@ async fn overlapping(name: &str, count: usize, shutdown: bool, error: Option<Err
         starts.set(pass);
         let started = &started;
         let release = &release;
+        let stop = &stop;
         async move {
             if pass == 1 {
                 started.notify_one();
                 release.notified().await;
+                if shutdown == Shutdown::OnCompletion {
+                    // Shutdown is ready on the next select, before the promoted
+                    // group has had a chance to poll its pass.
+                    stop.notify_one();
+                }
                 if let Some(error) = error {
                     return Err(error);
                 }
@@ -127,7 +163,7 @@ async fn overlapping(name: &str, count: usize, shutdown: bool, error: Option<Err
             admitted.notified().await;
         }
         let before_release = starts.get();
-        if shutdown {
+        if shutdown == Shutdown::DuringPass {
             stop.notify_one();
             stopping.notified().await;
         }
@@ -156,7 +192,7 @@ async fn overlapping(name: &str, count: usize, shutdown: bool, error: Option<Err
             "applied test 1 10 1\n"
         }
     );
-    let follow_up = !shutdown && error.is_none();
+    let follow_up = shutdown == Shutdown::AfterReplies && error.is_none();
     let expected = if follow_up {
         "applied test 2 20 1\n"
     } else {
@@ -168,23 +204,28 @@ async fn overlapping(name: &str, count: usize, shutdown: bool, error: Option<Err
 
 #[tokio::test]
 async fn mid_flight_request_gets_the_next_pass_receipt() {
-    overlapping("later", 1, false, None).await;
+    overlapping("later", 1, Shutdown::AfterReplies, None).await;
 }
 
 #[tokio::test]
 async fn mid_flight_requests_share_exactly_one_follow_up() {
-    overlapping("group", 4, false, None).await;
+    overlapping("group", 4, Shutdown::AfterReplies, None).await;
 }
 
 #[tokio::test]
 async fn shutdown_fails_the_queued_group_without_starting_it() {
-    overlapping("stop", 2, true, None).await;
+    overlapping("stop", 2, Shutdown::DuringPass, None).await;
+}
+
+#[tokio::test]
+async fn shutdown_before_first_poll_fails_the_scheduled_group() {
+    overlapping("scheduled", 2, Shutdown::OnCompletion, None).await;
 }
 
 #[tokio::test]
 async fn uncertain_drain_or_lease_retires_the_owner_and_fails_the_queue() {
-    overlapping("drain", 2, false, Some(Error::Drain)).await;
-    overlapping("lease", 2, false, Some(Error::Lease)).await;
+    overlapping("drain", 2, Shutdown::AfterReplies, Some(Error::Drain)).await;
+    overlapping("lease", 2, Shutdown::AfterReplies, Some(Error::Lease)).await;
 }
 
 #[tokio::test]

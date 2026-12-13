@@ -51,13 +51,20 @@ impl WorkerLeaseStore for Control {
             .map_err(|_| Error::Lease)
     }
     async fn release(&self, s: &'static str, ids: [&str; 2], f: i64) -> Result<(), Error> {
-        self.0
+        // Clean up only our exact token. Check wall time at deletion, not at
+        // statement start: waiting on a row lock can consume the remaining TTL.
+        let sql = format!("{s} RETURNING expires_at > clock_timestamp()");
+        let row = self
+            .0
             .db
             .client()
-            .execute(s, &[&ids[0], &ids[1], &f])
+            .query_one(&sql, &[&ids[0], &ids[1], &f])
             .await
-            .map_err(|_| Error::Lease)
-            .and_then(|n| if n == 1 { Ok(()) } else { Err(Error::Lease) })
+            .map_err(|_| Error::Lease)?;
+        match row.try_get::<_, bool>(0) {
+            Ok(true) => Ok(()),
+            _ => Err(Error::Lease),
+        }
     }
 }
 
