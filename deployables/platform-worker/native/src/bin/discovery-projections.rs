@@ -7,6 +7,7 @@ use std::{
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     path::Path,
     process::ExitCode,
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -25,6 +26,11 @@ mod tests;
 
 const IO_LIMIT: Duration = Duration::from_secs(2);
 const CLIENTS: usize = 32;
+// The image build sets this to the deployed commit; a local build attests "unversioned".
+const BUILD: &str = match option_env!("CHASE_SETS_BUILD_ID") {
+    Some(build) => build,
+    None => "unversioned",
+};
 type Outcome = Result<Option<Applied>, Error>;
 
 fn reply(result: Outcome) -> String {
@@ -38,11 +44,39 @@ fn reply(result: Outcome) -> String {
     }
 }
 
+/// What this host would run, against what: its build, the runner's replay
+/// contract and the three database bindings. The worker compares it with its
+/// own configuration before every pass; the generation is checked per pass.
+fn fingerprint(build: &str, binding: &str) -> Option<String> {
+    if !(1..=64).contains(&build.len())
+        || !build
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return None;
+    }
+    let r = &chase_sets_discovery_category_runner::REPLAY;
+    let mut events = r.event_types.to_vec();
+    events.sort_unstable();
+    Some(format!(
+        "fingerprint v1 build={build} source={} target={} subscription={}@{} projection={}@{} checkpoint={} lease={} events={} {binding}\n",
+        r.source,
+        r.target,
+        r.subscription,
+        r.version,
+        r.projection,
+        r.revision,
+        r.checkpoint,
+        r.lease,
+        events.join(","),
+    ))
+}
+
 async fn write(mut stream: UnixStream, response: String) {
     let _ = timeout(IO_LIMIT, stream.write_all(response.as_bytes())).await;
 }
 
-async fn request(mut stream: UnixStream) -> Option<UnixStream> {
+async fn request(mut stream: UnixStream, fingerprint: Arc<str>) -> Option<UnixStream> {
     let mut buf = Vec::new();
     // The extra byte rejects trailing input without waiting for an unbounded EOF.
     let mut frame = (&mut stream).take(14);
@@ -51,6 +85,7 @@ async fn request(mut stream: UnixStream) -> Option<UnixStream> {
         (Ok(Ok(_)), b"category.run\n") => return Some(stream),
         (Ok(Ok(_)), b"live\n") => "live\n",
         (Ok(Ok(_)), b"ready\n") => "ready\n",
+        (Ok(Ok(_)), b"fingerprint\n") => &fingerprint,
         _ => "refused\n",
     };
     write(stream, response.into()).await;
@@ -66,6 +101,7 @@ fn respond(clients: &mut JoinSet<Option<UnixStream>>, stream: UnixStream, respon
 
 async fn serve<F: Future<Output = Outcome>>(
     listener: UnixListener,
+    fingerprint: Arc<str>,
     run: impl Fn() -> F,
     shutdown: impl Future<Output = ()>,
     #[cfg(test)] admitted: &tokio::sync::Notify,
@@ -127,7 +163,7 @@ async fn serve<F: Future<Output = Outcome>>(
             }
             accepted = listener.accept(), if !stopped && clients.len() + waiters.len() + next.len() < CLIENTS => {
                 match accepted {
-                    Ok((stream, _)) => { clients.spawn(request(stream)); }
+                    Ok((stream, _)) => { clients.spawn(request(stream, fingerprint.clone())); }
                     Err(_) => {
                         status = Err(());
                         stopped = true;
@@ -189,6 +225,7 @@ async fn host() -> Result<(), ()> {
     let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let path = Path::new(&config.socket);
     private_directory(path, effective_uid())?;
+    let attested: Arc<str> = fingerprint(BUILD, &config.binding()).ok_or(())?.into();
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| ())?;
     let owner = format!("native-category-{:032x}", u128::from_be_bytes(nonce));
@@ -200,6 +237,7 @@ async fn host() -> Result<(), ()> {
     let (listener, bound) = bind_private(path)?;
     let result = serve(
         listener,
+        attested,
         || async {
             timeout(
                 Duration::from_secs(75),

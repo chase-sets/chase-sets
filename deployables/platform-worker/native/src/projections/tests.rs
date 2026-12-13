@@ -55,6 +55,8 @@ async fn probes_and_refusals_never_dispatch() {
     for (frame, expected) in [
         ("live\n", "live\n"),
         ("ready\n", "ready\n"),
+        ("fingerprint\n", "fingerprint fixture\n"),
+        ("fingerprint\nX", "refused\n"),
         ("", "refused\n"),
         ("search.run\n", "refused\n"),
         ("category.run", "refused\n"),
@@ -62,10 +64,52 @@ async fn probes_and_refusals_never_dispatch() {
         ("category.run\0", "refused\n"),
     ] {
         let (a, b) = UnixStream::pair().unwrap();
-        let (response, dispatch) = tokio::join!(send(a, frame), request(b));
+        let (response, dispatch) = tokio::join!(send(a, frame), request(b, Arc::from("fingerprint fixture\n")));
         assert_eq!(response, expected);
         assert!(dispatch.is_none());
     }
+}
+
+#[test]
+fn fingerprint_attests_build_replay_contract_and_bindings() {
+    let input = |s: &str| {
+        if s == "DISCOVERY_CATEGORY_SOCKET" {
+            return Some("/private/test.sock".into());
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    };
+    let binding = config::Config::load(input).unwrap().binding();
+    assert_eq!(
+        binding,
+        "catalog=catalog_db.catalog.catalog_role discovery=discovery_db.discovery.discovery_role control=control_db.control.control_role"
+    );
+    assert_eq!(
+        fingerprint("0123abc", &binding).unwrap(),
+        "fingerprint v1 build=0123abc source=catalog target=discovery \
+         subscription=discovery.catalog-category-projection@2 \
+         projection=discovery-category-projection@1 \
+         checkpoint=discovery-category-projection:catalog:v2 \
+         lease=projection-group:discovery.discovery-category-projection \
+         events=catalog.catalog-item.archived,catalog.catalog-item.category-assigned,\
+         catalog.catalog-item.category-removed,catalog.catalog-item.created,\
+         catalog.catalog-item.published,catalog.catalog-item.retired,catalog.category.archived,\
+         catalog.category.created,catalog.category.deprecated,catalog.category.published,\
+         catalog.category.revised \
+         catalog=catalog_db.catalog.catalog_role discovery=discovery_db.discovery.discovery_role \
+         control=control_db.control.control_role\n"
+    );
+    for build in ["", "a b", "a\nb", "x".repeat(65).as_str()] {
+        assert!(fingerprint(build, &binding).is_none());
+    }
+    assert!(fingerprint(BUILD, &binding).is_some());
 }
 
 #[test]
@@ -141,6 +185,7 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
     };
     let server = serve(
         listener,
+        Arc::from("fingerprint fixture\n"),
         run,
         async {
             stop.notified().await;
@@ -239,6 +284,7 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
     let stopping = Notify::new();
     let server = serve(
         listener,
+        Arc::from("fingerprint fixture\n"),
         || async {
             started.notify_one();
             release.notified().await;
