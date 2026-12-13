@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BcSchemaMigrationClient } from "@chase-sets/bounded-context-module";
 import { contractInventoryImportSources } from "./source-migration";
-import { prepareInventoryImportSnapshot } from "./safe-snapshot";
+import { prepareInventoryImportLegacySnapshot, prepareInventoryImportSnapshot } from "./safe-snapshot";
 
 type Page = readonly [RegExp, readonly Record<string, unknown>[]];
 
@@ -20,6 +20,29 @@ function migrationClient(pages: readonly Page[] = []) {
 }
 
 describe("contractInventoryImportSources", () => {
+  const live = {
+    accountId: "acc_safe_synthetic",
+    sourceKey: "tcgplayer-csv",
+    csvText: "TCGplayer Id,Total Quantity,Add to Quantity\n12345,4,-2",
+  } as const;
+
+  it.each(["add", undefined] as const)("refuses legacy Live jobs with %s quantity mode", (quantityMode) => {
+    expect(() => prepareInventoryImportLegacySnapshot({ ...live, quantityMode })).toThrow(
+      "TCGplayer Live snapshots require a separate replace import.",
+    );
+    const normalized = prepareInventoryImportSnapshot(live).rows;
+    expect(() => prepareInventoryImportLegacySnapshot({ ...live, quantityMode }, normalized)).toThrow(
+      "TCGplayer Live snapshots require a separate replace import.",
+    );
+  });
+
+  it("preserves an explicit replace intent for a legacy Live job", () => {
+    expect(prepareInventoryImportLegacySnapshot({ ...live, quantityMode: "replace" })).toMatchObject({
+      header: { quantityMode: "replace" },
+      rows: [{ values: { tcgplayerSku: "12345", totalQuantity: "4", pendingQuantityDelta: "-2" } }],
+    });
+  });
+
   it("takes every cutover lock before any read and leaves the transaction to the migration runner", async () => {
     const { db, statements } = migrationClient();
 

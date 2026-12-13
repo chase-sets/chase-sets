@@ -267,7 +267,7 @@ export function prepareInventoryImportLegacySnapshot(
         selectedOptionCandidates: row.selectedOptionCandidates ?? [],
       }),
     );
-    return snapshotFromRows(input, rows);
+    return snapshotFromRows(input, rows, "legacy");
   }
   // Retained v0 jobs were accepted by the original permissive CSV reader.
   // This reader is never used for a new request or a v1 stored snapshot.
@@ -310,6 +310,7 @@ export function prepareInventoryImportLegacySnapshot(
   return snapshotFromRows(
     input,
     adapter.normalize({ ...input, parsedRows, quantityMode: input.quantityMode ?? "add" }).map(safeRow),
+    "legacy",
   );
 }
 
@@ -369,22 +370,22 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
   if (!parsedRows.length) throw new InventoryDomainError("Import CSV must include at least one row.");
   if (adapter.sourceKey === "saved-list" && parsedRows.length > 10_000) invalid();
   const rows = adapter.normalize({ ...input, parsedRows, quantityMode }).map(safeRow);
-  for (const row of rows) readInventoryImportSnapshotRow(row);
-  if (adapter.sourceKey === "tcgplayer-csv" && rows.some((row) => row.values.pendingQuantityDelta !== undefined)) {
-    if (input.quantityMode === "add" || rows.some((row) => row.values.pendingQuantityDelta === undefined)) {
-      throw new InventoryDomainError("TCGplayer Live snapshots require a separate replace import.");
-    }
-    return snapshotFromRows({ ...input, quantityMode: "replace" }, rows);
-  }
-  return snapshotFromRows(input, rows);
+  return snapshotFromRows(input, rows, "new");
 }
 
 function snapshotFromRows(
   input: InventoryImportSnapshotInput,
   rows: readonly NormalizedInventoryImportRow[],
+  origin: "new" | "legacy",
 ): InventoryImportSnapshot {
   const adapter = getInventoryImportSourceAdapter(input.sourceKey);
-  const quantityMode = input.quantityMode ?? "add";
+  const live =
+    adapter.sourceKey === "tcgplayer-csv" && rows.some((row) => row.values.pendingQuantityDelta !== undefined);
+  // An omitted mode in a retained job already meant add. Never reinterpret that accepted intent.
+  const quantityMode = input.quantityMode ?? (live && origin === "new" ? "replace" : "add");
+  if (live && (quantityMode !== "replace" || rows.some((row) => row.values.pendingQuantityDelta === undefined))) {
+    throw new InventoryDomainError("TCGplayer Live snapshots require a separate replace import.");
+  }
   if (
     !rows.length ||
     !["add", "replace"].includes(quantityMode) ||
