@@ -110,6 +110,16 @@ const discoveryImagePublisherDelta = [
     purpose: "digitalocean-ops",
   },
 ];
+// The read-only Discovery category decode census exports only the Catalog database URL, behind its confirmation job.
+const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-category-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The advisory Corten admin smoke that sat at deploy-staging position 43 was deleted with admin-web's retirement
 // from staging and production, together with the seven grants its reviewed insertion had added, and so was the
 // advisory Corten marketplace smoke that sat at position 44 with marketplace-web's, together with its nine. The
@@ -1371,7 +1381,8 @@ describe("managed Postgres authority source generator", () => {
         .concat(cortenPilotImagesJobDelta)
         .concat(postgresConvergencePreflightDelta)
         .concat(discoveryImagePublisherDelta)
-        .map(applyKedaManagedPostgresCaStepInsertions),
+        .map(applyKedaManagedPostgresCaStepInsertions)
+        .concat(discoveryCategoryDecodeCensusDelta),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
