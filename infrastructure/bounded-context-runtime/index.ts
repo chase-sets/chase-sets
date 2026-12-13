@@ -74,7 +74,12 @@ export {
   summarizeRuntimeSubscriptionLedgers,
   syncContextSubscriptions,
 } from "./subscriptions";
-export { createCheckpointKey, hasProjectionAppliedEvent, loadSubscriptionCheckpoint } from "./subscription-store";
+export {
+  createCheckpointKey,
+  hasProjectionAppliedEvent,
+  loadSubscriptionCheckpoint,
+  loadSubscriptionWriterReceipt,
+} from "./subscription-store";
 export type {
   ContextProjectionGroup,
   ContextProjectionGroupStatus,
