@@ -4,6 +4,7 @@ import { inventoryMutationFingerprint } from "../../../support/runtime-support/m
 import { parseImportCsv, type ImportCsvRow } from "../domain/csv";
 import {
   getInventoryImportSourceAdapter,
+  hasTcgplayerLiveColumns,
   type InventoryImportQuantityMode,
   type InventoryImportSourceKey,
   type NormalizedInventoryImportRow,
@@ -254,11 +255,31 @@ function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRo
   return { ...intent, rowFingerprint: inventoryMutationFingerprint(intent) };
 }
 
+// Retained history needs safe row evidence, never a new executable job or inferred job intent.
+export function sanitizeInventoryImportLegacyRow(sourceKey: InventoryImportSourceKey | undefined, row: ImportCsvRow) {
+  const [normalized] = getInventoryImportSourceAdapter(sourceKey).normalize({
+    parsedRows: [row],
+    quantityMode: "replace",
+  });
+  return readInventoryImportSnapshotRow(safeRow(normalized)).rawRow;
+}
+
 export function prepareInventoryImportLegacySnapshot(
   input: InventoryImportSnapshotInput,
   normalizedRows?: readonly NormalizedInventoryImportRow[],
 ): InventoryImportSnapshot {
   if (normalizedRows) {
+    // The old adapter could bind the wrong Product and synthesize a draft. Check
+    // original headers before safeRow discards them; these jobs need reconciliation.
+    if (
+      normalizedRows.some(
+        (row) =>
+          (input.sourceKey === "tcgplayer-csv" ||
+            (!input.sourceKey && row.externalReference?.providerKey === "tcgplayer")) &&
+          hasTcgplayerLiveColumns(row.rawRow ?? row.values),
+      )
+    )
+      throw new InventoryDomainError("Legacy TCGplayer Live mapping requires reconciliation.");
     const rows = normalizedRows.map((row) =>
       safeRow({
         ...row,

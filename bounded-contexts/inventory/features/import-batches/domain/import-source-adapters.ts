@@ -1,4 +1,5 @@
 import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observations/live-export";
+import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { parseImportCsv, type ImportCsvRow } from "./csv";
 import {
   getInventoryImportSourceProfile,
@@ -231,11 +232,15 @@ function rowsForInput(input: Parameters<InventoryImportSourceAdapter["normalize"
   return input.parsedRows ?? parseImportCsv(input.csvText ?? "");
 }
 
+export function hasTcgplayerLiveColumns(values: Readonly<Record<string, string>>) {
+  return Object.keys(values).some((key) => ["tcgplayerid", "addtoquantity"].includes(normalizeHeader(key)));
+}
+
 function liveStockValues(row: ImportCsvRow, defaultStorageLocationId?: string | null) {
-  const columns = new Map(Object.entries(row.values).map(([key, text]) => [normalizeHeader(key), text.trim()]));
   // Manual review re-enters the adapter with only the safe, normalized fields.
-  const retained = columns.has("pendingquantitydelta") && columns.has("tcgplayersku") && !columns.has("tcgplayerid");
-  if (!retained && !columns.has("tcgplayerid") && !columns.has("addtoquantity")) return null;
+  const retained = !hasTcgplayerLiveColumns(row.values);
+  if (retained && (row.values.pendingQuantityDelta === undefined || row.values.tcgplayerSku === undefined)) return null;
+  const columns = new Map(Object.entries(row.values).map(([key, text]) => [normalizeHeader(key), text.trim()]));
   const stock = normalizeTcgplayerExportRow(
     {
       "TCGplayer Id": columns.get("tcgplayerid") ?? columns.get("tcgplayersku") ?? "",
@@ -247,7 +252,8 @@ function liveStockValues(row: ImportCsvRow, defaultStorageLocationId?: string | 
     },
     columns.get("tcgplayerproductid") ?? columns.get("productid"),
   );
-  if (stock.kind === "refused") throw new Error(`Invalid TCGplayer Live stock row ${row.rowNumber}: ${stock.reason}.`);
+  if (stock.kind === "refused")
+    throw new InventoryDomainError(`Invalid TCGplayer Live stock row ${row.rowNumber}: ${stock.reason}.`);
   const title = columns.get("productname") || columns.get("title") || "";
   const setName = columns.get("setname") ?? "";
   const condition = columns.get("condition") ?? "";

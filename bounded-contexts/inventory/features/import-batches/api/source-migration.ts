@@ -8,6 +8,7 @@ import {
   isInventoryImportSafeRawRow,
   loadInventoryImportSnapshotHeader,
   prepareInventoryImportLegacySnapshot,
+  sanitizeInventoryImportLegacyRow,
   sanitizeInventoryImportLegacyText,
   stageInventoryImportSnapshot,
   type InventoryImportSnapshotInput,
@@ -71,12 +72,11 @@ function safeRetainedResult(
   if (!Object.hasOwn(record, "raw_row") || isInventoryImportSafeRawRow(record.raw_row)) return record;
   const source = (record.source_key ?? sourceKey) as InventoryImportSourceKey | undefined;
   try {
-    const snapshot = prepareInventoryImportLegacySnapshot({
-      accountId: "legacy-result",
-      sourceKey: source,
-      parsedRows: [{ rowNumber: 1, values: record.raw_row as Record<string, string> }],
+    const rawRow = sanitizeInventoryImportLegacyRow(source, {
+      rowNumber: 1,
+      values: record.raw_row as Record<string, string>,
     });
-    return { ...record, raw_row: snapshot.rows[0].rawRow };
+    return { ...record, raw_row: rawRow };
   } catch {
     warnings.push({ recordType, recordId, field: "result.raw_row", reason: "unsafe-retained-text" });
     return { ...record, raw_row: { rowNote: INVENTORY_IMPORT_LEGACY_VALUE_MARKER } };
@@ -276,12 +276,10 @@ async function resanitizeRetainedRows(db: PgQueryable) {
       const sanitized = sanitizeRetainedValue(row.raw_row, "raw_row", warnings, "batch-row", row.row_id);
       let rawRow: Record<string, string>;
       try {
-        const safe = prepareInventoryImportLegacySnapshot({
-          accountId: row.account_id,
-          sourceKey: row.source_key,
-          parsedRows: [{ rowNumber: row.row_number, values: sanitized as Record<string, string> }],
+        rawRow = sanitizeInventoryImportLegacyRow(row.source_key, {
+          rowNumber: row.row_number,
+          values: sanitized as Record<string, string>,
         });
-        rawRow = safe.rows[0].rawRow;
       } catch {
         warnings.push({
           recordType: "batch-row",
