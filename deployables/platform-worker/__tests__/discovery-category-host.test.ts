@@ -153,7 +153,11 @@ describe("Discovery category host configuration", () => {
 
 function hostDatabases() {
   const targets = categoryHostTargets(urls);
-  return { catalog: targets.catalog.database, discovery: targets.discovery.database, control: targets.control.database };
+  return {
+    catalog: targets.catalog.database,
+    discovery: targets.discovery.database,
+    control: targets.control.database,
+  };
 }
 
 describe("Discovery category host supervisor", () => {
@@ -208,9 +212,9 @@ describe("Discovery category host supervisor", () => {
     const { children, spawnProcess } = fakeSpawn();
     const file = join(root, "build");
     await import("node:fs/promises").then(({ writeFile }) => writeFile(file, "unversioned\n"));
-    await expect(startDiscoveryCategoryHost({ urls, logger, spawnProcess, socketRoot: root, buildFile: file })).rejects.toThrow(
-      "refused",
-    );
+    await expect(
+      startDiscoveryCategoryHost({ urls, logger, spawnProcess, socketRoot: root, buildFile: file }),
+    ).rejects.toThrow("refused");
     await expect(
       startDiscoveryCategoryHost({
         urls: { ...urls, catalog: undefined },
