@@ -42,6 +42,7 @@ import type {
   RenewProjectionWakeIntentInput,
 } from "./work-signal-store";
 import { PROJECTION_WAKE_INTENT_WORK_SIGNAL_CHANNEL } from "./work-signal-store";
+import { categoryHostFingerprint } from "./projection-socket";
 
 const NOW = new Date("2026-06-10T12:00:05.000Z");
 const CREATED_AT = new Date("2026-06-10T12:00:00.000Z");
@@ -83,6 +84,12 @@ function selectedProjection(input: { intent?: ProjectionWakeIntentRecord; renew?
     }),
   };
   const binding = { ...sub, projectionRevision: 1 };
+  const database = (name: string) => ({ database: name, schema: name, role: name, server: "db.internal:5432" });
+  const host = {
+    build: "test",
+    databases: { catalog: database("catalog"), discovery: database("discovery"), control: database("control") },
+  };
+  const fingerprint = categoryHostFingerprint({ ...host, binding });
   const applied = (position: bigint, processed = 0) => {
     state.position = state.marker = position;
     projection.setPosition(position);
@@ -98,9 +105,10 @@ function selectedProjection(input: { intent?: ProjectionWakeIntentRecord; renew?
   const port = {
     run: vi.fn<ProjectionPort["run"]>(async () => applied(10n)),
     probe: vi.fn<ProjectionPort["probe"]>(async () => {}),
+    attest: vi.fn<ProjectionPort["attest"]>(async () => fingerprint),
   };
   const publish = vi.fn(async () => true);
-  const dispatch = createProjectionDispatch({ projectionGroups: [group], binding, port, publish });
+  const dispatch = createProjectionDispatch({ projectionGroups: [group], binding, port, publish, host });
   const store = recordingSchedulerStore([input.intent ?? claimedIntent({ requiredPosition: 10n })], {
     renewResult: input.renew,
   });
@@ -119,14 +127,50 @@ function selectedProjection(input: { intent?: ProjectionWakeIntentRecord; renew?
     observer: { wakeIntentClaimLost: lost },
     now: () => NOW,
   });
-  return { state, applied, projection, group, binding, port, publish, dispatch, store, leases, lost, runner };
+  return {
+    state,
+    applied,
+    projection,
+    group,
+    binding,
+    host,
+    fingerprint,
+    port,
+    publish,
+    dispatch,
+    store,
+    leases,
+    lost,
+    runner,
+  };
 }
 
 describe("delegated projection wakes", () => {
   it("requires one exact mounted roster and immutable handler set", async () => {
-    const { group, binding, port, publish, dispatch } = selectedProjection();
+    const { group, binding, host, fingerprint, port, publish, dispatch } = selectedProjection();
+    expect(dispatch.fingerprint).toBe(fingerprint);
     for (const projectionGroups of [[], [group, group]])
-      expect(() => createProjectionDispatch({ binding, projectionGroups, port, publish })).toThrow("handback");
+      expect(() => createProjectionDispatch({ binding, projectionGroups, port, publish, host })).toThrow("handback");
+    const unsafe = { ...host.databases.control, server: "db internal:5432" };
+    for (const bad of [
+      { ...host, build: "" },
+      // A local build carries no replay semantics; only an explicit opt-in accepts it.
+      { ...host, build: "unversioned" },
+      { ...host, databases: { ...host.databases, control: unsafe } },
+      { ...host, databases: { ...host.databases, discovery: { ...host.databases.discovery, role: "pg_read" } } },
+    ])
+      expect(() => createProjectionDispatch({ binding, projectionGroups: [group], port, publish, host: bad })).toThrow(
+        "handback",
+      );
+    expect(
+      createProjectionDispatch({
+        binding,
+        projectionGroups: [group],
+        port,
+        publish,
+        host: { ...host, build: "unversioned", allowUnversioned: true },
+      }).fingerprint,
+    ).toContain(" build=unversioned ");
     for (const mismatch of [
       { order: 3 },
       { subscriptionVersion: 2 },
@@ -135,7 +179,13 @@ describe("delegated projection wakes", () => {
       { sourceContextName: "other" },
     ]) {
       expect(() =>
-        createProjectionDispatch({ binding: { ...binding, ...mismatch }, projectionGroups: [group], port, publish }),
+        createProjectionDispatch({
+          binding: { ...binding, ...mismatch },
+          projectionGroups: [group],
+          port,
+          publish,
+          host,
+        }),
       ).toThrow("handback");
     }
     binding.eventTypes.push("drift");
@@ -182,7 +232,8 @@ describe("delegated projection wakes", () => {
       release();
       await wake;
       expect(f.port.run).toHaveBeenCalledTimes(1);
-      expect(f.port.probe).toHaveBeenCalledTimes(1);
+      // The poll pass and the wake pass each attest before reading.
+      expect(f.port.attest).toHaveBeenCalledTimes(2);
       expect(f.store.readiness.map((r) => [r.metadata?.recordedBy, r.readyPosition])).toEqual([
         ["projection-poll", "10"],
         ["projection-wake-scheduler", 10n],
@@ -428,6 +479,8 @@ describe("delegated projection wakes", () => {
   });
   it.each([
     "host",
+    "build",
+    "binding",
     "invalid",
     "owner",
     "generation",
@@ -444,7 +497,13 @@ describe("delegated projection wakes", () => {
         sourceContextName: fault === "source" ? "other" : "checkout",
       },
     });
-    if (fault === "host") f.port.probe.mockRejectedValue(new Error("private data"));
+    if (fault === "host") f.port.attest.mockRejectedValue(new Error("private data"));
+    // A restarted host with another build or database binding is refused before any read.
+    if (fault === "build") f.port.attest.mockResolvedValue(f.fingerprint.replace("build=test ", "build=other "));
+    if (fault === "binding")
+      f.port.attest.mockResolvedValue(
+        f.fingerprint.replace("control=control.control.control", "control=other.control.control"),
+      );
     if (fault === "missing revision") f.state.revision = 0;
     if (fault === "fence") f.publish.mockResolvedValue(false);
     f.port.run.mockImplementation(async () => {
@@ -469,6 +528,19 @@ describe("delegated projection wakes", () => {
     expect(f.store.completions).toEqual([]);
     expect(f.store.readiness).toEqual([]);
     expect([f.projection.runCount(), f.projection.resetCount()]).toEqual([0, 0]);
+    if (["host", "build", "binding"].includes(fault)) {
+      // Refused before any durable read or host run.
+      expect(f.port.run).not.toHaveBeenCalled();
+      expect(f.projection.subscriptionRefreshCount()).toBe(0);
+    } else if (!["missing revision", "source"].includes(fault))
+      expect(f.port.run).toHaveBeenCalledWith(f.fingerprint, expect.any(AbortSignal));
+  });
+  it("refuses a poll pass against a host attesting another binding before any read", async () => {
+    const f = selectedProjection();
+    f.port.attest.mockResolvedValue(f.fingerprint.replace("@db.internal:5432", "@db.restored:5432"));
+    await expect(f.dispatch.pass()).rejects.toThrow("handback");
+    expect(f.port.run).not.toHaveBeenCalled();
+    expect(f.projection.subscriptionRefreshCount()).toBe(0);
   });
   it.each([false, true])("backs off after no progress or partial progress at the pass limit (%s)", async (progress) => {
     const f = selectedProjection({ intent: claimedIntent(), maxRuns: 2 });
@@ -478,32 +550,39 @@ describe("delegated projection wakes", () => {
     expect(f.store.failures[0].error?.reason).toBe(progress ? "checkpoint-progressing" : "checkpoint-not-ready");
     expect(f.store.completions).toEqual([]);
   });
-  it.each(["probe", "pass", "publication"])("renews through %s and discards the result on loss", async (phase) => {
-    vi.useFakeTimers();
-    try {
-      const f = selectedProjection({ renew: false });
-      const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 1100));
-      if (phase === "probe") f.port.probe.mockImplementation(delay);
-      if (phase === "pass")
-        f.port.run.mockImplementation(async () => {
-          await delay();
-          return f.applied(10n);
-        });
-      if (phase === "publication")
-        f.publish.mockImplementation(async () => {
-          await delay();
-          return true;
-        });
-      const result = f.runner.runOnce();
-      await vi.advanceTimersByTimeAsync(1200);
-      await result;
-      expect(f.lost).toHaveBeenCalledOnce();
-      expect(f.store.renewals).toHaveLength(1);
-      expect([...f.store.readiness, ...f.store.completions, ...f.store.failures]).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it.each(["attestation", "pass", "publication"])(
+    "renews through %s and discards the result on loss",
+    async (phase) => {
+      vi.useFakeTimers();
+      try {
+        const f = selectedProjection({ renew: false });
+        const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 1100));
+        if (phase === "attestation")
+          f.port.attest.mockImplementation(async () => {
+            await delay();
+            return f.fingerprint;
+          });
+        if (phase === "pass")
+          f.port.run.mockImplementation(async () => {
+            await delay();
+            return f.applied(10n);
+          });
+        if (phase === "publication")
+          f.publish.mockImplementation(async () => {
+            await delay();
+            return true;
+          });
+        const result = f.runner.runOnce();
+        await vi.advanceTimersByTimeAsync(1200);
+        await result;
+        expect(f.lost).toHaveBeenCalledOnce();
+        expect(f.store.renewals).toHaveLength(1);
+        expect([...f.store.readiness, ...f.store.completions, ...f.store.failures]).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
   it("preserves byte-identical incumbent wake output when dispatch is absent", async () => {
     vi.useFakeTimers({ now: NOW });
     try {

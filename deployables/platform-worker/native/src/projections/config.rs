@@ -5,6 +5,8 @@ use url::Url;
 
 struct Target {
     url: String,
+    /// The URL's server address: not secret, and attested with the names.
+    server: String,
     role: String,
     database: String,
     schema: String,
@@ -69,8 +71,10 @@ impl Config {
             {
                 return None;
             }
+            let server = format!("{}:{}", parsed.host_str()?, parsed.port().unwrap_or(5432));
             Some(Target {
                 url,
+                server,
                 role,
                 database,
                 schema,
@@ -90,6 +94,19 @@ impl Config {
             targets,
             comment,
         })
+    }
+
+    /// The database binding the host attests: names and server address, never
+    /// credentials or connection parameters.
+    pub fn binding(&self) -> String {
+        let [catalog, discovery, control] = &self.targets;
+        [
+            ("catalog", catalog),
+            ("discovery", discovery),
+            ("control", control),
+        ]
+        .map(|(name, t)| format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server))
+        .join(" ")
     }
 
     pub fn endpoints(&self) -> Endpoints<'_> {

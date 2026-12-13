@@ -1,4 +1,6 @@
 import net from "node:net";
+import type { ProjectionBinding } from "./projection-dispatch";
+import { createProjectionGroupRunnerLeaseName } from "./worker-lease";
 
 export type ProjectionReply =
   | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; checkpoint: bigint; processed: number }>
@@ -6,7 +8,10 @@ export type ProjectionReply =
 
 export type ProjectionPort = Readonly<{
   probe: (verb: "live" | "ready", signal: AbortSignal) => Promise<void>;
-  run: (signal: AbortSignal) => Promise<ProjectionReply>;
+  /** The host's fingerprint line, answered only after its startup verification. */
+  attest: (signal: AbortSignal) => Promise<string>;
+  /** Runs one pass only if the host still attests exactly `fingerprint`. */
+  run: (fingerprint: string, signal: AbortSignal) => Promise<ProjectionReply>;
 }>;
 
 // A request arriving during another client's pass waits for a second 75 s envelope.
@@ -16,6 +21,64 @@ const MAX_I64 = (1n << 63n) - 1n;
 
 function unavailable() {
   return new Error("Projection host unavailable or invalid reply.");
+}
+
+/** `server` is the host:port the category host connects to for this database. */
+export type CategoryHostDatabase = Readonly<{ database: string; schema: string; role: string; server: string }>;
+
+const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
+const BUILD = /^[A-Za-z0-9._-]{1,64}$/u;
+// A DNS name and nonzero port, as the host's connector accepts and formats them.
+const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
+// Both sides bound the line; the host never starts with a longer one.
+const FINGERPRINT_LIMIT = 4096;
+const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
+
+/**
+ * The exact fingerprint line a category host must attest for this worker: the
+ * same build, replay contract and database names the worker configured it with.
+ */
+export function categoryHostFingerprint(
+  input: Readonly<{
+    build: string;
+    binding: ProjectionBinding;
+    databases: Readonly<{
+      catalog: CategoryHostDatabase;
+      discovery: CategoryHostDatabase;
+      control: CategoryHostDatabase;
+    }>;
+  }>,
+) {
+  const { build, binding, databases } = input;
+  const named = (name: "catalog" | "discovery" | "control") => {
+    const { database, schema, role, server } = databases[name];
+    if (
+      ![database, schema, role].every((value) => IDENTIFIER.test(value)) ||
+      !SERVER.test(server) ||
+      Number(server.slice(server.lastIndexOf(":") + 1)) > 65535
+    )
+      throw unavailable();
+    return `${name}=${database}.${schema}.${role}@${server}`;
+  };
+  if (!BUILD.test(build)) throw unavailable();
+  const events = [...binding.eventTypes].sort().join(",");
+  const line =
+    [
+      "fingerprint v1",
+      `build=${build}`,
+      `source=${binding.sourceContextName}`,
+      `target=${binding.targetContextName}`,
+      `subscription=${binding.subscriptionName}@${binding.subscriptionVersion}`,
+      `projection=${binding.projectionName}@${binding.projectionRevision}`,
+      `checkpoint=${binding.checkpointKey}`,
+      `lease=${createProjectionGroupRunnerLeaseName(binding)}`,
+      `events=${events}`,
+      named("catalog"),
+      named("discovery"),
+      named("control"),
+    ].join(" ") + "\n";
+  if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
+  return line;
 }
 
 function parseReply(frame: string): ProjectionReply {
@@ -35,7 +98,11 @@ function parseReply(frame: string): ProjectionReply {
 
 export function createCategoryProjectionSocket(path: string): ProjectionPort {
   let busy = false;
-  const request = async (verb: "category.run" | "live" | "ready", signal: AbortSignal) => {
+  const request = async (
+    verb: "category.run" | "fingerprint" | "live" | "ready",
+    signal: AbortSignal,
+    argument?: string,
+  ) => {
     if (busy || signal.aborted) throw unavailable();
     busy = true;
     try {
@@ -55,7 +122,7 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
           reject(unavailable());
         });
         socket.on("data", (chunk: Buffer) => {
-          if (frame.length + chunk.length > 128) return fail();
+          if (frame.length + chunk.length > (verb === "fingerprint" ? FINGERPRINT_LIMIT : 128)) return fail();
           frame += chunk.toString("latin1");
         });
         socket.once("end", () => {
@@ -63,7 +130,7 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
           resolve(frame);
           socket.destroy();
         });
-        socket.end(verb + "\n");
+        socket.end(argument === undefined ? verb + "\n" : `${verb} ${argument}`);
       });
     } catch {
       throw unavailable();
@@ -75,6 +142,14 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
     probe: async (verb, signal) => {
       if ((verb !== "live" && verb !== "ready") || (await request(verb, signal)) !== verb + "\n") throw unavailable();
     },
-    run: async (signal) => parseReply(await request("category.run", signal)),
+    attest: async (signal) => {
+      const frame = await request("fingerprint", signal);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    run: async (fingerprint, signal) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      return parseReply(await request("category.run", signal, fingerprint));
+    },
   };
 }

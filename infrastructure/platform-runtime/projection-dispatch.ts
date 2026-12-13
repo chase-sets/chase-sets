@@ -1,6 +1,6 @@
 import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { createProjectionReceiptPublisher } from "./control-plane";
-import type { ProjectionPort } from "./projection-socket";
+import { categoryHostFingerprint, type CategoryHostDatabase, type ProjectionPort } from "./projection-socket";
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
 export type ProjectionBinding = Readonly<{
@@ -57,10 +57,33 @@ export function createProjectionDispatch(
     binding: ProjectionBinding;
     port: ProjectionPort;
     publish: ReturnType<typeof createProjectionReceiptPublisher>;
+    /**
+     * The host this worker expects: the build it deployed and the databases it
+     * configured the host with. An "unversioned" (local) build is refused unless
+     * explicitly allowed, since it attests no replay semantics beyond the names.
+     */
+    host: Readonly<{
+      build: string;
+      allowUnversioned?: boolean;
+      databases: Readonly<{
+        catalog: CategoryHostDatabase;
+        discovery: CategoryHostDatabase;
+        control: CategoryHostDatabase;
+      }>;
+    }>;
   }>,
 ) {
   const { port, publish } = input;
   const binding = Object.freeze({ ...input.binding, eventTypes: Object.freeze([...input.binding.eventTypes]) });
+  if (input.host.build === "unversioned" && input.host.allowUnversioned !== true) refuse();
+  // Derived from the same binding assertBound checks, so the host is held to the
+  // replay contract of the TypeScript group it replaces.
+  let fingerprint: string;
+  try {
+    fingerprint = categoryHostFingerprint({ build: input.host.build, binding, databases: input.host.databases });
+  } catch {
+    refuse();
+  }
   const matches = (candidate: ContextProjectionGroup) =>
     candidate.targetContextName === binding.targetContextName && candidate.projectionName === binding.projectionName;
   const group = input.projectionGroups.find(matches) ?? refuse();
@@ -181,15 +204,17 @@ export function createProjectionDispatch(
       return { status, position, writer, snapshot };
     }
     check();
-    if (admission.requiredPosition !== undefined) {
-      await port.probe("ready", signal);
-      check();
-    }
+    // Every pass first proves the host runs this build and replay contract against
+    // these databases; a restarted or misconfigured host is refused before any read.
+    if ((await port.attest(signal)) !== fingerprint) refuse();
+    check();
     const before = await read();
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
       return { kind: "satisfied" as const, before, after: before, processed: 0 };
-    const reply = await port.run(signal);
+    // The run frame repeats the expectation, so a host that replaced the attested
+    // one between attestation and this request refuses instead of running.
+    const reply = await port.run(fingerprint, signal);
     check();
     if (reply.kind === "failed") refuse();
     const after = await read();
@@ -254,6 +279,7 @@ export function createProjectionDispatch(
   return Object.freeze({
     group,
     binding,
+    fingerprint,
     assertBound,
     pass,
     /** Starts a store write on behalf of a pass; refused once stop() begins. */

@@ -35,7 +35,12 @@ export {
   type ProjectionDispatch,
   type ProjectionBinding,
 } from "./projection-dispatch";
-export { createCategoryProjectionSocket, type ProjectionPort } from "./projection-socket";
+export {
+  categoryHostFingerprint,
+  createCategoryProjectionSocket,
+  type CategoryHostDatabase,
+  type ProjectionPort,
+} from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
 import type { PostgresWorkSignalStore } from "./work-signal-store";

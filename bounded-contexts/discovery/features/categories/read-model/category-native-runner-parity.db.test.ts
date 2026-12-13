@@ -16,6 +16,7 @@ import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import { createProjectionWakeSchedulerRunners } from "@chase-sets/platform-runtime/projection-wake-scheduler";
 import {
+  categoryHostFingerprint,
   createCategoryProjectionSocket,
   createProjectionDispatch,
   createProjectionReceiptPublisher,
@@ -43,6 +44,7 @@ import {
   setup,
   withProbe,
   withCategoryHost,
+  hostDatabases,
   leased,
   token,
   checkpoint,
@@ -178,7 +180,7 @@ it.skipIf(!config?.host)(
         const first = await assign(parent);
         await runA();
         await confirm(first, "worker-a", [parent]);
-        await withCategoryHost(config, fixture, async (_, socket) => {
+        await withCategoryHost(config, fixture, async (_, socket, server) => {
           const adapter = createCategoryProjectionSocket(socket);
           const { group } = fixtureRunner(native, source);
           let received!: () => void;
@@ -194,33 +196,44 @@ it.skipIf(!config?.host)(
           let delayIdle = false;
           let supersede = false;
           let owner = "";
+          const binding = {
+            ...target,
+            subscriptionVersion: 2,
+            subscriptionName: "discovery.catalog-category-projection",
+            projectionRevision: 1,
+            order: 10,
+            eventTypes: [
+              "catalog.category.created",
+              "catalog.category.revised",
+              "catalog.category.published",
+              "catalog.category.deprecated",
+              "catalog.category.archived",
+              "catalog.catalog-item.created",
+              "catalog.catalog-item.category-assigned",
+              "catalog.catalog-item.category-removed",
+              "catalog.catalog-item.published",
+              "catalog.catalog-item.retired",
+              "catalog.catalog-item.archived",
+            ],
+          };
+          // A host built with CHASE_SETS_BUILD_ID attests it; a local build does not.
+          const build = process.env.CHASE_SETS_BUILD_ID ?? "unversioned";
+          const host = { build, allowUnversioned: true, databases: hostDatabases(fixture, server) };
+          const fingerprint = categoryHostFingerprint({ ...host, binding });
+          expect(await adapter.attest(AbortSignal.timeout(10_000))).toBe(fingerprint);
+          // The live host refuses a run for any other expectation before touching a database.
+          await expect(
+            adapter.run(fingerprint.replace(" build=", " build=x"), AbortSignal.timeout(10_000)),
+          ).rejects.toThrow("unavailable");
           const dispatch = createProjectionDispatch({
             projectionGroups: [group],
             publish: createProjectionReceiptPublisher(control),
-            binding: {
-              ...target,
-              subscriptionVersion: 2,
-              subscriptionName: "discovery.catalog-category-projection",
-              projectionRevision: 1,
-              order: 10,
-              eventTypes: [
-                "catalog.category.created",
-                "catalog.category.revised",
-                "catalog.category.published",
-                "catalog.category.deprecated",
-                "catalog.category.archived",
-                "catalog.catalog-item.created",
-                "catalog.catalog-item.category-assigned",
-                "catalog.catalog-item.category-removed",
-                "catalog.catalog-item.published",
-                "catalog.catalog-item.retired",
-                "catalog.catalog-item.archived",
-              ],
-            },
+            binding,
+            host,
             port: {
               ...adapter,
-              run: async (signal) => {
-                const result = await adapter.run(signal);
+              run: async (expected, signal) => {
+                const result = await adapter.run(expected, signal);
                 if (result.kind === "applied") {
                   owner = result.ownerId;
                   if (delayIdle) {

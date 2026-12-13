@@ -207,17 +207,28 @@ function request(path: string, frame: string) {
     peer.on("error", () => reject(new Error("category host unavailable")));
     peer.on("data", (chunk: string) => {
       response += chunk;
-      if (response.length > 192) peer.destroy(new Error("oversize receipt"));
+      if (response.length > (frame === "fingerprint\n" ? 4096 : 192)) peer.destroy(new Error("oversize receipt"));
     });
     peer.on("end", () => resolve(response));
     peer.end(frame);
   });
 }
 
+/** The databases a category host started by withCategoryHost is bound to. */
+export function hostDatabases(fixture: Awaited<ReturnType<typeof setup>>, server: string) {
+  const schemas = ["category_events", "category_native", "category_control"] as const;
+  const [catalog, discovery, control] = schemas.map((schema, i) => ({
+    database: name,
+    schema,
+    role: fixture.roles[i]!,
+    server,
+  }));
+  return { catalog: catalog!, discovery: discovery!, control: control! };
+}
 export async function withCategoryHost(
   config: NonNullable<ReturnType<typeof configuration>>,
   fixture: Awaited<ReturnType<typeof setup>>,
-  work: (run: () => Promise<string>, socket: string) => Promise<void>,
+  work: (run: () => Promise<string>, socket: string, server: string) => Promise<void>,
 ) {
   await withEndpoints(config, fixture, async (dir, urls) => {
     const socket = join(dir, "host.sock");
@@ -248,7 +259,9 @@ export async function withCategoryHost(
       }
       expect(await request(socket, "live\n")).toBe("live\n");
       expect(await request(socket, "ready\n")).toBe("ready\n");
-      await work(() => request(socket, "category.run\n"), socket);
+      // This helper trusts whatever the host attests; dispatch tests derive it instead.
+      const run = async () => request(socket, "category.run " + (await request(socket, "fingerprint\n")));
+      await work(run, socket, new URL(urls[0]!).host);
     } finally {
       child.kill("SIGTERM");
       const limit = setTimeout(() => child.kill("SIGKILL"), 85_000);
