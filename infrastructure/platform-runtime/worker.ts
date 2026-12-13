@@ -31,6 +31,7 @@ import { randomUUID } from "node:crypto";
 import { ProjectionDispatchBusyError, raceAbort, type ProjectionDispatch } from "./projection-dispatch";
 export {
   createProjectionDispatch,
+  IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   type ProjectionDispatch,
   type ProjectionBinding,

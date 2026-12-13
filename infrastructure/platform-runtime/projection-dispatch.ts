@@ -68,6 +68,7 @@ export function createProjectionDispatch(
      * to be refused.
      */
     leaseHeld?: (signal: AbortSignal) => Promise<boolean>;
+    /** Monotonic milliseconds; defaults to performance.now(). */
     now?: () => number;
     /**
      * The host this worker expects: the build it deployed and the databases it
@@ -164,7 +165,7 @@ export function createProjectionDispatch(
   let generation: string | undefined;
   let lastPosition = 0n;
   let lastToken = 0n;
-  const clock = input.now ?? Date.now;
+  const clock = input.now ?? (() => performance.now());
   let lastHostPassAt = Number.NEGATIVE_INFINITY;
   type Admission = Readonly<{ signal?: AbortSignal; check?: () => void; requiredPosition?: bigint }>;
   async function execute(admission: Admission) {

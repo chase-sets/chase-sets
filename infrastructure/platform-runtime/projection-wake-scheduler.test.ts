@@ -8,6 +8,7 @@ import {
   createProjectionGroupWorkerRunner,
   createWorkerRunnerLoop,
   createProjectionDispatch,
+  IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   startProjectionDispatchPump,
   type ProjectionPort,
@@ -43,7 +44,6 @@ import type {
 } from "./work-signal-store";
 import { PROJECTION_WAKE_INTENT_WORK_SIGNAL_CHANNEL } from "./work-signal-store";
 import { categoryHostFingerprint } from "./projection-socket";
-import { IDLE_HOST_PASS_INTERVAL_MS } from "./projection-dispatch";
 
 const NOW = new Date("2026-06-10T12:00:05.000Z");
 const CREATED_AT = new Date("2026-06-10T12:00:00.000Z");
@@ -229,6 +229,29 @@ describe("delegated projection wakes", () => {
     f.state.head = 12n;
     expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
     expect(f.port.run).toHaveBeenCalledTimes(4);
+  });
+  it("keeps the poll cadence, without failures, while caught-up polls skip the host", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      f.state.head = 9n;
+      f.port.run.mockImplementation(async () => f.applied(f.state.position));
+      const onFailure = vi.fn();
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await pump.stop();
+      expect(f.port.run).toHaveBeenCalledTimes(1);
+      // Counted as failures, these polls would back off to 1, 2, 4 and 8 s.
+      expect(f.port.attest.mock.calls.length).toBeGreaterThanOrEqual(10);
+      expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("reports contention without calling the host while another owner holds the lease", async () => {
     const leaseHeld = vi.fn(async () => true);
