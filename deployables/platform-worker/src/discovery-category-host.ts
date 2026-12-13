@@ -105,7 +105,8 @@ type HostTarget = Readonly<{ url: string; database: CategoryHostDatabase }>;
 
 /** The identity the host will verify for one context URL, derived without exposing it. */
 export function categoryHostTarget(url: string | undefined): HostTarget {
-  if (!url) refused();
+  // The host receives the raw string, so refuse what URL parsing would silently trim.
+  if (!url || !/^[\x21-\x7e]+$/u.test(url)) refused();
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -235,20 +236,45 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       restarts += 1;
       // Only this child could have bound here, and it has exited.
       await unlink(socket).catch(() => {});
-      const delay = Math.min(RESTART_MAX_MS, RESTART_MIN_MS * 2 ** Math.min(6, failures - 1));
+      const delay = restartDelay();
       options.logger.error("Discovery category host exited; restarting.", {
         type: "discovery-category-host.exited",
         exitCode: code,
         restartInMs: delay,
       });
-      restartTimer = setTimeout(() => {
-        restartTimer = undefined;
-        if (!stopping) run();
-      }, delay);
-      restartTimer.unref?.();
+      scheduleRun(delay);
     });
   };
-  run();
+  const restartDelay = () => Math.min(RESTART_MAX_MS, RESTART_MIN_MS * 2 ** Math.min(6, failures - 1));
+  const scheduleRun = (delay: number) => {
+    restartTimer = setTimeout(() => {
+      restartTimer = undefined;
+      if (stopping) return;
+      try {
+        run();
+      } catch {
+        // A respawn that throws synchronously must not crash the worker from a
+        // timer; its message can echo the environment, so log a fixed event.
+        failures += 1;
+        restarts += 1;
+        const retryIn = restartDelay();
+        options.logger.error("Discovery category host could not be respawned; retrying.", {
+          type: "discovery-category-host.respawn_failed",
+          restartInMs: retryIn,
+        });
+        scheduleRun(retryIn);
+      }
+    }, delay);
+    restartTimer.unref?.();
+  };
+  try {
+    run();
+  } catch {
+    // A spawn that throws synchronously (its message can echo the environment).
+    processEvents.removeListener("exit", onProcessExit);
+    await rm(directory, { recursive: true, force: true });
+    throw new Error("Discovery category host could not be spawned.");
+  }
   options.logger.info("Discovery category host started.", { type: "discovery-category-host.started", build });
 
   return {
@@ -320,6 +346,12 @@ export function createDiscoveryCategoryDispatch(
   });
 }
 
+export type DiscoveryCategoryNative =
+  | Readonly<{ state: "off" }>
+  | Readonly<{ state: "native"; host: DiscoveryCategoryHost; dispatch: ProjectionDispatch }>
+  /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
+  | Readonly<{ state: "fallback" }>;
+
 /**
  * Whether another owner holds the category group's lease, so a pass can skip the
  * host and its three direct sessions. The dispatcher holds the live group to the
@@ -332,8 +364,13 @@ export function discoveryCategoryLeaseHeld(control: PgQueryable) {
 }
 
 /**
- * Starts the native host and its dispatcher when selected, or returns null. A
- * dispatcher the live projection groups refuse stops the host before failing.
+ * Starts the native host and its dispatcher when selected. When the host cannot
+ * start or verify its bindings, or the live projection groups refuse the
+ * dispatcher, it stops the host and falls back to the TypeScript runner. No
+ * native pass has run in this process. A mixed fleet is safe: the TypeScript
+ * runner and the host share the group's lease and its monotonic fencing token,
+ * checkpoint writes refuse a lower token, and a native dispatcher that sees
+ * another writer advance the checkpoint refuses its pass.
  */
 export async function startDiscoveryCategoryNative(
   input: Readonly<{
@@ -346,22 +383,32 @@ export async function startDiscoveryCategoryNative(
     launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
       Readonly<{ readyTimeoutMs?: number }>;
   }>,
-) {
-  if (input.mode !== "native") return null;
-  const host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger });
+): Promise<DiscoveryCategoryNative> {
+  if (input.mode !== "native") return { state: "off" };
+  let host: DiscoveryCategoryHost | undefined;
+  // Log the stage, never an error message: some can echo a configured URL.
+  let stage: "host" | "dispatcher" | "ready" = "host";
   try {
+    host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger });
+    stage = "dispatcher";
     const dispatch = createDiscoveryCategoryDispatch({
       projectionGroups: input.projectionGroups,
       host,
       control: input.control,
     });
-    // Fail the boot, not every later pass, when the host cannot verify its
+    // Decide at boot, not on every later pass, whether the host can verify its
     // bindings (wrong URLs, missing CA, a privileged role).
+    stage = "ready";
     if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
       throw new Error("Discovery category host did not become ready.");
-    return { host, dispatch };
-  } catch (error) {
-    await host.stop();
-    throw error;
+    return { state: "native", host, dispatch };
+  } catch {
+    const clean = host ? await host.stop() : true;
+    input.logger.error("Discovery category host refused at boot; the TypeScript runner keeps the group.", {
+      type: "discovery-category-host.boot_refused",
+      stage,
+      hostStoppedCleanly: clean,
+    });
+    return { state: "fallback" };
   }
 }

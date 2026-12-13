@@ -276,14 +276,16 @@ describe("Discovery category host supervisor", () => {
     expect(children).toHaveLength(1);
   });
 
-  it("starts nothing when off and stops the host when the dispatcher is refused", async () => {
+  it("starts nothing when off and falls back after stopping the host when the dispatcher is refused", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
     const control = { query: async () => ({ rows: [] }) } as never;
     const launch = { spawnProcess, socketRoot: root, buildFile: await buildFile(root) };
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
     await expect(
-      startDiscoveryCategoryNative({ mode: "off", projectionGroups: [], urls, control, logger, launch }),
-    ).resolves.toBeNull();
+      startDiscoveryCategoryNative({ mode: "off", projectionGroups: [], urls, control, logger: recording, launch }),
+    ).resolves.toEqual({ state: "off" });
     expect(children).toHaveLength(0);
 
     const starting = startDiscoveryCategoryNative({
@@ -291,15 +293,130 @@ describe("Discovery category host supervisor", () => {
       projectionGroups: [],
       urls,
       control,
-      logger,
+      logger: recording,
       launch,
     });
     await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
     expect(children[0]!.signals).toEqual(["SIGTERM"]);
     children[0]!.exit(0);
-    await expect(starting).rejects.toThrow("Unverified projection dispatch");
+    await expect(starting).resolves.toEqual({ state: "fallback" });
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({
+          type: "discovery-category-host.boot_refused",
+          stage: "dispatcher",
+          hostStoppedCleanly: true,
+        }),
+      ],
+    ]);
     expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
   });
+
+  it("falls back without spawning when the build or bindings are refused, never echoing a URL", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const control = { query: async () => ({ rows: [] }) } as never;
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const file = join(root, "unversioned");
+    await import("node:fs/promises").then(({ writeFile }) => writeFile(file, "unversioned\n"));
+    for (const [launch, hostUrls] of [
+      [{ spawnProcess, socketRoot: root, buildFile: file }, urls],
+      [
+        { spawnProcess, socketRoot: root, buildFile: await buildFile(root) },
+        { ...urls, catalog: undefined },
+      ],
+    ] as const) {
+      await expect(
+        startDiscoveryCategoryNative({
+          mode: "native",
+          projectionGroups: [],
+          urls: hostUrls,
+          control,
+          logger: recording,
+          launch,
+        }),
+      ).resolves.toEqual({ state: "fallback" });
+    }
+    expect(children).toHaveLength(0);
+    expect(errors.map(([, fields]) => (fields as { stage: string }).stage)).toEqual(["host", "host"]);
+    expect(JSON.stringify(errors)).not.toContain("s3cret");
+  });
+
+  it("falls back after stopping a host that never becomes ready", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const starting = startDiscoveryCategoryNative({
+      mode: "native",
+      projectionGroups: [categoryGroup()],
+      urls,
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 300 },
+    });
+    await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
+    children[0]!.exit(0);
+    await expect(starting).resolves.toEqual({ state: "fallback" });
+    expect(errors).toEqual([[expect.any(String), expect.objectContaining({ stage: "ready" })]]);
+    expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
+  });
+
+  it("refuses a URL that parsing would trim, and cleans up a spawn that throws", async () => {
+    expect(() => categoryHostTarget(urls.catalog + "\0")).toThrow("refused");
+    expect(() => categoryHostTarget(" " + urls.catalog)).toThrow("refused");
+    const root = await socketRoot();
+    const events = new EventEmitter();
+    await expect(
+      startDiscoveryCategoryHost({
+        urls,
+        logger,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        processEvents: events as never,
+        spawnProcess: (() => {
+          throw new Error("spawn echoed s3cret-value");
+        }) as never,
+      }),
+    ).rejects.toThrow(/^Discovery category host could not be spawned\.$/u);
+    expect(events.listenerCount("exit")).toBe(0);
+    expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
+  });
+
+  it("logs a respawn that throws and retries it instead of crashing the worker", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    let calls = 0;
+    const flaky = ((...args: Parameters<typeof spawnProcess>) => {
+      calls += 1;
+      if (calls === 2) throw new Error("spawn echoed s3cret-value");
+      return spawnProcess(...args);
+    }) as typeof spawnProcess;
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger: recording,
+      spawnProcess: flaky,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    children[0]!.exit(1);
+    await waitFor(() => children.length === 2, 10_000);
+    expect(calls).toBe(3);
+    expect(errors.map(([, fields]) => (fields as { type: string }).type)).toEqual([
+      "discovery-category-host.exited",
+      "discovery-category-host.respawn_failed",
+    ]);
+    expect(errors[1]![1]).toEqual({ type: "discovery-category-host.respawn_failed", restartInMs: 2_000 });
+    expect(JSON.stringify(errors)).not.toContain("s3cret");
+    expect(host.status()).toEqual({ running: true, restarts: 2 });
+    const stopping = host.stop();
+    children[1]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  }, 20_000);
 
   it("restarts only on a real exit, reports a crashed host as unclean and kills it if the worker exits", async () => {
     const root = await socketRoot();
@@ -387,6 +504,31 @@ describe("Discovery category host supervisor", () => {
     expect(children).toHaveLength(0);
   });
 });
+
+/** A live group that satisfies the dispatcher's binding check, built from the binding itself. */
+function categoryGroup() {
+  const b = DISCOVERY_CATEGORY_PROJECTION_BINDING;
+  const subscription = {
+    handlerKind: "projection",
+    targetContextName: b.targetContextName,
+    projectionName: b.projectionName,
+    subscriptionName: b.subscriptionName,
+    sourceContextName: b.sourceContextName,
+    subscriptionVersion: b.subscriptionVersion,
+    checkpointKey: b.checkpointKey,
+    order: b.order,
+    eventTypes: [...b.eventTypes],
+    handlers: Object.fromEntries(b.eventTypes.map((type) => [type, async () => {}])),
+  };
+  return {
+    targetContextName: b.targetContextName,
+    projectionName: b.projectionName,
+    projectionRevision: b.projectionRevision,
+    sourceContextNames: [b.sourceContextName],
+    subscriptionRunners: [subscription],
+    targetPool: { query: async () => ({ rows: [] }), connect: async () => ({}) },
+  } as never;
+}
 
 async function buildFile(root: string) {
   const file = join(root, "build");
