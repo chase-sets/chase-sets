@@ -349,6 +349,44 @@ describe("delegated projection wakes", () => {
     await run;
     expect(await f.dispatch.stop()).toBe(true);
   });
+  it("keeps the drain uncertain while a delegated claim renewal is held", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      f.port.run.mockImplementationOnce(async () => {
+        await gate;
+        return f.applied(10n);
+      });
+      let settle!: () => void;
+      const held = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      let renewing = 0;
+      const renew = f.store.store.renewProjectionWakeIntent;
+      f.store.store.renewProjectionWakeIntent = async (input) => {
+        renewing++;
+        await held;
+        return renew(input);
+      };
+      const run = f.runner.runOnce();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(renewing).toBe(1);
+      release();
+      await run;
+      expect(f.store.completions).toHaveLength(1);
+      // The pass finished, but the renewal it started can still land.
+      expect(await f.dispatch.stop()).toBe(false);
+      settle();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await f.dispatch.stop()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("stops the pump while its readiness write is still held", async () => {
     const f = selectedProjection();
     let begin!: () => void;
