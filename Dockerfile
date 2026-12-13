@@ -23,7 +23,7 @@ ENV CARGO_HOME=/usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup
 ENV PATH=/usr/local/cargo/bin:$PATH
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
-  && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.93.1 \
+  && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.93.1 --target "$(uname -m)-unknown-linux-musl" \
   && rm /tmp/rustup-init.sh
 
 WORKDIR /src
@@ -39,23 +39,28 @@ COPY infrastructure/platform-runtime/native/ infrastructure/platform-runtime/nat
 COPY deployables/platform-worker/native/ deployables/platform-worker/native/
 
 WORKDIR /src/deployables/platform-worker/native
-# The build id is a digest of exactly these sources, so the host attests the code it
-# runs and an identical tree always yields the same id. The worker reads it from
-# the image, never from deploy configuration. The host ships only if its tests pass.
+# The build id digests exactly these sources and how they are built (toolchain,
+# target, features, linker flags and C toolchain), so the host attests the binary it
+# runs. The worker reads it from the image, never from deploy configuration. The
+# host ships only if its tests pass; build output never stays in a cached layer.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     set -eu; \
-    build="src-$(cd /src && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-40)"; \
     target="$(uname -m)-unknown-linux-musl"; \
     target_env="$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')"; \
     cc_env="$(printf '%s' "$target" | tr -- '-' '_')"; \
-    rustup target add "$target"; \
     host="$(rustc -vV | sed -n 's/^host: //p')"; \
     linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"; \
     test -x "$linker"; \
+    rustflags="-C linker-flavor=ld.lld -C link-self-contained=yes"; \
     set -- --release --locked --target "$target" --features discovery-category --bin discovery-projections; \
+    build="src-$( { \
+      (cd /src && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); \
+      rustc -vV; cargo -V; printf '%s\n' "$target" "$*" "$rustflags"; \
+      dpkg-query -W -f '${Package} ${Version}\n' build-essential musl-tools gcc libc6-dev; \
+    } | sha256sum | cut -c1-40)"; \
     export "CARGO_TARGET_${target_env}_LINKER=$linker" \
-      "CARGO_TARGET_${target_env}_RUSTFLAGS=-C linker-flavor=ld.lld -C link-self-contained=yes" \
+      "CARGO_TARGET_${target_env}_RUSTFLAGS=$rustflags" \
       "CC_${cc_env}=musl-gcc" \
       "CHASE_SETS_BUILD_ID=$build"; \
     cargo test "$@"; \
@@ -68,7 +73,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     if grep INTERP /tmp/category-program-headers >&2; then dynamic=1; fi; \
     if grep NEEDED /tmp/category-dynamic-entries >&2; then dynamic=1; fi; \
     test "$dynamic" -eq 0; \
-    grep -aq "$build" /out/discovery-projections
+    grep -aq "$build" /out/discovery-projections; \
+    rm -rf target
 
 # Without its configuration the host exits 1 silently and binds nothing.
 RUN --network=none set -eu; \
