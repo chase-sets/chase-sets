@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   bootstrapPlatformControlPlane,
   createPostgresPlatformControlPlane,
+  createProjectionReceiptPublisher,
   platformControlPlaneSchemaMigrationSql,
   platformControlPlaneSchemaMigrations,
   platformControlPlaneSchemaSql,
@@ -14,6 +15,36 @@ import { EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN } from "./evidence-window-jou
 import { createRuntimeLifecycleRegistry } from "./runtime-lifecycle";
 
 describe("platform control plane", () => {
+  it("publishes native runner and snapshot only under the released lease high-water fence", async () => {
+    const query = vi.fn(async () => ({ rows: [] }));
+    const publish = createProjectionReceiptPublisher({ query });
+    const status = { targetContextName: "store", projectionName: "items", blockedStreamCount: 1, poisonEventCount: 2 };
+    await expect(
+      publish({
+        runnerName: "store.items",
+        ownerId: "native",
+        fencingToken: 9007199254740993n,
+        processed: 0,
+        status: status as never,
+      }),
+    ).resolves.toBe(false);
+    expect(query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /FROM platform_control_lease_fencing_tokens[\s\S]+fencing_token = \$3::bigint\s+FOR UPDATE[\s\S]+FROM current_fence[\s\S]+FROM recorded/u,
+      ),
+      [
+        "store.items",
+        "native",
+        "9007199254740993",
+        "degraded",
+        0,
+        expect.stringContaining("2 poison"),
+        "store",
+        "items",
+        JSON.stringify(status),
+      ],
+    );
+  });
   it("bootstraps additive coordination tables", async () => {
     const statements: string[] = [];
 

@@ -12,6 +12,19 @@ import { createPostgresEventStore, type PgQueryable, type PgTransactionalPool } 
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { createPostgresWorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
+import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
+import { createProjectionWakeSchedulerRunners } from "@chase-sets/platform-runtime/projection-wake-scheduler";
+import {
+  createCategoryProjectionSocket,
+  createProjectionDispatch,
+  createProjectionReceiptPublisher,
+  createCheckpointReadinessRecorder,
+  createProjectionGroupWorkerRunner,
+  createWorkerRunnerLoop,
+  startProjectionDispatchPump,
+  tryRunWithRenewedLease,
+} from "@chase-sets/platform-runtime/worker";
 import {
   fixtureRunner,
   data,
@@ -39,7 +52,291 @@ import {
   waitFor,
 } from "./category-native-runner-parity.test-support";
 
+// Withhold just the optional push hints. Claims, readiness and waiter updates
+// still execute on the real control database, including transaction clients.
+function withoutNotifications(pool: PgTransactionalPool) {
+  let withheld = 0;
+  const query =
+    (db: PgQueryable) =>
+    async <Row>(sql: string, args?: readonly unknown[]) => {
+      if (sql === "SELECT pg_notify($1, $2)") {
+        withheld++;
+        return { rows: [], rowCount: 1 };
+      }
+      return db.query<Row>(sql, args);
+    };
+  return {
+    pool: {
+      query: query(pool),
+      connect: async () => {
+        const client = await pool.connect();
+        return { query: query(client), release: (error?: unknown) => client.release(error) };
+      },
+    } satisfies PgTransactionalPool,
+    withheld: () => withheld,
+  };
+}
+
 const config = configuration();
+// Like the other host witness, select this case by name against a fresh fixture.
+it.skipIf(!config?.host)(
+  "hands category polling and claimed wakes from TS A to socket B and back on one fenced target",
+  async () => {
+    if (!config?.host) throw new Error("missing category host fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker);
+      const { source, native, inc, control, otherControl } = fixture;
+      const plane = createPostgresPlatformControlPlane(control);
+      const silent = withoutNotifications(control);
+      const signals = createPostgresWorkSignalStore(silent.pool);
+      const store = createPostgresEventStore({ pool: source });
+      async function append(streamId: string, eventType: string, payload: JsonObject) {
+        const [event] = await store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context: {
+            tenantId: "tnt_category_fixture",
+            audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
+          } as EventStoreContext,
+          events: [{ eventType: "catalog." + eventType, payload }],
+        });
+        return String(event!.globalPosition);
+      }
+      const assign = (categoryId: string) => append(itemStream, "catalog-item.category-assigned", { categoryId });
+      const target = {
+        sourceContextName: "catalog",
+        targetContextName: "discovery",
+        projectionName: identity,
+        checkpointKey: key,
+      };
+      const runnerName = "discovery." + identity;
+      let previous = 0n;
+      async function confirm(position: string, owner: string, ids: string[]) {
+        await leased(otherControl, (ctx) =>
+          fixtureRunner(inc, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+        );
+        const fence = await token(control);
+        expect(fence).toBeGreaterThan(previous);
+        previous = fence;
+        expect(await checkpoint(native)).toEqual({ pos: position, marker: position, owner, token: String(fence) });
+        expect(await checkpoint(inc)).toMatchObject({ pos: position, marker: position });
+        const rows = await data(native);
+        expect(rows).toEqual(await data(inc));
+        expect(rows.items[0]?.category_ids).toEqual(ids);
+        const applications = await ledger(native);
+        expect(applications).toEqual(await ledger(inc));
+        expect(new Set(applications.map((row) => row.event_id)).size).toBe(3 + ids.length);
+        expect(applications).toHaveLength(3 + ids.length);
+        await untouched(native);
+        const receipt = { runner_name: runnerName, owner_id: owner, fencing_token: String(fence) };
+        expect(await plane.listRunnerStatuses()).toContainEqual(expect.objectContaining(receipt));
+        expect(await plane.listProjectionStatusSnapshots()).toMatchObject([
+          { ...receipt, status: { subscriptions: [{ lastGlobalPosition: position }] } },
+        ]);
+        expect(await plane.listLeases()).toEqual([]);
+      }
+      async function runA() {
+        const group = fixtureRunner(native, source).group;
+        const errors: unknown[] = [];
+        const loop = createWorkerRunnerLoop({
+          workerId: "worker-a",
+          controlPlane: plane,
+          pollIntervalMs: 60_000,
+          maxConcurrentRunners: 1,
+          leaseTtlMs: 30_000,
+          leaseRenewIntervalMs: 10_000,
+          onError: (error) => errors.push(error),
+          runners: [
+            createProjectionGroupWorkerRunner(group, {
+              onCheckpointsAdvanced: createCheckpointReadinessRecorder(signals),
+            }),
+          ],
+        });
+        loop.start();
+        try {
+          await waitFor(
+            control,
+            `SELECT 1 FROM platform_projection_status_snapshots
+            WHERE owner_id='worker-a' AND fencing_token>${previous} AND NOT EXISTS(SELECT FROM platform_control_leases)`,
+            15_000,
+          );
+        } finally {
+          await loop.stop();
+        }
+        expect(errors).toEqual([]);
+      }
+      try {
+        for (const [db, c] of [
+          [native, control],
+          [inc, otherControl],
+        ] as const)
+          await leased(c, (ctx) => rebuildProjectionGroup(fixtureRunner(db, source).group, ctx));
+        await append(category(parent), "category.created", { categoryId: parent, ...fields("parent", null) });
+        await append(category(child), "category.created", { categoryId: child, ...fields("child", parent) });
+        await append(itemStream, "catalog-item.created", { itemId: item });
+        const first = await assign(parent);
+        await runA();
+        await confirm(first, "worker-a", [parent]);
+        await withCategoryHost(config, fixture, async (_, socket) => {
+          const adapter = createCategoryProjectionSocket(socket);
+          const { group } = fixtureRunner(native, source);
+          let received!: () => void;
+          let failed!: (error: Error) => void;
+          let release!: () => void;
+          const idleReceived = new Promise<void>((resolve, reject) => {
+            received = resolve;
+            failed = reject;
+          });
+          const releaseIdle = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          let delayIdle = false;
+          let supersede = false;
+          let owner = "";
+          const dispatch = createProjectionDispatch({
+            projectionGroups: [group],
+            publish: createProjectionReceiptPublisher(control),
+            binding: {
+              ...target,
+              subscriptionVersion: 2,
+              subscriptionName: "discovery.catalog-category-projection",
+              projectionRevision: 1,
+              order: 10,
+              eventTypes: [
+                "catalog.category.created",
+                "catalog.category.revised",
+                "catalog.category.published",
+                "catalog.category.deprecated",
+                "catalog.category.archived",
+                "catalog.catalog-item.created",
+                "catalog.catalog-item.category-assigned",
+                "catalog.catalog-item.category-removed",
+                "catalog.catalog-item.published",
+                "catalog.catalog-item.retired",
+                "catalog.catalog-item.archived",
+              ],
+            },
+            port: {
+              ...adapter,
+              run: async (signal) => {
+                const result = await adapter.run(signal);
+                if (result.kind === "applied") {
+                  owner = result.ownerId;
+                  if (delayIdle) {
+                    delayIdle = false;
+                    received();
+                    await releaseIdle;
+                  }
+                  if (supersede) await leased(control, async () => {});
+                }
+                return result;
+              },
+            },
+          });
+          const [lane] = createProjectionWakeSchedulerRunners({
+            workerId: "worker-b",
+            controlPlane: plane,
+            workSignalStore: signals,
+            dispatch,
+            projectionGroups: [group],
+            lanes: [{ lane: "standard", runnerCount: 1 }],
+            maxClaimsPerRun: 1,
+            deferredRetryMs: 0,
+          });
+          const wake = async () => {
+            const result = await tryRunWithRenewedLease(
+              plane,
+              { leaseName: lane!.leaseName!, ownerId: "worker-b", ttlMs: 30000, renewIntervalMs: 10000 },
+              (ctx) => lane!.runOnce(ctx),
+            );
+            if (!result.acquired) throw new Error("lane lease unavailable");
+            return result.result.processed;
+          };
+          const enqueue = async (requiredPosition: string) => {
+            const input = { ...target, requiredPosition, origin: "relay" as const };
+            await signals.addCheckpointWaiter(input);
+            await signals.enqueueProjectionWakeIntent({ ...input, priorityLane: "standard" });
+          };
+          // No listener or push dispatcher: both durable work and polling must stand alone.
+          const second = await assign(child);
+          await enqueue(second);
+          await leased(control, async () => {
+            expect(await wake()).toBe(0);
+            expect(
+              (await control.query("SELECT state,attempt_count FROM platform_projection_wake_intents")).rows,
+            ).toEqual([{ state: "queued", attempt_count: 0 }]);
+          });
+          expect(await wake()).toBe(1);
+          await confirm(second, owner, [parent, child]);
+          const idle = await append("catalog.unrelated-fixture", "unrelated.fact", {});
+          delayIdle = true;
+          const pollReady: string[] = [];
+          const pump = startProjectionDispatchPump({
+            dispatch,
+            workSignalStore: {
+              recordCheckpointReady: async (input) => {
+                const ready = await signals.recordCheckpointReady(input);
+                pollReady.push(String(input.readyPosition));
+                return ready;
+              },
+            },
+            pollIntervalMs: 60_000,
+            onFailure: () => failed(new Error("poll failed")),
+          });
+          let concurrent: Promise<number> | undefined;
+          try {
+            await idleReceived;
+            expect(await checkpoint(native)).toMatchObject({ pos: idle, marker: idle, owner });
+            const idleToken = await token(control);
+            expect(idleToken).toBeGreaterThan(previous);
+            previous = idleToken;
+            const third = await assign(parent);
+            await enqueue(third);
+            concurrent = wake();
+            await waitFor(control, "SELECT 1 FROM platform_projection_wake_intents WHERE state='claimed'");
+            release();
+            expect(await concurrent).toBe(1);
+            await confirm(third, owner, [parent, child, parent]);
+            const stable = await checkpoint(native);
+            expect(await dispatch.pass()).toMatchObject({ kind: "applied", processed: 0 });
+            expect(await checkpoint(native)).toEqual(stable);
+            const published = await plane.listProjectionStatusSnapshots();
+            supersede = true;
+            await expect(dispatch.pass()).rejects.toThrow("handback required");
+            expect(await plane.listProjectionStatusSnapshots()).toEqual(published);
+            previous = await token(control);
+          } finally {
+            release();
+            await pump.stop();
+            await concurrent;
+          }
+          expect(pollReady).toEqual([idle]);
+        });
+        const last = await assign(child);
+        await runA();
+        await confirm(last, "worker-a", [parent, child, parent, child]);
+        expect(silent.withheld()).toBeGreaterThanOrEqual(2);
+        expect((await control.query("SELECT state FROM platform_projection_wake_intents")).rows).toEqual([
+          { state: "completed" },
+        ]);
+        expect(
+          (await control.query("SELECT satisfied_at IS NOT NULL AS ready FROM platform_projection_checkpoint_waiters"))
+            .rows,
+        ).toEqual([{ ready: true }, { ready: true }]);
+        expect(
+          (await control.query("SELECT ready_position FROM platform_projection_checkpoint_readiness")).rows,
+        ).toEqual([{ ready_position: last }]);
+      } finally {
+        await plane.stop?.();
+      }
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  180_000,
+);
+
 it.skipIf(!config?.host)(
   "hands the category checkpoint from the socket host to the incumbent and back with increasing receipt fences",
   async () => {
