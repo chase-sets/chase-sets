@@ -32,7 +32,10 @@ The canonical total report is committed before HTTP and retained unchanged on
 refusal or response loss. Acknowledged rows are inert. At 64 active members,
 the next claim cycle atomically replaces acknowledged batches with short receipts
 indexed by connection, reservation, operation and expiry. Replay protection lasts
-24 hours from acknowledgement. The 4,096 active-member limit is separate from
+at least 24 hours from server acknowledgement. Only the platform's successful
+claim and report timestamps advance retention, not the browser clock. Without a
+trusted acknowledgement time, the first timed heartbeat starts a full window.
+The 4,096 active-member limit is separate from
 the per-connection budget of 160,000 active and indexed operation identities.
 One 100-listing batch and one pull per minute plus four daily exports would use
 145,444 identities in 24 hours. A reduced claim limit keeps work within available

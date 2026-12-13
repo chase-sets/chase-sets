@@ -97,10 +97,11 @@ export async function coordinatorFixture(
     dispatchOnce,
   };
   const request = vi.fn(async (request: Request) => {
+    const headers = { "X-Channel-Server-Time": new Date(now).toISOString() };
     if (new URL(request.url).pathname.endsWith("/claim"))
-      return Response.json({ reservation: claims.shift() ?? null, pollWindowSeconds: 60 });
+      return Response.json({ reservation: claims.shift() ?? null, pollWindowSeconds: 60 }, { headers });
     reports.push(await request.text());
-    return new Response("{}", { status: 200 });
+    return new Response("{}", { status: 200, headers });
   });
   const ports = {
     indexedDB,

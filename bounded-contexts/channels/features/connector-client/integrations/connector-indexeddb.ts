@@ -127,27 +127,37 @@ export function assertCompleteJournal(journal: OperationJournal): void {
 export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDBKeyRange) {
   const connectionRange = (connectionId: string) => ranges.bound([connectionId], [connectionId, []]);
 
-  async function capacity(connectionId: string, now: number) {
+  async function expireReceipts(connectionId: string, serverTime: number) {
+    const db = await openConnectorDatabase(indexedDB);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("replay-receipts", "readwrite");
+        const receipts = tx.objectStore("replay-receipts");
+        const expired = receipts
+          .index("expires")
+          .getAllKeys(ranges.bound([connectionId], [connectionId, serverTime]), 256);
+        expired.onsuccess = () => {
+          for (const key of expired.result) receipts.delete(key);
+        };
+        tx.onabort = tx.onerror = () => reject(new OperationProtocolError("incomplete-authority"));
+        tx.oncomplete = () => resolve();
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  async function capacity(connectionId: string) {
     const db = await openConnectorDatabase(indexedDB);
     try {
       return await new Promise<number>((resolve, reject) => {
-        const tx = db.transaction(["operation-attempts", "replay-receipts"], "readwrite");
+        const tx = db.transaction(["operation-attempts", "replay-receipts"], "readonly");
         const receipts = tx.objectStore("replay-receipts");
         const active = tx.objectStore("operation-attempts").count(connectionRange(connectionId));
-        const expired = receipts.index("expires").getAllKeys(ranges.bound([connectionId], [connectionId, now]), 256);
-        let remaining = 0;
-        expired.onsuccess = () => {
-          for (const key of expired.result) receipts.delete(key);
-          const count = receipts.index("operation").count(connectionRange(connectionId));
-          count.onsuccess = () => {
-            remaining = Math.max(
-              0,
-              Math.min(journalLimit - active.result, receiptLimit - count.result - active.result),
-            );
-          };
-        };
+        const count = receipts.index("operation").count(connectionRange(connectionId));
         tx.onabort = tx.onerror = () => reject(new OperationProtocolError("incomplete-authority"));
-        tx.oncomplete = () => resolve(remaining);
+        tx.oncomplete = () =>
+          resolve(Math.max(0, Math.min(journalLimit - active.result, receiptLimit - count.result - active.result)));
       });
     } finally {
       db.close();
@@ -295,11 +305,11 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
                 )
                   throw new OperationProtocolError("stale-fence");
                 if (archive && "executorKey" in row) {
-                  if (row.phase !== "acked") throw new OperationProtocolError("stale-fence");
+                  if (row.phase !== "acked" || !row.serverAckedAt) throw new OperationProtocolError("stale-fence");
                   receipts.add({
                     connectionId,
                     reservationId: row.reservationId,
-                    expiresAt: Date.parse(row.ackedAt!) + 86_400_000,
+                    expiresAt: Date.parse(row.serverAckedAt) + 86_400_000,
                     operationKeys: row.memberOperationIds.map((operationId) => [connectionId, operationId]),
                   });
                 }
@@ -355,6 +365,7 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
   }
   return {
     capacity,
+    expireReceipts,
     archive: (connectionId: string, expected: OperationJournal, reservationIds: ReadonlySet<string>) =>
       transaction(
         connectionId,

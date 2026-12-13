@@ -73,6 +73,8 @@ export function createConnectorTransportRoutes(services: ConnectorTransportServi
         response = Response.json({ code: "unavailable" }, { status: 503 });
       }
       response.headers.set("Cache-Control", "no-store");
+      if (response.ok && (operation === "claim" || operation === "report"))
+        response.headers.set("X-Channel-Server-Time", new Date().toISOString());
       return response;
     });
   }

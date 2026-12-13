@@ -1,6 +1,7 @@
 import { IDBIndex, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
+import { liveExportFixture } from "./live-export-test-support";
 import { openConnectorDatabase } from "../integrations/connector-indexeddb";
 
 afterEach(() => vi.restoreAllMocks());
@@ -17,6 +18,72 @@ async function batch() {
 }
 
 describe("connector journal at volume", () => {
+  it.each(["active", "archived"])("a forward clock jump cannot erase the %s replay fence", async (kind) => {
+    const f = await batch();
+    if (kind === "active") f.claims[0] = { ...f.claim, operations: [f.operations[0]] };
+    const start = f.now();
+    expect((await f.coordinator().coordinate(f.input)).outcome).toBe("ok");
+    expect((await f.journal.read(f.input.connectionId)).members).toHaveLength(kind === "active" ? 1 : 0);
+    f.setNow(start + 86_400_001);
+    for (const time of [null, "bad-clock", new Date(start + 30_000).toISOString()]) {
+      f.request.mockResolvedValueOnce(
+        Response.json(
+          { reservation: null, pollWindowSeconds: 60 },
+          {
+            headers: time ? { "X-Channel-Server-Time": time } : {},
+          },
+        ),
+      );
+      await f.coordinator().coordinate(f.input);
+    }
+    f.setNow(start + 60_000);
+    f.claims.push({
+      ...f.claim,
+      reservationId: "redelivery",
+      reservedAt: new Date(f.now()).toISOString(),
+      leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+      operations: [{ ...f.operations[0], attemptId: "next", claimGeneration: 2 }],
+    });
+    await f.coordinator().coordinate(f.input);
+    expect(f.dispatchOnce).toHaveBeenCalledTimes(1);
+    expect(f.reports).toHaveLength(1);
+  });
+
+  it("retains headerless acknowledgements for a full day after the first timed heartbeat", async () => {
+    const f = await coordinatorFixture();
+    const heartbeat = () => Response.json({ reservation: null, pollWindowSeconds: 60 });
+    f.request
+      .mockResolvedValueOnce(Response.json({ reservation: f.claims.shift(), pollWindowSeconds: 60 }))
+      .mockResolvedValueOnce(new Response("{}"))
+      .mockResolvedValueOnce(heartbeat());
+    await f.coordinator().coordinate(f.input);
+    const read = () => f.journal.read(f.input.connectionId);
+    expect((await read()).reservations[0]).not.toHaveProperty("serverAckedAt");
+    f.setNow(f.now() + 2 * 86_400_000);
+    await f.coordinator().coordinate(f.input);
+    expect((await read()).reservations[0].serverAckedAt).toBe(new Date(f.now()).toISOString());
+    f.setNow(f.now() + 86_399_999);
+    await f.coordinator().coordinate(f.input);
+    expect((await read()).members).toHaveLength(1);
+    f.setNow(f.now() + 1);
+    await f.coordinator().coordinate(f.input);
+    expect((await read()).members).toHaveLength(0);
+    expect(f.dispatchOnce).toHaveBeenCalledTimes(1);
+  });
+
+  it("advertises partial capacity even with only a singleton Live export executor", async () => {
+    const f = await liveExportFixture();
+    const original = IDBIndex.prototype.count;
+    vi.spyOn(IDBIndex.prototype, "count").mockImplementation(function (this: IDBIndex, ...args) {
+      const request = original.apply(this, args);
+      if (this.name === "operation")
+        request.addEventListener("success", () => Object.defineProperty(request, "result", { value: 159_998 }));
+      return request;
+    });
+    await f.coordinator().coordinate(f.input);
+    expect(f.platform.claimBodies).toEqual([{ capabilities: ["tcgplayer-live-export"], maxOperations: 2 }]);
+  });
+
   it("indexes a day of minute batches, pulls and six-hour exports; backpressure ends at the first expiry", async () => {
     const f = await coordinatorFixture();
     const { connectionId } = f.input;
@@ -50,12 +117,15 @@ describe("connector journal at volume", () => {
       });
     try {
       await seed(false);
-      expect(await f.journal.capacity(connectionId, f.now() + day - 1)).toBe(4096);
+      expect(await f.journal.capacity(connectionId)).toBe(4096);
       await seed(true);
-      expect(await f.journal.capacity(connectionId, f.now() + day - 1)).toBe(0);
-      expect(await f.journal.capacity("another-seller", f.now() + day - 1)).toBe(4096);
-      expect(await f.journal.capacity(connectionId, f.now() + day)).toBe(102);
-      expect(await f.journal.capacity(connectionId, f.now() + day)).toBe(102);
+      await f.journal.expireReceipts(connectionId, f.now() + day - 1);
+      expect(await f.journal.capacity(connectionId)).toBe(0);
+      expect(await f.journal.capacity("another-seller")).toBe(4096);
+      await f.journal.expireReceipts(connectionId, f.now() + day);
+      expect(await f.journal.capacity(connectionId)).toBe(102);
+      await f.journal.expireReceipts(connectionId, f.now() + day);
+      expect(await f.journal.capacity(connectionId)).toBe(102);
     } finally {
       db.close();
     }

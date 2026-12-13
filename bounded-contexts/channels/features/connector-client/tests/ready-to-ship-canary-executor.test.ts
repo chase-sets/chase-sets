@@ -57,7 +57,11 @@ describe("Ready to Ship canary executor", () => {
       const bytes = await request.text();
       const action = new URL(request.url).pathname.split("/").at(-1);
       if (action === "claim") {
-        expect(JSON.parse(bytes)).toEqual({ readyToShipCanary: true });
+        const retained = await f.journal.read(f.input.connectionId);
+        expect(JSON.parse(bytes)).toEqual({
+          readyToShipCanary: true,
+          ...(retained.members.length ? { maxOperations: 4096 - retained.members.length } : {}),
+        });
         const claimed = offered ? null : reservation;
         offered = true;
         return Response.json({ reservation: claimed, pollWindowSeconds: connectorPolicyDefaults.pollWindowSeconds });
