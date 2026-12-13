@@ -363,6 +363,38 @@ describe("Discovery category host supervisor", () => {
     expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
   });
 
+  it("logs a respawn that throws and retries it instead of crashing the worker", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    let calls = 0;
+    const flaky = ((...args: Parameters<typeof spawnProcess>) => {
+      calls += 1;
+      if (calls === 2) throw new Error("spawn echoed s3cret-value");
+      return spawnProcess(...args);
+    }) as typeof spawnProcess;
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger: recording,
+      spawnProcess: flaky,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    children[0]!.exit(1);
+    await waitFor(() => children.length === 2, 10_000);
+    expect(calls).toBe(3);
+    expect(errors.map(([, fields]) => (fields as { type: string }).type)).toEqual([
+      "discovery-category-host.exited",
+      "discovery-category-host.respawn_failed",
+    ]);
+    expect(JSON.stringify(errors)).not.toContain("s3cret");
+    expect(host.status()).toEqual({ running: true, restarts: 2 });
+    const stopping = host.stop();
+    children[1]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  }, 20_000);
+
   it("restarts only on a real exit, reports a crashed host as unclean and kills it if the worker exits", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();

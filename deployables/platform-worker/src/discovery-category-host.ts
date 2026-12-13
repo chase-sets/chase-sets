@@ -232,18 +232,36 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       restarts += 1;
       // Only this child could have bound here, and it has exited.
       await unlink(socket).catch(() => {});
-      const delay = Math.min(RESTART_MAX_MS, RESTART_MIN_MS * 2 ** Math.min(6, failures - 1));
+      const delay = restartDelay();
       options.logger.error("Discovery category host exited; restarting.", {
         type: "discovery-category-host.exited",
         exitCode: code,
         restartInMs: delay,
       });
-      restartTimer = setTimeout(() => {
-        restartTimer = undefined;
-        if (!stopping) run();
-      }, delay);
-      restartTimer.unref?.();
+      scheduleRun(delay);
     });
+  };
+  const restartDelay = () => Math.min(RESTART_MAX_MS, RESTART_MIN_MS * 2 ** Math.min(6, failures - 1));
+  const scheduleRun = (delay: number) => {
+    restartTimer = setTimeout(() => {
+      restartTimer = undefined;
+      if (stopping) return;
+      try {
+        run();
+      } catch {
+        // A respawn that throws synchronously must not crash the worker from a
+        // timer; its message can echo the environment, so log a fixed event.
+        failures += 1;
+        restarts += 1;
+        const retryIn = restartDelay();
+        options.logger.error("Discovery category host could not be respawned; retrying.", {
+          type: "discovery-category-host.respawn_failed",
+          restartInMs: retryIn,
+        });
+        scheduleRun(retryIn);
+      }
+    }, delay);
+    restartTimer.unref?.();
   };
   try {
     run();
