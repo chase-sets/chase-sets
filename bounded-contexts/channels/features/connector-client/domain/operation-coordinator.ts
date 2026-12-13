@@ -6,7 +6,7 @@ import {
 import { RetentionError } from "./raw-export-record";
 import type { ClaimedOperationReservation, ClaimedSubjectOperation } from "../../outbound-sync/domain/contracts";
 import { browserCheckpointDigest } from "./order-pull-handoff";
-import { createOrderPullExecution } from "./order-pull-execution";
+import { createOrderPullExecution, RecoveryBudgetExpired } from "./order-pull-execution";
 import { canaryAuthority, canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { createLiveExportExecution, liveExportOutcome } from "./live-export-execution";
 import {
@@ -153,13 +153,13 @@ export function createConnectorOperationCoordinator(ports: Ports) {
   }
   async function request(
     input: CoordinatorInput,
-    action: "claim" | "report" | "ingest",
+    action: "claim" | "report" | "ingest" | "heartbeat",
     body: object | string,
     signal?: AbortSignal,
   ) {
     return ports.request(
       new Request(
-        `${origin.origin}/channel-connector/oauth/connections/${encodeURIComponent(input.connectionId)}/${action}`,
+        `${origin.origin}/channel-connector/oauth/connections/${encodeURIComponent(input.connectionId)}/${action === "heartbeat" ? "claim" : action}`,
         {
           method: "POST",
           redirect: "error",
@@ -176,6 +176,10 @@ export function createConnectorOperationCoordinator(ports: Ports) {
   }
   async function authority(input: CoordinatorInput) {
     return input.authority ? input.authority() : "absent";
+  }
+  function pollSeconds(value: unknown) {
+    if (!Number.isSafeInteger(value) || Number(value) < 1 || Number(value) > 86400) refuse();
+    return Number(value);
   }
   async function beginDispatch(input: CoordinatorInput, reservation: OperationReservation, member: OperationAttempt) {
     const nonce = crypto.randomUUID();
@@ -599,7 +603,33 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       const liveRecovery = liveExecution(exact.members[0]!.operationId, recoverySignal);
       if ((recovery || liveRecovery) && ((await authority(input)) !== "paired-idle" || input.reason === "unpair"))
         return { outcome: "unknown" };
-      const reconciled = await executor?.reconcileAmbiguous?.(exact, recovery, liveRecovery);
+      let reconciled: ExecutorResult | null | undefined;
+      try {
+        reconciled = await executor?.reconcileAmbiguous?.(exact, recovery, liveRecovery);
+      } catch (error) {
+        if (
+          !(error instanceof RecoveryBudgetExpired) ||
+          (await authority(input)) !== "paired-idle" ||
+          input.reason === "unpair"
+        )
+          throw error;
+        // No dispatch protocol header: renew liveness without taking work or
+        // extending the exhausted generation's provider budget.
+        const heartbeat = await request(input, "heartbeat", {});
+        if (!heartbeat.ok)
+          return {
+            outcome:
+              heartbeat.status === 401
+                ? "invalid-credential"
+                : heartbeat.status === 403
+                  ? "authorization-refused"
+                  : "unknown",
+            waitingForWindow: true,
+          };
+        const body = record(await heartbeat.json(), ["reservation", "pollWindowSeconds"]);
+        if (body.reservation !== null) refuse();
+        return { outcome: "ok", waitingForWindow: true, pollWindowSeconds: pollSeconds(body.pollWindowSeconds) };
+      }
       exact = unit(state, reservation);
       if (!reconciled) {
         if (executor?.unit !== "operation") return { outcome: "unknown" };
@@ -907,13 +937,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                   : "unknown",
           };
         const body = record(await response.json(), ["reservation", "pollWindowSeconds"]);
-        if (
-          !Number.isSafeInteger(body.pollWindowSeconds) ||
-          Number(body.pollWindowSeconds) < 1 ||
-          Number(body.pollWindowSeconds) > 86400
-        )
-          refuse();
-        pollWindowSeconds = Number(body.pollWindowSeconds);
+        pollWindowSeconds = pollSeconds(body.pollWindowSeconds);
         if (body.reservation === null) {
           const lease = response.headers.get("X-Channel-Required-Lease-Ms");
           if (lease === null) break;

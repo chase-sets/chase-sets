@@ -17,6 +17,7 @@ import { OperationProtocolError, refuse, type OperationAttempt, type ExecutorRes
 
 type PullAttempt = Extract<OperationAttempt, { operationKind: "tcgplayer-order-pull" }>;
 export type OrderPullExecution = ReturnType<typeof createOrderPullExecution>;
+export class RecoveryBudgetExpired extends OperationProtocolError {}
 const isCanaryReplay = (member: PullAttempt) => Boolean(member.payload.canary) && member.state === "outcome-unknown";
 type Ports = Readonly<{
   current(): PullAttempt;
@@ -40,15 +41,17 @@ export function createOrderPullExecution(ports: Ports) {
     const started = ports.now();
     const fenced = !ports.signal.aborted && (await ports.fence());
     const now = replay ? ports.now() : started;
+    const exhausted =
+      !replay &&
+      member.dispatchedAt &&
+      (now + budgetMs + ORDER_PULL_LEASE_MARGIN_MS >= Date.parse(member.leaseExpiresAt) ||
+        now + budgetMs > Date.parse(ports.recoveryReservedAt ?? member.dispatchedAt) + member.payload.bounds.budgetMs);
+    if (fenced && member.state === "outcome-unknown" && exhausted) throw new RecoveryBudgetExpired("stale-fence");
     if (
       !fenced ||
       !["dispatched", "outcome-unknown"].includes(member.state) ||
       !member.dispatchedAt ||
-      (replay
-        ? ports.signal.aborted || now >= Date.parse(member.leaseExpiresAt)
-        : now + budgetMs + ORDER_PULL_LEASE_MARGIN_MS >= Date.parse(member.leaseExpiresAt) ||
-          now + budgetMs >
-            Date.parse(ports.recoveryReservedAt ?? member.dispatchedAt) + member.payload.bounds.budgetMs) ||
+      (replay ? ports.signal.aborted || now >= Date.parse(member.leaseExpiresAt) : exhausted) ||
       !orderPullProviderReady(member.payload, new Date(now).toISOString())
     )
       throw new OperationProtocolError("stale-fence");

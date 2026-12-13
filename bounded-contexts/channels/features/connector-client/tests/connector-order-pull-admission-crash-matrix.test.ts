@@ -183,6 +183,19 @@ describe("connector-order-pull-admission-crash-matrix", () => {
     if (lostWindow) {
       expect(granted).toEqual([true, false]);
       expect(reread).not.toHaveBeenCalled();
+      const beforeWait = await f.journal.read(f.input.connectionId);
+      for (const at of [start + f.payload.bounds.budgetMs + 1000, busyUntil - 60_001]) {
+        f.setNow(at);
+        f.request.mockClear();
+        await f.coordinator().coordinate(f.input);
+        expect(f.request).toHaveBeenCalledOnce();
+        const heartbeat = f.request.mock.calls[0][0];
+        expect(heartbeat.url).toMatch(/\/claim$/);
+        expect(heartbeat.headers.has("X-Channel-Dispatch-Protocol")).toBe(false);
+        expect(await heartbeat.clone().json()).toEqual({});
+        expect(await f.journal.read(f.input.connectionId)).toEqual(beforeWait);
+        expect(reread).not.toHaveBeenCalled();
+      }
       f.setNow(busyUntil - 59_999);
       f.claims.push({
         ...f.claim,
