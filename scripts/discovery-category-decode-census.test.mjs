@@ -160,6 +160,22 @@ describe("discovery category decode census", () => {
       refusedStreams: 1,
       classes: [accepted, { ...refusedClass, incumbent: "ts-applies" }, deferred],
     });
+    // An unreadable payload in an already-quarantined stream refuses a second event there.
+    const unreadable = {
+      eventType: CATEGORY_EVENT_TYPES[2],
+      outcome: "refused:unreadable-payload",
+      events: 1,
+      streams: 1,
+    };
+    const sameStream = {
+      events: 4,
+      refusedStreams: 1,
+      classes: [{ ...accepted, events: 2 }, refusedClass, unreadable],
+    };
+    expect(parseDecoderReport(JSON.stringify(sameStream), 4).refusedStreams).toBe(1);
+    expect(() => parseDecoderReport(JSON.stringify({ ...sameStream, refusedStreams: 3 }), 4)).toThrow(
+      "census decoder report invalid",
+    );
     const variants = [
       "not json",
       JSON.stringify({ ...valid, extra: 1 }),
