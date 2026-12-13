@@ -54,6 +54,7 @@ import {
   createProjectionGroupRunnerName,
   createWorkerHost,
   createWorkerRunnerLoop,
+  startProjectionDispatchPump,
   type WorkerHostRuntime,
   type WorkerRunner,
   type WorkerRunnerLoop,
@@ -127,6 +128,11 @@ import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
 import { resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
 import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
+import {
+  DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS,
+  hostsDiscoveryCategoryGroup,
+  startDiscoveryCategoryNative,
+} from "./discovery-category-host";
 import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
@@ -377,13 +383,27 @@ if (config.runtimeProfile === "landing") {
   runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
 }
 
+const discoveryCategory = await startDiscoveryCategoryNative({
+  // Default off. When native, the image's Rust host serves the Discovery category
+  // projection on a private socket, and every TypeScript path to that group
+  // (polling, operations and wakes) goes through one fenced dispatcher.
+  mode: config.discoveryCategoryHost,
+  projectionGroups: runtime.projectionGroups,
+  urls: config.discoveryCategoryHostUrls,
+  control: pools.control,
+  logger,
+});
+const discoveryCategoryDispatch = discoveryCategory?.dispatch;
+const discoveryCategoryHost = discoveryCategory?.host;
 const projectionRunners = collectWorkerRunners(runtime, {
+  ...(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {}),
   workSignalStore,
 });
 // Projection operations get their own runner group (and loop) so queued
 // recovery operations are never starved by projection-group backlog priority,
 // and a hung operation cannot pin projection replay capacity.
 const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
+  ...(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {}),
   controlPlane,
   runnerCount: config.projectionOperations.runnerCount,
   claimTtlMs: config.leaseTtlMs * 4,
@@ -465,8 +485,13 @@ if (projectionWakeDisabledProjectionKeys.size > 0) {
     ),
   });
 }
+// A wake-disabled category group has no wake runner to hand over.
+const discoveryCategoryWakeDispatch = hostsDiscoveryCategoryGroup(projectionWakeSchedulerProjectionGroups)
+  ? discoveryCategoryDispatch
+  : undefined;
 const projectionWakeRunners = config.projectionWakeScheduler.enabled
   ? createProjectionWakeSchedulerRunners({
+      ...(discoveryCategoryWakeDispatch ? { dispatch: discoveryCategoryWakeDispatch } : {}),
       workerId: config.workerId,
       controlPlane,
       workSignalStore,
@@ -489,6 +514,19 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
       }),
     })
   : [];
+// Replaces the polling runner for the dispatched group; the host owns its lease.
+const discoveryCategoryPump = discoveryCategoryDispatch
+  ? startProjectionDispatchPump({
+      dispatch: discoveryCategoryDispatch,
+      pollIntervalMs: config.pollIntervalMs,
+      workSignalStore,
+      onFailure: () => {
+        logger.warn("Discovery category host pass was not confirmed.", {
+          type: "discovery-category-host.pass_unconfirmed",
+        });
+      },
+    })
+  : null;
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
@@ -788,6 +826,9 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     databasePoolPressure: getDatabasePoolPressure(),
     loops: loopStatuses,
     durableWorkflows,
+    discoveryCategoryHost: discoveryCategoryHost
+      ? { mode: "native", ...discoveryCategoryHost.status() }
+      : { mode: config.discoveryCategoryHost },
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
       pushDispatchEnabled: config.projectionWakeScheduler.pushDispatchEnabled,
@@ -890,6 +931,34 @@ startGracefulHttpServer({
     async () => {
       clearInterval(heartbeatTimer);
       await stopRunnerLoops(runnerLoops.map((runnerLoop) => runnerLoop.loop));
+    },
+    // After the wake loops stop admitting: drain the dispatcher, then the host.
+    async () => {
+      if (discoveryCategoryPump) {
+        const stopped = await runWithRuntimeLifecycleTimeout(
+          "platform-worker.discovery-category-dispatch-stop",
+          () => discoveryCategoryPump.stop(),
+          { logger },
+        );
+        if (stopped.value !== true) {
+          logger.warn("Discovery category dispatcher did not confirm a quiescent drain.", {
+            type: "discovery-category-host.drain_unconfirmed",
+          });
+        }
+      }
+      if (discoveryCategoryHost) {
+        // Covers the host's own drain; the pod's termination grace must cover the whole drain sequence.
+        const stopped = await runWithRuntimeLifecycleTimeout(
+          "platform-worker.discovery-category-host-stop",
+          () => discoveryCategoryHost.stop(),
+          { logger, timeoutMs: DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS },
+        );
+        if (stopped.value !== true) {
+          logger.warn("Discovery category host did not confirm a clean exit.", {
+            type: "discovery-category-host.stop_unconfirmed",
+          });
+        }
+      }
     },
   ],
   onShutdown: [

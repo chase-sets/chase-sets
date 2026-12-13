@@ -103,6 +103,16 @@ export type PlatformWorkerConfig = Readonly<{
   projectionWakeScheduler: PlatformWorkerProjectionWakeSchedulerConfig;
   projectionWakeRelay: PlatformWorkerProjectionWakeRelayConfig;
   projectionWakeDisabledProjections: readonly string[];
+  /**
+   * Which runtime serves the Discovery category projection. `off` keeps the
+   * TypeScript group; `native` hands it to the image's Rust host.
+   */
+  discoveryCategoryHost: "off" | "native";
+  /**
+   * Direct (session) URLs for the app roles the native host binds. The query
+   * URLs go through transaction pools, which the host cannot verify or use.
+   */
+  discoveryCategoryHostUrls: Readonly<{ catalog?: string; discovery?: string; control?: string }>;
   paymentReconciliationIntervalMs: number | null;
   paymentDeadlineSweepIntervalMs: number | null;
   channelsConnectorLivenessSweepIntervalMs: number | null;
@@ -480,6 +490,8 @@ export function loadConfig(): PlatformWorkerConfig {
       failureBackoffMaxMs: getPositiveNumberEnv("WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS", 60_000),
     },
     projectionWakeDisabledProjections: getProjectionKeyListEnv("WORKER_WAKE_DISABLED_PROJECTIONS"),
+    discoveryCategoryHost: loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST),
+    discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
     paymentDeadlineSweepIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_DEADLINE_SWEEP_INTERVAL_MS", 60_000),
     channelsConnectorLivenessSweepIntervalMs: getOptionalPositiveNumberEnv(
@@ -725,3 +737,19 @@ function getUserIdListEnv(name: string): readonly string[] {
   return userIds.sort((left, right) => left.localeCompare(right));
 }
 import { loadCatalogProviderSendWindowEnabled } from "@chase-sets/platform-runtime/config-schema";
+
+export function loadDiscoveryCategoryHostUrls(env: Readonly<Record<string, string | undefined>>) {
+  return {
+    catalog: env.BOOTSTRAP_DATABASE_URL_CATALOG?.trim() || undefined,
+    discovery: env.BOOTSTRAP_DATABASE_URL_DISCOVERY?.trim() || undefined,
+    control: env.BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL?.trim() || undefined,
+  };
+}
+
+export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_DISCOVERY_CATEGORY_HOST must be off or native.");
+  }
+  return mode;
+}
