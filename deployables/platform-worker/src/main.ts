@@ -947,7 +947,7 @@ startGracefulHttpServer({
         }
       }
       if (discoveryCategoryHost) {
-        // Covers the host's own drain; the pod's termination grace must too.
+        // Covers the host's own drain; the pod's termination grace must cover the whole drain sequence.
         const stopped = await runWithRuntimeLifecycleTimeout(
           "platform-worker.discovery-category-host-stop",
           () => discoveryCategoryHost.stop(),

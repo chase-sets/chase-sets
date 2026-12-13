@@ -62,7 +62,11 @@ const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
 const SCHEMA = "public";
 // The host drains an admitted pass (75 s envelope) before it exits on SIGTERM.
 const STOP_GRACE_MS = 85_000;
-/** How long the worker waits for host.stop(); the pod's termination grace must cover it. */
+/**
+ * How long the worker waits for host.stop(). The host is stopped after the wake,
+ * push and pump steps of the drain, so the pod's termination grace must cover
+ * that whole sequence plus this, not this alone.
+ */
 export const DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS = STOP_GRACE_MS + 5_000;
 /** The host verifies its three bindings (with retries) before it binds its socket. */
 const READY_TIMEOUT_MS = 90_000;
