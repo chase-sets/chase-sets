@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { categoryHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import { loadDiscoveryCategoryHostMode, loadDiscoveryCategoryHostUrls } from "../src/config";
 import {
@@ -12,6 +12,9 @@ import {
   categoryHostEnvironment,
   categoryHostTarget,
   categoryHostTargets,
+  DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
+  createHostAdmission,
+  admittedHostPort,
   createDiscoveryCategoryDispatch,
   discoveryCategoryLeaseHeld,
   hostsDiscoveryCategoryGroup,
@@ -187,6 +190,7 @@ describe("Discovery category host configuration", () => {
         projectionGroups: [],
         host: { build, socket: "/tmp/none.sock", databases: hostDatabases() },
         control: { query: async () => ({ rows: [] }) } as never,
+        admission: { pass: async () => ({ admitted: false }) },
       }),
     ).toThrow("Unverified projection dispatch");
   });
@@ -228,6 +232,209 @@ function hostDatabases() {
     control: targets.control.database,
   };
 }
+
+describe("Discovery category host admission", () => {
+  function leases(options: { acquire?: () => boolean; renew?: () => Promise<boolean> } = {}) {
+    const calls: string[] = [];
+    let token = 0;
+    return {
+      calls,
+      port: {
+        acquireLease: async (input: { leaseName: string; ownerId: string; ttlMs: number }) => {
+          calls.push(`acquire ${input.leaseName} ${input.ownerId} ${input.ttlMs}`);
+          if (!(options.acquire?.() ?? true)) return null;
+          token += 1;
+          return { leaseName: input.leaseName, ownerId: input.ownerId, fencingToken: String(token), expiresAt: "" };
+        },
+        renewLease: async () => {
+          calls.push("renew");
+          return options.renew ? options.renew() : true;
+        },
+        releaseLease: async (lease: { fencingToken: string }) => {
+          calls.push(`release ${lease.fencingToken}`);
+        },
+      },
+    };
+  }
+  const socket = (run: () => Promise<unknown>) =>
+    ({ probe: async () => {}, attest: async () => "fingerprint", run }) as never;
+  const live = () => new AbortController().signal;
+  const acquire = `acquire ${DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE} worker-a 90000`;
+
+  it("names one fleet-wide admission for the category host", () => {
+    expect(DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE).toBe(
+      "projection-host-admission:discovery.discovery-category-projection",
+    );
+  });
+
+  it("reports contention without calling the host when another pass is admitted", async () => {
+    const { calls, port } = leases({ acquire: () => false });
+    let ran = 0;
+    const admitted = admittedHostPort(
+      socket(async () => ran++),
+      createHostAdmission(port, "worker-a"),
+    );
+    await expect(admitted.run("fp", live())).resolves.toEqual({ kind: "contended" });
+    expect(ran).toBe(0);
+    expect(calls).toEqual([acquire]);
+  });
+
+  it("renews while the host runs, retries a failed renewal and releases only after its reply", async () => {
+    vi.useFakeTimers();
+    try {
+      let renewals = 0;
+      const { calls, port } = leases({
+        renew: async () => {
+          renewals += 1;
+          if (renewals === 1) throw new Error("pool busy");
+          return true;
+        },
+      });
+      let reply!: (value: unknown) => void;
+      const admitted = admittedHostPort(
+        socket(() => new Promise((resolve) => (reply = resolve))),
+        createHostAdmission(port, "worker-a", { renewIntervalMs: 1_000 }),
+      );
+      const running = admitted.run("fp", live());
+      await vi.advanceTimersByTimeAsync(3_500);
+      expect(calls.slice(1)).toEqual(["renew", "renew", "renew"]);
+      reply({ kind: "contended" });
+      await expect(running).resolves.toEqual({ kind: "contended" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls.slice(1)).toEqual(["renew", "renew", "renew", "release 1"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops renewing once the admission is lost", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls, port } = leases({ renew: async () => false });
+      let reply!: (value: unknown) => void;
+      const admitted = admittedHostPort(
+        socket(() => new Promise((resolve) => (reply = resolve))),
+        createHostAdmission(port, "worker-a", { renewIntervalMs: 1_000 }),
+      );
+      const running = admitted.run("fp", live());
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls.slice(1)).toEqual(["renew"]);
+      reply({ kind: "contended" });
+      await running;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds the admission after a request without a reply and sends nothing until the host can be done", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls, port } = leases();
+      let sent = 0;
+      const admission = createHostAdmission(port, "worker-a", { renewIntervalMs: 60_000, unansweredMs: 90_000 });
+      const failing = admittedHostPort(
+        socket(async () => {
+          sent += 1;
+          throw new Error("Projection host unavailable or invalid reply.");
+        }),
+        admission,
+      );
+      await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
+      // The same owner could reacquire at once; the host would queue this behind the first.
+      await expect(failing.run("fp", live())).resolves.toEqual({ kind: "contended" });
+      expect(sent).toBe(1);
+      expect(calls).toEqual([acquire]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual([acquire, "renew"]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(calls).toEqual([acquire, "renew", "release 1"]);
+      await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
+      expect(sent).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases an unanswered admission as soon as the host has exited", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
+    const failing = admittedHostPort(
+      socket(async () => {
+        throw new Error("Projection host unavailable or invalid reply.");
+      }),
+      admission,
+    );
+    await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
+    await admission.exited();
+    expect(calls).toEqual([acquire, "release 1"]);
+  });
+
+  it("releases a failed pass at once when the host exited before the failure was seen", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
+    let fail!: (error: Error) => void;
+    const running = admittedHostPort(
+      socket(() => new Promise((_, reject) => (fail = reject))),
+      admission,
+    ).run("fp", live());
+    await waitFor(() => fail !== undefined, 1_000);
+    await admission.exited();
+    expect(calls).toEqual([acquire]);
+    fail(new Error("Projection host unavailable or invalid reply."));
+    await expect(running).rejects.toThrow("unavailable");
+    expect(calls).toEqual([acquire, "release 1"]);
+  });
+
+  it("releases at once when cancelled before the request is sent", async () => {
+    const controller = new AbortController();
+    const { calls, port } = leases({
+      acquire: () => {
+        controller.abort();
+        return true;
+      },
+    });
+    let sent = 0;
+    const admitted = admittedHostPort(
+      socket(async () => sent++),
+      createHostAdmission(port, "worker-a"),
+    );
+    await expect(admitted.run("fp", controller.signal)).rejects.toThrow("cancelled");
+    expect(sent).toBe(0);
+    expect(calls).toEqual([acquire, "release 1"]);
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(admitted.run("fp", aborted.signal)).rejects.toThrow("cancelled");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("admits a restart's verification only when no pass holds the admission, and refuses passes meanwhile", async () => {
+    let free = false;
+    const { calls, port } = leases({ acquire: () => free });
+    const admission = createHostAdmission(port, "worker-a", { retryMs: 10 });
+    let stopping = false;
+    const starting = admission.start(() => stopping);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls.length).toBeGreaterThan(1);
+    free = true;
+    const end = await starting;
+    expect(end).not.toBeNull();
+    let sent = 0;
+    await expect(
+      admittedHostPort(
+        socket(async () => sent++),
+        admission,
+      ).run("fp", live()),
+    ).resolves.toEqual({
+      kind: "contended",
+    });
+    expect(sent).toBe(0);
+    await end!();
+    expect(calls.at(-1)).toBe("release 1");
+    free = false;
+    stopping = true;
+    await expect(admission.start(() => stopping)).resolves.toBeNull();
+  });
+});
 
 describe("Discovery category host supervisor", () => {
   it("runs the host in a private directory, restarts it after an exit and drains it on stop", async () => {
@@ -284,7 +491,15 @@ describe("Discovery category host supervisor", () => {
     const errors: unknown[][] = [];
     const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
     await expect(
-      startDiscoveryCategoryNative({ mode: "off", projectionGroups: [], urls, control, logger: recording, launch }),
+      startDiscoveryCategoryNative({
+        mode: "off",
+        projectionGroups: [],
+        urls,
+        control,
+        ownerId: "worker-a",
+        logger: recording,
+        launch,
+      }),
     ).resolves.toEqual({ state: "off" });
     expect(children).toHaveLength(0);
 
@@ -293,6 +508,7 @@ describe("Discovery category host supervisor", () => {
       projectionGroups: [],
       urls,
       control,
+      ownerId: "worker-a",
       logger: recording,
       launch,
     });
@@ -331,6 +547,7 @@ describe("Discovery category host supervisor", () => {
       await expect(
         startDiscoveryCategoryNative({
           mode: "native",
+          ownerId: "worker-a",
           projectionGroups: [],
           urls: hostUrls,
           control,
@@ -351,6 +568,7 @@ describe("Discovery category host supervisor", () => {
     const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
     const starting = startDiscoveryCategoryNative({
       mode: "native",
+      ownerId: "worker-a",
       projectionGroups: [categoryGroup()],
       urls,
       control: { query: async () => ({ rows: [] }) } as never,
@@ -416,6 +634,46 @@ describe("Discovery category host supervisor", () => {
     const stopping = host.stop();
     children[1]!.exit(0);
     await expect(stopping).resolves.toBe(true);
+  }, 20_000);
+
+  it("restarts a host only once admitted and kills one that never gets ready under admission", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const events: string[] = [];
+    let admit!: () => void;
+    const admission = {
+      start: async () => {
+        events.push("start");
+        await new Promise<void>((resolve) => (admit = resolve));
+        events.push("admitted");
+        return async () => void events.push("end");
+      },
+      exited: async () => void events.push("exited"),
+    };
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger,
+      spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+      admission,
+      readyTimeoutMs: 300,
+    });
+    // The first boot is not gated: the budget counts a starting worker's session.
+    expect(children).toHaveLength(1);
+    children[0]!.exit(1);
+    await waitFor(() => events.includes("start"), 5_000);
+    expect(events).toEqual(["exited", "start"]);
+    expect(children).toHaveLength(1);
+    admit();
+    await waitFor(() => children.length === 2, 5_000);
+    await waitFor(() => children[1]!.signals.includes("SIGKILL"), 5_000);
+    await waitFor(() => events.includes("end"), 5_000);
+    expect(events).toEqual(["exited", "start", "admitted", "end"]);
+    const stopping = host.stop();
+    children[1]!.exit(137);
+    await expect(stopping).resolves.toBe(false);
+    expect(events.at(-1)).toBe("exited");
   }, 20_000);
 
   it("restarts only on a real exit, reports a crashed host as unclean and kills it if the worker exits", async () => {
@@ -589,6 +847,18 @@ describe("platform-worker category host wiring", () => {
     expect(loops).toBeGreaterThan(0);
     expect(pump).toBeGreaterThan(loops);
     expect(host).toBeGreaterThan(pump);
+  });
+
+  it("admits every host pass and restart through one fleet-wide admission", () => {
+    const host = readFileSync(new URL("../src/discovery-category-host.ts", import.meta.url), "utf8").replace(
+      /\s+/gu,
+      " ",
+    );
+    expect(host).toContain(
+      "port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),",
+    );
+    expect(host).toContain("logger: input.logger, admission });");
+    expect(host).toContain("control: input.control, admission, });");
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {
