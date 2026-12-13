@@ -386,7 +386,7 @@ if (config.runtimeProfile === "landing") {
 const discoveryCategory = await startDiscoveryCategoryNative({
   // Default off. When native, the image's Rust host serves the Discovery category
   // projection on a private socket, and every TypeScript path to that group
-  // (polling, operations and wakes) goes through one fenced dispatcher (#12455).
+  // (polling, operations and wakes) goes through one fenced dispatcher.
   mode: config.discoveryCategoryHost,
   projectionGroups: runtime.projectionGroups,
   urls: config.discoveryCategoryHostUrls,

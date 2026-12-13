@@ -105,7 +105,7 @@ export type PlatformWorkerConfig = Readonly<{
   projectionWakeDisabledProjections: readonly string[];
   /**
    * Which runtime serves the Discovery category projection. `off` keeps the
-   * TypeScript group; `native` hands it to the image's Rust host (#12455).
+   * TypeScript group; `native` hands it to the image's Rust host.
    */
   discoveryCategoryHost: "off" | "native";
   /**
