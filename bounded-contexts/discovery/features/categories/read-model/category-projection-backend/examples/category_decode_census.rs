@@ -233,7 +233,7 @@ mod tests {
         let extra = json!({"type": EVENT_TYPES[0], "streamId": "s", "data": {}, "eventId": "e"});
         assert_eq!(run(&[extra]), Err("census input refused"));
         assert_eq!(census(&b"{}\n"[..]), Err("census input refused"));
-        let line = json!({"type": EVENT_TYPES[2], "streamId": "catalog.category-zq-secret-a", "data": {}});
+        let line = json!({"type": EVENT_TYPES[2], "streamId": "catalog.category-s", "data": {}});
         assert_eq!(
             census(line.to_string().as_bytes()),
             Err("census input refused")
@@ -245,7 +245,7 @@ mod tests {
     fn refuses_an_oversize_line_instead_of_truncating_it() {
         let big = "x".repeat(LINE_LIMIT as usize);
         let line =
-            json!({"type": EVENT_TYPES[2], "streamId": "catalog.category-zq-secret-a", "data": {"pad": big}});
+            json!({"type": EVENT_TYPES[2], "streamId": "catalog.category-s", "data": {"pad": big}});
         assert_eq!(
             census(format!("{line}\n").as_bytes()),
             Err("census input refused")
