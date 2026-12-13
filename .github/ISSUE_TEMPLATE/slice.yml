@@ -1,30 +1,18 @@
 name: Slice
-description: A lane-ready unit of work (dispatch brief)
+description: A specific change with an observable outcome
 type: Slice
-title: "<verb + outcome, ubiquitous language>"
+title: "<verb + outcome>"
 labels: []
 body:
   - type: markdown
     attributes:
       value: |
-        Structure contract: `docs/contributing/backlog-model.md`.
-        The dropdowns below are applied as labels automatically — a slice is not
-        dispatchable until it has a priority and an owning context.
-
-        A brief:
-
-        - is at most about 12 KB of body; anything larger splits into sub-issues with native sub-issue links;
-        - carries no collision census. Collision is a controller concern, resolved from GitHub native relationships and the board, not restated in prose;
-        - lists at most five don't-rebuild pointers, each a path or symbol, not a narrative;
-        - never designates a live draft PR as read-only salvage. A reviewed draft PR is always the implementation head for its issue; salvage applies only to a branch with no push in seven days;
-        - states acceptance as observable outcomes with the proving check named once, and repeats no policy that the orchestrator or review contract already owns.
-
-        "About 12 KB" means at most 12 × 1024 = 12,288 UTF-8 bytes in the Markdown issue body. Format any don't-rebuild pointers under a `Don't-rebuild pointers` heading with one backticked path or symbol per list item. Run `node ./scripts/brief-lint.mjs <path-to-brief.md>` before registration. These rules apply to new planning and the next planning round, not retroactive rewrites of existing open briefs.
+        The dropdowns apply labels automatically. Link real blockers as GitHub issue dependencies.
   - type: dropdown
     id: priority
     attributes:
       label: Priority
-      description: Dispatch rank within its wave. Slices only — never epics.
+      description: How urgent is this change?
       options:
         - p0
         - p1
@@ -36,7 +24,7 @@ body:
     id: area
     attributes:
       label: Owning context
-      description: The bounded context that owns this behavior. Drives parallel-lane collision checks.
+      description: The bounded context that owns this behavior.
       options:
         - auth
         - catalog
@@ -81,42 +69,14 @@ body:
     id: context
     attributes:
       label: Context
-      description: Why this exists; epic/ADR links; 2–5 repo evidence pointers (paths, symbols, prior art).
-    validations:
-      required: true
-  - type: textarea
-    id: scope
-    attributes:
-      label: Scope fence
-      description: "In-scope behavior plus at least one explicit `Non-goal: ...` or `Out of scope: ...` declaration."
-    validations:
-      required: true
-  - type: textarea
-    id: decisions
-    attributes:
-      label: Decisions already made
-      description: Settled rulings with links, or `none`. Unsettled full-path decisions must block this issue via a native Decision dependency.
+      description: What needs to change, for whom, and why? Link relevant evidence or decisions.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: "One Markdown list item per criterion, each ending `Evidence: ...` with a discriminating test name, command, verifier, screenshot, probe, or ops check. Aim for four to six acceptance criteria; if the brief needs more, split the slice. External-provider contracts name the provider test-mode surface; no check here rejects a brief for its criterion count."
-    validations:
-      required: true
-  - type: textarea
-    id: verification
-    attributes:
-      label: Verification plan
-      description: Runnable scoped commands as a fenced command block or one standalone backticked command per list item; do not hide commands in narrative prose.
-    validations:
-      required: true
-  - type: textarea
-    id: footprint
-    attributes:
-      label: Footprint & chain
-      description: "Predicted workspaces/files plus `Callers: ...` (`none` allowed). Record chain links as GitHub issue dependencies (Blocked by / Blocks) — the relationship is authoritative; prose is a convenience."
+      description: What observable result proves this works? Include how to verify it and any important limits.
     validations:
       required: true
   - type: textarea
@@ -127,30 +87,9 @@ body:
     validations:
       required: true
   - type: textarea
-    id: glossary-impact
-    attributes:
-      label: Glossary impact
-      description: Terms added or changed with the owning `GLOSSARY.md` pointer; enter `none` when the ubiquitous language is unchanged.
-    validations:
-      required: true
-  - type: textarea
     id: authority-probe
     attributes:
       label: External authority probe & evidence timing
       description: Captured probe or durable evidence link plus the exact lifecycle moment it proves; enter `none` when acceptance does not depend on an external authority.
-    validations:
-      required: true
-  - type: textarea
-    id: review-packet
-    attributes:
-      label: Review packet seed
-      description: "Full path: invariants, likely failure modes, and omission-revealing evidence/probes. Fast path: enter `not applicable — fast path`."
-    validations:
-      required: true
-  - type: input
-    id: tier
-    attributes:
-      label: Tier + routing hint
-      description: "Enter exactly one: `fast path; presentation`, `fast path; system`, `full path; presentation`, or `full path; system`."
     validations:
       required: true

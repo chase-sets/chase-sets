@@ -45,7 +45,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 
 - [Goal-Based Browser Probes](./contributing/browser-usability.md): advisory goal-only Luna probes, independent outcome checks, bounded browser recording, and correctness-conditioned timing comparisons.
 
-- [Backlog Model](./contributing/backlog-model.md): the canonical work-structure contract — the strategy/wave/epic/slice ladder, what each GitHub primitive means, the label charter, refined-vs-backlog states, generated rollup, and the orchestrator selection algorithm.
+- [Direct delivery](../AGENTS.md#direct-delivery): how to ship a change. The [Backlog Model](./contributing/backlog-model.md) explains existing GitHub records and historical controller terminology.
 - [Public Knowledge Base Change Convention](./contributing/public-knowledge-base.md): the `KB:` pull-request/issue marker, warning-only feature-slice ratchet, and documented post-launch block-mode transition.
 - [Workflow Authority Grants](./contributing/workflow-authority-grants.md): owner fragments and generation rules for managed Postgres workflow grants.
 
@@ -137,7 +137,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [Production Marketplace App](./runbooks/production-marketplace-app.md): the Corten marketplace serving marketplace.chasesets.com, rollback by earlier release, and recovering from a refused deploy.
 - [Production Public App](./runbooks/production-public-app.md): the Corten public app serving chasesets.com and www.chasesets.com, rolling back by deploying an earlier release, and recovering from a refused deploy.
 - [Beta Wave Exposure](./runbooks/beta-wave-exposure.md): policy-gated waitlist admission, proportional Argo exposure, monitoring, halt, and rollback procedure.
-- [Platform Loop Rollback](./runbooks/platform-loop-rollback.md): procedure for releasing a milestone from the orchestration-platform loop back to the host orchestrator, Todd-only authorization and ownership-change boundary, and exact run/supervisor identity binding.
+- [Platform Loop Rollback](./runbooks/platform-loop-rollback.md): historical reference only. The platform and controller loops are retired.
 - [Money Operations](./runbooks/money-operations.md): checkout, wallet, Stripe payments, Connect payouts, launch checks, and smoke tests.
 - [Stripe Connect Accounts v2 Migration](./runbooks/stripe-connect-accounts-v2-migration.md): Accounts v1 compatibility selector, v2 rollout, existing-account disposition, and cleanup handoff for #3203.
 - [Fraud Operations](./runbooks/fraud-operations.md): fraud-control operator policy, including negative-balance collections thresholds and recovery behavior.
