@@ -37,8 +37,7 @@ import {
   createAuthenticityFeePolicyResolver,
   createCheckoutProcessingFeePolicyResolver,
   createCommercialTermsPublicPolicySources,
-  createCommercialTermsResolver,
-  createIdentityCommercialTermsAccountSource,
+  createCommercialTermsHostResolver,
   createStandardScheduleResolver,
 } from "@chase-sets/commercial-terms/server";
 import {
@@ -72,7 +71,7 @@ import {
   createInventoryExternalChannelSaleRecorderForPool,
   createInventorySavedListImportBatchCreator,
   createInventoryStockAuthorityForPool,
-  createStorageLocationAuthority,
+  createStorageLocationAuthorityBinding,
   createImportResolutionAttentionSourceFromReadModel,
   createInventoryHoldCleanupAuthorityForPool,
   createInventoryItemGradedCardAuthority,
@@ -324,17 +323,9 @@ export function createPlatformApiHost(
   const opsMarketAnalyticsCrossContext: OpsMarketAnalyticsCrossContextPort | undefined = pricingPool
     ? createPlatformMarketAnalyticsReads(pricingPool)
     : undefined;
-  const commercialTermsResolver = commercialTermsPool
-    ? createCommercialTermsResolver({
-        db: commercialTermsPool,
-        accountSource: createIdentityCommercialTermsAccountSource(() =>
-          readIdentityAccounts(runtime?.services.identity),
-        ),
-      })
-    : undefined;
-  if (checkoutPool && !commercialTermsResolver) {
-    throw new Error("Checkout requires a Commercial Terms resolver backed by the Commercial Terms database.");
-  }
+  const commercialTermsResolver = createCommercialTermsHostResolver(commercialTermsPool, Boolean(checkoutPool), () =>
+    readIdentityAccounts(runtime?.services.identity),
+  );
   const offerEconomicsCrossContext = createOfferEconomicsCrossContext({
     marketplace: marketplacePool
       ? { getLockedFeeListingCohortSummary: (params) => getLockedFeeListingCohortSummary(marketplacePool, params) }
@@ -543,11 +534,7 @@ export function createPlatformApiHost(
       inventoryCleanupAuthority,
       shipmentGroupAdmissionAuthority,
       ...(channelSaleRecorder ? { channelSaleRecorder } : {}),
-      storageLocationAuthority: {
-        resolve: inventoryPool
-          ? createStorageLocationAuthority(inventoryPool).resolveStorageLocationAuthority
-          : async () => null,
-      },
+      storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
       ...(inventoryPool
         ? {
             inventoryItemGradedCardAuthority: {

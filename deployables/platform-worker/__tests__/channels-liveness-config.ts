@@ -1,4 +1,4 @@
-import { RegisteredScheduledRunnerConfig } from "../src/scheduled-runners";
+import type { RegisteredScheduledRunnerConfig } from "./scheduled-job-test-support";
 
 export const livenessConfig: RegisteredScheduledRunnerConfig = {
   workerId: "synthetic-liveness-worker",

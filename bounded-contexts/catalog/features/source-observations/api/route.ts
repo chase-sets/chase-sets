@@ -15,7 +15,7 @@ import type {
   SourceObservationReadServices,
   SourceObservationReviewServices,
 } from "./runtime";
-import { bulkReviewJobRoutes } from "./route-modules/bulk-review-job-routes";
+import { bulkReviewJobRoutes, type BulkReviewJobRouteServices } from "./route-modules/bulk-review-job-routes";
 import { controlPlaneTelemetryRoutes } from "./route-modules/control-plane-telemetry-routes";
 import { integrationJobRoutes } from "./route-modules/integration-job-routes";
 import { catalogMergeCandidateRoutes } from "./route-modules/catalog-merge-candidate-routes";
@@ -43,7 +43,8 @@ export type SourceObservationRouteServices = Partial<ProviderSendWindowServices>
   CatalogMergeCandidateBulkJobServices &
   CatalogMergeCandidateServices &
   IntegrationJobServices &
-  ControlPlaneTelemetryServices;
+  ControlPlaneTelemetryServices &
+  Pick<BulkReviewJobRouteServices, "bulkJobReader">;
 
 export function sourceObservationRoutes(
   services: SourceObservationRouteServices,

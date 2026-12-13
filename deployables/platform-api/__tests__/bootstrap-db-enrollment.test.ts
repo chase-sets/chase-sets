@@ -660,7 +660,14 @@ function withUnappliedMeasuredFloor<T extends { schedule: { minimumUnitCount: nu
 const currentMinimumUnitCount = 3;
 const retainedMinimumUnitCount = 2;
 const capturedProjectedMakespans = [483171, 327054, 340439, 276520];
-const currentProjectedMakespans = [307637, 483171, 384865, 276520];
+const currentProjectedMakespans = [311637, 483171, 384865, 276520];
+const postCaptureHeartbeat = {
+  fileName: "connector-mount-gate-isolation.db.test.ts",
+  originalName: "runs public registration, seller pairing, credential exchange and denies both principal substitutions",
+  name: "connector-heartbeat-pause-composed: registration and pairing deny principal substitution; a missed poll opens one fenced hold",
+  identity: "d3292252671d8b4b",
+  additionalEstimatedDurationMs: 4_000,
+};
 const postCaptureOfferConsent = {
   fileName: "bootstrap-scenario.db.test.ts",
   testCase: {
@@ -3039,11 +3046,15 @@ describe("Platform API bootstrap DB enrollment", () => {
         expect(partition.executionUnit).toBe(derivedShippedAssignment[file.fileName]);
         expect(partition.cases).toEqual([
           ...(file.fileName === postCaptureOfferConsent.fileName ? [postCaptureOfferConsent.testCase] : []),
-          ...file.cases.map(({ name, identity, referenceDurationMs }) => ({
-            name,
-            identity: postCaptureCaseIdentities[name] ?? identity,
-            referenceDurationMs,
-          })),
+          ...file.cases.map(({ name, identity, referenceDurationMs }) =>
+            file.fileName === postCaptureHeartbeat.fileName && name === postCaptureHeartbeat.originalName
+              ? {
+                  name: postCaptureHeartbeat.name,
+                  identity: postCaptureHeartbeat.identity,
+                  referenceDurationMs: referenceDurationMs + postCaptureHeartbeat.additionalEstimatedDurationMs,
+                }
+              : { name, identity: postCaptureCaseIdentities[name] ?? identity, referenceDurationMs },
+          ),
         ]);
       }
       for (const testCase of file.cases) {
@@ -3184,7 +3195,9 @@ describe("Platform API bootstrap DB enrollment", () => {
     expect(bootstrapDbScheduleModel.maximumEnumeratedUnitCount).toBe(4);
     expect(bootstrapDbScheduleModel.maximumCaseReferenceDurationMs).toBe(600_000);
     expect(checkBootstrapDbEnrollment().schedule.files.reduce((total, file) => total + file.caseDurationMs, 0)).toBe(
-      1_919_337 + postCaptureOfferConsent.testCase.referenceDurationMs,
+      1_919_337 +
+        postCaptureOfferConsent.testCase.referenceDurationMs +
+        postCaptureHeartbeat.additionalEstimatedDurationMs,
     );
   });
 
@@ -3201,8 +3214,8 @@ describe("Platform API bootstrap DB enrollment", () => {
       [19, 19],
       [2, 2],
     ]);
-    expect(schedule.aggregateMs).toBe(1452193);
-    expect(schedule.aggregateWithOverheadMs).toBe(1501940);
+    expect(schedule.aggregateMs).toBe(1456193);
+    expect(schedule.aggregateWithOverheadMs).toBe(1505940);
     expect(schedule.minimumUnitCount).toBe(currentMinimumUnitCount);
     expect(schedule.effectiveMinimumUnitCount).toBe(4);
     expect(schedule.observedUnitCount).toBe(4);

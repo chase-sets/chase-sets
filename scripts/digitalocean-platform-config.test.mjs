@@ -44,6 +44,19 @@ const skippedTimestampRunFixture = JSON.parse(
     "utf8",
   ),
 );
+// The deploy run whose skipped Deploy Staging job failed advisory run 49051118603 as an overlap.
+const skippedOverlapJobsFixture = JSON.parse(
+  readFileSync(
+    resolve("scripts/fixtures/platform-staging-advisory-evidence/platform-production-49050475652-jobs.json"),
+    "utf8",
+  ),
+);
+const skippedOverlapRunFixture = JSON.parse(
+  readFileSync(
+    resolve("scripts/fixtures/platform-staging-advisory-evidence/platform-production-49050475652-run.json"),
+    "utf8",
+  ),
+);
 
 // These are the finite input contracts in #8993, executed by Bash's own ERE
 // implementation, not a second regex classifier or a provider integration.
@@ -241,6 +254,160 @@ function extractAdvisoryEvaluator() {
     .join("\n");
 }
 
+// The staging advisory's kept-spec step from its repo-root cd onward: everything after the Terraform reads.
+function keptSpecsStepRun() {
+  const step = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"].steps.find(
+    (candidate) => candidate.id === "marketplace_e2e",
+  );
+  return step.run.slice(step.run.indexOf("cd ../../.."));
+}
+
+// The invocation each Corten browser gate in platform-pr.yml makes, as the advisory must repeat it: the
+// gate's system flag, its ordered spec list and its desktop project, reported as JSON.
+function keptSpecGateInvocations() {
+  const gates = [
+    ["corten-marketplace", "marketplace-chromium", "Run the kept marketplace specs against the Corten marketplace"],
+    ["corten-admin", "admin-web-chromium", "Run the kept admin specs against the Corten admin"],
+    ["corten-public", "public-web-chromium", "Run the kept public specs against the Corten public app"],
+  ];
+  const steps = Object.values(parse(platformPrWorkflow).jobs).flatMap((job) => job.steps ?? []);
+  return gates.map(([system, project, name]) => {
+    const matches = steps.filter((step) => step.name === name);
+    expect(matches, name).toHaveLength(1);
+    const [gate] = matches;
+    expect(gate.env?.CHASE_SETS_BROWSER_E2E_SYSTEM, name).toBe(system);
+    expect(gate.run, name).toContain(`--project=${project}`);
+    const specs = [...gate.run.matchAll(/deployables\/\S+\.spec\.ts/g)].map(([path]) => path);
+    return [system, ...specs, `--project=${project}`, "--reporter=json"];
+  });
+}
+
+// Runs the step with a stub pnpm that records each Playwright invocation and, per system, passes,
+// fails one test with page text in its error and page snapshot, or exits before writing a report.
+function executeKeptSpecsStep(run, { modes = {}, marker = "SYNTHETIC_MARKER" } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "advisory-kept-specs-"));
+  try {
+    const bin = join(root, "bin");
+    const cwd = join(root, "infrastructure", "digitalocean", "platform");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+    const calls = join(root, "calls.jsonl");
+    writeFileSync(
+      join(bin, "stub-playwright.mjs"),
+      String.raw`import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const system = process.env.CHASE_SETS_BROWSER_E2E_SYSTEM;
+appendFileSync(process.env.STUB_CALLS, JSON.stringify([system, ...args.slice(3)]) + "\n");
+const marker = process.env.STUB_MARKER;
+// Playwright's own console reporter (added automatically under CI) prints failure details on both streams.
+process.stdout.write("Received: " + marker + "\n  getByText('" + marker + "')\n");
+process.stderr.write("Error: " + marker + "\n");
+const mode = JSON.parse(process.env.STUB_MODES)[system] ?? "pass";
+if (mode === "early") process.exit(42);
+const project = (args.find((arg) => arg.startsWith("--project=")) ?? "").slice("--project=".length);
+const spec = "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts";
+mkdirSync("artifacts/playwright/test-results/api-keys", { recursive: true });
+writeFileSync("artifacts/playwright/test-results/api-keys/error-context.md", "# Page snapshot\n- text: " + marker + "\n");
+if (mode === "truncated") {
+  writeFileSync(
+    process.env.PLAYWRIGHT_JSON_OUTPUT_FILE,
+    '{"stats":{"expected":0},"suites":[{"title":"' + spec + '","specs":[{"tests":[{"results":[{"errors":[{"message":"Received: ' + marker,
+  );
+  process.exit(1);
+}
+const failure = (message, file = join(process.cwd(), spec), line = 39) => {
+  const error = {
+    message,
+    stack: "Error: " + marker,
+    snippet: "  39 | await expect(page).toHaveText('" + marker + "')",
+    location: { file, line, column: 5 },
+  };
+  const attempt = { status: "failed", errors: [error], error, stdout: [{ text: marker }] };
+  return [attempt, attempt, attempt];
+};
+const failures = {
+  fail: [failure("Error: expect(locator).toHaveText(expected) failed " + marker + "\n\nExpected: anything\nReceived: " + marker)],
+  probes: [
+    failure("Error: page.goto: net::ERR_" + marker),
+    failure("Error: page." + marker + ": Timeout 10ms exceeded"),
+    failure("Error: expect(locator)." + marker + "(expected)"),
+    failure("Error: " + marker, join(process.cwd(), marker + ".ts"), 7),
+  ],
+}[mode] ?? [];
+writeFileSync(
+  process.env.PLAYWRIGHT_JSON_OUTPUT_FILE,
+  JSON.stringify({
+    stats: { expected: failures.length ? 0 : 1, unexpected: failures.length, flaky: 0, skipped: 0, duration: 4000 },
+    errors: failures.length ? [{ message: marker, location: { file: join(process.cwd(), marker + ".ts"), line: 1 } }] : [],
+    suites: [
+      {
+        title: spec,
+        file: spec,
+        suites: [
+          {
+            title: "API keys",
+            file: spec,
+            specs: (failures.length ? failures : [null]).map((results, index) => ({
+              title: "shows a created key once " + index,
+              file: spec,
+              line: 20 + index,
+              tests: [
+                {
+                  projectName: project,
+                  status: results ? "unexpected" : "expected",
+                  results: results ?? [{ status: "passed", errors: [] }],
+                },
+              ],
+            })),
+          },
+        ],
+      },
+    ],
+  }),
+);
+process.exit(failures.length ? 1 : 0);
+`,
+    );
+    writeFileSync(join(bin, "pnpm"), '#!/usr/bin/env bash\nexec node "$(dirname "$0")/stub-playwright.mjs" "$@"\n', {
+      mode: 0o755,
+    });
+    const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
+    const env = { ...process.env };
+    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+    env[pathKey] = [bin, process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin" : "", env[pathKey]]
+      .filter(Boolean)
+      .join(process.platform === "win32" ? ";" : ":");
+    const result = spawnSync(
+      bash,
+      ["-c", "set -euo pipefail\nadmin_domain=a.example marketplace_domain=m.example landing_domain=l.example\n" + run],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...env,
+          RUNNER_TEMP: root.replaceAll("\\", "/"),
+          STUB_CALLS: calls,
+          STUB_MODES: JSON.stringify(modes),
+          STUB_MARKER: marker,
+        },
+      },
+    );
+    return {
+      status: result.status,
+      output: String(result.stdout) + String(result.stderr),
+      calls: existsSync(calls)
+        ? readFileSync(calls, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        : [],
+    };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 function extractAdvisoryPostWindowEvaluator() {
   const block = workflowStep(platformStagingAdvisoryEvidenceWorkflow, "Run post-window evaluator");
   const match = String(block).match(/node --input-type=module - post-window <<'NODE'\n([\s\S]*?)\n\s*NODE/u);
@@ -297,7 +464,30 @@ function resolveAdvisoryEnvValue(value, { inputs, steps, needs = {}, token }) {
   });
 }
 
+const caReconcileStep = (name, conclusion = "success") => ({ name, status: "completed", conclusion });
+// The day-after staging CA job's state-reading, write and confirmation steps, as GitHub's job census reports them.
+function caReconcileJob({ podTemplates = "skipped", confirmed = "success", conclusion = "success", steps } = {}) {
+  return {
+    name: "Reconcile Managed Postgres CA (staging)",
+    status: "completed",
+    conclusion,
+    started_at: new Date(Date.now() - 60_000).toISOString(),
+    completed_at: new Date(Date.now() - 1_000).toISOString(),
+    steps: steps ?? [
+      caReconcileStep("Read staging CA state before reconciliation"),
+      caReconcileStep("Reconcile day-after managed Postgres CA trust"),
+      caReconcileStep("Reconcile day-after staging KEDA managed Postgres CA"),
+      caReconcileStep("Evaluate managed Postgres CA pod-template reconciliation"),
+      caReconcileStep("Reconcile managed Postgres CA pod templates", podTemplates),
+      caReconcileStep("Read staging CA state after reconciliation"),
+      caReconcileStep("Confirm the staging CA reconciliation changed nothing", confirmed),
+    ],
+  };
+}
+
 async function executeAdvisoryPostWindow({
+  caJob,
+  attemptJobs,
   token = true,
   overlap = false,
   superseded = false,
@@ -310,6 +500,7 @@ async function executeAdvisoryPostWindow({
   unsafeTimestamp = false,
   executedReversedTimestamp = false,
   skippedTimestampFixture = false,
+  skippedOverlapFixture = false,
   cancelledReversedTimestamp = false,
   skippedNoncompletedTimestamp = false,
   admissionAt,
@@ -434,9 +625,13 @@ async function executeAdvisoryPostWindow({
       if (driftOnly && workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
       if (completedOverlap && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
-      if (skippedTimestampFixture && workflow[1] !== "platform-production.yml")
+      if ((skippedTimestampFixture || skippedOverlapFixture) && workflow[1] !== "platform-production.yml")
+        return send({ total_count: 0, workflow_runs: [] });
+      if ((caJob || attemptJobs) && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
       if (
+        !caJob &&
+        !attemptJobs &&
         !overlap &&
         !cancelled &&
         !unsafeTimestamp &&
@@ -446,6 +641,7 @@ async function executeAdvisoryPostWindow({
         !mutator &&
         !completedOverlap &&
         !skippedTimestampFixture &&
+        !skippedOverlapFixture &&
         !cancelledReversedTimestamp &&
         !skippedNoncompletedTimestamp
       )
@@ -462,21 +658,25 @@ async function executeAdvisoryPostWindow({
           }
         : skippedTimestampFixture
           ? skippedTimestampRunFixture
-          : {
-              id: 2001,
-              path: `.github/workflows/${workflow[1]}`,
-              run_attempt: 1,
-              status: "completed",
-              created_at: new Date(Date.now() - 60_000).toISOString(),
-              updated_at: new Date().toISOString(),
-              run_started_at: new Date(Date.now() - 60_000).toISOString(),
-            };
+          : skippedOverlapFixture
+            ? skippedOverlapRunFixture
+            : {
+                id: 2001,
+                path: `.github/workflows/${workflow[1]}`,
+                run_attempt: attemptJobs ? attemptJobs.length : 1,
+                status: "completed",
+                created_at: new Date(Date.now() - 60_000).toISOString(),
+                updated_at: new Date().toISOString(),
+                run_started_at: new Date(Date.now() - 60_000).toISOString(),
+              };
       return send({
         total_count: 1,
         workflow_runs: [workflowRun],
       });
     }
-    const jobs = route.match(/^actions\/runs\/(2001|2002|3001|3\d{3}|5200|40605810706)\/attempts\/(1|2)\/jobs\?/u);
+    const jobs = route.match(
+      /^actions\/runs\/(2001|2002|3001|3\d{3}|5200|40605810706|49050475652)\/attempts\/(1|2)\/jobs\?/u,
+    );
     if (jobs) {
       if (activeCompleted && jobs[1] === "3001") {
         return send({
@@ -501,6 +701,14 @@ async function executeAdvisoryPostWindow({
       }
       if (skippedTimestampFixture && jobs[1] === "40605810706") {
         return send(skippedTimestampJobsFixture);
+      }
+      if (skippedOverlapFixture && jobs[1] === "49050475652") {
+        return send(skippedOverlapJobsFixture);
+      }
+      if (caJob) return send({ total_count: 1, jobs: [caJob] });
+      if (attemptJobs) {
+        const attemptJobList = attemptJobs[Number(jobs[2]) - 1] ?? [];
+        return send({ total_count: attemptJobList.length, jobs: attemptJobList });
       }
       return send({
         total_count: 1,
@@ -646,7 +854,7 @@ function executeAdvisorySummary({
     freshness_status: freshness,
     freshness_reason:
       freshness === "fresh"
-        ? "complete staging evidence window contained no staging-scope overlap"
+        ? "complete staging evidence window contained no staging mutation"
         : "synthetic non-fresh case",
     error: postWindow === "success" ? "" : "synthetic post-window error",
   };
@@ -1057,7 +1265,10 @@ function executeAdvisoryAwait({
   const executableScript =
     deadlineSeconds === null
       ? script
-      : script.replace("deadline=$(( $(date +%s) + 540 ))", `deadline=$(( $(date +%s) + ${deadlineSeconds} ))`);
+      : script.replace(
+          /deadline=\$\(\( \$\(date \+%s\) \+ \d+ \)\)/u,
+          `deadline=$(( $(date +%s) + ${deadlineSeconds} ))`,
+        );
   writeFileSync(
     kubectl,
     `#!/bin/sh\nprintf '%s\\n' "$*" >> "$TRACE"\nif [ "$1" = get ] && [ "$2" = job ]; then\n  case "$MODE" in deleted|owned-deleted) exit 0;; active) printf '%s\\n' '{"status":{}}';; *) printf '%s\\n' '{"status":{"succeeded":1}}';; esac\n  exit 0\nfi\nif [ "$1" = get ] && [ "$2" = pods ]; then\n  if [ "$MODE" = active ]; then printf '%s\\n' 'pod/scenario-seed'; fi\n  exit 0\nfi\nif [ "$1" = get ] && [ "$2" = scaledobject ]; then\n  case "$MODE" in owned|owned-deleted|active) printf '%s\\n' 'scenario-seed:chase-sets-platform-scenario-seed-123-1';; helm-hook) printf '%s\\n' 'helm-hook:pod-x';; esac\n  exit 0\nfi\nif [ "$1" = delete ]; then exit 0; fi\nexit 1\n`,
@@ -6648,7 +6859,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(deployStagingJob.indexOf("- name: Dispatch advisory staging evidence")).toBeLessThan(
       deployStagingJob.indexOf("- name: Smoke check"),
     );
-    expect(advisoryEvidenceJob).toContain("timeout-minutes: 90");
+    expect(advisoryEvidenceJob).toContain("timeout-minutes: 100");
     expect(advisoryEvidenceJob).toContain("environment: staging");
     expect(advisoryEvidenceJob).not.toContain("group: platform-deploy-staging");
     expect(advisoryEvidenceJob).not.toContain("cancel-in-progress: false");
@@ -6657,6 +6868,9 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("cancel-in-progress: false");
     expect(stagingScenarioSeedStep).toContain("continue-on-error: true");
     expect(stagingScenarioSeedStep).toContain("artifacts/staging-advisory-evidence/scenario-seed.json");
+    // Leave headroom over the 7 to 8 minute seed: the Job's active deadline is the CLI timeout less 60 seconds.
+    expect(stagingScenarioSeedStep).toContain("--timeout 14m");
+    expect(stagingScenarioSeedStep).toContain("timeout-minutes: 15");
     expect(stagingCriticalFlowStep).toContain("continue-on-error: true");
     expect(advisoryEvidenceJob).toContain("Upload staging advisory evidence");
     expect(advisoryEvidenceJob).toContain("staging-advisory-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
@@ -6718,7 +6932,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(stagingCriticalFlowStep).toContain('admin_domain="$(terraform output -raw admin_domain)"');
     expect(stagingCriticalFlowStep).toContain('ADMIN_WEB_URL="https://${admin_domain}"');
     expect(stagingCriticalFlowStep).toContain('MARKETPLACE_WEB_URL="https://${marketplace_domain}"');
-    expect(stagingCriticalFlowStep).toContain("pnpm run test:e2e:deployed");
+    expect(stagingCriticalFlowStep).toContain(
+      'CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report"',
+    );
+    expect(stagingCriticalFlowStep).toContain('timeout --kill-after=10s "${remaining}s"');
+    expect(stagingCriticalFlowStep).toContain('pnpm exec playwright test "$@" --project="$project" --reporter=json');
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_PASSWORD");
     expect(stagingCriticalFlowStep).toContain("PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL || '' }}");
@@ -7068,6 +7286,41 @@ describe("DigitalOcean platform configuration", () => {
     expect(skippedTimestamp.outputs.freshness_status).toBe("fresh");
     expect(JSON.parse(skippedTimestamp.outputs.window_census)).toMatchObject({ admissionAt, overlaps: [] });
 
+    // GitHub records a skipped job with a zero-length span at the instant its run reached it. Deploy Staging never
+    // executed in deploy run 49050475652, yet that span sat inside advisory run 49051118603's evidence window.
+    const skippedDeployStaging = skippedOverlapJobsFixture.jobs.find((job) => job.name === "Deploy Staging");
+    expect(skippedDeployStaging).toMatchObject({ status: "completed", conclusion: "skipped", steps: [] });
+    expect(skippedOverlapJobsFixture.total_count).toBe(17);
+    expect(skippedOverlapJobsFixture.jobs).toHaveLength(17);
+    expect(skippedOverlapRunFixture).toMatchObject({
+      id: 49050475652,
+      path: ".github/workflows/platform-production.yml",
+      run_attempt: 1,
+      status: "completed",
+      conclusion: "success",
+    });
+    const skippedOverlapAdmissionAt = "2026-12-13T01:30:55.726Z";
+    expect(Date.parse(skippedDeployStaging.started_at)).toBeGreaterThan(Date.parse(skippedOverlapAdmissionAt));
+    const skippedOverlap = await executeAdvisoryPostWindow({
+      skippedOverlapFixture: true,
+      admissionAt: skippedOverlapAdmissionAt,
+    });
+    expect(skippedOverlap.status, skippedOverlap.stderr).toBe(0);
+    expect(skippedOverlap.outputs.freshness_status).toBe("fresh");
+    expect(JSON.parse(skippedOverlap.outputs.window_census)).toMatchObject({
+      admissionAt: skippedOverlapAdmissionAt,
+      overlaps: [
+        {
+          workflow: "platform-production.yml",
+          runId: 49050475652,
+          job: "Reconcile Managed Postgres CA (staging)",
+          conclusion: "success",
+          status: "completed",
+          unchanged: true,
+        },
+      ],
+    });
+
     const executedReversedTimestamp = await executeAdvisoryPostWindow({ executedReversedTimestamp: true });
     expect(executedReversedTimestamp.status).not.toBe(0);
     expect(executedReversedTimestamp.outputs.freshness_status).toBe("unknown");
@@ -7097,6 +7350,85 @@ describe("DigitalOcean platform configuration", () => {
     expect(completedOverlap.status).not.toBe(0);
     expect(completedOverlap.outputs.freshness_status).toBe("stale");
     expect(completedOverlap.outputs.freshness_reason).toContain("overlaps the evidence window");
+  });
+
+  it("treats only a day-after CA job that confirmed it changed nothing as no staging mutation", async () => {
+    const caJobSteps = parse(platformProductionWorkflow).jobs["reconcile-managed-postgres-ca-staging"].steps.map(
+      (step) => step.name,
+    );
+    for (const step of caReconcileJob().steps) expect(caJobSteps).toContain(step.name);
+
+    const unchanged = await executeAdvisoryPostWindow({ caJob: caReconcileJob() });
+    expect(unchanged.status, unchanged.stderr).toBe(0);
+    expect(unchanged.outputs.freshness_status).toBe("fresh");
+    expect(JSON.parse(unchanged.outputs.window_census).overlaps).toEqual([
+      {
+        workflow: "platform-production.yml",
+        runId: 2001,
+        job: "Reconcile Managed Postgres CA (staging)",
+        conclusion: "success",
+        status: "completed",
+        unchanged: true,
+      },
+    ]);
+
+    const duplicated = caReconcileJob();
+    duplicated.steps.push(caReconcileStep("Confirm the staging CA reconciliation changed nothing"));
+    const inProgressConfirmation = caReconcileJob();
+    inProgressConfirmation.steps.at(-1).status = "in_progress";
+    // The step record GitHub kept for run 49025424136, before the confirmation step existed.
+    const recordedBeforeConfirmation = caReconcileJob();
+    recordedBeforeConfirmation.steps = recordedBeforeConfirmation.steps.filter(
+      (step) => !/state|Confirm/u.test(step.name),
+    );
+    for (const [label, caJob] of [
+      ["staging state changed", caReconcileJob({ confirmed: "skipped" })],
+      ["pod templates reconciled", caReconcileJob({ podTemplates: "success", confirmed: "skipped" })],
+      ["pod templates reconciled despite a confirmation", caReconcileJob({ podTemplates: "success" })],
+      ["recorded before the confirmation step existed", recordedBeforeConfirmation],
+      ["failed", caReconcileJob({ conclusion: "failure" })],
+      ["without a step record", { ...caReconcileJob(), steps: undefined }],
+      ["with a duplicated confirmation", duplicated],
+      ["with its confirmation still running", inProgressConfirmation],
+    ]) {
+      const result = await executeAdvisoryPostWindow({ caJob });
+      expect(result.status, label).not.toBe(0);
+      expect(result.outputs.freshness_status, label).toBe("stale");
+      expect(result.outputs.freshness_reason, label).toContain("Reconcile Managed Postgres CA (staging)");
+    }
+
+    // Re-run all jobs: attempt 1 changed staging CA state, so attempt 2 finds nothing left to change and skips its deploy.
+    const skippedDeploy = () => {
+      const at = new Date(Date.now() - 30_000).toISOString();
+      return {
+        name: "Deploy Staging",
+        status: "completed",
+        conclusion: "skipped",
+        started_at: at,
+        completed_at: at,
+        steps: [],
+      };
+    };
+    const rerunOverMutation = await executeAdvisoryPostWindow({
+      attemptJobs: [
+        [caReconcileJob({ confirmed: "skipped" }), skippedDeploy()],
+        [caReconcileJob(), skippedDeploy()],
+      ],
+    });
+    expect(rerunOverMutation.status).not.toBe(0);
+    expect(rerunOverMutation.outputs.freshness_status).toBe("stale");
+    expect(rerunOverMutation.outputs.freshness_reason).toContain(
+      "job Reconcile Managed Postgres CA (staging) mutated staging",
+    );
+
+    const rerunUnchanged = await executeAdvisoryPostWindow({
+      attemptJobs: [
+        [caReconcileJob(), skippedDeploy()],
+        [caReconcileJob(), skippedDeploy()],
+      ],
+    });
+    expect(rerunUnchanged.status, rerunUnchanged.stderr).toBe(0);
+    expect(rerunUnchanged.outputs.freshness_status).toBe("fresh");
   });
 
   it("publishes a parseable v2 summary for every post-window outcome", () => {
@@ -7178,7 +7510,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(executeAdvisoryMarker("owner-fenced-seed-yield/v1").status).toBe(0);
   });
 
-  it("keeps every advisory deadline inside the complete 90-minute job budget", () => {
+  it("keeps every advisory deadline inside the complete 100-minute job budget", () => {
     const job = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
     const preflightIndex = job.steps.findIndex((step) => step.id === "advisory_preflight");
     const preflight = job.steps[preflightIndex];
@@ -7202,7 +7534,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(605 + consumer["timeout-minutes"] * 60 + 55).toBeLessThanOrEqual(job["timeout-minutes"] * 60);
     const laterTimeoutTotal = later.reduce((sum, step) => sum + step["timeout-minutes"], 0);
     expect(cap + laterTimeoutTotal).toBeLessThanOrEqual(job["timeout-minutes"]);
-    expect(job["timeout-minutes"]).toBe(90);
+    expect(job["timeout-minutes"]).toBe(100);
     const awaitStep = later.find((step) => step.id === "await_scenario_seed");
     const deadline = Number(awaitStep.run.match(/deadline=\$\(\( \$\(date \+%s\) \+ (\d+) \)\)/u)?.[1]);
     expect(deadline).toBeLessThan(60 * awaitStep["timeout-minutes"] - cleanupBoundSeconds);
@@ -7382,8 +7714,113 @@ describe("DigitalOcean platform configuration", () => {
       "Staging marketplace critical flows",
     );
     expect(stagingCriticalFlowStep).toContain(
-      'ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}" pnpm run test:e2e:deployed',
+      'export ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}"',
     );
+  });
+
+  it("runs each staging host's exact kept Corten spec list under its Corten gate's system flag", () => {
+    const stagingRun = keptSpecsStepRun();
+    const expected = keptSpecGateInvocations();
+    expect(expected.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    const result = executeKeptSpecsStep(stagingRun);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).not.toContain("SYNTHETIC_MARKER");
+    expect(result.calls).toEqual(expected);
+    expect(stagingRun).not.toContain("test:e2e:deployed");
+
+    // Each mutation must change the invocations the stubbed step actually makes.
+    const firstAdminSpec = "deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts";
+    const lastAdminSpec = "deployables/corten-pilot/e2e/admin/support-requests.spec.ts";
+    const mutations = {
+      "appended spec": stagingRun.replace(
+        lastAdminSpec + "\n",
+        lastAdminSpec + " \\\n  deployables/admin-web/e2e/ink-foil-visual-identity.evidence.spec.ts\n",
+      ),
+      "dropped spec": stagingRun.replace("  deployables/corten-pilot/e2e/admin/growth-promo-bar.spec.ts \\\n", ""),
+      "missing continuation": stagingRun.replace(firstAdminSpec + " \\\n", firstAdminSpec + "\n"),
+      "extra project": stagingRun.replace(
+        '--project="$project" --reporter=json',
+        '--project="$project" --project=admin-web-tablet --reporter=json',
+      ),
+      "wrong system flag": stagingRun.replace("run_kept_specs corten-public ", "run_kept_specs corten-marketplace "),
+      "wrong project": stagingRun.replace(
+        "run_kept_specs corten-admin admin-web-chromium",
+        "run_kept_specs corten-admin admin-web-tablet",
+      ),
+      "duplicated list": stagingRun.replace(
+        "run_kept_specs corten-public public-web-chromium",
+        "run_kept_specs corten-public public-web-chromium deployables/corten-pilot/e2e/public/privacy-policy.spec.ts\nrun_kept_specs corten-public public-web-chromium",
+      ),
+    };
+    for (const [label, mutated] of Object.entries(mutations)) {
+      expect(mutated, label).not.toBe(stagingRun);
+      expect(executeKeptSpecsStep(mutated).calls, label).not.toEqual(expected);
+    }
+  });
+
+  it("reports a failed staging list by test and location without printing page text or error bodies", () => {
+    const marker = "key_SYNTHETIC_REVIEW_NOT_A_CREDENTIAL";
+    const result = executeKeptSpecsStep(keptSpecsStepRun(), {
+      modes: { "corten-admin": "fail" },
+      marker,
+    });
+    expect(result.status).toBe(1);
+    expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    // The stub prints the marker on both Playwright streams in every list, as its console reporter would.
+    expect(result.output).not.toContain(marker);
+    expect(result.output).toContain("corten-admin: 0 passed, 1 failed, 0 flaky, 0 skipped in 4s");
+    expect(result.output).toContain(
+      "failed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:20 [admin-web-chromium] API keys > shows a created key once 0: failed after 3 attempt(s); assertion at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+    );
+    expect(result.output).toContain("  run error: other at location withheld");
+    expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
+  });
+
+  it("prints fixed error categories and withholds error text and untrusted locations", () => {
+    const marker = "SYNTHETIC_TOKEN_NOT_A_KEY";
+    const result = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-admin": "probes" }, marker });
+    expect(result.status).toBe(1);
+    expect(result.output).not.toContain(marker);
+    const failed = result.output.split("\n").filter((line) => line.startsWith("  failed "));
+    expect(failed.map((line) => line.slice(line.indexOf("; ") + 2))).toEqual([
+      "network-error at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+      "action-timeout at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+      "assertion at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+      "other at location withheld",
+    ]);
+  });
+
+  it("prints a fixed line for a truncated report and keeps running the remaining lists", () => {
+    const marker = "SYNTHETIC_TOKEN_NOT_A_KEY";
+    const result = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-admin": "truncated" }, marker });
+    expect(result.status).toBe(1);
+    expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(result.output).not.toContain(marker);
+    expect(result.output).toContain("corten-admin: the Playwright report was unreadable; details withheld.");
+    expect(result.output).toContain("corten-public: 1 passed, 0 failed, 0 flaky, 0 skipped in 4s");
+    expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
+  });
+  it("keeps running the remaining staging lists when a list ends before writing its report", () => {
+    const early = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-marketplace": "early" } });
+    expect(early.status).toBe(1);
+    expect(early.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(early.output).toContain("corten-marketplace: no Playwright report");
+    expect(early.output).not.toContain("SYNTHETIC_MARKER");
+    expect(early.output.match(/::error::Staging kept browser specs failed: corten-marketplace\n/g)).toHaveLength(1);
+
+    // A failed list's report and results stay with it; a later list that ends early reports only itself.
+    const stale = executeKeptSpecsStep(keptSpecsStepRun(), {
+      modes: { "corten-marketplace": "fail", "corten-admin": "early" },
+      marker: "SYNTHETIC_PAGE_TEXT",
+    });
+    expect(stale.status).toBe(1);
+    expect(stale.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(stale.output).toContain("corten-admin: no Playwright report");
+    expect(stale.output.match(/  failed /g)).toHaveLength(1);
+    expect(stale.output).not.toContain("SYNTHETIC_PAGE_TEXT");
+    expect(
+      stale.output.match(/::error::Staging kept browser specs failed: corten-marketplace corten-admin\n/g),
+    ).toHaveLength(1);
   });
 
   it("scopes every staging Buy Now convergence gate to checkout.session-projection and publishes its evidence", () => {

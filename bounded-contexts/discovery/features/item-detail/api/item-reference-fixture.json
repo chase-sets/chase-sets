@@ -1,0 +1,18 @@
+[
+  ["a%2Fb", "a/b"],
+  ["a%252Fb", "a%2Fb"],
+  ["%F0%9F%8E%B4", "\ud83c\udfb4"],
+  ["a+b", "a+b"],
+  ["%FF", "%FF"],
+  ["bad%zz", "bad%zz"],
+  ["%61%FF%62", "%61%FF%62"],
+  ["%61%ZZ%62", "a%ZZb"],
+  ["%FF%25%41", "%FF%2525A"],
+  ["%41%25%FF", "A%25%FF"],
+  ["%25%FF%25", "%25%FF%2525"],
+  ["%61%2F%FF", "%61%2F%FF"],
+  ["%2525%32%46", "%252F"],
+  ["a%2Fseller-overlay", "a/seller-overlay"],
+  ["a%3Fquery%23fragment", "a?query#fragment"],
+  ["a%00b", "a\u0000b"]
+]

@@ -1,0 +1,35 @@
+SELECT
+  listing_id,
+  listing_slug,
+  product_slug,
+  account_id,
+  catalog_catalog_item_id,
+  product_id,
+  item_title,
+  item_subtitle,
+  selected_options,
+  product_summary,
+  graded_card,
+  ship_from_code,
+  price_amount,
+  price_currency_code,
+  listing_stream_version,
+  shipping_allowance_percentage_bps,
+  max_units_per_order,
+  max_units_per_day,
+  max_units_per_customer_account,
+  status,
+  seller_slug,
+  seller_display_name,
+  seller_average_rating,
+  seller_review_count,
+  seller_badges,
+  seller_at_capacity,
+  visible_quantity,
+  listing.created_at::text AS created_at,
+  CASE WHEN isfinite(listing.created_at) THEN floor(EXTRACT(EPOCH FROM listing.created_at) * 1000)::bigint END AS rank_created_at_ms,
+  listing.updated_at::text AS updated_at
+FROM public.discovery_item_page_reader_listings AS listing
+WHERE catalog_catalog_item_id = $1
+ORDER BY price_currency_code ASC, CASE WHEN price_amount ~ '^[[:space:]]*0*[0-9]{1,10}([.][0-9]{1,2})?[[:space:]]*$' THEN price_amount::numeric END ASC NULLS LAST, created_at ASC, listing_id ASC
+LIMIT 25

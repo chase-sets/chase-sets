@@ -2,11 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { InventoryDraftListingConsumer, MarketplaceServices } from "@chase-sets/marketplace/server";
-import { createPlatformWorkerInventoryDraftListingConsumer } from "../src/inventory-draft-listing-consumer";
+import {
+  bindInventoryDraftListingConsumer,
+  readMarketplaceInventoryDraftListingConsumer,
+} from "@chase-sets/marketplace/server";
 import { createWorkerHost } from "@chase-sets/platform-runtime/worker";
 import { workerContextRegistry } from "../src/context-registry";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
-import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
 import {
   createFakeMoneyMovementGateway,
   createFakePaymentProcessorGateway,
@@ -16,8 +19,8 @@ import {
 describe("issue-7169-c4-consumer-rollout platform-worker", () => {
   it("calls the actual Marketplace consumer constructed by the real host and registry, without a fake receiver", async () => {
     let runtime: ReturnType<typeof createWorkerHost> | null = null;
-    const port = createPlatformWorkerInventoryDraftListingConsumer(
-      () => runtime?.services.marketplace as MarketplaceServices | undefined,
+    const port = bindInventoryDraftListingConsumer(() =>
+      readMarketplaceInventoryDraftListingConsumer(runtime?.services.marketplace),
     );
     const query = vi.fn(() => {
       throw new Error("Malformed messages must never contact a database");
@@ -39,7 +42,7 @@ describe("issue-7169-c4-consumer-rollout platform-worker", () => {
           resolveShipmentOrderId: async () => null,
           resolveWebhookTargets: async () => [],
         },
-        channelSaleRecorder: createPlatformChannelSaleRecorder({ query, connect: query }),
+        channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder({ query, connect: query }),
         commercialTermsResolver: createNoopCommercialTermsResolver(),
         channelConnectionIdentityReader: { resolve: async () => null },
       },
@@ -61,7 +64,9 @@ describe("issue-7169-c4-consumer-rollout platform-worker", () => {
     const owner: Pick<MarketplaceServices, "inventoryDraftListingConsumer"> = {
       inventoryDraftListingConsumer: { accept, readReceipt },
     };
-    const port: InventoryDraftListingConsumer = createPlatformWorkerInventoryDraftListingConsumer(() => owner);
+    const port: InventoryDraftListingConsumer = bindInventoryDraftListingConsumer(() =>
+      readMarketplaceInventoryDraftListingConsumer(owner),
+    );
     const message = { synthetic: "opaque-message" };
     const context = {
       tenantId: "tnt_c4",
@@ -74,7 +79,7 @@ describe("issue-7169-c4-consumer-rollout platform-worker", () => {
   });
 
   it("fails closed when the context is not mounted, rather than accepting a placeholder", async () => {
-    const port = createPlatformWorkerInventoryDraftListingConsumer(() => undefined);
+    const port = bindInventoryDraftListingConsumer(() => undefined);
     const context = {
       tenantId: "tnt_c4",
       audit: { performedByUserId: "usr_c4", forAccountId: "acc_c4" },
@@ -87,10 +92,10 @@ describe("issue-7169-c4-consumer-rollout platform-worker", () => {
 
   it("keeps the real composition root bound before any Inventory producer is enabled (unbound-consumer-port control)", () => {
     const source = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-    expect(source).toContain("createPlatformWorkerInventoryDraftListingConsumer(");
+    expect(source).toContain("bindInventoryDraftListingConsumer(");
     expect(/hostPorts:\s*\{\s*inventoryDraftListingConsumer,/.test(source)).toBe(true);
     expect(source).toContain("draftListingDelivery: inventoryDraftListingConsumer");
-    expect(source).toContain("runtime?.services.marketplace as MarketplaceServices | undefined");
+    expect(source).toContain("readMarketplaceInventoryDraftListingConsumer(runtime?.services.marketplace)");
     expect(source).not.toContain("draftListingCreator");
     expect(source).not.toContain("createBatchDraftListingFromInventorySnapshot");
   });

@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { GIT_LISTING_MAX_BUFFER } from "../lib/git-listing.mjs";
@@ -166,7 +166,18 @@ describe("managed Postgres Rust client recognition", () => {
   function nativeFiles(includeAdapter = false) {
     const repo = new URL("../../", import.meta.url);
     const paths = [ownerManifest, ownerSource, consumerManifest, consumerSql, consumerSource, consumerExample];
-    if (includeAdapter) paths.push(adapterManifest, adapterLibrary, adapterMain, adapterExample);
+    if (includeAdapter)
+      paths.push(
+        adapterManifest,
+        adapterLibrary,
+        adapterMain,
+        adapterExample,
+        itemPageManifest,
+        ...itemPageStatements,
+        itemPageSource,
+        itemPageExample,
+        ...similarPaths.map((name) => similarDir + "/" + name),
+      );
     return Object.fromEntries(paths.map((path) => [path, readFileSync(new URL(path, repo), "utf8")]));
   }
 
@@ -192,11 +203,13 @@ describe("managed Postgres Rust client recognition", () => {
     expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
   });
 
-  it("recognizes the exact Corten adapter only through the bound Discovery reader", () => {
+  it("recognizes the exact composed Corten adapter through all three bound Discovery readers", () => {
     const report = scanNativeFixture(nativeFiles(true));
 
     expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
     expect(member(report, adapterManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, itemPageManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, similarDir + "/Cargo.toml")?.class).toBe("rust-bound-manifest");
     for (const path of [adapterLibrary, adapterMain, adapterExample]) {
       expect(member(report, path)?.class).toBe("rust-validated-seam-consumer");
     }
@@ -312,6 +325,501 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(report, consumerManifest);
     expectUnrecognizedRust(report, consumerSource);
     expectUnrecognizedRust(report, consumerExample);
+  });
+
+  const similarDir = "bounded-contexts/discovery/features/search/read-model/similar-items-backend";
+  const similarPaths = [
+    "Cargo.toml",
+    "src/lib.rs",
+    "src/sql/source.sql",
+    "src/sql/semantic.sql",
+    "src/sql/category.sql",
+    "src/postgres.rs",
+    "examples/native_similar_items_parity.rs",
+  ];
+  function similarFiles() {
+    const repo = new URL("../../", import.meta.url);
+    return {
+      ...nativeFiles(),
+      ...Object.fromEntries(
+        similarPaths.map((name) => {
+          const file = similarDir + "/" + name;
+          return [file, readFileSync(new URL(file, repo), "utf8")];
+        }),
+      ),
+    };
+  }
+  it("binds the exact similar-items reader but not a raw sibling", () => {
+    const files = similarFiles();
+    const raw = similarDir + "/examples/raw.rs";
+    const ok = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
+    expect(member(ok, similarDir + "/Cargo.toml")?.class).toBe("rust-bound-manifest");
+    for (const name of similarPaths.slice(-2))
+      expect(member(ok, similarDir + "/" + name)?.class).toBe("rust-validated-seam-consumer");
+    const extra = scanNativeFixture({ ...files, [raw]: rawRustClient });
+    expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(extra, raw);
+  });
+  it.each(["changed", "missing"])("refuses similar items when only semantic SQL is %s", (mode) => {
+    const files = nativeFiles(true);
+    const sql = similarDir + "/src/sql/semantic.sql";
+    if (mode === "missing") delete files[sql];
+    else files[sql] = files[sql].replace("LIMIT $5", "LIMIT ($5 + 1)");
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    for (const name of ["Cargo.toml", ...similarPaths.slice(-2)])
+      expectUnrecognizedRust(report, similarDir + "/" + name);
+    expectUnrecognizedRust(report, adapterManifest);
+  });
+
+  const searchDir = similarDir.replace("similar-items-backend", "search-native-reader");
+  const searchConsumers = ["src/postgres.rs", "examples/native_search_parity.rs"];
+  function searchFiles(adapter = false) {
+    const files = nativeFiles(adapter);
+    for (const name of [
+      "Cargo.toml",
+      ...searchConsumers,
+      "src/lib.rs",
+      "src/admission.rs",
+      "../search-paging/Cargo.toml",
+      ...[
+        "lib",
+        "cursor",
+        "bulk_cart",
+        "lexical",
+        ...[
+          "correction",
+          "execute",
+          "facet_groups",
+          "facets",
+          "filters",
+          "interpretation",
+          "page",
+          "recovery",
+          "retrieve",
+          "semantic",
+          "structured",
+          "text",
+          "text_unicode17",
+        ].map((n) => "lexical/" + n),
+      ].map((n) => "../search-paging/src/" + n + ".rs"),
+      "../search-postgres-parameters/Cargo.toml",
+      ...["lib", "read_port", "hydration", "items", "rows"].map(
+        (n) => "../search-postgres-parameters/src/" + n + ".rs",
+      ),
+      "../../api/search-request/Cargo.toml",
+      ...["lib", "http", "read"].map((n) => "../../api/search-request/src/" + n + ".rs"),
+    ]) {
+      const path = posix.join(searchDir, name);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the exact unwired item-search reader and not a raw sibling", () => {
+    const files = searchFiles();
+    const ok = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
+    expect(member(ok, searchDir + "/Cargo.toml")?.class).toBe("rust-bound-manifest");
+    for (const name of searchConsumers)
+      expect(member(ok, searchDir + "/" + name)?.class).toBe("rust-validated-seam-consumer");
+    const raw = searchDir + "/examples/raw.rs";
+    const extra = scanNativeFixture({ ...files, [raw]: rawRustClient });
+    expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(extra, raw);
+  });
+  it.each([
+    ["correction SQL limit", "correction.rs", "term ASC LIMIT 20", "term ASC LIMIT 21"],
+    ["semantic SQL order", "semantic.rs", "ORDER BY {distance} ASC", "ORDER BY {distance} DESC"],
+    [
+      "compiled parameter order",
+      "structured.rs",
+      "Binding::Text(set_code),\n        Binding::Text(card_number)",
+      "Binding::Text(card_number),\n        Binding::Text(set_code)",
+    ],
+    [
+      "shared selected-market predicate",
+      "filters.rs",
+      "listing.listing_stream_version > 0",
+      "listing.listing_stream_version >= 0",
+    ],
+    ["missing pinned SQL source", "facets.rs", null, null],
+  ])("refuses item search on %s", (_reason, name, before, after) => {
+    const files = searchFiles();
+    const path = posix.join(searchDir, "../search-paging/src/lexical", name);
+    const original = files[path].replaceAll("\r\n", "\n");
+    if (before === null) delete files[path];
+    else {
+      expect(original.split(before)).toHaveLength(2);
+      files[path] = original.replace(before, after);
+    }
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+    for (const file of ["Cargo.toml", ...searchConsumers]) expectUnrecognizedRust(report, searchDir + "/" + file);
+  });
+  it("refuses an item-search reader at another adapter's dependency path", () => {
+    const files = searchFiles(true);
+    for (const path of [consumerManifest, consumerSql, consumerSource, consumerExample]) delete files[path];
+    for (const [path, content] of Object.entries(files))
+      if (path.startsWith(searchDir + "/")) {
+        files[path.replace(searchDir, consumerDir)] = content;
+        delete files[path];
+      }
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+    expectUnrecognizedRust(report, adapterManifest);
+  });
+
+  const writerDir = "bounded-contexts/discovery/features/categories/read-model/category-projection-runner";
+  const runnerRelative = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner";
+  const runnerDir = posix.join(writerDir, runnerRelative);
+  const runnerPaths = [
+    "Cargo.toml",
+    "src/lib.rs",
+    "src/pass.rs",
+    "src/postgres.rs",
+    "src/postgres/source.rs",
+    "src/postgres/target.rs",
+    "src/postgres/lease.rs",
+    "src/postgres/handler.rs",
+  ];
+  function writerFiles() {
+    const files = nativeFiles();
+    for (const target of [
+      "Cargo.toml",
+      "src/lib.rs",
+      "src/envelope.rs",
+      "../category-projection-backend/Cargo.toml",
+      "../category-projection-backend/src/lib.rs",
+      "../category-projection-backend/src/envelope.rs",
+      "../category-projection-backend/src/localized.rs",
+      "../category-projection-backend/src/apply.rs",
+      "../category-projection-backend/src/items.rs",
+      "../../../../support/runtime-support/slug-backend/Cargo.toml",
+      "../../../../support/runtime-support/slug-backend/src/lib.rs",
+      "../../../../../../infrastructure/event-core-postgres/native-read-model/Cargo.toml",
+      "../../../../../../infrastructure/event-core-postgres/native-read-model/src/lib.rs",
+      "../../../../../../infrastructure/event-core-postgres/native-read-model/src/event_page.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/Cargo.toml",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/lib.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_application.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_application_transaction.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_checkpoint.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_failure.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_page_transaction.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_poison.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_replay.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_stream.rs",
+      "../../../../../../infrastructure/platform-runtime/native/Cargo.toml",
+      "../../../../../../infrastructure/platform-runtime/native/src/lib.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/worker_lease.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/held_worker_lease.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/worker_lease_session.rs",
+      "src/postgres.rs",
+      ...runnerPaths.map((path) => posix.join(runnerRelative, path)),
+      "examples/category_projection_runner_parity.rs",
+    ]) {
+      const p = posix.join(writerDir, target);
+      files[p] = readFileSync(new URL("../../" + p, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete category writer separately from readers and refuses a raw sibling", () => {
+    const files = writerFiles();
+    const ok = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
+    expect(member(ok, writerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    expect(member(ok, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const target of runnerPaths.slice(2))
+      expect(member(ok, runnerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
+    for (const target of ["src/postgres.rs", "examples/category_projection_runner_parity.rs"])
+      expect(member(ok, writerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
+    const raw = writerDir + "/src/other.rs";
+    expect(Object.hasOwn(files, raw)).toBe(false);
+    const extra = scanNativeFixture({ ...files, [raw]: rawRustClient });
+    expect(extra.members.filter((m) => m.class === "INDETERMINATE").map((m) => m.path)).toEqual([raw]);
+  });
+  it.each([
+    [
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_stream.rs",
+      "deferred_event_count + 1",
+      "deferred_event_count + 2",
+    ],
+    [
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_page_transaction.rs",
+      "stream_id = ANY($2::text[])",
+      "stream_id <> ALL($2::text[])",
+    ],
+    [runnerRelative + "/src/postgres/handler.rs", "SET cursor_id", "SET completed"],
+    ["src/lib.rs", "revision: 1", "revision: 2"],
+    [runnerRelative + "/src/postgres/lease.rs", "ttl_ms: 10_000", "ttl_ms: 20_000"],
+    [runnerRelative + "/Cargo.toml", '../../event-core-postgres/native"', '../../other/native"'],
+  ])("refuses the category writer after one change to %s", (target, before, after) => {
+    const files = writerFiles(),
+      p = posix.join(writerDir, target);
+    expect(files[p].split(before)).toHaveLength(2);
+    files[p] = files[p].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(bad, writerDir + "/Cargo.toml");
+    expectUnrecognizedRust(bad, writerDir + "/src/postgres.rs");
+  });
+  it.each(["missing", "unvalidated"])(
+    "refuses the unchanged category writer when its Cargo path owner is %s",
+    (target) => {
+      const files = writerFiles(),
+        manifest = files[writerDir + "/Cargo.toml"];
+      const writerClasses = (report) =>
+        report.members.filter((m) => m.path.startsWith(writerDir + "/") && /writer/u.test(m.class)).map((m) => m.path);
+      expect(writerClasses(scanNativeFixture(files))).toContain(writerDir + "/src/postgres.rs");
+      // Every writer byte stays bound; only the owner moves away from the Cargo path.
+      const movedOwner = "relocated/native/src/lib.rs";
+      files["relocated/native/Cargo.toml"] = files[ownerManifest];
+      files[movedOwner] = files[ownerSource];
+      files[ownerSource] = rawRustClient;
+      const removals = target === "missing" ? [ownerManifest, ownerSource] : [];
+
+      const bad = scanNativeFixture(files, { removals });
+
+      expect(files[writerDir + "/Cargo.toml"]).toBe(manifest);
+      expect(member(bad, movedOwner)?.class).toBe("rust-validated-seam-owner");
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      expect(writerClasses(bad)).toEqual([]);
+      expectUnrecognizedRust(bad, runnerDir + "/src/postgres/target.rs");
+      for (const path of ["Cargo.toml", "src/postgres.rs"]) expectUnrecognizedRust(bad, writerDir + "/" + path);
+    },
+  );
+  it("does not lend the bound runner to another projection or an extra executable", () => {
+    const manifest = "unbound/Cargo.toml";
+    const sibling = writerDir + "/examples/unbound.rs";
+    const report = scanNativeFixture({
+      ...writerFiles(),
+      [manifest]:
+        '[dependencies]\nother = { package = "chase-sets-projection-runner", path = "../infrastructure/bounded-context-runtime/native-projection-runner" }',
+      [sibling]: "use chase_sets_projection_runner::postgres::run_once;",
+    });
+    expect(member(report, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(report, manifest);
+    expectUnrecognizedRust(report, sibling);
+  });
+  const hostDir = "deployables/platform-worker/native";
+  const hostManifest = hostDir + "/Cargo.toml";
+  const hostMain = hostDir + "/src/bin/discovery-projections.rs";
+  const hostConfig = hostDir + "/src/projections/config.rs";
+  const hostTests = hostDir + "/src/projections/tests.rs";
+  function hostFiles() {
+    const files = writerFiles();
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests])
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    return files;
+  }
+
+  it("binds the exact worker host through the category writer, not another executable", () => {
+    const files = hostFiles();
+    const ok = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
+    expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
+    for (const path of [hostMain, hostConfig, hostTests])
+      expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
+    const other = hostDir + "/src/bin/other.rs";
+    const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
+    expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(extra, other);
+  });
+
+  it.each(["relocated connector", "second connector", "writer SQL", "wrong Cargo path", "main", "config", "tests"])(
+    "denies the worker host with %s drift",
+    (change) => {
+      const files = hostFiles();
+      if (change === "relocated connector" || change === "second connector") {
+        files["moved/Cargo.toml"] = files[ownerManifest];
+        files["moved/src/lib.rs"] = files[ownerSource];
+        if (change === "relocated connector") {
+          delete files[ownerManifest];
+          delete files[ownerSource];
+        }
+      } else if (change === "writer SQL") {
+        const sql = posix.join(writerDir, "../category-projection-backend/src/items.rs");
+        files[sql] = files[sql].replace("UPDATE ", "UPDATE /* drift */ ");
+      } else if (change === "wrong Cargo path") {
+        files[hostManifest] = files[hostManifest].replace('/category-projection-runner"', '/other-runner"');
+      } else {
+        files[{ main: hostMain, config: hostConfig, tests: hostTests }[change]] += "\n// drift";
+      }
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of [hostManifest, hostMain, hostConfig, hostTests]) expectUnrecognizedRust(bad, path);
+    },
+  );
+
+  const searchWriterDir = "bounded-contexts/discovery/features/search/read-model/search-projection-runner";
+  function searchWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "../search-projection-backend/Cargo.toml",
+      "../search-projection-backend/src/aliases.rs",
+      "../search-projection-backend/src/apply.rs",
+      "../search-projection-backend/src/apply/cascade.rs",
+      "../search-projection-backend/src/apply/mirrors.rs",
+      "../search-projection-backend/src/apply/rebuild.rs",
+      "../search-projection-backend/src/apply/refresh.rs",
+      "../search-projection-backend/src/apply/sql.rs",
+      "../search-projection-backend/src/contents.rs",
+      "../search-projection-backend/src/document.rs",
+      "../search-projection-backend/src/embedding.rs",
+      "../search-projection-backend/src/envelope.rs",
+      "../search-projection-backend/src/fields.rs",
+      "../search-projection-backend/src/items.rs",
+      "../search-projection-backend/src/lib.rs",
+      "../search-projection-backend/src/localized.rs",
+      "../search-projection-backend/src/references.rs",
+      "../search-projection-backend/src/search_text.rs",
+      "../search-projection-backend/src/structures.rs",
+      "Cargo.toml",
+      "examples/search_projection_runner_parity.rs",
+      "src/envelope.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/postgres/statements.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(searchWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete search writer but not a sibling consumer of its session", () => {
+    const files = searchWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, searchWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/postgres/statements.rs", "examples/search_projection_runner_parity.rs"])
+      expect(member(report, searchWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = searchWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_search_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["../search-projection-backend/src/apply/sql.rs", "WHERE blueprint_id = $1", "WHERE blueprint_id <> $1"],
+    [
+      "../search-projection-backend/src/apply/sql.rs",
+      "last_global_position <= $3::bigint",
+      "last_global_position < $3::bigint",
+    ],
+    ["../search-projection-backend/src/apply/cascade.rs", "ids.truncate(BUDGET)", "ids.truncate(BUDGET + 1)"],
+    ["src/lib.rs", "version: 9", "version: 8"],
+    ["src/postgres/statements.rs", "statement.columns().is_empty()", "false"],
+    [runnerRelative + "/src/postgres/handler.rs", "SET cursor_id", "SET completed"],
+  ])("refuses the unchanged search writer manifest after changing %s: %s", (target, before, after) => {
+    const files = searchWriterFiles();
+    const path = posix.join(searchWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/search_projection_runner_parity.rs"])
+      expectUnrecognizedRust(bad, searchWriterDir + "/" + path);
+  });
+
+  const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
+  const itemPageManifest = `${itemPageDir}/Cargo.toml`;
+  const itemPageSource = `${itemPageDir}/src/postgres.rs`;
+  const itemPageExample = `${itemPageDir}/examples/native_item_page_parity.rs`;
+  const itemPageStatements = [
+    "src/lib.rs",
+    "src/item_page.sql",
+    "src/sql/contents.sql",
+    "src/sql/included_in.sql",
+    "src/sql/listing_window.sql",
+    "src/sql/market_summary.sql",
+    "src/sql/offer_window.sql",
+    "src/sql/product_listings.sql",
+    "src/sql/product_offers.sql",
+  ].map((target) => `${itemPageDir}/${target}`);
+
+  function itemPageFiles() {
+    const repo = new URL("../../", import.meta.url);
+    const paths = [itemPageManifest, ...itemPageStatements, itemPageSource, itemPageExample];
+    return {
+      ...nativeFiles(),
+      ...Object.fromEntries(paths.map((path) => [path, readFileSync(new URL(path, repo), "utf8")])),
+    };
+  }
+
+  it("recognizes the exact item page reader at its Cargo dependency path", () => {
+    const report = scanNativeFixture(itemPageFiles());
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, itemPageManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, itemPageSource)?.class).toBe("rust-validated-seam-consumer");
+    expect(member(report, itemPageExample)?.class).toBe("rust-validated-seam-consumer");
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+  });
+
+  it.each([
+    ["listing window bound", "src/sql/listing_window.sql", "LIMIT 25", "LIMIT 26"],
+    ["page lookup parameter", "src/lib.rs", "read_fixed(read, PAGE, reference)", "read_fixed(read, PAGE, key)"],
+  ])("refuses the item page reader when only its executed statements change: %s", (_name, target, before, after) => {
+    const files = nativeFiles(true);
+    const path = `${itemPageDir}/${target}`;
+    const original = files[path];
+    files[path] = original.replace(before, after);
+    expect(files[path]).not.toBe(original);
+
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+    expectUnrecognizedRust(report, itemPageManifest);
+    expectUnrecognizedRust(report, itemPageSource);
+    expectUnrecognizedRust(report, itemPageExample);
+    for (const path of [adapterManifest, adapterMain, adapterExample]) expectUnrecognizedRust(report, path);
+  });
+
+  it("refuses the item page reader when a pinned statement file is missing", () => {
+    const missing = `${itemPageDir}/src/sql/contents.sql`;
+    const files = itemPageFiles();
+    delete files[missing];
+
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(report, itemPageManifest);
+    expectUnrecognizedRust(report, itemPageSource);
+  });
+
+  it("does not admit a raw client added next to the reviewed item page example", () => {
+    const sibling = `${itemPageDir}/examples/raw.rs`;
+    const report = scanNativeFixture({ ...itemPageFiles(), [sibling]: rawRustClient });
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, itemPageExample)?.class).toBe("rust-validated-seam-consumer");
+    expectUnrecognizedRust(report, sibling);
+  });
+
+  it("does not let the intact Corten adapter bind to a verified item page reader at its dependency path", () => {
+    // The exact item page reader sits where the unchanged adapter manifest
+    // resolves its suggestion dependency; the second valid binding cannot substitute for the first.
+    const files = nativeFiles(true);
+    for (const path of [consumerManifest, consumerSql, consumerSource, consumerExample]) delete files[path];
+    for (const [path, content] of Object.entries(itemPageFiles())) {
+      if (path.startsWith(`${itemPageDir}/`)) files[path.replace(itemPageDir, consumerDir)] = content;
+    }
+
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, consumerSource)?.class).toBe("rust-validated-seam-consumer");
+    for (const path of [adapterManifest, adapterMain, adapterExample]) expectUnrecognizedRust(report, path);
   });
 });
 

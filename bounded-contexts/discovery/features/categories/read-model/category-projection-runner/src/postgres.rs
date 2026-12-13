@@ -1,0 +1,83 @@
+use crate::{REPLAY, envelope::plan};
+use chase_sets_discovery_category_projection::apply::{Bind, apply};
+pub use chase_sets_projection_runner::postgres::{Applied, Endpoint, Error, Receipt};
+use chase_sets_projection_runner::{
+    Fact, Replay,
+    postgres::{self, Handler, Projection},
+};
+use chrono::{DateTime, Utc};
+use tokio_postgres::types::{ToSql, Type};
+
+pub struct Endpoints<'a> {
+    pub catalog: Endpoint<'a>,
+    pub discovery: Endpoint<'a>,
+    pub control: Endpoint<'a>,
+}
+
+impl<'a> From<Endpoints<'a>> for postgres::Endpoints<'a> {
+    fn from(endpoints: Endpoints<'a>) -> Self {
+        Self {
+            source: endpoints.catalog,
+            target: endpoints.discovery,
+            control: endpoints.control,
+        }
+    }
+}
+
+pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
+    postgres::run_once(Category, endpoints.into(), owner).await
+}
+
+pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<Applied>, Error> {
+    postgres::run_fenced(Category, endpoints.into(), owner).await
+}
+
+struct Category;
+impl Projection for Category {
+    const REPLAY: Replay = REPLAY;
+    async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        let plan = plan(row).map_err(|_| Error::Handler)?;
+        enum Value {
+            Text(String),
+            Nullable(Option<String>),
+            Integer(i32),
+        }
+        let mut commands = Vec::new();
+        apply(&plan, |s, args| {
+            commands.push((
+                s,
+                args.iter()
+                    .map(|arg| match arg {
+                        Bind::Text(v) => Value::Text((*v).to_owned()),
+                        Bind::Nullable(v) => Value::Nullable(v.map(str::to_owned)),
+                        Bind::Integer(i) => Value::Integer(*i),
+                    })
+                    .collect::<Vec<_>>(),
+            ));
+            Ok::<_, Error>(())
+        })?;
+        for (sql, values) in commands {
+            let stmt = handler.prepare(sql).await?;
+            if stmt.params().len() != values.len() {
+                return Err(Error::State);
+            }
+            let time: DateTime<Utc> = row.recorded_at.parse().map_err(|_| Error::State)?;
+            let params = values
+                .iter()
+                .zip(stmt.params())
+                .map(|(v, t)| -> Result<&(dyn ToSql + Sync), Error> {
+                    match (v, t) {
+                        (Value::Text(s), &Type::TIMESTAMPTZ) if s == &row.recorded_at => Ok(&time),
+                        (Value::Text(s), &Type::TEXT) => Ok(s),
+                        (Value::Nullable(s), &Type::TEXT) => Ok(s),
+                        (Value::Integer(i), &Type::INT4) => Ok(i),
+                        _ => Err(Error::State),
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            handler.execute(&stmt, &params).await?;
+        }
+        Ok(())
+    }
+}

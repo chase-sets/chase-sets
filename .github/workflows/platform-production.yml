@@ -1188,6 +1188,19 @@ jobs:
           KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null
           echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
 
+      # This job can write the runtime Secret's CA, the KEDA CA ConfigMaps and the keda-operator Deployment.
+      # Their resourceVersions before and after the writes show whether the run changed staging (a server-side
+      # apply that only takes field ownership changes resourceVersion, not generation); any failed read counts
+      # as changed.
+      - name: Read staging CA state before reconciliation
+        id: ca_state_before
+        run: |
+          set -euo pipefail
+          secret="$(kubectl -n "$CHASE_SETS_KUBERNETES_NAMESPACE" get secret chase-sets-platform-runtime --output 'jsonpath={.metadata.resourceVersion}')" || secret=unknown
+          config_maps="$(kubectl -n keda get configmap --selector app.kubernetes.io/name=chase-sets-managed-postgres-ca --output 'jsonpath={range .items[*]}{.metadata.name}={.metadata.resourceVersion},{end}')" || config_maps=unknown
+          operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output 'jsonpath={.metadata.resourceVersion}')" || operator=unknown
+          echo "state=secret:${secret:-unknown};configmaps:${config_maps};operator:${operator}" >> "$GITHUB_OUTPUT"
+
       - name: Reconcile day-after managed Postgres CA trust
         id: managed_postgres_ca
         uses: ./.github/actions/export-managed-postgres-authority
@@ -1202,6 +1215,30 @@ jobs:
           mode: trust-only-kubernetes-secret
           environment: staging
           namespace: ${{ env.CHASE_SETS_KUBERNETES_NAMESPACE }}
+
+      # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
+      # so it gets a read-only copy of the rotated CA certificate (and nothing else).
+      - name: Reconcile day-after staging KEDA managed Postgres CA
+        env:
+          MANAGED_POSTGRES_CA_SHA256: ${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
+        run: |
+          set -euo pipefail
+          # The selected release's chart decides: only a chart whose staging scaler reads the KEDA-mounted CA
+          # needs it (and only that release's checkout has this CLI mode).
+          scaler_contract='connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"'
+          if ! grep -qF "$scaler_contract" infrastructure/helm/platform/values.staging.yaml; then
+            echo "The selected release's staging scaler does not read the KEDA-mounted CA; skipping KEDA CA reconciliation."
+            exit 0
+          fi
+          operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output name)"
+          if [ -z "$operator" ]; then
+            echo "Missing prerequisite: the selected release's staging scaler reads the managed Postgres CA from the KEDA operator, but deployment keda/keda-operator is not installed." >&2
+            exit 1
+          fi
+          node ./scripts/platform-kubernetes-secret.mjs \
+            --keda-managed-postgres-ca-sha256 "$MANAGED_POSTGRES_CA_SHA256" \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
+          kubectl -n keda rollout status deployment/keda-operator --timeout=300s
 
       - name: Evaluate managed Postgres CA pod-template reconciliation
         id: managed_postgres_ca_rollout
@@ -1233,6 +1270,30 @@ jobs:
             --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
             --managed-postgres-ca-sha256 "${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}" \
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
+
+      - name: Read staging CA state after reconciliation
+        id: ca_state_after
+        env:
+          STATE_BEFORE: ${{ steps.ca_state_before.outputs.state }}
+          POD_TEMPLATES_CHANGED: ${{ steps.managed_postgres_ca_rollout.outputs.changed }}
+        run: |
+          set -euo pipefail
+          secret="$(kubectl -n "$CHASE_SETS_KUBERNETES_NAMESPACE" get secret chase-sets-platform-runtime --output 'jsonpath={.metadata.resourceVersion}')" || secret=unknown
+          config_maps="$(kubectl -n keda get configmap --selector app.kubernetes.io/name=chase-sets-managed-postgres-ca --output 'jsonpath={range .items[*]}{.metadata.name}={.metadata.resourceVersion},{end}')" || config_maps=unknown
+          operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output 'jsonpath={.metadata.resourceVersion}')" || operator=unknown
+          state="secret:${secret:-unknown};configmaps:${config_maps};operator:${operator}"
+          unchanged=false
+          if [ "$POD_TEMPLATES_CHANGED" = "false" ] && [ -n "$STATE_BEFORE" ] && [ "$state" = "$STATE_BEFORE" ] &&
+            [[ "$state" != *unknown* ]]; then
+            unchanged=true
+          fi
+          echo "unchanged=${unchanged}" >> "$GITHUB_OUTPUT"
+
+      # The staging advisory evaluator reads this step's conclusion from the job record: it succeeds only when
+      # the run left staging exactly as it found it.
+      - name: Confirm the staging CA reconciliation changed nothing
+        if: steps.ca_state_after.outputs.unchanged == 'true'
+        run: "true"
 
       - name: Record successful staging managed Postgres CA reconciliation
         run: |
@@ -2262,6 +2323,31 @@ jobs:
           mode: trust-only-kubernetes-secret
           environment: staging
           namespace: ${{ env.CHASE_SETS_KUBERNETES_NAMESPACE }}
+
+      # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
+      # so it gets a read-only copy of the reconciled CA certificate (and nothing else).
+      - name: Reconcile staging KEDA managed Postgres CA
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          MANAGED_POSTGRES_CA_SHA256: ${{ steps.staging_managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
+        run: |
+          set -euo pipefail
+          # The selected release's chart decides: only a chart whose staging scaler reads the KEDA-mounted CA
+          # needs it (and only that release's checkout has this CLI mode).
+          scaler_contract='connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"'
+          if ! grep -qF "$scaler_contract" infrastructure/helm/platform/values.staging.yaml; then
+            echo "The selected release's staging scaler does not read the KEDA-mounted CA; skipping KEDA CA reconciliation."
+            exit 0
+          fi
+          operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output name)"
+          if [ -z "$operator" ]; then
+            echo "Missing prerequisite: the selected release's staging scaler reads the managed Postgres CA from the KEDA operator, but deployment keda/keda-operator is not installed." >&2
+            exit 1
+          fi
+          node ./scripts/platform-kubernetes-secret.mjs \
+            --keda-managed-postgres-ca-sha256 "$MANAGED_POSTGRES_CA_SHA256" \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
+          kubectl -n keda rollout status deployment/keda-operator --timeout=300s
 
       - name: Deploy staging Kubernetes release
         id: staging_kubernetes_deploy

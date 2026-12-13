@@ -342,3 +342,141 @@ describe("allowlisted Source Observation plan-contract migration", () => {
     expect(rows).toHaveLength(2);
   });
 });
+
+describe("scenario Source Observation stream after a real provider sync", () => {
+  type Fixture = Awaited<ReturnType<typeof historicalFixture>>;
+
+  function append(fixture: Fixture, command: SourceObservationCommand): void {
+    for (const event of decideSourceObservation(fixture.state, command)) {
+      fixture.rows.push({
+        event_type: event.type,
+        payload: event.data as Record<string, unknown>,
+        stream_version: fixture.rows.length + 1,
+      });
+      fixture.state = evolveSourceObservation(fixture.state, event);
+    }
+  }
+
+  // A synthetic newer TCGdex revision, recorded the way the sync worker records it: same
+  // observation, its own sync run, a newer source revision.
+  function providerRevision(
+    fixture: Fixture,
+    run: number,
+    syncRunId: string | undefined = `job_synthetic_sync_${run}`,
+  ) {
+    return {
+      ...fixture.evidence.recordCommand,
+      syncRunId,
+      sourceRecordHash: `synthetic-provider-revision-${run}`,
+      sourceUpdatedAt: "2026-10-19T09:44:05+01:00",
+      observedAt: `2026-11-${String(10 + run)}T06:20:17.491Z`,
+    } satisfies SourceObservationCommand;
+  }
+
+  // The staging shape: the migrated seed lifecycle followed by two provider sync revisions.
+  async function migratedThenSynced(): Promise<Fixture> {
+    const fixture = await historicalFixture();
+    append(fixture, { ...fixture.evidence.promotionCommand, type: "RecordSourceObservationPromotionPlan" });
+    append(fixture, providerRevision(fixture, 1));
+    append(fixture, providerRevision(fixture, 2));
+    return fixture;
+  }
+
+  async function runSeed(rows: Row[]): Promise<number> {
+    let calls = 0;
+    await seedPromotedSourceObservationScenario({
+      db: scenarioDb(rows),
+      sourceObservations: {
+        commandHandler: async () => {
+          calls += 1;
+        },
+      },
+    } as never);
+    return calls;
+  }
+
+  it("verifies the seed's own events and appends nothing once a provider sync owns the stream", async () => {
+    const fixture = await migratedThenSynced();
+    expect(fixture.rows.map((row) => row.event_type)).toEqual([
+      "catalog.source-observation.recorded",
+      "catalog.source-observation.promoted",
+      "catalog.source-observation.promotion-plan-recorded",
+      "catalog.source-observation.changed",
+      "catalog.source-observation.changed",
+    ]);
+    const before = structuredClone(fixture.rows);
+
+    expect(await runSeed(fixture.rows)).toBe(0);
+    expect(await runSeed(fixture.rows)).toBe(0);
+    expect(fixture.rows).toEqual(before);
+  });
+
+  it("accepts a provider sync after the current two-event promoted lifecycle", async () => {
+    const fixture = await historicalFixture();
+    fixture.rows.splice(0);
+    fixture.state = initialSourceObservationState;
+    append(fixture, fixture.evidence.recordCommand);
+    append(fixture, fixture.evidence.promotionCommand);
+    append(fixture, providerRevision(fixture, 1));
+
+    expect(await runSeed(fixture.rows)).toBe(0);
+  });
+
+  it.each([
+    [
+      "a revision with no sync run",
+      (fixture: Fixture) => {
+        fixture.rows[3]!.payload = { ...fixture.rows[3]!.payload, syncRunId: null };
+        fixture.rows[4]!.payload = { ...fixture.rows[4]!.payload, syncRunId: null };
+      },
+      "cannot reconcile lifecycle",
+    ],
+    [
+      "a tampered seed migration event",
+      (fixture: Fixture) => {
+        fixture.rows[2]!.payload = { ...fixture.rows[2]!.payload, syntheticUnexpected: true };
+      },
+      "requires the exact event at version 3",
+    ],
+    [
+      "a provider sync of a different observation",
+      (fixture: Fixture) => {
+        fixture.rows[3]!.payload = { ...fixture.rows[3]!.payload, externalKey: "base2-61" };
+      },
+      "for a different observation at field path 'externalKey'",
+    ],
+    [
+      "an unmigrated historical plan before the sync",
+      (fixture: Fixture) => {
+        fixture.rows.splice(2, 1);
+        fixture.rows.forEach((row, index) => (row.stream_version = index + 1));
+      },
+      "field path 'promotionPlanFingerprint'",
+    ],
+    [
+      "a duplicated promotion before the sync",
+      (fixture: Fixture) => {
+        fixture.rows.splice(1, 0, { ...fixture.rows[1]! });
+        fixture.rows.forEach((row, index) => (row.stream_version = index + 1));
+      },
+      "cannot reconcile lifecycle",
+    ],
+  ] as const)("refuses %s without appending", async (_name, mutate, message) => {
+    const fixture = await migratedThenSynced();
+    mutate(fixture);
+    const before = structuredClone(fixture.rows);
+    let calls = 0;
+    await expect(
+      seedPromotedSourceObservationScenario({
+        db: scenarioDb(fixture.rows),
+        sourceObservations: {
+          commandHandler: async () => {
+            calls += 1;
+          },
+        },
+      } as never),
+    ).rejects.toThrow(message);
+    expect(calls).toBe(0);
+    expect(fixture.rows).toEqual(before);
+  });
+});

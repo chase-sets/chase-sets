@@ -422,26 +422,23 @@ describe("scheduled enforcing audit boundary", () => {
   const workflowPath = path.join(repoRoot, ".github", "workflows", "backlog-roadmap-status.yml");
   const workflowText = readFileSync(workflowPath, "utf8");
   const workflow = parseYaml(workflowText);
-  const writer = workflow.jobs["write-roadmap-status"];
-  const steps = writer.steps;
-  const generateIndex = steps.findIndex((step) => step.name === "Generate roadmap status");
+  const audit = workflow.jobs["audit-labels"];
+  const steps = audit.steps;
   const auditIndex = steps.findIndex((step) => step.name === "Audit canonical label registry");
   const auditStep = steps[auditIndex];
 
-  it("places the read-only audit after the splice with an unswallowed exit code", () => {
-    expect(generateIndex).toBeGreaterThanOrEqual(0);
-    expect(auditIndex).toBeGreaterThan(generateIndex);
+  it("runs the audit without write access or a preceding roadmap mutation", () => {
+    expect(audit.permissions).toEqual({ contents: "read", issues: "read" });
+    expect(steps.filter((step) => step.run)).toEqual([auditStep]);
     expect(auditStep.run.trim()).toBe("node ./scripts/label-registry.mjs");
     expect(auditStep["continue-on-error"]).toBeUndefined();
     expect(auditStep.if).toBeUndefined();
     expect(auditStep.run).not.toMatch(/(?:\|\|\s*true|set\s+\+e|(?:^|\n)\s*exit\s+0\s*$)/m);
-    expect(writer.if).toBe("github.event_name == 'schedule'");
-    expect(writer["continue-on-error"]).toBeUndefined();
+    expect(audit.if).toBe("github.event_name == 'schedule'");
+    expect(audit["continue-on-error"]).toBeUndefined();
   });
 
-  it("propagates an audit exit 1 to the job while preserving the completed splice outcome", async () => {
-    let spliceCompleted = false;
-    spliceCompleted = true;
+  it("propagates an audit exit 1 to the job", async () => {
     const harness = createLiveHarness(["invented:drift"]);
     const logger = createLogger();
 
@@ -453,7 +450,6 @@ describe("scheduled enforcing audit boundary", () => {
     });
     const jobExit = auditExit;
 
-    expect(spliceCompleted).toBe(true);
     expect(auditExit).toBe(1);
     expect(jobExit).toBe(1);
     expect(logger.logs).toContain("Label registry enforcement failed:");

@@ -1,9 +1,21 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 import type { WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import type { WorkerContextRegistryEntry } from "@chase-sets/platform-runtime/worker";
 import type { NotificationsServices } from "../../features/notification-center/api/services";
 import type { CustomerFeedbackServices } from "@chase-sets/customer-feedback/server";
 import { createNotificationOutboxDispatcher, createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
 import { createPostgresWebNotificationAdapter } from "@chase-sets/web-notifications";
+
+export function collectNotificationOutboxContextNames(
+  registry: readonly Pick<WorkerContextRegistryEntry, "contextName" | "manifest">[],
+): ReadonlySet<string> {
+  return new Set(
+    registry
+      .filter(({ manifest }) => manifest.hostPorts?.some(({ portName }) => portName === "notificationOutbox"))
+      .map(({ contextName }) => contextName),
+  );
+}
+
 export function createNotificationDispatchRunners({
   runtime,
   config: { workerId },

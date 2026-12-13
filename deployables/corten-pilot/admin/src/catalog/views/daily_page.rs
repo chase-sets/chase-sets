@@ -2085,7 +2085,7 @@ pub fn EvidenceSheet<'a>(t: Cat, p: Pilot, evidence: Option<&'a ObservationEvide
                     aria-labelledby={&heading}
                     closedby="any"
                     open
-                    on:connect={corten_ui::dialog::modal(target)}
+                    on:connect={corten_ui::dialog::modal(target, signal)}
                 >
                     <div class={SheetHeader {}}>
                         <h2 id={&heading} class={Words}>{title}</h2>

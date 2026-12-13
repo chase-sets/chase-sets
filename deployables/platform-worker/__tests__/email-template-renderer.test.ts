@@ -5,7 +5,7 @@ import { module as notificationsModule } from "@chase-sets/notifications";
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { OrderingOrderCancelledPayload } from "@chase-sets/event-core/public-event-payloads";
-import { platformEmailTemplateRenderer } from "../src/email-template-renderer";
+import { platformEmailTemplateRenderer } from "@chase-sets/notifications/server";
 
 describe("platform email template renderer", () => {
   it.each([

@@ -217,6 +217,12 @@ importers:
       '@chase-sets/localization':
         specifier: workspace:*
         version: link:../../contracts/localization
+      '@chase-sets/object-storage':
+        specifier: workspace:*
+        version: link:../../infrastructure/object-storage
+      '@chase-sets/observability':
+        specifier: workspace:*
+        version: link:../../infrastructure/observability
       '@chase-sets/platform-runtime':
         specifier: workspace:*
         version: link:../../infrastructure/platform-runtime
@@ -599,6 +605,9 @@ importers:
       '@chase-sets/notification-outbox':
         specifier: workspace:*
         version: link:../../infrastructure/notification-outbox
+      '@chase-sets/observability':
+        specifier: workspace:*
+        version: link:../../infrastructure/observability
       '@chase-sets/outbound-messaging':
         specifier: workspace:*
         version: link:../../contracts/outbound-messaging
@@ -925,6 +934,9 @@ importers:
       '@chase-sets/inventory':
         specifier: workspace:*
         version: link:../inventory
+      '@chase-sets/local-email-capture':
+        specifier: workspace:*
+        version: link:../../infrastructure/local-email-capture
       '@chase-sets/localization':
         specifier: workspace:*
         version: link:../../contracts/localization
@@ -952,9 +964,15 @@ importers:
       '@chase-sets/primitives':
         specifier: workspace:*
         version: link:../../contracts/primitives
+      '@chase-sets/ses-email':
+        specifier: workspace:*
+        version: link:../../infrastructure/ses-email
       '@chase-sets/settlement':
         specifier: workspace:*
         version: link:../settlement
+      '@chase-sets/twilio-messaging':
+        specifier: workspace:*
+        version: link:../../infrastructure/twilio-messaging
       '@chase-sets/web-notifications':
         specifier: workspace:*
         version: link:../../infrastructure/web-notifications
@@ -1414,6 +1432,9 @@ importers:
       '@chase-sets/notification-outbox':
         specifier: workspace:*
         version: link:../../infrastructure/notification-outbox
+      '@chase-sets/observability':
+        specifier: workspace:*
+        version: link:../../infrastructure/observability
       '@chase-sets/outbound-messaging':
         specifier: workspace:*
         version: link:../../contracts/outbound-messaging
@@ -1435,6 +1456,9 @@ importers:
       '@chase-sets/seller-attention-queue':
         specifier: workspace:*
         version: link:../../contracts/seller-attention-queue
+      '@chase-sets/stripe-connect':
+        specifier: workspace:*
+        version: link:../../infrastructure/stripe-connect
       '@stripe/connect-js':
         specifier: 3.4.5
         version: 3.4.5
@@ -2100,9 +2124,6 @@ importers:
       '@chase-sets/notifications':
         specifier: workspace:*
         version: link:../../bounded-contexts/notifications
-      '@chase-sets/object-storage':
-        specifier: workspace:*
-        version: link:../../infrastructure/object-storage
       '@chase-sets/observability':
         specifier: workspace:*
         version: link:../../infrastructure/observability
@@ -2139,12 +2160,6 @@ importers:
       '@chase-sets/settlement':
         specifier: workspace:*
         version: link:../../bounded-contexts/settlement
-      '@chase-sets/stripe-connect':
-        specifier: workspace:*
-        version: link:../../infrastructure/stripe-connect
-      '@chase-sets/stripe-payments':
-        specifier: workspace:*
-        version: link:../../infrastructure/stripe-payments
       '@chase-sets/web-notifications':
         specifier: workspace:*
         version: link:../../infrastructure/web-notifications

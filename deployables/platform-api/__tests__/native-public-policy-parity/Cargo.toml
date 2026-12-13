@@ -1,0 +1,19 @@
+[package]
+name = "public-policy-mounted-parity"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-public-policy-values = { path = "../../../../bounded-contexts/public-presence/features/help/api/native-policy-values" }
+chase-sets-native-fresh-policy-window = { path = "../../../../infrastructure/platform-policy/native-fresh-window" }
+chase-sets-commercial-terms-public-fee-windows = { path = "../../../../bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows" }
+chase-sets-settlement-clearance-window = { path = "../../../../bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend" }
+chase-sets-settlement-payout-policy-windows = { path = "../../../../bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows" }
+chase-sets-platform-public-rate-limit-window = { path = "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/read-model/native-rate-limit-window" }
+chase-sets-platform-support-deadline-window = { path = "../../../../bounded-contexts/platform-operations/features/support-requests/read-model/native-deadline-window" }
+corten = { git = "https://github.com/corten-run/corten", rev = "76f793474eecc7d738db39d80e943f31e69f2f68", package = "corten-run", default-features = false, features = ["json"] }
+http-body-util = "0.1"
+serde_json = "=1.0.154"
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }

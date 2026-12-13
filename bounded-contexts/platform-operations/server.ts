@@ -1,4 +1,5 @@
 export { deriveProjectionTriage } from "./features/projection-operations/read-model/contracts";
+export { createSupportEvidenceCleanupHostPort } from "./support/runtime-support/support-evidence-cleanup-binding";
 export { deriveWakeAttentionItems } from "./features/projection-operations/read-model/wake-status-contracts";
 export { createOperationsAttentionRuntimeReads } from "./features/operations-attention-queue/api/runtime-reads";
 export {

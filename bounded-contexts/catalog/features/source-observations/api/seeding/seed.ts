@@ -106,6 +106,12 @@ export async function seedPromotedSourceObservationScenario(services: CatalogSer
     return;
   }
 
+  const providerSyncIndex = existing.findIndex(isProviderSyncRevision);
+  if (providerSyncIndex !== -1) {
+    await requireSeedHistoryBeforeProviderSync(services, evidence, existing, providerSyncIndex, expectedPromotedState);
+    return;
+  }
+
   const eventTypes = existing.map((row) => row.event_type);
   if (isExactLifecycle(eventTypes, ["catalog.source-observation.recorded"])) {
     requireSeedState("recorded-only", state, expectedRecordedState);
@@ -136,8 +142,76 @@ export async function seedPromotedSourceObservationScenario(services: CatalogSer
     return;
   }
 
-  throw new Error(
-    `Catalog browser Source Observation seed cannot reconcile lifecycle '${eventTypes.join(" -> ") || "empty"}'.`,
+  throw cannotReconcileSeedLifecycle(existing);
+}
+
+/**
+ * A long-lived environment can run a real TCGdex sync of the scenario card's set. That sync
+ * addresses the same natural observation id, so its newer revisions land on the seed's stream.
+ * From the first provider sync revision on, the stream belongs to that live workflow: the seed
+ * verifies the events before it exactly as it would without the sync, checks that the sync
+ * addresses the same observation, and appends nothing. Every other history is still refused.
+ */
+async function requireSeedHistoryBeforeProviderSync(
+  services: CatalogServices,
+  evidence: CatalogBrowserE2ePromotedObservationSeedEvidence,
+  rows: readonly StoredSourceObservationEvent[],
+  providerSyncIndex: number,
+  expected: SourceObservationState,
+): Promise<void> {
+  const seedRows = rows.slice(0, providerSyncIndex);
+  const seedEventTypes = seedRows.map((row) => row.event_type);
+  const seedState = rehydrateSeedHistory(seedRows);
+  if (isExactLifecycle(seedEventTypes, migratedPromotedSeedLifecycle)) {
+    // Three rows: the migration verifies its exact events and appends nothing.
+    await migrateHistoricalSeedPlan(services, evidence, seedRows, seedState, expected);
+  } else if (
+    isExactLifecycle(seedEventTypes, promotedSeedLifecycle) ||
+    isExactLifecycle(seedEventTypes, reconciledPromotedSeedLifecycle)
+  ) {
+    requireSeedState("provider-synced promoted", seedState, expected);
+  } else {
+    throw cannotReconcileSeedLifecycle(rows);
+  }
+
+  const seedIdentity = decideSeedEvent(evidence.recordCommand, initialSourceObservationState).data as Readonly<
+    Record<string, unknown>
+  >;
+  const providerSync = rows[providerSyncIndex]?.payload as Readonly<Record<string, unknown>>;
+  for (const field of ["observationId", "providerKey", "externalKey", "languageCode"] as const) {
+    if (providerSync[field] !== seedIdentity[field]) {
+      throw new Error(
+        `Catalog browser Source Observation seed found a provider sync revision at version ${providerSyncIndex + 1} for a different observation at field path '${field}'.`,
+      );
+    }
+  }
+  console.log(
+    JSON.stringify({
+      event: "catalog-scenario-source-observation-provider-synced",
+      observationId: catalogBrowserE2ePromotedObservation.observationId,
+      seedVersion: providerSyncIndex,
+      streamVersion: rows.length,
+      syncRunId: providerSync.syncRunId,
+    }),
+  );
+}
+
+// The seed's record commands never carry a sync run; a provider sync's revision of a promoted
+// observation always does.
+function isProviderSyncRevision(row: StoredSourceObservationEvent): boolean {
+  if (
+    row.event_type !== "catalog.source-observation.changed" &&
+    row.event_type !== "catalog.source-observation.refreshed"
+  ) {
+    return false;
+  }
+  const syncRunId = isFieldRecord(row.payload) ? row.payload.syncRunId : null;
+  return typeof syncRunId === "string" && syncRunId.trim().length > 0;
+}
+
+function cannotReconcileSeedLifecycle(rows: readonly StoredSourceObservationEvent[]): Error {
+  return new Error(
+    `Catalog browser Source Observation seed cannot reconcile lifecycle '${rows.map((row) => row.event_type).join(" -> ") || "empty"}'.`,
   );
 }
 

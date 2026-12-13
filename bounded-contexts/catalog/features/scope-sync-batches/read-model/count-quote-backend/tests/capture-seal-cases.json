@@ -1,0 +1,73 @@
+{
+  "cases": [
+    {
+      "name": "open captures freeze",
+      "terminal": "refused"
+    },
+    {
+      "name": "two reads and exactly 200 are complete",
+      "reads": 2,
+      "statusCode": 200,
+      "terminal": "complete"
+    },
+    {
+      "name": "two reads and a non-200 success stay refused",
+      "reads": 2,
+      "statusCode": 204,
+      "terminal": "refused"
+    },
+    {
+      "name": "one read plus 200 is insufficient",
+      "reads": 1,
+      "statusCode": 200,
+      "terminal": "refused"
+    },
+    {
+      "name": "an unresolved send makes it uncertain",
+      "reads": 2,
+      "pending": true,
+      "terminal": "uncertain"
+    },
+    {
+      "name": "a stopped capture cannot be complete",
+      "reads": 2,
+      "statusCode": 200,
+      "stopped": true,
+      "terminal": "refused"
+    },
+    {
+      "name": "an existing terminal remains immutable",
+      "stopped": true,
+      "terminal": "preserve"
+    },
+    {
+      "name": "null period ledger stays null",
+      "terminal": "absent"
+    },
+    {
+      "name": "expiration does not prevent final sealing",
+      "expired": true,
+      "terminal": "refused"
+    },
+    {
+      "name": "another dispatch is refused",
+      "dispatch": "unmatched-dispatch"
+    },
+    {
+      "name": "unknown runner run ID is refused",
+      "runner": "0"
+    },
+    {
+      "name": "attempt greater than 1000 is refused",
+      "attempt": 1001
+    },
+    {
+      "name": "foreign payload is refused",
+      "foreign": true
+    },
+    {
+      "name": "frozen payload is refused without append",
+      "frozen": true
+    }
+  ]
+}

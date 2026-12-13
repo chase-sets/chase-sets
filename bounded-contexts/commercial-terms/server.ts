@@ -22,6 +22,7 @@ export type {
 export type { CommercialTermsAccountSource } from "./features/resolutions/read-model/resolve";
 export { createIdentityCommercialTermsAccountSource } from "./features/resolutions/integrations/account-source/identity-account-source";
 export { createCommercialTermsPublicPolicySources } from "./support/runtime-support/public-policy-sources";
+export { createCommercialTermsHostResolver } from "./support/runtime-support/host-ports";
 
 export function createCommercialTermsServer(deps: Readonly<{ db: PgQueryable }>) {
   return createCommercialTermsResolver(deps);

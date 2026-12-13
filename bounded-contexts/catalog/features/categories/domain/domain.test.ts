@@ -116,6 +116,89 @@ describe("Category aggregate", () => {
         "Archived categories cannot be revised.",
       );
     });
+
+    const displayOrderMessage = "displayOrder must be a whole number between -2147483648 and 2147483647.";
+    const invalidDisplayOrders: readonly unknown[] = [
+      "7",
+      " +007 ",
+      "",
+      1.5,
+      3.000001,
+      2147483648,
+      -2147483649,
+      NaN,
+      Infinity,
+      true,
+      {},
+    ];
+
+    it("accepts int32 display order edges and keeps absent or null at their defaults", () => {
+      for (const displayOrder of [-2147483648, 2147483647, 0, -0]) {
+        const [created] = decide(decideCategory, initialCategoryState, {
+          type: "CreateCategory" as const,
+          categoryId: catId,
+          key: "singles",
+          name: l10n("Singles"),
+          displayOrder,
+        });
+        expect(created.data).toMatchObject({ displayOrder });
+      }
+      const revisedFrom = givenEvents(createdState(), evolveCategory, [
+        {
+          type: "catalog.category.revised",
+          data: {
+            key: "singles",
+            name: l10n("Singles"),
+            description: l10n(""),
+            parentCategoryId: null,
+            displayOrder: 4,
+          },
+        },
+      ] as CategoryEvent[]);
+      for (const displayOrder of [undefined, null]) {
+        const [created] = decide(decideCategory, initialCategoryState, {
+          type: "CreateCategory" as const,
+          categoryId: catId,
+          key: "singles",
+          name: l10n("Singles"),
+          displayOrder: displayOrder as unknown as number,
+        });
+        expect(created.data).toMatchObject({ displayOrder: 0 });
+        const [revised] = decide(decideCategory, revisedFrom, {
+          type: "ReviseCategory" as const,
+          key: "singles",
+          name: l10n("Singles"),
+          displayOrder: displayOrder as unknown as number,
+        });
+        expect(revised.data).toMatchObject({ displayOrder: 4 });
+      }
+    });
+
+    it("refuses a display order that is not an int32 on create and revise", () => {
+      for (const displayOrder of invalidDisplayOrders) {
+        expectDomainError(
+          () =>
+            decide(decideCategory, initialCategoryState, {
+              type: "CreateCategory" as const,
+              categoryId: catId,
+              key: "singles",
+              name: l10n("Singles"),
+              displayOrder: displayOrder as number,
+            }),
+          displayOrderMessage,
+        );
+        expectDomainError(
+          () =>
+            decide(decideCategory, createdState(), {
+              type: "ReviseCategory" as const,
+              key: "singles",
+              name: l10n("Singles"),
+              displayOrder: displayOrder as number,
+            }),
+          displayOrderMessage,
+        );
+      }
+    });
   });
 
   describe("evolveCategory", () => {

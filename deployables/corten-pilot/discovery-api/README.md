@@ -1,12 +1,12 @@
-# Discovery suggestions service
+# Discovery read service
 
-This binary serves only the Discovery suggestions API, plus Corten's runtime
+By default this binary serves only the Discovery suggestions API, plus Corten's runtime
 and health paths. It is not part of a deployed image or routed in any
 environment. At cutover, only GET and HEAD at the exact public suggestions
 path may be moved here. Leave other paths and methods with the existing API
 unless their contract is separately migrated.
 
-The service takes only `DISCOVERY_SUGGESTION_DATABASE_URL` for its login. It
+Suggestions require `DISCOVERY_SUGGESTION_DATABASE_URL`. The service
 does not use the platform API's database URL or fall back to a different role.
 Startup verifies TLS and login before listening, with a five-second deadline.
 `/health/live` checks the HTTP process. `/health/ready` must be able to read
@@ -15,6 +15,35 @@ It returns HTTP 503 if either read fails or the combined check exceeds
 Corten's 800 ms readiness deadline. That deadline does not apply to the
 suggestion handler. A lost connection ends the process; a future deployment
 must restart it rather than leave it serving on an unusable connection.
+
+Setting a separate `DISCOVERY_ITEM_PAGE_DATABASE_URL` adds GET and HEAD on
+`/api/marketplace/items/{id}` to this process only. Missing or whitespace-only
+leaves that route unmounted. Neither login falls back to the other. The item
+page opens its own verified connection before listening, with the same five-second
+deadline; either driver's exit stops the service. Readiness still probes the
+suggestion views only: the item reader has no cheap readiness method, and a
+full item lookup would not establish access to all projections on a miss.
+
+An independent `DISCOVERY_SIMILAR_ITEMS_DATABASE_URL` enables GET and HEAD at
+`/api/marketplace/items/{id}/similar` only in this standalone process. An absent
+or whitespace-only login leaves the route unmounted and ignores
+`DISCOVERY_SIMILAR_ITEMS_SEMANTIC`. With a login, that setting must be exactly
+`true` or `false` before startup; choose it to match whether the incumbent has
+a retrieval provider. There is no inferred default. The reader uses the same
+verified login deadline and fatal disconnect handling, with no fallback login
+or additional readiness probe. No production configuration sets either variable;
+this mount changes no grants, traffic selection or deployment. The host keeps its
+existing sorted JSON object keys rather than enabling insertion-order maps for
+every route; the detached similar-items crates keep their standalone defaults.
+
+The literal `suggest` path belongs to the inner suggestions API. Other item
+references use Discovery's item route and its Hono-compatible parameter decoder,
+en-US ICU collation and exported English not-found message. GET and bodyless
+HEAD preserve the public item status and JSON media type. Unlike Hono's bare
+item route, Corten sends `Cache-Control: private, no-cache`, refuses an encoded static
+prefix, and returns 501 for POST (no route in the app implements it), not Hono's 404.
+Internal errors stay sanitized. This mount does not enable public selection,
+provision views or grants, or establish restricted item-page readiness.
 
 The disposable parity fixture tests each missing grant through the router and
 compares successful reads to Hono. It also starts the server on a loopback

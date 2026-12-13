@@ -71,6 +71,26 @@ describe("twilio messaging adapter", () => {
     );
   });
 
+  it("trims every trailing slash from the API base URL", async () => {
+    const sendRequest = vi.fn(async (_request: { url: string; body: URLSearchParams }) => ({
+      sid: "SM124",
+      status: "queued",
+    }));
+    const adapter = createTwilioMessagingAdapter({
+      accountSid: "AC123",
+      authToken: "secret",
+      messagingServiceSid: "MG123",
+      channel: "rcs",
+      apiBaseUrl: "https://twilio.test/base///",
+      statusCallbackBaseUrl: null,
+      sendRequest,
+    });
+
+    await adapter.sendNotificationChannel({ deliveryId: "delivery_2", message, channel: message.channels[0] });
+
+    expect(sendRequest.mock.calls[0]?.[0].url).toBe("https://twilio.test/base/2010-04-01/Accounts/AC123/Messages.json");
+  });
+
   it("parses signed delivery status callbacks", () => {
     const url = "https://api.chasesets.test/api/notifications/provider/mobile-messaging/webhooks?deliveryId=delivery_1";
     const body = new URLSearchParams({

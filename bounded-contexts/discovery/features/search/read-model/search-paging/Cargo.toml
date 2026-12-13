@@ -1,0 +1,12 @@
+[package]
+name = "chase-sets-discovery-search-paging"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+unicode-normalization = "=0.1.25"

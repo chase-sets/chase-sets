@@ -9,14 +9,107 @@ import {
   countSourceIsCurrent,
   countResultSchema,
   countFingerprint,
+  countQuerySchema,
+  countQuoteSchema,
   type CountAdmission,
   type CountTarget,
 } from "../domain/count-acquisition";
 import { createCountAcquisition } from "./count-acquisition";
+import issuanceCases from "../read-model/count-quote-backend/tests/count-issuance-cases.json";
 import { createScopeSyncCountRuntime } from "./count-runtime";
 import { runCountCaptureRequest } from "../../source-observations/api/providers/count-capture-transport";
 import { periodAt, periodReserve, syntheticPeriod } from "../tests/scrydex-period-fixture";
 import { periodHistoryPool, periodStoreForTest, periodUsage } from "../tests/count-period-store-fixture";
+
+describe("native quote issuance contract", () => {
+  function issuer(test: (typeof issuanceCases.cases)[number]) {
+    const query = countQuerySchema.parse(issuanceCases.query);
+    const targets = test.targets.map((index): CountTarget => {
+      const { cached, scopeRecordId, blocked } = issuanceCases.targets[index]!;
+      return {
+        scopeRecordId,
+        blocked,
+        query,
+        source: cached
+          ? {
+              query,
+              validationKind: "complete-cache",
+              sourceId: "synthetic-cache",
+              totalCount: 3,
+              pageSize: 9,
+              observedAt: issuanceCases.now,
+              expiresAt: issuanceCases.expires,
+            }
+          : null,
+      };
+    });
+    const authority = {
+      fingerprint: issuanceCases.authorityFingerprint,
+      allowed: test.authorityAllowed,
+      headroom: test.headroom,
+    };
+    const saveQuote = vi.fn(async () => undefined);
+    const unexpected = vi.fn(async () => {
+      throw new Error("Quote issuance has no debit, transport, or allocation.");
+    });
+    const acquisition = createCountAcquisition({
+      ledger: {
+        authority: async () => authority,
+        saveQuote,
+        loadQuote: unexpected,
+        admit: unexpected,
+        admitPeriod: unexpected,
+        approve: unexpected,
+        claim: unexpected,
+        result: unexpected,
+        end: unexpected,
+      },
+      resolve: async () => ({ membershipFingerprint: issuanceCases.membershipFingerprint, targets }),
+      send: unexpected,
+      allowed: () => test.enabled,
+      now: () => issuanceCases.now,
+    });
+    const call = (cap?: number) =>
+      acquisition.quote({ selection: issuanceCases.selection, cap, owner: issuanceCases.owner.fingerprint });
+    return { call, targets, saveQuote, unexpected };
+  }
+
+  it.each(issuanceCases.cases)("keeps $name on the real incumbent issuer", async (test) => {
+    const { call, targets, saveQuote, unexpected } = issuer(test);
+    const issued = countQuoteSchema.parse(await call(test.requested));
+    const { fingerprint, ...unsigned } = issued;
+    expect(fingerprint).toBe(countFingerprint(unsigned));
+    expect(countFingerprint({ ...unsigned, quoteId: issuanceCases.quoteId })).toBe(test.fingerprint);
+    expect(unsigned).toEqual({
+      quoteId: issued.quoteId,
+      membershipFingerprint: issuanceCases.membershipFingerprint,
+      targets,
+      authority: { fingerprint: issuanceCases.authorityFingerprint, allowed: test.allowed, headroom: test.headroom },
+      selection: issuanceCases.selection,
+      plannedCredits: test.planned,
+      cap: test.cap,
+      expiresAt: issuanceCases.expires,
+      state: "quoted",
+    });
+    expect(saveQuote).toHaveBeenCalledExactlyOnceWith(issued, issuanceCases.owner.fingerprint);
+    expect(unexpected).not.toHaveBeenCalled();
+  });
+
+  it.each(issuanceCases.invalidCaps)("refuses cap %s before saving", async (cap) => {
+    const { call, saveQuote, unexpected } = issuer(issuanceCases.cases[0]!);
+    await expect(call(cap)).rejects.toThrow(CountAcquisitionRefused);
+    expect(saveQuote).not.toHaveBeenCalled();
+    expect(unexpected).not.toHaveBeenCalled();
+  });
+
+  it("does not return a quote when persistence rejects the write", async () => {
+    const { call, saveQuote, unexpected } = issuer(issuanceCases.cases[0]!);
+    saveQuote.mockRejectedValueOnce(new Error("unacknowledged append"));
+    await expect(call()).rejects.toThrow("unacknowledged append");
+    expect(saveQuote).toHaveBeenCalledTimes(1);
+    expect(unexpected).not.toHaveBeenCalled();
+  });
+});
 
 describe("AC4/AC6 retained count evidence", () => {
   it("canonical fingerprints survive PostgreSQL JSON field order without admitting unknown result fields", () => {

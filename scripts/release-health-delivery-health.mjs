@@ -3401,6 +3401,9 @@ function formatSeconds(value) {
   return Number.isFinite(value) ? `${Math.round(value)}s` : "n/a";
 }
 
+// Hosted collection takes 13-14 minutes; the workflow sets the deadline below its job timeout.
+export const DELIVERY_HEALTH_MAX_TIMEOUT_MS = 1_800_000;
+
 function validateOptions(options) {
   if (!options.repository || !/^[-\w.]+\/[-\w.]+$/.test(options.repository))
     throw new Error("GitHub repository is required.");
@@ -3410,9 +3413,11 @@ function validateOptions(options) {
   if (typeof options.fetchImpl !== "function") throw new Error("A fetch implementation is required.");
   if (
     options.timeoutMs !== undefined &&
-    (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 900_000)
+    (!Number.isSafeInteger(options.timeoutMs) ||
+      options.timeoutMs < 1 ||
+      options.timeoutMs > DELIVERY_HEALTH_MAX_TIMEOUT_MS)
   )
-    throw new Error("DELIVERY_HEALTH_TIMEOUT_MS must be an integer from 1 to 900000.");
+    throw new Error(`DELIVERY_HEALTH_TIMEOUT_MS must be an integer from 1 to ${DELIVERY_HEALTH_MAX_TIMEOUT_MS}.`);
 }
 
 function validatePolicy(policy) {

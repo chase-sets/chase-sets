@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -781,6 +782,66 @@ describe("durable job store", () => {
     expect(throwIfCancelled).toHaveBeenCalledTimes(3);
     expect(checkpointProgress).toHaveBeenLastCalledWith({ phase: "completed", completed: 12 }, { done: 12 });
     vi.useRealTimers();
+  });
+
+  it("matches the native checkpoint policy fixture", async () => {
+    type Call = "cancel" | "renew" | "checkpoint";
+    type Step = {
+      now: number;
+      completed: number | null;
+      terminal?: boolean;
+      flush?: boolean;
+      result?: number | null;
+      elapsed?: number;
+      failure?: Call;
+      calls: Call[];
+    };
+    const fixture = JSON.parse(
+      readFileSync(new URL("./native/durable-job-progress.fixture.json", import.meta.url), "utf8"),
+    ) as {
+      options: { minIntervalMs: number; minCompletedDelta: number; minRenewIntervalMs: number };
+      cases: Step[];
+    };
+    vi.useFakeTimers();
+    try {
+      let step: Step | undefined;
+      const calls: Call[] = [];
+      const record = (call: Call) => {
+        calls.push(call);
+        if (call !== "cancel") vi.setSystemTime(Date.now() + (step?.elapsed ?? 0));
+        if (step?.failure === call) throw new Error(call);
+      };
+      const checkpoint = createDurableJobProgressCheckpoint<Step, number>(
+        {
+          throwIfCancelled: () => record("cancel"),
+          renew: async () => record("renew"),
+          checkpointProgress: async (progress, result) => {
+            expect(progress).toBe(step);
+            expect(result).toBe(step?.result);
+            record("checkpoint");
+          },
+        },
+        {
+          ...fixture.options,
+          completed: (progress) => progress.completed,
+          isTerminal: (progress) => progress.terminal === true,
+        },
+      );
+      for (const current of fixture.cases) {
+        step = current;
+        calls.length = 0;
+        vi.setSystemTime(step.now);
+        const operation = step.flush ? checkpoint.flush(step, step.result) : checkpoint.checkpoint(step, step.result);
+        if (step.failure) {
+          await expect(operation).rejects.toThrow(step.failure);
+        } else {
+          await expect(operation).resolves.toBeUndefined();
+        }
+        expect(calls).toEqual(step.calls);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails an in-flight side effect when renewal loses the durable claim", async () => {

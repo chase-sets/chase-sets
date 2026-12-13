@@ -1,0 +1,66 @@
+{
+  "snapshot": {
+    "remainingCredits": 30,
+    "totalCredits": 100,
+    "observedAt": "2026-10-13T09:03:00.125+01:00",
+    "attemptState": "checked",
+    "unrelated": true
+  },
+  "since": "2026-10-13T07:33:00.125Z",
+  "totals": { "debits": "3", "reserved": "4" },
+  "cases": [
+    { "name": "retained acquisition", "rows": ["valid"], "kept": 1, "complete": true, "usage": "available" },
+    { "name": "bounded empty acquisition", "rows": [], "kept": 0, "complete": true, "usage": "available" },
+    {
+      "name": "third row is an overflow sentinel",
+      "rows": ["valid", "valid", "valid"],
+      "kept": 2,
+      "complete": false,
+      "usage": "available"
+    },
+    { "name": "no committed result", "rows": ["missing", "valid"], "kept": 1, "complete": false, "usage": "available" },
+    { "name": "result names another debit", "rows": ["foreign"], "kept": 0, "complete": false, "usage": "available" },
+    { "name": "non-strict result", "rows": ["extra"], "kept": 0, "complete": false, "usage": "available" },
+    { "name": "reversed evidence time", "rows": ["reversed"], "kept": 0, "complete": false, "usage": "available" },
+    {
+      "name": "missing snapshot does not fabricate credits",
+      "rows": ["valid"],
+      "snapshotMode": "missing",
+      "kept": 1,
+      "complete": true,
+      "usage": null
+    },
+    {
+      "name": "unobserved attempt ignores reported credits",
+      "rows": [],
+      "snapshotMode": "unchecked",
+      "kept": 0,
+      "complete": true,
+      "usage": null
+    },
+    {
+      "name": "nullable remaining credits",
+      "rows": [],
+      "snapshotMode": "unknown",
+      "kept": 0,
+      "complete": true,
+      "usage": "unknown"
+    },
+    {
+      "name": "zero remaining credits",
+      "rows": [],
+      "snapshotMode": "exhausted",
+      "kept": 0,
+      "complete": true,
+      "usage": "exhausted"
+    },
+    {
+      "name": "invalid aggregate does not fabricate credits",
+      "rows": [],
+      "badTotals": true,
+      "kept": 0,
+      "complete": true,
+      "usage": null
+    }
+  ]
+}

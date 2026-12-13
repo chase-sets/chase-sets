@@ -1,0 +1,23 @@
+[package]
+name = "catalog-integration-job-corten"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+catalog-control-plane-readiness = { path = ".." }
+chase-sets-durable-job-stream = { path = "../../../../../../../infrastructure/platform-runtime/native-durable-job-stream" }
+chase-sets-platform-runtime = { path = "../../../../../../../infrastructure/platform-runtime/native" }
+corten = { git = "https://github.com/corten-run/corten", rev = "76f793474eecc7d738db39d80e943f31e69f2f68", package = "corten-run", default-features = false, features = ["json"] }
+form_urlencoded = "1"
+futures-util = { version = "0.3", default-features = false }
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+chase-sets-realtime-lease = { path = "../../../../../../../infrastructure/platform-runtime/native-realtime-lease", features = ["tokio-host"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }

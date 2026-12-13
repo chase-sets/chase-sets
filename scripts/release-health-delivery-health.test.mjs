@@ -9,6 +9,7 @@ import {
   buildDeliveryHealth,
   collectDeliveryHealth,
   createGitHubClient,
+  DELIVERY_HEALTH_MAX_TIMEOUT_MS,
   fetchPullFiles,
   normalizeDeliveryConclusion,
   parseSliMarker,
@@ -819,6 +820,7 @@ describe("canonical advisory collection", () => {
       expect(Number(collector.env.DELIVERY_HEALTH_TIMEOUT_MS)).toBeLessThan(
         (workflow.jobs.publish["timeout-minutes"] - 3) * 60_000,
       );
+      expect(Number(collector.env.DELIVERY_HEALTH_TIMEOUT_MS)).toBeLessThanOrEqual(DELIVERY_HEALTH_MAX_TIMEOUT_MS);
       expect(workflow.jobs.publish.steps.find((step) => step.name === "Upload delivery-health record").if).toBe(
         "always()",
       );

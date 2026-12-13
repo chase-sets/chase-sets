@@ -1,0 +1,23 @@
+{
+  "options": {
+    "minIntervalMs": 10000.9,
+    "minCompletedDelta": 10.9,
+    "minRenewIntervalMs": 1000.9
+  },
+  "cases": [
+    { "now": 100000, "completed": 1, "elapsed": 200, "calls": ["checkpoint"] },
+    { "now": 100300, "completed": 2, "calls": ["cancel"] },
+    { "now": 101199, "completed": 3, "calls": ["cancel"] },
+    { "now": 101200, "completed": 4, "failure": "renew", "calls": ["cancel", "renew"] },
+    { "now": 101200, "completed": 4, "elapsed": 10, "calls": ["cancel", "renew"] },
+    { "now": 101210, "completed": 4, "calls": ["cancel"] },
+    { "now": 102210, "completed": 4, "failure": "cancel", "calls": ["cancel"] },
+    { "now": 102300, "completed": 11, "failure": "checkpoint", "calls": ["checkpoint"] },
+    { "now": 102300, "completed": 11, "result": 42, "calls": ["checkpoint"] },
+    { "now": 102301, "completed": null, "terminal": true, "result": null, "calls": ["checkpoint"] },
+    { "now": 102302, "completed": 20, "calls": ["cancel"] },
+    { "now": 102303, "completed": 20, "flush": true, "calls": ["checkpoint"] },
+    { "now": 112302, "completed": 20, "calls": ["cancel", "renew"] },
+    { "now": 112303, "completed": 20, "calls": ["checkpoint"] }
+  ]
+}

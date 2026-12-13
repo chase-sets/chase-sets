@@ -6,6 +6,46 @@ import {
   type WorkerJobLogger,
 } from "@chase-sets/platform-runtime/worker-jobs";
 import type { InventoryServices } from "./services";
+
+export function createInventoryDurableJobRetentionTasks(
+  services: unknown,
+  window: () => { completedBefore: Date; limit: number },
+  logger: Pick<import("@chase-sets/platform-runtime/worker-jobs").WorkerJobLogger, "warn">,
+): readonly (() => Promise<number>)[] {
+  const inventory = services as InventoryServices | undefined;
+  const tasks: Array<() => Promise<number>> = [];
+  const stagedInputCreatedBefore = () => new Date(Date.now() - 24 * 60 * 60 * 1000);
+  if (inventory?.importBatches?.pruneImportBatchJobRetention) {
+    tasks.push(async () => {
+      const result = await inventory.importBatches!.pruneImportBatchJobRetention!({
+        ...window(),
+        stagedInputCreatedBefore: stagedInputCreatedBefore(),
+      });
+      if (result.commitJobsHeld || !result.handoffs.complete) {
+        logger.warn("Inventory import draft handoff scan held commit-job retention or did not finish its window.", {
+          commitJobsHeld: result.commitJobsHeld,
+          complete: result.handoffs.complete,
+          pages: result.handoffs.pages,
+          counts: result.handoffs.counts,
+          findings: result.handoffs.findings.slice(0, 10),
+        });
+      }
+      return result.jobs + result.stagedInputs;
+    });
+  }
+  return tasks;
+}
+
+export function readInventoryDurableWorkflowStatuses(services: unknown) {
+  const inventory = services as InventoryServices | undefined;
+  return [
+    inventory?.importBatches?.getImportBatchWorkUnitSummary?.().then((summary) => ({
+      workflowName: "inventory.import-batch",
+      summary,
+    })),
+  ];
+}
+
 export type InventoryJobRunnerConfig = CreateInventoryJobRunnersConfig;
 
 export function createInventoryProductResolutionMaintenanceRunners(

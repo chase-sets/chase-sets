@@ -8,7 +8,10 @@ import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.m
 import { readEnv, readOption } from "./lib/cli-options.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 
-const previewCleanupSweep = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+const nonDeployingReleasePaths = new Set([
+  "scripts/digitalocean-preview-cleanup-sweep.mjs", // Runs in separate preview cleanup workflows.
+  "deployables/platform-api/scripts/check-bootstrap-db-enrollment.mjs", // Runs in test and DB evidence tooling.
+]);
 
 const forceDeployOutput = {
   deploy: "true",
@@ -67,12 +70,12 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
     baseDir: cwd,
   };
   const scope = classify(scopeInput);
-  // The sweep runs in separate preview cleanup workflows. Keep the full scope for downstream policy.
+  // Keep the full scope for downstream policy; only the application release decision excludes these paths.
   const deploy =
     scope.deployRequired &&
-    (!changedFiles.includes(previewCleanupSweep) ||
+    (!changedFiles.some((file) => nonDeployingReleasePaths.has(file)) ||
       !corroborateChangedFiles(exec, cwd, baseCommit, releaseCommit, changedFiles) ||
-      classify({ ...scopeInput, changedFiles: changedFiles.filter((file) => file !== previewCleanupSweep) })
+      classify({ ...scopeInput, changedFiles: changedFiles.filter((file) => !nonDeployingReleasePaths.has(file)) })
         .deployRequired);
   const output = { ...toOutputMap(scope), deploy: String(deploy) };
   writeOutputs(append, options.githubOutputPath, output);

@@ -1,12 +1,40 @@
 import { composeWorkerJobs } from "@chase-sets/platform-runtime/worker-jobs";
 import { workerContextRegistry } from "../src/context-registry";
-import {
-  createDeferredScheduledRunners,
-  createInfrastructureScheduledRunners,
-  type RegisteredScheduledRunnerConfig,
-} from "../src/scheduled-runners";
+import { createInfrastructureScheduledRunners } from "../src/scheduled-runners";
 import type { PlatformWorkerConfig } from "../src/config";
-import { createOrderPaymentDeadlineWorkerPorts } from "../src/worker-job-composition";
+import { createOrderPaymentDeadlineWorkerPorts } from "@chase-sets/payments/server";
+
+export type RegisteredScheduledRunnerConfig = Pick<
+  PlatformWorkerConfig,
+  | "workerId"
+  | "leaseTtlMs"
+  | "paymentReconciliationIntervalMs"
+  | "paymentDeadlineSweepIntervalMs"
+  | "channelsConnectorLivenessSweepIntervalMs"
+  | "supportRequestDeadlineSweepIntervalMs"
+  | "supportEvidenceCleanupIntervalMs"
+  | "customerFeedbackAttentionDigestIntervalMs"
+  | "customerFeedbackAttentionTeamRecipientUserIds"
+  | "reviewWindowSweepIntervalMs"
+  | "reviewOpportunityReminderSweepIntervalMs"
+  | "sellerAvailabilityRestoreSweepIntervalMs"
+  | "sellerAwayWindowStartSweepIntervalMs"
+  | "sellerFundsReleaseIntervalMs"
+  | "spendHoldSweepIntervalMs"
+  | "payoutReconciliationIntervalMs"
+  | "liabilityReconciliationIntervalMs"
+  | "marketRollupsCloserIntervalMs"
+  | "settlementAccountLinkageCloserIntervalMs"
+  | "gmvReconciliationIntervalMs"
+  | "catalogProviderScopeRefreshIntervalMs"
+  | "googleMerchant"
+  | "googleShoppingMaintenanceIntervalMs"
+  | "googleShoppingMaintenanceBatchSize"
+  | "googleShoppingRefreshWindowDays"
+  | "googleShoppingDiagnosticsIntervalMs"
+  | "googleShoppingDiagnosticsBatchSize"
+  | "discoverySearchEmbeddings"
+>;
 
 export function createRegisteredScheduledRunners(
   input: Parameters<typeof createInfrastructureScheduledRunners>[0] &
@@ -30,9 +58,6 @@ export function createRegisteredScheduledRunners(
       runtime: { services: input.services, mountedContexts: [], projectionGroups: [], subscriptionRunners: [] },
     },
     "proof",
-    [
-      { order: 126, group: "scheduled", create: () => createDeferredScheduledRunners(input) },
-      { order: 190, group: "scheduled", create: () => createInfrastructureScheduledRunners(input) },
-    ],
+    [{ order: 190, group: "scheduled", create: () => createInfrastructureScheduledRunners(input) }],
   ).scheduled;
 }

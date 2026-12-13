@@ -7,20 +7,26 @@ export const DIGITALOCEAN_REGISTRY_GC_GATE_VERSION = "digitalocean-registry-gc-g
 export const REGISTRY_GC_WAIT_MINUTES = 120;
 export const REGISTRY_GC_JOB_TIMEOUT_MINUTES = 135;
 export const REGISTRY_GC_POLL_INTERVAL_MS = 60_000;
+export const REGISTRY_GC_READ_TIMEOUT_MS = 2 * 60_000;
 export const ACTIVE_GC_NOT_FOUND_PHRASE = "did not find an active garbage collection";
 export const REGISTRY_GC_READ_ONLY_CODE = "registry-gc-read-only";
 
 function commandOutput(command, args) {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { maxBuffer: 50 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) {
-        error.stdout = stdout;
-        error.stderr = stderr;
-        reject(error);
-        return;
-      }
-      resolve(stdout);
-    });
+    execFile(
+      command,
+      args,
+      { maxBuffer: 50 * 1024 * 1024, timeout: REGISTRY_GC_READ_TIMEOUT_MS, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error) {
+          error.stdout = stdout;
+          error.stderr = stderr;
+          reject(error);
+          return;
+        }
+        resolve(stdout);
+      },
+    );
   });
 }
 
@@ -28,6 +34,8 @@ function compactFailure(error) {
   const stderr = typeof error?.stderr === "string" ? error.stderr : "";
   return stderr.replace(/\s+/g, " ").trim().slice(0, 500) || "provider command failed";
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function field(value, names) {
   for (const name of names) {
@@ -184,18 +192,24 @@ export async function waitForRegistryGarbageCollection(options, dependencies = {
         records,
       };
     }
-    if (now() - startedAt >= maxWaitMs) {
+    const matchesStarted = active.kind === "active" && UUID_PATTERN.test(uuid ?? "") && active.uuid === uuid;
+    const graceLimitMs = maxWaitMs + (options.matchingActiveGraceMs ?? 0);
+    const cappedGraceLimitMs =
+      options.deadlineAt === undefined ? graceLimitMs : Math.min(graceLimitMs, options.deadlineAt - startedAt);
+    const waitLimitMs = matchesStarted ? Math.max(maxWaitMs, cappedGraceLimitMs) : maxWaitMs;
+    const remainingMs = waitLimitMs - (now() - startedAt);
+    if (remainingMs <= 0) {
       return {
         ...refusal(
           registry,
           "wait-timeout",
-          `garbage collection did not become terminal within ${maxWaitMs / 60_000} minutes`,
+          `garbage collection did not become terminal within ${waitLimitMs / 60_000} minutes`,
         ),
         uuid,
         records,
       };
     }
-    await sleep(Math.min(pollIntervalMs, Math.max(0, maxWaitMs - (now() - startedAt))));
+    await sleep(Math.min(pollIntervalMs, remainingMs));
   }
 }
 

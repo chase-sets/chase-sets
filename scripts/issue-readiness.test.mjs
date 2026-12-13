@@ -2673,16 +2673,9 @@ describe("slice form and trusted-base workflow integration", () => {
     area: true,
     kind: true,
     context: true,
-    scope: true,
-    decisions: true,
     acceptance: true,
-    verification: true,
-    footprint: true,
     "operator-actions": true,
-    "glossary-impact": true,
     "authority-probe": true,
-    "review-packet": true,
-    tier: true,
   };
   const fieldRequiredMap = (sliceForm) =>
     Object.fromEntries(
@@ -2715,15 +2708,22 @@ describe("slice form and trusted-base workflow integration", () => {
   const workflowSource = readFileSync(workflowPath, "utf8");
   const workflow = parseYaml(workflowSource);
 
-  it("acceptance field guides authors to a bounded criteria target", () => {
+  it("asks for observable acceptance and verification without a controller handoff", () => {
     const fields = Object.fromEntries(
       form.body.filter((entry) => entry.id).map((entry) => [entry.attributes.label, entry]),
     );
-    expect(fields["Acceptance criteria"].attributes.description).toContain("Aim for four to six acceptance criteria");
-    expect(fields["Acceptance criteria"].attributes.description).toContain("split the slice");
+    expect(form.type).toBe("Slice");
+    expect(fields["Acceptance criteria"].attributes.description).toMatch(/observable result.*how to verify/i);
     expect(fields["Acceptance criteria"].attributes.description).toContain(
-      "no check here rejects a brief for its criterion count",
+      "provider test-mode surface and required evidence",
     );
+    const epic = parseYaml(readFileSync(path.join(repoRoot, ".github/ISSUE_TEMPLATE/epic.yml"), "utf8"));
+    expect(epic.type).toBe("Epic");
+    expect(fieldRequiredMap(epic)).toEqual({ outcome: true });
+    for (const template of [form, epic]) {
+      expect(JSON.stringify(template)).not.toMatch(/orchestrator|dispatch|review packet|routing hint/i);
+      expect(JSON.stringify(template)).toContain("issue dependencies");
+    }
   });
 
   it("pins the complete slice-form required-field map", () => {
@@ -2739,7 +2739,7 @@ describe("slice form and trusted-base workflow integration", () => {
     );
   });
 
-  it("asserts the operator, authority-timing, and review-packet field descriptions", () => {
+  it("preserves the operator and external evidence boundaries", () => {
     const fields = Object.fromEntries(
       form.body.filter((entry) => entry.id).map((entry) => [entry.attributes.label, entry]),
     );
@@ -2767,18 +2767,27 @@ describe("slice form and trusted-base workflow integration", () => {
     expect(fields["External authority probe & evidence timing"].attributes.description).toContain(
       "exact lifecycle moment",
     );
-    expect(fields["Review packet seed"].attributes.description).toContain("omission-revealing");
   });
 
-  it("freezes slice-form fields except acceptance/operator-actions descriptions and area options", () => {
+  it("preserves the historical classification, context and acceptance field identities", () => {
     const predecessorForm = parseYaml(
       execFileSync("git", ["show", "05afe2b107e922ee05c12be3bacecae108d01845:.github/ISSUE_TEMPLATE/slice.yml"], {
         cwd: repoRoot,
         encoding: "utf8",
       }),
     );
-    const differences = fieldDifferences(fieldProjection(predecessorForm), fieldProjection(form)).filter(
-      (key) => key !== "acceptance.description" && key !== "operator-actions.description" && key !== "area.options",
+    const retained = ["priority", "area", "kind", "context", "acceptance", "operator-actions", "authority-probe"];
+    const previous = { body: predecessorForm.body.filter((entry) => retained.includes(entry.id)) };
+    const differences = fieldDifferences(fieldProjection(previous), fieldProjection(form)).filter(
+      (key) =>
+        ![
+          "priority.description",
+          "area.description",
+          "context.description",
+          "acceptance.description",
+          "operator-actions.description",
+          "area.options",
+        ].includes(key),
     );
 
     expect(differences).toEqual([]);

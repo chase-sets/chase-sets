@@ -1506,6 +1506,45 @@ function validDatabaseIdentity(id, name, tags) {
   );
 }
 
+// Terraform prints this in-memory placeholder instead of empty output when a
+// remote backend holds no state object. Accept only its exact shape so an
+// existing state, which always carries a lineage, never takes the absence path.
+const ABSENT_STATE_PLACEHOLDER_KEYS = new Set([
+  "version",
+  "terraform_version",
+  "serial",
+  "lineage",
+  "outputs",
+  "resources",
+  "check_results",
+]);
+
+function isAbsentStatePlaceholder(raw) {
+  let state;
+  try {
+    state = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  return (
+    state !== null &&
+    typeof state === "object" &&
+    !Array.isArray(state) &&
+    Object.keys(state).every((key) => ABSENT_STATE_PLACEHOLDER_KEYS.has(key)) &&
+    state.version === 4 &&
+    isNonEmptyString(state.terraform_version) &&
+    state.serial === 0 &&
+    state.lineage === "" &&
+    state.outputs !== null &&
+    typeof state.outputs === "object" &&
+    !Array.isArray(state.outputs) &&
+    Object.keys(state.outputs).length === 0 &&
+    Array.isArray(state.resources) &&
+    state.resources.length === 0 &&
+    (state.check_results === null || state.check_results === undefined)
+  );
+}
+
 function previewDatabaseBinding(raw) {
   const state = JSON.parse(raw);
   if (
@@ -1582,7 +1621,8 @@ function previewDatabaseTerraform(options, dependencies) {
 
     onStage?.("state-pull");
     const raw = await terraform(["state", "pull"], PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS);
-    if (raw === "") {
+    const absent = raw === "" || isAbsentStatePlaceholder(raw);
+    if (absent) {
       // A successful, bounded listing distinguishes absence from an empty or unreadable object.
       onStage?.("absence-list");
       const listing = await output(
@@ -1623,7 +1663,7 @@ function previewDatabaseTerraform(options, dependencies) {
     }
     onStage?.("state-binding");
     return {
-      binding: raw === "" ? null : previewDatabaseBinding(raw),
+      binding: absent ? null : previewDatabaseBinding(raw),
       proof: createHash("sha256")
         .update(JSON.stringify([config.bucket, config.endpoints.s3, key, raw]))
         .digest("hex"),

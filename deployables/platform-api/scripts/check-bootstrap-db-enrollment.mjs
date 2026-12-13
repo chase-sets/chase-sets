@@ -224,9 +224,10 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
         identity: "a78a2edc4b5ba59c",
       },
       {
-        name: "runs public registration, seller pairing, credential exchange and denies both principal substitutions",
-        referenceDurationMs: 2655,
-        identity: "a323ff8a1803c065",
+        name: "connector-heartbeat-pause-composed: registration and pairing deny principal substitution; a missed poll opens one fenced hold",
+        // Former 2655 ms case plus 4000 ms estimated for the liveness checks, with the same boot.
+        referenceDurationMs: 6655,
+        identity: "d3292252671d8b4b",
       },
       {
         name: "connector-feed-audit-completeness: one safe row per success/refusal, verified identities only",

@@ -301,7 +301,11 @@ function resolveObjectPath(rootDir: string, key: string): string {
 }
 
 function joinPublicUrl(publicBaseUrl: string, key: string): string {
-  const base = publicBaseUrl.replace(/\/+$/, "");
+  let baseEnd = publicBaseUrl.length;
+  while (baseEnd > 0 && publicBaseUrl[baseEnd - 1] === "/") {
+    baseEnd -= 1;
+  }
+  const base = publicBaseUrl.slice(0, baseEnd);
   const encodedKey = key
     .split("/")
     .map((segment) => encodeURIComponent(segment))

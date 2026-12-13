@@ -1,0 +1,280 @@
+{
+  "authority": {
+    "dispatchId": "synthetic-dispatch",
+    "dispatchedAt": "2026-10-13T08:00:00.000Z",
+    "packetHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "runnerSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "review": {
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "receiptHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "dispatchId": "synthetic-review"
+    },
+    "budget": {
+      "withinAllowance": true,
+      "remainingCredits": 30,
+      "unreflectedCredits": 3,
+      "reservedCredits": 2,
+      "observedAt": "2026-10-13T08:00:00.000Z",
+      "countCap": 2,
+      "usageCap": 9,
+      "totalCap": 11,
+      "periodReserve": {
+        "runId": "synthetic-dispatch",
+        "startsAt": "2026-01-01T00:00:00.000Z",
+        "endsAt": "2027-01-01T00:00:00.000Z",
+        "observedAt": "2026-10-13T08:00:00.000Z",
+        "credits": 0
+      }
+    },
+    "deployment": {
+      "environment": "staging",
+      "runId": "100",
+      "attempt": 1,
+      "jobId": "200",
+      "jobName": "Deploy Staging",
+      "stepNumber": 35,
+      "stepName": "Deploy staging Kubernetes release",
+      "conclusion": "success",
+      "startedAt": "2026-10-13T07:40:00.000Z",
+      "completedAt": "2026-10-13T07:45:00.000Z",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "logSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "logDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "pods": {
+      "observedAt": "2026-10-13T08:01:00.000Z",
+      "adminReplicas": 1,
+      "apiReplicas": 2,
+      "ready": [
+        {
+          "component": "admin",
+          "image": "registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "imageId": "docker-pullable://registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "component": "api",
+          "image": "registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "imageId": "docker-pullable://registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "component": "api",
+          "image": "registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "imageId": "docker-pullable://registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    "collection": {
+      "collectedAt": "2026-10-13T08:01:30.000Z",
+      "outcome": "bound",
+      "reason": null,
+      "binding": {
+        "runId": "100",
+        "attempt": 1,
+        "jobId": "200",
+        "stepNumber": 35,
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "createdFrom": "2026-09-08T07:40:00.000Z",
+      "runCount": 4,
+      "attemptCount": 4,
+      "jobCount": 9,
+      "pageCount": 13,
+      "definitionCount": 3,
+      "nonMutatingJobCount": 5
+    }
+  },
+  "cases": [
+    {
+      "name": "actual retained bootstrap row",
+      "accepted": true
+    },
+    {
+      "name": "legacy v1 omits defaults",
+      "accepted": true,
+      "remove": [
+        "periodLedger",
+        "authority",
+        "quote",
+        "quoteUsage",
+        "budget",
+        "quoteReadBackAt",
+        "finalNotice",
+        "approvalAt",
+        "acquisition",
+        "reads",
+        "windows",
+        "frozenAt",
+        "seal",
+        "receipt"
+      ]
+    },
+    {
+      "name": "valid host observation envelope",
+      "accepted": true,
+      "authority": true
+    },
+    {
+      "name": "well-formed possible send",
+      "accepted": true,
+      "send": true
+    },
+    {
+      "name": "accepted unknown collection has neither verdict inflation nor bound claim",
+      "accepted": true,
+      "authority": true,
+      "set": [
+        ["/authority/collection/outcome", "unknown"],
+        ["/authority/collection/reason", "http-failure"],
+        ["/authority/collection/binding", null],
+        ["/authority/collection/pageCount", 0]
+      ]
+    },
+    {
+      "name": "unknown top-level field",
+      "accepted": false,
+      "set": [["/extension", true]]
+    },
+    {
+      "name": "unsupported version",
+      "accepted": false,
+      "set": [["/schemaVersion", 2]]
+    },
+    {
+      "name": "malformed required timestamp",
+      "accepted": false,
+      "set": [["/admittedAt", "2024-02-28T23:55Z"]]
+    },
+    {
+      "name": "host envelope has extra fields",
+      "accepted": false,
+      "set": [["/host/debug", true]]
+    },
+    {
+      "name": "host digest cannot be replaced by a tag",
+      "accepted": false,
+      "set": [["/host/deployment/digest", "latest"]]
+    },
+    {
+      "name": "out-of-order baseline units",
+      "accepted": false,
+      "set": [["/baseline/units/0/unitKey", "scrydex:one-piece:single-card:source-observation-import"]]
+    },
+    {
+      "name": "malformed notice cap",
+      "accepted": false,
+      "set": [["/notice/body/caps/total", 12]]
+    },
+    {
+      "name": "extra retained usage key",
+      "accepted": false,
+      "set": [
+        [
+          "/usage",
+          {
+            "ignored": true
+          }
+        ]
+      ]
+    },
+    {
+      "name": "unknown retained usage period",
+      "accepted": false,
+      "set": [["/periodLedger/decision/period/overageCreditsConsumed", -1]]
+    },
+    {
+      "name": "strict billing decision reason",
+      "accepted": false,
+      "set": [["/periodLedger/decision/reason", "cap"]]
+    },
+    {
+      "name": "explicit null is not default windows",
+      "accepted": false,
+      "set": [["/windows", null]]
+    },
+    {
+      "name": "malformed retained window end",
+      "accepted": false,
+      "set": [["/windows/0/endedAt", 1]]
+    },
+    {
+      "name": "quote usage and budget must be objects",
+      "accepted": false,
+      "set": [["/quoteUsage", []]]
+    },
+    {
+      "name": "nested authority collection cannot claim bind with missing work",
+      "accepted": false,
+      "authority": true,
+      "set": [["/authority/collection/pageCount", 2]]
+    },
+    {
+      "name": "bound collection has a reason",
+      "accepted": false,
+      "authority": true,
+      "set": [["/authority/collection/reason", "http-failure"]]
+    },
+    {
+      "name": "unknown collection reason not accepted on bound proof",
+      "accepted": false,
+      "authority": true,
+      "set": [["/authority/collection/outcome", "unknown"]]
+    },
+    {
+      "name": "reserve fields are mandatory if an authority includes a reserve",
+      "accepted": false,
+      "authority": true,
+      "set": [["/authority/budget/periodReserve", null]]
+    },
+    {
+      "name": "staging observation cannot describe a production deployment",
+      "accepted": false,
+      "authority": true,
+      "set": [["/authority/deployment/environment", "production"]]
+    },
+    {
+      "name": "only defined ready pod roles",
+      "accepted": false,
+      "authority": true,
+      "set": [["/authority/pods/ready/0/component", "worker"]]
+    },
+    {
+      "name": "send usage may be absent but not null",
+      "accepted": false,
+      "send": true,
+      "set": [["/sends/0/usage", null]]
+    },
+    {
+      "name": "send unit may be absent but not null",
+      "accepted": false,
+      "send": true,
+      "set": [["/sends/0/usage/unitKey", null]]
+    },
+    {
+      "name": "retained status and response instant must agree",
+      "accepted": false,
+      "send": true,
+      "set": [["/sends/0/status", 204]]
+    },
+    {
+      "name": "unknown sealed runner has no usable numeric identity",
+      "accepted": false,
+      "set": [
+        [
+          "/seal",
+          {
+            "from": "open",
+            "runnerRunId": "0005",
+            "runnerRunAttempt": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "missing required row property is not a default",
+      "accepted": false,
+      "remove": ["baseline"]
+    }
+  ]
+}

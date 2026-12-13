@@ -1,0 +1,294 @@
+import { expect, it } from "vitest";
+import {
+  createMultiContextTestPools,
+  closeMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import { createPostgresEventStore, type PgQueryable } from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { JsonObject } from "@chase-sets/primitives/json";
+import { createPostgresWorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
+import { key, runner } from "./search-projection-replay.test-support";
+import {
+  configuration,
+  setup,
+  withProbe,
+  leased,
+  token,
+  checkpoint,
+  ledger,
+  leaseName,
+  tables,
+} from "./search-native-runner-parity.test-support";
+
+const config = configuration();
+const context = {
+  tenantId: "tnt_search_fixture",
+  audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
+} as EventStoreContext;
+
+async function rows(db: PgQueryable) {
+  // Include vectors, hashes, identity terms, redirects and the source timestamps.
+  return (
+    await db.query(
+      tables
+        .map((table) => `SELECT '${table}' AS kind, to_jsonb(t)::text AS value FROM ${table} t`)
+        .join(" UNION ALL ") + " ORDER BY kind,value",
+    )
+  ).rows;
+}
+
+async function cursors(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT projection_key,event_id,cascade_ordinal,cursor_id,completed FROM event_projection_cascade_progress ORDER BY event_id,cascade_ordinal",
+    )
+  ).rows;
+}
+
+it.skipIf(!config)(
+  "hands the leased search projection between native and incumbent passes across a bounded cascade and quarantine",
+  async () => {
+    if (!config) throw new Error("missing search runner fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker);
+      const { source, inc, native, control, otherControl } = fixture;
+      const targets = [native, inc];
+      const store = createPostgresEventStore({ pool: source });
+      const append = async (streamId: string, type: string, payload: JsonObject = {}) => {
+        const [event] = await store.appendToStream({
+          streamId,
+          context,
+          expectedVersion: "any",
+          events: [{ eventType: "catalog." + type, payload }],
+        });
+        return event!;
+      };
+      const ts = (db = inc, c = otherControl) =>
+        leased(c, (ctx) => runner(db, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
+      async function parity(position: number) {
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await cursors(native)).toEqual(await cursors(inc));
+        for (const db of targets) {
+          expect(await checkpoint(db)).toMatchObject({ pos: String(position), marker: String(position) });
+        }
+      }
+      async function fence(owner: string, position: number) {
+        const current = await token(control);
+        expect(await checkpoint(native)).toEqual({
+          pos: String(position),
+          marker: String(position),
+          owner,
+          token: String(current),
+        });
+        expect(
+          (
+            await native.query(
+              "SELECT status,lease_owner_id,lease_fencing_token FROM event_subscription_applications WHERE projection_key=$1 AND global_position=$2",
+              [key, position],
+            )
+          ).rows,
+        ).toEqual([{ status: "applied", lease_owner_id: owner, lease_fencing_token: String(current) }]);
+        return current;
+      }
+
+      await withProbe(config, fixture, async (probe) => {
+        const card = "catalog.item-card";
+        await append("catalog.category-series", "category.created", { categoryId: "series", name: "Series" });
+        await append("catalog.category-series", "category.published");
+        await append(card, "catalog-item.created", { itemId: "card", title: "Amber" });
+        await append(card, "catalog-item.category-assigned", { categoryId: "series" });
+        await append(card, "catalog-item.published");
+        await append("catalog.dimension-grade", "dimension.created", { dimensionId: "grade", name: "Grade" });
+        await append("catalog.dimension-grade", "dimension.option-added", {
+          optionId: "mint",
+          label: "Mint",
+          numericValue: 9.5,
+        });
+        await append("catalog.blueprint-print", "blueprint.created", { blueprintId: "print", name: "Print" });
+        await append("catalog.blueprint-print", "blueprint.dimensions-set", {
+          dimensionRules: [{ dimensionId: "grade", allowedOptionIds: ["mint"] }],
+        });
+        const first = Number(
+          (await append(card, "catalog-item.blueprint-assigned", { blueprintId: "print" })).globalPosition,
+        );
+        expect(await probe(first, 10)).toBe("matched");
+        expect((await ts()).processed).toBe(10);
+        await parity(first);
+        expect(await ledger(native)).toHaveLength(10);
+        expect(
+          (await native.query("SELECT title,status,category_names,dimension_filter_values FROM discovery_search_items"))
+            .rows,
+        ).toMatchObject([
+          {
+            title: "Amber",
+            status: "active",
+            category_names: ["Series"],
+            dimension_filter_values: [{ numericValue: 9.5 }],
+          },
+        ]);
+        const initialToken = await fence("search-native", first);
+
+        const revised = Number(
+          (await append(card, "catalog-item.display-identity-resolved", { catalogItemId: "card", title: "Jade" }))
+            .globalPosition,
+        );
+        await ts(native, control);
+        await ts();
+        await parity(revised);
+        const incumbentToken = await fence("search-incumbent", revised);
+        expect(incumbentToken).toBeGreaterThan(initialToken);
+        const changed = Number((await append(card, "catalog-item.tags-set", { tags: ["printed"] })).globalPosition);
+        expect(await probe(changed, 1)).toBe("matched");
+        await ts();
+        await parity(changed);
+        expect(await fence("search-native", changed)).toBeGreaterThan(incumbentToken);
+
+        // Explicitly install a rebuilding marker with work waiting. The native
+        // pass must neither drive the reset nor consume the pending fact.
+        const before = await rows(native),
+          claims = await ledger(native),
+          old = await checkpoint(native);
+        const pending = Number(
+          (await append(card, "catalog-item.metadata-revised", { description: "Reprint" })).globalPosition,
+        );
+        await native.query("UPDATE event_projection_group_generations SET state='rebuilding',rebuilding_generation=2");
+        expect(await probe(pending, 1)).toBe("generation refused");
+        expect(
+          (
+            await native.query(
+              "SELECT active_generation,rebuilding_generation,state FROM event_projection_group_generations",
+            )
+          ).rows,
+        ).toEqual([{ active_generation: "1", rebuilding_generation: "2", state: "rebuilding" }]);
+        expect(await rows(native)).toEqual(before);
+        expect(await ledger(native)).toEqual(claims);
+        expect(await checkpoint(native)).toEqual(old);
+        await native.query("UPDATE event_projection_group_generations SET state='active',rebuilding_generation=NULL");
+
+        const port = createPostgresWorkerLeasePort(control);
+        const acquire = (ownerId: string) => port.acquireLease({ leaseName, ownerId, ttlMs: 20000 });
+        const stale = await acquire("search-contender");
+        if (!stale) throw new Error("missing contender lease");
+        try {
+          expect(await probe(pending, 1)).toBe("contended");
+          expect(await checkpoint(native)).toEqual(old);
+          expect(await ledger(native)).toEqual(claims);
+        } finally {
+          await port.releaseLease(stale);
+        }
+        const takeover = await acquire("search-takeover");
+        if (!takeover) throw new Error("missing takeover lease");
+        try {
+          expect(BigInt(takeover.fencingToken)).toBeGreaterThan(BigInt(stale.fencingToken));
+          expect(await port.renewLease(stale, 20000)).toBe(false);
+          expect(await port.renewLease(takeover, 20000)).toBe(true);
+        } finally {
+          await port.releaseLease(takeover);
+        }
+        expect(await probe(pending, 1)).toBe("matched");
+        await ts();
+        await parity(pending);
+        expect(await fence("search-native", pending)).toBeGreaterThan(BigInt(takeover.fencingToken));
+
+        for (const db of targets) {
+          await db.query(`INSERT INTO discovery_search_catalog_items(catalog_item_id,title,blueprint_id,updated_at)
+            SELECT 'fan-'||lpad(n::text,3,'0'),'Fan','fan','2025-01-01T00:00:00Z' FROM generate_series(501,1,-1) n`);
+        }
+        const fan = await append("catalog.blueprint-fan", "blueprint.revised", { name: "Fan" });
+        expect(await probe(pending, 500)).toBe("matched");
+        expect((await ts()).processed).toBe(500);
+        await parity(pending);
+        for (const db of targets) {
+          expect(await cursors(db)).toEqual([
+            { projection_key: key, event_id: fan.eventId, cascade_ordinal: 0, cursor_id: "fan-500", completed: false },
+          ]);
+          expect(
+            (await db.query("SELECT status FROM event_subscription_applications WHERE event_id=$1", [fan.eventId]))
+              .rows,
+          ).toEqual([{ status: "started" }]);
+          expect(
+            (await db.query("SELECT count(*)::int AS n FROM discovery_search_items WHERE blueprint_name='Fan'")).rows,
+          ).toEqual([{ n: 500 }]);
+        }
+        const completed = Number(fan.globalPosition);
+        expect(await probe(completed, 1)).toBe("matched");
+        expect((await ts()).processed).toBe(1);
+        await parity(completed);
+        await fence("search-native", completed);
+        expect(await cursors(native)).toEqual([]);
+        expect(
+          (await native.query("SELECT count(*)::int AS n FROM discovery_search_items WHERE blueprint_name='Fan'")).rows,
+        ).toEqual([{ n: 501 }]);
+
+        for (const db of targets) {
+          await db.query(`CREATE FUNCTION reject_document() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF NEW.catalog_item_id='invalid' THEN RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='fixture constraint'; END IF;
+              IF NEW.catalog_item_id='overflow' THEN RAISE EXCEPTION USING ERRCODE='22003',MESSAGE='fixture overflow'; END IF;
+              RETURN NEW;
+            END $$;
+            CREATE TRIGGER reject_document BEFORE INSERT ON discovery_search_items FOR EACH ROW EXECUTE FUNCTION reject_document()`);
+        }
+        const poisoned = [];
+        for (const id of ["invalid", "overflow"]) {
+          const event = await append("catalog.item-" + id, "catalog-item.created", { itemId: id, title: id });
+          poisoned.push({ global_position: event.globalPosition, state: "blocked", failure_kind: "poison" });
+          await append("catalog.item-" + id, "catalog-item.published");
+        }
+        const independent = await append("catalog.item-independent", "catalog-item.created", {
+          itemId: "independent",
+          title: "Independent",
+        });
+        const tail = Number((await append("catalog.unrelated-fixture", "unrelated.fact")).globalPosition);
+        expect(tail).toBe(Number(independent.globalPosition) + 1);
+        expect(await probe(tail, 5)).toBe("matched");
+        expect((await ts()).processed).toBe(5);
+        await parity(tail);
+        for (const db of targets) {
+          expect(
+            (
+              await db.query(
+                "SELECT global_position,state,failure_kind FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
+                [key],
+              )
+            ).rows,
+          ).toEqual(poisoned);
+          expect(
+            (
+              await db.query(
+                "SELECT stream_id,state,deferred_event_count FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+                [key],
+              )
+            ).rows,
+          ).toEqual([
+            { stream_id: "catalog.item-invalid", state: "blocked", deferred_event_count: 1 },
+            { stream_id: "catalog.item-overflow", state: "blocked", deferred_event_count: 1 },
+          ]);
+          expect(
+            (
+              await db.query(
+                "SELECT catalog_item_id FROM discovery_search_catalog_items WHERE catalog_item_id IN ('independent','invalid','overflow')",
+              )
+            ).rows,
+          ).toEqual([{ catalog_item_id: "independent" }]);
+          expect(
+            (await db.query("SELECT title FROM discovery_search_items WHERE catalog_item_id='independent'")).rows,
+          ).toEqual([{ title: "Independent" }]);
+        }
+        const finalRows = await rows(native),
+          finalLedger = await ledger(native);
+        expect(await probe(tail, 0)).toBe("matched");
+        expect((await ts()).processed).toBe(0);
+        await parity(tail);
+        expect(await rows(native)).toEqual(finalRows);
+        expect(await ledger(native)).toEqual(finalLedger);
+        expect(await cursors(native)).toEqual([]);
+      });
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  180_000,
+);

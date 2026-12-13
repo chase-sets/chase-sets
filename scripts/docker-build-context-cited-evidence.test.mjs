@@ -97,6 +97,35 @@ describe("the platform image's build context", () => {
     expect(excludedFromBuildContext(rules, `${pilotPrefix}Cargo.toml`)).toBe(true);
   });
 
+  it.each(["bounded-contexts", "infrastructure"])(
+    "excludes Rust inputs only from the incumbent context under %s",
+    (root) => {
+      for (const file of ["lib.rs", "Cargo.toml", "Cargo.lock", "target/debug/output.json"]) {
+        expect(excludedFromBuildContext(rules, `${root}/${file}`)).toBe(true);
+        expect(excludedFromBuildContext(rules, `${root}/example/native/${file}`)).toBe(true);
+        expect(excludedFromBuildContext(rules, `packages/example/${file}`)).toBe(false);
+      }
+      for (const file of ["Cargo.toml.ts", "targeting/file.ts", "shared.json", "shared.sql"]) {
+        expect(excludedFromBuildContext(rules, `${root}/example/native/${file}`)).toBe(false);
+      }
+    },
+  );
+
+  it("keeps the Rust sources and shared vocabulary in the standalone Corten Discovery image context", () => {
+    const standaloneRules = dockerignoreRules(
+      readFileSync(path.join(repo, "Dockerfile.corten-discovery-api.dockerignore"), "utf8"),
+    );
+    for (const file of [
+      "bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/lib.rs",
+      "bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml",
+      "infrastructure/event-core-postgres/native/src/lib.rs",
+      "infrastructure/event-core-postgres/native/Cargo.toml",
+      "bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json",
+    ]) {
+      expect(excludedFromBuildContext(standaloneRules, file), file).toBe(false);
+    }
+  });
+
   it("fails when a cited file's exception is dropped", () => {
     const [cited] = citedPaths.filter((file) => file.startsWith(pilotPrefix));
     const without = dockerignore.replace(`!${cited}\n`, "");

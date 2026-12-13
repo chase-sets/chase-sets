@@ -144,3 +144,7 @@ export {
   processRepricingEvaluationJob,
 } from "./support/runtime-support/worker-jobs";
 export { createPricingPolicyConsoleSource } from "./support/runtime-support/policy-console-source";
+export {
+  createPricingDurableJobRetentionTasks,
+  readPricingDurableWorkflowStatuses,
+} from "./support/runtime-support/worker-jobs";

@@ -1,11 +1,17 @@
 import type { ContextProjectionGroup, ContextSubscriptionRunner } from "@chase-sets/bounded-context-runtime";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import { describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 
 import type { PlatformControlPlane } from "./control-plane";
 import {
   createProjectionGroupWorkerRunner,
   createWorkerRunnerLoop,
+  createProjectionDispatch,
+  ProjectionDispatchBusyError,
+  startProjectionDispatchPump,
+  type ProjectionPort,
+  type ProjectionDispatch,
   DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
 } from "./worker";
 import {
@@ -39,6 +45,497 @@ import { PROJECTION_WAKE_INTENT_WORK_SIGNAL_CHANNEL } from "./work-signal-store"
 
 const NOW = new Date("2026-06-10T12:00:05.000Z");
 const CREATED_AT = new Date("2026-06-10T12:00:00.000Z");
+
+function selectedProjection(input: { intent?: ProjectionWakeIntentRecord; renew?: boolean; maxRuns?: number } = {}) {
+  const projection = checkoutProjection({ position: 9n, headPosition: 20n });
+  const { group: original } = projection;
+  const state = { position: 9n, token: 1n, marker: 9n, owner: "old", generation: "1", revision: 1 };
+  const eventTypes = ["checkout.started"];
+  const sub = {
+    ...original.subscriptionRunners[0],
+    eventTypes,
+    handlers: { "checkout.started": async () => {} },
+    handlerKind: "projection" as const,
+  };
+  const group: ContextProjectionGroup = {
+    ...original,
+    subscriptionRunners: [sub],
+    targetPool: {
+      query: async () =>
+        ({
+          rows: [
+            {
+              position: String(state.position),
+              marker: String(state.marker),
+              owner: state.owner,
+              token: String(state.token),
+            },
+          ],
+        }) as never,
+      connect: async () => {
+        throw new Error("unused");
+      },
+    },
+    refreshStatus: async () => ({
+      ...original.getStatus(),
+      storedProjectionRevision: state.revision,
+      revisionSyncToken: { activeGeneration: state.generation },
+    }),
+  };
+  const binding = { ...sub, projectionRevision: 1 };
+  const applied = (position: bigint, processed = 0) => {
+    state.position = state.marker = position;
+    projection.setPosition(position);
+    state.owner = "native-category-" + "a".repeat(32);
+    return {
+      kind: "applied" as const,
+      checkpoint: position,
+      processed,
+      ownerId: state.owner,
+      fencingToken: ++state.token,
+    };
+  };
+  const port = {
+    run: vi.fn<ProjectionPort["run"]>(async () => applied(10n)),
+    probe: vi.fn<ProjectionPort["probe"]>(async () => {}),
+  };
+  const publish = vi.fn(async () => true);
+  const dispatch = createProjectionDispatch({ projectionGroups: [group], binding, port, publish });
+  const store = recordingSchedulerStore([input.intent ?? claimedIntent({ requiredPosition: 10n })], {
+    renewResult: input.renew,
+  });
+  const leases = recordingControlPlane();
+  const lost = vi.fn();
+  const [runner] = createProjectionWakeSchedulerRunners({
+    workerId: "worker-a",
+    controlPlane: leases.controlPlane,
+    projectionGroups: [group],
+    dispatch,
+    workSignalStore: store.store,
+    lanes: [{ lane: "hot", runnerCount: 1 }],
+    maxClaimsPerRun: 1,
+    maxRunsPerClaim: input.maxRuns,
+    claimTtlMs: 3000,
+    observer: { wakeIntentClaimLost: lost },
+    now: () => NOW,
+  });
+  return { state, applied, projection, group, binding, port, publish, dispatch, store, leases, lost, runner };
+}
+
+describe("delegated projection wakes", () => {
+  it("requires one exact mounted roster and immutable handler set", async () => {
+    const { group, binding, port, publish, dispatch } = selectedProjection();
+    for (const projectionGroups of [[], [group, group]])
+      expect(() => createProjectionDispatch({ binding, projectionGroups, port, publish })).toThrow("handback");
+    for (const mismatch of [
+      { order: 3 },
+      { subscriptionVersion: 2 },
+      { eventTypes: ["other"] },
+      { projectionRevision: 2 },
+      { sourceContextName: "other" },
+    ]) {
+      expect(() =>
+        createProjectionDispatch({ binding: { ...binding, ...mismatch }, projectionGroups: [group], port, publish }),
+      ).toThrow("handback");
+    }
+    binding.eventTypes.push("drift");
+    await expect(dispatch.pass()).rejects.toThrow("handback");
+    expect(port.run).not.toHaveBeenCalled();
+  });
+  it("confirms a filtered idle tail against the frozen claim without a TS lease or reset", async () => {
+    const f = selectedProjection({
+      intent: { ...claimedIntent({ requiredPosition: 20n }), claimedRequiredPosition: 10n },
+    });
+    expect(await f.runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(f.store.readiness[0].readyPosition).toBe(10n);
+    expect(f.store.completions).toHaveLength(1);
+    expect(f.publish).toHaveBeenCalledWith(expect.objectContaining({ fencingToken: 2n, processed: 0 }));
+    expect(f.leases.acquiredLeaseNames).toEqual([]);
+    expect([f.projection.runCount(), f.projection.resetCount()]).toEqual([0, 0]);
+  });
+  it("waits for the current poll, then rechecks before a wake; one pending slot, no borrowed receipt", async () => {
+    const f = selectedProjection();
+    let release!: () => void;
+    let begin!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
+    f.port.run.mockImplementationOnce(async () => {
+      begin();
+      await gate;
+      return f.applied(10n);
+    });
+    const pump = startProjectionDispatchPump({
+      dispatch: f.dispatch,
+      workSignalStore: f.store.store,
+      pollIntervalMs: 60000,
+      onFailure: vi.fn(),
+    });
+    try {
+      await entered;
+      const wake = f.runner.runOnce();
+      await Promise.resolve();
+      await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+      release();
+      await wake;
+      expect(f.port.run).toHaveBeenCalledTimes(1);
+      expect(f.port.probe).toHaveBeenCalledTimes(1);
+      expect(f.store.readiness.map((r) => [r.metadata?.recordedBy, r.readyPosition])).toEqual([
+        ["projection-poll", "10"],
+        ["projection-wake-scheduler", 10n],
+      ]);
+      expect(f.store.completions).toHaveLength(1);
+      expect(f.leases.acquiredLeaseNames).toEqual([]);
+    } finally {
+      release();
+      await pump.stop();
+    }
+  });
+  it("defers a wake on local queue pressure without charging an attempt or contacting the host", async () => {
+    const f = selectedProjection({ intent: { ...claimedIntent({ requiredPosition: 10n }), attemptCount: 10 } });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.port.run.mockImplementationOnce(async () => {
+      await gate;
+      return f.applied(10n);
+    });
+    const running = f.dispatch.pass();
+    const queued = f.dispatch.pass();
+    try {
+      await f.runner.runOnce();
+      expect(f.store.deferrals).toHaveLength(1);
+      expect(f.store.deferrals[0].error?.reason).toBe("projection-group-lease-busy");
+      expect([f.store.failures, f.store.completions]).toEqual([[], []]);
+    } finally {
+      release();
+      await Promise.allSettled([running, queued]);
+    }
+    expect(f.port.run).toHaveBeenCalledTimes(2);
+  });
+  it("reports an uncertain drain while an abandoned read or publication can still land", async () => {
+    const stalled = new Promise<never>(() => {});
+    for (const phase of ["read", "publication"] as const) {
+      const f = selectedProjection();
+      let begin!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        begin = resolve;
+      });
+      if (phase === "read") {
+        const group = f.group as { refreshStatus: typeof f.group.refreshStatus };
+        group.refreshStatus = () => {
+          begin();
+          return stalled;
+        };
+      } else
+        f.publish.mockImplementation(() => {
+          begin();
+          return stalled;
+        });
+      const pass = f.dispatch.pass();
+      await entered;
+      expect(await f.dispatch.stop()).toBe(false);
+      await expect(pass).rejects.toThrow("handback");
+    }
+    const quiet = selectedProjection();
+    await quiet.dispatch.pass();
+    expect(await quiet.dispatch.stop()).toBe(true);
+  });
+  it("releases a cancelled queued caller at once and never runs its pass", async () => {
+    const f = selectedProjection();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.port.run.mockImplementationOnce(async () => {
+      await gate;
+      return f.applied(10n);
+    });
+    const running = f.dispatch.pass();
+    const cancel = new AbortController();
+    const queued = f.dispatch.pass({ signal: cancel.signal });
+    cancel.abort();
+    await expect(queued).rejects.toThrow("unavailable");
+    release();
+    await running;
+    expect(await f.dispatch.stop()).toBe(true);
+    expect(f.port.run).toHaveBeenCalledTimes(1);
+  });
+  it("bounds a stalled durable readback by the pass limit without a receipt", async () => {
+    vi.useFakeTimers();
+    try {
+      const g = selectedProjection();
+      const gGroup = g.group as { refreshStatus: typeof g.group.refreshStatus };
+      g.port.run.mockImplementation(async () => {
+        const reply = g.applied(10n);
+        gGroup.refreshStatus = () => new Promise<never>(() => {});
+        return reply;
+      });
+      const result = g.runner.runOnce();
+      await vi.advanceTimersByTimeAsync(166_000);
+      await result;
+      expect(g.store.failures).toHaveLength(1);
+      expect([g.store.completions, g.store.readiness]).toEqual([[], []]);
+      expect(g.publish).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each(["readiness", "completion"] as const)(
+    "abandons a wake whose %s write outlives the deadline and never renews past it",
+    async (phase) => {
+      vi.useFakeTimers();
+      try {
+        const f = selectedProjection();
+        const stalled = () => new Promise<never>(() => {});
+        if (phase === "readiness") f.store.store.recordCheckpointReady = stalled;
+        else f.store.store.completeProjectionWakeIntent = stalled;
+        const ends: number[] = [];
+        const renew = f.store.store.renewProjectionWakeIntent;
+        f.store.store.renewProjectionWakeIntent = (input) => {
+          ends.push(Date.now() + input.claimTtlMs);
+          return renew(input);
+        };
+        const startedAt = Date.now();
+        const result = f.runner.runOnce();
+        await vi.advanceTimersByTimeAsync(331_000);
+        await result;
+        const renewed = f.store.renewals.length;
+        expect(renewed).toBeGreaterThan(300);
+        // The claim is renewed right up to, and never past, the delegated deadline.
+        expect(Math.max(...ends)).toBe(startedAt + 330_000);
+        expect(f.lost).toHaveBeenCalledOnce();
+        expect([f.store.completions, f.store.failures, f.store.deferrals]).toEqual([[], [], []]);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(f.store.renewals).toHaveLength(renewed);
+        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(330_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it.each([
+    ["readiness", "recordCheckpointReady"],
+    ["completion", "completeProjectionWakeIntent"],
+    ["deferral", "deferProjectionWakeIntent"],
+    ["failure", "failProjectionWakeIntent"],
+  ] as const)("keeps the drain uncertain while a delegated %s write is held", async (phase, method) => {
+    const f = selectedProjection();
+    if (phase === "deferral") f.port.run.mockResolvedValue({ kind: "contended" });
+    if (phase === "failure") f.port.run.mockRejectedValue(new Error("host unavailable"));
+    let begin!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
+    let settle!: () => void;
+    const held = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const store = f.store.store as unknown as Record<string, (input: unknown) => Promise<unknown>>;
+    const original = store[method].bind(store);
+    store[method] = async (input) => {
+      begin();
+      await held;
+      return original(input);
+    };
+    const run = f.runner.runOnce();
+    await entered;
+    expect(await f.dispatch.stop()).toBe(false);
+    settle();
+    await run;
+    expect(await f.dispatch.stop()).toBe(true);
+  });
+  it("keeps the drain uncertain while a delegated claim renewal is held", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      f.port.run.mockImplementationOnce(async () => {
+        await gate;
+        return f.applied(10n);
+      });
+      let settle!: () => void;
+      const held = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      let renewing = 0;
+      const renew = f.store.store.renewProjectionWakeIntent;
+      f.store.store.renewProjectionWakeIntent = async (input) => {
+        renewing++;
+        await held;
+        return renew(input);
+      };
+      const run = f.runner.runOnce();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(renewing).toBe(1);
+      release();
+      await run;
+      expect(f.store.completions).toHaveLength(1);
+      // The pass finished, but the renewal it started can still land.
+      expect(await f.dispatch.stop()).toBe(false);
+      settle();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await f.dispatch.stop()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("stops the pump while its readiness write is still held", async () => {
+    const f = selectedProjection();
+    let begin!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
+    let settle!: () => void;
+    const held = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const record = f.store.store.recordCheckpointReady;
+    f.store.store.recordCheckpointReady = async (input) => {
+      begin();
+      await held;
+      return record(input);
+    };
+    const pump = startProjectionDispatchPump({
+      dispatch: f.dispatch,
+      workSignalStore: f.store.store,
+      pollIntervalMs: 60000,
+      onFailure: vi.fn(),
+    });
+    await entered;
+    // The held write can still land after a handback reset, so the drain is uncertain.
+    expect(await pump.stop()).toBe(false);
+    await expect(f.dispatch.track(async () => true)).rejects.toThrow("handback");
+    settle();
+    await vi.waitFor(() => expect(f.store.readiness).toHaveLength(1));
+    expect(await f.dispatch.stop()).toBe(true);
+  });
+  it("defers contention without charging or publishing", async () => {
+    const f = selectedProjection();
+    f.port.run.mockResolvedValue({ kind: "contended" });
+    await f.runner.runOnce();
+    expect(f.store.deferrals).toHaveLength(1);
+    expect(f.store.failures).toHaveLength(0);
+    expect(f.projection.subscriptionRefreshCount()).toBe(2);
+    expect(f.publish).not.toHaveBeenCalled();
+  });
+  it.each([
+    "host",
+    "invalid",
+    "owner",
+    "generation",
+    "missing revision",
+    "marker",
+    "fence",
+    "source",
+    "replay",
+    "processed",
+  ])("fails closed on %s", async (fault) => {
+    const f = selectedProjection({
+      intent: {
+        ...claimedIntent({ requiredPosition: 10n }),
+        sourceContextName: fault === "source" ? "other" : "checkout",
+      },
+    });
+    if (fault === "host") f.port.probe.mockRejectedValue(new Error("private data"));
+    if (fault === "missing revision") f.state.revision = 0;
+    if (fault === "fence") f.publish.mockResolvedValue(false);
+    f.port.run.mockImplementation(async () => {
+      const reply = f.applied(10n);
+      if (fault === "generation") f.state.generation = "2";
+      if (fault === "marker") f.state.marker = 9n;
+      if (fault === "owner") f.state.owner = "other";
+      // A restarted dispatcher has no local high-water; the durable writer fence still applies.
+      if (fault === "replay") {
+        f.state.token = reply.fencingToken - 1n;
+        f.state.owner = "old";
+        f.state.position = f.state.marker = 9n;
+        f.projection.setPosition(9n);
+        return { ...reply, checkpoint: 9n, processed: 0, fencingToken: f.state.token };
+      }
+      if (fault === "processed") return { ...reply, processed: 2 };
+      return fault === "invalid" ? { ...reply, checkpoint: 11n } : reply;
+    });
+    await f.runner.runOnce();
+    expect(f.store.failures).toHaveLength(1);
+    expect(f.store.failures[0].error?.message).toBe("Projection host pass not confirmed.");
+    expect(f.store.completions).toEqual([]);
+    expect(f.store.readiness).toEqual([]);
+    expect([f.projection.runCount(), f.projection.resetCount()]).toEqual([0, 0]);
+  });
+  it.each([false, true])("backs off after no progress or partial progress at the pass limit (%s)", async (progress) => {
+    const f = selectedProjection({ intent: claimedIntent(), maxRuns: 2 });
+    f.port.run.mockImplementation(async () => f.applied(f.state.position + (progress ? 1n : 0n)));
+    await f.runner.runOnce();
+    expect(f.port.run).toHaveBeenCalledTimes(progress ? 2 : 1);
+    expect(f.store.failures[0].error?.reason).toBe(progress ? "checkpoint-progressing" : "checkpoint-not-ready");
+    expect(f.store.completions).toEqual([]);
+  });
+  it.each(["probe", "pass", "publication"])("renews through %s and discards the result on loss", async (phase) => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection({ renew: false });
+      const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 1100));
+      if (phase === "probe") f.port.probe.mockImplementation(delay);
+      if (phase === "pass")
+        f.port.run.mockImplementation(async () => {
+          await delay();
+          return f.applied(10n);
+        });
+      if (phase === "publication")
+        f.publish.mockImplementation(async () => {
+          await delay();
+          return true;
+        });
+      const result = f.runner.runOnce();
+      await vi.advanceTimersByTimeAsync(1200);
+      await result;
+      expect(f.lost).toHaveBeenCalledOnce();
+      expect(f.store.renewals).toHaveLength(1);
+      expect([...f.store.readiness, ...f.store.completions, ...f.store.failures]).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("preserves byte-identical incumbent wake output when dispatch is absent", async () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      async function trace(opts: { dispatch?: ProjectionDispatch }) {
+        const { group } = checkoutProjection({ position: 9n, headPosition: 10n });
+        const store = recordingSchedulerStore([claimedIntent({ requiredPosition: 10n })]);
+        const leases = recordingControlPlane();
+        const [lane] = createProjectionWakeSchedulerRunners({
+          workerId: "worker-a",
+          projectionGroups: [group],
+          controlPlane: leases.controlPlane,
+          workSignalStore: store.store,
+          ...opts,
+        });
+        const result = await lane.runOnce();
+        expect(store.completions).toHaveLength(1);
+        return JSON.stringify(
+          [result, store, leases.acquiredLeaseNames, leases.released, vi.getTimerCount()],
+          (_, value: unknown) => (typeof value === "bigint" ? String(value) : value),
+        );
+      }
+      const ordinary = await trace({});
+      expect(await trace({ dispatch: undefined })).toBe(ordinary);
+      // Serialized by this fixture against the unmodified 7db2ead3 scheduler.
+      expect(createHash("sha256").update(ordinary).digest("hex")).toBe(
+        "2cc7732008c4c31a42f6f49aefa8170d3eb7d0c0a4aa94c87ea385875aba84ff",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("projection wake scheduler", () => {
   it.each(["api-wait", "relay", "reconciliation", "operator"] as const)(

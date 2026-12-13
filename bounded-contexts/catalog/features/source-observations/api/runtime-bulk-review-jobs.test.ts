@@ -71,6 +71,31 @@ describe("source observation runtime: bulk review jobs", () => {
     ]);
   });
 
+  it("characterizes reconciliation when no requested deferral units were retained", async () => {
+    const harness = createBulkReviewJobHarness(0, { action: "defer", progressTotal: 2 });
+    harness.job.payload.observationIds.push("obs_one", "obs_two");
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+    );
+
+    await expect(
+      services.processNextBulkReviewJob({
+        claimOwnerId: "worker-deferral-failure-fixture",
+        claimTtlMs: 10_000,
+      }),
+    ).resolves.toBe(1);
+
+    // The stored requested IDs survive, but nothing was deferred. This is an
+    // incumbent readback, not a safe retry or a cutover acceptance condition.
+    expect(harness.job.payload.observationIds).toEqual(["obs_one", "obs_two"]);
+    expect(harness.job.status).toBe("completed");
+    expect(harness.job.progress).toMatchObject({ phase: "completed", total: 0, completed: 0 });
+    expect(harness.job.result).toMatchObject({ requested: 0, deferred: 0, outcomes: [] });
+    expect(harness.appendedEvents).toEqual([]);
+  });
+
   it("reconciles terminal bulk review jobs whose stale parent total is no longer reachable", async () => {
     const harness = createBulkReviewJobHarness(2, {
       status: "running",

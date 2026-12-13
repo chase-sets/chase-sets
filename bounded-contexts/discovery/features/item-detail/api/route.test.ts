@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import itemReferences from "./item-reference-fixture.json";
 import { discoveryItemDetailRoutes } from "./route";
 import type { DiscoveryItemDetailRow } from "../read-model/queries";
 import type { DiscoveryItemDetailServices } from "./runtime";
@@ -74,5 +75,27 @@ describe("discovery item detail similar-items route", () => {
     expect(guest.status).toBe(200);
     expect(authenticated.status).toBe(200);
     expect(await authenticated.json()).toEqual(await guest.json());
+  });
+});
+
+describe("discovery item reference on the wire", () => {
+  it.each(itemReferences)("passes %s as %s to both public reads", async (wire, reference) => {
+    const runtime = services(null);
+    const routes = discoveryItemDetailRoutes(runtime);
+
+    expect((await routes.request(`/${wire}`)).status).toBe(404);
+    expect((await routes.request(`/${wire}/similar`)).status).toBe(404);
+    expect(runtime.getItemDetail).toHaveBeenCalledExactlyOnceWith(reference);
+    expect(runtime.findSimilarItems).toHaveBeenCalledExactlyOnceWith(reference, { limit: undefined });
+    expect(runtime.getSellerOverlay).not.toHaveBeenCalled();
+  });
+
+  it("keeps a literal seller-overlay suffix behind authentication", async () => {
+    const runtime = services(null);
+    const response = await discoveryItemDetailRoutes(runtime).request("/a/seller-overlay");
+    expect(response.status).toBe(401);
+    expect(runtime.getItemDetail).not.toHaveBeenCalled();
+    expect(runtime.findSimilarItems).not.toHaveBeenCalled();
+    expect(runtime.getSellerOverlay).not.toHaveBeenCalled();
   });
 });

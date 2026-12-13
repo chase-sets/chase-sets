@@ -22,7 +22,7 @@ describe("Checkout Commercial Terms host dependency", () => {
     const query = vi.fn(async () => {
       throw new Error("Unexpected database access.");
     });
-    const createResolver = vi.spyOn(commercialTerms, "createCommercialTermsResolver");
+    const createResolver = vi.spyOn(commercialTerms, "createCommercialTermsHostResolver");
     const runtime = createPlatformApiHost({
       runtimeProfile: "landing",
       pools: Object.fromEntries(
@@ -32,8 +32,9 @@ describe("Checkout Commercial Terms host dependency", () => {
         capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       },
     });
-    const source = createResolver.mock.calls[0]?.[0].accountSource;
-    if (!source) throw new Error("Commercial Terms did not receive an Identity account source.");
+    const getIdentityAccounts = createResolver.mock.calls[0]?.[2];
+    if (!getIdentityAccounts) throw new Error("Commercial Terms did not receive an Identity account reader.");
+    const source = commercialTerms.createIdentityCommercialTermsAccountSource(getIdentityAccounts);
 
     const accountId = "acc_01ARYZ6S41TSV4RRFFQ69G5FAV";
     const getAccountState = vi.fn(async () => ({ id: accountId, accountType: "business", status: "active" }));

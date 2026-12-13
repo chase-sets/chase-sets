@@ -98,9 +98,8 @@ pnpm run sandbox:clean:all
 
 Use all-sandbox cleanup only when no other local worktree should keep running; prefer `sandbox:gc` for routine reclamation.
 
-The host-level Chase Sets sandbox GC automation runs `sandbox:gc` hourly while
-the milestone orchestrator is active. Run the same command after any manual
-worktree removal so Docker resources cannot outlive their owning worktree.
+After manual worktree removal, check for orphaned sandbox resources with
+`sandbox:gc`. Do not rely on a delivery agent to run periodic cleanup.
 
 ## Environment Model
 

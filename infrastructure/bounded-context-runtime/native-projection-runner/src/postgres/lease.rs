@@ -1,0 +1,177 @@
+use super::{
+    Applied, Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target,
+};
+use crate::pass::pass;
+use chase_sets_platform_runtime::{
+    WorkerLeaseRelease, WorkerLeaseRequest, WorkerLeaseRow, WorkerLeaseSession, WorkerLeaseStop,
+    WorkerLeaseStore, WorkerLeaseWork, run_worker_lease_session,
+};
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+struct Control(Session);
+impl WorkerLeaseStore for Control {
+    type Error = Error;
+    async fn acquire(
+        &self,
+        s: &'static str,
+        ids: [&str; 3],
+        v: &Value,
+    ) -> Result<Option<WorkerLeaseRow>, Error> {
+        self.0
+            .db
+            .client()
+            .query_opt(s, &[&ids[0], &ids[1], &ids[2], v])
+            .await
+            .map_err(|_| Error::Lease)?
+            .map(|r| {
+                Ok(WorkerLeaseRow {
+                    lease_name: r.try_get(0)?,
+                    owner_id: r.try_get(1)?,
+                    fencing_token: r.try_get(2)?,
+                    expires_at_ms: r.try_get::<_, DateTime<Utc>>(3)?.timestamp_millis(),
+                })
+            })
+            .transpose()
+            .map_err(|_: tokio_postgres::Error| Error::Lease)
+    }
+    async fn renew(
+        &self,
+        s: &'static str,
+        ids: [&str; 2],
+        f: i64,
+        ttl: &str,
+    ) -> Result<u64, Error> {
+        self.0
+            .db
+            .client()
+            .execute(s, &[&ids[0], &ids[1], &f, &ttl])
+            .await
+            .map_err(|_| Error::Lease)
+    }
+    async fn release(&self, s: &'static str, ids: [&str; 2], f: i64) -> Result<(), Error> {
+        // Clean up only our exact token. Check wall time at deletion, not at
+        // statement start: waiting on a row lock can consume the remaining TTL.
+        let sql = format!("{s} RETURNING expires_at > clock_timestamp()");
+        let row = self
+            .0
+            .db
+            .client()
+            .query_one(&sql, &[&ids[0], &ids[1], &f])
+            .await
+            .map_err(|_| Error::Lease)?;
+        match row.try_get::<_, bool>(0) {
+            Ok(true) => Ok(()),
+            _ => Err(Error::Lease),
+        }
+    }
+}
+
+pub async fn run_once<P: Projection>(
+    projection: P,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Receipt, Error> {
+    Ok(match run_fenced(projection, endpoints, owner).await? {
+        None => Receipt::Contended,
+        Some(pass) => Receipt::Applied {
+            checkpoint: pass.checkpoint,
+            processed: pass.processed,
+        },
+    })
+}
+
+/// None means contention. Capture the actual acquisition before release,
+/// but only return the receipt once both drain and release are confirmed.
+pub async fn run_fenced<P: Projection>(
+    projection: P,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Option<Applied>, Error> {
+    let config = P::REPLAY;
+    if !config.valid()
+        || endpoints.source.role == endpoints.target.role
+        || endpoints.source.role == endpoints.control.role
+        || endpoints.target.role == endpoints.control.role
+    {
+        return Err(Error::Identity);
+    }
+    let source = Source(Session::open(endpoints.source).await?);
+    let target = Session::open(endpoints.target).await?;
+    let ctrl = Control(Session::open(endpoints.control).await?);
+    let start = Instant::now();
+    let now = || start.elapsed().as_millis() as u64;
+    // If a control operation stalls, drop all three sessions, without issuing
+    // a release. A timed-out target operation never returns to a pool.
+    let result = tokio::time::timeout(
+        config.pass_timeout.saturating_add(Duration::from_secs(10)),
+        run_worker_lease_session(
+            &ctrl,
+            WorkerLeaseRequest {
+                lease_name: config.lease,
+                owner_id: owner,
+                ttl_ms: 10_000,
+                metadata: None,
+            },
+            1000,
+            now,
+            |ms| tokio::time::sleep(Duration::from_millis(ms)),
+            std::future::pending(),
+            async move |held| {
+                let active = || held.is_active(now());
+                let mut target = match Target::new(target, &active, projection).await {
+                    Ok(t) => t,
+                    Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+                };
+                let r = tokio::time::timeout(
+                    config.pass_timeout,
+                    pass(
+                        &source,
+                        &mut target,
+                        &held.receipt().owner_id,
+                        held.receipt().fencing_token,
+                        &active,
+                    ),
+                )
+                .await;
+                match r {
+                    Ok(out) if target.drained() => {
+                        WorkerLeaseWork::Drained(out.and_then(|receipt| {
+                            let Receipt::Applied {
+                                checkpoint,
+                                processed,
+                            } = receipt
+                            else {
+                                return Err(Error::State);
+                            };
+                            Ok(Some(Applied {
+                                owner_id: held.receipt().owner_id.clone(),
+                                fencing_token: held.receipt().fencing_token,
+                                checkpoint,
+                                processed,
+                            }))
+                        }))
+                    }
+                    _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
+                }
+            },
+        ),
+    )
+    .await
+    .map_err(|_| Error::Drain)?
+    .map_err(|_| Error::Lease)?;
+    match result {
+        WorkerLeaseSession::Contended => Ok(None),
+        WorkerLeaseSession::Held {
+            stop: WorkerLeaseStop::WorkFinished,
+            work: Some(r),
+            release: WorkerLeaseRelease::Attempted(Ok(())),
+        } => r,
+        WorkerLeaseSession::Held {
+            release: WorkerLeaseRelease::WithheldUnconfirmedDrain,
+            ..
+        } => Err(Error::Drain),
+        _ => Err(Error::Lease),
+    }
+}

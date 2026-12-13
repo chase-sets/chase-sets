@@ -96,6 +96,8 @@ describe("durable card decline velocity (real Postgres)", () => {
         processorClientSecret: null,
         processorRedirectUrl: null,
         processorStatus: "requires_payment_method",
+        internalPaymentId: input.paymentId,
+        outcome: "pending",
       })),
       parseWebhook: vi.fn<PaymentProcessorGateway["parseWebhook"]>(),
     } satisfies PaymentProcessorGateway;

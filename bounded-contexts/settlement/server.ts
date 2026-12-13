@@ -1,5 +1,9 @@
 export { createSettlementRequestApiClient } from "./support/request-support/api-client";
 export {
+  createMoneyMovementGateway,
+  createSettlementOperationsRecorder,
+} from "./support/runtime-support/provider-bindings";
+export {
   createSellerCheckoutRiskReader,
   readSellerCheckoutRisk,
   sellerCheckoutRiskPolicyRevision,
@@ -86,3 +90,7 @@ export {
   createSettlementJobRunners,
 } from "./support/runtime-support/worker-jobs";
 export { createSettlementPolicyConsoleSource } from "./support/runtime-support/policy-console-source";
+export {
+  createSettlementDurableJobRetentionTasks,
+  readSettlementDurableWorkflowStatuses,
+} from "./support/runtime-support/worker-jobs";

@@ -3,6 +3,32 @@ import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
 import type { SettlementServices } from "./services";
 
+export function createSettlementDurableJobRetentionTasks(
+  services: unknown,
+  window: () => { completedBefore: Date; limit: number },
+): readonly (() => Promise<number>)[] {
+  const settlement = services as SettlementServices | undefined;
+  const tasks: Array<() => Promise<number>> = [];
+  if (settlement?.payouts?.prunePayoutReconciliationJobRetention) {
+    tasks.push(() =>
+      settlement.payouts!.prunePayoutReconciliationJobRetention!({
+        ...window(),
+      }),
+    );
+  }
+  return tasks;
+}
+
+export function readSettlementDurableWorkflowStatuses(services: unknown) {
+  const settlement = services as SettlementServices | undefined;
+  return [
+    settlement?.payouts?.getPayoutReconciliationWorkUnitSummary?.().then((summary) => ({
+      workflowName: "settlement.payout-reconciliation",
+      summary,
+    })),
+  ];
+}
+
 const SYSTEM_CONTEXT = {
   tenantId: "tnt_identity" as never,
   audit: {

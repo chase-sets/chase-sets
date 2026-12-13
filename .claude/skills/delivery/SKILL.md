@@ -1,7 +1,11 @@
 ---
 name: delivery
-description: Implement and deliver Chase Sets product, domain, documentation, infrastructure, operational workflow, or skill-maintenance changes with process proportional to blast radius. Fast path for low-risk changes (docs, copy, config, tooling, single-context work); full planning for money movement, cross-context contracts/events, external provider contracts, schema migrations, and destructive data changes. Use when implementing or delivering a change with repo evidence — including when dispatched a lane assignment by the milestone orchestrator.
+description: Inspect delivery reports and review evidence from the retired Chase Sets controller. For historical audits only, not current work.
 ---
+
+> Historical reference only. Do not execute the old workflow or restart the
+> controller. For current work use [Direct delivery](../../../AGENTS.md#direct-delivery).
+> Operator, credential and provider restrictions still apply.
 
 # Delivery
 

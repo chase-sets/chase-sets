@@ -112,7 +112,11 @@ describe("bulk reprice ingestion API route", () => {
     await expect(on.json()).resolves.toEqual({ enabled: true });
 
     expect((await buildApp(services({ enabled: false })).request("/account/bulk-reprice")).status).toBe(404);
-    expect((await buildApp(services({ enabled: true }), false).request("/account/bulk-reprice")).status).toBe(401);
+    const unauthenticated = await buildApp(services({ enabled: true }), false).request("/account/bulk-reprice");
+    expect(unauthenticated.status).toBe(401);
+    await expect(unauthenticated.json()).resolves.toEqual({
+      error: { code: "authentication_required", message: "Authentication required." },
+    });
   });
 
   it("enforces the effective m110 create-job rate-limit policy", async () => {
@@ -125,6 +129,9 @@ describe("bulk reprice ingestion API route", () => {
     expect(first.status).toBe(202);
     expect(second.status).toBe(429);
     expect(second.headers.get("Retry-After")).toBe("60");
+    await expect(second.json()).resolves.toEqual({
+      error: { code: "rate_limited", message: "Too many bulk reprice uploads. Try again shortly." },
+    });
     expect(featureServices.enqueueJob).toHaveBeenCalledTimes(1);
     expect(featureServices.checkCreateJobRateLimit).toHaveBeenCalledTimes(2);
   });

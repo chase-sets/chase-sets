@@ -3,7 +3,10 @@ export {
   inventoryMutationAttemptFromSource,
   withInventoryMutationAttempt,
 } from "./support/runtime-support/mutation-attempt";
-export { createStorageLocationAuthority } from "./features/storage-locations/api/authority";
+export {
+  createStorageLocationAuthority,
+  createStorageLocationAuthorityBinding,
+} from "./features/storage-locations/api/authority";
 export { createInventoryItemGradedCardAuthority } from "./features/inventory-items/api/graded-card-authority";
 export { createInventoryCurrentItemAuthority } from "./features/inventory-items/api/current-item-authority";
 export {
@@ -91,3 +94,7 @@ export {
 } from "./support/runtime-support/worker-jobs";
 
 export { createInventoryImportProductResolutionMaintenanceEnqueueRunners } from "./support/runtime-support/worker-jobs";
+export {
+  createInventoryDurableJobRetentionTasks,
+  readInventoryDurableWorkflowStatuses,
+} from "./support/runtime-support/worker-jobs";

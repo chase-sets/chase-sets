@@ -1127,10 +1127,10 @@ export function createSourceObservationIntegrationJobRuntime({
     cancelIntegrationJob,
     getIntegrationJob: async (jobId, context) => {
       const job = await integrationJobStore.get(jobId);
-      if (job && context && !jobMatchesContext(job, context)) {
+      if (!job || !visibleJobKinds.includes(job.jobKind) || (context && !jobMatchesContext(job, context))) {
         return null;
       }
-      return job ? toSourceObservationIntegrationJob(job) : null;
+      return toSourceObservationIntegrationJob(job);
     },
     listIntegrationJobEvents: async (jobId, afterSequence = 0) =>
       (await integrationJobStore.listEvents(jobId, afterSequence)).map(toSourceObservationJobEvent),

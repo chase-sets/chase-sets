@@ -436,22 +436,47 @@ export function createKubernetesClient(options = {}) {
     },
     async waitForReplicas(name, replicas, waitOptions) {
       const deadline = Date.now() + waitOptions.timeoutMs;
+      let lastDeployment;
       while (Date.now() <= deadline) {
         if (waitOptions.signal?.aborted) return;
-        const response = await request("GET", deploymentPath(name));
-        const status = response.status ?? {};
+        lastDeployment = await request("GET", deploymentPath(name));
+        const status = lastDeployment.status ?? {};
+        const generation = lastDeployment.metadata?.generation;
+        // The seed asks KEDA to scale asynchronously. An empty status from before
+        // the scale-down cannot authorize it to start work.
+        const seedScaleObserved =
+          options.mode !== "scenario-seed" ||
+          (lastDeployment.spec?.replicas === 0 &&
+            Number.isSafeInteger(generation) &&
+            generation > 0 &&
+            status.observedGeneration === generation);
         const ready =
           replicas === 0
-            ? Number(status.replicas ?? 0) === 0 && Number(status.availableReplicas ?? 0) === 0
+            ? seedScaleObserved && Number(status.replicas ?? 0) === 0 && Number(status.availableReplicas ?? 0) === 0
             : Number(status.readyReplicas ?? 0) >= replicas;
 
         if (ready) {
+          // A seed must not start on an observation that arrived after its drain budget.
+          if (options.mode === "scenario-seed" && replicas === 0 && Date.now() > deadline) break;
           return;
         }
 
         await sleep(waitOptions.pollIntervalMs);
       }
-      throw new Error(`Timed out waiting for ${name} to reach ${replicas} replicas.`);
+      const timeout = `Timed out waiting for ${name} to reach ${replicas} replicas.`;
+      if (options.mode !== "scenario-seed" || replicas !== 0 || waitOptions.signal?.aborted) {
+        throw new Error(timeout);
+      }
+      const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : "unknown");
+      const status = lastDeployment?.status;
+      const observation = [
+        `desired=${count(lastDeployment?.spec?.replicas)}`,
+        `reported=${count(status?.replicas)}`,
+        `available=${count(status?.availableReplicas)}`,
+        `generation=${count(lastDeployment?.metadata?.generation)}`,
+        `observedGeneration=${count(status?.observedGeneration)}`,
+      ].join(", ");
+      throw new Error(`${timeout} Last Deployment observation: ${observation}.`);
     },
     // A Deployment's status stops counting a pod once it is terminating, so only an empty pod list
     // proves that every process of the deployment has exited.

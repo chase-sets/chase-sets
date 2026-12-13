@@ -40,6 +40,7 @@ import {
   type SupportEvidenceCleanupBinding,
 } from "@chase-sets/platform-operations/server";
 import { loadGoogleMerchantConfig, type GoogleMerchantConfig } from "@chase-sets/google-merchant/config";
+import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets/notifications/server";
 
 export type PlatformWorkerContextName = WorkerHostContextName<typeof workerContextRegistry>;
 
@@ -144,10 +145,10 @@ export type PlatformWorkerConfig = Readonly<{
   }>;
   paymentProcessor: PlatformWorkerPaymentProcessorConfig;
   moneyMovement: PlatformWorkerMoneyMovementConfig;
-  mobileMessaging: PlatformWorkerMobileMessagingConfig;
+  mobileMessaging: MobileMessagingConfig;
   postage: PlatformWorkerPostageConfig;
   googleMerchant: PlatformWorkerGoogleMerchantConfig;
-  notificationEmail: PlatformWorkerNotificationEmailConfig;
+  notificationEmail: NotificationEmailConfig;
 }>;
 
 export type PlatformWorkerProjectionOperationsConfig = Readonly<{
@@ -229,32 +230,6 @@ export type PlatformWorkerMoneyMovementConfig = PlatformMoneyMovementConfig;
 export type PlatformWorkerPostageConfig = PlatformPostageConfig<false>;
 
 export type PlatformWorkerGoogleMerchantConfig = GoogleMerchantConfig;
-
-export type PlatformWorkerMobileMessagingConfig =
-  | Readonly<{ kind: "noop" }>
-  | Readonly<{
-      kind: "twilio";
-      accountSid: string;
-      authToken: string;
-      messagingServiceSid: string;
-      apiBaseUrl?: string;
-      statusCallbackBaseUrl?: string;
-    }>;
-
-export type PlatformWorkerNotificationEmailConfig = Readonly<{
-  provider: "noop" | "amazon-ses" | "local-capture";
-  ses: Readonly<{
-    region?: string;
-    accessKeyId?: string;
-    secretAccessKey?: string;
-    fromEmail?: string;
-    configurationSetName?: string;
-    sourceArn?: string;
-  }>;
-  localCapture: Readonly<{
-    filePath: string;
-  }>;
-}>;
 
 export function getPlatformWorkerContextsForRuntimeProfile(
   runtimeProfile: PlatformWorkerRuntimeProfile,
@@ -685,8 +660,8 @@ function loadRuntimeProfile(): PlatformWorkerRuntimeProfile {
   return value;
 }
 
-function resolveNotificationEmailProvider(value: string | null): PlatformWorkerNotificationEmailConfig["provider"] {
-  return resolveEnumEnv<PlatformWorkerNotificationEmailConfig["provider"]>(
+function resolveNotificationEmailProvider(value: string | null): NotificationEmailConfig["provider"] {
+  return resolveEnumEnv<NotificationEmailConfig["provider"]>(
     "NOTIFICATION_EMAIL_PROVIDER",
     value,
     ["noop", "amazon-ses", "local-capture"],

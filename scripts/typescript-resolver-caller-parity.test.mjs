@@ -96,7 +96,7 @@ describe("TypeScript resolver caller parity", () => {
     expect(await readFile(fixture.staticSentinel, "utf8")).toBe("SENTINEL-7043-STATIC-IMPORT-EXECUTED");
   });
 
-  it.each(manifests)("keeps $caller exact against its manifest and independent predecessor", async (manifest) => {
+  it.each(manifests)("keeps $caller at its $check check against the independent predecessor", async (manifest) => {
     await checkCaller(harness, manifest);
   });
 
@@ -379,6 +379,95 @@ describe("Resolver caller manifest detection", () => {
   });
 });
 
+describe("Parity-only caller manifests", () => {
+  let fixture;
+  beforeAll(async () => {
+    fixture = await createGraphRepository("shared", "parity");
+  });
+
+  it.each(["dropped module", "extra edge", "added module"])(
+    "keeps the real check green and writes nothing after a %s in the caller closure",
+    async (name) => {
+      const before = await manifestBytes(fixture);
+      const hub = path.join(fixture, "graph/hub.ts");
+      const left = path.join(fixture, "scripts/left.mjs");
+      const originalHub = await readFile(hub, "utf8");
+      const originalLeft = await readFile(left, "utf8");
+      try {
+        if (name === "dropped module") await writeFile(hub, originalHub.replace('import "./z";\n', ""));
+        else if (name === "extra edge") await writeFile(left, originalLeft + 'import "../graph/a";\n');
+        else await addGraphModule(fixture, "shared", "b");
+        const result = await runNode(
+          [path.join(repositoryRoot, "scripts/typescript-resolver-caller-manifest.mjs"), "--check", "--root", fixture],
+          repositoryRoot,
+          false,
+        );
+        expect(result.status).toBe(0);
+        await manifestCli(fixture, "--write");
+        expect(await manifestBytes(fixture)).toEqual(before);
+      } finally {
+        await writeFile(hub, originalHub);
+        await writeFile(left, originalLeft);
+        await rm(path.join(fixture, "graph/b.ts"), { force: true });
+      }
+    },
+  );
+
+  it("rejects committed graph records in a parity manifest", async () => {
+    const file = path.join(fixture, manifestDirectory, "left.manifest");
+    const original = await readFile(file, "utf8");
+    const manifest = (await loadManifests(fixture))[0];
+    manifest.graphs = { candidate: { modules: ["scripts/left.mjs"], edges: [], errors: [] } };
+    await writeFile(file, serializeManifest(manifest));
+    try {
+      for (const mode of ["--check", "--write"])
+        await expect(processManifests(fixture, mode)).rejects.toThrow("scripts/left.mjs: invalid graph coverage");
+    } finally {
+      await writeFile(file, original);
+    }
+    await processManifests(fixture, "--check");
+  });
+
+  it("still rejects candidate-only predecessor divergence in both modes", async () => {
+    const file = path.join(fixture, "scripts/left.mjs");
+    const original = await readFile(file, "utf8");
+    const manifestFile = path.join(fixture, manifestDirectory, "left.manifest");
+    const saved = await readFile(manifestFile, "utf8");
+    const manifest = (await loadManifests(fixture))[0];
+    manifest.predecessor = "source";
+    await writeFile(manifestFile, serializeManifest(manifest));
+    await mkdir(path.join(fixture, "graph/directory"), { recursive: true });
+    await writeFile(path.join(fixture, "graph/directory/index.ts"), "export {};\n");
+    await writeFile(file, original + 'import "../graph/directory";\n');
+    try {
+      for (const mode of ["--check", "--write"])
+        await expect(processManifests(fixture, mode)).rejects.toThrow(
+          "scripts/left.mjs: predecessor/consolidated divergence",
+        );
+      expect(await readFile(manifestFile, "utf8")).toBe(serializeManifest(manifest));
+    } finally {
+      await writeFile(file, original);
+      await writeFile(manifestFile, saved);
+      await rm(path.join(fixture, "graph/directory"), { recursive: true, force: true });
+    }
+    await processManifests(fixture, "--check");
+  });
+
+  it("rejects a parity walk that resolves no imports from the caller", async () => {
+    const file = path.join(fixture, "scripts/left.mjs");
+    const original = await readFile(file, "utf8");
+    await writeFile(file, original.replace('await import("../graph/hub");\n', ""));
+    try {
+      await expect(processManifests(fixture, "--check")).rejects.toThrow(
+        "scripts/left.mjs: walk resolved no imports from the caller",
+      );
+    } finally {
+      await writeFile(file, original);
+    }
+    await processManifests(fixture, "--check");
+  });
+});
+
 describe("Baseline shared-row collision red control", () => {
   let fixture;
   let baseline;
@@ -482,7 +571,7 @@ function callerSource(target) {
 }
 
 const anchors = ["a", "c", "e", "g", "i", "m", "q", "u", "w", "z"];
-async function createGraphRepository(shape) {
+async function createGraphRepository(shape, check = "byte-identical") {
   const root = await temporaryDirectory();
   for (const directory of ["scripts", manifestDirectory, "graph", "infrastructure/platform-runtime"])
     await mkdir(path.join(root, directory), { recursive: true });
@@ -504,7 +593,7 @@ async function createGraphRepository(shape) {
       serializeManifest({
         caller: `scripts/${caller}.mjs`,
         predecessor: "extension",
-        check: "byte-identical",
+        check,
         graphs: {},
       }),
     );

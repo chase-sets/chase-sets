@@ -397,7 +397,7 @@ export function createCatalogScopeSyncStateRuntime({
       return null;
     }
 
-    return toCatalogSyncRun(job);
+    return toCatalogSyncRun(job, input.context);
   }
 
   async function findReusableCatalogSyncRun(
@@ -413,7 +413,7 @@ export function createCatalogScopeSyncStateRuntime({
         [idempotencyKey],
       );
       const candidate = exact.rows[0] && (await catalogSyncRunStore.get(exact.rows[0].job_id));
-      return candidate && jobMatchesContext(candidate, context) ? toCatalogSyncRun(candidate) : null;
+      return candidate && jobMatchesContext(candidate, context) ? toCatalogSyncRun(candidate, context) : null;
     }
     const candidates = await catalogSyncRunStore.listRecent({
       jobKinds: ["catalog-sync-scope"],
@@ -426,7 +426,7 @@ export function createCatalogScopeSyncStateRuntime({
         continue;
       }
 
-      const run = await toCatalogSyncRun(candidate);
+      const run = await toCatalogSyncRun(candidate, context);
       if (run.status === "queued" || run.status === "running") {
         return run;
       }
@@ -479,12 +479,17 @@ export function createCatalogScopeSyncStateRuntime({
     );
   }
 
-  async function toCatalogSyncRun(job: CatalogSyncRunDurableJobRecord): Promise<CatalogSyncRun> {
+  async function toCatalogSyncRun(
+    job: CatalogSyncRunDurableJobRecord,
+    context: EventStoreContext,
+  ): Promise<CatalogSyncRun> {
     const childLinks = job.result?.childJobs ?? [];
     const childJobs = await Promise.all(
       childLinks.map(async (link): Promise<CatalogSyncRunChildJob> => {
         const childJob = link.childJobId ? await integrationJobStore.get(link.childJobId) : null;
-        const jobSnapshot = childJob ? toSourceObservationIntegrationJob(childJob) : null;
+        // Settled reuse carries completion on the link, not access to another actor's job.
+        const jobSnapshot =
+          childJob && jobMatchesContext(childJob, context) ? toSourceObservationIntegrationJob(childJob) : null;
         return {
           ...link,
           status: catalogSyncRunChildStatus(link, jobSnapshot),
@@ -711,7 +716,7 @@ export function createCatalogSyncRunFanoutRuntime({
     }
 
     parentRecord = await completeCatalogSyncRunFanout(parentRecord, childJobs);
-    const run = await toCatalogSyncRun(parentRecord);
+    const run = await toCatalogSyncRun(parentRecord, input.context);
     await recordCatalogScopeSyncStateForRun(run, new Date().toISOString());
     return run;
   }

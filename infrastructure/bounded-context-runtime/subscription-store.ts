@@ -173,6 +173,24 @@ export async function loadSubscriptionCheckpoint(
   return row ? parseGlobalPosition(String(row.last_global_position)) : null;
 }
 
+// Only delegated passes need writer identity. Keep ordinary status refresh unchanged.
+export async function loadSubscriptionWriterReceipt(db: PgQueryable, checkpointKey: string) {
+  const { rows } = await db.query<{
+    position: string;
+    marker: string | null;
+    owner: string | null;
+    token: string | null;
+  }>(
+    `SELECT checkpoint.last_global_position::text AS position,
+            recovery.last_global_position::text AS marker,
+            checkpoint.lease_owner_id AS owner, checkpoint.lease_fencing_token::text AS token
+     ${subscriptionCheckpointRecoveryJoinSql}
+     WHERE checkpoint.checkpoint_key = $1`,
+    [checkpointKey],
+  );
+  return rows[0];
+}
+
 export async function loadSubscriptionCheckpointRecoveryState(
   db: PgQueryable,
   checkpointKey: string,

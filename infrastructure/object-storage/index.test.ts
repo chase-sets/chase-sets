@@ -55,6 +55,19 @@ describe("object storage adapters", () => {
     await expect(storage.getObject("catalog/items/cat_test/product-image/high.webp")).resolves.toBeNull();
   });
 
+  it("trims every trailing slash from the public base URL", async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "chase-sets-assets-"));
+    tempDirs.push(rootDir);
+    const storage = createFilesystemObjectStorage({
+      rootDir,
+      publicBaseUrl: "http://assets.test/catalog-assets///",
+    });
+
+    await expect(
+      storage.putObject({ key: "catalog/a b.webp", body: new Uint8Array([1]), contentType: "image/webp" }),
+    ).resolves.toEqual({ key: "catalog/a b.webp", publicUrl: "http://assets.test/catalog-assets/catalog/a%20b.webp" });
+  });
+
   it("rejects filesystem traversal keys", async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), "chase-sets-assets-"));
     tempDirs.push(rootDir);

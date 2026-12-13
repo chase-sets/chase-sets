@@ -29,4 +29,11 @@ export type { DiscoveryServices } from "./support/runtime-support/services";
 export { queryVocabularyPolicy } from "./features/search/domain/query-vocabulary-policy";
 
 export { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
+export { createDiscoverySearchHostPorts } from "./support/runtime-support/search-host-ports";
+export {
+  createGoogleShoppingJobRunners,
+  createGoogleShoppingScheduledRunners,
+  type GoogleShoppingWorkerPorts,
+} from "./support/runtime-support/google-shopping-worker-jobs";
 export { createDiscoveryPolicyConsoleSource } from "./support/runtime-support/policy-console-source";
+export { createDiscoveryDurableJobRetentionTasks } from "./support/runtime-support/google-shopping-worker-jobs";

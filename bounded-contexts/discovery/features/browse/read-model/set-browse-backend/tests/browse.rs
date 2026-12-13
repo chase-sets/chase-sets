@@ -1,0 +1,284 @@
+use chase_sets_discovery_set_browse::{
+    GridResult, ReferenceBatch, ReferenceRecord, SetBrowseError, SetBrowseReads, SetGrid,
+    SetLookup, SetRecord, browse_set,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Call {
+    Lookup(String),
+    Batch(Vec<String>),
+    Grid,
+}
+
+#[derive(Default)]
+struct Fixture {
+    calls: Vec<Call>,
+    set: Option<SetRecord>,
+    graph: HashMap<String, ReferenceRecord>,
+    total: Option<usize>,
+    fail_batch: bool,
+}
+
+impl SetBrowseReads for Fixture {
+    type Item = &'static str;
+    type Error = &'static str;
+
+    async fn lookup_set(&mut self, read: SetLookup<'_>) -> Result<Option<SetRecord>, Self::Error> {
+        assert_eq!(read.type_keys(), ["set", "expansion"]);
+        assert!(
+            read.statement()
+                .contains("redirect.entity_kind = 'reference-record'")
+        );
+        assert!(
+            read.statement()
+                .contains("record.type_key = ANY($2::text[])")
+        );
+        assert!(
+            read.statement()
+                .contains("ORDER BY (record.slug = $1) DESC\n     LIMIT 1")
+        );
+        self.calls.push(Call::Lookup(read.slug.into()));
+        Ok(self.set.take())
+    }
+
+    async fn reference_batch(
+        &mut self,
+        read: ReferenceBatch<'_>,
+    ) -> Result<Vec<ReferenceRecord>, Self::Error> {
+        assert!(
+            read.statement()
+                .ends_with("WHERE reference_record_id = ANY($1)")
+        );
+        self.calls.push(Call::Batch(read.ids.to_vec()));
+        if self.fail_batch {
+            return Err("synthetic reference read failed");
+        }
+        Ok(read
+            .ids
+            .iter()
+            .filter_map(|id| self.graph.remove(id))
+            .collect())
+    }
+
+    async fn search_grid(
+        &mut self,
+        read: SetGrid<'_>,
+    ) -> Result<GridResult<Self::Item>, Self::Error> {
+        assert_eq!(
+            read,
+            SetGrid {
+                reference_id: "ref_set",
+                type_key: "expansion",
+                status: "active",
+                limit: 60,
+                include_total: true,
+                load_facets: false,
+                load_market_summaries: true,
+            },
+        );
+        self.calls.push(Call::Grid);
+        Ok(GridResult {
+            total: self.total,
+            items: vec!["item-2", "item-1"],
+        })
+    }
+}
+
+fn set(status: &str, attributes: Value) -> SetRecord {
+    SetRecord {
+        reference_record_id: "ref_set".into(),
+        type_key: "expansion".into(),
+        key: "new".into(),
+        slug: "new-set".into(),
+        name: "New Set".into(),
+        attributes,
+        status: status.into(),
+        updated_at: "2026-11-30 00:00:00+00".into(),
+    }
+}
+
+fn node(id: &str, type_key: &str, name: &str, edges: &[&str]) -> (String, ReferenceRecord) {
+    (
+        id.into(),
+        ReferenceRecord {
+            reference_record_id: id.into(),
+            type_key: type_key.into(),
+            name: name.into(),
+            relationships: Value::Array(
+                edges.iter().map(|id| json!({"referenceId": id})).collect(),
+            ),
+        },
+    )
+}
+
+#[tokio::test]
+async fn keeps_404_inputs_and_reference_errors_from_running_the_grid() {
+    for selected in [
+        None,
+        Some(set("draft", json!({}))),
+        Some(set("archived", json!({}))),
+    ] {
+        let mut fixture = Fixture {
+            set: selected,
+            ..Fixture::default()
+        };
+        assert!(browse_set(&mut fixture, "old-set").await.unwrap().is_none());
+        assert_eq!(fixture.calls, [Call::Lookup("old-set".into())]);
+    }
+
+    let mut fixture = Fixture {
+        set: Some(set("active", json!({}))),
+        fail_batch: true,
+        ..Fixture::default()
+    };
+    assert_eq!(
+        browse_set(&mut fixture, "old-set").await.unwrap_err(),
+        SetBrowseError::Read("synthetic reference read failed")
+    );
+    assert_eq!(
+        fixture.calls,
+        [
+            Call::Lookup("old-set".into()),
+            Call::Batch(vec!["ref_set".into()])
+        ]
+    );
+}
+
+#[tokio::test]
+async fn refuses_a_null_relationship_before_reading_the_grid() {
+    let (root, mut record) = node("ref_set", "expansion", "New Set", &[]);
+    record.relationships = json!([null]);
+    let mut fixture = Fixture {
+        set: Some(set("active", json!({}))),
+        graph: HashMap::from([(root, record)]),
+        ..Fixture::default()
+    };
+    assert_eq!(
+        browse_set(&mut fixture, "new-set").await.unwrap_err(),
+        SetBrowseError::NullRelationship
+    );
+    assert_eq!(
+        fixture.calls,
+        [
+            Call::Lookup("new-set".into()),
+            Call::Batch(vec!["ref_set".into()])
+        ]
+    );
+}
+
+#[tokio::test]
+async fn uses_the_resolved_reference_for_the_grid_and_serializes_the_original_wire_fields() {
+    let mut fixture = Fixture {
+        set: Some(set(
+            "active",
+            serde_json::from_str(
+                r#"{
+            "z-set-code":"  ABC ", "abbreviation":"second", "release-date":" 2026-11-30 ",
+            "card-count":" 24 ", "printed-card-count":99
+        }"#,
+            )
+            .unwrap(),
+        )),
+        graph: HashMap::from([
+            node(
+                "ref_set",
+                "expansion",
+                "New Set",
+                &["leaf", "near", "missing", "near"],
+            ),
+            node("leaf", "series", "Series", &["deep", "ref_set"]),
+            node("near", "product-line", "Nearest Game", &["ref_set"]),
+            node("deep", "product-line", "Deeper Game", &[]),
+        ]),
+        total: Some(68),
+        ..Fixture::default()
+    };
+
+    let result = browse_set(&mut fixture, "old-set").await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(result).unwrap(),
+        json!({
+            "reference_record_id":"ref_set", "type_key":"expansion", "key":"new",
+            "slug":"new-set", "name":"New Set", "code":"  ABC ", "game":"Nearest Game",
+            "release_date":" 2026-11-30 ", "reference_card_count":24, "status":"active",
+            "item_count":68, "items":["item-2","item-1"], "updated_at":"2026-11-30 00:00:00+00",
+        })
+    );
+    assert_eq!(
+        fixture.calls,
+        [
+            Call::Lookup("old-set".into()),
+            Call::Batch(vec!["ref_set".into()]),
+            Call::Batch(vec!["leaf".into(), "near".into(), "missing".into()]),
+            Call::Batch(vec!["deep".into()]),
+            Call::Grid,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn caps_reference_expansion_and_falls_back_to_page_count_only_without_a_total() {
+    for (total, expected) in [(None, 2), (Some(0), 0)] {
+        let mut fixture = Fixture {
+            set: Some(set("active", json!([]))),
+            graph: HashMap::from([
+                node("ref_set", "expansion", "New Set", &["a"]),
+                node("a", "series", "A", &["b"]),
+                node("b", "series", "B", &["c"]),
+                node("c", "series", "C", &["d"]),
+                node("d", "series", "D", &["too-far"]),
+                node("too-far", "product-line", "Out of range", &[]),
+            ]),
+            total,
+            ..Fixture::default()
+        };
+        let result = browse_set(&mut fixture, "new-set").await.unwrap().unwrap();
+        assert_eq!(result.item_count, expected);
+        assert_eq!(
+            (
+                result.game,
+                result.code,
+                result.release_date,
+                result.reference_card_count
+            ),
+            (None, None, None, None)
+        );
+        assert_eq!(fixture.calls.len(), 7);
+        assert_eq!(fixture.calls[5], Call::Batch(vec!["d".into()]));
+        assert_eq!(fixture.calls[6], Call::Grid);
+        assert!(fixture.graph.contains_key("too-far"));
+    }
+}
+
+#[tokio::test]
+async fn preserves_js_string_and_safe_integer_attribute_rules() {
+    for (card_count, expected) in [
+        (json!(4.0), Some(4)),
+        (json!("\u{feff}00004\u{00a0}"), Some(4)),
+        (json!("9007199254740991"), Some(9_007_199_254_740_991)),
+        (json!("9007199254740992"), None),
+        (json!("\u{0085}4"), None),
+        (json!("1e3"), None),
+        (json!(2.5), None),
+        (json!(0), None),
+        (json!(true), None),
+        (json!(null), None),
+    ] {
+        let mut fixture = Fixture {
+            set: Some(set(
+                "active",
+                json!({
+                    "abbreviation":"\u{feff}", "code":2, "provider-set-code":"provider",
+                    "release-date":"\u{feff}", "card-count":card_count, "printed-card-count":50,
+                }),
+            )),
+            ..Fixture::default()
+        };
+        let result = browse_set(&mut fixture, "new-set").await.unwrap().unwrap();
+        assert_eq!(result.reference_card_count, expected);
+        assert_eq!(result.code.as_deref(), Some("provider"));
+        assert_eq!(result.release_date, None);
+    }
+}

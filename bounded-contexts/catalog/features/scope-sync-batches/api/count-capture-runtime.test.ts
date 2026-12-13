@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { readCountCaptureEvidence } from "./count-capture-lifecycle";
+import { captureEvidenceCases } from "./count-capture-evidence-cases.test-support";
 import { pageOneEvidence } from "../tests/count-capture-planner-fixture";
 import { captureCountsFixture } from "../tests/count-capture-counts-fixture";
 import { captureSession } from "../tests/count-capture-session-fixture";
@@ -34,6 +35,14 @@ async function close(
 }
 
 describe("capture reads and freeze", () => {
+  it.each(captureEvidenceCases())("matches the native retained ledger contract: $name", async (scenario) => {
+    const query = vi.fn();
+    for (const rows of scenario.responses) query.mockResolvedValueOnce({ rows });
+    const quote = scenario.quote as Parameters<typeof readCountCaptureEvidence>[2];
+    expect(await readCountCaptureEvidence({ query } as PgQueryable, scenario.slot, quote)).toEqual(scenario.expected);
+    expect(query.mock.calls.map(([, params]) => params)).toEqual(scenario.expectedBindings);
+  });
+
   it.each(["overflow", "malformed-result", "uncommitted-result"] as const)(
     "local evidence %s is bounded unknown, not a truncated complete projection",
     async (mode) => {

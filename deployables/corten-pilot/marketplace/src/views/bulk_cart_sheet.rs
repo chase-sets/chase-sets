@@ -55,7 +55,13 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
         match sheet {
             None => <dialog id={BulkCartId} class={Dialog}></dialog>,
             Some(sheet) => {
-                <dialog class={Dialog} id={BulkCartId} aria-labelledby={TITLE} open on:connect={corten_ui::dialog::modal(target)}>
+                <dialog
+                    class={Dialog}
+                    id={BulkCartId}
+                    aria-labelledby={TITLE}
+                    open
+                    on:connect={corten_ui::dialog::modal(target, signal)}
+                >
                     <div class={Head}>
                         <h2 class={Title} id={TITLE}>
                             if partial.is_some() { {t.page_bulk_added_title()} } else { {t.page_bulk_preview_title()} }

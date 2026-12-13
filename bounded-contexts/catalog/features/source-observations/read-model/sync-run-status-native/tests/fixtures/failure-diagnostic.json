@@ -1,0 +1,63 @@
+[
+  {
+    "diagnostic": "a synthetic JSON parser failure",
+    "transportReason": null,
+    "expected": "Scope Sync Run ended partial: mtgjson / mtgjson:mtg:single-card:reference-data (partial, 1 failed)."
+  },
+  {
+    "diagnostic": "a known-safe HTTP status",
+    "transportReason": "MTGJSON request failed with HTTP 503.",
+    "expected": "MTGJSON request failed with HTTP 503."
+  },
+  {
+    "diagnostic": "an HTTP status followed by unclassified text",
+    "transportReason": "MTGJSON request failed with HTTP 503. SYNTHDATA",
+    "expected": "Scope Sync Run ended partial: mtgjson / mtgjson:mtg:single-card:reference-data (partial, 1 failed)."
+  },
+  {
+    "diagnostic": "a Scrydex normalization failure with a provider-valued detail",
+    "providerKey": "scrydex",
+    "transportReason": "Catalog provider 'scrydex' source observation normalization failed at normalizedObservation.fields.cardNumber: SYNTHDATA https://provider.invalid/card.",
+    "expected": "source-observation-normalization-failed: normalizedObservation.fields.cardNumber"
+  },
+  {
+    "diagnostic": "a Scrydex external-reference failure",
+    "providerKey": "scrydex",
+    "transportReason": "Catalog provider 'scrydex' source observation normalization failed at normalizedObservation.fields.externalCatalogItemReferences.0.externalKey: SYNTHDATA",
+    "expected": "source-observation-normalization-failed: normalizedObservation.fields.externalCatalogItemReferences"
+  },
+  {
+    "diagnostic": "a Scrydex failure with an unclassified provider-valued path",
+    "providerKey": "scrydex",
+    "transportReason": "Catalog provider 'scrydex' source observation normalization failed at normalizedObservation.fields.SYNTHDATA.",
+    "expected": "Scope Sync Run ended partial: scrydex / scrydex:lorcana:single-card:source-observation-import (partial, 1 failed)."
+  },
+  {
+    "diagnostic": "the global extension-unavailable reason before a run HTTP status",
+    "runError": "Scryfall request failed with HTTP 503.",
+    "jobError": "extension-unavailable",
+    "transportReason": "MTGJSON request failed with HTTP 500.",
+    "expected": "extension-unavailable"
+  },
+  {
+    "diagnostic": "a run HTTP status before a terminal child code",
+    "runError": "Scryfall request failed with HTTP 503.",
+    "jobError": "provider-response-unqualified",
+    "transportReason": "MTGJSON request failed with HTTP 500.",
+    "expected": "Scryfall request failed with HTTP 503."
+  },
+  {
+    "diagnostic": "an exact child code before a link HTTP status",
+    "linkError": "Scryfall request failed with HTTP 404.",
+    "jobError": "extension-request-stale",
+    "transportReason": "MTGJSON request failed with HTTP 500.",
+    "expected": "extension-request-stale"
+  },
+  {
+    "diagnostic": "the link HTTP status before the job and outcome HTTP statuses",
+    "linkError": "Scryfall request failed with HTTP 404.",
+    "jobError": "LorcanaJSON request failed with HTTP 503.",
+    "transportReason": "MTGJSON request failed with HTTP 500.",
+    "expected": "Scryfall request failed with HTTP 404."
+  }
+]

@@ -838,6 +838,63 @@ export async function reapStaleProjectionOperations(
   }
 }
 
+// A native receipt arrives after release. Lock the persistent high-water row,
+// not the (now absent) lease, through publication of both status records.
+export function createProjectionReceiptPublisher(db: PgQueryable) {
+  return async (
+    input: Readonly<{
+      runnerName: string;
+      ownerId: string;
+      fencingToken: bigint;
+      processed: number;
+      status: import("@chase-sets/bounded-context-runtime").ContextProjectionGroupStatus;
+    }>,
+  ) => {
+    const { runnerName, ownerId, fencingToken, processed, status } = input;
+    const degraded = status.blockedStreamCount > 0 || status.poisonEventCount > 0;
+    const result = await db.query(
+      `WITH current_fence AS (
+         SELECT fencing_token FROM platform_control_lease_fencing_tokens
+         WHERE lease_name = 'projection-group:' || $1 AND fencing_token = $3::bigint
+         FOR UPDATE
+       ), recorded AS (
+         INSERT INTO platform_runner_statuses
+           (runner_name, runner_kind, owner_id, fencing_token, state, last_processed, last_error, last_ran_at, updated_at)
+         SELECT $1, 'projection-group', $2, fencing_token, $4, $5, $6, now(), now() FROM current_fence
+         ON CONFLICT (runner_name) DO UPDATE SET
+           runner_kind=EXCLUDED.runner_kind, owner_id=EXCLUDED.owner_id, fencing_token=EXCLUDED.fencing_token,
+           state=EXCLUDED.state, last_processed=EXCLUDED.last_processed, last_error=EXCLUDED.last_error,
+           last_ran_at=now(), updated_at=now()
+         WHERE platform_runner_statuses.fencing_token IS NULL
+            OR platform_runner_statuses.fencing_token < EXCLUDED.fencing_token
+         RETURNING fencing_token
+       )
+       INSERT INTO platform_projection_status_snapshots
+         (projection_key, target_context_name, projection_name, runner_name, owner_id, fencing_token, status, updated_at)
+       SELECT $1, $7, $8, $1, $2, fencing_token, $9::jsonb, now() FROM recorded
+       ON CONFLICT (projection_key) DO UPDATE SET
+         owner_id=EXCLUDED.owner_id, fencing_token=EXCLUDED.fencing_token, status=EXCLUDED.status, updated_at=now()
+       WHERE platform_projection_status_snapshots.fencing_token IS NULL
+          OR platform_projection_status_snapshots.fencing_token < EXCLUDED.fencing_token
+       RETURNING fencing_token`,
+      [
+        runnerName,
+        ownerId,
+        String(fencingToken),
+        degraded ? "degraded" : processed > 0 ? "running" : "caught-up",
+        processed,
+        degraded
+          ? `Projection has ${status.blockedStreamCount} blocked stream(s) and ${status.poisonEventCount} poison event(s).`
+          : null,
+        status.targetContextName,
+        status.projectionName,
+        JSON.stringify(status),
+      ],
+    );
+    return result.rows.length === 1;
+  };
+}
+
 export function createPostgresPlatformControlPlane(
   db: PgTransactionalPool,
   options: Readonly<{ lifecycle?: RuntimeLifecycleRegistry }> = {},

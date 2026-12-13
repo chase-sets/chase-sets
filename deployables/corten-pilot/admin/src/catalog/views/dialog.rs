@@ -44,7 +44,7 @@ pub fn CatalogDialog<'a, I: Id + AttrValue + Copy, C: Render>(
             id={id}
             aria-labelledby={&heading}
             open={open}
-            on:connect={corten_ui::dialog::modal(target)}
+            on:connect={corten_ui::dialog::modal(target, signal)}
             on:corten:error={corten_ui::dialog::failed(event, target, said)}
         >
             <header class={Head}>

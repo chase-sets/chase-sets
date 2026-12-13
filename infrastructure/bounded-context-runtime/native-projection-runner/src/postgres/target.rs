@@ -1,0 +1,453 @@
+use super::{Error, Handler, Projection, Session};
+use crate::{Cascades, Fact};
+use chase_sets_bounded_context_runtime::*;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+use tokio_postgres::{Row, types::ToSql};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Idle,
+    Open,
+    Uncertain,
+}
+pub(crate) struct Target<'a, P> {
+    session: Session,
+    projection: P,
+    generation_sql: String,
+    begin_sql: String,
+    deadline: Option<Instant>,
+    state: State,
+    generation: i64,
+    active: &'a dyn Fn() -> bool,
+}
+impl<'a, P: Projection> Target<'a, P> {
+    pub(super) async fn new(
+        session: Session,
+        active: &'a dyn Fn() -> bool,
+        projection: P,
+    ) -> Result<Self, Error> {
+        let generation_sql = P::REPLAY.generation_sql().ok_or(Error::Identity)?;
+        let generation = Self::generation(&session, &generation_sql).await?;
+        Ok(Self {
+            session,
+            projection,
+            generation_sql,
+            begin_sql: P::REPLAY.begin_sql(),
+            deadline: None,
+            state: State::Idle,
+            generation,
+            active,
+        })
+    }
+    async fn generation(s: &Session, sql: &str) -> Result<i64, Error> {
+        s.db.client()
+            .query_opt(sql, &[])
+            .await
+            .map_err(|_| Error::Generation)?
+            .and_then(|r| r.try_get(0).ok())
+            .filter(|g| *g > 0)
+            .ok_or(Error::Generation)
+    }
+    pub fn drained(&self) -> bool {
+        self.state == State::Idle
+    }
+    fn guard(&self) -> Result<(), Error> {
+        if !(self.active)() {
+            Err(Error::Lease)
+        } else if self.state == State::Uncertain {
+            Err(Error::Drain)
+        } else {
+            Ok(())
+        }
+    }
+    async fn exec(&self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {
+        self.guard()?;
+        if self.state != State::Open {
+            return Err(Error::State);
+        }
+        self.session
+            .db
+            .client()
+            .execute(s, p)
+            .await
+            .map_err(|_| Error::Database)
+    }
+    pub async fn recovery(&self, s: &str, k: &str) -> Result<Option<CheckpointRecoveryRow>, Error> {
+        self.guard()?;
+        self.session
+            .db
+            .client()
+            .query_opt(s, &[&k])
+            .await
+            .map_err(|_| Error::Recovery)?
+            .map(|r| {
+                Ok(CheckpointRecoveryRow {
+                    last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
+                    recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
+                })
+            })
+            .transpose()
+    }
+    async fn start(&mut self) -> Result<(), Error> {
+        self.guard()?;
+        if self.state != State::Idle {
+            return Err(Error::State);
+        }
+        self.state = State::Uncertain;
+        self.deadline = P::REPLAY
+            .transaction_seconds
+            .map(|seconds| Instant::now() + Duration::from_secs(seconds.get().into()));
+        self.session
+            .db
+            .client()
+            .batch_execute(&self.begin_sql)
+            .await
+            .map_err(|_| Error::Drain)?;
+        self.state = State::Open;
+        if Self::generation(&self.session, &self.generation_sql).await? != self.generation {
+            return Err(Error::Generation);
+        }
+        if load_checkpoint_recovery_state(P::REPLAY.checkpoint, async |s, k| {
+            self.recovery(s, k).await
+        })
+        .await
+        .map_err(|_| Error::Recovery)?
+        .recovery_required
+        {
+            return Err(Error::Recovery);
+        }
+        self.guard()
+    }
+    async fn finish(&mut self) -> Result<(), Error> {
+        self.guard()?;
+        if self.state != State::Open {
+            return Err(Error::State);
+        }
+        self.state = State::Uncertain;
+        self.session
+            .db
+            .client()
+            .batch_execute("COMMIT")
+            .await
+            .map_err(|_| Error::Drain)?;
+        self.state = State::Idle;
+        Ok(())
+    }
+    async fn undo(&mut self) -> Result<(), Error> {
+        match self.state {
+            State::Idle => Ok(()),
+            State::Uncertain => Err(Error::Drain),
+            State::Open => {
+                self.state = State::Uncertain;
+                self.session
+                    .db
+                    .client()
+                    .batch_execute("ROLLBACK")
+                    .await
+                    .map_err(|_| Error::Drain)?;
+                self.state = State::Idle;
+                Ok(())
+            }
+        }
+    }
+    async fn write(&mut self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<(), Error> {
+        if self.state == State::Open {
+            return self.exec(s, p).await.map(|_| ());
+        }
+        let r = async {
+            self.start().await?;
+            self.exec(s, p).await?;
+            self.finish().await
+        }
+        .await;
+        if r.is_err() {
+            self.undo().await?
+        }
+        r
+    }
+
+    async fn project(
+        &self,
+        row: &Fact,
+        bounded: bool,
+    ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
+        self.guard()?;
+        if self.state != State::Open {
+            return Err(Error::State);
+        }
+        let mut handler = Handler::new(
+            self.session.db.client(),
+            self.active,
+            self.deadline,
+            &row.id,
+            &P::REPLAY,
+            bounded,
+        );
+        self.projection.apply(&mut handler, row).await?;
+        handler.finish()
+    }
+}
+impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
+    type Error = Error;
+    async fn begin(&mut self) -> Result<(), Error> {
+        self.start().await
+    }
+    async fn commit(&mut self) -> Result<(), Error> {
+        self.finish().await
+    }
+    async fn rollback(&mut self) -> Result<(), Error> {
+        self.undo().await
+    }
+    async fn apply(&mut self, e: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
+        self.project(e, true).await.map(|(progress, _)| progress)
+    }
+    async fn ledger(&mut self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
+        self.guard()?;
+        if self.state != State::Open {
+            return Err(Error::State);
+        }
+        let sql = op.statement();
+        use ApplicationOperation::*;
+        let status = |row: Option<Row>| {
+            row.map(|r| r.try_get(0))
+                .transpose()
+                .map(ApplicationReply::Status)
+                .map_err(|_| Error::Database)
+        };
+        Ok(match op {
+            Insert {
+                key,
+                event: e,
+                lease: l,
+            } => {
+                return status(
+                    self.session
+                        .db
+                        .client()
+                        .query_opt(
+                            sql,
+                            &[
+                                &key,
+                                &e.id,
+                                &e.stream_id,
+                                &e.stream_version,
+                                &e.global_position,
+                                &e.event_type,
+                                &l.owner_id,
+                                &l.fencing_token,
+                            ],
+                        )
+                        .await
+                        .map_err(|_| Error::Database)?,
+                );
+            }
+            Lock { key, event_id } => {
+                return status(
+                    self.session
+                        .db
+                        .client()
+                        .query_opt(sql, &[&key, &event_id])
+                        .await
+                        .map_err(|_| Error::Database)?,
+                );
+            }
+            Reclaim {
+                key,
+                event_id,
+                lease: l,
+            } => ApplicationReply::Affected(
+                self.exec(sql, &[&key, &event_id, &l.owner_id, &l.fencing_token])
+                    .await?,
+            ),
+            Complete {
+                key,
+                event_id,
+                token,
+                completion: c,
+            } => ApplicationReply::Affected(
+                self.exec(
+                    sql,
+                    &[
+                        &key,
+                        &event_id,
+                        &c.status(),
+                        &c.error_message(),
+                        &token,
+                        &c.output_positions(),
+                    ],
+                )
+                .await?,
+            ),
+            ClearCascade { key, event_id } => {
+                ApplicationReply::Affected(self.exec(sql, &[&key, &event_id]).await?)
+            }
+        })
+    }
+}
+impl<P: Projection> SubscriptionStreamTarget<Fact> for Target<'_, P> {
+    async fn read_blocked_stream(
+        &mut self,
+        s: &'static str,
+        key: &str,
+        id: &str,
+    ) -> Result<Option<BlockedStreamRow>, Error> {
+        self.guard()?;
+        self.session
+            .db
+            .client()
+            .query_opt(s, &[&key, &id])
+            .await
+            .map_err(|_| Error::Database)?
+            .map(|r| {
+                Ok(BlockedStreamRow {
+                    projection_key: r.try_get(0)?,
+                    stream_id: r.try_get(1)?,
+                    first_blocked_global_position: r.try_get(2)?,
+                    first_blocked_stream_version: r.try_get(3)?,
+                    last_seen_global_position: r.try_get(4)?,
+                    deferred_event_count: i64::from(r.try_get::<_, i32>(5)?),
+                    state: r.try_get(6)?,
+                })
+            })
+            .transpose()
+            .map_err(|_: tokio_postgres::Error| Error::Database)
+    }
+    async fn record_deferred(
+        &mut self,
+        s: &'static str,
+        k: &str,
+        id: &str,
+        pos: i64,
+        version: i64,
+    ) -> Result<(), Error> {
+        self.write(s, &[&k, &id, &pos, &version]).await
+    }
+}
+impl<P: Projection> SubscriptionBatchTarget<Fact> for Target<'_, P> {
+    async fn blocked_streams(
+        &mut self,
+        s: &'static str,
+        k: &str,
+        ids: &[&str],
+    ) -> Result<HashSet<String>, Error> {
+        self.guard()?;
+        let ids = ids
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.session
+            .db
+            .client()
+            .query(s, &[&k, &ids])
+            .await
+            .map_err(|_| Error::Database)?
+            .iter()
+            .map(|r| r.try_get(0).map_err(|_| Error::Database))
+            .collect()
+    }
+    async fn defer(
+        &mut self,
+        s: &'static str,
+        k: &str,
+        e: ApplicationEvent<'_>,
+    ) -> Result<(), Error> {
+        self.record_deferred(s, k, e.stream_id, e.global_position, e.stream_version)
+            .await
+    }
+    async fn apply_in_page(
+        &mut self,
+        e: &Fact,
+        bounded: bool,
+    ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
+        self.project(e, bounded).await
+    }
+}
+impl<P: Projection> SubscriptionPoisonTarget<Fact> for Target<'_, P> {
+    async fn upsert_poison_event(
+        &mut self,
+        s: &'static str,
+        p: SubscriptionPoison<'_>,
+        e: ApplicationEvent<'_>,
+    ) -> Result<(), Error> {
+        self.write(
+            s,
+            &[
+                &p.projection_key,
+                &e.id,
+                &p.projection_name,
+                &p.target_context_name,
+                &p.source_context_name,
+                &p.subscription_version,
+                &e.stream_id,
+                &e.stream_version,
+                &e.event_type,
+                &e.global_position,
+                &p.message,
+                &p.stack,
+            ],
+        )
+        .await
+    }
+    async fn upsert_poison_blocked_stream(
+        &mut self,
+        s: &'static str,
+        k: &str,
+        id: &str,
+        pos: i64,
+        ver: i64,
+    ) -> Result<(), Error> {
+        self.write(s, &[&k, &id, &pos, &ver]).await
+    }
+}
+impl<P: Projection> SubscriptionPageTarget<Fact> for Target<'_, P> {
+    async fn write_checkpoint(&mut self, op: CheckpointOperation<'_>) -> Result<u64, Error> {
+        let s = op.statement();
+        match op {
+            CheckpointOperation::Begin => self.start().await.map(|_| 0),
+            CheckpointOperation::Commit => self.finish().await.map(|_| 0),
+            CheckpointOperation::Rollback => self.undo().await.map(|_| 0),
+            CheckpointOperation::Lock(k) => self.exec(s, &[&k]).await,
+            CheckpointOperation::Save(b) => {
+                self.exec(
+                    s,
+                    &[
+                        &b.key,
+                        &b.projection,
+                        &b.source_context,
+                        &b.subscription_version,
+                        &b.global_position,
+                        &b.owner,
+                        &b.fencing_token,
+                    ],
+                )
+                .await
+            }
+        }
+    }
+    async fn read_application_age_ms(
+        &mut self,
+        sql: &'static str,
+        key: &str,
+        event: &str,
+    ) -> Result<Option<f64>, Error> {
+        self.guard()?;
+        if matches!(P::REPLAY.cascades, Cascades::Disabled)
+            && P::REPLAY.checkpoint_stride.get() != 1
+        {
+            return Err(Error::State);
+        }
+        // EXTRACT returns numeric; use the runtime's statement with a float8 projection.
+        let query = format!("SELECT age_ms::float8 FROM ({sql}) AS elapsed");
+        self.session
+            .db
+            .client()
+            .query_opt(&query, &[&key, &event])
+            .await
+            .map_err(|_| Error::Database)?
+            .map(|row| row.try_get(0).map_err(|_| Error::Database))
+            .transpose()
+    }
+}

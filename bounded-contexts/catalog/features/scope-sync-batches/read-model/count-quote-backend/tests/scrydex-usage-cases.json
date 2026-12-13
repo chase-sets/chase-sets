@@ -1,0 +1,147 @@
+{
+  "base": {
+    "period_start": "1970-01-01T00:00:00Z",
+    "period_end": "1970-01-02T00:00:00Z",
+    "credits_remaining": 10,
+    "total_credits_consumed": 90,
+    "overage_credits_consumed": 0
+  },
+  "cases": [
+    {
+      "name": "inclusive low threshold",
+      "at": 3600000,
+      "patch": {},
+      "balances": [100, 10, 90, 0],
+      "state": "Low",
+      "period": [0, 86400000, 0]
+    },
+    {
+      "name": "above threshold",
+      "at": 3600000,
+      "patch": { "credits_remaining": 11 },
+      "balances": [101, 11, 90, 0],
+      "state": "Available",
+      "period": [0, 86400000, 0]
+    },
+    {
+      "name": "exhausted overrides allowance",
+      "at": 3600000,
+      "patch": { "credits_remaining": 0 },
+      "balances": [90, 0, 90, 0],
+      "state": "Exhausted",
+      "period": [0, 86400000, 0]
+    },
+    {
+      "name": "overage suppresses derived allowance",
+      "at": 3600000,
+      "patch": { "overage_credits_consumed": 9 },
+      "balances": [null, 10, 90, 9],
+      "state": "Available",
+      "period": [0, 86400000, 9]
+    },
+    {
+      "name": "unreported overage is not zero",
+      "at": 3600000,
+      "patch": { "overage_credits_consumed": null },
+      "balances": [null, 10, 90, null],
+      "state": "Available",
+      "period": null
+    },
+    {
+      "name": "exclusive rollover instant",
+      "at": 86400000,
+      "patch": {},
+      "balances": [null, null, null, null],
+      "state": "Unknown",
+      "period": null
+    },
+    {
+      "name": "inclusive checked offset start",
+      "at": 0,
+      "patch": { "period_start": "1969-12-31T19:00:00-05:00" },
+      "balances": [100, 10, 90, 0],
+      "state": "Low",
+      "period": [0, 86400000, 0]
+    },
+    {
+      "name": "minute-only offset start is not accounting evidence",
+      "at": 0,
+      "patch": { "period_start": "1969-12-31T19:00-05:00" },
+      "balances": [100, 10, 90, 0],
+      "state": "Low",
+      "period": null
+    },
+    {
+      "name": "starts in the future",
+      "at": -1,
+      "patch": {},
+      "balances": [null, null, null, null],
+      "state": "Unknown",
+      "period": null
+    },
+    {
+      "name": "millisecond precision is truncated",
+      "at": 123,
+      "patch": { "period_start": "1970-01-01T00:00:00.1239Z", "period_end": "1970-01-01T00:01:00Z" },
+      "balances": [100, 10, 90, 0],
+      "state": "Low",
+      "period": [123, 60000, 0]
+    },
+    {
+      "name": "minute-only Z end is not accounting evidence",
+      "at": 0,
+      "patch": { "period_end": "1970-01-01T00:01Z" },
+      "balances": [100, 10, 90, 0],
+      "state": "Low",
+      "period": null
+    },
+    {
+      "name": "date-only balance is not accounting evidence",
+      "at": 0,
+      "patch": { "period_start": "1970-01-01" },
+      "balances": [100, 10, 90, 0],
+      "state": "Low",
+      "period": null
+    },
+    {
+      "name": "malformed period",
+      "at": 0,
+      "patch": { "period_start": "not a date" },
+      "balances": [null, null, null, null],
+      "state": "Unknown",
+      "period": null
+    },
+    {
+      "name": "numeric strings and fractional counts",
+      "at": 3600000,
+      "patch": { "credits_remaining": "10", "total_credits_consumed": 0.8, "overage_credits_consumed": -1 },
+      "balances": [null, null, null, null],
+      "state": "Unknown",
+      "period": null
+    },
+    {
+      "name": "integral decimal wire number",
+      "at": 3600000,
+      "patch": { "credits_remaining": 1e1 },
+      "balances": [100, 10, 90, 0],
+      "state": "Low",
+      "period": [0, 86400000, 0]
+    },
+    {
+      "name": "unsafe allowance sum",
+      "at": 3600000,
+      "patch": { "total_credits_consumed": 9007199254740990, "credits_remaining": 2 },
+      "balances": [null, 2, 9007199254740990, 0],
+      "state": "Available",
+      "period": [0, 86400000, 0]
+    },
+    {
+      "name": "unsafe provider counter",
+      "at": 3600000,
+      "patch": { "credits_remaining": 9007199254740992 },
+      "balances": [null, null, 90, 0],
+      "state": "Unknown",
+      "period": [0, 86400000, 0]
+    }
+  ]
+}

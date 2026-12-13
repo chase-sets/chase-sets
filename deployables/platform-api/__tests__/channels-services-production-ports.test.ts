@@ -13,7 +13,7 @@ import { module as channelsModule } from "@chase-sets/channels";
 import { createPlatformApiHost } from "../src/app";
 import { apiContextRegistry } from "../src/context-registry";
 import { workerContextRegistry } from "../../platform-worker/src/context-registry";
-import { createPlatformChannelSaleRecorder } from "../../platform-worker/src/channels-reconciliation-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
 import {
   createFakePaymentProcessorGateway,
   createFakeMoneyMovementGateway,
@@ -177,7 +177,7 @@ describe("channels-services-production-ports", () => {
                 inventoryCleanupAuthority: { kind: "not-mounted" },
                 commercialTermsResolver: createNoopCommercialTermsResolver(),
                 channelConnectionIdentityReader: { resolve: async () => null },
-                channelSaleRecorder: createPlatformChannelSaleRecorder(pool),
+                channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pool),
                 storageLocationAuthority: {
                   resolve: inventoryServer.createStorageLocationAuthority(pool).resolveStorageLocationAuthority,
                 },

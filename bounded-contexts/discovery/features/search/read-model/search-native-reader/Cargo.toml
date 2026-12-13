@@ -1,0 +1,29 @@
+[package]
+name = "chase-sets-discovery-search-native-reader"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["dep:chase-sets-managed-postgres", "dep:tokio-postgres"]
+
+[dependencies]
+chase-sets-managed-postgres = { path = "../../../../../../infrastructure/event-core-postgres/native", optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+chase-sets-discovery-search-paging = { path = "../search-paging" }
+chase-sets-discovery-search-postgres-parameters = { path = "../search-postgres-parameters" }
+chase-sets-discovery-search-request = { path = "../../api/search-request" }
+
+[dev-dependencies]
+icu_collator = "=2.4.0"
+icu_locale_core = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ryu-js = "1"
+tokio = { version = "1", features = ["rt", "macros"] }
+url = "2"
+
+[[example]]
+name = "native_search_parity"
+required-features = ["native-postgres"]

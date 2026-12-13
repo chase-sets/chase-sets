@@ -22,16 +22,25 @@ by `pricing.bulk-reprice-ingestion.enabled` at the single API mount in
 pre-launch gated-surface convention, and disabling it hides the entire route tree.
 The Pricing composition root may import this directory only to assemble its
 schema, runtime, API, route adapter, and cross-context ports.
+`bounded-contexts/pricing/context.source.mjs` imports only this feature's
+`metadata.json` to compose the locale catalog, slice, noun, directory intent,
+job schedule, mutation evidence and Marketplace route. It does not import runtime code.
 `bounded-contexts/pricing/support/runtime-support/policy-console-source.ts`
 is the composition-only adapter that imports the feature's policy definition
 for the operator console; it does not mount the feature. The repo-wide
 guard in `bounded-contexts/pricing/tests/bulk-reprice-ingestion-removability.test.ts`
 fails if another slice or an undocumented composition seam imports it.
 
-Removal is deliberately mechanical: delete this directory, delete the one
+Removal is deliberately mechanical: delete this feature directory and stage
+the deletion before regenerating workspace metadata (the generator reads
+catalog paths from the Git index). Delete the one
 `app.route("/account/bulk-reprice", ...)` product-mount line, then remove the
-guard-listed composition references that TypeScript reports. The permanent
-Marketplace chunked-append, terms-session, and no-op machinery must remain.
+guard-listed composition references. Remove the metadata import and references,
+and remove both generated Bulk Reprice compatibility blocks together with the
+catalog owner before regenerating workspace metadata. See the
+[removal checklist](../../../docs/bulk-reprice-ingestion.md#removal-checklist).
+The permanent Marketplace chunked-append, terms-session, and no-op machinery
+must remain.
 The feature-owned partial unique index enforces one active job per account,
 and its Postgres request buckets apply the m110 create-rate rule across API replicas.
 

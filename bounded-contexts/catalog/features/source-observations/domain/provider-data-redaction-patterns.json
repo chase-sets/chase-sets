@@ -1,0 +1,16 @@
+{
+  "sharedSensitivePathPatterns": [
+    "authorization",
+    "cookie",
+    "token",
+    "secret",
+    "password",
+    "sellerId",
+    "sellerKey",
+    "sellerName",
+    "sellerEmail",
+    "email",
+    "phone"
+  ],
+  "providerControlledCommercePatterns": ["price", "marketPrice", "inventory", "quantity", "listing"]
+}

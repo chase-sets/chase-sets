@@ -104,7 +104,7 @@ function parseManifest(text, file) {
   );
   assert(["extension", "source"].includes(manifest.predecessor), `${manifest.caller}: missing/invalid predecessor`);
   assert(
-    ["byte-identical", "backfill-widening"].includes(manifest.check),
+    ["parity", "byte-identical", "backfill-widening"].includes(manifest.check),
     `${manifest.caller}: missing/invalid check class`,
   );
   assert(
@@ -115,8 +115,15 @@ function parseManifest(text, file) {
     manifest.check !== "backfill-widening" || manifest.predecessor === "source",
     `${manifest.caller}: backfill requires source predecessor`,
   );
-  const expectedGraphs = manifest.check === "backfill-widening" ? ["candidate", "source"] : ["candidate"];
-  // Metadata-only files explicitly enroll a caller for write mode, never for check mode.
+  // parity: live predecessor/candidate equality only; no committed graph, so product edits to the
+  // caller's closure need no manifest change. byte-identical additionally pins the exact graph for
+  // callers whose committed graph is consumed elsewhere (the population image reads its edges).
+  const expectedGraphs = {
+    parity: [],
+    "byte-identical": ["candidate"],
+    "backfill-widening": ["candidate", "source"],
+  }[manifest.check];
+  // Metadata-only pinned files explicitly enroll a caller for write mode, never for check mode.
   assert(
     Object.keys(manifest.graphs).length === 0 ||
       JSON.stringify(Object.keys(manifest.graphs).sort()) === JSON.stringify(expectedGraphs),
@@ -147,7 +154,7 @@ export async function validateParity(root, manifest, before, after) {
   const label = manifest.caller;
   assert.deepEqual(before.errors, [], `${label}: predecessor errors`);
   assert.deepEqual(after.errors, [], `${label}: consolidated errors`);
-  if (manifest.check === "byte-identical") {
+  if (manifest.check !== "backfill-widening") {
     assert.equal(JSON.stringify(after), JSON.stringify(before), `${label}: predecessor/consolidated divergence`);
     return;
   }
@@ -197,6 +204,14 @@ export async function collectCaller(harness, manifest) {
     walkClosure(harness, harness.candidateShim, caller),
   ]);
   await validateParity(root, manifest, before, after);
+  if (manifest.check === "parity") {
+    // Without a committed graph, guard against a walk that silently stops at the caller.
+    assert(
+      after.edges.some((edge) => edge.from === manifest.caller && edge.resolved),
+      `${manifest.caller}: walk resolved no imports from the caller`,
+    );
+    return { ...manifest, graphs: {} };
+  }
   const rootUrl = pathToFileURL(root + path.sep).href;
   let dependencyDirectories;
   if (

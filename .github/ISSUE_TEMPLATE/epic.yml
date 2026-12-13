@@ -1,5 +1,5 @@
 name: Epic
-description: Coordination artifact for a multi-slice feature (write-once body)
+description: An outcome that spans several related changes
 type: Epic
 title: "Epic: <feature outcome>"
 labels: []
@@ -7,29 +7,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        Structure contract: `docs/contributing/backlog-model.md`.
-        **Children are native GitHub sub-issues.** Attach every child with the
-        sub-issue relationship — that is what GitHub rolls up and what the
-        orchestrator reads. The written index below is a mirror, not a
-        substitute. Epics stay unmilestoned; priorities belong to the children.
+        Attach related work as GitHub sub-issues and link blockers as issue dependencies.
+        No separate child list is needed.
   - type: textarea
     id: outcome
     attributes:
       label: Outcome
-      description: "What ships when every child closes. Name the strategy pillar and owning wave: `Serves: <pillar> — <wave>`."
-    validations:
-      required: true
-  - type: textarea
-    id: handoff
-    attributes:
-      label: Orchestrator handoff
-      description: "Chain DAG / waves (explicit issue-number chains), gates, parked children with un-park conditions, decision registry. Record chain links as GitHub issue dependencies too."
-    validations:
-      required: true
-  - type: textarea
-    id: children
-    attributes:
-      label: Child index
-      description: One line per child — number, title, chain position. A human-readable mirror of the sub-issue links; attach each child as a sub-issue as well.
+      description: What will people be able to do, and how will we know it works?
     validations:
       required: true

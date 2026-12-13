@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { isAbsolute } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import onePieceSetReferenceFixture from "../../__fixtures__/scrydex-one-piece-set-reference/normal.json";
 import lorcanaSetReferenceFixture from "../../__fixtures__/scrydex-lorcana-set-reference/normal.json";
@@ -96,6 +98,53 @@ function usageAdapter(input: {
 }
 
 describe("Scrydex usage snapshot boundary", () => {
+  const cacheParityBinary = process.env.CATALOG_SCRYDEX_USAGE_CACHE_PARITY_BINARY;
+
+  it.skipIf(cacheParityBinary === undefined)("matches native Scrydex usage cache transitions", async () => {
+    if (!cacheParityBinary || !isAbsolute(cacheParityBinary) || /^[/\\]{2}/u.test(cacheParityBinary))
+      throw new Error("Expected an absolute local Scrydex cache probe.");
+
+    const unconfigured = usageAdapter({ credentials: {} });
+    const snapshots = [await unconfigured.adapter.getUsageSnapshot()];
+    expect(unconfigured.fetch).not.toHaveBeenCalled();
+
+    let clock = observedAt;
+    const input = { now: () => clock, status: 200, body: syntheticUsageBody() as unknown };
+    const { adapter, fetch } = usageAdapter(input);
+    const [first, joined] = await Promise.all([adapter.getUsageSnapshot(), adapter.getUsageSnapshot()]);
+    expect(first).toStrictEqual(joined);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    snapshots.push(first);
+
+    for (const [at, status, requestCount] of [
+      ["2026-10-09T12:14:59.999Z", 200, 1],
+      ["2026-10-09T12:15:00.000Z", 503, 2],
+      ["2026-10-09T12:15:00.001Z", 503, 2],
+      ["2026-10-09T12:30:00.000Z", 402, 3],
+      ["2026-10-09T12:45:00.000Z", 200, 4],
+    ] as const) {
+      clock = new Date(at);
+      input.status = status;
+      input.body = status === 200 ? syntheticUsageBody() : { error: "synthetic failure" };
+      snapshots.push(await adapter.getUsageSnapshot());
+      expect(fetch).toHaveBeenCalledTimes(requestCount);
+    }
+
+    expect(snapshots.map((snapshot) => [snapshot.attemptState, snapshot.creditState, snapshot.observedAt])).toEqual([
+      ["not-configured", "unknown", null],
+      ["checked", "available", observedAt.toISOString()],
+      ["checked", "available", observedAt.toISOString()],
+      ["unavailable", "available", observedAt.toISOString()],
+      ["unavailable", "available", observedAt.toISOString()],
+      ["unavailable", "exhausted", observedAt.toISOString()],
+      ["checked", "available", clock.toISOString()],
+    ]);
+    const native: unknown = JSON.parse(
+      execFileSync(cacheParityBinary, [], { env: {}, encoding: "utf8", timeout: 10_000, maxBuffer: 32 * 1024 }),
+    );
+    expect(native).toStrictEqual(snapshots);
+  });
+
   it("retains only redacted balance fields, state, observed-at, and lag diagnostics", async () => {
     const { adapter, fetch } = usageAdapter({});
 

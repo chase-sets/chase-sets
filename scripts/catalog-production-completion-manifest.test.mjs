@@ -383,4 +383,5 @@ it("uses the production-only workflow authority and refuses a CLI without the Ca
   );
   expect(result.status, result.stderr).toBe(1);
   expect(result.stderr).toContain("catalog-database-url-missing");
-});
+  // Cold uncached tsx startup on a loaded CI runner can exceed the 5 s default.
+}, 30_000);

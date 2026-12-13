@@ -42,3 +42,9 @@ export function createStorageLocationAuthority(pool: PgTransactionalPool) {
     },
   };
 }
+
+export function createStorageLocationAuthorityBinding(pool: PgTransactionalPool | undefined) {
+  return {
+    resolve: pool ? createStorageLocationAuthority(pool).resolveStorageLocationAuthority : async () => null,
+  };
+}

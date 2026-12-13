@@ -91,11 +91,17 @@ export function createComposeIngressServer({ label, webTarget, apiTarget, fetchI
       const decoded = upstreamResponse.headers.has("content-encoding");
       for (const [name, value] of upstreamResponse.headers) {
         const normalizedName = name.toLowerCase();
-        if (normalizedName === "content-encoding" || (decoded && normalizedName === "content-length")) {
+        if (
+          normalizedName === "set-cookie" ||
+          normalizedName === "content-encoding" ||
+          (decoded && normalizedName === "content-length")
+        ) {
           continue;
         }
         responseHeaders[name] = value;
       }
+      const cookies = upstreamResponse.headers.getSetCookie();
+      if (cookies.length > 0) responseHeaders["set-cookie"] = cookies;
       response.writeHead(upstreamResponse.status, responseHeaders);
 
       if (upstreamResponse.body) {

@@ -1,0 +1,13 @@
+[package]
+name = "chase-sets-discovery-set-browse"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-discovery-search-paging = { path = "../../../search/read-model/search-paging" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

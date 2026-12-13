@@ -28,7 +28,7 @@ describe("marketplace label postage worker startup", () => {
   ) {
     const mainSource = await readFile(new URL("../src/main.ts", import.meta.url), "utf8");
     const compositionStart = mainSource.indexOf('if (config.runtimeProfile === "landing") {');
-    const compositionEnd = mainSource.indexOf("\nfunction createChannelConnectionIdentityReader", compositionStart);
+    const compositionEnd = mainSource.indexOf("\nconst projectionRunners", compositionStart);
     expect(compositionStart).toBeGreaterThan(-1);
     expect(compositionEnd).toBeGreaterThan(compositionStart);
 
@@ -72,7 +72,7 @@ describe("marketplace label postage worker startup", () => {
     );
   }
 
-  it("bootstraps and reads activation before constructing the worker runtime without a success log", async () => {
+  it("worker startup and job behavior survive factory relocation", async () => {
     const calls: string[] = [];
     const runtime = { kind: "synthetic-worker-runtime" } as const;
     const logger = { info: vi.fn(), error: vi.fn() };

@@ -15,6 +15,12 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const featureDirName = "bulk-reprice-ingestion";
+const metadataCompositionRoot = path.normalize("bounded-contexts/pricing/context.source.mjs");
+const metadataImport =
+  'import bulkRepriceIngestion from "./features/bulk-reprice-ingestion/metadata.json" with { type: "json" };';
+const featureImportPattern = new RegExp(
+  `\\b(?:from\\s+|import(?:\\s*\\(\\s*|\\s+))["'][^"']*${featureDirName}[^"']*["']`,
+);
 const scanRoots = ["bounded-contexts", "deployables", "infrastructure", "contracts", "packages"];
 const sourceExtensions = new Set([".ts", ".tsx", ".mjs", ".cjs", ".js"]);
 const skippedDirectoryNames = new Set(["node_modules", "dist", "build", ".turbo", "coverage"]);
@@ -30,6 +36,13 @@ const allowedReferencingFiles = new Set(
     "bounded-contexts/pricing/support/request-support/api-client.ts",
   ].map((relativePath) => path.normalize(relativePath)),
 );
+
+function hasUndocumentedFeatureImport(relativePath: string, source: string): boolean {
+  if (allowedReferencingFiles.has(relativePath)) return false;
+  const scannedSource = relativePath === metadataCompositionRoot ? source.replace(metadataImport, "") : source;
+  // Plain references to the feature name are not module dependencies.
+  return featureImportPattern.test(scannedSource);
+}
 
 function collectSourceFiles(root: string): string[] {
   const files: string[] = [];
@@ -103,23 +116,8 @@ describe("bulk reprice ingestion removability", () => {
           continue;
         }
 
-        const contents = readFileSync(file, "utf8");
-        if (!contents.includes(featureDirName)) {
-          continue;
-        }
-        // Only import/re-export/dynamic-import statements count as a real
-        // cross-module reference -- a code comment mentioning the feature
-        // name (like this very check, or docs/bulk-reprice-ingestion.md's own file paths) is fine.
-        const importPattern = new RegExp(
-          `(?:from\\s+["'][^"']*${featureDirName}[^"']*["']|import\\(["'][^"']*${featureDirName}[^"']*["']\\))`,
-        );
-        if (!importPattern.test(contents)) {
-          continue;
-        }
-
-        const normalized = path.normalize(relativePath);
-        if (!allowedReferencingFiles.has(normalized)) {
-          violations.push(normalized);
+        if (hasUndocumentedFeatureImport(relativePath, readFileSync(file, "utf8"))) {
+          violations.push(relativePath);
         }
       }
     }
@@ -127,6 +125,23 @@ describe("bulk reprice ingestion removability", () => {
     expect(violations, `Unexpected references to features/${featureDirName}/ outside documented mount points`).toEqual(
       [],
     );
+  });
+
+  it("allows only the feature metadata import in the Pricing manifest", () => {
+    const manifest = readFileSync(path.join(repoRoot, metadataCompositionRoot), "utf8");
+    expect(manifest).toContain(metadataImport);
+    expect(hasUndocumentedFeatureImport(metadataCompositionRoot, manifest)).toBe(false);
+    expect(hasUndocumentedFeatureImport(path.normalize("bounded-contexts/another/context.source.mjs"), manifest)).toBe(
+      true,
+    );
+    const runtimePath = "./features/bulk-reprice-ingestion/api/runtime.js";
+    for (const runtimeImport of [
+      `import { createBulkRepriceIngestionRuntime } from "${runtimePath}";`,
+      `import "${runtimePath}";`,
+      `await import("${runtimePath}");`,
+    ]) {
+      expect(hasUndocumentedFeatureImport(metadataCompositionRoot, `${manifest}\n${runtimeImport}`)).toBe(true);
+    }
   });
 
   it("has no consumers in another feature slice", () => {

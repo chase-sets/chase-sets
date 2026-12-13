@@ -12,7 +12,7 @@ pub use platform::{
     session::ColorMode,
 };
 
-use crate::{api::Identity, app::Shared};
+use crate::app::Shared;
 
 /// What an area asks of who is asking: the permission a request needs, by its method.
 pub trait Rule: Clone + Hash + Send + Sync + 'static {
@@ -53,20 +53,27 @@ impl Identify<Shared> for Viewer {
     }
 }
 
-/// The signed-in staff member, or why there is none.
+#[derive(serde::Deserialize)]
+struct AdminSession {
+    actor: Option<platform::api::Actor>,
+}
+
+/// Older social sessions without Auth's Workspace proof must sign in again at the admin entry.
 async fn viewer(parts: &Parts, config: &Shared) -> Result<Viewer, Refused> {
-    let sign_in = || match crate::app::sign_in_at(parts.uri.path()) {
+    let workspace_get = parts.uri.path_and_query().filter(|_| parts.method == Method::GET);
+    let sign_in = || match crate::app::guard_sign_in_at(parts.uri.path(), workspace_get.map(|target| target.as_str())) {
         Some(to) => Refused::sign_in(&to),
         None => Refused::unavailable("admin-web's sign-in address does not parse"),
     };
     let Some(forward) = session::forwarded(&parts.headers) else { return Err(sign_in()) };
     let color_mode = ColorMode::from_headers(&parts.headers);
-    match config.platform.caller(&forward, config.proto, None).identify().await {
-        Identity::Actor(actor) => {
+    match config.platform.caller(&forward, config.proto, None).read::<AdminSession>("/api/auth/admin/session", "auth").await {
+        Ok(AdminSession { actor: Some(actor) }) => {
             Ok(Viewer { user_id: actor.user_id, role_key: actor.role_key, permissions: actor.permissions, color_mode })
         }
-        Identity::SignedOut => Err(sign_in()),
-        Identity::Unknown => Err(Refused::unavailable("the platform API could not say whose the session is")),
+        Ok(AdminSession { actor: None }) => Err(sign_in()),
+        Err(error) if error.status().is_some_and(|s| s.is_client_error()) => Err(sign_in()),
+        Err(_) => Err(Refused::unavailable("the platform API could not say whose the session is")),
     }
 }
 

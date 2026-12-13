@@ -10,6 +10,16 @@ node_modules
 **/*.tfstate
 **/*.tfstate.*
 infrastructure/digitalocean
+# These Rust inputs are not used by the incumbent Node image. Leave shared JSON, SQL and other
+# workspace assets in the context. Corten images use their own Dockerfile-specific ignore files.
+bounded-contexts/**/*.rs
+bounded-contexts/**/Cargo.toml
+bounded-contexts/**/Cargo.lock
+bounded-contexts/**/target
+infrastructure/**/*.rs
+infrastructure/**/Cargo.toml
+infrastructure/**/Cargo.lock
+infrastructure/**/target
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
 # policy compile in the build stage still reads the pilot sources its facts cite, so exactly those
 # files come back for it; the runtime stage deletes them again. A cited path this file excludes

@@ -88,12 +88,17 @@ pub fn is_picture(content_type: &str, bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use corten::http::{Request, header};
-    use corten::{extract::FromRequest, http::Body};
+    use corten::http::{Body, Request, StatusCode, header};
+    use corten::{App, Route, Routes, prelude::post};
+    use tower::ServiceExt;
 
     use super::*;
 
     const LIMITS: Limits = Limits { file: 16, files: 2, whole: 1024 };
+
+    #[derive(Route)]
+    #[route("/upload")]
+    struct UploadFixture;
 
     fn multipart(parts: &[(&str, Option<&str>, &str)]) -> Request<Body> {
         let mut body = String::new();
@@ -109,7 +114,8 @@ mod tests {
             body.push_str("\r\n");
         }
         body.push_str("--b--\r\n");
-        Request::builder()
+        Request::post(UploadFixture::PATH)
+            .header("sec-fetch-site", "same-origin")
             .header(header::CONTENT_TYPE, "multipart/form-data; boundary=b")
             .header(header::CONTENT_LENGTH, body.len())
             .body(Body::from(body))
@@ -117,8 +123,20 @@ mod tests {
     }
 
     async fn read_with(req: Request<Body>, limits: Limits) -> Result<Posted, UploadError> {
-        let upload = Upload::<Raw>::from_request(req, &()).await.map_err(|_| ()).expect("a multipart body");
-        read(upload, limits).await
+        // The mounted app supplies the request's body limit before Upload extracts the multipart body.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = App::new(Routes::new()).area::<UploadFixture>(|area| {
+            area.route::<UploadFixture>(post(move |upload: Upload<Raw>| {
+                let tx = tx.clone();
+                async move {
+                    tx.send(read(upload, limits).await).unwrap();
+                    StatusCode::NO_CONTENT
+                }
+            }))
+        });
+        let response = app.router().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        rx.try_recv().expect("the upload handler ran")
     }
 
     #[tokio::test]

@@ -127,7 +127,13 @@ function errorCode(error: unknown) {
   }
 
   const code = errorBody(error)?.error?.code;
-  if (code === "account_sign_in_required" || code === "payment_start_ambiguous" || code === "payment_declined") {
+  if (
+    code === "account_sign_in_required" ||
+    code === "payment_start_ambiguous" ||
+    code === "payment_creation_in_progress" ||
+    code === "payment_creation_rejected" ||
+    code === "payment_declined"
+  ) {
     return code;
   }
   return "validation_failed";
@@ -1526,6 +1532,15 @@ export function createAccountCheckoutSessionRoutes(
         orderInputFreshnessSource,
         ...(confirmationTokenId ? [{ confirmationTokenId }] : []),
       );
+      if (payment.status === "provider-pending" || payment.failure_code === "payment_creation_rejected") {
+        const code =
+          payment.status === "provider-pending"
+            ? confirmationTokenId
+              ? "payment_start_ambiguous"
+              : "payment_creation_in_progress"
+            : "payment_creation_rejected";
+        return c.json({ error: { code, message: t("checkout.routes.checkoutSession.payment.has.not.started") } }, 409);
+      }
       const paymentId = payment.payment_id;
       deferredPaymentRecorded = Boolean(confirmationTokenId);
       const paymentResult = await services.recordPaymentStarted(
@@ -1591,7 +1606,9 @@ export function createAccountCheckoutSessionRoutes(
         { error: { code, message: errorMessage(error) } },
         code === unsupportedCustomerEconomicsInputCode ||
           code === savedCheckoutInstrumentUnavailableCode ||
-          code === "payment_start_ambiguous"
+          code === "payment_start_ambiguous" ||
+          code === "payment_creation_in_progress" ||
+          code === "payment_creation_rejected"
           ? 409
           : 400,
       );

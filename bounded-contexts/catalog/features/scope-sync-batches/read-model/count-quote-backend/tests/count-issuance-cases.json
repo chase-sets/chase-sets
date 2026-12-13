@@ -1,0 +1,128 @@
+{
+  "quoteId": "00000000-0000-4000-8000-000000000001",
+  "owner": {
+    "tenant": "tnt_test",
+    "account": "acc_test",
+    "user": "usr_test",
+    "fingerprint": "2347f24f100c6059dd5266e7dbb8f6b3f57230a7db77c54583b2a20ed7a96a87"
+  },
+  "now": "2024-02-28T23:55:00.123Z",
+  "nowMs": 1709164500123,
+  "expires": "2024-02-29T00:10:00.123Z",
+  "membershipFingerprint": "synthetic-membership",
+  "authorityFingerprint": "synthetic-usage",
+  "selection": { "by": "test", "labels": { "10": "ten", "2": "two", "\u00e9": "accent" }, "values": [null, 0.1, 1e-7] },
+  "query": {
+    "environment": "test",
+    "accountRevision": "runtime",
+    "providerKey": "scrydex",
+    "productDomain": "one-piece",
+    "profileKey": "synthetic",
+    "profileVersion": "1",
+    "unitKey": "synthetic",
+    "kind": "cards",
+    "languageCode": "en",
+    "parentValue": "OP01",
+    "requestFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "targets": [
+    { "scopeRecordId": "cached", "cached": true, "blocked": false },
+    { "scopeRecordId": "missing", "cached": false, "blocked": false },
+    { "scopeRecordId": "blocked", "cached": false, "blocked": true }
+  ],
+  "cases": [
+    {
+      "name": "default cap includes blocked",
+      "targets": [2, 0, 1],
+      "headroom": 5,
+      "authorityAllowed": true,
+      "enabled": true,
+      "planned": 2,
+      "cap": 2,
+      "allowed": true,
+      "fingerprint": "4ffbf3f0f6d4c9cd62e04c644d159ed176ce602db933a269ecd85d3b0f4158af"
+    },
+    {
+      "name": "explicit cap",
+      "targets": [2, 0, 1],
+      "headroom": 5,
+      "requested": 1,
+      "authorityAllowed": true,
+      "enabled": true,
+      "planned": 2,
+      "cap": 1,
+      "allowed": true,
+      "fingerprint": "d4bc17945c8bd439aad9ae742ba27476e291b88ab351f62966c6d05555970cd7"
+    },
+    {
+      "name": "headroom beats cap",
+      "targets": [2, 0, 1],
+      "headroom": 1,
+      "requested": 8,
+      "authorityAllowed": true,
+      "enabled": true,
+      "planned": 2,
+      "cap": 1,
+      "allowed": true,
+      "fingerprint": "8d740b1c3e411dbfe6f24d0645775ee021ae361f010a4712d526935f4aad17c0"
+    },
+    {
+      "name": "unavailable headroom",
+      "targets": [2, 0, 1],
+      "headroom": null,
+      "authorityAllowed": false,
+      "enabled": true,
+      "planned": 2,
+      "cap": 0,
+      "allowed": false,
+      "fingerprint": "bb8fe197462ffa94a4b2007a9954e23b28b4ba55b57966165bb72581da1d1a60"
+    },
+    {
+      "name": "disabled may still quote",
+      "targets": [2, 0, 1],
+      "headroom": 5,
+      "authorityAllowed": true,
+      "enabled": false,
+      "planned": 2,
+      "cap": 2,
+      "allowed": false,
+      "fingerprint": "29145e5022726f394900828e08700b281d9bfeb9dd6fb1fa96aedd11276a2859"
+    },
+    {
+      "name": "zero cap",
+      "targets": [2, 0, 1],
+      "headroom": 5,
+      "requested": 0,
+      "authorityAllowed": true,
+      "enabled": true,
+      "planned": 2,
+      "cap": 0,
+      "allowed": true,
+      "fingerprint": "26412ec148230cab32a55731ebcbcbc7135500a12e5ff65d202adb15d4fe5839"
+    },
+    {
+      "name": "fully cached",
+      "targets": [0],
+      "headroom": 5,
+      "requested": 10000,
+      "authorityAllowed": true,
+      "enabled": true,
+      "planned": 0,
+      "cap": 0,
+      "allowed": true,
+      "fingerprint": "b75668a28dfe662180d595cb5e26091868ad5f2b29334b393112759b3adbf89e"
+    },
+    {
+      "name": "empty selection",
+      "targets": [],
+      "headroom": 5,
+      "authorityAllowed": true,
+      "enabled": true,
+      "planned": 0,
+      "cap": 0,
+      "allowed": true,
+      "fingerprint": "f9089c7287652e79f839f8bdb5de225f47a184daee964064ec395b2151c5fbe7"
+    }
+  ],
+  "invalidCaps": [-1, 0.5, 10001, 9007199254740992]
+}
