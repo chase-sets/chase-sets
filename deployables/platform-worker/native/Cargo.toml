@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-discovery-category = ["dep:chase-sets-discovery-category-runner", "dep:getrandom", "dep:tokio", "dep:url"]
+discovery-category = ["dep:chase-sets-discovery-category-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url"]
 
 [[bin]]
 name = "discovery-projections"
@@ -14,6 +14,7 @@ required-features = ["discovery-category"]
 [dependencies]
 chase-sets-discovery-category-runner = { path = "../../../bounded-contexts/discovery/features/categories/read-model/category-projection-runner", features = ["native-postgres"], optional = true }
 getrandom = { version = "0.4", optional = true }
+libc = { version = "0.2", optional = true }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"], optional = true }
 url = { version = "2", optional = true }
 chase-sets-bounded-context-runtime = { path = "../../../infrastructure/bounded-context-runtime/native" }

@@ -179,11 +179,15 @@ pub async fn run_worker_lease_session<S: WorkerLeaseStore, W, D: Future<Output =
             {
                 let sent_at = *sent_at;
                 renewal = None;
-                if stop.is_none() {
+                // Finishing work cancels the timer, not a renewal already submitted.
+                // Only a confirmed renewal may preserve WorkFinished.
+                if matches!(stop, None | Some(WorkerLeaseStop::WorkFinished)) {
                     match result {
                         Ok(WorkerLeaseRenewal::Renewed) => {
-                            timer = Some(Box::pin(wait_after(sent_at)));
-                            cx.waker().wake_by_ref();
+                            if !done {
+                                timer = Some(Box::pin(wait_after(sent_at)));
+                                cx.waker().wake_by_ref();
+                            }
                         }
                         Ok(WorkerLeaseRenewal::Lost | WorkerLeaseRenewal::InFlight) => {
                             held.stop();
@@ -210,13 +214,13 @@ pub async fn run_worker_lease_session<S: WorkerLeaseStore, W, D: Future<Output =
                             } else {
                                 WorkerLeaseStop::Expired
                             });
-                            held.stop();
                             timer = None;
                         }
                     }
                 }
             }
             if done && renewal.is_none() {
+                held.stop();
                 Poll::Ready((
                     stop.take().expect("completed work stops the lease"),
                     completed.take(),
