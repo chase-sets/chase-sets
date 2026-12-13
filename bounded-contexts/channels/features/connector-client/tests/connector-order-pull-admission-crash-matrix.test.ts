@@ -101,8 +101,26 @@ describe("connector-order-pull-admission-crash-matrix", () => {
     const retained = JSON.stringify(await f.journal.read(f.input.connectionId));
     expect(retained).not.toContain("synthetic crash");
   });
-  it.each([false, true])("recovers fulfillment by member reread, changed=%s", async (changed) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])("recovers fulfillment by member reread, changed=%s, lostWindow=%s", async (changed, lostWindow) => {
     const f = await pullFixture();
+    const start = f.now();
+    const busyUntil = Date.parse(f.claim.leaseExpiresAt) + 60_000;
+    const granted: boolean[] = [];
+    const platform = f.request.getMockImplementation()!;
+    if (lostWindow)
+      f.request.mockImplementation(async (request) => {
+        if (request.url.endsWith("/claim") && (await request.clone().json()).providerWindow?.phase === "begin") {
+          const available = !granted.length || f.now() >= busyUntil;
+          granted.push(available);
+          if (!available) return Response.json({ reservation: null, pollWindowSeconds: 60 });
+        }
+        return platform(request);
+      });
     const observation: ChannelOrderFulfillmentObservation = {
       version: 1,
       variant: "full",
@@ -162,6 +180,26 @@ describe("connector-order-pull-admission-crash-matrix", () => {
       },
     ];
     await f.coordinator().coordinate(f.input);
+    if (lostWindow) {
+      expect(granted).toEqual([true, false]);
+      expect(reread).not.toHaveBeenCalled();
+      f.setNow(busyUntil - 59_999);
+      f.claims.push({
+        ...f.claim,
+        reservationId: "rebound-pull",
+        reservedAt: new Date(f.now()).toISOString(),
+        leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+        operations: [{ ...f.claim.operations[0], claimGeneration: 2, attemptId: "recovery-attempt" }],
+      });
+      await f.coordinator().coordinate(f.input);
+      expect(reread).not.toHaveBeenCalled();
+      f.setNow(busyUntil);
+      await f.coordinator().coordinate(f.input);
+      expect(granted).toEqual([true, false, false, true]);
+      const member = (await f.journal.read(f.input.connectionId)).members[0];
+      expect(member).toMatchObject({ state: "acked", claimGeneration: 2, dispatchedAt: new Date(start).toISOString() });
+    }
+    expect(f.dispatch).toHaveBeenCalledTimes(1);
     expect(reread).toHaveBeenCalledTimes(1);
     if (changed) {
       expect(f.posts).toHaveLength(1);

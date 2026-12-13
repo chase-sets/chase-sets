@@ -288,7 +288,11 @@ export function transportDatabase(
         `/connections/${options.connectionId ?? target.connectionId}/${operation}`,
         {
           method: "POST",
-          headers: { authorization: `Bearer ${options.token ?? token}`, "content-type": "application/json" },
+          headers: {
+            authorization: `Bearer ${options.token ?? token}`,
+            "content-type": "application/json",
+            ...(operation === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
+          },
           body: JSON.stringify(value),
         },
       );

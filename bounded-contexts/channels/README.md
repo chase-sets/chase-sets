@@ -39,8 +39,9 @@ unread continuation, posted-but-unaccepted pending work and terminal outcomes
 distinct. The existing executor registry exposes this custody boundary without
 activating a provider executor or advancing a local successor.
 Before dispatch, the paired connector asks the claim route for a nonce-bound
-window on its in-flight reservation. This control request cannot reserve work
-or count as a heartbeat. One durable row per connection serializes executors
+window on its in-flight reservation. Polls without the dispatch protocol header
+are heartbeat-only. Window controls cannot reserve work; a blocked attempt
+renews the heartbeat. One durable row per connection serializes executors
 across profiles and pairing replacement. A missing grant leaves the operation
 prepared. A confirmed receipt starts at least ten seconds of cooldown, or one
 minute for uncertain outcomes. If the worker crashes before completion, the

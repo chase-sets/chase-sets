@@ -5,6 +5,34 @@ import { floorFixture } from "./staged-import-floor-test-support";
 import { openConnectorDatabase } from "../integrations/connector-indexeddb";
 
 describe("synthetic staged-import floor lifecycle", () => {
+  it("a denied window cannot wedge a never-started import when a new lease arrives", async () => {
+    const f = await floorFixture([1000]);
+    const request = f.ports.request;
+    let blocked = true;
+    f.ports.request = async (req) => {
+      if (blocked && req.url.endsWith("/claim") && (await req.clone().json()).providerWindow)
+        return Response.json({ reservation: null, pollWindowSeconds: 60 });
+      return request(req);
+    };
+    await createConnectorOperationCoordinator(f.ports).coordinate(f.input);
+    expect(f.starts).toHaveLength(0);
+    f.advance(1_800_001);
+    blocked = false;
+    f.claims.push({
+      ...f.claim,
+      reservationId: "fresh-import",
+      reservedAt: new Date(f.now()).toISOString(),
+      leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+      operations: f.claim.operations.map((member) => ({
+        ...member,
+        claimGeneration: 2,
+        attemptId: "fresh-import-attempt",
+      })),
+    });
+    expect(await createConnectorOperationCoordinator(f.ports).coordinate(f.input)).toMatchObject({ outcome: "ok" });
+    expect(f.starts).toEqual([1_860_001]);
+    expect(f.dispatch).toHaveBeenCalledOnce();
+  });
   it("waits a full initial interval then starts at 0/60000/120000 from first eligibility", async () => {
     const f = await floorFixture();
     expect(await createConnectorOperationCoordinator(f.ports).coordinate(f.input)).toEqual({

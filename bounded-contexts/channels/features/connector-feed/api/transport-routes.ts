@@ -43,7 +43,10 @@ export function createConnectorTransportRoutes(services: ConnectorTransportServi
           identity = verified;
           c.set("connectorIdentity", verified);
         };
-        if (operation === "claim") response = claimResponse(await services.claim(input, value, identify));
+        if (operation === "claim")
+          response = claimResponse(
+            await services.claim(input, value, identify, c.req.header("X-Channel-Dispatch-Protocol") === "1"),
+          );
         else {
           await services[operation](input, value, identify);
           response = new Response("{}", {

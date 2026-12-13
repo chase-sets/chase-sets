@@ -153,8 +153,8 @@ function report(
 }
 describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connector-feed-claim-interleavings", () => {
   const h = transportDatabase("connector_producer_7994");
-  async function claim(): Promise<ClaimedOperationReservation | null> {
-    const response = await h.request("claim");
+  async function claim(token = h.token): Promise<ClaimedOperationReservation | null> {
+    const response = await h.request("claim", {}, { token });
     expect(response.status).toBe(200);
     const value: Awaited<ReturnType<ConnectorTransportServices["claim"]>> = await response.json();
     if (!value.reservation) return null;
@@ -212,10 +212,20 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
     expect(granted(await control("complete", winner))).toBeNull();
     const interrupted = await window();
     expect(interrupted.completed).toBe(false);
+    vi.setSystemTime(new Date(interrupted.not_before).getTime() - 1);
     const replacement = await h.pair();
     expect((await control("begin", loser)).status).toBe(401);
-    expect(granted(await control("begin", loser, replacement.token))).toBeNull();
+    await h.enqueue("replacement_window");
+    const fresh = await claim(replacement.token);
+    if (!fresh) throw new Error("missing-replacement-reservation");
+    expect(fresh.claimant.claimantId).toBe(replacement.pairingId);
+    expect(fresh.reservationId).not.toBe(reservation.reservationId);
+    const freshNonce = crypto.randomUUID();
+    const replacementBegin = () => control("begin", freshNonce, replacement.token, fresh.reservationId);
+    expect(granted(await replacementBegin())).toBeNull();
     expect(await window()).toEqual(interrupted);
+    vi.setSystemTime(Date.now() + 1);
+    expect(granted(await replacementBegin())).toBe(freshNonce);
   });
   async function stagedBasis() {
     await h.db.query(

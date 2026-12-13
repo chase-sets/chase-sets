@@ -106,10 +106,10 @@ describe("connector-order-pull discriminating controls", () => {
     await f.coordinator().coordinate(f.input);
     let member = (await f.journal.read(f.input.connectionId)).members[0];
     if (member.operationKind !== "tcgplayer-order-pull") throw new Error("fixture drift");
-    const before = "now + budgetMs > Date.parse(member.dispatchedAt) + member.payload.bounds.budgetMs";
+    const before = "Date.parse(ports.recoveryReservedAt ?? member.dispatchedAt) + member.payload.bounds.budgetMs";
     const source = readFileSync(new URL("../domain/order-pull-execution.ts", import.meta.url), "utf8");
     expect(source.split(before)).toHaveLength(2);
-    const mutant = evaluate(source.replace(before, "false"), {
+    const mutant = evaluate(source.replace(before, "Number.POSITIVE_INFINITY"), {
       "../../listing-composition/domain/canonical-json": canonical,
       "../../outbound-sync/domain/order-pull-codec": codec,
       "./order-pull-handoff": handoffModule,

@@ -23,6 +23,7 @@ type Ports = Readonly<{
   save(handoff: OrderPullHandoff): Promise<void>;
   fence(): Promise<boolean>;
   recoverRead<T>(read: () => Promise<T>): Promise<T>;
+  recoveryReservedAt?: string;
   now(): number;
   signal: AbortSignal;
   postCanary?(bytes: string, signal: AbortSignal): Promise<Response>;
@@ -46,7 +47,8 @@ export function createOrderPullExecution(ports: Ports) {
       (replay
         ? ports.signal.aborted || now >= Date.parse(member.leaseExpiresAt)
         : now + budgetMs + ORDER_PULL_LEASE_MARGIN_MS >= Date.parse(member.leaseExpiresAt) ||
-          now + budgetMs > Date.parse(member.dispatchedAt) + member.payload.bounds.budgetMs) ||
+          now + budgetMs >
+            Date.parse(ports.recoveryReservedAt ?? member.dispatchedAt) + member.payload.bounds.budgetMs) ||
       !orderPullProviderReady(member.payload, new Date(now).toISOString())
     )
       throw new OperationProtocolError("stale-fence");

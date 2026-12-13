@@ -4,6 +4,13 @@ import { pullFixture } from "./connector-order-pull-test-support";
 import { liveExportFixture } from "./live-export-test-support";
 
 describe("connector dispatch window", () => {
+  it("negotiates the dispatch window protocol on every claim", async () => {
+    const f = await coordinatorFixture();
+    await f.coordinator().coordinate(f.input);
+    const claims = f.request.mock.calls.map(([request]) => request).filter((request) => request.url.endsWith("/claim"));
+    expect(claims.length).toBeGreaterThan(1);
+    for (const request of claims) expect(request.headers.get("X-Channel-Dispatch-Protocol")).toBe("1");
+  });
   it.each([401, 403])("preserves the normal authorization outcome for a refused window (%i)", async (status) => {
     const f = await coordinatorFixture();
     f.request

@@ -366,7 +366,11 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
     const connector = (operation: "claim" | "report" | "ingest", body: unknown = {}) =>
       app.request(`http://localhost/channel-connector/oauth/connections/${connectionId}/${operation}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json",
+          ...(operation === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
+        },
         body: JSON.stringify(body),
       });
     const authority = () => connectorFeed.readConnectorLivenessAuthority({ connectionId });

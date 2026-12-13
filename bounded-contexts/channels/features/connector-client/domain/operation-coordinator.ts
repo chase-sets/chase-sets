@@ -26,6 +26,7 @@ import {
   nextRevision,
   parseExecutorResult,
   parseOperationClaim,
+  unstartedStagedAdmission,
   record,
   refuse,
   type ConnectorExecutor,
@@ -162,7 +163,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         {
           method: "POST",
           redirect: "error",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${input.accessToken}` },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${input.accessToken}`,
+            ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
+          },
           body: typeof body === "string" ? body : canonicalJson(body),
           ...(signal ? { signal } : {}),
         },
@@ -322,6 +327,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         old &&
         (operation.claimGeneration < old.claimGeneration ||
           (operation.claimGeneration === old.claimGeneration && operation.attemptId !== old.attemptId))
+      )
+        refuse();
+      if (
+        old?.operationKind === "tcgplayer-order-pull" &&
+        old.dispatchedAt &&
+        (operation.claimGeneration <= old.claimGeneration || operation.attemptId === old.attemptId)
       )
         refuse();
       if (old?.state === "reported") throw new OperationProtocolError("incomplete-authority");
@@ -503,6 +514,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return createOrderPullExecution({
         current,
         signal,
+        // A fresh fenced claim may fund reconciliation, but never a second dispatch.
+        ...(current().unknownReason === "incomplete-rebind" ? { recoveryReservedAt: reservation.reservedAt } : {}),
         recoverRead: async (read) => {
           const complete = await beginDispatch(input, reservation, current());
           if (
@@ -857,7 +870,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         .filter((row) =>
           row.reservationId.startsWith(canaryReservationPrefix)
             ? row.phase === "acked" || ports.clock.now() >= Date.parse(row.leaseExpiresAt)
-            : row.phase === "acked" && ports.clock.now() >= Date.parse(row.ackedAt!) + 86400000,
+            : (row.phase === "acked" && ports.clock.now() >= Date.parse(row.ackedAt!) + 86400000) ||
+              (ports.clock.now() >= Date.parse(row.leaseExpiresAt) && unstartedStagedAdmission(row, state.members)),
         )
         .slice(0, 32);
       if (expired.length) {
