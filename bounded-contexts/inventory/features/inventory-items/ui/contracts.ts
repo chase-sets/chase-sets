@@ -1,4 +1,5 @@
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
+import type { ReceiptEntry } from "../domain/receipt-cost";
 import type {
   InventoryAdjustmentReason,
   InventoryHoldPurpose,
@@ -97,4 +98,5 @@ export type InventoryItemDetail = InventoryItemListItem &
   Readonly<{
     holds: readonly InventoryHold[];
     ledger: readonly InventoryItemLedgerEntry[];
+    receiptHistory?: readonly ReceiptEntry[];
   }>;

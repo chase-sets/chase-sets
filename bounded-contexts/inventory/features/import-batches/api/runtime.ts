@@ -776,6 +776,15 @@ function importRowInventoryAdjustmentKey(rowId: string): string {
   return `inventory-import-row:${rowId}:adjustment`;
 }
 
+function importReceiptCost(
+  row: Pick<InventoryImportCommitInputRow, "acquisition_cost_amount" | "acquisition_cost_currency_code">,
+) {
+  const { acquisition_cost_amount: unitAmount, acquisition_cost_currency_code: currencyCode } = row;
+  if (unitAmount == null && currencyCode == null) return {};
+  if (unitAmount == null || currencyCode == null) throw new InventoryDomainError("Incomplete import receipt cost.");
+  return { receiptCost: { kind: "actual" as const, unitAmount, currencyCode } };
+}
+
 async function findExistingImportTargetItem(
   db: PgQueryable,
   params: Readonly<{
@@ -1509,6 +1518,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
             ...(recoveredRowPath ? {} : { idempotencyKey: importRowInventoryAdjustmentKey(row.row_id) }),
             ...(quantityDelta > 0
               ? {
+                  ...importReceiptCost(row),
                   acquisitionOccurrence: row.acquisition_occurred_at
                     ? {
                         kind: "occurred" as const,
@@ -1708,6 +1718,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
             idempotencyKey: importRowInventoryAdjustmentKey(row.row_id),
             ...(quantityDelta > 0
               ? {
+                  ...importReceiptCost(row),
                   acquisitionOccurrence: row.acquisition_occurred_at
                     ? {
                         kind: "occurred" as const,

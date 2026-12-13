@@ -2129,10 +2129,10 @@ describe("inventory import batch runtime", () => {
         accountId: "acc_1" as AccountId,
         quantityMode: "add",
         csvText: [
-          "catalogItemId,storageLocationId,totalQuantity,option:condition,acquisitionOccurredAt",
-          "cat_active,loc_active,3,near_mint,2026-05-02T10:00:00Z",
-          "cat_active,loc_active,-2,near_mint,",
-          "cat_active,loc_active,0,near_mint,",
+          "catalogItemId,storageLocationId,totalQuantity,option:condition,acquisitionOccurredAt,acquisitionCostAmount,acquisitionCostCurrencyCode",
+          "cat_active,loc_active,3,near_mint,2026-05-02T10:00:00Z,1.25,CAD",
+          "cat_active,loc_active,-2,near_mint,,,",
+          "cat_active,loc_active,0,near_mint,,,",
         ].join("\n"),
       },
       context,
@@ -2162,6 +2162,8 @@ describe("inventory import batch runtime", () => {
       source: "import-supplied",
     });
     expect(adjustments[3]).not.toHaveProperty("acquisitionOccurrence");
+    expect(adjustments[2]?.receiptCost).toEqual({ kind: "actual", unitAmount: "1.25", currencyCode: "CAD" });
+    expect(adjustments[3]).not.toHaveProperty("receiptCost");
   });
 
   it("marks mixed imports committed after accepted rows commit while preserving rejected rows", async () => {

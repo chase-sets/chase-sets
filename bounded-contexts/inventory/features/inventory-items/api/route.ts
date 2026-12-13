@@ -14,6 +14,7 @@ import { isCanonicalMoneyAmount, normalizeMoneyAmount } from "@chase-sets/primit
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import type { InventoryOfflineSaleRequest, InventoryOfflineSaleResult } from "./contracts";
 import { parseGradedCardShape } from "./graded-card-shape";
+import { parseReceiptCost } from "../domain/receipt-cost";
 
 function sellerSuppliedAcquisitionOccurrence(value: unknown) {
   if (value === undefined || value === null || value === "") return { kind: "unknown" as const };
@@ -157,6 +158,7 @@ export function inventoryItemRoutes(
           : { certificationNumber: typeof body.certificationNumber === "string" ? body.certificationNumber : null }),
         storageLocationId: String(body.storageLocationId ?? ""),
         totalQuantity: Number(body.totalQuantity ?? 0),
+        ...(body.receiptCost !== undefined ? { receiptCost: parseReceiptCost(body.receiptCost) } : {}),
         acquisitionCostAmount:
           body.acquisitionCostAmount === null ||
           typeof body.acquisitionCostAmount === "undefined" ||
@@ -181,7 +183,16 @@ export function inventoryItemRoutes(
     const actor = c.get("actor");
     const body = await c.req.json();
     const quantityDelta = Number(body.quantityDelta ?? 0);
-    if (quantityDelta < 0 && body.acquisitionOccurredAt !== undefined) {
+    if (
+      (quantityDelta <= 0 && body.acquisitionOccurredAt !== undefined) ||
+      (quantityDelta < 0 && body.receiptCost !== undefined) ||
+      (body.correctsEntryId !== undefined &&
+        (quantityDelta !== 0 ||
+          typeof body.correctsEntryId !== "string" ||
+          !body.correctsEntryId.trim() ||
+          body.receiptCost === undefined ||
+          body.reasonCode !== "correction"))
+    ) {
       return c.json(
         {
           error: {
@@ -307,7 +318,10 @@ export function inventoryItemRoutes(
                 reason: String(body.reason ?? ""),
                 ...(reasonCode !== undefined ? { reasonCode } : {}),
                 ...(note !== undefined ? { note } : {}),
-                acquisitionOccurrence: sellerSuppliedAcquisitionOccurrence(body.acquisitionOccurredAt),
+                ...(body.correctsEntryId !== undefined
+                  ? { correctsEntryId: body.correctsEntryId.trim() }
+                  : { acquisitionOccurrence: sellerSuppliedAcquisitionOccurrence(body.acquisitionOccurredAt) }),
+                ...(body.receiptCost !== undefined ? { receiptCost: parseReceiptCost(body.receiptCost) } : {}),
               },
               c.get("context"),
             );
@@ -334,7 +348,12 @@ export function inventoryItemRoutes(
     return c.json({
       id: result.itemId,
       version: result.version,
-      status: collision ? "hold-collision-recorded" : "adjusted",
+      status: collision
+        ? "hold-collision-recorded"
+        : "receiptEntryId" in result
+          ? "receipt-cost-corrected"
+          : "adjusted",
+      ...("receiptEntryId" in result ? { receiptEntryId: result.receiptEntryId } : {}),
       ...(collision
         ? {
             collision,
