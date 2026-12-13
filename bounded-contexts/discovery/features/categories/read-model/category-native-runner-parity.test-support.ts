@@ -20,30 +20,6 @@ import { schemaPool, item, key } from "./category-projection-replay.test-support
 const name = "category_runner_parity";
 export const leaseName = "projection-group:discovery.discovery-category-projection";
 
-// Withhold just the optional push hints. Claims, readiness and waiter updates
-// still execute on the real control database, including transaction clients.
-export function withoutNotifications(pool: PgTransactionalPool) {
-  let withheld = 0;
-  const query =
-    (db: PgQueryable) =>
-    async <Row>(sql: string, args?: readonly unknown[]) => {
-      if (sql === "SELECT pg_notify($1, $2)") {
-        withheld++;
-        return { rows: [], rowCount: 1 };
-      }
-      return db.query<Row>(sql, args);
-    };
-  return {
-    pool: {
-      query: query(pool),
-      connect: async () => {
-        const client = await pool.connect();
-        return { query: query(client), release: (error?: unknown) => client.release(error) };
-      },
-    } satisfies PgTransactionalPool,
-    withheld: () => withheld,
-  };
-}
 export function configuration() {
   const url = process.env.DISCOVERY_CATEGORY_RUNNER_URL,
     marker = process.env.DISCOVERY_CATEGORY_RUNNER_MARKER,

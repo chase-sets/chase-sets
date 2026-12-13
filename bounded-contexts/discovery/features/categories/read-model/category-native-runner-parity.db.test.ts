@@ -43,7 +43,6 @@ import {
   setup,
   withProbe,
   withCategoryHost,
-  withoutNotifications,
   leased,
   token,
   checkpoint,
@@ -52,6 +51,31 @@ import {
   holdGate,
   waitFor,
 } from "./category-native-runner-parity.test-support";
+
+// Withhold just the optional push hints. Claims, readiness and waiter updates
+// still execute on the real control database, including transaction clients.
+function withoutNotifications(pool: PgTransactionalPool) {
+  let withheld = 0;
+  const query =
+    (db: PgQueryable) =>
+    async <Row>(sql: string, args?: readonly unknown[]) => {
+      if (sql === "SELECT pg_notify($1, $2)") {
+        withheld++;
+        return { rows: [], rowCount: 1 };
+      }
+      return db.query<Row>(sql, args);
+    };
+  return {
+    pool: {
+      query: query(pool),
+      connect: async () => {
+        const client = await pool.connect();
+        return { query: query(client), release: (error?: unknown) => client.release(error) };
+      },
+    } satisfies PgTransactionalPool,
+    withheld: () => withheld,
+  };
+}
 
 const config = configuration();
 // Like the other host witness, select this case by name against a fresh fixture.
