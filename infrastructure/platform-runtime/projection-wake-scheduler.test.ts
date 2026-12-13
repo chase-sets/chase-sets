@@ -8,6 +8,7 @@ import {
   createProjectionGroupWorkerRunner,
   createWorkerRunnerLoop,
   createProjectionDispatch,
+  IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   startProjectionDispatchPump,
   type ProjectionPort,
@@ -47,16 +48,27 @@ import { categoryHostFingerprint } from "./projection-socket";
 const NOW = new Date("2026-06-10T12:00:05.000Z");
 const CREATED_AT = new Date("2026-06-10T12:00:00.000Z");
 
-function selectedProjection(input: { intent?: ProjectionWakeIntentRecord; renew?: boolean; maxRuns?: number } = {}) {
+function selectedProjection(
+  input: {
+    intent?: ProjectionWakeIntentRecord;
+    renew?: boolean;
+    maxRuns?: number;
+    dispatch?: Pick<Parameters<typeof createProjectionDispatch>[0], "leaseHeld" | "now">;
+  } = {},
+) {
   const projection = checkoutProjection({ position: 9n, headPosition: 20n });
   const { group: original } = projection;
-  const state = { position: 9n, token: 1n, marker: 9n, owner: "old", generation: "1", revision: 1 };
+  const state = { position: 9n, head: 20n, token: 1n, marker: 9n, owner: "old", generation: "1", revision: 1 };
   const eventTypes = ["checkout.started"];
   const sub = {
     ...original.subscriptionRunners[0],
     eventTypes,
     handlers: { "checkout.started": async () => {} },
     handlerKind: "projection" as const,
+    refreshStatus: async () => ({
+      ...(await original.subscriptionRunners[0].refreshStatus()),
+      sourceHeadGlobalPosition: String(state.head > state.position ? state.head : state.position) as never,
+    }),
   };
   const group: ContextProjectionGroup = {
     ...original,
@@ -108,7 +120,14 @@ function selectedProjection(input: { intent?: ProjectionWakeIntentRecord; renew?
     attest: vi.fn<ProjectionPort["attest"]>(async () => fingerprint),
   };
   const publish = vi.fn(async () => true);
-  const dispatch = createProjectionDispatch({ projectionGroups: [group], binding, port, publish, host });
+  const dispatch = createProjectionDispatch({
+    projectionGroups: [group],
+    binding,
+    port,
+    publish,
+    host,
+    ...input.dispatch,
+  });
   const store = recordingSchedulerStore([input.intent ?? claimedIntent({ requiredPosition: 10n })], {
     renewResult: input.renew,
   });
@@ -191,6 +210,61 @@ describe("delegated projection wakes", () => {
     binding.eventTypes.push("drift");
     await expect(dispatch.pass()).rejects.toThrow("handback");
     expect(port.run).not.toHaveBeenCalled();
+  });
+  it("skips the host on a caught-up poll, except once per idle interval and for wakes", async () => {
+    let now = 1_000;
+    const f = selectedProjection({ dispatch: { now: () => now } });
+    f.port.run.mockImplementation(async () => f.applied(f.state.position));
+    f.state.head = 9n;
+    // No host pass has run yet, so even a caught-up poll runs one.
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "satisfied", processed: 0 });
+    now += IDLE_HOST_PASS_INTERVAL_MS - 1;
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "satisfied" });
+    expect([f.port.run.mock.calls.length, f.publish.mock.calls.length]).toEqual([1, 1]);
+    now += 1;
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    // A wake asks for a position beyond the checkpoint, so it always reaches the host.
+    expect(await f.dispatch.pass({ requiredPosition: 11n })).toMatchObject({ kind: "applied" });
+    f.state.head = 12n;
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    expect(f.port.run).toHaveBeenCalledTimes(4);
+  });
+  it("keeps the poll cadence, without failures, while caught-up polls skip the host", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      f.state.head = 9n;
+      f.port.run.mockImplementation(async () => f.applied(f.state.position));
+      const onFailure = vi.fn();
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await pump.stop();
+      expect(f.port.run).toHaveBeenCalledTimes(1);
+      // Counted as failures, these polls would back off to 1, 2, 4 and 8 s.
+      expect(f.port.attest.mock.calls.length).toBeGreaterThanOrEqual(10);
+      expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("reports contention without calling the host while another owner holds the lease", async () => {
+    const leaseHeld = vi.fn(async () => true);
+    const f = selectedProjection({ dispatch: { leaseHeld } });
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "contended", processed: 0 });
+    expect(f.port.run).not.toHaveBeenCalled();
+    expect(f.publish).not.toHaveBeenCalled();
+    await f.runner.runOnce();
+    expect(f.store.deferrals[0].error?.reason).toBe("projection-group-lease-busy");
+    expect(f.store.completions).toEqual([]);
+    leaseHeld.mockResolvedValue(false);
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    expect(f.port.run).toHaveBeenCalledTimes(1);
   });
   it("confirms a filtered idle tail against the frozen claim without a TS lease or reset", async () => {
     const f = selectedProjection({
