@@ -78,9 +78,15 @@ async fn probes_and_refusals_never_dispatch() {
         assert!(dispatch.is_none());
     }
     let (mut a, b) = UnixStream::pair().unwrap();
-    a.write_all(b"category.run fingerprint fixture\n").await.unwrap();
+    a.write_all(b"category.run fingerprint fixture\n")
+        .await
+        .unwrap();
     a.shutdown().await.unwrap();
-    assert!(request(b, Arc::from("fingerprint fixture\n")).await.is_some());
+    assert!(
+        request(b, Arc::from("fingerprint fixture\n"))
+            .await
+            .is_some()
+    );
 }
 
 #[test]
@@ -221,7 +227,10 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
         let mut queued = Vec::new();
         for _ in 0..count {
             let stream = UnixStream::connect(&path).await.unwrap();
-            queued.push(tokio::spawn(send(stream, "category.run fingerprint fixture\n")));
+            queued.push(tokio::spawn(send(
+                stream,
+                "category.run fingerprint fixture\n",
+            )));
             // A completed socket write alone doesn't prove admission to the group.
             admitted.notified().await;
         }
@@ -319,7 +328,13 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
         },
         &admitted,
     );
-    let client = async { send(UnixStream::connect(&path).await.unwrap(), "category.run fingerprint fixture\n").await };
+    let client = async {
+        send(
+            UnixStream::connect(&path).await.unwrap(),
+            "category.run fingerprint fixture\n",
+        )
+        .await
+    };
     let terminate = async {
         started.notified().await;
         assert_eq!(
