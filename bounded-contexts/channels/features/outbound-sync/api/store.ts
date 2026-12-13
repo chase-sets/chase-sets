@@ -437,6 +437,8 @@ export function createOutboundOperationStore(
 
 function assertReserveClaimedOutboundOperationsInput(input: ReserveClaimedOutboundOperationsInput): void {
   assertOutboundClaimLeaseMs(input.leaseMs);
+  if (input.maxLeaseExpiresAtMs !== undefined && !Number.isSafeInteger(input.maxLeaseExpiresAtMs))
+    throw new OutboundSyncError("invalid-input", "Invalid lease expiry ceiling.");
   if (!Number.isSafeInteger(input.maxOperations) || input.maxOperations < 1 || input.maxOperations > 1_000_000) {
     throw new OutboundSyncError("invalid-input", "maxOperations must be an integer from 1 to 1000000.");
   }
@@ -483,7 +485,9 @@ async function reserveClaimedOutboundOperations(
   if (additionalHold.held) return null;
   const reservationId = `cor_${randomUUID()}`;
   const reservedAt = now();
-  const leaseExpiresAt = new Date(Date.parse(reservedAt) + input.leaseMs).toISOString();
+  const expiresAtMs = Date.parse(reservedAt) + input.leaseMs;
+  if (input.maxLeaseExpiresAtMs !== undefined && expiresAtMs >= input.maxLeaseExpiresAtMs) return null;
+  const leaseExpiresAt = new Date(expiresAtMs).toISOString();
   if (canaryGrantId) {
     const canary = await reserveReadyToShipCanary(db, {
       connectionId: input.connectionId,

@@ -49,6 +49,7 @@
     "@chase-sets/product-measures": "workspace:*",
     "@chase-sets/provider-webhook-inbox": "workspace:*",
     "@chase-sets/seller-attention-queue": "workspace:*",
+    "@chase-sets/tcgplayer-market-observations": "workspace:*",
     "hono": "^4.13.13",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",

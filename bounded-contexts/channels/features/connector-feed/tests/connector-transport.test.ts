@@ -516,6 +516,13 @@ describe("connector-feed-audit-completeness", () => {
     expect(h.query).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(h.query.mock.calls)).not.toContain("raw-secret-sentinel");
   });
+  it("advertises the required lease without changing the empty claim envelope", async () => {
+    const h = http();
+    h.services.claim.mockResolvedValue({ reservation: null, pollWindowSeconds: 60, requiredLeaseMs: 2_700_000 });
+    const response = await h.request("claim");
+    expect(response.headers.get("X-Channel-Required-Lease-Ms")).toBe("2700000");
+    expect(await response.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+  });
   it("returns a value-free 401 when the stored claim credential is invalidated by Unpair", async () => {
     const h = http();
     h.services.claim.mockRejectedValue(new ConnectorPairingError("invalid-credential"));

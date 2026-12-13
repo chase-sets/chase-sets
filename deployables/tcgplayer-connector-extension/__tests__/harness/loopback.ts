@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { assertConnectorClaim, assertConnectorReport } from "@chase-sets/channels/server";
-import { loopbackPlatform, synthetic } from "../../e2e/loopback-platform";
+import { loopbackPlatform } from "../../e2e/loopback-platform";
 import {
   assertHarnessOrigins,
   connectorHostRegistry,
@@ -151,7 +151,7 @@ export async function startLoopback() {
           if (
             request.method !== "POST" ||
             request.headers.host !== "127.0.0.1:46174" ||
-            request.headers.authorization !== `Bearer ${synthetic.access}`
+            !platform.acceptsAccess(request.headers.authorization)
           )
             throw new Error("synthetic-authority-refused");
           const input = await body(request);

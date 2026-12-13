@@ -243,6 +243,7 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
     at(1_800_001);
     await h.services.outboundSync.recoverExpiredClaimedOperations();
     h.restart();
+    await h.refresh();
     const recovered = pullMember(await claim());
     expect(recovered).toMatchObject({ operationId: second.operationId, pullId: second.pullId, claimGeneration: 2 });
     const stale = await h.request("report", {
@@ -872,6 +873,7 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
       outcomes: [pullReport(secondMember, complete(secondMember))],
     });
     expect(stale.status).toBe(409);
+    await h.refresh();
     const third = pullMember(await claim());
     expect(third).toMatchObject({ pullId: first.pullId, claimGeneration: 3 });
     expect(await tick()).toBe(0);
