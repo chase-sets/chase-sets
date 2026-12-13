@@ -16,50 +16,31 @@ const scopedExitContract =
   "Exit 3 from `typecheck:changed` means full Typecheck is required and no local compiler ran; disclose it as not executed, not a pass.";
 const planningSkill = readProse(".agents/skills/planning/SKILL.md");
 const backlogModel = readProse("docs/contributing/backlog-model.md");
-const codexDeliveryPrompt = parseYaml(
-  readFileSync(new URL("../../.agents/skills/delivery/agents/openai.yaml", import.meta.url), "utf8"),
-).interface;
 
-function assertCodexDeliveryPromptContract(value) {
-  expect(Object.keys(value)).toEqual(["display_name", "short_description", "default_prompt"]);
-  expect(value.display_name).toBe("Delivery");
-  expect(value.short_description).toBe("Deliver changes with bounded-context evidence");
-  expect(value.default_prompt).toContain(
-    "In lane mode (orchestrator dispatch) stop at a pushed draft PR plus a completion report — do not launch reviewers or mark your own PR ready; it may become ready only after a host-dispatched exact-head independent PASS with every selected REQUIRED hosted gate green; never enqueue or merge;",
-  );
-  expect(value.default_prompt).not.toContain("ready, non-draft");
-  expect(value.default_prompt).not.toContain("the host marks it ready");
-  expect(value.default_prompt).toContain(
-    "in solo mode land through the merge queue only after confirming no orchestrator lease is active.",
-  );
-}
-
-describe("Codex delivery default prompt contract", () => {
-  it("pins the ruled draft-review lane boundary without changing the solo clause", () => {
-    assertCodexDeliveryPromptContract(codexDeliveryPrompt);
+describe("retired controller entry points", () => {
+  it.each(["delivery", "planning"])("limits %s to read-only historical inspection", (skill) => {
+    const { interface: metadata } = parseYaml(
+      readFileSync(new URL(`../../.agents/skills/${skill}/agents/openai.yaml`, import.meta.url), "utf8"),
+    );
+    expect(Object.keys(metadata)).toEqual(["display_name", "short_description", "default_prompt"]);
+    expect(metadata.display_name).toMatch(/^Legacy /);
+    expect(metadata.short_description).toContain("without taking action");
+    expect(metadata.default_prompt).toContain(`Use $${skill} to interpret an archived`);
+    expect(metadata.default_prompt).toContain("read-only. Do not dispatch, publish, or change state.");
+    expect(metadata.default_prompt).not.toMatch(/enqueue|merge|lease|mark .*ready|lane mode/i);
+    for (const root of [".agents", ".claude"]) {
+      const source = readFileSync(new URL(`../../${root}/skills/${skill}/SKILL.md`, import.meta.url), "utf8");
+      const frontmatter = parseYaml(source.split(/^---\r?$/m)[1]);
+      expect(frontmatter.description).toContain("For historical audits only, not current work.");
+    }
   });
 
-  it.each([
-    {
-      name: "restores the ready non-draft boundary",
-      mutate: (prompt) =>
-        prompt.replace(
-          "In lane mode (orchestrator dispatch) stop at a pushed draft PR plus a completion report — do not launch reviewers or mark your own PR ready; it may become ready only after a host-dispatched exact-head independent PASS with every selected REQUIRED hosted gate green; never enqueue or merge;",
-          "In lane mode (orchestrator dispatch) stop at a green, ready, non-draft PR plus a completion report — never enqueue or merge;",
-        ),
-    },
-    {
-      name: "names an actor for the draft-to-ready mutation",
-      mutate: (prompt) =>
-        prompt.replace(
-          "it may become ready only after a host-dispatched exact-head independent PASS",
-          "the host marks it ready only after a host-dispatched exact-head independent PASS",
-        ),
-    },
-  ])("rejects a lane-boundary mutant that $name", ({ mutate }) => {
-    const mutant = { ...codexDeliveryPrompt, default_prompt: mutate(codexDeliveryPrompt.default_prompt) };
-    expect(mutant.default_prompt).not.toBe(codexDeliveryPrompt.default_prompt);
-    expect(() => assertCodexDeliveryPromptContract(mutant)).toThrow();
+  it("requires independent review, current-head checks and queued landing for direct delivery", () => {
+    const direct = readProse("AGENTS.md").split("## Engineering")[0];
+    expect(direct).toContain("Get independent review of the current change, resolve blockers");
+    expect(direct).toContain("require green checks on the actual head and land through the merge queue");
+    expect(direct).toContain("Never count a skipped check as a pass");
+    expect(direct).toContain("Respect publication permissions");
   });
 });
 

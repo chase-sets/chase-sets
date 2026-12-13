@@ -1,7 +1,11 @@
 ---
 name: planning
-description: Plan Chase Sets work from a feature idea or problem statement — calibrate scope to issues, an epic, or a milestone, then produce lane-ready artifacts (dispatch-brief issues, orchestrator-handoff epics, outcome milestones) with decisions extracted up front and plans pressure-tested. Use when planning a feature, scoping a problem, breaking down work, or authoring issues, epics, or milestones.
+description: Inspect planning briefs and issue metadata from the retired Chase Sets controller. For historical audits only, not current work.
 ---
+
+> Historical reference only. Do not execute the old workflow or restart the
+> controller. For current work use [Direct delivery](../../../AGENTS.md#direct-delivery).
+> Operator, credential and provider restrictions still apply.
 
 # Planning
 

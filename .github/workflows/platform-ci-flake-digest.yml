@@ -2,7 +2,7 @@ name: Platform CI Flake Digest
 
 on:
   schedule:
-    # Weekly, Monday 15:00 UTC after the review cadence digest.
+    # Weekly, Monday 15:00 UTC.
     - cron: "0 15 * * 1"
   workflow_dispatch:
 

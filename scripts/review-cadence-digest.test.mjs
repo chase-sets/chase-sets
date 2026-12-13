@@ -618,6 +618,7 @@ ROLE: DOWNSTREAM CONTINUITY — operator execution remains blocked pending the c
 
   it("keeps shelf collection query-only and isolates issue-write permission to the reporter job", () => {
     const workflow = parse(readFileSync(".github/workflows/review-cadence-digest.yml", "utf8"));
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
     const jobs = Object.values(workflow.jobs);
     const reporterCandidates = jobs.filter((job) =>
       job.steps?.some((step) => step.uses === "./.github/actions/report-scheduled-workflow-alert"),
