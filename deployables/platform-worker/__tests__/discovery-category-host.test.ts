@@ -13,7 +13,7 @@ import {
   categoryHostTarget,
   categoryHostTargets,
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
-  admitHostPasses,
+  createHostAdmission,
   admittedHostPort,
   createDiscoveryCategoryDispatch,
   discoveryCategoryLeaseHeld,
@@ -190,7 +190,7 @@ describe("Discovery category host configuration", () => {
         projectionGroups: [],
         host: { build, socket: "/tmp/none.sock", databases: hostDatabases() },
         control: { query: async () => ({ rows: [] }) } as never,
-        ownerId: "worker-a",
+        admission: { pass: async () => ({ admitted: false }) },
       }),
     ).toThrow("Unverified projection dispatch");
   });
@@ -234,32 +234,32 @@ function hostDatabases() {
 }
 
 describe("Discovery category host admission", () => {
-  function leases(acquired: boolean) {
+  function leases(options: { acquire?: () => boolean; renew?: () => Promise<boolean> } = {}) {
     const calls: string[] = [];
-    const lease = {
-      leaseName: DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
-      ownerId: "worker-a",
-      fencingToken: "7",
-    } as never;
+    let token = 0;
     return {
       calls,
       port: {
         acquireLease: async (input: { leaseName: string; ownerId: string; ttlMs: number }) => {
           calls.push(`acquire ${input.leaseName} ${input.ownerId} ${input.ttlMs}`);
-          return acquired ? lease : null;
+          if (!(options.acquire?.() ?? true)) return null;
+          token += 1;
+          return { leaseName: input.leaseName, ownerId: input.ownerId, fencingToken: String(token), expiresAt: "" };
         },
         renewLease: async () => {
           calls.push("renew");
-          return true;
+          return options.renew ? options.renew() : true;
         },
-        releaseLease: async () => {
-          calls.push("release");
+        releaseLease: async (lease: { fencingToken: string }) => {
+          calls.push(`release ${lease.fencingToken}`);
         },
       },
     };
   }
   const socket = (run: () => Promise<unknown>) =>
     ({ probe: async () => {}, attest: async () => "fingerprint", run }) as never;
+  const live = () => new AbortController().signal;
+  const acquire = `acquire ${DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE} worker-a 90000`;
 
   it("names one fleet-wide admission for the category host", () => {
     expect(DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE).toBe(
@@ -268,52 +268,155 @@ describe("Discovery category host admission", () => {
   });
 
   it("reports contention without calling the host when another pass is admitted", async () => {
-    const { calls, port } = leases(false);
+    const { calls, port } = leases({ acquire: () => false });
     let ran = 0;
     const admitted = admittedHostPort(
       socket(async () => ran++),
-      admitHostPasses(port, "worker-a"),
+      createHostAdmission(port, "worker-a"),
     );
-    await expect(admitted.run("fp", new AbortController().signal)).resolves.toEqual({ kind: "contended" });
+    await expect(admitted.run("fp", live())).resolves.toEqual({ kind: "contended" });
     expect(ran).toBe(0);
-    expect(calls).toEqual([`acquire ${DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE} worker-a 90000`]);
+    expect(calls).toEqual([acquire]);
   });
 
-  it("renews while the host runs and releases only after its reply", async () => {
+  it("renews while the host runs, retries a failed renewal and releases only after its reply", async () => {
     vi.useFakeTimers();
     try {
-      const { calls, port } = leases(true);
+      let renewals = 0;
+      const { calls, port } = leases({
+        renew: async () => {
+          renewals += 1;
+          if (renewals === 1) throw new Error("pool busy");
+          return true;
+        },
+      });
       let reply!: (value: unknown) => void;
       const admitted = admittedHostPort(
         socket(() => new Promise((resolve) => (reply = resolve))),
-        admitHostPasses(port, "worker-a", { renewIntervalMs: 1_000 }),
+        createHostAdmission(port, "worker-a", { renewIntervalMs: 1_000 }),
       );
-      const running = admitted.run("fp", new AbortController().signal);
-      await vi.advanceTimersByTimeAsync(2_500);
-      expect(calls.slice(1)).toEqual(["renew", "renew"]);
+      const running = admitted.run("fp", live());
+      await vi.advanceTimersByTimeAsync(3_500);
+      expect(calls.slice(1)).toEqual(["renew", "renew", "renew"]);
       reply({ kind: "contended" });
       await expect(running).resolves.toEqual({ kind: "contended" });
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(calls.slice(1)).toEqual(["renew", "renew", "release"]);
+      expect(calls.slice(1)).toEqual(["renew", "renew", "renew", "release 1"]);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("lets the admission lapse when the request fails or is cancelled, since the host may still be running", async () => {
-    const { calls, port } = leases(true);
-    const admit = admitHostPasses(port, "worker-a");
+  it("stops renewing once the admission is lost", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls, port } = leases({ renew: async () => false });
+      let reply!: (value: unknown) => void;
+      const admitted = admittedHostPort(
+        socket(() => new Promise((resolve) => (reply = resolve))),
+        createHostAdmission(port, "worker-a", { renewIntervalMs: 1_000 }),
+      );
+      const running = admitted.run("fp", live());
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls.slice(1)).toEqual(["renew"]);
+      reply({ kind: "contended" });
+      await running;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds the admission after a request without a reply and sends nothing until the host can be done", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls, port } = leases();
+      let sent = 0;
+      const admission = createHostAdmission(port, "worker-a", { renewIntervalMs: 60_000, unansweredMs: 90_000 });
+      const failing = admittedHostPort(
+        socket(async () => {
+          sent += 1;
+          throw new Error("Projection host unavailable or invalid reply.");
+        }),
+        admission,
+      );
+      await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
+      // The same owner could reacquire at once; the host would queue this behind the first.
+      await expect(failing.run("fp", live())).resolves.toEqual({ kind: "contended" });
+      expect(sent).toBe(1);
+      expect(calls).toEqual([acquire]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual([acquire, "renew"]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(calls).toEqual([acquire, "renew", "release 1"]);
+      await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
+      expect(sent).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases an unanswered admission as soon as the host has exited", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
     const failing = admittedHostPort(
       socket(async () => {
         throw new Error("Projection host unavailable or invalid reply.");
       }),
-      admit,
+      admission,
     );
-    await expect(failing.run("fp", new AbortController().signal)).rejects.toThrow("unavailable");
+    await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
+    await admission.exited();
+    expect(calls).toEqual([acquire, "release 1"]);
+  });
+
+  it("releases at once when cancelled before the request is sent", async () => {
+    const controller = new AbortController();
+    const { calls, port } = leases({
+      acquire: () => {
+        controller.abort();
+        return true;
+      },
+    });
+    let sent = 0;
+    const admitted = admittedHostPort(
+      socket(async () => sent++),
+      createHostAdmission(port, "worker-a"),
+    );
+    await expect(admitted.run("fp", controller.signal)).rejects.toThrow("cancelled");
+    expect(sent).toBe(0);
+    expect(calls).toEqual([acquire, "release 1"]);
     const aborted = new AbortController();
     aborted.abort();
-    await expect(failing.run("fp", aborted.signal)).rejects.toThrow("cancelled");
-    expect(calls).toEqual([`acquire ${DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE} worker-a 90000`]);
+    await expect(admitted.run("fp", aborted.signal)).rejects.toThrow("cancelled");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("admits a restart's verification only when no pass holds the admission, and refuses passes meanwhile", async () => {
+    let free = false;
+    const { calls, port } = leases({ acquire: () => free });
+    const admission = createHostAdmission(port, "worker-a", { retryMs: 10 });
+    let stopping = false;
+    const starting = admission.start(() => stopping);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls.length).toBeGreaterThan(1);
+    free = true;
+    const end = await starting;
+    expect(end).not.toBeNull();
+    let sent = 0;
+    await expect(
+      admittedHostPort(
+        socket(async () => sent++),
+        admission,
+      ).run("fp", live()),
+    ).resolves.toEqual({
+      kind: "contended",
+    });
+    expect(sent).toBe(0);
+    await end!();
+    expect(calls.at(-1)).toBe("release 1");
+    free = false;
+    stopping = true;
+    await expect(admission.start(() => stopping)).resolves.toBeNull();
   });
 });
 
@@ -364,11 +467,13 @@ describe("Discovery category host supervisor", () => {
     expect(children).toHaveLength(1);
   });
 
-  it("starts nothing when off and stops the host when the dispatcher is refused", async () => {
+  it("starts nothing when off and falls back after stopping the host when the dispatcher is refused", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
     const control = { query: async () => ({ rows: [] }) } as never;
     const launch = { spawnProcess, socketRoot: root, buildFile: await buildFile(root) };
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
     await expect(
       startDiscoveryCategoryNative({
         mode: "off",
@@ -376,10 +481,10 @@ describe("Discovery category host supervisor", () => {
         urls,
         control,
         ownerId: "worker-a",
-        logger,
+        logger: recording,
         launch,
       }),
-    ).resolves.toBeNull();
+    ).resolves.toEqual({ state: "off" });
     expect(children).toHaveLength(0);
 
     const starting = startDiscoveryCategoryNative({
@@ -388,15 +493,172 @@ describe("Discovery category host supervisor", () => {
       urls,
       control,
       ownerId: "worker-a",
-      logger,
+      logger: recording,
       launch,
     });
     await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
     expect(children[0]!.signals).toEqual(["SIGTERM"]);
     children[0]!.exit(0);
-    await expect(starting).rejects.toThrow("Unverified projection dispatch");
+    await expect(starting).resolves.toEqual({ state: "fallback" });
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({
+          type: "discovery-category-host.boot_refused",
+          stage: "dispatcher",
+          hostStoppedCleanly: true,
+        }),
+      ],
+    ]);
     expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
   });
+
+  it("falls back without spawning when the build or bindings are refused, never echoing a URL", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const control = { query: async () => ({ rows: [] }) } as never;
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const file = join(root, "unversioned");
+    await import("node:fs/promises").then(({ writeFile }) => writeFile(file, "unversioned\n"));
+    for (const [launch, hostUrls] of [
+      [{ spawnProcess, socketRoot: root, buildFile: file }, urls],
+      [
+        { spawnProcess, socketRoot: root, buildFile: await buildFile(root) },
+        { ...urls, catalog: undefined },
+      ],
+    ] as const) {
+      await expect(
+        startDiscoveryCategoryNative({
+          mode: "native",
+          ownerId: "worker-a",
+          projectionGroups: [],
+          urls: hostUrls,
+          control,
+          logger: recording,
+          launch,
+        }),
+      ).resolves.toEqual({ state: "fallback" });
+    }
+    expect(children).toHaveLength(0);
+    expect(errors.map(([, fields]) => (fields as { stage: string }).stage)).toEqual(["host", "host"]);
+    expect(JSON.stringify(errors)).not.toContain("s3cret");
+  });
+
+  it("falls back after stopping a host that never becomes ready", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const starting = startDiscoveryCategoryNative({
+      mode: "native",
+      ownerId: "worker-a",
+      projectionGroups: [categoryGroup()],
+      urls,
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 300 },
+    });
+    await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
+    children[0]!.exit(0);
+    await expect(starting).resolves.toEqual({ state: "fallback" });
+    expect(errors).toEqual([[expect.any(String), expect.objectContaining({ stage: "ready" })]]);
+    expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
+  });
+
+  it("refuses a URL that parsing would trim, and cleans up a spawn that throws", async () => {
+    expect(() => categoryHostTarget(urls.catalog + "\0")).toThrow("refused");
+    expect(() => categoryHostTarget(" " + urls.catalog)).toThrow("refused");
+    const root = await socketRoot();
+    const events = new EventEmitter();
+    await expect(
+      startDiscoveryCategoryHost({
+        urls,
+        logger,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        processEvents: events as never,
+        spawnProcess: (() => {
+          throw new Error("spawn echoed s3cret-value");
+        }) as never,
+      }),
+    ).rejects.toThrow(/^Discovery category host could not be spawned\.$/u);
+    expect(events.listenerCount("exit")).toBe(0);
+    expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
+  });
+
+  it("logs a respawn that throws and retries it instead of crashing the worker", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    let calls = 0;
+    const flaky = ((...args: Parameters<typeof spawnProcess>) => {
+      calls += 1;
+      if (calls === 2) throw new Error("spawn echoed s3cret-value");
+      return spawnProcess(...args);
+    }) as typeof spawnProcess;
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger: recording,
+      spawnProcess: flaky,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    children[0]!.exit(1);
+    await waitFor(() => children.length === 2, 10_000);
+    expect(calls).toBe(3);
+    expect(errors.map(([, fields]) => (fields as { type: string }).type)).toEqual([
+      "discovery-category-host.exited",
+      "discovery-category-host.respawn_failed",
+    ]);
+    expect(errors[1]![1]).toEqual({ type: "discovery-category-host.respawn_failed", restartInMs: 2_000 });
+    expect(JSON.stringify(errors)).not.toContain("s3cret");
+    expect(host.status()).toEqual({ running: true, restarts: 2 });
+    const stopping = host.stop();
+    children[1]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  }, 20_000);
+
+  it("restarts a host only once admitted and kills one that never gets ready under admission", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const events: string[] = [];
+    let admit!: () => void;
+    const admission = {
+      start: async () => {
+        events.push("start");
+        await new Promise<void>((resolve) => (admit = resolve));
+        events.push("admitted");
+        return async () => void events.push("end");
+      },
+      exited: async () => void events.push("exited"),
+    };
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger,
+      spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+      admission,
+      readyTimeoutMs: 300,
+    });
+    // The first boot is not gated: the budget counts a starting worker's session.
+    expect(children).toHaveLength(1);
+    children[0]!.exit(1);
+    await waitFor(() => events.includes("start"), 5_000);
+    expect(events).toEqual(["exited", "start"]);
+    expect(children).toHaveLength(1);
+    admit();
+    await waitFor(() => children.length === 2, 5_000);
+    await waitFor(() => children[1]!.signals.includes("SIGKILL"), 5_000);
+    await waitFor(() => events.includes("end"), 5_000);
+    expect(events).toEqual(["exited", "start", "admitted", "end"]);
+    const stopping = host.stop();
+    children[1]!.exit(137);
+    await expect(stopping).resolves.toBe(false);
+    expect(events.at(-1)).toBe("exited");
+  }, 20_000);
 
   it("restarts only on a real exit, reports a crashed host as unclean and kills it if the worker exits", async () => {
     const root = await socketRoot();
@@ -485,6 +747,31 @@ describe("Discovery category host supervisor", () => {
   });
 });
 
+/** A live group that satisfies the dispatcher's binding check, built from the binding itself. */
+function categoryGroup() {
+  const b = DISCOVERY_CATEGORY_PROJECTION_BINDING;
+  const subscription = {
+    handlerKind: "projection",
+    targetContextName: b.targetContextName,
+    projectionName: b.projectionName,
+    subscriptionName: b.subscriptionName,
+    sourceContextName: b.sourceContextName,
+    subscriptionVersion: b.subscriptionVersion,
+    checkpointKey: b.checkpointKey,
+    order: b.order,
+    eventTypes: [...b.eventTypes],
+    handlers: Object.fromEntries(b.eventTypes.map((type) => [type, async () => {}])),
+  };
+  return {
+    targetContextName: b.targetContextName,
+    projectionName: b.projectionName,
+    projectionRevision: b.projectionRevision,
+    sourceContextNames: [b.sourceContextName],
+    subscriptionRunners: [subscription],
+    targetPool: { query: async () => ({ rows: [] }), connect: async () => ({}) },
+  } as never;
+}
+
 async function buildFile(root: string) {
   const file = join(root, "build");
   await import("node:fs/promises").then(({ writeFile }) => writeFile(file, build + "\n"));
@@ -544,6 +831,18 @@ describe("platform-worker category host wiring", () => {
     expect(loops).toBeGreaterThan(0);
     expect(pump).toBeGreaterThan(loops);
     expect(host).toBeGreaterThan(pump);
+  });
+
+  it("admits every host pass and restart through one fleet-wide admission", () => {
+    const host = readFileSync(new URL("../src/discovery-category-host.ts", import.meta.url), "utf8").replace(
+      /\s+/gu,
+      " ",
+    );
+    expect(host).toContain(
+      "port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),",
+    );
+    expect(host).toContain("logger: input.logger, admission });");
+    expect(host).toContain("control: input.control, admission, });");
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {
