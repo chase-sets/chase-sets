@@ -60,8 +60,14 @@ async fn probes_and_refusals_never_dispatch() {
         ("", "refused\n"),
         ("search.run\n", "refused\n"),
         ("category.run", "refused\n"),
+        ("category.run\n", "refused\n"),
         ("category.run\nX", "refused\n"),
         ("category.run\0", "refused\n"),
+        // Another host's fingerprint, a truncation, or trailing input never runs.
+        ("category.run fingerprint other\n", "refused\n"),
+        ("category.run fingerprint fixture", "refused\n"),
+        ("category.run fingerprint fixture\nX", "refused\n"),
+        ("category.run  fingerprint fixture\n", "refused\n"),
     ] {
         let (a, b) = UnixStream::pair().unwrap();
         let (response, dispatch) = tokio::join!(
@@ -71,6 +77,10 @@ async fn probes_and_refusals_never_dispatch() {
         assert_eq!(response, expected);
         assert!(dispatch.is_none());
     }
+    let (mut a, b) = UnixStream::pair().unwrap();
+    a.write_all(b"category.run fingerprint fixture\n").await.unwrap();
+    a.shutdown().await.unwrap();
+    assert!(request(b, Arc::from("fingerprint fixture\n")).await.is_some());
 }
 
 #[test]
@@ -92,7 +102,9 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
     let binding = config::Config::load(input).unwrap().binding();
     assert_eq!(
         binding,
-        "catalog=catalog_db.catalog.catalog_role discovery=discovery_db.discovery.discovery_role control=control_db.control.control_role"
+        "catalog=catalog_db.catalog.catalog_role@localhost:5433 \
+         discovery=discovery_db.discovery.discovery_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433"
     );
     assert_eq!(
         fingerprint("0123abc", &binding).unwrap(),
@@ -106,9 +118,12 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
          catalog.catalog-item.published,catalog.catalog-item.retired,catalog.category.archived,\
          catalog.category.created,catalog.category.deprecated,catalog.category.published,\
          catalog.category.revised \
-         catalog=catalog_db.catalog.catalog_role discovery=discovery_db.discovery.discovery_role \
-         control=control_db.control.control_role\n"
+         catalog=catalog_db.catalog.catalog_role@localhost:5433 \
+         discovery=discovery_db.discovery.discovery_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
     );
+    // The worker's frame limit bounds the line; an oversized one never starts a host.
+    assert!(fingerprint("0123abc", &"x".repeat(FINGERPRINT_LIMIT)).is_none());
     for build in ["", "a b", "a\nb", "x".repeat(65).as_str()] {
         assert!(fingerprint(build, &binding).is_none());
     }
@@ -199,14 +214,14 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
     let client = async {
         let first = tokio::spawn(send(
             UnixStream::connect(&path).await.unwrap(),
-            "category.run\n",
+            "category.run fingerprint fixture\n",
         ));
         admitted.notified().await;
         started.notified().await;
         let mut queued = Vec::new();
         for _ in 0..count {
             let stream = UnixStream::connect(&path).await.unwrap();
-            queued.push(tokio::spawn(send(stream, "category.run\n")));
+            queued.push(tokio::spawn(send(stream, "category.run fingerprint fixture\n")));
             // A completed socket write alone doesn't prove admission to the group.
             admitted.notified().await;
         }
@@ -304,7 +319,7 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
         },
         &admitted,
     );
-    let client = async { send(UnixStream::connect(&path).await.unwrap(), "category.run\n").await };
+    let client = async { send(UnixStream::connect(&path).await.unwrap(), "category.run fingerprint fixture\n").await };
     let terminate = async {
         started.notified().await;
         assert_eq!(

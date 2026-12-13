@@ -26,7 +26,9 @@ mod tests;
 
 const IO_LIMIT: Duration = Duration::from_secs(2);
 const CLIENTS: usize = 32;
-// The image build sets this to the deployed commit; a local build attests "unversioned".
+const FINGERPRINT_LIMIT: usize = 4096;
+// A build without CHASE_SETS_BUILD_ID attests "unversioned"; the worker decides
+// whether it accepts that.
 const BUILD: &str = match option_env!("CHASE_SETS_BUILD_ID") {
     Some(build) => build,
     None => "unversioned",
@@ -58,7 +60,7 @@ fn fingerprint(build: &str, binding: &str) -> Option<String> {
     let r = &chase_sets_discovery_category_runner::REPLAY;
     let mut events = r.event_types.to_vec();
     events.sort_unstable();
-    Some(format!(
+    let line = format!(
         "fingerprint v1 build={build} source={} target={} subscription={}@{} projection={}@{} checkpoint={} lease={} events={} {binding}\n",
         r.source,
         r.target,
@@ -69,7 +71,9 @@ fn fingerprint(build: &str, binding: &str) -> Option<String> {
         r.checkpoint,
         r.lease,
         events.join(","),
-    ))
+    );
+    // The worker reads at most this many bytes.
+    (line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
 async fn write(mut stream: UnixStream, response: String) {
@@ -78,11 +82,17 @@ async fn write(mut stream: UnixStream, response: String) {
 
 async fn request(mut stream: UnixStream, fingerprint: Arc<str>) -> Option<UnixStream> {
     let mut buf = Vec::new();
+    // A pass runs only for a worker that expects exactly this host: the run frame
+    // repeats the worker's expected fingerprint, so a host that replaced the one
+    // the worker attested refuses instead of running.
+    let run = format!("category.run {fingerprint}");
     // The extra byte rejects trailing input without waiting for an unbounded EOF.
-    let mut frame = (&mut stream).take(14);
+    let mut frame = (&mut stream).take(run.len() as u64 + 1);
     let read = timeout(IO_LIMIT, frame.read_to_end(&mut buf)).await;
+    if matches!(read, Ok(Ok(_))) && buf == run.as_bytes() {
+        return Some(stream);
+    }
     let response = match (read, buf.as_slice()) {
-        (Ok(Ok(_)), b"category.run\n") => return Some(stream),
         (Ok(Ok(_)), b"live\n") => "live\n",
         (Ok(Ok(_)), b"ready\n") => "ready\n",
         (Ok(Ok(_)), b"fingerprint\n") => &fingerprint,

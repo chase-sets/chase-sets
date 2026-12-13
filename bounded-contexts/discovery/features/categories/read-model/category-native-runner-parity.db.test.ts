@@ -180,7 +180,7 @@ it.skipIf(!config?.host)(
         const first = await assign(parent);
         await runA();
         await confirm(first, "worker-a", [parent]);
-        await withCategoryHost(config, fixture, async (_, socket) => {
+        await withCategoryHost(config, fixture, async (_, socket, server) => {
           const adapter = createCategoryProjectionSocket(socket);
           const { group } = fixtureRunner(native, source);
           let received!: () => void;
@@ -216,21 +216,24 @@ it.skipIf(!config?.host)(
               "catalog.catalog-item.archived",
             ],
           };
-          const fingerprint = categoryHostFingerprint({
-            build: "unversioned",
-            binding,
-            databases: hostDatabases(fixture),
-          });
+          // A host built with CHASE_SETS_BUILD_ID attests it; a local build does not.
+          const build = process.env.CHASE_SETS_BUILD_ID ?? "unversioned";
+          const host = { build, allowUnversioned: true, databases: hostDatabases(fixture, server) };
+          const fingerprint = categoryHostFingerprint({ ...host, binding });
           expect(await adapter.attest(AbortSignal.timeout(10_000))).toBe(fingerprint);
+          // The live host refuses a run for any other expectation before touching a database.
+          await expect(
+            adapter.run(fingerprint.replace(" build=", " build=x"), AbortSignal.timeout(10_000)),
+          ).rejects.toThrow("unavailable");
           const dispatch = createProjectionDispatch({
             projectionGroups: [group],
             publish: createProjectionReceiptPublisher(control),
             binding,
-            fingerprint,
+            host,
             port: {
               ...adapter,
-              run: async (signal) => {
-                const result = await adapter.run(signal);
+              run: async (expected, signal) => {
+                const result = await adapter.run(expected, signal);
                 if (result.kind === "applied") {
                   owner = result.ownerId;
                   if (delayIdle) {
