@@ -10,7 +10,7 @@ use chase_sets_discovery_category_projection::{CatalogTransportEvent, DecodeErro
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Write};
 
 const EVENT_TYPES: [&str; 11] = [
     "catalog.category.created",
