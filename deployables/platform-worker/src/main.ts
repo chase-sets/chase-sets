@@ -131,6 +131,7 @@ import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBo
 import {
   DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS,
   hostsDiscoveryCategoryGroup,
+  admitDiscoveryCategoryStartup,
   startDiscoveryCategoryNative,
 } from "./discovery-category-host";
 import { workerContextRegistry } from "./context-registry";
@@ -359,6 +360,14 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
     },
   });
 
+// With the native category host selected, this worker's direct startup sessions
+// (its Settlement bootstrap pool, then the host's first verification) wait for
+// the fleet-wide host admission; a failed startup leaves it to expire.
+const discoveryCategoryStartup = await admitDiscoveryCategoryStartup({
+  mode: config.discoveryCategoryHost,
+  control: pools.control,
+  ownerId: config.workerId,
+});
 if (config.runtimeProfile === "landing") {
   runtime = constructWorkerRuntime();
 } else {
@@ -388,11 +397,10 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // projection on a private socket, and every TypeScript path to that group
   // (polling, operations and wakes) goes through one fenced dispatcher. A host
   // that cannot start falls back to the TypeScript runner instead of failing boot.
-  mode: config.discoveryCategoryHost,
+  startup: discoveryCategoryStartup,
   projectionGroups: runtime.projectionGroups,
   urls: config.discoveryCategoryHostUrls,
   control: pools.control,
-  ownerId: config.workerId,
   logger,
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;

@@ -428,10 +428,9 @@ export type HostAdmission = Readonly<{
 export type HostAdmissionResult<T> = Readonly<{ admitted: true; value: T }> | Readonly<{ admitted: false }>;
 
 /**
- * Admits one host at a time across the fleet to hold direct sessions: a pass
- * (three sessions) or a restart's verification (one at a time). The first boot's
- * verification runs where the connection budget counts a starting worker's one
- * direct session, after its Settlement bootstrap pool has closed.
+ * Admits one holder of direct sessions at a time across the fleet: a host pass
+ * (three sessions), a restart's verification (one at a time), or a starting
+ * worker's Settlement bootstrap and its host's first verification (one at a time).
  */
 export function createHostAdmission(
   leases: WorkerLeasePort,
@@ -584,6 +583,49 @@ export function discoveryCategoryLeaseHeld(control: PgQueryable) {
   return () => probe(runnerName);
 }
 
+/** How long a starting worker waits for admission, inside its startup probe's window. */
+export const STARTUP_ADMISSION_DEADLINE_MS = 180_000;
+
+export type DiscoveryCategoryStartup =
+  | Readonly<{ mode: "off" }>
+  | Readonly<{
+      mode: "native";
+      admission: HostAdmission;
+      /** Ends the startup hold; later holds (passes, restarts) are untouched. */
+      end: () => Promise<void>;
+    }>;
+
+/**
+ * With the native host selected, a starting worker holds the fleet-wide admission
+ * from before it opens its direct Settlement bootstrap pool until its host is
+ * ready or refused. The connection budget then counts one admitted holder across
+ * the fleet instead of every starting worker beside a pass. A worker not admitted
+ * by the deadline fails startup and restarts rather than exceed that bound.
+ */
+export async function admitDiscoveryCategoryStartup(
+  input: Readonly<{
+    mode: "off" | "native";
+    control: PgQueryable;
+    /** This worker's lease owner id. */
+    ownerId: string;
+    /** Test seams only. */
+    leases?: WorkerLeasePort;
+    deadlineMs?: number;
+    retryMs?: number;
+  }>,
+): Promise<DiscoveryCategoryStartup> {
+  if (input.mode !== "native") return { mode: "off" };
+  const admission = createHostAdmission(
+    input.leases ?? createPostgresWorkerLeasePort(input.control),
+    input.ownerId,
+    input.retryMs === undefined ? {} : { retryMs: input.retryMs },
+  );
+  const deadline = Date.now() + (input.deadlineMs ?? STARTUP_ADMISSION_DEADLINE_MS);
+  const end = await admission.start(() => Date.now() >= deadline);
+  if (!end) throw new Error("Discovery category host admission was not granted before the startup deadline.");
+  return { mode: "native", admission, end };
+}
+
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
@@ -595,24 +637,24 @@ export function discoveryCategoryLeaseHeld(control: PgQueryable) {
  */
 export async function startDiscoveryCategoryNative(
   input: Readonly<{
-    mode: "off" | "native";
+    /** Held since before the worker's direct Settlement bootstrap; ended here. */
+    startup: DiscoveryCategoryStartup;
     projectionGroups: readonly ContextProjectionGroup[];
     urls: DiscoveryCategoryHostUrls;
     control: PgQueryable;
-    /** This worker's lease owner id. */
-    ownerId: string;
     logger: HostLogger;
     /** Test seams only; deployed wiring uses the image paths. */
     launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
       Readonly<{ readyTimeoutMs?: number }>;
   }>,
 ): Promise<DiscoveryCategoryNative> {
-  if (input.mode !== "native") return { state: "off" };
+  const startup = input.startup;
+  if (startup.mode !== "native") return { state: "off" };
+  const admission = startup.admission;
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
   let stage: "host" | "dispatcher" | "ready" = "host";
   try {
-    const admission = createHostAdmission(createPostgresWorkerLeasePort(input.control), input.ownerId);
     host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger, admission });
     stage = "dispatcher";
     const dispatch = createDiscoveryCategoryDispatch({
@@ -635,5 +677,8 @@ export async function startDiscoveryCategoryNative(
       hostStoppedCleanly: clean,
     });
     return { state: "fallback" };
+  } finally {
+    // The first verification is over, or the host is stopped.
+    await startup.end();
   }
 }

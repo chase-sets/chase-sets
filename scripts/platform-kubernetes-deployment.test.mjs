@@ -7800,6 +7800,30 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       error.mockRestore();
     }
   });
+
+  it("gives only the staging worker the native category host and a grace that covers its drain", () => {
+    const worker = (environment) =>
+      documents(helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")))).find(
+        (item) =>
+          item.kind === "Deployment" && item.metadata.labels["app.kubernetes.io/component"] === "platform-worker",
+      ).spec.template.spec;
+    const host = (spec) => spec.containers[0].env.find((entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST");
+    const staging = worker("staging");
+    expect(staging.terminationGracePeriodSeconds).toBe(180);
+    expect(host(staging)).toEqual({ name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" });
+    const production = worker("production");
+    expect(production.terminationGracePeriodSeconds).toBeUndefined();
+    expect(host(production)?.value).not.toBe("native");
+    for (const grace of ["0", "abc"]) {
+      expect(() =>
+        helmTemplate([
+          ...templateArgs(deployArgs("staging", "chase-sets-platform")),
+          "--set",
+          `components.platform-worker.terminationGracePeriodSeconds=${grace}`,
+        ]),
+      ).toThrow();
+    }
+  });
 });
 
 describe("managed Postgres CA trust across rollout and rollback (#7313)", () => {

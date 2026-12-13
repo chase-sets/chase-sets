@@ -119,21 +119,28 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
       workerStartupSource.includes("bootstrapContextDatabase(settlementModule, settlementBootstrapPool)") &&
       workerStartupSource.includes("closeContextPools({ settlementBootstrapPool })"),
     // The native category host holds three direct sessions (Catalog, Discovery,
-    // control) only while admitted, and one admission spans the fleet. Its first
-    // verification opens one session at a time after the worker's Settlement
-    // bootstrap pool closes, inside that starting worker's counted session.
+    // control) only while admitted, and one admission spans the fleet. A starting
+    // worker holds that admission from before its direct Settlement bootstrap pool
+    // until its host's first verification (one session at a time) is over.
     nativeCategoryHost: stagingWorker.env.some(
       (entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST" && entry.value === "native",
     ),
     nativeCategoryHostAdmitted:
-      categoryHostSource.includes('export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"') &&
+      categoryHostSource.includes(
+        'export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"',
+      ) &&
       categoryHostSource.includes(
         "port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),",
       ) &&
       categoryHostSource.includes("logger: input.logger, admission });") &&
-      workerStartupSource.indexOf("closeContextPools({ settlementBootstrapPool })") > 0 &&
-      workerStartupSource.indexOf("closeContextPools({ settlementBootstrapPool })") <
-        workerStartupSource.indexOf("await startDiscoveryCategoryNative("),
+      categoryHostSource.includes("const end = await admission.start(() => Date.now() >= deadline);") &&
+      categoryHostSource.includes(
+        "} finally { // The first verification is over, or the host is stopped. await startup.end(); }",
+      ) &&
+      workerStartupSource.indexOf("await admitDiscoveryCategoryStartup(") > 0 &&
+      workerStartupSource.indexOf("await admitDiscoveryCategoryStartup(") <
+        workerStartupSource.indexOf("createSettlementBootstrapPool(config)") &&
+      workerStartupSource.includes("startup: discoveryCategoryStartup,"),
     scenarioRestoresWorkers: seedEnv.some(
       (entry) => entry.name === "CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS" && entry.value === "true",
     ),
@@ -261,11 +268,16 @@ export function enforceStagingConnectionEnvelope(input) {
   const bootstrap = input.directUrls * input.bootstrapPoolMax + 1; // Dedicated seed schema-lock pool.
   if (input.nativeCategoryHost && !input.nativeCategoryHostAdmitted) {
     throw new Error(
-      "The native Discovery category host needs one fleet-wide admission for its direct sessions and must start after the Settlement bootstrap pool closes.",
+      "The native Discovery category host needs one fleet-wide admission for its direct sessions, held by each starting worker across its Settlement bootstrap pool and the host's first verification.",
     );
   }
-  // One admitted pass across the fleet; workers are quiesced in bootstrap and advisory phases.
+  // One admitted holder across the fleet: a host pass (three sessions) or a starting
+  // worker's direct Settlement bootstrap session. Workers are quiesced in bootstrap
+  // and advisory phases.
   const categoryHost = input.nativeCategoryHost ? 3 : 0;
+  const workerStarts = input.nativeCategoryHost
+    ? 0
+    : input.workerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax;
   const baseline = input.pooled + input.relays + input.waiters + categoryHost;
   const seed = 26; // The seed regression pins 25 query URLs and a separate direct lock pool at max 1.
   // Each API process holds up to the lock pool cap; a rolling deploy runs two API generations.
@@ -283,13 +295,8 @@ export function enforceStagingConnectionEnvelope(input) {
   };
   const nonLockPhases = {
     steady: baseline,
-    rolling:
-      input.pooled +
-      2 * input.relays +
-      2 * input.waiters +
-      categoryHost +
-      input.workerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax,
-    representative: baseline + seed + input.workerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax,
+    rolling: input.pooled + 2 * input.relays + 2 * input.waiters + categoryHost + workerStarts,
+    representative: baseline + seed + workerStarts,
     advisory: input.pooled + input.waiters + bootstrap,
     bootstrap: input.pooled + input.waiters + bootstrap,
   };

@@ -20,6 +20,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(input.workerMaxConcurrentStarts).toBe(4);
     expect(input.productionWorkerMaxConcurrentStarts).toBe(2);
     expect(input.workerSettlementBootstrapBound).toBe(true);
+    expect(input.nativeCategoryHost).toBe(true);
+    expect(input.nativeCategoryHostAdmitted).toBe(true);
     expect(input.bootstrapUsesFullSpanLock).toBe(true);
     expect(input.serializedGroups).toEqual([
       "platform-staging-advisory-evidence",
@@ -38,16 +40,18 @@ describe("staging aggregate direct backend envelope", () => {
       waiters: 8,
       bootstrap: 22,
       seed: 26,
+      categoryHost: 3,
       trigger: 75,
       limit: 94,
       workerMaxConcurrentStarts: 4,
       productionWorkerMaxConcurrentStarts: 2,
       allowance: "Auth pending-registration direct locks",
       locks: { poolMax: 2, apiReplicas: 2, steady: 4, rolling: 8 },
-      nonLockPhases: { steady: 55, rolling: 74, representative: 85, advisory: 70, bootstrap: 70 },
-      phases: { steady: 59, rolling: 82, representative: 89, advisory: 74, bootstrap: 74 },
-      headroom: { steady: 35, rolling: 12, representative: 5, advisory: 20, bootstrap: 20 },
-      rollingTriggerHeadroom: 1,
+      // One admitted holder: a host pass's three sessions, or one starting worker's.
+      nonLockPhases: { steady: 58, rolling: 73, representative: 84, advisory: 70, bootstrap: 70 },
+      phases: { steady: 62, rolling: 81, representative: 88, advisory: 74, bootstrap: 74 },
+      headroom: { steady: 32, rolling: 13, representative: 6, advisory: 20, bootstrap: 20 },
+      rollingTriggerHeadroom: 2,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
       nonLockProductionPhases: { steady: 44, rolling: 57, bootstrap: 59 },
       productionPhases: { steady: 46, rolling: 61, bootstrap: 61 },
@@ -62,8 +66,31 @@ describe("staging aggregate direct backend envelope", () => {
     );
   });
 
-  it("rejects an uncapped Job and lost phase exclusions rather than warning", () => {
+  it("counts the incumbent fleet's starting workers without the native host", () => {
+    const input = { ...loadStagingConnectionEnvelopeInputs(), nativeCategoryHost: false };
+    expect(enforceStagingConnectionEnvelope(input)).toMatchObject({
+      categoryHost: 0,
+      nonLockPhases: { steady: 55, rolling: 74, representative: 85, advisory: 70, bootstrap: 70 },
+      phases: { steady: 59, rolling: 82, representative: 89, advisory: 74, bootstrap: 74 },
+      rollingTriggerHeadroom: 1,
+    });
+  });
+
+  it("admits the native host's direct sessions only through one fleet-wide admission held across worker startup", () => {
     const input = loadStagingConnectionEnvelopeInputs();
+    expect(() => enforceStagingConnectionEnvelope({ ...input, nativeCategoryHostAdmitted: false })).toThrow(
+      "one fleet-wide admission",
+    );
+    // Starting workers wait for the same admission, so more of them add no direct sessions.
+    expect(enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 6 })).toMatchObject({
+      nonLockPhases: { rolling: 73 },
+      phases: { rolling: 81 },
+    });
+  });
+
+  it("rejects an uncapped Job and lost phase exclusions rather than warning", () => {
+    // Without the native host, every starting worker counts its own direct session.
+    const input = { ...loadStagingConnectionEnvelopeInputs(), nativeCategoryHost: false };
     expect(() => enforceStagingConnectionEnvelope({ ...input, bootstrapPoolMax: 4, scenarioPoolMax: 4 })).toThrow(
       "exceeds its tier trigger or hard budget",
     );
@@ -119,7 +146,7 @@ describe("staging aggregate direct backend envelope", () => {
   });
 
   it("admits staging rolling demand above the trigger only through the named Auth lock allowance", () => {
-    const input = loadStagingConnectionEnvelopeInputs();
+    const input = { ...loadStagingConnectionEnvelopeInputs(), nativeCategoryHost: false };
     const enforce = (overrides) => () => enforceStagingConnectionEnvelope({ ...input, ...overrides });
 
     // A third lock connection per API process: 12 rolling locks exceed the allowance's 8.

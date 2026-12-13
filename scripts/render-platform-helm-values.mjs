@@ -165,10 +165,7 @@ export const doksStagingWorkerAutoscaling = {
   // shared work-signal database are intentionally not part of the estate.
   enabled: false,
   minReplicaCount: 1,
-  // Two, as production allows: every starting worker counts one direct session
-  // in the staging connection envelope, and the native category host's admitted
-  // pass needs three more under the rolling-deploy trigger.
-  maxReplicaCount: 2,
+  maxReplicaCount: 4,
   pollingInterval: 15,
   cooldownPeriod: 300,
   triggers: [
@@ -196,12 +193,15 @@ export const doksStagingWorkerScalerEnv = [
 
 // Staging runs the Discovery category projection on the native Rust host. The
 // host reaches its three databases on direct app-role sessions, never the pooled
-// query URLs, and one fleet-wide admission bounds them to one pass at a time.
+// query URLs. One fleet-wide admission bounds them, and each starting worker's
+// direct Settlement bootstrap session, to one holder at a time.
 export const doksStagingWorkerCategoryHostEnv = [
   { name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" },
-  ...["BOOTSTRAP_DATABASE_URL_CATALOG", "BOOTSTRAP_DATABASE_URL_DISCOVERY", "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"].map(
-    (name) => ({ name, secret: true, secretKey: name }),
-  ),
+  ...[
+    "BOOTSTRAP_DATABASE_URL_CATALOG",
+    "BOOTSTRAP_DATABASE_URL_DISCOVERY",
+    "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+  ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump

@@ -19,6 +19,7 @@ import {
   discoveryCategoryLeaseHeld,
   hostsDiscoveryCategoryGroup,
   readDeployedCategoryHostBuild,
+  admitDiscoveryCategoryStartup,
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
@@ -60,6 +61,35 @@ class FakeChild extends EventEmitter {
     this.exitCode = code;
     this.emit("exit", code, null);
   }
+}
+
+function startupLeases(acquire: () => boolean = () => true) {
+  const calls: string[] = [];
+  let token = 0;
+  const port = {
+    acquireLease: async (input: { leaseName: string; ownerId: string }) => {
+      calls.push("acquire");
+      if (!acquire()) return null;
+      token += 1;
+      return { leaseName: input.leaseName, ownerId: input.ownerId, fencingToken: String(token), expiresAt: "" };
+    },
+    renewLease: async () => true,
+    releaseLease: async (lease: { fencingToken: string }) => {
+      calls.push(`release ${lease.fencingToken}`);
+    },
+  };
+  return { calls, port: port as never };
+}
+
+async function nativeStartup() {
+  const { calls, port } = startupLeases();
+  const startup = await admitDiscoveryCategoryStartup({
+    mode: "native",
+    control: {} as never,
+    ownerId: "worker-a",
+    leases: port,
+  });
+  return { calls, startup };
 }
 
 function fakeSpawn() {
@@ -434,6 +464,63 @@ describe("Discovery category host admission", () => {
     stopping = true;
     await expect(admission.start(() => stopping)).resolves.toBeNull();
   });
+
+  it("takes no admission at startup when the host is off", async () => {
+    const { calls, port } = startupLeases();
+    await expect(
+      admitDiscoveryCategoryStartup({ mode: "off", control: {} as never, ownerId: "worker-a", leases: port }),
+    ).resolves.toEqual({ mode: "off" });
+    expect(calls).toEqual([]);
+  });
+
+  it("holds startup until admitted, refuses passes meanwhile, and ends only its own hold", async () => {
+    let free = false;
+    const { calls, port } = startupLeases(() => free);
+    const admitting = admitDiscoveryCategoryStartup({
+      mode: "native",
+      control: {} as never,
+      ownerId: "worker-a",
+      leases: port,
+      retryMs: 10,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls.length).toBeGreaterThan(1);
+    free = true;
+    const startup = await admitting;
+    if (startup.mode !== "native") throw new Error("expected native");
+    let sent = 0;
+    await expect(
+      admittedHostPort(
+        socket(async () => sent++),
+        startup.admission,
+      ).run("fp", live()),
+    ).resolves.toEqual({ kind: "contended" });
+    expect(sent).toBe(0);
+    await startup.end();
+    expect(calls.at(-1)).toBe("release 1");
+    await expect(
+      admittedHostPort(
+        socket(async () => sent++),
+        startup.admission,
+      ).run("fp", live()),
+    ).resolves.toBe(0);
+    expect(sent).toBe(1);
+    expect(calls.at(-1)).toBe("release 2");
+  });
+
+  it("fails startup when not admitted by the deadline", async () => {
+    const { port } = startupLeases(() => false);
+    await expect(
+      admitDiscoveryCategoryStartup({
+        mode: "native",
+        control: {} as never,
+        ownerId: "worker-a",
+        leases: port,
+        deadlineMs: 30,
+        retryMs: 10,
+      }),
+    ).rejects.toThrow("not granted before the startup deadline");
+  });
 });
 
 describe("Discovery category host supervisor", () => {
@@ -492,23 +579,22 @@ describe("Discovery category host supervisor", () => {
     const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
     await expect(
       startDiscoveryCategoryNative({
-        mode: "off",
+        startup: { mode: "off" },
         projectionGroups: [],
         urls,
         control,
-        ownerId: "worker-a",
         logger: recording,
         launch,
       }),
     ).resolves.toEqual({ state: "off" });
     expect(children).toHaveLength(0);
 
+    const { calls, startup } = await nativeStartup();
     const starting = startDiscoveryCategoryNative({
-      mode: "native",
+      startup,
       projectionGroups: [],
       urls,
       control,
-      ownerId: "worker-a",
       logger: recording,
       launch,
     });
@@ -516,6 +602,8 @@ describe("Discovery category host supervisor", () => {
     expect(children[0]!.signals).toEqual(["SIGTERM"]);
     children[0]!.exit(0);
     await expect(starting).resolves.toEqual({ state: "fallback" });
+    // The startup hold ends once the host is stopped.
+    expect(calls).toEqual(["acquire", "release 1"]);
     expect(errors).toEqual([
       [
         expect.stringContaining("TypeScript runner keeps the group"),
@@ -544,10 +632,10 @@ describe("Discovery category host supervisor", () => {
         { ...urls, catalog: undefined },
       ],
     ] as const) {
+      const { calls, startup } = await nativeStartup();
       await expect(
         startDiscoveryCategoryNative({
-          mode: "native",
-          ownerId: "worker-a",
+          startup,
           projectionGroups: [],
           urls: hostUrls,
           control,
@@ -555,6 +643,7 @@ describe("Discovery category host supervisor", () => {
           launch,
         }),
       ).resolves.toEqual({ state: "fallback" });
+      expect(calls).toEqual(["acquire", "release 1"]);
     }
     expect(children).toHaveLength(0);
     expect(errors.map(([, fields]) => (fields as { stage: string }).stage)).toEqual(["host", "host"]);
@@ -566,9 +655,9 @@ describe("Discovery category host supervisor", () => {
     const { children, spawnProcess } = fakeSpawn();
     const errors: unknown[][] = [];
     const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { startup } = await nativeStartup();
     const starting = startDiscoveryCategoryNative({
-      mode: "native",
-      ownerId: "worker-a",
+      startup,
       projectionGroups: [categoryGroup()],
       urls,
       control: { query: async () => ({ rows: [] }) } as never,
@@ -847,6 +936,14 @@ describe("platform-worker category host wiring", () => {
     expect(loops).toBeGreaterThan(0);
     expect(pump).toBeGreaterThan(loops);
     expect(host).toBeGreaterThan(pump);
+  });
+
+  it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {
+    const flat = mainSource.replace(/\s+/gu, " ");
+    const admitted = flat.indexOf("await admitDiscoveryCategoryStartup(");
+    expect(admitted).toBeGreaterThan(0);
+    expect(admitted).toBeLessThan(flat.indexOf("createSettlementBootstrapPool(config)"));
+    expect(flat).toContain("startup: discoveryCategoryStartup,");
   });
 
   it("admits every host pass and restart through one fleet-wide admission", () => {
