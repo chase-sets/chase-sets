@@ -29,28 +29,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  refuse-unconfirmed:
+    name: Refuse An Unconfirmed Census
+    runs-on: ubuntu-latest
+    if: inputs.confirm != 'read Catalog events for the category census'
+    steps:
+      - name: Refuse an unconfirmed census
+        run: |
+          echo 'Confirmation text did not match exactly; expected "read Catalog events for the category census".' >&2
+          exit 1
+
   census:
     name: Census Catalog Events For The Native Category Decoder
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # A mistyped dispatch never reaches the environment or its secrets.
+    needs: refuse-unconfirmed
+    if: always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Catalog events for the category census'
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
     env:
       TARGET_ENVIRONMENT: ${{ inputs.environment }}
-      CENSUS_CONFIRM: ${{ inputs.confirm }}
       CENSUS_DIR: artifacts/discovery-category-census
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
     steps:
-      - name: Refuse an unconfirmed census
-        run: |
-          set -euo pipefail
-          if [ "$CENSUS_CONFIRM" != "read Catalog events for the category census" ]; then
-            echo 'Confirmation text did not match exactly; expected "read Catalog events for the category census".' >&2
-            exit 1
-          fi
-
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
@@ -118,7 +122,7 @@ jobs:
           if [ "$status" -eq 0 ]; then
             echo "result=clean" >> "$GITHUB_OUTPUT"
           elif [ "$status" -eq 2 ]; then
-            echo "result=refusals-found" >> "$GITHUB_OUTPUT"
+            echo "result=refusals" >> "$GITHUB_OUTPUT"
           else
             echo "result=failure" >> "$GITHUB_OUTPUT"
             exit "$status"
@@ -148,9 +152,12 @@ jobs:
           console.log("");
           console.log(`- Environment: ${record.environment}`);
           console.log(`- Result: ${record.result}`);
-          console.log(`- Events: ${record.summary.events} (accepted ${record.summary.accepted}, refused ${record.summary.refused})`);
+          const s = record.summary;
+          console.log(`- Events: ${s.events} (accepted ${s.accepted}, refused ${s.refused}, deferred behind a refusal ${s.deferred})`);
+          console.log(`- Refused streams: ${s.refusedStreams}; refused where the incumbent applies or is uncharacterized: ${s.refusedWhereIncumbentAppliesOrUnknown}`);
           for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
-            console.log(`- ${entry.eventType} ${entry.outcome}: ${entry.events} events in ${entry.streams} streams`);
+            const incumbent = entry.incumbent ? ` (incumbent: ${entry.incumbent})` : "";
+            console.log(`- ${entry.eventType} ${entry.outcome}${incumbent}: ${entry.events} events in ${entry.streams} streams`);
           }
           NODE
 

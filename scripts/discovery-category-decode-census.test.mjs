@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   CATEGORY_EVENT_TYPES,
   DISCOVERY_CATEGORY_DECODE_CENSUS_VERSION,
   buildDiscoveryCategoryDecodeCensus,
   censusLine,
+  incumbentOutcome,
   parseDecoderReport,
   parseDiscoveryCategoryDecodeCensusArgs,
   readCatalogEvents,
@@ -14,6 +16,7 @@ import {
 } from "./discovery-category-decode-census.mjs";
 
 const decoder = process.platform === "win32" ? "C:\\census\\decoder" : "/census/decoder";
+const readModel = new URL("../bounded-contexts/discovery/features/categories/read-model/", import.meta.url);
 const row = (position, payload = '{"categoryId": "a", "displayOrder": 3.0}', type = CATEGORY_EVENT_TYPES[0]) => ({
   global_position: String(position),
   event_type: type,
@@ -31,7 +34,7 @@ function fakeClient(pages, { failOn } = {}) {
       queries.push({ sql, params });
       if (failOn && sql.includes(failOn)) throw Object.assign(new Error("boom"), { code: "57014" });
       if (sql.includes("max(global_position)")) return { rows: [{ head: "900" }] };
-      if (sql.includes("FROM event_store_events")) return { rows: pages[page++] ?? [] };
+      if (sql.startsWith("FETCH")) return { rows: pages[page++] ?? [] };
       return { rows: [] };
     },
     async end() {
@@ -40,7 +43,32 @@ function fakeClient(pages, { failOn } = {}) {
   };
 }
 
+const report = (classes, refusedStreams = 0) =>
+  JSON.stringify({ events: classes.reduce((sum, c) => sum + c.events, 0), refusedStreams, classes });
+
 describe("discovery category decode census", () => {
+  it("keeps its event types equal to the projection's subscription and the native runner", () => {
+    const context = JSON.parse(
+      readFileSync(new URL("../bounded-contexts/discovery/context.json", import.meta.url), "utf8"),
+    );
+    const subscriptions = [];
+    JSON.stringify(context, (_key, value) => {
+      if (value?.subscriptionName === "discovery.catalog-category-projection") subscriptions.push(value);
+      return value;
+    });
+    expect(subscriptions).toHaveLength(1);
+    expect([...subscriptions[0].eventTypes].sort()).toEqual([...CATEGORY_EVENT_TYPES].sort());
+    const rustTypes = (path) => {
+      const source = readFileSync(new URL(path, readModel), "utf8");
+      const list = /EVENT_TYPES: \[&str; 11\] = \[([^\]]+)\]/u.exec(source)?.[1] ?? "";
+      return [...list.matchAll(/"([^"]+)"/gu)].map((match) => match[1]).sort();
+    };
+    expect(rustTypes("category-projection-runner/src/lib.rs")).toEqual([...CATEGORY_EVENT_TYPES].sort());
+    expect(rustTypes("category-projection-backend/examples/category_decode_census.rs")).toEqual(
+      [...CATEGORY_EVENT_TYPES].sort(),
+    );
+  });
+
   it("parses and validates its options without echoing the database URL", () => {
     const options = parseDiscoveryCategoryDecodeCensusArgs(
       ["--environment", "production", "--decoder", decoder, "--page-size", "2"],
@@ -60,96 +88,128 @@ describe("discovery category decode census", () => {
     expect(errors.join()).not.toContain("postgresql://");
   });
 
-  it("frames each stored event with its jsonb text untouched", () => {
+  it("frames each stored event as a header and its untouched jsonb text", () => {
     expect(censusLine(row(1, '{"displayOrder": 2147483648.0, "x": 12345678901234567890}'))).toBe(
-      '{"type":"catalog.category.created","streamId":"catalog.category-a","data":{"displayOrder": 2147483648.0, "x": 12345678901234567890}}\n',
+      '{"type":"catalog.category.created","streamId":"catalog.category-a"}\t{"displayOrder": 2147483648.0, "x": 12345678901234567890}\n',
     );
     expect(() => censusLine(row(1, '{"a":\n1}'))).toThrow("census row invalid");
     expect(() => censusLine({ ...row(1), payload: null })).toThrow("census row invalid");
   });
 
-  it("pages through the consumed event types in one read-only snapshot and always rolls back", async () => {
+  it("reads the consumed event types through one ordered cursor in a read-only snapshot and always rolls back", async () => {
     const client = fakeClient([[row(5), row(7)], [row(9)]]);
     const lines = [];
     const read = await readCatalogEvents(client, { pageSize: 2, write: async (line) => lines.push(line) });
     expect(read).toEqual({ head: "900", events: 3, lastPosition: "9" });
     expect(lines).toHaveLength(3);
-    const sql = client.queries.map((query) => query.sql.split("\n")[0]);
+    const sql = client.queries.map((query) => query.sql);
     expect(sql[0]).toBe("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    expect(sql[1]).toBe("SET LOCAL statement_timeout = '120s'");
-    expect(sql.at(-1)).toBe("ROLLBACK");
-    expect(
-      client.queries.filter((query) => query.sql.startsWith("SELECT global_position")).map((q) => q.params),
-    ).toEqual([
-      [CATEGORY_EVENT_TYPES, "0", 2],
-      [CATEGORY_EVENT_TYPES, "7", 2],
+    expect(sql[1]).toBe("SET LOCAL statement_timeout = '300s'");
+    const cursor = sql.find((text) => text.startsWith("DECLARE category_census NO SCROLL CURSOR FOR"));
+    for (const type of CATEGORY_EVENT_TYPES) expect(cursor).toContain(`'${type}'`);
+    expect(cursor).toMatch(/ORDER BY global_position$/u);
+    expect(sql.filter((text) => text.startsWith("FETCH"))).toEqual([
+      "FETCH FORWARD 2 FROM category_census",
+      "FETCH FORWARD 2 FROM category_census",
     ]);
-    expect(client.queries.every((query) => !/\b(INSERT|UPDATE|DELETE|COMMIT)\b/u.test(query.sql))).toBe(true);
+    expect(sql.at(-1)).toBe("ROLLBACK");
+    expect(sql.every((text) => !/\b(INSERT|UPDATE|DELETE|COMMIT)\b/u.test(text))).toBe(true);
 
-    const failing = fakeClient([], { failOn: "FROM event_store_events\nWHERE" });
+    const failing = fakeClient([], { failOn: "FETCH" });
     await expect(readCatalogEvents(failing, { pageSize: 2, write: async () => {} })).rejects.toThrow("boom");
     expect(failing.queries.at(-1).sql).toBe("ROLLBACK");
   });
 
+  it("names what the incumbent does with each characterized refusal", () => {
+    const created = CATEGORY_EVENT_TYPES[0];
+    expect(incumbentOutcome(created, "refused:displayOrder:integer-text")).toBe("ts-applies");
+    for (const shape of ["integer-text-out-of-int32", "text", "blank-text", "fraction", "null", "absent"]) {
+      expect(incumbentOutcome(CATEGORY_EVENT_TYPES[1], `refused:displayOrder:${shape}`), shape).toBe("ts-poisons");
+    }
+    expect(incumbentOutcome(created, "refused:displayOrder:boolean")).toBe("unknown");
+    expect(incumbentOutcome(created, "refused:key:int32")).toBe("ts-applies");
+    expect(incumbentOutcome(created, "refused:key:absent")).toBe("ts-poisons");
+    expect(incumbentOutcome(created, "refused:parentCategoryId:int32")).toBe("ts-applies");
+    expect(incumbentOutcome("catalog.catalog-item.created", "refused:itemId:int32")).toBe("ts-applies");
+    expect(incumbentOutcome("catalog.catalog-item.created", "refused:itemId:null")).toBe("ts-poisons");
+    for (const shape of ["int32", "null", "absent"]) {
+      expect(incumbentOutcome("catalog.catalog-item.category-removed", `refused:categoryId:${shape}`)).toBe(
+        "ts-applies",
+      );
+      expect(incumbentOutcome("catalog.catalog-item.category-assigned", `refused:categoryId:${shape}`)).toBe(
+        "ts-applies",
+      );
+    }
+    expect(incumbentOutcome(created, "refused:categoryId:absent")).toBe("unknown");
+    for (const outcome of ["refused:invalid-locale", "refused:wrong-stream", "refused:unreadable-payload"]) {
+      expect(incumbentOutcome(created, outcome), outcome).toBe("unknown");
+    }
+  });
+
   it("admits only a bounded, internally consistent decoder report", () => {
-    const valid = {
-      events: 3,
-      classes: [
-        { eventType: CATEGORY_EVENT_TYPES[0], outcome: "accepted", events: 2 },
-        { eventType: CATEGORY_EVENT_TYPES[0], outcome: "refused:displayOrder:integer-text", events: 1, streams: 1 },
-      ],
+    const accepted = { eventType: CATEGORY_EVENT_TYPES[0], outcome: "accepted", events: 2 };
+    const refusedClass = {
+      eventType: CATEGORY_EVENT_TYPES[0],
+      outcome: "refused:displayOrder:integer-text",
+      events: 1,
+      streams: 1,
     };
-    expect(parseDecoderReport(JSON.stringify(valid), 3)).toEqual(valid.classes);
+    const deferred = { eventType: CATEGORY_EVENT_TYPES[2], outcome: "deferred", events: 1, streams: 1 };
+    const valid = { events: 4, refusedStreams: 1, classes: [accepted, refusedClass, deferred] };
+    expect(parseDecoderReport(JSON.stringify(valid), 4)).toEqual({
+      refusedStreams: 1,
+      classes: [accepted, { ...refusedClass, incumbent: "ts-applies" }, deferred],
+    });
     const variants = [
       "not json",
       JSON.stringify({ ...valid, extra: 1 }),
-      JSON.stringify(valid).replace('"events":3', '"events":4'),
-      JSON.stringify({ ...valid, classes: [{ ...valid.classes[0], events: 3, value: "leak" }] }),
-      JSON.stringify({ ...valid, classes: [{ ...valid.classes[0], eventType: "catalog.other", events: 3 }] }),
+      JSON.stringify({ ...valid, events: 5 }),
+      JSON.stringify({ ...valid, refusedStreams: 0 }),
+      JSON.stringify({ ...valid, refusedStreams: 9 }),
+      JSON.stringify({ ...valid, classes: [{ ...accepted, events: 4, value: "leak" }], refusedStreams: 0 }),
       JSON.stringify({
         ...valid,
-        classes: [valid.classes[0], { ...valid.classes[1], outcome: "refused:x:Leaked Value" }],
+        classes: [{ ...accepted, eventType: "catalog.other", events: 4 }],
+        refusedStreams: 0,
       }),
-      JSON.stringify({ ...valid, classes: [valid.classes[0], { ...valid.classes[1], streams: 2 }] }),
-      JSON.stringify({ ...valid, classes: [valid.classes[0], { ...valid.classes[1], streams: undefined }] }),
       JSON.stringify({
         ...valid,
-        classes: [
-          { ...valid.classes[0], events: 1 },
-          { ...valid.classes[0], events: 2 },
-        ],
+        classes: [accepted, deferred, { ...refusedClass, outcome: "refused:x:Leaked Value" }],
       }),
-      JSON.stringify({ ...valid, classes: [{ ...valid.classes[0], events: 2 }] }),
+      JSON.stringify({ ...valid, classes: [accepted, deferred, { ...refusedClass, streams: 2 }] }),
+      JSON.stringify({ ...valid, classes: [accepted, deferred, { ...refusedClass, streams: undefined }] }),
+      JSON.stringify({ ...valid, classes: [accepted, accepted], refusedStreams: 0 }),
     ];
     for (const text of variants)
-      expect(() => parseDecoderReport(text, 3), text).toThrow("census decoder report invalid");
+      expect(() => parseDecoderReport(text, 4), text).toThrow("census decoder report invalid");
   });
 
-  it("reports clean, refusals-found and failure results", () => {
+  it("reports clean, incumbent-also-refuses, divergent and failure results", () => {
     const base = { environment: "staging", checkedAt: "2026-12-13T00:00:00.000Z", decoderSha256: "ab" };
-    const read = { head: "10", events: 2, lastPosition: "9" };
-    const clean = buildDiscoveryCategoryDecodeCensus({
-      ...base,
-      read,
-      classes: [{ eventType: CATEGORY_EVENT_TYPES[0], outcome: "accepted", events: 2 }],
-    });
-    expect(clean).toMatchObject({
+    const read = { head: "10", events: 4, lastPosition: "9" };
+    const build = (text, events = 4) =>
+      buildDiscoveryCategoryDecodeCensus({
+        ...base,
+        read: { ...read, events },
+        report: parseDecoderReport(text, events),
+      });
+    const accepted = (events) => ({ eventType: CATEGORY_EVENT_TYPES[0], outcome: "accepted", events });
+    expect(build(report([accepted(4)]))).toMatchObject({
       schemaVersion: DISCOVERY_CATEGORY_DECODE_CENSUS_VERSION,
       mode: "read-only-repeatable-read",
-      summary: { events: 2, accepted: 2, refused: 0, refusedClassCount: 0 },
+      summary: { events: 4, accepted: 4, refused: 0, deferred: 0, refusedStreams: 0 },
       result: "clean",
     });
-    const refused = buildDiscoveryCategoryDecodeCensus({
-      ...base,
-      read,
-      classes: [
-        { eventType: CATEGORY_EVENT_TYPES[0], outcome: "accepted", events: 1 },
-        { eventType: CATEGORY_EVENT_TYPES[7], outcome: "refused:categoryId:absent", events: 1, streams: 1 },
-      ],
+    const poisoned = { eventType: CATEGORY_EVENT_TYPES[5], outcome: "refused:itemId:null", events: 1, streams: 1 };
+    const deferred = { eventType: CATEGORY_EVENT_TYPES[8], outcome: "deferred", events: 1, streams: 1 };
+    expect(build(report([accepted(2), poisoned, deferred], 1))).toMatchObject({
+      summary: { accepted: 2, refused: 1, deferred: 1, refusedStreams: 1, refusedWhereIncumbentAppliesOrUnknown: 0 },
+      result: "incumbent-also-refuses",
     });
-    expect(refused).toMatchObject({
-      summary: { accepted: 1, refused: 1, refusedClassCount: 1 },
-      result: "refusals-found",
+    const applied = { eventType: CATEGORY_EVENT_TYPES[7], outcome: "refused:categoryId:absent", events: 1, streams: 1 };
+    expect(build(report([accepted(2), poisoned, applied], 2))).toMatchObject({
+      summary: { refused: 2, refusedWhereIncumbentAppliesOrUnknown: 1 },
+      result: "divergent",
     });
     const failed = buildDiscoveryCategoryDecodeCensus({ ...base, error: { classification: "postgres-query-failed" } });
     expect(failed).toMatchObject({ result: "failure", error: { classification: "postgres-query-failed" } });
@@ -159,11 +219,7 @@ describe("discovery category decode census", () => {
     const lines = [];
     const fakeDecoder = {
       write: async (line) => lines.push(line),
-      finish: async () =>
-        JSON.stringify({
-          events: 1,
-          classes: [{ eventType: CATEGORY_EVENT_TYPES[0], outcome: "accepted", events: 1 }],
-        }),
+      finish: async () => report([{ eventType: CATEGORY_EVENT_TYPES[0], outcome: "accepted", events: 1 }]),
       abort: () => {},
     };
     const options = { environment: "staging", checkedAt: "2026-12-13T00:00:00.000Z", decoder, pageSize: 10 };
@@ -192,6 +248,16 @@ describe("discovery category decode census", () => {
     expect(JSON.stringify(failure)).not.toContain("boom");
     expect(aborted).toBe(true);
     expect(failing.ended).toBe(true);
+
+    const unreadable = await runDiscoveryCategoryDecodeCensus(options, {
+      connect: async () => client,
+      readDecoder: async () => {
+        throw Object.assign(new Error("no such file /census/decoder"), { code: "ENOENT" });
+      },
+      startDecoder: () => fakeDecoder,
+    });
+    expect(unreadable).toMatchObject({ result: "failure", decoder: { sha256: null } });
+    expect(JSON.stringify(unreadable)).not.toContain("/census/decoder");
   });
 
   it("streams lines to a decoder process with an empty environment and refuses one that fails", async () => {

@@ -16,7 +16,7 @@ import { postgresClientConfig, postgresFailureFields } from "./lib/postgres-conn
 // (category-projection-backend/examples/category_decode_census.rs). It answers
 // one cutover question: which stored events would the native runner refuse
 // where the TypeScript projection applies them? Only counts leave the run.
-export const DISCOVERY_CATEGORY_DECODE_CENSUS_VERSION = "discovery-category-decode-census/v1";
+export const DISCOVERY_CATEGORY_DECODE_CENSUS_VERSION = "discovery-category-decode-census/v2";
 export const CATEGORY_EVENT_TYPES = Object.freeze([
   "catalog.category.created",
   "catalog.category.revised",
@@ -32,16 +32,64 @@ export const CATEGORY_EVENT_TYPES = Object.freeze([
 ]);
 const DEFAULT_PAGE_SIZE = 500;
 const OUTPUT_LIMIT = 1 << 20;
-const OUTCOME = /^(?:accepted|refused:(?:unknown-event|wrong-stream|invalid-locale|[A-Za-z]{1,40}:[a-z0-9-]{1,40}))$/u;
+const OUTCOME =
+  /^(?:accepted|deferred|refused:(?:unknown-event|wrong-stream|invalid-locale|unreadable-payload|[A-Za-z]{1,40}:[a-z0-9-]{1,40}))$/u;
+const LITERAL = /^[a-z.-]+$/u;
 
-// jsonb text is passed through untouched so the decoder sees the stored
-// numbers, not values JSON.parse rounded.
-const PAGE_SQL = `SELECT global_position::text AS global_position, event_type, stream_id, payload::text AS payload
+// One ordered pass through a cursor in the read-only snapshot: the decoder
+// needs per-stream order to defer a quarantined stream's later events, and a
+// cursor avoids re-scanning per page. The event types are fixed constants.
+const CURSOR_SQL = `DECLARE category_census NO SCROLL CURSOR FOR
+SELECT global_position::text AS global_position, event_type, stream_id, payload::text AS payload
 FROM event_store_events
-WHERE event_type = ANY($1::text[]) AND global_position > $2::bigint
-ORDER BY global_position
-LIMIT $3`;
+WHERE event_type IN (${CATEGORY_EVENT_TYPES.map((type) => {
+  if (!LITERAL.test(type)) throw new Error("census event type invalid");
+  return `'${type}'`;
+}).join(", ")})
+ORDER BY global_position`;
 const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM event_store_events";
+
+/**
+ * What the incumbent TypeScript projection does with an event the native
+ * decoder refuses, from category-decode-binding.db.test.ts. Anything not
+ * characterized there is `unknown` and must be inspected before cutover.
+ */
+export function incumbentOutcome(eventType, outcome) {
+  const [, field, shape] = outcome.split(":");
+  const poisons = "ts-poisons";
+  const applies = "ts-applies";
+  if (field === "displayOrder" && ["category.created", "category.revised"].some((t) => eventType.endsWith(t))) {
+    if (shape === "integer-text") return applies;
+    if (
+      [
+        "integer-text-out-of-int32",
+        "text",
+        "blank-text",
+        "fraction",
+        "integer-out-of-int32",
+        "null",
+        "absent",
+      ].includes(shape)
+    )
+      return poisons;
+  }
+  if (field === "key" && ["category.created", "category.revised"].some((t) => eventType.endsWith(t))) {
+    if (shape === "int32") return applies;
+    if (shape === "null" || shape === "absent") return poisons;
+  }
+  if (field === "parentCategoryId" && shape === "int32") return applies;
+  if (field === "itemId" && eventType === "catalog.catalog-item.created") {
+    if (shape === "int32") return applies;
+    if (shape === "null" || shape === "absent") return poisons;
+  }
+  if (
+    field === "categoryId" &&
+    ["catalog.catalog-item.category-assigned", "catalog.catalog-item.category-removed"].includes(eventType) &&
+    ["int32", "null", "absent"].includes(shape)
+  )
+    return applies;
+  return "unknown";
+}
 
 export function parseDiscoveryCategoryDecodeCensusArgs(argv, env = process.env) {
   return {
@@ -70,36 +118,38 @@ export function validateDiscoveryCategoryDecodeCensusOptions(options) {
   return errors;
 }
 
+/** A JSON header, a tab, then the stored jsonb text untouched so no number is rounded. */
 export function censusLine(row) {
-  // jsonb text output escapes control characters, so a raw newline means the
+  // jsonb text output escapes control characters, so a raw line break means the
   // row is not jsonb text and would split the decoder's line framing.
   if (typeof row.payload !== "string" || /[\r\n]/u.test(row.payload)) {
     throw Object.assign(new Error("census row invalid"), { classification: "census-row-invalid" });
   }
-  return `{"type":${JSON.stringify(row.event_type)},"streamId":${JSON.stringify(row.stream_id)},"data":${row.payload}}\n`;
+  return `${JSON.stringify({ type: row.event_type, streamId: row.stream_id })}\t${row.payload}\n`;
 }
 
 /**
- * Streams every consumed Catalog event in one repeatable-read, read-only
- * transaction. The transaction is always rolled back: nothing is written.
+ * Streams every consumed Catalog event in global order in one repeatable-read,
+ * read-only transaction. The transaction is always rolled back: nothing is written.
  */
 export async function readCatalogEvents(client, { pageSize, write }) {
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
-    await client.query("SET LOCAL statement_timeout = '120s'");
+    await client.query("SET LOCAL statement_timeout = '300s'");
     const head = (await client.query(HEAD_SQL)).rows[0]?.head ?? "0";
-    let after = "0";
+    await client.query(CURSOR_SQL);
+    let last = "0";
     let events = 0;
     for (;;) {
-      const { rows } = await client.query(PAGE_SQL, [CATEGORY_EVENT_TYPES, after, pageSize]);
+      const { rows } = await client.query(`FETCH FORWARD ${pageSize} FROM category_census`);
       for (const row of rows) {
         await write(censusLine(row));
         events += 1;
-        after = row.global_position;
+        last = row.global_position;
       }
       if (rows.length < pageSize) break;
     }
-    return { head, events, lastPosition: after };
+    return { head, events, lastPosition: last };
   } finally {
     await client.query("ROLLBACK").catch(() => {});
   }
@@ -167,8 +217,15 @@ export function parseDecoderReport(text, expectedEvents) {
   } catch {
     refuse();
   }
-  if (!report || typeof report !== "object" || Object.keys(report).sort().join() !== "classes,events") refuse();
+  if (!report || typeof report !== "object" || Object.keys(report).sort().join() !== "classes,events,refusedStreams")
+    refuse();
   if (report.events !== expectedEvents || !Array.isArray(report.classes)) refuse();
+  if (
+    !Number.isSafeInteger(report.refusedStreams) ||
+    report.refusedStreams < 0 ||
+    report.refusedStreams > expectedEvents
+  )
+    refuse();
   const seen = new Set();
   let total = 0;
   const classes = report.classes.map((entry) => {
@@ -183,17 +240,29 @@ export function parseDecoderReport(text, expectedEvents) {
     if (seen.has(key)) refuse();
     seen.add(key);
     total += entry.events;
-    return accepted
-      ? { eventType: entry.eventType, outcome: entry.outcome, events: entry.events }
-      : { eventType: entry.eventType, outcome: entry.outcome, events: entry.events, streams: entry.streams };
+    if (accepted) return { eventType: entry.eventType, outcome: entry.outcome, events: entry.events };
+    const classified = {
+      eventType: entry.eventType,
+      outcome: entry.outcome,
+      events: entry.events,
+      streams: entry.streams,
+    };
+    return entry.outcome === "deferred"
+      ? classified
+      : { ...classified, incumbent: incumbentOutcome(entry.eventType, entry.outcome) };
   });
   if (total !== expectedEvents) refuse();
-  return classes;
+  const anyRefused = classes.some((entry) => entry.outcome.startsWith("refused:"));
+  if (anyRefused !== report.refusedStreams > 0) refuse();
+  return { classes, refusedStreams: report.refusedStreams };
 }
 
-export function buildDiscoveryCategoryDecodeCensus({ environment, checkedAt, decoderSha256, read, classes, error }) {
-  const refusedClasses = (classes ?? []).filter((entry) => entry.outcome !== "accepted");
-  const refused = refusedClasses.reduce((sum, entry) => sum + entry.events, 0);
+export function buildDiscoveryCategoryDecodeCensus({ environment, checkedAt, decoderSha256, read, report, error }) {
+  const classes = report?.classes ?? [];
+  const sum = (filter) => classes.filter(filter).reduce((total, entry) => total + entry.events, 0);
+  const refused = sum((entry) => entry.outcome.startsWith("refused:"));
+  const deferred = sum((entry) => entry.outcome === "deferred");
+  const divergent = sum((entry) => entry.incumbent === "ts-applies" || entry.incumbent === "unknown");
   const events = read?.events ?? 0;
   return {
     schemaVersion: DISCOVERY_CATEGORY_DECODE_CENSUS_VERSION,
@@ -208,6 +277,11 @@ export function buildDiscoveryCategoryDecodeCensus({ environment, checkedAt, dec
       lastScannedPosition: read?.lastPosition ?? null,
     },
     decoder: { sha256: decoderSha256 ?? null },
+    interpretation: {
+      deferred: "events after a stream's first refusal, which the native runner would hold behind that quarantine",
+      incumbent:
+        "ts-applies: the TypeScript projection applies the event; ts-poisons: it quarantines it too; unknown: not characterized",
+    },
     redaction: {
       excludes: [
         "payload values",
@@ -221,13 +295,15 @@ export function buildDiscoveryCategoryDecodeCensus({ environment, checkedAt, dec
     },
     summary: {
       events,
-      accepted: events - refused,
+      accepted: events - refused - deferred,
       refused,
-      refusedClassCount: refusedClasses.length,
+      deferred,
+      refusedStreams: report?.refusedStreams ?? 0,
+      refusedWhereIncumbentAppliesOrUnknown: divergent,
     },
-    classes: classes ?? [],
+    classes,
     ...(error ? { error } : {}),
-    result: error ? "failure" : refused > 0 ? "refusals-found" : "clean",
+    result: error ? "failure" : refused === 0 ? "clean" : divergent > 0 ? "divergent" : "incumbent-also-refuses",
   };
 }
 
@@ -236,22 +312,27 @@ export async function runDiscoveryCategoryDecodeCensus(options, dependencies = {
     dependencies.connect ??
     (async () => {
       const client = new pg.Client(postgresClientConfig(options.databaseUrl));
+      // A server-side termination between fetches surfaces through the next
+      // query; without a listener it would crash the process instead.
+      client.on("error", () => {});
       await client.connect();
       return client;
     });
-  const decoderSha256 = createHash("sha256")
-    .update(await (dependencies.readDecoder ?? readFile)(options.decoder))
-    .digest("hex");
-  const base = { environment: options.environment, checkedAt: options.checkedAt, decoderSha256 };
-  const decoder = (dependencies.startDecoder ?? startDecoder)(options.decoder);
+  const base = { environment: options.environment, checkedAt: options.checkedAt };
+  let decoder;
   let client;
   try {
+    const decoderSha256 = createHash("sha256")
+      .update(await (dependencies.readDecoder ?? readFile)(options.decoder))
+      .digest("hex");
+    base.decoderSha256 = decoderSha256;
+    decoder = (dependencies.startDecoder ?? startDecoder)(options.decoder);
     client = await connect();
     const read = await readCatalogEvents(client, { pageSize: options.pageSize, write: (line) => decoder.write(line) });
-    const classes = parseDecoderReport(await decoder.finish(), read.events);
-    return buildDiscoveryCategoryDecodeCensus({ ...base, read, classes });
+    const report = parseDecoderReport(await decoder.finish(), read.events);
+    return buildDiscoveryCategoryDecodeCensus({ ...base, read, report });
   } catch (error) {
-    decoder.abort();
+    decoder?.abort();
     return buildDiscoveryCategoryDecodeCensus({ ...base, error: postgresFailureFields(error) });
   } finally {
     await client?.end().catch(() => {});
@@ -268,7 +349,7 @@ async function main(argv, env = process.env) {
   const record = await runDiscoveryCategoryDecodeCensus(options);
   await writeJsonRecord(options.outPath, record);
   if (record.result === "clean") return 0;
-  return record.result === "refusals-found" ? 2 : 1;
+  return record.result === "failure" ? 1 : 2;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
