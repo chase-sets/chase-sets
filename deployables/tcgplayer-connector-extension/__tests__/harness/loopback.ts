@@ -62,6 +62,7 @@ export async function startLoopback() {
   const holds = new Map<string, Promise<void>>();
   const releases = new Map<string, () => void>();
   let claimCount = 0;
+  let serverTime: number | undefined;
   let pollWindowSeconds = 30;
   const provider = {
     reply: "csv" as "csv" | "redirect",
@@ -167,6 +168,7 @@ export async function startLoopback() {
             reply.writeHead(ingestStatus, { "Content-Type": "application/json" }).end("{}");
           } else if (action === "claim") {
             assertConnectorClaim(input);
+            reply.setHeader("X-Channel-Server-Time", new Date(serverTime ?? Date.now()).toISOString());
             claimCount++;
             claimBodies.push(input);
             // Mirrors #9285: export members are withheld from a claim that does not advertise the capability.
@@ -214,6 +216,8 @@ export async function startLoopback() {
             reports.push(serialized);
             accepted.set(input.reservationId, serialized);
             await wait("report");
+            if (request.headers["x-channel-server-time"] === "requested")
+              reply.setHeader("X-Channel-Server-Time", new Date(serverTime ?? Date.now()).toISOString());
             reply.writeHead(200, { "Content-Type": "application/json" }).end("{}");
           }
         } catch {
@@ -278,12 +282,16 @@ export async function startLoopback() {
       admitted.clear();
       accepted.clear();
       claimCount = 0;
+      serverTime = undefined;
       withheld = 0;
       lostIngests = 0;
       ingestStatus = 202;
       Object.assign(provider, { reply: "csv", csv: syntheticExportCsv(), session: null, exports: 0, signins: 0 });
     },
     claimCount: () => claimCount,
+    setServerTime: (time: number) => {
+      serverTime = time;
+    },
     setPollWindow: (seconds: number) => {
       pollWindowSeconds = seconds;
     },
