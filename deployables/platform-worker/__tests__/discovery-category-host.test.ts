@@ -388,6 +388,7 @@ describe("Discovery category host supervisor", () => {
       "discovery-category-host.exited",
       "discovery-category-host.respawn_failed",
     ]);
+    expect(errors[1]![1]).toEqual({ type: "discovery-category-host.respawn_failed", restartInMs: 2_000 });
     expect(JSON.stringify(errors)).not.toContain("s3cret");
     expect(host.status()).toEqual({ running: true, restarts: 2 });
     const stopping = host.stop();
