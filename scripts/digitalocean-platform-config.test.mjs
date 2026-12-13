@@ -451,7 +451,29 @@ function resolveAdvisoryEnvValue(value, { inputs, steps, needs = {}, token }) {
   });
 }
 
+const caReconcileStep = (name, conclusion = "success") => ({ name, status: "completed", conclusion });
+// The day-after staging CA job's state-reading, write and confirmation steps, as GitHub's job census reports them.
+function caReconcileJob({ podTemplates = "skipped", confirmed = "success", conclusion = "success", steps } = {}) {
+  return {
+    name: "Reconcile Managed Postgres CA (staging)",
+    status: "completed",
+    conclusion,
+    started_at: new Date(Date.now() - 60_000).toISOString(),
+    completed_at: new Date(Date.now() - 1_000).toISOString(),
+    steps: steps ?? [
+      caReconcileStep("Read staging CA state before reconciliation"),
+      caReconcileStep("Reconcile day-after managed Postgres CA trust"),
+      caReconcileStep("Reconcile day-after staging KEDA managed Postgres CA"),
+      caReconcileStep("Evaluate managed Postgres CA pod-template reconciliation"),
+      caReconcileStep("Reconcile managed Postgres CA pod templates", podTemplates),
+      caReconcileStep("Read staging CA state after reconciliation"),
+      caReconcileStep("Confirm the staging CA reconciliation changed nothing", confirmed),
+    ],
+  };
+}
+
 async function executeAdvisoryPostWindow({
+  caJob,
   token = true,
   overlap = false,
   superseded = false,
@@ -590,7 +612,9 @@ async function executeAdvisoryPostWindow({
         return send({ total_count: 0, workflow_runs: [] });
       if (skippedTimestampFixture && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
+      if (caJob && workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
       if (
+        !caJob &&
         !overlap &&
         !cancelled &&
         !unsafeTimestamp &&
@@ -656,6 +680,7 @@ async function executeAdvisoryPostWindow({
       if (skippedTimestampFixture && jobs[1] === "40605810706") {
         return send(skippedTimestampJobsFixture);
       }
+      if (caJob) return send({ total_count: 1, jobs: [caJob] });
       return send({
         total_count: 1,
         jobs: [
@@ -800,7 +825,7 @@ function executeAdvisorySummary({
     freshness_status: freshness,
     freshness_reason:
       freshness === "fresh"
-        ? "complete staging evidence window contained no staging-scope overlap"
+        ? "complete staging evidence window contained no staging mutation"
         : "synthetic non-fresh case",
     error: postWindow === "success" ? "" : "synthetic post-window error",
   };
@@ -7255,6 +7280,52 @@ describe("DigitalOcean platform configuration", () => {
     expect(completedOverlap.status).not.toBe(0);
     expect(completedOverlap.outputs.freshness_status).toBe("stale");
     expect(completedOverlap.outputs.freshness_reason).toContain("overlaps the evidence window");
+  });
+
+  it("treats only a day-after CA job that confirmed it changed nothing as no staging mutation", async () => {
+    const caJobSteps = parse(platformProductionWorkflow).jobs["reconcile-managed-postgres-ca-staging"].steps.map(
+      (step) => step.name,
+    );
+    for (const step of caReconcileJob().steps) expect(caJobSteps).toContain(step.name);
+
+    const unchanged = await executeAdvisoryPostWindow({ caJob: caReconcileJob() });
+    expect(unchanged.status, unchanged.stderr).toBe(0);
+    expect(unchanged.outputs.freshness_status).toBe("fresh");
+    expect(JSON.parse(unchanged.outputs.window_census).overlaps).toEqual([
+      {
+        workflow: "platform-production.yml",
+        runId: 2001,
+        job: "Reconcile Managed Postgres CA (staging)",
+        conclusion: "success",
+        status: "completed",
+        unchanged: true,
+      },
+    ]);
+
+    const duplicated = caReconcileJob();
+    duplicated.steps.push(caReconcileStep("Confirm the staging CA reconciliation changed nothing"));
+    const inProgressConfirmation = caReconcileJob();
+    inProgressConfirmation.steps.at(-1).status = "in_progress";
+    // The step record GitHub kept for run 49025424136, before the confirmation step existed.
+    const recordedBeforeConfirmation = caReconcileJob();
+    recordedBeforeConfirmation.steps = recordedBeforeConfirmation.steps.filter(
+      (step) => !/state|Confirm/u.test(step.name),
+    );
+    for (const [label, caJob] of [
+      ["staging state changed", caReconcileJob({ confirmed: "skipped" })],
+      ["pod templates reconciled", caReconcileJob({ podTemplates: "success", confirmed: "skipped" })],
+      ["pod templates reconciled despite a confirmation", caReconcileJob({ podTemplates: "success" })],
+      ["recorded before the confirmation step existed", recordedBeforeConfirmation],
+      ["failed", caReconcileJob({ conclusion: "failure" })],
+      ["without a step record", { ...caReconcileJob(), steps: undefined }],
+      ["with a duplicated confirmation", duplicated],
+      ["with its confirmation still running", inProgressConfirmation],
+    ]) {
+      const result = await executeAdvisoryPostWindow({ caJob });
+      expect(result.status, label).not.toBe(0);
+      expect(result.outputs.freshness_status, label).toBe("stale");
+      expect(result.outputs.freshness_reason, label).toContain("Reconcile Managed Postgres CA (staging)");
+    }
   });
 
   it("publishes a parseable v2 summary for every post-window outcome", () => {

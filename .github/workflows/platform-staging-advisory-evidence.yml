@@ -712,6 +712,26 @@ jobs:
           const activeJobStatuses = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
           const nonExecutingTerminalConclusions = new Set(["skipped"]);
           const productionStagingJobs = new Set(["Reconcile Managed Postgres CA (staging)", "Deploy Staging"]);
+          // A day-after CA run proves it was a no-op by its own job record: it compares the versions of everything
+          // it can write (runtime Secret, KEDA CA ConfigMaps, keda-operator generation) before and after its
+          // writes, and its confirmation step runs only when they are equal and no pod template was reconciled.
+          // Any other shape, including runs recorded before that step existed, still counts as a mutation.
+          const unchangedCaReconcileSteps = {
+            succeeded: ["Confirm the staging CA reconciliation changed nothing"],
+            skipped: ["Reconcile managed Postgres CA pod templates"],
+          };
+          const isUnchangedCaReconcile = (workflow, job) => {
+            if (workflow !== "platform-production.yml" || job.name !== "Reconcile Managed Postgres CA (staging)") return false;
+            if (job.status !== "completed" || job.conclusion !== "success" || !Array.isArray(job.steps)) return false;
+            const only = (name) => {
+              const matches = job.steps.filter((step) => step?.name === name);
+              return matches.length === 1 && matches[0].status === "completed" ? matches[0] : null;
+            };
+            return (
+              unchangedCaReconcileSteps.succeeded.every((name) => only(name)?.conclusion === "success") &&
+              unchangedCaReconcileSteps.skipped.every((name) => only(name)?.conclusion === "skipped")
+            );
+          };
           const members = [
             "platform-preview-wildcard-tls.yml",
             "platform-production.yml",
@@ -843,6 +863,10 @@ jobs:
                   if (!nonExecuting && (started === null || (completed !== null && completed < started))) throw new Error(`GitHub authority job census returned unsafe timestamps for ${workflow} run ${run.id}`);
                   const active = activeJobStatuses.has(job.status) || (activeRunStatuses.has(run.status) && completed === null && !job.conclusion);
                   const overlap = started < to && (completed === null || completed > from);
+                  if (overlap && isUnchangedCaReconcile(workflow, job)) {
+                    census.push({ workflow, runId: run.id, job: job.name, conclusion: job.conclusion, status: job.status, unchanged: true });
+                    continue;
+                  }
                   if (active && overlap) staleReason ||= `${workflow} run ${run.id} remained active at publication`;
                   if (overlap && (job.conclusion === "cancelled" || job.conclusion === "failure" || job.conclusion === "timed_out")) {
                     staleReason ||= `${workflow} run ${run.id} job ${job.name} ended ${job.conclusion} in the evidence window`;
@@ -869,7 +893,7 @@ jobs:
               throw new Error(`advisory post-window stale: ${staleReason}`);
             }
             output("freshness_status", "fresh");
-            output("freshness_reason", "complete staging evidence window contained no staging-scope overlap");
+            output("freshness_reason", "complete staging evidence window contained no staging mutation");
             output("error", "");
           };
           try {
