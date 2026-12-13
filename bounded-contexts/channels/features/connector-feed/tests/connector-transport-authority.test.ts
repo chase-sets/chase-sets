@@ -9,7 +9,7 @@ import { connectorPolicyDefaults, connectorTransportPolicy } from "../domain/pol
 import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import type { ConnectorRunSettlement } from "../domain/run-settlement";
 
-function harness(paused = false, member = true) {
+function harness(paused = false, member = true, remainingMs = 3_600_000) {
   const calls: string[] = [];
   const db: PgTransactionalPool = {
     query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => {
@@ -43,7 +43,7 @@ function harness(paused = false, member = true) {
     calls.push("authority");
     if (input.operation !== "ingest" && !member) throw new ConnectorPairingError("authorization-refused");
     identify?.({ connectionId: authority.connectionId, pairingId: authority.pairingId });
-    const result = await work(authority, db);
+    const result = await work(authority, db, Date.parse("2026-10-07T12:00:00Z") + remainingMs);
     calls.push("commit");
     return result;
   };
@@ -86,6 +86,16 @@ function harness(paused = false, member = true) {
 }
 
 describe("connector authority and producer boundary", () => {
+  it("keeps the heartbeat but refuses to reserve a lease that outlives access", async () => {
+    const h = harness(false, true, connectorPolicyDefaults.leaseMs + 30_000);
+    expect(await h.services.claim(h.input, {}, h.identify)).toEqual({
+      reservation: null,
+      pollWindowSeconds: 60,
+      requiredLeaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(h.calls).toEqual(["authority", "E2", "commit"]);
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
   it("commits fenced E2 before the sole producer reservation call", async () => {
     const h = harness();
     expect(await h.services.claim(h.input, {}, h.identify)).toEqual({ reservation: null, pollWindowSeconds: 60 });

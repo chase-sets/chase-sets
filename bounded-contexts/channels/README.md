@@ -298,9 +298,17 @@ not a Chrome CAS or a cross-worker lock: the adapter must preserve one worker
 and must not introduce foreign writers to these keys.
 
 Successful exchange and refresh consume #7918's exact six-key token response.
-Refresh preserves connection identity and requires rotated tokens. A transport
-refusal is not itself a revocation fact: a concurrent one-use refresh loser must
-not delete a successful rotation. Lifecycle decisions remain #7920-owned.
+Refresh preserves connection identity and requires rotated tokens. The worker
+marks the bound credential `refreshPending` before sending the one-use request.
+Pause and unpair can rebind that same pending exchange but cannot restart it.
+Refusal, a lost response or a restart with an unresolved exchange requires
+sign-in (`re-pair-required`), not a revocation claim or a retry. Auth can commit
+before the final authority check or audit fails. A late loser cannot remove a
+winning rotation. An independent alarm renews access before expiry; work also
+renews before the default lease would exceed remaining access. The feed checks
+the actual lease plus a 30-second margin before reserving, returning an empty
+claim with `X-Channel-Required-Lease-Ms` when it cannot fit. The worker can
+rotate and retry once if a fresh token would cover that window.
 Valid v1 inspection is byte/revision preserving; malformed owned v1 produces an
 advanced `re-pair-required` profile and removes the credential. Mixed newer or
 unknown versions report `upgrade-required` with zero writes or deletes, without

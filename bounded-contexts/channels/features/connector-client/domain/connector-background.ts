@@ -15,6 +15,7 @@ import {
   boundCredential,
   credentialState,
   parseExtensionProfile,
+  type ExtensionCredential,
   type ExtensionProfile,
   type ExtensionProfileState,
 } from "./extension-records";
@@ -28,6 +29,11 @@ import {
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "./identity";
 
 const workAlarm = "connector-work";
+const refreshAlarm = "connector-token-refresh";
+const refreshLeadMs = 60_000;
+// The feed rechecks the actual policy at reservation time, including later claims in a batch.
+const defaultClaimLeaseMs = 1_800_000;
+const claimMarginMs = 30_000;
 const retryAlarm = "connector-revocation-retry";
 const retentionAlarm = "connector-retention-deadline";
 const pairingStates = ["unpaired", "re-pair-required", "revoked"];
@@ -50,6 +56,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let retrySeconds = 30;
   let retentionDeadline: number | null = null;
   let revoking = false;
+  let rotating: ReturnType<typeof rotate> | undefined;
   let rawUpgradeRequired = false;
   const starts = new Map<"boot" | "update", Promise<ConnectorStatus>>();
   function serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -133,7 +140,21 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         : { ...empty(destination), pauseReason: reason === "protocol-violation" ? reason : null },
     );
   }
-  async function work(profile: Pick<ExtensionProfile, "servedPollWindowSeconds">, missingOnly = false) {
+  async function scheduleRefresh(credential: ExtensionCredential) {
+    const when = Math.max(ports.clock.now(), Date.parse(credential.accessExpiresAt) - refreshLeadMs);
+    if ((await ports.alarms.get(refreshAlarm))?.scheduledTime !== when)
+      await ports.alarms.create(refreshAlarm, { when });
+  }
+  async function stopWork() {
+    await ports.alarms.clear(workAlarm);
+    await ports.alarms.clear(refreshAlarm);
+  }
+  async function work(
+    profile: Pick<ExtensionProfile, "servedPollWindowSeconds" | "connectionId">,
+    missingOnly = false,
+  ) {
+    const { credential } = await custody.capture(profile.connectionId);
+    if (credential && !credential.refreshPending) await scheduleRefresh(credential);
     if (missingOnly && (await ports.alarms.get(workAlarm))) return;
     await ports.alarms.create(workAlarm, { periodInMinutes: (profile.servedPollWindowSeconds ?? 60) / 60 });
   }
@@ -174,7 +195,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     if (!["paired-idle", "paused"].includes(profile.state)) return;
     // An operator pause remains operator-owned even if cleanup also fails.
     await advance(profile, "paused", profile.pauseReason ?? "cleanup-failed");
-    await ports.alarms.clear(workAlarm);
+    await stopWork();
   }
   async function cleanup(
     profile: ExtensionProfile,
@@ -197,7 +218,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       if (retained?.state !== "cleanup-pending") throw new Error("cleanup-unavailable");
       profile = retained;
     }
-    await ports.alarms.clear(workAlarm);
+    await stopWork();
     await ports.alarms.clear(retryAlarm);
     if (deletionFailed) {
       await retention(null, true);
@@ -220,7 +241,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       const captured = await serial(async () => {
         const profile = await read();
         if (!profile || profile.state !== "unpairing") return null;
-        await ports.alarms.clear(workAlarm);
+        await stopWork();
         return custody.capture(profile.connectionId);
       });
       if (!captured?.credential) return;
@@ -267,7 +288,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       const profile = await read();
       if (!profile || !pairingStates.includes(profile.state)) return null;
       if ((await advance(profile, "pairing-pending")) !== "committed") return null;
-      await ports.alarms.clear(workAlarm);
+      await stopWork();
       const fence = (await custody.capture(null)).fence;
       try {
         const session = await createPairingSession(ports.clock.now());
@@ -311,6 +332,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         };
       });
       if (!input) return;
+      const started = new Date(ports.clock.now()).toISOString();
       const response = await ports.transport.request(
         new Request(`${origin.origin}/channel-connector/oauth/token`, {
           method: "POST",
@@ -327,7 +349,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         const result = await custody.exchange(pending.fence, tokens, {
           issuer: origin.origin,
           clientId: ports.transport.clientId,
-          now: new Date(ports.clock.now()).toISOString(),
+          now: started,
           servedPollWindowSeconds: pollWindow().seconds,
         });
         if (result !== "committed") throw new Error("pairing-refused");
@@ -357,9 +379,11 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
           await sweep(profile, "unpair", true);
           const retained = await read();
           if (retained) await advance(retained, "unpairing");
-          if (!rawUpgradeRequired) await ports.alarms.clear(workAlarm);
+          if (!rawUpgradeRequired) await stopWork();
         }
       });
+      // The old access token is invalid as soon as Auth rotates; revoke the replacement instead.
+      await rotating;
       await coordinate("unpair");
     }
     await serial(async () => {
@@ -367,7 +391,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       if (!profile) return;
       if (command.type === "pause" && profile.state === "paired-idle") {
         await advance(profile, "paused", "operator");
-        await ports.alarms.clear(workAlarm);
+        await stopWork();
       } else if (command.type === "resume" && profile.state === "paused") {
         if (profile.pauseReason === "protocol-violation" || profile.pauseReason === "unsupported-operation") return;
         if (!(await sweep(profile, "work"))) return;
@@ -428,18 +452,23 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       }
       if (profile.state === "cleanup-pending") await cleanup(profile, "unpaired", "boot");
       else {
-        if (profile.state !== "paired-idle") await ports.alarms.clear(workAlarm);
+        if (profile.state !== "paired-idle") await stopWork();
         if (profile.state !== "unpairing") await ports.alarms.clear(retryAlarm);
         await sweep(profile, "boot", profile.state === "unpairing" || !credentialState(profile.state));
       }
       const current = await display();
-      if (current.state === "paired-idle") await work({ servedPollWindowSeconds: current.pollWindowSeconds }, true);
+      if (current.state === "paired-idle")
+        await work({ connectionId: current.connectionId, servedPollWindowSeconds: current.pollWindowSeconds }, true);
     });
     await coordinate(reason);
     await revoke(true);
     return status();
   }
   async function alarm({ name }: Readonly<{ name: string }>) {
+    if (name === refreshAlarm) {
+      await readyCredential("deadline");
+      return;
+    }
     if (name === retryAlarm) {
       await revoke();
       return;
@@ -455,22 +484,97 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         return null;
       }
       if (!["paired-idle", "paused"].includes(profile.state) || !(await sweep(profile, "work"))) return null;
-      return custody.capture(profile.connectionId);
+      return profile;
     });
-    if (!captured?.credential || !ports.transport.coordinate) return;
+    if (!captured || !ports.transport.coordinate) return;
     await coordinate("work", captured);
+  }
+  async function requirePairing(profile: ExtensionProfile) {
+    if ((await advance(profile, "re-pair-required")) !== "committed") return;
+    await stopWork();
+    await display();
+    const next = await read();
+    if (next?.state === "re-pair-required") await sweep(next, "unpair", true);
+  }
+  async function rotate(previous: ExtensionCredential, pending: ExtensionFence) {
+    const started = new Date(ports.clock.now()).toISOString();
+    let tokens: unknown;
+    try {
+      const response = await ports.transport.request(
+        new Request(`${origin.origin}/channel-connector/oauth/token`, {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(30_000),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            grant_type: "refresh_token",
+            client_id: previous.clientId,
+            refresh_token: previous.refreshToken,
+          }),
+        }),
+      );
+      if (response.ok) tokens = await response.json();
+    } catch {
+      // Even an unavailable response may follow Auth's commit. Never retry this grant.
+    }
+    return serial(async () => {
+      const profile = await read();
+      if (!profile || profile.connectionId !== previous.connectionId || !credentialState(profile.state)) return;
+      // Pause and unpair can rebind the pending credential. Never adopt a different rotation.
+      const { credential } = await custody.capture(profile.connectionId);
+      if (!credential?.refreshPending || credential.refreshToken !== previous.refreshToken) return;
+      const result = await custody.refresh(profile, tokens, started);
+      if (result === "refused") {
+        if (profile.state !== "unpairing") await requirePairing(profile);
+      } else if (result === "committed" && profile.state === "paired-idle") {
+        const next = await custody.capture(profile.connectionId);
+        if (next.credential) await scheduleRefresh(next.credential);
+        if (pending.revision === profile.revision) return next;
+      }
+    });
+  }
+  async function readyCredential(reason: "work" | "deadline" | "lease", retained?: ExtensionFence) {
+    const prepared = await serial(async () => {
+      const profile = retained ? await current(retained) : await read();
+      if (!profile || !credentialState(profile.state) || profile.pauseReason === "cleanup-failed" || rotating)
+        return null;
+      const capture = await custody.capture(profile.connectionId);
+      const { credential } = capture;
+      if (!credential) return null;
+      if (
+        credential.issuer !== origin.origin ||
+        credential.clientId !== ports.transport.clientId ||
+        (credential.refreshPending && profile.state !== "unpairing")
+      ) {
+        await requirePairing(profile);
+        return null;
+      }
+      if (profile.state !== "paired-idle") return reason === "work" ? { capture } : null;
+      const expiresAt = Date.parse(credential.accessExpiresAt);
+      const lifetime = expiresAt - Date.parse(credential.rotatedAt);
+      const lead =
+        reason === "work" && lifetime > defaultClaimLeaseMs + claimMarginMs
+          ? defaultClaimLeaseMs + claimMarginMs
+          : refreshLeadMs;
+      if (reason !== "lease" && expiresAt - ports.clock.now() > lead) {
+        if (reason === "deadline") await scheduleRefresh(credential);
+        return { capture };
+      }
+      const pending = await custody.beginRefresh(capture.fence);
+      if (!pending) return null;
+      rotating = rotate(credential, pending).finally(() => {
+        rotating = undefined;
+      });
+      return { pending: rotating };
+    });
+    return prepared?.pending ?? prepared?.capture;
   }
   async function coordinate(
     reason: "boot" | "update" | "work" | "unpair",
-    retained?: Awaited<ReturnType<typeof custody.capture>>,
-  ) {
-    const captured =
-      retained ??
-      (await serial(async () => {
-        const profile = await read();
-        if (!profile || !credentialState(profile.state) || profile.pauseReason === "cleanup-failed") return null;
-        return custody.capture(profile.connectionId);
-      }));
+    retained?: ExtensionFence,
+    retryLease = false,
+  ): Promise<void> {
+    const captured = await readyCredential(retryLease ? "lease" : "work", retained);
     if (!captured?.credential || !ports.transport.coordinate) return;
     const result = await ports.transport.coordinate({
       connectionId: captured.credential.connectionId,
@@ -482,6 +586,14 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         return profile.state === "paired-idle" && reason !== "unpair" ? "paired-idle" : "report-only";
       },
     });
+    if (
+      result.outcome === "ok" &&
+      result.requiredLeaseMs !== undefined &&
+      !retryLease &&
+      Date.parse(captured.credential.accessExpiresAt) - Date.parse(captured.credential.rotatedAt) >
+        result.requiredLeaseMs + claimMarginMs
+    )
+      return coordinate(reason, captured.fence, true);
     await serial(async () => {
       const profile = await current(captured.fence);
       if (!profile) return;
@@ -493,7 +605,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
           "paused",
           profile.pauseReason === "protocol-violation" ? "protocol-violation" : result.outcome,
         );
-        await ports.alarms.clear(workAlarm);
+        await stopWork();
       } else if (result.outcome === "revoked" || result.outcome === "invalid-credential") {
         await cleanup(profile, "revoked", "unpair");
       } else if (result.outcome === "cleanup-failed") {

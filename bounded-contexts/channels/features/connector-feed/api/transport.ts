@@ -52,7 +52,7 @@ export function createConnectorTransport(
       const policyIdentity = deriveServedPolicyIdentity(admittedPolicy);
       const admission = await deps.authority.withAuthority(
         { ...input, operation: "claim" },
-        async (authority, db: PgQueryable) => {
+        async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
           await recordConnectorHeartbeat(db, {
@@ -63,6 +63,7 @@ export function createConnectorTransport(
             policyIdentity,
           });
           return {
+            accessExpiresAtMs,
             paused: authority.connectionState === "paused",
             pairingId: authority.pairingId,
             canaryGrantId:
@@ -74,6 +75,9 @@ export function createConnectorTransport(
         identify,
       );
       // The committed authority transaction must release the connection stream before the canonical health hold reads it.
+      // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
+      if (!admission.paused && admission.accessExpiresAtMs <= now().getTime() + resolved.leaseMs + 30_000)
+        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
       const reservation = admission.paused
         ? null
         : await deps.outboundSync.reserveConnectorClaimedOperations({

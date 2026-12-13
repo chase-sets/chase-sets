@@ -32,6 +32,7 @@ export type ExtensionCredential = Readonly<{
   connectionId: string;
   accessToken: string;
   refreshToken: string;
+  refreshPending?: true;
   accessExpiresAt: string;
   rotatedAt: string;
   boundProfileRevision: number;
@@ -119,6 +120,9 @@ export function parseExtensionCredential(value: unknown): ExtensionCredential {
     "connectionId",
     "accessToken",
     "refreshToken",
+    ...(value && typeof value === "object" && "refreshPending" in value && value.refreshPending === true
+      ? ["refreshPending"]
+      : []),
     "accessExpiresAt",
     "rotatedAt",
     "boundProfileRevision",

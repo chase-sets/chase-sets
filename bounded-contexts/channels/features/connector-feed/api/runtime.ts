@@ -423,7 +423,7 @@ export function createConnectorFeedRuntime(
   ) => disconnect(input, context, db, remoteRevocation);
   async function withAuthority<T>(
     input: Readonly<{ token: string; connectionId: string; operation: ConnectorOperation }>,
-    work: (authority: ConnectorAuthority, db: PgQueryable) => Promise<T>,
+    work: (authority: ConnectorAuthority, db: PgQueryable, accessExpiresAtMs: number) => Promise<T>,
     identify: Identify = ignoreIdentity,
   ): Promise<T> {
     const checked = connectorRecord(input, ["token", "connectionId", "operation"]);
@@ -437,7 +437,7 @@ export function createConnectorFeedRuntime(
       const current = await oauth().resolveToken(token);
       const authority = await readAuthorityLocked(db, { accountId: grant.accountId, connectionId }, state);
       if (
-        !current ||
+        !current?.accessExpiresAtMs ||
         current.grantId !== authority.grant?.grantId ||
         authority.pairingId !== grant.pairingId ||
         authority.inbound !== "live"
@@ -446,7 +446,7 @@ export function createConnectorFeedRuntime(
       identify({ connectionId, pairingId: grant.pairingId });
       if (checked.operation !== "ingest" && !authority.claimReportAllowed)
         throw new ConnectorPairingError("authorization-refused");
-      return work(authority, db);
+      return work(authority, db, current.accessExpiresAtMs);
     });
   }
   async function exchange(input: unknown, identify: Identify = ignoreIdentity) {
