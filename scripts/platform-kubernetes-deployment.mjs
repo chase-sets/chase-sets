@@ -3506,12 +3506,13 @@ export async function runScenarioSeedOnKubernetes(options = {}) {
       const failed = conditions.find((condition) => condition.type === "Failed" && condition.status === "True");
       if (job.status?.failed > 0 || failed) {
         jobTerminated = true;
+        const { reason, message } = scenarioSeedJobFailureCause(job, (options.now ?? Date.now)());
         throw scenarioSeedFailure({
           release,
           namespace,
           jobName,
-          reason: failed?.reason ?? "container-exited",
-          message: failed?.message ?? "",
+          reason,
+          message,
           bootstrapError: await readScenarioSeedBootstrapError({
             kubectlPath,
             namespace,
@@ -3546,6 +3547,28 @@ export async function runScenarioSeedOnKubernetes(options = {}) {
       });
     }
   }
+}
+
+/**
+ * A Job can count its failed pod before it writes the Failed condition. A deadline kill first records a
+ * FailureTarget condition, and the Job's own start time and active deadline still identify it when neither
+ * condition is visible yet.
+ */
+function scenarioSeedJobFailureCause(job, now) {
+  const conditions = job.status?.conditions ?? [];
+  const condition = (type) => conditions.find((entry) => entry.type === type && entry.status === "True");
+  const recorded = condition("Failed") ?? condition("FailureTarget");
+  if (recorded?.reason) return { reason: recorded.reason, message: recorded.message ?? "" };
+  const startedAt = Date.parse(job.status?.startTime ?? "");
+  const deadlineSeconds = job.spec?.activeDeadlineSeconds;
+  if (
+    Number.isFinite(startedAt) &&
+    Number.isSafeInteger(deadlineSeconds) &&
+    now >= startedAt + deadlineSeconds * 1000
+  ) {
+    return { reason: "DeadlineExceeded", message: `Job was active longer than its ${deadlineSeconds}s deadline` };
+  }
+  return { reason: "container-exited", message: "" };
 }
 
 /**

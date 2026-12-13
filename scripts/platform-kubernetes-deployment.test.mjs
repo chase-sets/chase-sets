@@ -784,6 +784,53 @@ describe("platform Kubernetes deployment", () => {
     expect(calls.at(-1).args[0]).toBe("delete");
   });
 
+  // Advisory run 49042648714: the seed finished 483 s after the Job was created, past its 480 s active deadline.
+  // The Job had already counted the failed pod but had not yet written its Failed condition.
+  it.each([
+    [
+      "a FailureTarget condition",
+      {
+        failed: 1,
+        conditions: [
+          {
+            type: "FailureTarget",
+            status: "True",
+            reason: "DeadlineExceeded",
+            message: "Job was active longer than specified deadline",
+          },
+        ],
+      },
+      "DeadlineExceeded",
+    ],
+    ["an elapsed active deadline", { failed: 1, startTime: "2026-12-12T23:57:55Z" }, "DeadlineExceeded"],
+    ["a failed pod before the active deadline", { failed: 1, startTime: "2026-12-13T00:05:00Z" }, "container-exited"],
+    ["a failed pod with no start time", { failed: 1 }, "container-exited"],
+  ])("reports the scenario seed Job failure reason from %s", async (_label, status, reason) => {
+    const failure = await runScenarioSeedOnKubernetes({
+      release: "chase-sets-platform",
+      namespace: "chase-sets-platform",
+      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
+      timeout: "9m",
+      jobName: "staging-scenario-seed-proof",
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
+      now: () => Date.parse("2026-12-13T00:06:19Z"),
+      spawn: completedSpawn(
+        [],
+        [
+          { code: 0 },
+          { code: 0 },
+          { code: 0 },
+          { code: 0, stdout: JSON.stringify({ spec: { activeDeadlineSeconds: 480 }, status }) },
+          { code: 0, stdout: "[bootstrap-quiesce] scenario-seed result=success\n" },
+          { code: 0 },
+        ],
+      ),
+    }).catch((error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.evidence).toMatchObject({ result: "failure", reason });
+    expect(failure.message).toContain(`failed: ${reason}`);
+  });
+
   it("leaves run-specific quiesce access in place when a Job is still active at CLI timeout", async () => {
     const calls = [];
     let clock = 0;

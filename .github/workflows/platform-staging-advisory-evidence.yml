@@ -28,7 +28,7 @@ jobs:
   staging-advisory-evidence:
     name: Staging Advisory Evidence
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 100
     environment: staging
     outputs:
       scenario_seed_error: ${{ steps.summarize.outputs.scenario_seed_error }}
@@ -363,7 +363,7 @@ jobs:
         id: scenario_seed
         if: steps.advisory_preflight.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
@@ -383,6 +383,8 @@ jobs:
             echo "The deployed staging Helm release is not managed-Postgres-CA mount-aware." >&2
             exit 1
           fi
+          # The seed Job's active deadline is this timeout less 60 seconds. Recent successful seeds finish 7 to 8
+          # minutes after the Job is created, so a 9-minute timeout (8-minute deadline) killed one that had finished.
           pnpm run platform:kubernetes-deployment -- scenario-seed \
             --image "$PLATFORM_IMAGE_REF" \
             --image-pull-secret chase-sets \
@@ -396,13 +398,13 @@ jobs:
             --release "$CHASE_SETS_HELM_RELEASE" \
             --quiesce-workers true \
             --managed-postgres-ca-sha256 "$managed_postgres_ca_sha256" \
-            --timeout 9m \
+            --timeout 14m \
             --out artifacts/staging-advisory-evidence/scenario-seed.json
 
       - name: Await staging scenario-seed Job termination
         id: await_scenario_seed
         if: always() && steps.scenario_seed.outcome != 'skipped'
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           ADVISORY_CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
@@ -410,7 +412,7 @@ jobs:
           ns="$CHASE_SETS_KUBERNETES_NAMESPACE"
           job="${CHASE_SETS_HELM_RELEASE}-scenario-seed-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           pods="app.kubernetes.io/instance=${CHASE_SETS_HELM_RELEASE},app.kubernetes.io/component=scenario-seed,batch.kubernetes.io/job-name=${job}"
-          deadline=$(( $(date +%s) + 540 ))
+          deadline=$(( $(date +%s) + 840 ))
           missing_job=false
           if [ "$ADVISORY_CANCELLED" = "true" ]; then
             kubectl delete job "$job" -n "$ns" --cascade=foreground --wait=true --ignore-not-found=true
