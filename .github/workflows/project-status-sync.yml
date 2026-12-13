@@ -1,12 +1,6 @@
 name: Project Status Sync
 
 on:
-  issues:
-    types: [closed, reopened]
-  schedule:
-    # Hourly fallback for other board changes, including nights and weekends.
-    # Closed and reopened issues trigger reconciliation without waiting for cron.
-    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:

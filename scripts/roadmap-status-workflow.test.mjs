@@ -53,19 +53,11 @@ function directModuleImporters() {
 }
 
 describe("roadmap status production caller inventory", () => {
-  it("derives the scheduled writer by executable shape and preserves the pinned mutation contract", () => {
+  it("has no workflow invoking the roadmap writer and schedules only the read-only audit", () => {
     const sources = workflowSources();
     const runSteps = executableRunSteps(sources);
     const callers = runSteps.filter(({ run }) => invokesRoadmapWriter(run));
-    expect(callers).toEqual([
-      {
-        workflowPath: ".github/workflows/backlog-roadmap-status.yml",
-        jobId: "write-roadmap-status",
-        stepIndex: 2,
-        stepName: "Generate roadmap status",
-        run: "node ./scripts/roadmap-status.mjs",
-      },
-    ]);
+    expect(callers).toEqual([]);
 
     const pathVocabularyNegativeControl = executableRunSteps([
       {
@@ -97,15 +89,16 @@ jobs:
 
     const workflowText = readFileSync(path.join(workflowDirectory, "backlog-roadmap-status.yml"), "utf8");
     const workflow = parseYaml(workflowText);
-    const job = workflow.jobs["write-roadmap-status"];
+    expect(Object.keys(workflow.jobs).sort()).toEqual(["audit-labels", "probe-authority"]);
+    const job = workflow.jobs["audit-labels"];
     const checkout = job.steps.find((step) => String(step.uses ?? "").startsWith("actions/checkout@"));
-    const generate = job.steps.find((step) => step.name === "Generate roadmap status");
+    const audit = job.steps.find((step) => step.name === "Audit canonical label registry");
 
     expect(workflow.on.schedule).toEqual([{ cron: "0 13 * * *" }]);
     expect(workflow.on.pull_request).toBeUndefined();
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(job.if).toBe("github.event_name == 'schedule'");
-    expect(job.permissions).toEqual({ contents: "read", "pull-requests": "read", issues: "write" });
+    expect(job.permissions).toEqual({ contents: "read", issues: "read" });
     expect(job["continue-on-error"]).toBeUndefined();
     expect(checkout.with?.ref).toBeUndefined();
     expect(workflow.on.workflow_dispatch.inputs).toEqual({
@@ -115,12 +108,10 @@ jobs:
         type: "string",
       },
     });
-    expect(generate.env).toEqual({ GITHUB_TOKEN: "${{ github.token }}", ROADMAP_ISSUE: "4129" });
-    expect(generate.run.trim()).toBe("node ./scripts/roadmap-status.mjs");
-    expect(generate["continue-on-error"]).toBeUndefined();
-    expect(generate.run).not.toMatch(/(?:^|\n)\s*exit\s+0\s*$/m);
-    expect(workflowText).toContain("invalid or incomplete roadmap/cap authority leaves #4129");
-    expect(workflowText).toContain("byte-identical and reports a failure instead of guessing.");
+    expect(audit.env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
+    expect(job.steps.filter((step) => step.run)).toEqual([audit]);
+    expect(audit.run.trim()).toBe("node ./scripts/label-registry.mjs");
+    expect(audit["continue-on-error"]).toBeUndefined();
     expect(releaseQualificationScopeRegistry.workflows["backlog-roadmap-status.yml"]).toBe("ci");
   });
 
@@ -128,14 +119,14 @@ jobs:
     const workflowPath = path.join(workflowDirectory, "backlog-roadmap-status.yml");
     const source = readFileSync(workflowPath, "utf8");
     const workflow = parseYaml(source);
-    const writer = workflow.jobs["write-roadmap-status"];
+    const audit = workflow.jobs["audit-labels"];
     const probe = workflow.jobs["probe-authority"];
     const resolveJob = probe.steps.find((step) => step.name === "Resolve exact probe-authority job");
     const produce = probe.steps.find((step) => step.name === "Produce refined inventory authority probe");
     const validate = probe.steps.find((step) => step.name === "Validate refined inventory authority probe");
     const upload = probe.steps.find((step) => step.name === "Upload refined inventory authority probe");
 
-    expect(writer.if).toBe("github.event_name == 'schedule'");
+    expect(audit.if).toBe("github.event_name == 'schedule'");
     expect(probe.if).toBe("github.event_name == 'workflow_dispatch'");
     expect(probe.name).toBe("probe-authority");
     expect(probe.permissions).toEqual({ actions: "read", contents: "read", "pull-requests": "read" });

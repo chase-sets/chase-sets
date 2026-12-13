@@ -1,9 +1,6 @@
 name: Review Cadence Digest
 
 on:
-  schedule:
-    # Weekly, Monday 14:00 UTC (morning US Central).
-    - cron: "0 14 * * 1"
   workflow_dispatch:
     inputs:
       reporter_dry_run:
@@ -43,7 +40,7 @@ jobs:
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
-      # Advisory by design (issue #1415): a flagged week turns this scheduled
+      # Advisory by design: a flagged week turns this manual
       # run red and writes the digest to the job summary. Nothing blocks
       # merges or deploys.
       - name: Build digest

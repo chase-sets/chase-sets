@@ -4,66 +4,25 @@ import { closeMultiContextTestPools } from "@chase-sets/bounded-context-runtime/
 import { createTransientProjectionError } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import {
-  createPgPool,
-  createPostgresEventStore,
-  withPgTransaction,
-  type PgQueryable,
-} from "@chase-sets/event-core-postgres";
+import { createPgPool, createPostgresEventStore, withPgTransaction } from "@chase-sets/event-core-postgres";
 import { discoverySlugSchemaSql } from "../../../support/runtime-support/slug-schema";
 import { discoverySearchSchemaSql } from "./schema";
-import { configure, key, name, replay, runner, schemaPool } from "./search-projection-replay.test-support";
+import {
+  configure,
+  data,
+  key,
+  name,
+  progress,
+  replay,
+  runner,
+  schemaPool,
+} from "./search-projection-replay.test-support";
 
 const settings = configure(
   process.env.DISCOVERY_SEARCH_TX_PARITY_URL,
   process.env.DISCOVERY_SEARCH_TX_PARITY_MARKER,
   process.env.DISCOVERY_SEARCH_TX_PARITY_BINARY,
 );
-
-// Compare every column, including TS vectors, exact timestamps and nullable
-// embedding/market metadata. Only runtime bookkeeping wall clocks differ.
-async function data(db: PgQueryable) {
-  return (
-    await db.query(`
-    SELECT 'items' AS kind,to_jsonb(t)::text AS value FROM discovery_search_items t
-    UNION ALL SELECT 'terms',to_jsonb(t)::text FROM discovery_search_item_identity_terms t
-    UNION ALL SELECT 'contents',to_jsonb(t)::text FROM discovery_search_product_contents t
-    UNION ALL SELECT 'sources',to_jsonb(t)::text FROM discovery_search_catalog_items t
-    UNION ALL SELECT 'blueprints',to_jsonb(t)::text FROM discovery_search_catalog_blueprints t
-    UNION ALL SELECT 'dimensions',to_jsonb(t)::text FROM discovery_search_catalog_dimensions t
-    UNION ALL SELECT 'options',to_jsonb(t)::text FROM discovery_search_catalog_dimension_options t
-    UNION ALL SELECT 'rules',to_jsonb(t)::text FROM discovery_search_catalog_blueprint_dimensions t
-    UNION ALL SELECT 'categories',to_jsonb(t)::text FROM discovery_search_catalog_categories t
-    UNION ALL SELECT 'fields',to_jsonb(t)::text FROM discovery_search_catalog_fields t
-    UNION ALL SELECT 'references',to_jsonb(t)::text FROM discovery_search_catalog_reference_records t
-    UNION ALL SELECT 'redirects',to_jsonb(t)::text FROM discovery_slug_redirects t
-    ORDER BY kind,value`)
-  ).rows;
-}
-async function progress(db: PgQueryable) {
-  return {
-    checkpoint: (
-      await db.query(
-        "SELECT to_jsonb(c)-'updated_at' AS state FROM event_subscription_checkpoints c ORDER BY checkpoint_key",
-      )
-    ).rows,
-    marker: (
-      await db.query(
-        "SELECT to_jsonb(m)-'updated_at' AS state FROM event_projection_recovery_markers m ORDER BY projection_key",
-      )
-    ).rows,
-    ledger: (
-      await db.query(
-        "SELECT to_jsonb(a)-'updated_at'-'started_at' AS state FROM event_subscription_applications a ORDER BY global_position",
-      )
-    ).rows,
-    cascade: (
-      await db.query(
-        "SELECT projection_key,event_id,cascade_ordinal,cursor_id,completed FROM event_projection_cascade_progress ORDER BY event_id,cascade_ordinal",
-      )
-    ).rows,
-  };
-}
 
 const item = "catalog.item-card",
   category = "catalog.category-series",

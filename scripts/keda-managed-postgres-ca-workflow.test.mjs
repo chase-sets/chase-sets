@@ -123,3 +123,102 @@ describe("staging KEDA managed Postgres CA workflow steps", () => {
     });
   }
 });
+
+describe("day-after staging CA no-op confirmation", () => {
+  const job = workflow.jobs["reconcile-managed-postgres-ca-staging"];
+  const step = (name) => job.steps.find((candidate) => candidate.name === name);
+  const index = (name) => job.steps.findIndex((candidate) => candidate.name === name);
+  const before = "Read staging CA state before reconciliation";
+  const after = "Read staging CA state after reconciliation";
+  const confirm = "Confirm the staging CA reconciliation changed nothing";
+
+  // Runs a state step with a stub kubectl that reports the given versions, or fails for one resource.
+  function readState(
+    name,
+    { secret = "100", configMaps = "chase-sets-managed-postgres-ca-aa=200,", operatorVersion = "500", fail, env = {} },
+  ) {
+    const root = mkdtempSync(path.join(tmpdir(), "ca-state-"));
+    roots.push(root);
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      path.join(bin, "kubectl"),
+      "#!/usr/bin/env bash\n" +
+        'case "$*" in\n' +
+        `  *"get secret"*) ${fail === "secret" ? "exit 1" : `printf '%s' '${secret}'`} ;;\n` +
+        `  *"get configmap"*) ${fail === "configmap" ? "exit 1" : `printf '%s' '${configMaps}'`} ;;\n` +
+        // Only the resourceVersion projection reports the operator's version; its generation never changes here,
+        // so reading generation instead would miss a write that only took field ownership.
+        `  *"get deployment keda-operator --ignore-not-found --output jsonpath={.metadata.resourceVersion}"*) ${fail === "deployment" ? "exit 1" : `printf '%s' '${operatorVersion}'`} ;;\n` +
+        `  *"get deployment keda-operator --ignore-not-found --output jsonpath={.metadata.generation}"*) printf '%s' '2' ;;\n` +
+        `  *) exit 1 ;;\n` +
+        "esac\n",
+      { mode: 0o755 },
+    );
+    const output = path.join(root, "github-output");
+    writeFileSync(output, "");
+    const processEnv = { ...process.env };
+    const pathKey = Object.keys(processEnv).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+    processEnv[pathKey] = [bin, process.platform === "win32" ? path.dirname(bashLauncher) : "", processEnv[pathKey]]
+      .filter(Boolean)
+      .join(path.delimiter);
+    const result = spawnSync(bashLauncher, ["-c", step(name).run], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...processEnv, CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform", GITHUB_OUTPUT: output, ...env },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return readFileSync(output, "utf8");
+  }
+  const stateBefore = (overrides = {}) =>
+    readState(before, overrides)
+      .replace(/^state=/u, "")
+      .trim();
+  const unchanged = (beforeState, afterOverrides = {}, podTemplatesChanged = "false") =>
+    readState(after, {
+      ...afterOverrides,
+      env: { STATE_BEFORE: beforeState, POD_TEMPLATES_CHANGED: podTemplatesChanged },
+    });
+
+  it("reads state before every write, and confirms only after the last write when nothing changed", () => {
+    expect(index(before)).toBeLessThan(index("Reconcile day-after managed Postgres CA trust"));
+    expect(index(after)).toBeGreaterThan(index("Reconcile day-after staging KEDA managed Postgres CA"));
+    expect(index(after)).toBeGreaterThan(index("Reconcile managed Postgres CA pod templates"));
+    expect(index(confirm)).toBe(index(after) + 1);
+    expect(step(before).if).toBeUndefined();
+    expect(step(after).if).toBeUndefined();
+    expect(step(confirm).if).toBe("steps.ca_state_after.outputs.unchanged == 'true'");
+    expect(step(confirm).run).toBe("true");
+    expect(step(after).env).toEqual({
+      STATE_BEFORE: "${{ steps.ca_state_before.outputs.state }}",
+      POD_TEMPLATES_CHANGED: "${{ steps.managed_postgres_ca_rollout.outputs.changed }}",
+    });
+  });
+
+  it("records unchanged only when every written object kept its version and no pod template was reconciled", () => {
+    const state = stateBefore();
+    expect(state).toBe("secret:100;configmaps:chase-sets-managed-postgres-ca-aa=200,;operator:500");
+    expect(unchanged(state)).toBe("unchanged=true\n");
+    for (const [label, overrides, podTemplatesChanged] of [
+      ["Secret rewritten", { secret: "101" }],
+      ["ConfigMap rewritten", { configMaps: "chase-sets-managed-postgres-ca-aa=201," }],
+      [
+        "new CA ConfigMap",
+        { configMaps: "chase-sets-managed-postgres-ca-aa=200,chase-sets-managed-postgres-ca-bb=300," },
+      ],
+      ["operator rewritten at the same generation", { operatorVersion: "501" }],
+      ["pod templates reconciled", {}, "true"],
+      ["pod-template decision missing", {}, ""],
+      ["Secret unreadable", { fail: "secret" }],
+      ["ConfigMaps unreadable", { fail: "configmap" }],
+      ["operator unreadable", { fail: "deployment" }],
+    ]) {
+      expect(unchanged(state, overrides, podTemplatesChanged), label).toBe("unchanged=false\n");
+    }
+    expect(unchanged(""), "no state before").toBe("unchanged=false\n");
+    expect(unchanged(stateBefore({ fail: "secret" })), "unreadable before").toBe("unchanged=false\n");
+    expect(unchanged(stateBefore({ fail: "secret" }), { fail: "secret" }), "unreadable both times").toBe(
+      "unchanged=false\n",
+    );
+  });
+});

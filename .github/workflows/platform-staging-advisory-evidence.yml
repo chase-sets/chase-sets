@@ -537,7 +537,145 @@ jobs:
             exit 1
           fi
           cd ../../..
-          ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}" pnpm run test:e2e:deployed
+          export ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}"
+          # Corten serves all three staging hosts, so each host runs the same kept spec list as its Corten
+          # browser gate in platform-pr.yml, under that gate's system flag; marketplace-web and admin-web
+          # contracts are skipped or not run there. Every list runs even when an earlier one fails.
+          # The lists share one deadline inside the step's 10 minutes, so an overrun list is stopped with
+          # time left to report what failed instead of the step timing out silently.
+          # Staging pages show live values (an admin spec shows a freshly created API key before revoking it, and
+          # builds locators from it), so nothing Playwright prints reaches this log: its output streams are
+          # discarded and each list writes a JSON report to its own file. A reader then prints only repo-derived
+          # metadata (counts, failed spec lines, projects, titles, statuses) plus a fixed error category, and an
+          # error location only when it is one of the list's own spec files. Any reader failure prints a fixed line.
+          lists_deadline=$(( $(date +%s) + 540 ))
+          reports_dir="${RUNNER_TEMP}/staging-kept-specs"
+          rm -rf "$reports_dir"
+          mkdir -p "$reports_dir"
+          failed_lists=()
+          run_kept_specs() {
+            local system="$1" project="$2" remaining report
+            shift 2
+            report="${reports_dir}/${system}.json"
+            echo "::group::Staging ${system} kept specs"
+            remaining=$(( lists_deadline - $(date +%s) ))
+            if [ "$remaining" -le 0 ]; then
+              echo "Staging ${system} kept specs did not start: the shared deadline had passed." >&2
+              failed_lists+=("$system")
+            else
+              if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
+                timeout --kill-after=10s "${remaining}s" \
+                pnpm exec playwright test "$@" --project="$project" --reporter=json >/dev/null 2>&1; then
+                failed_lists+=("$system")
+              fi
+              print_kept_spec_report "$system" "$report" "$@" 2>/dev/null ||
+                echo "${system}: the Playwright report was unreadable; details withheld."
+            fi
+            echo "::endgroup::"
+          }
+          print_kept_spec_report() {
+            node --input-type=module - "$@" <<'NODE'
+          import { existsSync, readFileSync } from "node:fs";
+          import { relative } from "node:path";
+
+          const [system, reportPath, ...specs] = process.argv.slice(2);
+          const lines = [];
+          try {
+            if (!existsSync(reportPath)) {
+              lines.push(`${system}: no Playwright report; the run ended before reporting (deadline, setup failure or crash).`);
+            } else {
+              const report = JSON.parse(readFileSync(reportPath, "utf8"));
+              const knownSpecs = new Set(specs);
+              const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : "?");
+              const stats = report.stats ?? {};
+              const seconds = Number.isFinite(stats.duration) ? Math.round(stats.duration / 1000) : "?";
+              lines.push(
+                `${system}: ${count(stats.expected)} passed, ${count(stats.unexpected)} failed, ${count(stats.flaky)} flaky, ${count(stats.skipped)} skipped in ${seconds}s`,
+              );
+              // Fixed categories only: the matched text is never printed.
+              const category = (error) => {
+                const first = String(error?.message ?? "")
+                  .replace(/\u001b\[[0-9;]*m/gu, "")
+                  .split("\n")[0]
+                  .replace(/^\w*Error: /u, "")
+                  .trim();
+                if (/^Test timeout of \d+ms exceeded/u.test(first)) return "test-timeout";
+                if (/^expect\(/u.test(first)) return "assertion";
+                if (/: Timeout \d+ms exceeded/u.test(first)) return "action-timeout";
+                if (/net::ERR_/u.test(first)) return "network-error";
+                return "other";
+              };
+              // Only the list's own spec files are printed; any other path (support files, stack-derived names) is withheld.
+              const where = (location) => {
+                const file = relative(process.cwd(), String(location?.file ?? "")).replaceAll("\\", "/");
+                return knownSpecs.has(file) && Number.isSafeInteger(location?.line) ? `${file}:${location.line}` : "location withheld";
+              };
+              const statuses = new Set(["passed", "failed", "timedOut", "skipped", "interrupted"]);
+              const walk = (suite, titles) => {
+                const path = suite.title && suite.title !== suite.file ? [...titles, String(suite.title)] : titles;
+                for (const spec of suite.specs ?? []) {
+                  for (const test of spec.tests ?? []) {
+                    if (test.status !== "unexpected") continue;
+                    const results = Array.isArray(test.results) ? test.results : [];
+                    const last = results.at(-1);
+                    const error = last?.errors?.[0] ?? last?.error;
+                    const specLine = knownSpecs.has(spec.file) && Number.isSafeInteger(spec.line) ? `${spec.file}:${spec.line}` : "unlisted spec";
+                    const project = /^[a-z][a-z-]*$/u.test(String(test.projectName)) ? test.projectName : "unknown project";
+                    const status = statuses.has(last?.status) ? last.status : "unknown";
+                    lines.push(
+                      `  failed ${specLine} [${project}] ${[...path, String(spec.title)].join(" > ")}: ${status} after ${results.length} attempt(s); ${category(error)} at ${where(error?.location)}`,
+                    );
+                  }
+                }
+                for (const child of suite.suites ?? []) walk(child, path);
+              };
+              for (const suite of report.suites ?? []) walk(suite, []);
+              for (const error of report.errors ?? []) lines.push(`  run error: ${category(error)} at ${where(error?.location)}`);
+            }
+          } catch {
+            lines.length = 0;
+            lines.push(`${system}: the Playwright report was unreadable; details withheld.`);
+          }
+          console.log(lines.join("\n"));
+          NODE
+          }
+          run_kept_specs corten-marketplace marketplace-chromium \
+            deployables/corten-pilot/e2e/critical-flows.spec.ts \
+            deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts \
+            deployables/corten-pilot/e2e/marketplace-navigation.spec.ts \
+            deployables/corten-pilot/e2e/marketplace-shell-header.spec.ts \
+            deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts \
+            deployables/corten-pilot/e2e/search-scroll-restoration.spec.ts
+          run_kept_specs corten-admin admin-web-chromium \
+            deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-invitations.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-sessions.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-users-memberships.spec.ts \
+            deployables/corten-pilot/e2e/admin/admin-cross-cutting-topology.spec.ts \
+            deployables/corten-pilot/e2e/admin/admin-tablet-navigation.spec.ts \
+            deployables/corten-pilot/e2e/admin/auth-shell-rbac.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-import-job-status-filter.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-modeling.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-provider-job-diagnostics.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-scopes.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-commercial-terms.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-postage-policies.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-wallet-adjustments.spec.ts \
+            deployables/corten-pilot/e2e/admin/growth-google-shopping-waitlist.spec.ts \
+            deployables/corten-pilot/e2e/admin/growth-promo-bar.spec.ts \
+            deployables/corten-pilot/e2e/admin/platform-projection-operations.spec.ts \
+            deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts \
+            deployables/corten-pilot/e2e/admin/support-requests.spec.ts
+          run_kept_specs corten-public public-web-chromium \
+            deployables/corten-pilot/e2e/public/landing-disclosure.spec.ts \
+            deployables/corten-pilot/e2e/public/privacy-policy.spec.ts \
+            deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts
+          if [ "${#failed_lists[@]}" -gt 0 ]; then
+            echo "::error::Staging kept browser specs failed: ${failed_lists[*]}" >&2
+            exit 1
+          fi
 
       - name: Run post-window evaluator
         id: post_window
@@ -574,6 +712,26 @@ jobs:
           const activeJobStatuses = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
           const nonExecutingTerminalConclusions = new Set(["skipped"]);
           const productionStagingJobs = new Set(["Reconcile Managed Postgres CA (staging)", "Deploy Staging"]);
+          // A day-after CA run proves it was a no-op by its own job record: it compares the versions of everything
+          // it can write (runtime Secret, KEDA CA ConfigMaps, keda-operator generation) before and after its
+          // writes, and its confirmation step runs only when they are equal and no pod template was reconciled.
+          // Any other shape, including runs recorded before that step existed, still counts as a mutation.
+          const unchangedCaReconcileSteps = {
+            succeeded: ["Confirm the staging CA reconciliation changed nothing"],
+            skipped: ["Reconcile managed Postgres CA pod templates"],
+          };
+          const isUnchangedCaReconcile = (workflow, job) => {
+            if (workflow !== "platform-production.yml" || job.name !== "Reconcile Managed Postgres CA (staging)") return false;
+            if (job.status !== "completed" || job.conclusion !== "success" || !Array.isArray(job.steps)) return false;
+            const only = (name) => {
+              const matches = job.steps.filter((step) => step?.name === name);
+              return matches.length === 1 && matches[0].status === "completed" ? matches[0] : null;
+            };
+            return (
+              unchangedCaReconcileSteps.succeeded.every((name) => only(name)?.conclusion === "success") &&
+              unchangedCaReconcileSteps.skipped.every((name) => only(name)?.conclusion === "skipped")
+            );
+          };
           const members = [
             "platform-preview-wildcard-tls.yml",
             "platform-production.yml",
@@ -635,12 +793,22 @@ jobs:
             }
             throw new Error(`GitHub authority census is incomplete for ${workflow}`);
           };
+          // Read every attempt: a re-run's latest attempt can report an unchanged CA reconcile and a skipped deploy
+          // while an earlier attempt of the same run changed staging inside the window.
           const jobsFor = async (run, workflow) => {
-            const body = await api(`actions/runs/${run.id}/attempts/${run.run_attempt ?? run.runAttempt ?? 1}/jobs?per_page=100&page=1`);
-            if (!Array.isArray(body.jobs) || !Number.isSafeInteger(body.total_count) || body.total_count < 0 || body.total_count > 100 || body.jobs.length !== body.total_count) {
+            const latestAttempt = run.run_attempt ?? run.runAttempt ?? 1;
+            if (!Number.isSafeInteger(latestAttempt) || latestAttempt < 1) {
               throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
             }
-            return scopeJobs(workflow, body.jobs);
+            const jobs = [];
+            for (let attempt = 1; attempt <= latestAttempt; attempt += 1) {
+              const body = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100&page=1`);
+              if (!Array.isArray(body.jobs) || !Number.isSafeInteger(body.total_count) || body.total_count < 0 || body.total_count > 100 || body.jobs.length !== body.total_count) {
+                throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
+              }
+              jobs.push(...body.jobs);
+            }
+            return scopeJobs(workflow, jobs);
           };
           const observedIdentity = async () => {
             const requested = parsePlatformImageRef(process.env.PLATFORM_IMAGE);
@@ -703,8 +871,14 @@ jobs:
                   const completed = parseTime(job.completed_at);
                   const nonExecuting = job.status === "completed" && nonExecutingTerminalConclusions.has(job.conclusion);
                   if (!nonExecuting && (started === null || (completed !== null && completed < started))) throw new Error(`GitHub authority job census returned unsafe timestamps for ${workflow} run ${run.id}`);
+                  // A skipped job never ran; GitHub still stamps it with a zero-length span when its run reaches it.
+                  if (nonExecuting) continue;
                   const active = activeJobStatuses.has(job.status) || (activeRunStatuses.has(run.status) && completed === null && !job.conclusion);
                   const overlap = started < to && (completed === null || completed > from);
+                  if (overlap && isUnchangedCaReconcile(workflow, job)) {
+                    census.push({ workflow, runId: run.id, job: job.name, conclusion: job.conclusion, status: job.status, unchanged: true });
+                    continue;
+                  }
                   if (active && overlap) staleReason ||= `${workflow} run ${run.id} remained active at publication`;
                   if (overlap && (job.conclusion === "cancelled" || job.conclusion === "failure" || job.conclusion === "timed_out")) {
                     staleReason ||= `${workflow} run ${run.id} job ${job.name} ended ${job.conclusion} in the evidence window`;
@@ -731,7 +905,7 @@ jobs:
               throw new Error(`advisory post-window stale: ${staleReason}`);
             }
             output("freshness_status", "fresh");
-            output("freshness_reason", "complete staging evidence window contained no staging-scope overlap");
+            output("freshness_reason", "complete staging evidence window contained no staging mutation");
             output("error", "");
           };
           try {

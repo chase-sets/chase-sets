@@ -2,7 +2,7 @@
 //! raw result values on stdout. Each query receives its own fixture dictionary.
 use chase_sets_discovery_search_projection::{
     CatalogTransportEvent,
-    apply::{Cursor, Error, Outcome, Reply, Transaction, apply},
+    apply::{Cursor, Error, Outcome, Reply, Transaction, apply, rebuild::rebuild},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -11,7 +11,8 @@ use std::io::{self, BufRead, Read, Write};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    event: Value,
+    event: Option<Value>,
+    reset: Option<bool>,
     aliases: bool,
     slots: Vec<Vec<Value>>,
 }
@@ -88,15 +89,25 @@ impl Transaction for Replay {
 
 fn main() -> Result<()> {
     let fields: Map<String, Value> = read()?;
+    if fields.contains_key("event") == fields.contains_key("reset") {
+        return Err("input");
+    }
     let input: Input = serde_json::from_value(Value::Object(fields)).map_err(|_| "input")?;
-    let event = CatalogTransportEvent::try_from(input.event).map_err(|_| "decode")?;
-    let plan = event.plan().map_err(|_| "decode")?;
     let mut replay = Replay {
         slots: input.slots,
         next: 0,
         previous: None,
     };
-    let result = apply(&mut replay, &plan, input.aliases).map_err(|e| match e {
+    let result = match (input.reset, input.event) {
+        (Some(true), None) => rebuild(&mut replay, input.aliases).map(|()| Outcome::Complete),
+        (None, Some(event)) => {
+            let event = CatalogTransportEvent::try_from(event).map_err(|_| "decode")?;
+            let plan = event.plan().map_err(|_| "decode")?;
+            apply(&mut replay, &plan, input.aliases)
+        }
+        _ => return Err("input"),
+    }
+    .map_err(|e| match e {
         Error::Port(stage) => stage,
         Error::InvalidRow => "row",
         Error::InvalidNumber => "number",
