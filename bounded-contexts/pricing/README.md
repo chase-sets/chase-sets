@@ -101,6 +101,13 @@ observed forecasts at both prices can move a bounded target. The trace records t
 and activity reports subsequent matching units for the latest applied decision, not attribution.
 A skipped evaluation does not restart the applied price's sales window. A new publication replaces it.
 
+The basket-window migration drops and rebuilds its index concurrently on an unrecorded retry.
+Verify `pg_index.indisvalid` and `indisready` for `pricing_market_trades_seller_sold_order_idx`
+before relying on the access path. To roll back, remove the guardrail from active policies before
+rolling back the evaluator. The nullable application marker and index can remain. If the index
+must be removed, use a follow-up migration with `DROP INDEX CONCURRENTLY IF EXISTS
+pricing_market_trades_seller_sold_order_idx` outside a transaction; do not erase the migration receipt.
+
 `/account/repricing-policies` exposes account-scoped policy controls, scope preview, daily budget use,
 category names and a Repricing Halt (`pricing.view` reads, `pricing.manage` writes). ID-addressed foreign
 and missing objects return the same 404; self-scoped reads isolate account data without foreign IDs.

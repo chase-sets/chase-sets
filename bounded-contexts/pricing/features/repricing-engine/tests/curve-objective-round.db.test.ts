@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNoopCommercialTermsResolver, type CommercialTermsResolver } from "@chase-sets/commercial-terms/server";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
-import { eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
+import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -16,7 +16,6 @@ import { module as pricingModule } from "../../../index";
 import { createEconomicsServices, type EconomicsServices } from "../../economics/api/services";
 import { toEconomicsForPricingGoal, type EconomicsResolution } from "../../economics/domain/resolution";
 import { listDemandCurvesAsOf } from "../../market-estimates/read-model/demand-curve-queries";
-import { pricingMarketTradesSchemaMigrations } from "../../market-trades/read-model/schema";
 import { resolvePricingGoal, type RepricingRule } from "../../repricing-policies/domain/domain";
 import { listRepricingActivity } from "../api/activity";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
@@ -484,6 +483,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
   });
 
   it("prefilters seller orders with the indexed evidence window before qualifying all their lines", async () => {
+    await bootstrapContextDatabase(pricingModule, pool);
     await seedShippingRule();
     const { services, statements } = harness();
     await services.previewProductRound({ ...product, now: new Date().toISOString() });
@@ -498,14 +498,30 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       FROM generate_series(1,5000) AS n`,
       [seller],
     );
-    const migration = pricingMarketTradesSchemaMigrations.find(
-      (entry) => entry.migrationId === "20261213_pricing_shipping_basket_window",
-    );
-    expect(migration).toBeDefined();
-    for (const statement of migration!.statements) await pool.query(statement);
     await pool.query("ANALYZE pricing_market_trades");
-    const plan = await pool.query(`EXPLAIN (FORMAT JSON) ${basketRead}`, [[seller], new Date().toISOString()]);
-    expect(JSON.stringify(plan.rows)).toContain("pricing_market_trades_seller_sold_order_idx");
+    type Node = {
+      Plans?: Node[];
+      "Actual Rows"?: number;
+      "Subplan Name"?: string;
+      "Index Name"?: string;
+      "Index Cond"?: string;
+    };
+    type Plan = { "QUERY PLAN": { Plan: Node }[] };
+    const nodes = (node: Node): Node[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
+    const values = [[seller], new Date().toISOString()];
+    const measured = await pool.query<Plan>(`EXPLAIN (ANALYZE, FORMAT JSON) ${basketRead}`, values);
+    const actual = nodes(measured.rows[0]!["QUERY PLAN"][0]!.Plan);
+    expect(actual.find((node) => node["Subplan Name"] === "CTE candidates")?.["Actual Rows"]).toBe(20);
+
+    // Check index eligibility independently of the optimizer's preferred
+    // plan on a small fixture. The setting is local to this transaction.
+    await withPgTransaction(pool, async (db) => {
+      await db.query("SET LOCAL enable_seqscan = off");
+      const eligible = await db.query<Plan>(`EXPLAIN (FORMAT JSON) ${basketRead}`, values);
+      const scans = nodes(eligible.rows[0]!["QUERY PLAN"][0]!.Plan);
+      const index = scans.find((node) => node["Index Name"] === "pricing_market_trades_seller_sold_order_idx");
+      expect(index?.["Index Cond"]).toMatch(/seller_account_id.*sold_at.*sold_at/s);
+    });
   });
 
   it("applies the daily change budget to goal-priced listings exactly as to existing anchors", async () => {
