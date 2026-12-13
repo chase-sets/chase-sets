@@ -581,11 +581,10 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   async function coordinate(reason: "boot" | "update" | "work" | "unpair" | "deadline", retained?: ExtensionFence) {
     // Never interpret a live dispatch as an interrupted journal entry. Operator commands
     // already changed the fence; unpair need not wait for an executor to finish.
-    if (coordinating) {
+    while (coordinating) {
       if (reason === "unpair" && !rotating) return;
       if (reason !== "unpair" && rotating) return;
       await coordinating;
-      if (coordinating) return;
     }
     const pending = reason === "deadline" ? readyCredential("deadline") : runCoordinator(reason, retained);
     coordinating = pending;
