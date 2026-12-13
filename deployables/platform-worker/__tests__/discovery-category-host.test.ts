@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { categoryHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import { loadDiscoveryCategoryHostMode, loadDiscoveryCategoryHostUrls } from "../src/config";
 import {
@@ -12,6 +12,9 @@ import {
   categoryHostEnvironment,
   categoryHostTarget,
   categoryHostTargets,
+  DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
+  admitHostPasses,
+  admittedHostPort,
   createDiscoveryCategoryDispatch,
   discoveryCategoryLeaseHeld,
   hostsDiscoveryCategoryGroup,
@@ -187,6 +190,7 @@ describe("Discovery category host configuration", () => {
         projectionGroups: [],
         host: { build, socket: "/tmp/none.sock", databases: hostDatabases() },
         control: { query: async () => ({ rows: [] }) } as never,
+        ownerId: "worker-a",
       }),
     ).toThrow("Unverified projection dispatch");
   });
@@ -228,6 +232,90 @@ function hostDatabases() {
     control: targets.control.database,
   };
 }
+
+describe("Discovery category host admission", () => {
+  function leases(acquired: boolean) {
+    const calls: string[] = [];
+    const lease = {
+      leaseName: DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
+      ownerId: "worker-a",
+      fencingToken: "7",
+    } as never;
+    return {
+      calls,
+      port: {
+        acquireLease: async (input: { leaseName: string; ownerId: string; ttlMs: number }) => {
+          calls.push(`acquire ${input.leaseName} ${input.ownerId} ${input.ttlMs}`);
+          return acquired ? lease : null;
+        },
+        renewLease: async () => {
+          calls.push("renew");
+          return true;
+        },
+        releaseLease: async () => {
+          calls.push("release");
+        },
+      },
+    };
+  }
+  const socket = (run: () => Promise<unknown>) =>
+    ({ probe: async () => {}, attest: async () => "fingerprint", run }) as never;
+
+  it("names one fleet-wide admission for the category host", () => {
+    expect(DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE).toBe(
+      "projection-host-admission:discovery.discovery-category-projection",
+    );
+  });
+
+  it("reports contention without calling the host when another pass is admitted", async () => {
+    const { calls, port } = leases(false);
+    let ran = 0;
+    const admitted = admittedHostPort(
+      socket(async () => ran++),
+      admitHostPasses(port, "worker-a"),
+    );
+    await expect(admitted.run("fp", new AbortController().signal)).resolves.toEqual({ kind: "contended" });
+    expect(ran).toBe(0);
+    expect(calls).toEqual([`acquire ${DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE} worker-a 90000`]);
+  });
+
+  it("renews while the host runs and releases only after its reply", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls, port } = leases(true);
+      let reply!: (value: unknown) => void;
+      const admitted = admittedHostPort(
+        socket(() => new Promise((resolve) => (reply = resolve))),
+        admitHostPasses(port, "worker-a", { renewIntervalMs: 1_000 }),
+      );
+      const running = admitted.run("fp", new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(calls.slice(1)).toEqual(["renew", "renew"]);
+      reply({ kind: "contended" });
+      await expect(running).resolves.toEqual({ kind: "contended" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls.slice(1)).toEqual(["renew", "renew", "release"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the admission lapse when the request fails or is cancelled, since the host may still be running", async () => {
+    const { calls, port } = leases(true);
+    const admit = admitHostPasses(port, "worker-a");
+    const failing = admittedHostPort(
+      socket(async () => {
+        throw new Error("Projection host unavailable or invalid reply.");
+      }),
+      admit,
+    );
+    await expect(failing.run("fp", new AbortController().signal)).rejects.toThrow("unavailable");
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(failing.run("fp", aborted.signal)).rejects.toThrow("cancelled");
+    expect(calls).toEqual([`acquire ${DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE} worker-a 90000`]);
+  });
+});
 
 describe("Discovery category host supervisor", () => {
   it("runs the host in a private directory, restarts it after an exit and drains it on stop", async () => {
@@ -282,7 +370,15 @@ describe("Discovery category host supervisor", () => {
     const control = { query: async () => ({ rows: [] }) } as never;
     const launch = { spawnProcess, socketRoot: root, buildFile: await buildFile(root) };
     await expect(
-      startDiscoveryCategoryNative({ mode: "off", projectionGroups: [], urls, control, logger, launch }),
+      startDiscoveryCategoryNative({
+        mode: "off",
+        projectionGroups: [],
+        urls,
+        control,
+        ownerId: "worker-a",
+        logger,
+        launch,
+      }),
     ).resolves.toBeNull();
     expect(children).toHaveLength(0);
 
@@ -291,6 +387,7 @@ describe("Discovery category host supervisor", () => {
       projectionGroups: [],
       urls,
       control,
+      ownerId: "worker-a",
       logger,
       launch,
     });

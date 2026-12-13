@@ -16,7 +16,9 @@ import {
   type CategoryHostDatabase,
   type ProjectionBinding,
   type ProjectionDispatch,
+  type ProjectionPort,
 } from "@chase-sets/platform-runtime/worker";
+import { createPostgresWorkerLeasePort, type WorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
 
 /** Where the platform image installs the native host and its build id (see the root Dockerfile). */
 export const DISCOVERY_CATEGORY_HOST_BINARY = "/usr/local/bin/chase-sets-discovery-projections";
@@ -308,16 +310,86 @@ export function createDiscoveryCategoryDispatch(
     projectionGroups: readonly ContextProjectionGroup[];
     host: Pick<DiscoveryCategoryHost, "build" | "socket" | "databases">;
     control: PgQueryable;
+    ownerId: string;
   }>,
 ): ProjectionDispatch {
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_CATEGORY_PROJECTION_BINDING,
-    port: createCategoryProjectionSocket(input.host.socket),
+    port: admittedHostPort(
+      createCategoryProjectionSocket(input.host.socket),
+      admitHostPasses(createPostgresWorkerLeasePort(input.control), input.ownerId),
+    ),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases },
     leaseHeld: discoveryCategoryLeaseHeld(input.control),
   });
+}
+
+/**
+ * Admits one native category pass, and with it the host's three direct database
+ * sessions, at a time across the fleet. The connection budget counts exactly one
+ * admitted pass. It is a resource bound only: the host's own lease and receipt
+ * fences still decide which writes count.
+ */
+export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE =
+  "projection-host-admission:" + createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
+/**
+ * Outlasts one host pass, including its session setup and the socket's 75 s
+ * envelope, so a lapsed admission never overlaps a pass still holding sessions.
+ */
+export const HOST_ADMISSION_TTL_MS = 90_000;
+const HOST_ADMISSION_RENEW_MS = 10_000;
+
+export type HostAdmission = <T>(
+  signal: AbortSignal,
+  work: () => Promise<T>,
+) => Promise<Readonly<{ admitted: true; value: T }> | Readonly<{ admitted: false }>>;
+
+export function admitHostPasses(
+  leases: WorkerLeasePort,
+  ownerId: string,
+  options: Readonly<{ ttlMs?: number; renewIntervalMs?: number }> = {},
+): HostAdmission {
+  const ttlMs = options.ttlMs ?? HOST_ADMISSION_TTL_MS;
+  const renewIntervalMs = options.renewIntervalMs ?? HOST_ADMISSION_RENEW_MS;
+  return async (signal, work) => {
+    if (signal.aborted) throw new Error("Discovery category host admission cancelled.");
+    const lease = await leases.acquireLease({ leaseName: DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE, ownerId, ttlMs });
+    if (!lease) return { admitted: false };
+    const renewal = setInterval(() => {
+      leases.renewLease(lease, ttlMs).then(
+        (renewed) => {
+          if (!renewed) clearInterval(renewal);
+        },
+        () => clearInterval(renewal),
+      );
+    }, renewIntervalMs);
+    renewal.unref?.();
+    let replied = false;
+    try {
+      // A cancelled or failed request can leave the host finishing its pass, since
+      // disconnecting does not cancel it. Only a reply proves the sessions closed.
+      const value = signal.aborted ? await Promise.reject(new Error("cancelled")) : await work();
+      replied = true;
+      return { admitted: true, value };
+    } finally {
+      clearInterval(renewal);
+      // Otherwise leave the lease to lapse rather than admit a pass beside it.
+      if (replied) void leases.releaseLease(lease).catch(() => undefined);
+    }
+  };
+}
+
+/** Runs each host pass only once admitted; an unadmitted pass reports contention. */
+export function admittedHostPort(port: ProjectionPort, admit: HostAdmission): ProjectionPort {
+  return {
+    ...port,
+    run: async (fingerprint, signal) => {
+      const result = await admit(signal, () => port.run(fingerprint, signal));
+      return result.admitted ? result.value : { kind: "contended" };
+    },
+  };
 }
 
 /**
@@ -341,6 +413,8 @@ export async function startDiscoveryCategoryNative(
     projectionGroups: readonly ContextProjectionGroup[];
     urls: DiscoveryCategoryHostUrls;
     control: PgQueryable;
+    /** This worker's lease owner id. */
+    ownerId: string;
     logger: HostLogger;
     /** Test seams only; deployed wiring uses the image paths. */
     launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
@@ -354,6 +428,7 @@ export async function startDiscoveryCategoryNative(
       projectionGroups: input.projectionGroups,
       host,
       control: input.control,
+      ownerId: input.ownerId,
     });
     // Fail the boot, not every later pass, when the host cannot verify its
     // bindings (wrong URLs, missing CA, a privileged role).
