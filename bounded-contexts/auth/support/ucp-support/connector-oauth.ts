@@ -205,7 +205,7 @@ function createConnectorOAuthServiceForPort(
     const result = await db.query<GrantRow>("SELECT * FROM auth_connector_grants WHERE grant_id = $1", [grantId]);
     return result.rows[0] ? grant(result.rows[0]) : null;
   }
-  async function resolveToken(token: string, kind: "access" | "refresh" = "access"): Promise<ConnectorGrant | null> {
+  async function resolveToken(token: string, kind: "access" | "refresh" = "access") {
     if (typeof token !== "string" || token.length > 512 || !token.startsWith(kind === "access" ? "cc_at_" : "cc_rt_"))
       return null;
     const column = kind === "access" ? "access_hash" : "refresh_hash";
@@ -221,7 +221,10 @@ function createConnectorOAuthServiceForPort(
       (kind === "access" && (!row.access_expires_at || new Date(row.access_expires_at).getTime() <= now().getTime()))
     )
       return null;
-    return grant(row);
+    return {
+      ...grant(row),
+      accessExpiresAtMs: row.access_expires_at ? new Date(row.access_expires_at).getTime() : null,
+    };
   }
   return {
     readGrant,

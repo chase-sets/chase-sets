@@ -1,4 +1,8 @@
-import { canonicalJson } from "../../outbound-sync/domain/validation";
+import {
+  canonicalJson,
+  OUTBOUND_CLAIM_LEASE_MIN_MS,
+  OUTBOUND_CLAIM_LEASE_MAX_MS,
+} from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
 import type { ClaimedOperationReservation, ClaimedSubjectOperation } from "../../outbound-sync/domain/contracts";
 import { browserCheckpointDigest } from "./order-pull-handoff";
@@ -49,6 +53,7 @@ export type CoordinatorResult = Readonly<{
     | "unsupported-operation"
     | "cleanup-failed";
   pollWindowSeconds?: number;
+  requiredLeaseMs?: number;
   refusal?: StagedImportDispatchError["code"];
 }>;
 type Ports = Readonly<{
@@ -843,7 +848,18 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         )
           refuse();
         pollWindowSeconds = Number(body.pollWindowSeconds);
-        if (body.reservation === null) break;
+        if (body.reservation === null) {
+          const lease = response.headers.get("X-Channel-Required-Lease-Ms");
+          if (lease === null) break;
+          const requiredLeaseMs = Number(lease);
+          if (
+            !Number.isSafeInteger(requiredLeaseMs) ||
+            requiredLeaseMs < OUTBOUND_CLAIM_LEASE_MIN_MS ||
+            requiredLeaseMs > OUTBOUND_CLAIM_LEASE_MAX_MS
+          )
+            refuse();
+          return { outcome: "ok", pollWindowSeconds, requiredLeaseMs };
+        }
         let claim: ClaimedOperationReservation<ClaimedSubjectOperation>;
         try {
           claim = await parseOperationClaim(body.reservation, input.connectionId);

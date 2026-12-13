@@ -74,6 +74,30 @@ async function reservations(indexedDB: IDBFactory): Promise<OperationUnit["reser
 }
 
 describe("connector-coordinator-loopback-production-path", () => {
+  it.each([1_800_001, 86_400_001])(
+    "renews the loopback grant after a %i ms clock jump before the next claim",
+    async (jump) => {
+      server = await startLoopback();
+      const f = await compose([]);
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + jump);
+      await f.fixture.alarm("connector-work");
+      expect(server.platform.observation()).toMatchObject({ authorizeCount: 1, tokenCount: 2, tokenClosed: true });
+      expect(server.claimCount()).toBe(1);
+      expect((await f.product.background.status()).state).toBe("paired-idle");
+      const replay = await network(`${platformOrigin}/channel-connector/oauth/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          grant_type: "refresh_token",
+          client_id: synthetic.clientId,
+          refresh_token: synthetic.refresh,
+        }),
+      });
+      expect(replay.status).toBe(400);
+      await f.fixture.alarm("connector-work");
+      expect(server.claimCount()).toBe(2);
+    },
+  );
   it.each(["operation", "reservation"] as const)(
     "pairs then alarm/claim/%s portal/report/ack through production compose",
     async (unit) => {

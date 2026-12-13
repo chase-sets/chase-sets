@@ -156,7 +156,12 @@ function safeTransportFailure(
 
 function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["claim"]>>): Response {
   const { reservation, pollWindowSeconds } = result;
-  if (!reservation) return Response.json({ reservation: null, pollWindowSeconds });
+  if (!reservation) {
+    const response = Response.json({ reservation: null, pollWindowSeconds });
+    if (result.requiredLeaseMs !== undefined)
+      response.headers.set("X-Channel-Required-Lease-Ms", String(result.requiredLeaseMs));
+    return response;
+  }
   // Serialize each bounded producer member once. A million-member policy must not hit a smaller whole-response/string cap.
   const { operations, ...identity } = reservation;
   const encoder = new TextEncoder();

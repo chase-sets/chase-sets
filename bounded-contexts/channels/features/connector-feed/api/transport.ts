@@ -52,7 +52,7 @@ export function createConnectorTransport(
       const policyIdentity = deriveServedPolicyIdentity(admittedPolicy);
       const admission = await deps.authority.withAuthority(
         { ...input, operation: "claim" },
-        async (authority, db: PgQueryable) => {
+        async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
           await recordConnectorHeartbeat(db, {
@@ -63,6 +63,7 @@ export function createConnectorTransport(
             policyIdentity,
           });
           return {
+            accessExpiresAtMs,
             paused: authority.connectionState === "paused",
             pairingId: authority.pairingId,
             canaryGrantId:
@@ -74,17 +75,24 @@ export function createConnectorTransport(
         identify,
       );
       // The committed authority transaction must release the connection stream before the canonical health hold reads it.
-      const reservation = admission.paused
-        ? null
-        : await deps.outboundSync.reserveConnectorClaimedOperations({
-            connectionId: input.connectionId,
-            claimant: { claimantKind: "connector", claimantId: admission.pairingId },
-            registry: deps.registry,
-            maxOperations: resolved.maxOperationsPerClaim,
-            leaseMs: resolved.leaseMs,
-            capabilities: value.capabilities ?? [],
-            ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
-          });
+      // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
+      const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
+      const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
+      const reservation =
+        admission.paused || insufficient()
+          ? null
+          : await deps.outboundSync.reserveConnectorClaimedOperations({
+              connectionId: input.connectionId,
+              claimant: { claimantKind: "connector", claimantId: admission.pairingId },
+              registry: deps.registry,
+              maxOperations: resolved.maxOperationsPerClaim,
+              leaseMs: resolved.leaseMs,
+              maxLeaseExpiresAtMs,
+              capabilities: value.capabilities ?? [],
+              ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
+            });
+      if (!reservation && !admission.paused && insufficient())
+        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
       return { reservation, pollWindowSeconds: resolved.pollWindowSeconds };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
