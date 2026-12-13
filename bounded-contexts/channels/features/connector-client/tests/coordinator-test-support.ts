@@ -101,7 +101,10 @@ export async function coordinatorFixture(
     if (new URL(request.url).pathname.endsWith("/claim"))
       return Response.json({ reservation: claims.shift() ?? null, pollWindowSeconds: 60 }, { headers });
     reports.push(await request.text());
-    return new Response("{}", { status: 200, headers });
+    return new Response("{}", {
+      status: 200,
+      headers: request.headers.get("X-Channel-Server-Time") === "requested" ? headers : {},
+    });
   });
   const ports = {
     indexedDB,

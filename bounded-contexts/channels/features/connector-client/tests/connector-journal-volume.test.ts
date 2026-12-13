@@ -49,6 +49,34 @@ describe("connector journal at volume", () => {
     expect(f.reports).toHaveLength(1);
   });
 
+  it.each(["report", "heartbeat"])("rejects a %s time earlier than the server-issued reservation", async (source) => {
+    const f = await coordinatorFixture();
+    const platform = f.request.getMockImplementation()!;
+    const skewed = { "X-Channel-Server-Time": new Date(f.now() - 120_000).toISOString() };
+    f.request
+      .mockImplementationOnce(platform)
+      .mockResolvedValueOnce(new Response("{}", { headers: source === "report" ? skewed : {} }))
+      .mockResolvedValueOnce(Response.json({ reservation: null, pollWindowSeconds: 60 }));
+    await f.coordinator().coordinate(f.input);
+    if (source === "heartbeat") {
+      f.request.mockResolvedValueOnce(Response.json({ reservation: null, pollWindowSeconds: 60 }, { headers: skewed }));
+      await f.coordinator().coordinate(f.input);
+    }
+    f.setNow(f.now() + 86_400_000 - 60_000);
+    f.claims.push({
+      ...f.claim,
+      reservationId: "new-lease",
+      reservedAt: new Date(f.now()).toISOString(),
+      leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+      operations: [{ ...f.claim.operations[0], attemptId: "again", claimGeneration: 2 }],
+    });
+    await f.coordinator().coordinate(f.input);
+    expect(f.dispatchOnce).toHaveBeenCalledTimes(1);
+    expect((await f.journal.read(f.input.connectionId)).reservations[0].serverAckedAt).toBe(
+      new Date(f.now()).toISOString(),
+    );
+  });
+
   it("retains headerless acknowledgements for a full day after the first timed heartbeat", async () => {
     const f = await coordinatorFixture();
     const heartbeat = () => Response.json({ reservation: null, pollWindowSeconds: 60 });

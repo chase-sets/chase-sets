@@ -339,6 +339,7 @@ export function parseOperationReservation(value: unknown): OperationReservation 
   if (Object.hasOwn(row, "serverAckedAt")) {
     if (row.phase !== "acked") refuse();
     instant(row.serverAckedAt);
+    if (Date.parse(String(row.serverAckedAt)) < Date.parse(String(row.reservedAt))) refuse();
   }
   if (
     Object.hasOwn(row, "lastRefusal") &&

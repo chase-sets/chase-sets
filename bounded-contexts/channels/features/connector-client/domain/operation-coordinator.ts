@@ -167,7 +167,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         {
           method: "POST",
           redirect: "error",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${input.accessToken}` },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${input.accessToken}`,
+            ...(action === "report" ? { "X-Channel-Server-Time": "requested" } : {}),
+          },
           body: typeof body === "string" ? body : canonicalJson(body),
           ...(signal ? { signal } : {}),
         },
@@ -423,7 +427,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       };
     }
     const exact = unit(state, reservation);
-    const serverAckedAt = serverTime(response);
+    const time = serverTime(response);
+    const serverAckedAt = time && Date.parse(time) >= Date.parse(reservation.reservedAt) ? time : undefined;
     await write(
       input,
       state,
@@ -804,6 +809,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     let anchored = false;
     const reservations = state.reservations.flatMap((row) => {
       if (row.phase !== "acked" || row.reservationId.startsWith(canaryReservationPrefix)) return [row];
+      if (now < Date.parse(row.reservedAt)) return [row];
       if (!row.serverAckedAt) {
         // A pre-upgrade or headerless ack has no trusted timestamp. Start a full
         // retention period at the first successful heartbeat that observes it.
