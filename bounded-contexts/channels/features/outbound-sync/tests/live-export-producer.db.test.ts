@@ -197,6 +197,7 @@ describeDb("live-export-producer", () => {
       ).sort(),
     ).toEqual([0, 1]);
     expect(await tick()).toBe(0);
+    await h.refresh();
     const second = await claimed();
     expect(second.member.exportId).toBe(first.member.exportId);
     expect(second.member.attemptId).not.toBe(first.member.attemptId);

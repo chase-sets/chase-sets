@@ -315,9 +315,9 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(scheduled.operations[0].payload.canary).toBeUndefined();
       vi.setSystemTime(Date.parse(scheduled.leaseExpiresAt));
       await services.outboundSync.recoverExpiredClaimedOperations();
-      const recycled = (
-        await (await transport("claim", { capabilities: ["tcgplayer-order-pull"] }, foreign.token)).json()
-      ).reservation;
+      const renewed = await foreign.refresh();
+      const recycled = (await (await transport("claim", { capabilities: ["tcgplayer-order-pull"] }, renewed)).json())
+        .reservation;
       expect(recycled.operations[0]).toMatchObject({
         operationId: scheduled.operations[0].operationId,
         claimGeneration: 2,
@@ -1306,7 +1306,18 @@ async function canaryConnector() {
       code: authorized.code,
       code_verifier: verifier,
     });
-    return { pairingId: pairing.pairingId, token: exchanged.access_token };
+    return {
+      pairingId: pairing.pairingId,
+      token: exchanged.access_token,
+      async refresh() {
+        const rotated = await services.connectorFeed.exchange({
+          grant_type: "refresh_token",
+          client_id: client.client_id,
+          refresh_token: exchanged.refresh_token,
+        });
+        return rotated.access_token;
+      },
+    };
   }
   return { services, pair, start, actor };
 }
