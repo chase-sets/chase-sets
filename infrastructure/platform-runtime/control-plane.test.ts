@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   bootstrapPlatformControlPlane,
   createPostgresPlatformControlPlane,
+  createProjectionLeaseProbe,
   createProjectionReceiptPublisher,
   platformControlPlaneSchemaMigrationSql,
   platformControlPlaneSchemaMigrations,
@@ -44,6 +45,19 @@ describe("platform control plane", () => {
         JSON.stringify(status),
       ],
     );
+  });
+  it("reports a projection group lease as held only while it is unexpired by the database clock", async () => {
+    const query = vi.fn(async () => ({ rows: [{ "?column?": 1 }] }));
+    const held = createProjectionLeaseProbe({ query } as never);
+    await expect(held("discovery.discovery-category-projection")).resolves.toBe(true);
+    expect(query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /FROM platform_control_leases\s+WHERE lease_name = 'projection-group:' \|\| \$1 AND expires_at > now\(\)/u,
+      ),
+      ["discovery.discovery-category-projection"],
+    );
+    query.mockResolvedValueOnce({ rows: [] });
+    await expect(held("discovery.discovery-category-projection")).resolves.toBe(false);
   });
   it("bootstraps additive coordination tables", async () => {
     const statements: string[] = [];
