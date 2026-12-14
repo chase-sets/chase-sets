@@ -109,12 +109,15 @@ fn outcome(data: &Value, result: Result<(), DecodeError>) -> String {
     }
 }
 
+/// Value type, filterable and key of a synthetic field definition.
+type Definition = (&'static str, bool, &'static str);
+
 /// Field definitions a stored value may meet when its item is refreshed. The
 /// census cannot know which applied, so it builds the value under each:
 /// without a definition, as a filterable text field (facet label selection),
 /// as a localized text field, plain and filterable, and as the filterable
 /// `card-number` field, whose natural key stringifies the whole value.
-const DEFINITIONS: [(&str, Option<(&str, bool, &str)>); 5] = [
+const DEFINITIONS: [(&str, Option<Definition>); 5] = [
     ("any-definition", None),
     ("filterable", Some(("text", true, "census"))),
     ("localized-text", Some(("localized_text", false, "census"))),
