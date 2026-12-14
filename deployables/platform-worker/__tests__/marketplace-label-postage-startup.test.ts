@@ -27,7 +27,8 @@ describe("marketplace label postage worker startup", () => {
     }>,
   ) {
     const mainSource = await readFile(new URL("../src/main.ts", import.meta.url), "utf8");
-    const compositionStart = mainSource.indexOf('if (config.runtimeProfile === "landing") {');
+    // The composition runs inside the try that frees the startup admission when it fails.
+    const compositionStart = mainSource.search(/try \{\s*if \(config\.runtimeProfile === "landing"\) \{/u);
     const compositionEnd = mainSource.indexOf("\nconst discoveryCategory = ", compositionStart);
     expect(compositionStart).toBeGreaterThan(-1);
     expect(compositionEnd).toBeGreaterThan(compositionStart);
@@ -47,6 +48,7 @@ describe("marketplace label postage worker startup", () => {
       "closeContextPools",
       "activateMarketplaceLabelPostage",
       "logger",
+      "discoveryCategoryStartup",
       `"use strict"; let runtime; ${compositionSource}; return runtime;`,
     );
 
@@ -69,6 +71,11 @@ describe("marketplace label postage worker startup", () => {
       },
       input.activateMarketplaceLabelPostage,
       input.logger,
+      {
+        end: async () => {
+          input.calls.push("end:startup-admission");
+        },
+      },
     );
   }
 
@@ -132,6 +139,8 @@ describe("marketplace label postage worker startup", () => {
       "create:direct-settlement-pool",
       "step:bootstrap Settlement database",
       "close:direct-settlement-pool",
+      // A failed startup frees the fleet-wide admission at once.
+      "end:startup-admission",
     ]);
     expect(activateMarketplaceLabelPostage).not.toHaveBeenCalled();
   });
@@ -157,6 +166,7 @@ describe("marketplace label postage worker startup", () => {
         }),
       ).rejects.toBe(activationError);
 
+      expect(calls.at(-1)).toBe("end:startup-admission");
       expect(constructWorkerRuntime).not.toHaveBeenCalled();
       expect(logger.info).not.toHaveBeenCalled();
       expect(logger.error).toHaveBeenCalledWith("Marketplace label postage runner activation refused.", {
