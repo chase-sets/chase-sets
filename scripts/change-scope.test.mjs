@@ -3558,11 +3558,13 @@ describe("change-scope", () => {
   it("runs browser verification for Playwright configuration changes without releasing the app", () => {
     const scope = classifyChanges({ changedFiles: ["playwright.config.ts"] });
 
+    // No Playwright suite is left in the e2e battery; the Corten admin and marketplace browser jobs run the kept specs.
     expect(scope).toMatchObject({
       localChecksRequired: true,
       unitTestsRequired: true,
-      e2eTestsRequired: true,
+      e2eTestsRequired: false,
       catalogUatSyntheticRequired: true,
+      cortenAdminBrowserRequired: true,
       cortenMarketplaceBrowserRequired: true,
       runtimeAffectedWorkspaces: [],
       buildRequired: false,
