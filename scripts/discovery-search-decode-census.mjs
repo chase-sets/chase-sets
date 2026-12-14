@@ -60,15 +60,22 @@ export const SEARCH_EVENT_TYPES = Object.freeze([
   "catalog.product-contents.resolved",
 ]);
 /**
- * Field-value shapes the decoder reports. The first two are refused by the
- * native document builder where the incumbent emits text; the third is the
- * incumbent's UTF-16 split, matched only for parity and awaiting a decision.
+ * Field-value classes the decoder reports. It builds each accepted value into
+ * a search document with the native builder under every field definition it
+ * could meet. `any-definition` refusals happen whatever the field is;
+ * `filterable`, `localized-text` and `unresolved-reference` refusals depend
+ * on the field's definition or reference when the item is refreshed, which an
+ * event census cannot see. The supplementary string is the incumbent's UTF-16
+ * split, matched only for parity and awaiting a decision.
  */
-export const VALUE_SHAPES = Object.freeze({
-  "default-locale-not-text": "native-refuses",
-  "values-structured-member": "native-refuses",
-  "values-text-supplementary": "parity-matched-defect",
-});
+const DOCUMENT_REFUSAL =
+  /^document-refused:[A-Za-z][A-Za-z0-9._]{0,39}:(any-definition|filterable|localized-text|unresolved-reference)$/u;
+export function valueShapeClass(shape) {
+  if (shape === "values-text-supplementary") return "parity-matched-defect";
+  const match = DOCUMENT_REFUSAL.exec(shape);
+  if (!match) return undefined;
+  return match[1] === "any-definition" ? "native-refuses" : "native-may-refuse";
+}
 const DEFAULT_PAGE_SIZE = 500;
 const OUTCOME =
   /^(?:accepted|deferred|refused:(?:unknown-event|wrong-stream|unreadable-payload|[A-Za-z][A-Za-z0-9._]{0,39}:[a-z-]{1,40}))$/u;
@@ -204,12 +211,13 @@ export function parseDecoderReport(text, expectedEvents) {
   const shapes = new Set();
   const valueShapes = report.valueShapes.map((entry) => {
     if (!entry || typeof entry !== "object" || Object.keys(entry).sort().join() !== "events,shape,streams") refuse();
-    if (!Object.hasOwn(VALUE_SHAPES, entry.shape) || shapes.has(entry.shape)) refuse();
+    const native = typeof entry.shape === "string" ? valueShapeClass(entry.shape) : undefined;
+    if (!native || shapes.has(entry.shape)) refuse();
     shapes.add(entry.shape);
     // Shapes are counted only among accepted field-value events.
     if (!Number.isSafeInteger(entry.events) || entry.events < 1 || entry.events > (fieldValues?.events ?? 0)) refuse();
     if (!Number.isSafeInteger(entry.streams) || entry.streams < 1 || entry.streams > entry.events) refuse();
-    return { shape: entry.shape, events: entry.events, streams: entry.streams, native: VALUE_SHAPES[entry.shape] };
+    return { shape: entry.shape, events: entry.events, streams: entry.streams, native };
   });
   return { classes, refusedStreams: report.refusedStreams, valueShapes };
 }
@@ -221,11 +229,12 @@ export function buildDiscoverySearchDecodeCensus({ environment, checkedAt, decod
   const refused = sum(classes, (entry) => entry.outcome.startsWith("refused:"));
   const deferred = sum(classes, (entry) => entry.outcome === "deferred");
   const refusedValues = sum(valueShapes, (entry) => entry.native === "native-refuses");
+  const possiblyRefusedValues = sum(valueShapes, (entry) => entry.native === "native-may-refuse");
   const parityDefects = sum(valueShapes, (entry) => entry.native === "parity-matched-defect");
   const events = read?.events ?? 0;
   let result = "clean";
   if (error) result = "failure";
-  else if (refused > 0 || refusedValues > 0) result = "divergent";
+  else if (refused > 0 || refusedValues > 0 || possiblyRefusedValues > 0) result = "divergent";
   else if (parityDefects > 0) result = "parity-defects-only";
   return {
     schemaVersion: DISCOVERY_SEARCH_DECODE_CENSUS_VERSION,
@@ -244,8 +253,12 @@ export function buildDiscoverySearchDecodeCensus({ environment, checkedAt, decod
       deferred: "events after a stream's first refusal, which the native runner would hold behind that quarantine",
       refused:
         "no incumbent outcome is characterized for search refusals; each refused class must be inspected before cutover",
+      unreadablePayload:
+        "refused:unreadable-payload is pass-blocking, not a quarantine: the runner cannot read the page, so the projection stalls at that event",
       valueShapes:
-        "accepted field-value events whose value the native document builder refuses (native-refuses) or matches only for parity (parity-matched-defect)",
+        "accepted field-value events the native document builder refuses whatever the field's definition (native-refuses), refuses only as a filterable or localized text field or an unresolved reference (native-may-refuse), or matches only for parity (parity-matched-defect)",
+      scope:
+        "clean covers the event decoder and field values only; other document inputs (mirror rows, references, aliases, contents) are not built here",
     },
     redaction: {
       excludes: [
@@ -265,6 +278,7 @@ export function buildDiscoverySearchDecodeCensus({ environment, checkedAt, decod
       deferred,
       refusedStreams: report?.refusedStreams ?? 0,
       fieldValuesNativeRefuses: refusedValues,
+      fieldValuesNativeMayRefuse: possiblyRefusedValues,
       fieldValuesParityDefects: parityDefects,
     },
     classes,

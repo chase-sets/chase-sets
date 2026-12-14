@@ -178,7 +178,7 @@ jobs:
           node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
           const fs = require("node:fs");
           const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-          console.log(`## Discovery ${process.env.PROJECTION} Decode Census`);
+          console.log(`## Discovery ${process.env.PROJECTION === "search" ? "Search" : "Category"} Decode Census`);
           console.log("");
           console.log(`- Environment: ${record.environment}`);
           console.log(`- Result: ${record.result}`);
@@ -187,7 +187,7 @@ jobs:
           if ("refusedWhereIncumbentAppliesOrUnknown" in s) {
             console.log(`- Refused streams: ${s.refusedStreams}; refused where the incumbent applies or is uncharacterized: ${s.refusedWhereIncumbentAppliesOrUnknown}`);
           } else {
-            console.log(`- Refused streams: ${s.refusedStreams}; field values the native document builder refuses: ${s.fieldValuesNativeRefuses}; parity-matched defects: ${s.fieldValuesParityDefects}`);
+            console.log(`- Refused streams: ${s.refusedStreams}; field values the native document builder refuses: ${s.fieldValuesNativeRefuses}, may refuse depending on the field: ${s.fieldValuesNativeMayRefuse}; parity-matched defects: ${s.fieldValuesParityDefects}`);
           }
           for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
             const incumbent = entry.incumbent ? ` (incumbent: ${entry.incumbent})` : "";

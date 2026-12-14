@@ -135,7 +135,7 @@ describe("discovery search decode census", () => {
       streams: 1,
     };
     const deferred = { eventType: "catalog.catalog-item.tags-set", outcome: "deferred", events: 1, streams: 1 };
-    const shape = { shape: "values-structured-member", events: 1, streams: 1 };
+    const shape = { shape: "document-refused:toString:any-definition", events: 1, streams: 1 };
     const valid = {
       events: 5,
       refusedStreams: 2,
@@ -172,6 +172,9 @@ describe("discovery search decode census", () => {
       JSON.stringify({ ...valid, classes: [accepted(2), nested, deferred, { ...refusedClass, streams: 2 }] }),
       JSON.stringify({ ...valid, classes: [accepted(2), accepted(2), nested] }),
       JSON.stringify({ ...valid, valueShapes: [{ ...shape, shape: "Leaked Value" }] }),
+      JSON.stringify({ ...valid, valueShapes: [{ ...shape, shape: "document-refused:toString:somewhere" }] }),
+      JSON.stringify({ ...valid, valueShapes: [{ ...shape, shape: "document-refused:Leaked Value:filterable" }] }),
+      JSON.stringify({ ...valid, valueShapes: [{ ...shape, shape: 7 }] }),
       JSON.stringify({ ...valid, valueShapes: [shape, shape] }),
       JSON.stringify({ ...valid, valueShapes: [{ ...shape, events: 3, streams: 1 }] }),
       JSON.stringify({ ...valid, valueShapes: [{ ...shape, streams: 2 }] }),
@@ -207,9 +210,16 @@ describe("discovery search decode census", () => {
       summary: { fieldValuesParityDefects: 1, fieldValuesNativeRefuses: 0 },
       result: "parity-defects-only",
     });
-    const locale = { shape: "default-locale-not-text", events: 2, streams: 1 };
+    const locale = { shape: "document-refused:defaultLocale:any-definition", events: 2, streams: 1 };
     expect(build(report([accepted(4)], 0, [locale, emoji]))).toMatchObject({
-      summary: { fieldValuesNativeRefuses: 2, fieldValuesParityDefects: 1 },
+      summary: { fieldValuesNativeRefuses: 2, fieldValuesNativeMayRefuse: 0, fieldValuesParityDefects: 1 },
+      valueShapes: [{ native: "native-refuses" }, { native: "parity-matched-defect" }],
+      result: "divergent",
+    });
+    const label = { shape: "document-refused:field.label:filterable", events: 1, streams: 1 };
+    expect(build(report([accepted(4)], 0, [label]))).toMatchObject({
+      summary: { fieldValuesNativeRefuses: 0, fieldValuesNativeMayRefuse: 1 },
+      valueShapes: [{ native: "native-may-refuse" }],
       result: "divergent",
     });
     const refused = { eventType: "catalog.catalog-item.tags-set", outcome: "refused:tags:null", events: 1, streams: 1 };
