@@ -1,4 +1,9 @@
-import type { PgPoolClient, PgQueryResult, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  isPgConnectionLevelError,
+  type PgPoolClient,
+  type PgQueryResult,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { OperatorSessionRequestError } from "./request";
 
 const grantLockId = "84518450";
@@ -22,9 +27,11 @@ function transactionCommand(text: string): "BEGIN" | "COMMIT" | "ROLLBACK" | "OT
  * Runs `work` on one backend while holding a transaction-scoped advisory lock.
  * Query pools are PgBouncer transaction pools, so the lock and every statement
  * of `work` share one transaction: that pins one server backend and ends the
- * lock with the transaction. Transactions `work` opens become savepoints. The
- * lock transaction commits when `work` settles without a failed statement and
- * is discarded with its connection otherwise.
+ * lock with the transaction. Transactions `work` opens become savepoints, and a
+ * statement that fails inside one aborts only that savepoint until it rolls
+ * back. The lock transaction commits when `work` settles; any other failed
+ * statement, a connection failure, or a savepoint left open discards it with
+ * its connection.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12537
  */
 export async function withOperatorSessionBackend<T>(
@@ -50,13 +57,19 @@ export async function withOperatorSessionBackend<T>(
       reject(unavailable());
     }, 5000);
   });
-  async function run<Row>(text: string, values?: readonly unknown[]): Promise<PgQueryResult<Row>> {
+  async function run<Row>(
+    text: string,
+    values?: readonly unknown[],
+    abortSavepoint?: () => void,
+  ): Promise<PgQueryResult<Row>> {
     if (poisoned || released || !client) throw unavailable();
     try {
       return await client.query<Row>(text, values);
     } catch (error) {
-      // Includes lost COMMIT acknowledgement; the lock transaction is then discarded.
-      poisoned = true;
+      // A statement error inside a savepoint leaves the transaction recoverable by rolling back
+      // to it. Anything else, including a lost COMMIT acknowledgement, discards the lock transaction.
+      if (abortSavepoint && !isPgConnectionLevelError(error)) abortSavepoint();
+      else poisoned = true;
       const sqlstate =
         error &&
         typeof error === "object" &&
@@ -76,9 +89,12 @@ export async function withOperatorSessionBackend<T>(
   }
   function nestedClient(): PgPoolClient {
     const savepoints: string[] = [];
+    // Like the server, refuse everything but a rollback after a failed statement in a savepoint.
+    let aborted = false;
     return {
       async query<Row>(text: string, values?: readonly unknown[]): Promise<PgQueryResult<Row>> {
         const command = transactionCommand(text);
+        if (aborted && command !== "COMMIT" && command !== "ROLLBACK") throw unavailable();
         if (command === "BEGIN") {
           const savepoint = `operator_session_${++savepointSequence}`;
           await run(`SAVEPOINT ${savepoint}`);
@@ -93,16 +109,28 @@ export async function withOperatorSessionBackend<T>(
             throw refuseTransactionControl();
           }
           openSavepoints--;
-          if (command === "COMMIT") await run(`RELEASE SAVEPOINT ${savepoint}`);
-          // A failed statement already discards the whole lock transaction.
-          else if (!poisoned) {
+          const failed = aborted;
+          aborted = false;
+          if (command === "COMMIT") {
+            // The server refuses to release a savepoint whose statement failed.
+            if (failed) throw refuseTransactionControl();
+            await run(`RELEASE SAVEPOINT ${savepoint}`);
+          } else if (!poisoned) {
             await run(`ROLLBACK TO SAVEPOINT ${savepoint}`);
             await run(`RELEASE SAVEPOINT ${savepoint}`);
           }
           return { rows: [], rowCount: 0 };
         }
         if (command === "OTHER") throw refuseTransactionControl();
-        return run<Row>(text, values);
+        return run<Row>(
+          text,
+          values,
+          savepoints.length > 0
+            ? () => {
+                aborted = true;
+              }
+            : undefined,
+        );
       },
       release(error) {
         if (error !== undefined) poisoned = true;

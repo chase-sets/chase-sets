@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { tcgplayerSingleCardUnitConstraints } from "../../source-observations/api/providers/tcgplayer/adapter";
 import { setNamesProbeUnitConstraints } from "../domain/extension/set-names/probe";
 import {
@@ -637,6 +638,56 @@ describe("recordExtensionScopeObservations against an in-memory observation stor
       expect.objectContaining({ status: "failed", error: "scope-observations-unavailable" }),
     ]);
   });
+
+  it.each(["succeeds", "fails"])(
+    "keeps a post that %s on its held backend and never checks out the Catalog pool",
+    async (outcome) => {
+      const store = createInMemoryObservationStore();
+      const query = store.db.query.bind(store.db);
+      const onBackend: string[] = [];
+      const backend = {
+        async query(sql: string, params?: readonly unknown[]) {
+          onBackend.push(sql);
+          if (outcome === "fails" && sql.includes("INSERT INTO catalog_provider_scope_observations"))
+            throw new Error("synthetic store failure");
+          return query(sql, params as unknown[]);
+        },
+        async connect() {
+          return { query: (sql: string, params?: readonly unknown[]) => backend.query(sql, params), release() {} };
+        },
+      } as unknown as PgTransactionalPool;
+      // A held operator-session backend pins the only connection of a size-1 transaction pool.
+      const secondCheckout = async () => {
+        throw new Error("second checkout from the Catalog pool");
+      };
+      Object.assign(store.db, { query: secondCheckout, connect: secondCheckout });
+
+      const recorded = store.runtime.recordExtensionScopeObservations(
+        {
+          unitKey: "tcgplayer:pokemon:single-card:source-observation-import",
+          productLineId: pokemonLine,
+          sets: [setNameEntry(pokemonLine, 1)],
+          provenance,
+          context: testContext,
+        },
+        backend,
+      );
+
+      if (outcome === "succeeds") {
+        // Pokemon set names cover the single-card and sealed-product units.
+        await expect(recorded).resolves.toEqual({ observationCount: 2, newObservationCount: 2, mappingsProposed: 2 });
+        expect(store.runs).toEqual([expect.objectContaining({ status: "succeeded" })]);
+        expect(store.commands).toHaveLength(2);
+      } else {
+        await expect(recorded).rejects.toMatchObject({ code: "scope-observations-unavailable" });
+        expect(store.runs).toEqual([
+          expect.objectContaining({ status: "failed", error: "scope-observations-unavailable" }),
+        ]);
+      }
+      expect(onBackend[0]).toContain("INSERT INTO catalog_provider_refresh_schedule");
+      expect(onBackend).toContain("BEGIN");
+    },
+  );
 
   it("resolves a discovery target for every bound unit", async () => {
     for (const unit of tcgplayerSetNameUnits.filter((candidate) => candidate.productLineId !== null)) {

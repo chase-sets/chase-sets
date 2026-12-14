@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import type { OperatorAuthorityDecision, ResolvedActor } from "@chase-sets/auth-context";
 import {
@@ -6,9 +7,12 @@ import {
   type PgQueryResult,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { module as catalogModule } from "../../../index";
 import { createOperatorSessionGrants } from "../api/grants";
 import { observationWriteLockId, withOperatorSessionBackend } from "../api/operation";
+import { operatorSessionPublicRoutes } from "../api/route";
 import { describeDb, useOperatorSessionDatabase } from "./db-fixture";
+import { grantBearer, provenance, routePath, setNameEntry, setNamePost } from "./set-name-observation-fixture";
 
 const grantLockId = "84518450";
 
@@ -16,16 +20,26 @@ const grantLockId = "84518450";
  * Models a PgBouncer transaction pool over real backends: a statement outside a
  * transaction runs on whichever backend is free next, BEGIN pins one backend
  * until COMMIT or ROLLBACK, and a client released mid-transaction is rolled back.
+ * A statement that waits longer than `acquireTimeoutMs` for a backend fails, so
+ * a second checkout behind a pinned backend shows up as an error, not a hang.
  */
-function transactionPooled(backends: readonly PgPoolClient[]) {
+function transactionPooled(backends: readonly PgPoolClient[], acquireTimeoutMs = 3_000) {
   const free = [...backends];
   const waiting: ((backend: PgPoolClient) => void)[] = [];
   const cleanups: Promise<unknown>[] = [];
   const acquire = () =>
-    new Promise<PgPoolClient>((resolve) => {
+    new Promise<PgPoolClient>((resolve, reject) => {
       const backend = free.shift();
-      if (backend) resolve(backend);
-      else waiting.push(resolve);
+      if (backend) return resolve(backend);
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(handOff), 1);
+        reject(new Error("synthetic transaction pool: no backend became free"));
+      }, acquireTimeoutMs);
+      const handOff = (next: PgPoolClient) => {
+        clearTimeout(timer);
+        resolve(next);
+      };
+      waiting.push(handOff);
     });
   const giveBack = (backend: PgPoolClient) => {
     const next = waiting.shift();
@@ -214,5 +228,52 @@ describeDb("operator session backend lock on a transaction pool", () => {
     );
     expect(replaced.rows).toHaveLength(2);
     expect(await holders(grantLockId)).toEqual([]);
+  });
+
+  it("records a set-name post through the real route on a one-backend transaction pool", async () => {
+    const pool = await pooled(1);
+    await pool.query(
+      `INSERT INTO catalog_operator_session_grants
+         (id, token_hash, creator_user_id, creator_membership_id, created_at, last_used_at, idle_expires_at)
+       VALUES ($1, $2, $3, $4, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '30 days')`,
+      [
+        provenance.grantId,
+        createHash("sha256").update(grantBearer, "ascii").digest(),
+        provenance.creatorUserId,
+        provenance.creatorMembershipId,
+      ],
+    );
+    const granted: OperatorAuthorityDecision = {
+      kind: "granted",
+      membershipId: provenance.creatorMembershipId,
+      roleKey: "platform-admin",
+      rolePermissions: ["catalog.manage"],
+    };
+    const services = catalogModule.createServices(pool, {
+      catalogOperatorAuthority: { forActor: async () => granted, forGrantCreator: async () => granted },
+    });
+    const app = operatorSessionPublicRoutes(services.operatorSession);
+
+    // No request header: the recorder runs on the held observation-write backend alone.
+    const response = await app.request(routePath, {
+      method: "POST",
+      headers: { authorization: `Bearer ${grantBearer}`, "content-type": "application/json" },
+      body: JSON.stringify(setNamePost(3, [setNameEntry(3, 930001)])),
+    });
+
+    expect(response.status).toBe(200);
+    // Pokemon set names cover the single-card and sealed-product units.
+    expect(await response.json()).toEqual({ observationCount: 2, newObservationCount: 2, mappingsProposed: 2 });
+    const observations = await db().query<{ unit_key: string }>(
+      "SELECT unit_key FROM catalog_provider_scope_observations ORDER BY unit_key",
+    );
+    expect(observations.rows).toHaveLength(2);
+    const run = await db().query<{ last_run_status: string; last_run_triggered_by: string }>(
+      "SELECT last_run_status, last_run_triggered_by FROM catalog_provider_refresh_schedule WHERE provider_key = 'tcgplayer'",
+    );
+    expect(run.rows).toEqual([
+      { last_run_status: "succeeded", last_run_triggered_by: `operator-extension-grant:${provenance.grantId}` },
+    ]);
+    expect([...(await holders(grantLockId)), ...(await holders(observationWriteLockId))]).toEqual([]);
   });
 });

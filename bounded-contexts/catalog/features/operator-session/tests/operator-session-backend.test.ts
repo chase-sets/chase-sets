@@ -89,7 +89,7 @@ it("rolls back a nested transaction to its savepoint when its work refuses", asy
   ]);
 });
 
-it("discards the lock transaction after a failed statement and preserves the caller's fixed failure", async () => {
+it("rolls a failed statement back to its savepoint so the caller can record the failure and commit", async () => {
   const fake = failingBackend();
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const failure = new Error("scope-observations-unavailable");
@@ -97,16 +97,81 @@ it("discards the lock transaction after a failed statement and preserves the cal
     await expect(
       withOperatorSessionBackend(fake.pool, async (bound) => {
         try {
-          await withPgTransaction(bound, (transaction) => transaction.query("synthetic failure"));
-        } catch {
-          await expect(bound.query("SELECT forbidden after failure")).rejects.toMatchObject({
-            code: "custody-unavailable",
+          await withPgTransaction(bound, async (transaction) => {
+            await transaction.query("synthetic failure");
           });
+        } catch (error) {
+          expect(error).toMatchObject({ code: "custody-unavailable" });
+          await bound.query("UPDATE synthetic failed run");
           throw failure;
         }
       }),
     ).rejects.toBe(failure);
-    expect(fake.statements).not.toContain("SELECT forbidden after failure");
+    const savepoint = fake.statements.find((sql) => sql.startsWith("SAVEPOINT "))!.slice("SAVEPOINT ".length);
+    expect(fake.statements.slice(-5)).toEqual([
+      "synthetic failure",
+      `ROLLBACK TO SAVEPOINT ${savepoint}`,
+      `RELEASE SAVEPOINT ${savepoint}`,
+      "UPDATE synthetic failed run",
+      "COMMIT",
+    ]);
+    expect(fake.release).toHaveBeenCalledWith(undefined);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it("refuses statements in a failed savepoint until it rolls back, and refuses to commit it", async () => {
+  const fake = failingBackend();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await expect(
+      withOperatorSessionBackend(fake.pool, async (bound) => {
+        const client = await bound.connect();
+        await client.query("BEGIN");
+        await expect(client.query("synthetic failure")).rejects.toMatchObject({ code: "custody-unavailable" });
+        await expect(client.query("SELECT after failure")).rejects.toMatchObject({ code: "custody-unavailable" });
+        await client.query("COMMIT");
+        return "not a success";
+      }),
+    ).rejects.toMatchObject({ code: "custody-unavailable" });
+    expect(fake.statements).not.toContain("SELECT after failure");
+    expect(fake.statements).not.toContainEqual(expect.stringMatching(/^RELEASE SAVEPOINT/));
+    expect(fake.statements).not.toContain("COMMIT");
+    expect(fake.release).toHaveBeenCalledWith(expect.objectContaining({ code: "custody-unavailable" }));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it("discards the lock transaction when a statement inside a savepoint loses its connection", async () => {
+  const fake = failingBackend();
+  const connect = fake.pool.connect;
+  const lost = Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
+  fake.pool.connect = async () => {
+    const client = await connect();
+    return {
+      ...client,
+      query: async (sql: string, values?: readonly unknown[]) => {
+        if (sql === "SELECT lost connection") {
+          fake.statements.push(sql);
+          throw lost;
+        }
+        return client.query(sql, values);
+      },
+    } as typeof client;
+  };
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await expect(
+      withOperatorSessionBackend(fake.pool, async (bound) => {
+        await withPgTransaction(bound, (transaction) => transaction.query("SELECT lost connection")).catch(
+          () => undefined,
+        );
+        return "not a success";
+      }),
+    ).rejects.toMatchObject({ code: "custody-unavailable" });
+    expect(fake.statements).not.toContainEqual(expect.stringMatching(/^ROLLBACK TO SAVEPOINT/));
     expect(fake.statements).not.toContain("COMMIT");
     expect(fake.release).toHaveBeenCalledWith(expect.objectContaining({ code: "custody-unavailable" }));
   } finally {
