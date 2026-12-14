@@ -75,8 +75,14 @@ function fixture(
     });
   }
   const sessions = new Map<string, object>();
+  const lock = { held: true, released: true };
+  const lockQuery = vi.fn(async (sql: string) => {
+    if (sql.includes("pg_try_advisory_lock")) return { rows: [{ locked: lock.held }] };
+    if (sql.includes("pg_advisory_unlock")) return { rows: [{ unlocked: lock.released }] };
+    return { rows: [] };
+  });
+  const lockRelease = vi.fn();
   const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
-    if (sql.includes("pg_try_advisory_lock")) return { rows: [{ locked: true }] };
     if (sql.startsWith("INSERT INTO identity_password_credentials")) {
       credentials.set(String(values[1]), { credential_id: values[0], user_id: values[1], secret_hash: values[2] });
       counts.store++;
@@ -95,6 +101,7 @@ function fixture(
     eventStore: store,
     db: { query },
     pool: { query, connect: async () => ({ query, release: vi.fn() }) },
+    pendingRegistrationLocks: { query: lockQuery, connect: async () => ({ query: lockQuery, release: lockRelease }) },
     identity: {
       getUserByEmail: async () => (existing ? { user_id: userId } : null),
       normalizeEmail: (email: string) => email.trim().toLowerCase(),
@@ -187,7 +194,7 @@ function fixture(
       ? { password: "synthetic-password" }
       : { challengeId: "cmd_ceremony", challenge: "synthetic-challenge", webauthnResponse: "{}" }),
   };
-  return { services, identity, input, counts, store };
+  return { services, identity, input, counts, store, query, lock, lockQuery, lockRelease };
 }
 
 beforeEach(() => {
@@ -705,5 +712,56 @@ describe("invitation-acceptance-session-generation-guard", () => {
     expect(tokenWrites).toHaveLength(1);
     expect(tokenWrites[0]?.[0]).toBe(attempted.binding.sessionId);
     expect((await readAttempt(f.store, attemptId, context))?.stage).toBe("completed");
+  });
+});
+
+describe("invitation-acceptance-attempt-lock", () => {
+  const noEffects = { registration: 0, acceptance: 0, email: 0, credential: 0, session: 0, token: 0, store: 0 };
+  const key = "auth:invitation-acceptance:" + context.tenantId + ":ivt_invited";
+
+  it("holds the attempt lock on the direct lock pool and never on the transaction-pooled query pool", async () => {
+    const f = fixture("password", true);
+    expect((await acceptInvitationAttempt(f.services, f.identity, f.input, request, context)).type).toBe(
+      "session-started",
+    );
+    const lockStatements = f.lockQuery.mock.calls.map(([sql]) => sql);
+    expect(lockStatements[0]).toContain("pg_try_advisory_lock");
+    expect(lockStatements.at(-1)).toContain("pg_advisory_unlock");
+    expect(f.lockQuery.mock.calls.map((call) => (call as unknown[])[1])).toEqual([[key], [key]]);
+    expect(f.query.mock.calls.filter(([sql]) => sql.includes("advisory"))).toEqual([]);
+    expect(f.lockRelease).toHaveBeenCalledTimes(1);
+    expect(f.lockRelease).toHaveBeenCalledWith(undefined);
+  });
+
+  it("refuses without a direct lock pool before reading or writing the attempt", async () => {
+    const f = fixture("password", false);
+    const services = { ...f.services, pendingRegistrationLocks: undefined } as AuthServices;
+    await expect(acceptInvitationAttempt(services, f.identity, f.input, request, context)).rejects.toMatchObject({
+      code: "invitation_attempt_ambiguous",
+    });
+    expect(f.identity.readInvitationAcceptanceAuthority).not.toHaveBeenCalled();
+    expect(await readAttempt(f.store, attemptId, context)).toBeNull();
+    expect(f.counts).toEqual(noEffects);
+  });
+
+  it("a lock loser writes nothing and releases its lock connection", async () => {
+    const f = fixture("password", false);
+    f.lock.held = false;
+    await expect(acceptInvitationAttempt(f.services, f.identity, f.input, request, context)).rejects.toMatchObject({
+      code: "invitation_attempt_ambiguous",
+    });
+    expect(f.lockQuery.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes("pg_advisory_unlock"))).toEqual([]);
+    expect(await readAttempt(f.store, attemptId, context)).toBeNull();
+    expect(f.counts).toEqual(noEffects);
+    expect(f.lockRelease).toHaveBeenCalledWith(undefined);
+  });
+
+  it("an unlock that does not release the lock reports an ambiguous attempt and discards the lock connection", async () => {
+    const f = fixture("password", true);
+    f.lock.released = false;
+    await expect(acceptInvitationAttempt(f.services, f.identity, f.input, request, context)).rejects.toMatchObject({
+      code: "invitation_attempt_ambiguous",
+    });
+    expect(f.lockRelease).toHaveBeenCalledWith(expect.objectContaining({ code: "invitation_attempt_ambiguous" }));
   });
 });

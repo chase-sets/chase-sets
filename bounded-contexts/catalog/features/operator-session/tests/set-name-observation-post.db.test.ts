@@ -279,8 +279,10 @@ describeDb("operator-extension set-name observation posts against the catalog st
       expect(await observationRows(pool, pokemonUnitKey)).toEqual([]);
       expect(await observationRows(pool, sealedUnitKey)).toEqual([]);
       expect((await pool.query("SELECT proposal_id FROM catalog_scope_record_proposals")).rows).toEqual([]);
-      expect(await mappingEventCount(pool)).toBe(failure === "matching" ? 0 : 1);
-      expect(statements).toContain("ROLLBACK");
+      // Mapping proposals share the observation transaction, so a failed post leaves none behind,
+      // and the post's transaction rolls back to its savepoint inside the write-lock transaction.
+      expect(await mappingEventCount(pool)).toBe(0);
+      expect(statements).toContainEqual(expect.stringMatching(/^ROLLBACK TO SAVEPOINT /));
       expect(
         (
           await pool.query(

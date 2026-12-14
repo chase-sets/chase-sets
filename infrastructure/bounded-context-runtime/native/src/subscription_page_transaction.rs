@@ -36,10 +36,13 @@ pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
     ) -> impl Future<Output = Result<(), Self::Error>>;
     /// Run only the handler. With a cascade controller, also report whether
     /// it visited a site. Cleanup/ledger errors are not handler failures.
+    /// `shared_page` is true when other events share the transaction, so an
+    /// incomplete cascade rolls the whole page back for the individual path.
     fn apply_in_page(
         &mut self,
         row: &T,
         bounded_cascade: bool,
+        shared_page: bool,
     ) -> impl Future<Output = Result<(SubscriptionHandlerProgress, bool), Self::Error>>;
 }
 
@@ -166,7 +169,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
         for (index, row, claim) in claimed {
             check(active)?;
             let (progress, visited) = db
-                .apply_in_page(row, bounded)
+                .apply_in_page(row, bounded, !single)
                 .await
                 .map_err(|error| Handler { index, error })?;
             check(active)?;

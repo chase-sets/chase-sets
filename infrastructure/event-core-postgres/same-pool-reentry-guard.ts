@@ -132,19 +132,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   },
   {
     sites: [
-      {
-        path: "bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.ts",
-        function: "proposeMappingsForTarget",
-      },
-      { path: "bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.ts", function: "write" },
-    ],
-    reason:
-      "Accepted contention (item 6): uncorrelated set-name posts go through the mapping command handler on the Catalog " +
-      "pool inside the scope observation transaction.",
-    issue: reentryIssue,
-  },
-  {
-    sites: [
       { path: "bounded-contexts/channels/features/connections/api/runtime.ts", function: "loadOwned" },
       {
         path: "bounded-contexts/channels/features/connector-feed/api/runtime.ts",

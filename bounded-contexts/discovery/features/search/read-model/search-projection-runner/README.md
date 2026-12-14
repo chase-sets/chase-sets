@@ -12,8 +12,14 @@ refusal, not a request to reset. The backend's synchronous planner can request
 one statement at a time from the borrowed handler. It has no connection of
 its own. Each fan-out uses the handler's site cursor and 500-item budget;
 a partial chunk commits without completing the claim or advancing past the
-event. The 5-second statement and 40-second pass limits match the category
-runner, not the incumbent's longer projection limits.
+event. A pass spends at most one budget across all its fan-outs: a chunk
+larger than what is left of it stays pending, unrefreshed, for the next pass,
+and a row applied on a shared batch page refreshes no fan-out items, so a
+page that reaches a fan-out with items left rolls back before refreshing them
+and the runtime applies its events one at a time under the same pass budget.
+No fan-out item is refreshed twice for one event. The 5-second statement and 40-second pass
+limits match the category runner, not the incumbent's longer projection
+limits.
 
 ## Evidence boundary
 
@@ -23,7 +29,8 @@ They do not establish database parity. The opt-in
 compares stored facts, search rows, claims and durable progress with the real
 TypeScript subscription. It exercises both handbacks, contention and takeover,
 a 501-item cascade, a handback part-way through a 501-item cascade in each
-direction, two quarantine classes, idle settlement and rebuilding refusal. A
+direction, a page that mixes ordinary revisions with two fan-outs, two
+quarantine classes, idle settlement and rebuilding refusal. A
 skipped test is not a handback receipt.
 
 Use only a fresh disposable PG18 cluster with `vector` and `pg_trgm` in
