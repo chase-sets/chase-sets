@@ -1,5 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import { heavySlotVitestGlobalSetupPath } from "./scripts/lib/heavy-slot.mjs";
+
+const samePoolReentrySetupPath = fileURLToPath(
+  new URL("./scripts/lib/same-pool-reentry-vitest-setup.mjs", import.meta.url),
+);
 
 // Canonical vitest shape for every workspace (issue #1420). Workspace configs
 // import one of these factories with a small override object instead of
@@ -7,9 +12,10 @@ import { heavySlotVitestGlobalSetupPath } from "./scripts/lib/heavy-slot.mjs";
 //
 // Override semantics are deliberately simple: keys under `test` replace the
 // base values (no array concatenation surprises), except `exclude` and
-// `globalSetup`, which compose with the safe defaults. The canonical
-// heavy-slot guard always runs before consumer setup. Top-level vite options
-// (plugins, resolve) pass straight through.
+// `globalSetup`, `setupFiles` and `env`, which compose with the safe
+// defaults. The canonical heavy-slot guard always runs before consumer setup,
+// and every suite fails a same-pool checkout inside an open transaction.
+// Top-level vite options (plugins, resolve) pass straight through.
 
 export const boundedContextTestInclude = [
   "features/**/*.test.ts",
@@ -45,6 +51,8 @@ export function defineWorkspaceTestConfig(overrides = {}) {
       ...resolveVitestLaneProfile(),
       ...testOverrides,
       globalSetup: [heavySlotVitestGlobalSetupPath, ...[testOverrides.globalSetup ?? []].flat()],
+      setupFiles: [samePoolReentrySetupPath, ...[testOverrides.setupFiles ?? []].flat()],
+      env: { CHASE_SETS_PG_SAME_POOL_REENTRY_GUARD: "1", ...testOverrides.env },
       exclude: [...configDefaults.exclude, "**/dist/**", ...(testOverrides.exclude ?? [])],
     },
   });
