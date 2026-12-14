@@ -2079,11 +2079,14 @@ jobs:
       expect(sessionItem(real.fields, POOLER_PID).classification).toBe("pooler");
     });
 
-    it("lists the catalog-only pooled consumers as explicit exclusions", () => {
+    it("lists the catalog-only and production-only pooled consumers as explicit exclusions", () => {
       expect(exclusionIds(real.fields).filter((id) => id.startsWith("workflow:"))).toEqual([
         expect.stringMatching(
           /^workflow:\.github\/workflows\/catalog-provider-refresh-watch\.yml#[a-z0-9-]+\/\d+ contexts-exclude-collections$/,
         ),
+        // Production query URLs are pooled (#12534), so the production deploy holds the pooled credential for
+        // production only and a staging capture excludes it by target.
+        expect.stringMatching(/^workflow:\.github\/workflows\/platform-production\.yml#deploy-production\/\d+ target-mismatch$/),
       ]);
     });
   });

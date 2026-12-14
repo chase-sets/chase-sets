@@ -4419,6 +4419,13 @@ describe("DigitalOcean platform configuration", () => {
     expect(workflowSteps(platformProductionWorkflow, "Reconcile production managed Postgres CA trust")).toHaveLength(1);
     expect(stagingUrlExport).not.toContain("DIGITALOCEAN_ACCESS_TOKEN:");
     expect(productionUrlExport).not.toContain("DIGITALOCEAN_ACCESS_TOKEN:");
+    // Runtime query URLs ride the managed transaction pools in both environments (#4775 staging, #12534 production);
+    // bootstrap, waiter and listener URLs stay direct inside the exporter regardless of this mode.
+    expect(stagingUrlExport).toContain("--database-environment staging");
+    expect(stagingUrlExport).toContain("--query-connection-mode pooled");
+    expect(productionUrlExport).toContain("--database-environment production");
+    expect(productionUrlExport).toContain("--query-connection-mode pooled");
+    expect(productionUrlExport).not.toContain("--query-connection-mode direct");
 
     const stagingSecret = platformProductionWorkflow.indexOf("- name: Apply staging Kubernetes runtime secrets");
     const stagingTrustIndex = platformProductionWorkflow.indexOf("- name: Reconcile staging managed Postgres CA trust");

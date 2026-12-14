@@ -4590,7 +4590,7 @@ jobs:
           node ./scripts/platform-kubernetes-secret.mjs \
             --export-database-urls "$state_path" \
             --database-environment production \
-            --query-connection-mode direct
+            --query-connection-mode pooled
 
       - name: Apply production Kubernetes runtime secrets
         env:

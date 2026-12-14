@@ -70,4 +70,4 @@ Production transaction pools for runtime query traffic were enabled with these i
 
 ## Rollback
 
-The rollback path is to restore production runtime `DATABASE_URL_*` values to direct cluster URLs by reverting `production_pgbouncer_ready` and the pooled `context_database_urls` derivation. Rolling back pooling only changes the app-query connection path; it never deletes the pools, databases, or users, and the connection budget already models both postures.
+#4655 provisioned the production pools, but the DOKS deploy kept exporting direct query URLs until #12534 switched the production `Export production Kubernetes database URLs` step to `--query-connection-mode pooled`, matching staging (#4775). The rollback path is to restore that flag to `direct` and redeploy, which rewrites the runtime `DATABASE_URL_*` and `PLATFORM_CONTROL_DATABASE_URL` secret keys to direct cluster URLs. Rolling back pooling only changes the app-query connection path; it never deletes the pools, databases, or users, and the connection budget already models both postures.
