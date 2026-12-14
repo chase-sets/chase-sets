@@ -50,6 +50,11 @@ pub trait Transaction {
     /// under (checkpoint key, event id, site ordinal).
     fn load_cursor(&mut self) -> Result<Cursor, Self::Error>;
     fn save_cursor(&mut self, cursor: Cursor, refreshed: usize) -> Result<(), Self::Error>;
+    /// Fan-out items this transaction may refresh. A chunk that does not fit is
+    /// left whole for a later transaction, so chunk boundaries never move.
+    fn allowance(&mut self) -> Result<usize, Self::Error> {
+        Ok(BUDGET)
+    }
     /// Only used for a missing contained item with no source timestamp.
     fn now(&mut self) -> Result<String, Self::Error>;
 }

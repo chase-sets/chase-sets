@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
@@ -10,6 +10,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPostgresEventStore,
+  createPgPool,
   eventCorePostgresSchemaSql,
   withPgTransaction,
   type PgTransactionalPool,
@@ -563,9 +564,9 @@ describeDb("Ordering evidence-window source recovery DB", () => {
       ).rows,
     ).toEqual([{ terminal_report: null, discharged_at: null }]);
   }
-  function realRuntime(eventStore = createPostgresEventStore({ pool: db }), cleanupAuthority = false) {
+  function realRuntime(eventStore = createPostgresEventStore({ pool: db }), cleanupAuthority = false, pool = db) {
     return createOrderingOrderRuntimeForTest({
-      db,
+      db: pool,
       eventStore,
       checkpointStore: createCheckpointStore(),
       shippingQuotePolicy: {
@@ -704,12 +705,15 @@ describeDb("Ordering evidence-window source recovery DB", () => {
     await expectSourceEffectsRetained();
   });
 
-  it("F2 control: real runtime certifies a genuinely absent Order as not-created and replays", async () => {
+  it("F2 control: one connection certifies an absent Order and converged seller signal, then replays", async () => {
     await governedOrder("ord_absent");
     await close();
-    const runtime = realRuntime();
+    const single = createPgPool(orderingDatabaseUrl, { max: 1, connectionTimeoutMillis: 1_000 });
+    onTestFinished(() => closeMultiContextTestPools({ ordering: single }));
+    const runtime = realRuntime(createPostgresEventStore({ pool: single }), false, single);
     const report = await runtime.evidenceWindowSources.release({ sourceIdentity: identity, windowOpenedAt: openedAt });
     expect(report?.outcome).toBe("discharged");
+    expect(report?.surfaces.capacityAndSellerSignals).toBe("discharged");
     expect(report?.surfaces.orderStreams).toBe("not-created");
     expect(await streamEventTypes("ordering.order-ord_absent")).toEqual([]);
     expect((await db.query(`SELECT 1 FROM ordering_order_source_claims`)).rows).toHaveLength(0);

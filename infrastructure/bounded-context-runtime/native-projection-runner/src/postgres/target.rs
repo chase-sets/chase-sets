@@ -20,6 +20,8 @@ pub(crate) struct Target<'a, P> {
     state: State,
     generation: i64,
     active: &'a dyn Fn() -> bool,
+    /// Fan-out items refreshed so far in this pass, across its transactions.
+    pass_refreshed: u32,
 }
 impl<'a, P: Projection> Target<'a, P> {
     pub(super) async fn new(
@@ -38,6 +40,7 @@ impl<'a, P: Projection> Target<'a, P> {
             state: State::Idle,
             generation,
             active,
+            pass_refreshed: 0,
         })
     }
     async fn generation(s: &Session, sql: &str) -> Result<i64, Error> {
@@ -167,15 +170,25 @@ impl<'a, P: Projection> Target<'a, P> {
         r
     }
 
+    /// One pass refreshes at most one cascade budget of fan-out items, so a
+    /// page that mixes events with a full cascade stays inside the pass
+    /// deadline. A shared page refreshes none: its incomplete cascade would
+    /// roll back with the page and be refreshed again on the individual path.
     async fn project(
-        &self,
+        &mut self,
         row: &Fact,
         bounded: bool,
+        shared_page: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
         self.guard()?;
         if self.state != State::Open {
             return Err(Error::State);
         }
+        let allowance = match P::REPLAY.cascades {
+            _ if shared_page => 0,
+            Cascades::Bounded { budget } => budget.get().saturating_sub(self.pass_refreshed),
+            _ => 0,
+        };
         let mut handler = Handler::new(
             self.session.db.client(),
             self.active,
@@ -183,9 +196,13 @@ impl<'a, P: Projection> Target<'a, P> {
             &row.id,
             &P::REPLAY,
             bounded,
-        );
-        self.projection.apply(&mut handler, row).await?;
-        handler.finish()
+        )
+        .with_allowance(allowance);
+        let applied = self.projection.apply(&mut handler, row).await;
+        let refreshed = handler.refreshed();
+        let result = applied.and_then(|()| handler.finish());
+        self.pass_refreshed = self.pass_refreshed.saturating_add(refreshed);
+        result
     }
 }
 impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
@@ -200,7 +217,9 @@ impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
         self.undo().await
     }
     async fn apply(&mut self, e: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
-        self.project(e, true).await.map(|(progress, _)| progress)
+        self.project(e, true, false)
+            .await
+            .map(|(progress, _)| progress)
     }
     async fn ledger(&mut self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
         self.guard()?;
@@ -361,8 +380,9 @@ impl<P: Projection> SubscriptionBatchTarget<Fact> for Target<'_, P> {
         &mut self,
         e: &Fact,
         bounded: bool,
+        shared_page: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
-        self.project(e, bounded).await
+        self.project(e, bounded, shared_page).await
     }
 }
 impl<P: Projection> SubscriptionPoisonTarget<Fact> for Target<'_, P> {

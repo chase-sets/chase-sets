@@ -15,7 +15,7 @@ import {
   resolveUcpScopedPermissions,
 } from "./oauth";
 import { authRetentionSweeps } from "../runtime-support/retention-policy";
-import { getSafeReturnTo } from "../auth-support/http";
+import { getSafeSameSitePath } from "../auth-support/same-site-path";
 import type { AgentGrantRevocations, RevocationState } from "@chase-sets/identity/server";
 
 const actor = {
@@ -597,16 +597,16 @@ describe("UCP OAuth routes", () => {
       fixture.setActor(null);
       const response = await fixture.app.request(`${origin}${fixture.authorizePath}`);
       expect(response.status).toBe(302);
-      const returnTo = crossOrigin ? `${marketplaceOrigin}${fixture.authorizePath}` : fixture.authorizePath;
-      const signInPath = `/sign-in?${new URLSearchParams({ returnTo })}`;
+      const signInPath = `/sign-in?${new URLSearchParams({ returnTo: fixture.authorizePath })}`;
       const location = response.headers.get("location");
       expect(location).toBe(crossOrigin ? `${marketplaceOrigin}${signInPath}` : signInPath);
-      const signInRequest = new Request(new URL(location!, origin));
-      const continuation = getSafeReturnTo(signInRequest, "/account");
+      // Every sign-in (the marketplace's pages and the social start) continues only to a path.
+      const signInUrl = new URL(location!, origin);
+      const continuation = getSafeSameSitePath(signInUrl.searchParams.get("returnTo"));
       expect(continuation).toBe(fixture.authorizePath);
       expect(fixture.db.consents.size).toBe(0);
       fixture.setActor(actor);
-      const resumed = await fixture.app.request(new URL(continuation, signInRequest.url));
+      const resumed = await fixture.app.request(new URL(continuation!, signInUrl));
       expect(resumed.status).toBe(302);
       expect(resumed.headers.get("location")).toMatch(/^\/account\/agents\/consent\?/);
 
@@ -2206,7 +2206,7 @@ describe("operator scopes refused until the sign-in gate", () => {
         const signIn = new URL(location, origin);
         expect(signIn.origin).toBe(marketplaceOrigin ?? origin);
         expect(signIn.pathname).toBe("/sign-in");
-        expect(signIn.searchParams.get("returnTo")).toBe(marketplaceOrigin ? `${marketplaceOrigin}${path}` : path);
+        expect(signIn.searchParams.get("returnTo")).toBe(path);
         expect(db.consents.size).toBe(0);
         expect(authority).toHaveBeenCalledOnce();
       } finally {

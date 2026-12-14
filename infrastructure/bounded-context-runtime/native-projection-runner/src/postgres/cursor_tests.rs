@@ -121,6 +121,52 @@ async fn refuses_over_budget_before_persisting_or_finishing_the_site() {
 }
 
 #[tokio::test]
+async fn allowance_caps_refreshes_and_an_unrefreshed_site_stays_pending() {
+    let mut store = Recorder::default();
+    let key = fixture().checkpoint;
+    let mut shared = store.handler(key, "event").with_allowance(0);
+    assert_eq!(shared.allowance(), Some(0));
+    assert_eq!(shared.remaining(), Some(500));
+    let site = shared.next_cursor().await.unwrap();
+    assert_eq!(
+        shared.save_cursor(cursor("a", false), 1).await,
+        Err(Error::State)
+    );
+    assert!(store.rows.is_empty());
+
+    let mut shared = store.handler(key, "event").with_allowance(0);
+    shared.next_cursor().await.unwrap();
+    shared
+        .save_cursor(
+            Cursor {
+                id: site.id,
+                completed: false,
+            },
+            0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(shared.refreshed(), 0);
+    assert_eq!(
+        shared.finish(),
+        Ok((
+            SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 0 },
+            true
+        ))
+    );
+
+    let mut rest = store.handler(key, "event").with_allowance(120);
+    assert_eq!(rest.allowance(), Some(120));
+    rest.next_cursor().await.unwrap();
+    rest.save_cursor(cursor("b", true), 120).await.unwrap();
+    assert_eq!((rest.allowance(), rest.refreshed()), (Some(0), 120));
+    assert!(rest.finish().is_ok());
+
+    let capped = store.handler(key, "other").with_allowance(9_999);
+    assert_eq!(capped.allowance(), Some(500));
+}
+
+#[tokio::test]
 async fn rejected_save_cannot_consume_budget_or_finish_a_pending_site() {
     let mut store = Recorder {
         reject_save: true,

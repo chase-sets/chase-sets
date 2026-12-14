@@ -31,11 +31,10 @@ function grantPool(store: ReturnType<typeof createInMemoryObservationStore>) {
   const client: PgPoolClient = {
     async query<Row>(sql: string, values: readonly unknown[] = []): Promise<{ rows: Row[] }> {
       params.push(...values);
-      if (sql.startsWith("SELECT pg_try_advisory_lock")) {
+      if (sql.startsWith("SELECT pg_try_advisory_xact_lock")) {
         observationWrite = values[0] === "84518451";
         return { rows: [{ locked: true } as Row] };
       }
-      if (sql.startsWith("SELECT pg_advisory_unlock")) return { rows: [{ unlocked: true } as Row] };
       if (sql.includes("SELECT id, creator_user_id, creator_membership_id"))
         return {
           rows: [{ id: "grant_privacy", creator_user_id: "usr_creator", creator_membership_id: "mbr_creator" } as Row],

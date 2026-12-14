@@ -357,23 +357,30 @@ export function createProviderScopeDiscoveryRuntime(
         };
       }
 
-      if (existingTransaction) {
-        const handler = ports.providerScopeMappingCommandHandlerInTransaction?.(existingTransaction);
+      const providerCadence = cadenceConfig.filter((cadence) => cadence.providerKey === providerKey);
+      // Every statement goes through `backend` or `existingTransaction`, never the Catalog pool:
+      // under the operator-session write lock, `backend` is the lock transaction's one
+      // connection, and a second checkout from the same pool would wait on it.
+      // Issue: https://github.com/chase-sets/chase-sets/issues/12537
+      function writeInTransaction(transaction: PgQueryable) {
+        const handler = ports.providerScopeMappingCommandHandlerInTransaction?.(transaction);
         if (!handler) throw new ExtensionScopeObservationError("scope-observations-unavailable");
-        await reconcileProviderRefreshSchedules(
-          existingTransaction,
-          cadenceConfig.filter((cadence) => cadence.providerKey === providerKey),
-        );
-        return write(existingTransaction, { ...ports, providerScopeMappingCommandHandler: handler });
+        return write(transaction, { ...ports, providerScopeMappingCommandHandler: handler });
+      }
+
+      if (existingTransaction) {
+        await reconcileProviderRefreshSchedules(existingTransaction, providerCadence);
+        return writeInTransaction(existingTransaction);
       }
 
       try {
         if (!backend) throw new ExtensionScopeObservationError("scope-observations-unavailable");
-        await reconcileProviderRefreshSchedules(db, cadenceConfig);
-        return await withPgTransaction(backend, (transaction) => write(transaction, ports));
+        await reconcileProviderRefreshSchedules(backend, providerCadence);
+        return await withPgTransaction(backend, writeInTransaction);
       } catch {
-        // The run record carries a fixed code, never a raw exception or provider text.
-        await recordProviderRefreshRun(db, {
+        // The run record carries a fixed code, never a raw exception or provider text. A lock
+        // transaction that a failed statement discarded refuses it, so it is best effort there.
+        await recordProviderRefreshRun(backend ?? db, {
           providerKey: target.providerKey,
           status: "failed",
           observationCount: 0,
