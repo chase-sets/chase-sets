@@ -25,6 +25,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 
 - [Product Brief](./PRODUCT.md): product vision, users, and marketplace economics.
 - [Marketplace Glossary](./GLOSSARY.md): canonical marketplace language, account-role naming rules, and cross-cutting architecture vocabulary.
+- [Seller Workspace UX Blueprint](./product/seller-workspace-ux.md): one seller workspace across TCGplayer, eBay and Chase Sets: destinations and routes, per-job defaults and exceptions, first run and the standing authorization, the seller copy glossary, and the summary-first API shape each screen needs.
 - [Terms of Service Publication](../bounded-contexts/public-presence/docs/terms-of-service-publication.md): Public Presence ownership, counsel placeholder posture, version/consent metadata contract, publication procedure, and launch-copy gate.
 - [Legal Corpus Publication](./runbooks/legal-corpus-publication.md): approved publication, authenticated consent activation, readback, version changes, and rollback.
 

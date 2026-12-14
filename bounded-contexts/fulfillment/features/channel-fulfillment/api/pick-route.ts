@@ -54,6 +54,10 @@ export function createChannelPickRoutes(reader: ReturnType<typeof createChannelP
       return c.json({ error: { code: "validation_failed" } }, 400);
     const result = await reader.listReady(c.get("actor")!, cursor);
     if (!result) return c.json({ error: { code: "pick_sources_unavailable" } }, 503);
+    if ("error" in result && result.error === "pick_summary_catching_up") {
+      c.header("Retry-After", "3");
+      return c.json({ error: { code: result.error } }, 503);
+    }
     if ("error" in result)
       return c.json(
         { error: { code: result.error, message: t("fulfillment.features.channelFulfillment.picks.refresh") } },

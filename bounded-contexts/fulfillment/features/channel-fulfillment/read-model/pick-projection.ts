@@ -1,6 +1,15 @@
+export const pickRepairDue =
+  "(pick_summary->>'repairFailedAt')::timestamptz <= statement_timestamp() - interval '15 minutes'";
+
 // Build only the seller-safe facts needed for the pick queue, once at creation or backfill.
 // The private shipping addresses and large package-plan snapshots never enter this projection.
 export function projectPickSummary(mode: "created" | "backfill" | "repair") {
+  const writable =
+    mode === "backfill"
+      ? "authority.pick_summary IS NULL"
+      : mode === "created"
+        ? "(authority.pick_summary IS NULL OR authority.pick_summary ? 'repairFailedAt')"
+        : `(authority.pick_summary IS NULL OR ${pickRepairDue})`;
   const predicate =
     mode === "created"
       ? "AND authority.channel_fulfillment_record_id=$1"
@@ -13,7 +22,7 @@ export function projectPickSummary(mode: "created" | "backfill" | "repair") {
     JOIN event_store_events e ON e.stream_id='fulfillment.channel-fulfillment-record-' || authority.channel_fulfillment_record_id
       AND e.event_type='fulfillment.channel-fulfillment-record.created'
       AND e.tenant_id=authority.tenant_id AND e.for_account_id=authority.seller_account_id
-    WHERE authority.status='resolved' AND authority.pick_summary IS NULL
+    WHERE authority.status='resolved' AND ${writable}
       ${predicate}
   ), snapshots AS MATERIALIZED (
     SELECT id,for_account_id,CASE WHEN payload ? 'partCount' THEN (
@@ -36,6 +45,6 @@ export function projectPickSummary(mode: "created" | "backfill" | "repair") {
       'catalogItemId',line->'catalogItemId','productId',line->'productId','quantity',line->'quantity'))
       FROM jsonb_array_elements(snapshot->'lines') line))
   FROM snapshots WHERE authority.channel_fulfillment_record_id=id AND snapshot->>'channelFulfillmentRecordId'=id
-    AND authority.status='resolved' AND authority.pick_summary IS NULL
+    AND authority.status='resolved' AND ${writable}
     AND snapshot->>'sellerAccountId'=for_account_id AND snapshot->>'status'='active'`;
 }

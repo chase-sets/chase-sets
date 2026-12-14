@@ -1,4 +1,6 @@
 export const channelFulfillmentEnglishTranslations = {
+  "fulfillment.features.channelFulfillment.picks.rebuild": "We couldn't prepare this order for picking.",
+  "fulfillment.features.channelFulfillment.picks.support": "Contact support about this order.",
   "fulfillment.features.channelFulfillment.picks.unknownPrinting": "The printing is not confirmed.",
   "fulfillment.features.channelFulfillment.picks.unknownLanguage": "The language is not confirmed.",
   "fulfillment.features.channelFulfillment.picks.unknownBoth": "The printing and language are not confirmed.",
