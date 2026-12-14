@@ -1,11 +1,11 @@
 import { createCheckpointKey, loadSubscriptionCheckpoint } from "@chase-sets/bounded-context-runtime";
-import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   readGapSafeEventStoreHead,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
+  type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { repricingManagementPolicy } from "../domain/management-policy";
@@ -66,7 +66,7 @@ export function digestedFactSql(emittedThrough: string | null): string {
 export function createRepricingActivityDigestRunner(
   deps: Readonly<{
     pool: PgTransactionalPool;
-    eventStore: EventStore;
+    eventStore: Pick<PostgresEventStore, "appendToStreamInTransaction">;
     policies: Pick<PolicyRuntime, "resolvePolicy">;
   }>,
 ) {
@@ -195,7 +195,9 @@ export function createRepricingActivityDigestRunner(
         for (const count of counts.rows) {
           const digestId = `${count.sellerAccountId}-${day}`;
           try {
-            await deps.eventStore.appendToStream({
+            // Append on the transaction that holds the window lock: the request and its window's emission commit
+            // together, and no second client is checked out of the (size-1) pool while the lock is held.
+            await deps.eventStore.appendToStreamInTransaction(tx, {
               streamId: `pricing.repricing-activity-digest-${digestId}`,
               expectedVersion: "no_stream",
               context: {
