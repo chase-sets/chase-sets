@@ -4,6 +4,7 @@ import { inventoryMutationFingerprint } from "../../../support/runtime-support/m
 import { parseImportCsv, type ImportCsvRow } from "../domain/csv";
 import {
   getInventoryImportSourceAdapter,
+  hasTcgplayerLiveColumns,
   type InventoryImportQuantityMode,
   type InventoryImportSourceKey,
   type NormalizedInventoryImportRow,
@@ -30,6 +31,14 @@ const valueKeys = new Set([
   "sourcePriceAmount",
   "sourceQuantity",
   "storageLocation",
+]);
+const liveEvidenceKeys = new Set([
+  "tcgplayerSku",
+  "tcgplayerProductId",
+  "pendingQuantityDelta",
+  "lowPriceAmount",
+  "marketPriceAmount",
+  "askingPriceAmount",
 ]);
 const rowKeys = [
   "rowNumber",
@@ -161,8 +170,10 @@ export function sanitizeInventoryImportLegacyText(value: unknown): string {
   }
 }
 
-function isValueKey(key: string) {
-  return valueKeys.has(key) || /^option:[A-Za-z0-9_-]+$/.test(key);
+function isValueKey(key: string, includeLiveEvidence = true) {
+  return (
+    valueKeys.has(key) || (includeLiveEvidence && liveEvidenceKeys.has(key)) || /^option:[A-Za-z0-9_-]+$/.test(key)
+  );
 }
 
 function isSafeStoredText(value: unknown) {
@@ -201,9 +212,10 @@ function safeValues(value: unknown): Readonly<Record<string, string>> {
 }
 
 function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRow {
+  const live = row.externalReference?.providerKey === "tcgplayer" && row.values.pendingQuantityDelta !== undefined;
   const values = Object.fromEntries(
     Object.entries({ ...row.rawRow, ...row.values })
-      .filter(([key]) => isValueKey(key))
+      .filter(([key]) => isValueKey(key, live))
       .map(([key, text]) => [key, safeText(text)]),
   );
   const externalReferences = row.externalReferences.map((reference) => ({
@@ -243,11 +255,31 @@ function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRo
   return { ...intent, rowFingerprint: inventoryMutationFingerprint(intent) };
 }
 
+// Retained history needs safe row evidence, never a new executable job or inferred job intent.
+export function sanitizeInventoryImportLegacyRow(sourceKey: InventoryImportSourceKey | undefined, row: ImportCsvRow) {
+  const [normalized] = getInventoryImportSourceAdapter(sourceKey).normalize({
+    parsedRows: [row],
+    quantityMode: "replace",
+  });
+  return readInventoryImportSnapshotRow(safeRow(normalized)).rawRow;
+}
+
 export function prepareInventoryImportLegacySnapshot(
   input: InventoryImportSnapshotInput,
   normalizedRows?: readonly NormalizedInventoryImportRow[],
 ): InventoryImportSnapshot {
   if (normalizedRows) {
+    // The old adapter could bind the wrong Product and synthesize a draft. Check
+    // original headers before safeRow discards them; these jobs need reconciliation.
+    if (
+      normalizedRows.some(
+        (row) =>
+          (input.sourceKey === "tcgplayer-csv" ||
+            (!input.sourceKey && row.externalReference?.providerKey === "tcgplayer")) &&
+          hasTcgplayerLiveColumns(row.rawRow ?? row.values),
+      )
+    )
+      throw new InventoryDomainError("Legacy TCGplayer Live mapping requires reconciliation.");
     const rows = normalizedRows.map((row) =>
       safeRow({
         ...row,
@@ -256,7 +288,7 @@ export function prepareInventoryImportLegacySnapshot(
         selectedOptionCandidates: row.selectedOptionCandidates ?? [],
       }),
     );
-    return snapshotFromRows(input, rows);
+    return snapshotFromRows(input, rows, "legacy");
   }
   // Retained v0 jobs were accepted by the original permissive CSV reader.
   // This reader is never used for a new request or a v1 stored snapshot.
@@ -299,6 +331,7 @@ export function prepareInventoryImportLegacySnapshot(
   return snapshotFromRows(
     input,
     adapter.normalize({ ...input, parsedRows, quantityMode: input.quantityMode ?? "add" }).map(safeRow),
+    "legacy",
   );
 }
 
@@ -358,16 +391,22 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
   if (!parsedRows.length) throw new InventoryDomainError("Import CSV must include at least one row.");
   if (adapter.sourceKey === "saved-list" && parsedRows.length > 10_000) invalid();
   const rows = adapter.normalize({ ...input, parsedRows, quantityMode }).map(safeRow);
-  for (const row of rows) readInventoryImportSnapshotRow(row);
-  return snapshotFromRows(input, rows);
+  return snapshotFromRows(input, rows, "new");
 }
 
 function snapshotFromRows(
   input: InventoryImportSnapshotInput,
   rows: readonly NormalizedInventoryImportRow[],
+  origin: "new" | "legacy",
 ): InventoryImportSnapshot {
   const adapter = getInventoryImportSourceAdapter(input.sourceKey);
-  const quantityMode = input.quantityMode ?? "add";
+  const live =
+    adapter.sourceKey === "tcgplayer-csv" && rows.some((row) => row.values.pendingQuantityDelta !== undefined);
+  // An omitted mode in a retained job already meant add. Never reinterpret that accepted intent.
+  const quantityMode = input.quantityMode ?? (live && origin === "new" ? "replace" : "add");
+  if (live && (quantityMode !== "replace" || rows.some((row) => row.values.pendingQuantityDelta === undefined))) {
+    throw new InventoryDomainError("TCGplayer Live snapshots require a separate replace import.");
+  }
   if (
     !rows.length ||
     !["add", "replace"].includes(quantityMode) ||

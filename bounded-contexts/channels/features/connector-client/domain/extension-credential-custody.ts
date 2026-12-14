@@ -216,6 +216,16 @@ export function createExtensionCredentialCustody(
         return "committed";
       });
     },
+    beginRefresh(fence: ExtensionFence): Promise<ExtensionFence | null> {
+      return locked(async () => {
+        const value = await current(fence);
+        if (!value?.credential || value.credential.refreshPending || value.profile.state !== "paired-idle") return null;
+        // Fence older work and durably burn the one-use exchange before any network await.
+        const profile = { ...value.profile, revision: nextRevision(value.profile.revision) };
+        await publish(profile, { ...value.credential, boundProfileRevision: profile.revision, refreshPending: true });
+        return profile;
+      });
+    },
     refresh(fence: ExtensionFence, response: unknown, now: string): Promise<CommitResult> {
       return locked(async () => {
         const value = await current(fence);

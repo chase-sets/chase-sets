@@ -88,7 +88,7 @@ it.skipIf(!config?.host)(
     if (!config?.host) throw new Error("missing category host fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
-      const fixture = await setup(pools.admin, config.marker);
+      const fixture = await setup(pools.admin, config.marker, config.major);
       const { source, native, inc, control, otherControl } = fixture;
       const plane = createPostgresPlatformControlPlane(control);
       const silent = withoutNotifications(control);
@@ -363,7 +363,7 @@ it.skipIf(!config?.host)(
     if (!config?.host) throw new Error("missing category host fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
-      const fixture = await setup(pools.admin, config.marker);
+      const fixture = await setup(pools.admin, config.marker, config.major);
       const { source, native, inc, control, otherControl } = fixture;
       const store = createPostgresEventStore({ pool: source });
       const context = {
@@ -442,7 +442,7 @@ it.skipIf(!config || config.host)(
     if (!config) throw new Error("missing category fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
-      const fixture = await setup(pools.admin, config.marker);
+      const fixture = await setup(pools.admin, config.marker, config.major);
       const { source, inc, native, control, otherControl } = fixture;
       const store = createPostgresEventStore({ pool: source });
       const context = {

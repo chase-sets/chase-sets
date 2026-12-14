@@ -62,6 +62,7 @@ export function transportDatabase(
   let services: ReturnType<typeof channelsModule.createServices>;
   let token: string;
   let pairingId: string;
+  let refresh: () => Promise<string>;
   const marketplaceChannelInboundClamp: MarketplaceChannelInboundClampCapability = {
     kind: "available",
     port: {
@@ -189,14 +190,25 @@ export function transportDatabase(
       },
       seller,
     );
-    const exchanged = await services.connectorFeed.exchange({
+    let exchanged = await services.connectorFeed.exchange({
       grant_type: "authorization_code",
       client_id: registration.client_id,
       redirect_uri: registration.redirect_uri,
       code: authorized.code,
       code_verifier: verifier,
     });
-    return { token: exchanged.access_token, pairingId: pairing.pairingId };
+    return {
+      token: exchanged.access_token,
+      pairingId: pairing.pairingId,
+      async refresh() {
+        exchanged = await services.connectorFeed.exchange({
+          grant_type: "refresh_token",
+          client_id: registration.client_id,
+          refresh_token: exchanged.refresh_token,
+        });
+        return exchanged.access_token;
+      },
+    };
   }
   beforeAll(async () => {
     if (!baseUrl) throw new Error("missing-test-database");
@@ -225,7 +237,7 @@ export function transportDatabase(
     );
     await connection();
     await healthy();
-    ({ token, pairingId } = await pair());
+    ({ token, pairingId, refresh } = await pair());
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -246,6 +258,9 @@ export function transportDatabase(
     },
     get token() {
       return token;
+    },
+    async refresh() {
+      token = await refresh();
     },
     get pairingId() {
       return pairingId;

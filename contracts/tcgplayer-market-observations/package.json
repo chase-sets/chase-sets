@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./live-export": "./live-export.ts"
   },
   "scripts": {
     "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/tcgplayer-market-observations",

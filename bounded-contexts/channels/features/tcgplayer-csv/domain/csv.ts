@@ -1,3 +1,4 @@
+import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observations/live-export";
 import {
   tcgplayerLocalSnapshotRowCeiling,
   type ChannelExportSchemaPin,
@@ -14,20 +15,7 @@ type TokenizedCsv =
   | Readonly<{ kind: "records"; records: readonly (readonly string[])[] }>
   | Readonly<{ kind: "refused"; reason: TcgplayerRowRefusalReason }>;
 
-export function parseTcgplayerMoneyToMinorUnits(value: string): number | null {
-  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return null;
-  const [whole, fraction = ""] = value.split(".");
-  if (
-    fraction
-      .slice(2)
-      .split("")
-      .some((digit) => digit !== "0")
-  )
-    return null;
-  const minorText = `${whole}${fraction.padEnd(2, "0").slice(0, 2)}`.replace(/^0+(?=\d)/, "");
-  const minor = Number(minorText || "0");
-  return Number.isSafeInteger(minor) ? minor : null;
-}
+export { parseTcgplayerMoneyToMinorUnits } from "@chase-sets/tcgplayer-market-observations/live-export";
 
 export function formatTcgplayerMinorUnits(value: number): string {
   if (!Number.isSafeInteger(value) || value < 0)
@@ -67,34 +55,27 @@ export function parseTcgplayerFullExport(
   if (input.pinnedSchema && input.pinnedSchema.conditionColumn !== conditionColumn) {
     return { kind: "refused", reason: "header-mismatch" };
   }
-  const positions = new Map(header.map((column, index) => [column, index]));
   const rows: TcgplayerParsedExportRow[] = [];
   const identities = new Set<string>();
   for (const [index, fields] of records.entries()) {
     if (fields.length !== header.length) return { kind: "refused", reason: "row-width-mismatch" };
-    const rawId = fieldAt(fields, positions, "TCGplayer Id");
-    if (!/^[1-9]\d*$/.test(rawId)) return { kind: "refused", reason: "invalid-input" };
-    const totalQuantity = parseInteger(fieldAt(fields, positions, "Total Quantity"), 0, 1_000_000);
-    const pendingQuantityDelta = parseInteger(fieldAt(fields, positions, "Add to Quantity"), -1_000_000, 1_000_000);
-    if (totalQuantity === null || pendingQuantityDelta === null) return { kind: "refused", reason: "invalid-integer" };
-    const conditionText = conditionColumn === "present" ? fieldAt(fields, positions, "Condition") || null : null;
-    const externalKey = `product:${rawId}`;
+    const columns = Object.fromEntries(header.map((column, index) => [column, fields[index]!]));
+    const stock = normalizeTcgplayerExportRow(columns);
+    if (stock.kind === "refused") return stock;
+    const conditionText = columns.Condition || null;
+    // Historical Channels keys encode the SKU, not a Catalog product reference.
+    const externalKey = `product:${stock.sku.id}`;
     const identity = `${externalKey}\u0000${conditionText ?? ""}`;
     if (identities.has(identity)) return { kind: "refused", reason: "duplicate-row-identity" };
     identities.add(identity);
-    const priceAmountText = fieldAt(fields, positions, "TCG Marketplace Price");
-    const referenceColumns = Object.fromEntries(
-      header.flatMap((column, columnIndex) =>
-        column === "Add to Quantity" || column === "TCG Marketplace Price" ? [] : [[column, fields[columnIndex]!]],
-      ),
-    );
+    const { "Add to Quantity": _delta, "TCG Marketplace Price": _price, ...referenceColumns } = columns;
     rows.push({
       externalKey,
       conditionText,
-      totalQuantity,
-      pendingQuantityDelta,
-      priceAmountText,
-      priceAmountMinor: parseTcgplayerMoneyToMinorUnits(priceAmountText),
+      totalQuantity: stock.totalQuantity,
+      pendingQuantityDelta: stock.pendingQuantityDelta,
+      priceAmountText: stock.askingPriceText,
+      priceAmountMinor: stock.askingPriceMinor,
       referenceColumns,
       rowNumber: index + 2,
     });
@@ -175,20 +156,6 @@ function tokenizeLogicalRecords(input: string, maxRecords: number): TokenizedCsv
 
 function quoteCsvField(value: string): string {
   return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
-}
-
-function parseInteger(value: string, min: number, max: number): number | null {
-  if (!/^-?(?:0|[1-9]\d*)$/.test(value)) return null;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
-}
-
-function fieldAt(fields: readonly string[], positions: ReadonlyMap<string, number>, column: string): string {
-  const position = positions.get(column);
-  if (position === undefined) throw new Error(`Required TCGplayer column '${column}' is unavailable.`);
-  const value = fields[position];
-  if (value === undefined) throw new Error(`TCGplayer column '${column}' has no field.`);
-  return value;
 }
 
 function arraysEqual(left: readonly string[], right: readonly string[]): boolean {

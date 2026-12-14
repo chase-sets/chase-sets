@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { createChannelProviderRegistry } from "../../publication-port/api/registry";
+import { channelProviderRegistry, createChannelProviderRegistry } from "../../publication-port/api/registry";
+import { createOutboundOperationStore } from "../../outbound-sync/api/store";
 import { createUnavailableOutboundSyncServices } from "../../outbound-sync/tests/test-support";
 import { createConnectorFeedRuntime, type ConnectorFeedServices } from "../api/runtime";
 import { createConnectorTransport } from "../api/transport";
@@ -9,7 +10,7 @@ import { connectorPolicyDefaults, connectorTransportPolicy } from "../domain/pol
 import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import type { ConnectorRunSettlement } from "../domain/run-settlement";
 
-function harness(paused = false, member = true) {
+function harness(paused = false, member = true, remainingMs = 3_600_000) {
   const calls: string[] = [];
   const db: PgTransactionalPool = {
     query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => {
@@ -43,7 +44,7 @@ function harness(paused = false, member = true) {
     calls.push("authority");
     if (input.operation !== "ingest" && !member) throw new ConnectorPairingError("authorization-refused");
     identify?.({ connectionId: authority.connectionId, pairingId: authority.pairingId });
-    const result = await work(authority, db);
+    const result = await work(authority, db, Date.parse("2026-10-07T12:00:00Z") + remainingMs);
     calls.push("commit");
     return result;
   };
@@ -86,6 +87,46 @@ function harness(paused = false, member = true) {
 }
 
 describe("connector authority and producer boundary", () => {
+  it.each([0, 61_000])("rechecks the expiry ceiling after a %i ms hold read before reserving", async (delay) => {
+    let time = Date.parse("2026-10-07T12:00:00Z");
+    const query = vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => ({
+      rows: sql.includes("FROM channel_connections")
+        ? [{ connection_id: "connection_test", provider_key: "tcgplayer", environment: "sandbox", status: "active" }]
+        : [],
+    }));
+    const store = createOutboundOperationStore(
+      {
+        db: { query, connect: async () => ({ query, release: () => undefined }) },
+        clock: { now: () => new Date(time) },
+        readAdditionalOutboundHold: async () => {
+          time += delay;
+          return { held: false, sources: [] };
+        },
+      },
+      { assertDelistDirective: () => {} },
+    );
+    const reservation = await store.reserveConnectorClaimedOperations({
+      connectionId: "connection_test",
+      claimant: { claimantKind: "connector", claimantId: "pair_test" },
+      registry: channelProviderRegistry,
+      maxOperations: 1,
+      capabilities: [],
+      leaseMs: 1_800_000,
+      maxLeaseExpiresAtMs: time + 1_830_000,
+    });
+    expect(reservation).toBeNull();
+    expect(query.mock.calls.some(([sql]) => sql.includes("FROM channel_outbound_operations"))).toBe(delay === 0);
+  });
+  it("keeps the heartbeat but refuses to reserve a lease that outlives access", async () => {
+    const h = harness(false, true, connectorPolicyDefaults.leaseMs + 30_000);
+    expect(await h.services.claim(h.input, {}, h.identify)).toEqual({
+      reservation: null,
+      pollWindowSeconds: 60,
+      requiredLeaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(h.calls).toEqual(["authority", "E2", "commit"]);
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
   it("commits fenced E2 before the sole producer reservation call", async () => {
     const h = harness();
     expect(await h.services.claim(h.input, {}, h.identify)).toEqual({ reservation: null, pollWindowSeconds: 60 });
@@ -97,6 +138,7 @@ describe("connector authority and producer boundary", () => {
         claimant: { claimantKind: "connector", claimantId: "pair_test" },
         maxOperations: 100,
         leaseMs: 1_800_000,
+        maxLeaseExpiresAtMs: Date.parse("2026-10-07T12:59:30Z"),
         capabilities: [],
       }),
     );

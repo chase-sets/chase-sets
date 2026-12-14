@@ -1,3 +1,5 @@
+import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observations/live-export";
+import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { parseImportCsv, type ImportCsvRow } from "./csv";
 import {
   getInventoryImportSourceProfile,
@@ -230,31 +232,80 @@ function rowsForInput(input: Parameters<InventoryImportSourceAdapter["normalize"
   return input.parsedRows ?? parseImportCsv(input.csvText ?? "");
 }
 
+export function hasTcgplayerLiveColumns(values: Readonly<Record<string, string>>) {
+  return Object.keys(values).some((key) => ["tcgplayerid", "addtoquantity"].includes(normalizeHeader(key)));
+}
+
+function liveStockValues(row: ImportCsvRow, defaultStorageLocationId?: string | null) {
+  // Manual review re-enters the adapter with only the safe, normalized fields.
+  const retained = !hasTcgplayerLiveColumns(row.values);
+  if (retained && (row.values.pendingQuantityDelta === undefined || row.values.tcgplayerSku === undefined)) return null;
+  const columns = new Map(Object.entries(row.values).map(([key, text]) => [normalizeHeader(key), text.trim()]));
+  const stock = normalizeTcgplayerExportRow(
+    {
+      "TCGplayer Id": columns.get("tcgplayerid") ?? columns.get("tcgplayersku") ?? "",
+      "Total Quantity": columns.get("totalquantity") ?? "",
+      "Add to Quantity": columns.get("addtoquantity") ?? columns.get("pendingquantitydelta") ?? "0",
+      "TCG Low Price": columns.get("tcglowprice") ?? columns.get("lowpriceamount") ?? "",
+      "TCG Market Price": columns.get("tcgmarketprice") ?? columns.get("marketpriceamount") ?? "",
+      "TCG Marketplace Price": columns.get("tcgmarketplaceprice") ?? columns.get("askingpriceamount") ?? "",
+    },
+    columns.get("tcgplayerproductid") ?? columns.get("productid"),
+  );
+  if (stock.kind === "refused")
+    throw new InventoryDomainError(`Invalid TCGplayer Live stock row ${row.rowNumber}: ${stock.reason}.`);
+  const title = columns.get("productname") || columns.get("title") || "";
+  const setName = columns.get("setname") ?? "";
+  const condition = columns.get("condition") ?? "";
+  return {
+    tcgplayerSku: stock.sku.id,
+    tcgplayerProductId: stock.product?.id ?? "",
+    storageLocationId: columns.get("storagelocationid") || clean(defaultStorageLocationId),
+    totalQuantity: String(stock.totalQuantity),
+    sourceQuantity: String(stock.totalQuantity),
+    pendingQuantityDelta: String(stock.pendingQuantityDelta),
+    lowPriceAmount: stock.lowPriceText,
+    marketPriceAmount: stock.marketPriceText,
+    askingPriceAmount: stock.askingPriceText,
+    // Only exactly representable asking prices fit the generic numeric(12, 2) evidence column.
+    sourcePriceAmount:
+      stock.askingPriceMinor !== null && stock.askingPriceMinor < 1_000_000_000_000
+        ? (stock.askingPriceMinor / 100).toFixed(2)
+        : "",
+    condition,
+    rowNote: retained ? (row.values.rowNote ?? "") : [title, setName, condition].filter(Boolean).join(" | "),
+  };
+}
+
 function createCsvImportAdapter(profile: InventoryImportSourceProfile): InventoryImportSourceAdapter {
   return {
     sourceKey: profile.sourceKey,
     adapterVersion: profile.adapterVersion,
     normalize: (input) =>
       rowsForInput(input).map((row) => {
-        const values: Record<string, string> = profile.nativePassthrough ? { ...row.values } : {};
-
-        for (const mapping of profile.values) {
-          values[mapping.targetKey] = mappedValue(mapping, row, values, input);
+        const stock =
+          profile.sourceKey === "tcgplayer-csv" ? liveStockValues(row, input.defaultStorageLocationId) : null;
+        const values: Record<string, string> = stock ?? (profile.nativePassthrough ? { ...row.values } : {});
+        if (!stock) {
+          for (const mapping of profile.values) {
+            values[mapping.targetKey] = mappedValue(mapping, row, values, input);
+          }
+          const rowNoteKeys = profile.rowNoteValueKeys ?? profile.displayNameValueKeys;
+          if (rowNoteKeys.length > 0) {
+            values.rowNote = displayName(values, rowNoteKeys) ?? "";
+          }
         }
 
-        const name = displayName(values, profile.displayNameValueKeys);
-        const rowNoteKeys = profile.rowNoteValueKeys ?? profile.displayNameValueKeys;
-        if (rowNoteKeys.length > 0) {
-          values.rowNote = displayName(values, rowNoteKeys) ?? "";
-        }
-
-        const references = externalReferences(profile, row, values, name);
-        const optionCandidates = selectedOptionCandidates(profile, row);
+        // Never merge native, account-SKU or listing fields from a Live export into stock evidence.
+        const source = stock ? { rowNumber: row.rowNumber, values: stock } : row;
+        const name = stock ? stock.rowNote || null : displayName(values, profile.displayNameValueKeys);
+        const references = externalReferences(profile, source, values, name);
+        const optionCandidates = selectedOptionCandidates(profile, source);
 
         return {
           rowNumber: row.rowNumber,
           values,
-          rawRow: row.values,
+          rawRow: source.values,
           externalReference: references[0] ?? null,
           externalReferences: references,
           selectedOptionCandidates: optionCandidates,

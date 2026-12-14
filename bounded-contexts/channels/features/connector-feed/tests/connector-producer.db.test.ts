@@ -363,6 +363,11 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
     vi.setSystemTime(new Date(Date.parse(first.leaseExpiresAt) + 1));
     expect((await h.request("report", report(first))).status).toBe(409);
     expect(await h.services.outboundSync.recoverExpiredClaimedOperations()).toBe(1);
+    const short = await h.request("claim");
+    expect(short.status).toBe(200);
+    expect(short.headers.get("X-Channel-Required-Lease-Ms")).toBe(String(connectorPolicyDefaults.leaseMs));
+    expect(await short.json()).toMatchObject({ reservation: null });
+    await h.refresh();
     const next = await claim();
     if (!next) throw new Error("missing-redelivery");
     expect(next.operations[0]?.operationId).toBe(first.operations[0]?.operationId);

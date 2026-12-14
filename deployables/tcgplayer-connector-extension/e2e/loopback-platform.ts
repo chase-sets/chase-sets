@@ -55,6 +55,9 @@ export async function loopbackPlatform(
   let pairingExpiresAt = 0;
   let authorizationExpiresAt = 0;
   let tokenConsumed = false;
+  let access = synthetic.access;
+  let refresh = synthetic.refresh;
+  const acceptsAccess = (authorization: string | undefined) => authorization === `Bearer ${access}`;
   // Drill counters are bumped only by the request handlers below.
   const drill = {
     requestCount: 0,
@@ -148,26 +151,43 @@ export async function loopbackPlatform(
       let raw = "";
       for await (const chunk of request) raw += chunk;
       const body = JSON.parse(raw);
-      verifier = body.code_verifier;
-      tokenClosed =
-        request.method === "POST" &&
-        Object.keys(body).sort().join() ===
-          ["grant_type", "client_id", "redirect_uri", "code", "code_verifier"].sort().join() &&
-        body.grant_type === "authorization_code" &&
-        body.client_id === synthetic.clientId &&
-        body.redirect_uri === TCGPLAYER_CONNECTOR_REDIRECT_URI &&
-        body.code === synthetic.code &&
-        typeof verifier === "string" &&
-        createHash("sha256").update(verifier).digest("base64url") === challenge &&
-        (!options.requirePairingCode || (!tokenConsumed && authorizationExpiresAt > Date.now()));
-      if (tokenClosed) tokenConsumed = true;
+      if (body.grant_type === "refresh_token") {
+        tokenClosed =
+          request.method === "POST" &&
+          tokenConsumed &&
+          Object.keys(body).sort().join() === "client_id,grant_type,refresh_token" &&
+          body.client_id === synthetic.clientId &&
+          body.refresh_token === refresh;
+        if (tokenClosed) {
+          access = `${synthetic.access}-${randomUUID()}`;
+          refresh = `${synthetic.refresh}-${randomUUID()}`;
+        }
+      } else {
+        verifier = body.code_verifier;
+        tokenClosed =
+          request.method === "POST" &&
+          Object.keys(body).sort().join() ===
+            ["grant_type", "client_id", "redirect_uri", "code", "code_verifier"].sort().join() &&
+          body.grant_type === "authorization_code" &&
+          body.client_id === synthetic.clientId &&
+          body.redirect_uri === TCGPLAYER_CONNECTOR_REDIRECT_URI &&
+          body.code === synthetic.code &&
+          typeof verifier === "string" &&
+          createHash("sha256").update(verifier).digest("base64url") === challenge &&
+          (!options.requirePairingCode || (!tokenConsumed && authorizationExpiresAt > Date.now()));
+        if (tokenClosed) {
+          tokenConsumed = true;
+          access = synthetic.access;
+          refresh = synthetic.refresh;
+        }
+      }
       reply.writeHead(tokenClosed ? 200 : 400, { "Content-Type": "application/json" });
       reply.end(
         JSON.stringify(
           tokenClosed
             ? {
-                access_token: synthetic.access,
-                refresh_token: synthetic.refresh,
+                access_token: access,
+                refresh_token: refresh,
                 token_type: "Bearer",
                 expires_in: 3600,
                 scope: "channel-connector:claim channel-connector:report channel-connector:ingest",
@@ -185,7 +205,7 @@ export async function loopbackPlatform(
       let raw = "";
       for await (const chunk of request) raw += chunk;
       const next =
-        request.method !== "POST" || request.headers.authorization !== `Bearer ${synthetic.access}`
+        request.method !== "POST" || !acceptsAccess(request.headers.authorization)
           ? "invalid-credential"
           : claim
             ? (claims.shift() ?? "empty")
@@ -238,6 +258,7 @@ export async function loopbackPlatform(
   if (!address || typeof address === "string") throw new Error("loopback-listen-refused");
   return {
     origin: `http://127.0.0.1:${address.port}`,
+    acceptsAccess,
     select(value: typeof response) {
       response = value;
       authorizeCount = 0;

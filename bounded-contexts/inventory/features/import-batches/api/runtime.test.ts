@@ -2203,6 +2203,160 @@ describe("inventory import batch runtime", () => {
     ]);
   });
 
+  it("resolves Live stock only by SKU, not a colliding product number or title", async () => {
+    const catalog = catalogServices();
+    const lookupItem = vi.fn(catalog.getExternalCatalogItemReference);
+    const services = runtime(dbWithLocations(), [], [], [], {
+      ...catalog,
+      getExternalCatalogItemReference: lookupItem,
+      getExternalProductReference: async (providerKey, key) =>
+        providerKey === "tcgplayer" && (key === "sku:12345" || key === "sku:54321")
+          ? {
+              provider_key: providerKey,
+              external_key: key,
+              catalog_item_id: key === "sku:12345" ? "cat_sku" : "cat_other",
+              selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
+              updated_at: now,
+            }
+          : null,
+    });
+    const batch = await services.createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        sourceKey: "tcgplayer-csv",
+        defaultStorageLocationId: "loc_active",
+        csvText: [
+          "TCGplayer Id,Product Line,Set Name,Product Name,Title,Number,Rarity,Condition,TCG Market Price,TCG Direct Low,TCG Low Price With Shipping,TCG Low Price,Total Quantity,Add to Quantity,TCG Marketplace Price,Photo URL",
+          "12345,Game,Set,Card,,1,Rare,Near Mint,3.25,2.10,2.50,1.80,4,-2,4.2600,",
+          "54321,Game,Set,Other,,2,Rare,Near Mint,2.75,,,1.30,0,5,3.00,",
+          "99999,Game,Set,Card,,1,Rare,Near Mint,3.25,,,1.80,1,0,,",
+        ].join("\n"),
+      },
+      context,
+    );
+
+    expect(lookupItem).not.toHaveBeenCalled();
+    expect(batch.quantity_mode).toBe("replace");
+    expect(batch.rows).toMatchObject([
+      {
+        status: "accepted",
+        product_id: "cat_sku::condition:near_mint",
+        external_reference: { externalKey: "sku:12345", targetIntent: "product-reference" },
+        set_quantity: 4,
+        quantity_delta: null,
+        source_price_amount: "4.26",
+        raw_row: {
+          tcgplayerSku: "12345",
+          pendingQuantityDelta: "-2",
+          lowPriceAmount: "1.80",
+          marketPriceAmount: "3.25",
+          askingPriceAmount: "4.2600",
+        },
+      },
+      {
+        status: "accepted",
+        product_id: "cat_other::condition:near_mint",
+        set_quantity: 0,
+        quantity_delta: null,
+        raw_row: { pendingQuantityDelta: "5" },
+      },
+      { status: "rejected", resolution_status: "unresolved", product_id: null, catalog_item_id: null },
+    ]);
+    expect(batch.rows[2]?.validation_errors).toContain(
+      "External product reference is not mapped to a Chase Sets catalog item.",
+    );
+    for (const row of batch.rows) {
+      expect(row).toMatchObject({
+        listing_price_amount: null,
+        listing_price_currency_code: null,
+        listing_quantity_cap: null,
+        seller_sku: null,
+      });
+    }
+
+    const rowId = batch.rows[2]!.row_id;
+    const reviewed = await services.resolveRow(
+      {
+        accountId: "acc_1" as AccountId,
+        batchId: batch.batch_id,
+        rowId,
+        ...rowFacts(batch, rowId),
+        catalogItemId: "cat_reviewed",
+        storageLocationId: "loc_active",
+        selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+      },
+      context,
+    );
+    expect(reviewed.rows[2]).toMatchObject({
+      status: "accepted",
+      product_id: "cat_reviewed::condition:near_mint",
+      external_reference: { externalKey: "sku:99999" },
+      set_quantity: 1,
+      row_note: "Card | Set | Near Mint",
+      source_price_amount: null,
+      listing_price_amount: null,
+      listing_quantity_cap: null,
+    });
+  });
+
+  it("does not apply a Live balance or its pending delta as an additive import", () => {
+    expect(() =>
+      prepareInventoryImportSnapshot({
+        accountId: "acc_1",
+        sourceKey: "tcgplayer-csv",
+        quantityMode: "add",
+        csvText: "TCGplayer Id,Total Quantity,Add to Quantity\n12345,4,-2",
+      }),
+    ).toThrow("TCGplayer Live snapshots require a separate replace import.");
+  });
+
+  it("does not treat a delta alone as a Live balance", () => {
+    expect(() =>
+      prepareInventoryImportSnapshot({
+        accountId: "acc_1",
+        sourceKey: "tcgplayer-csv",
+        quantityMode: "replace",
+        csvText: "TCGplayer Id,Add to Quantity\n12345,2",
+      }),
+    ).toThrow("Invalid TCGplayer Live stock row 2: invalid-integer.");
+  });
+
+  it("uses only an explicit product ID as the item fallback in a reordered Live CSV", async () => {
+    const batch = await runtime(dbWithLocations()).createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        sourceKey: "tcgplayer-csv",
+        defaultStorageLocationId: "loc_active",
+        quantityMode: "replace",
+        csvText: [
+          "Add to Quantity,TCG Marketplace Price,TCGplayer Id,Product ID,TCG Low Price,Condition,TCG Market Price,Total Quantity,Currency,listingQuantityCap",
+          "3,4.26,99999,12345,1.80,Near Mint,3.25,4,USD,4",
+        ].join("\n"),
+      },
+      context,
+    );
+    expect(batch.rows).toMatchObject([
+      {
+        status: "accepted",
+        product_id: "cat_active::condition:near_mint",
+        external_reference: { externalKey: "product:12345", targetIntent: "catalog-item-reference" },
+        set_quantity: 4,
+        quantity_delta: null,
+        source_price_amount: "4.26",
+        raw_row: {
+          tcgplayerSku: "99999",
+          tcgplayerProductId: "12345",
+          pendingQuantityDelta: "3",
+          lowPriceAmount: "1.80",
+          marketPriceAmount: "3.25",
+        },
+        listing_price_amount: null,
+        listing_price_currency_code: null,
+        listing_quantity_cap: null,
+      },
+    ]);
+  });
+
   it("resolves mapped TCGplayer rows and rejects unmapped external references", async () => {
     const services = runtime(dbWithLocations());
     const batch = await services.createBatch(
