@@ -49,7 +49,7 @@ export function createPlatformApiPools(
   return createContextPools(platformApiPoolRegistry, config);
 }
 
-/** Each API process holds at most two direct Auth connections for Pending Registration row locks. */
+/** Each API process holds at most two direct Auth connections for Pending Registration and Invitation Acceptance locks. */
 export const PENDING_REGISTRATION_LOCK_POOL_MAX = 2;
 const PENDING_REGISTRATION_LOCK_URL_KEY = "BOOTSTRAP_DATABASE_URL_AUTH";
 
@@ -59,11 +59,15 @@ export type PendingRegistrationLockPool =
 
 /**
  * The separate pool a Pending Registration magic-link consume holds its row
- * lock on. Managed staging and production use only the direct
+ * lock on, and an Invitation Acceptance attempt its advisory lock. Managed
+ * staging and production use only the direct
  * `BOOTSTRAP_DATABASE_URL_AUTH` (port 25060) under the Auth runtime user and
- * TLS settings; local, CI and preview use the Auth or shared URL. Any other URL
+ * TLS settings; local, CI and preview use the Auth or shared URL. Under the
+ * direct query mode the runtime Auth URL is that same direct URL, and the lock
+ * pool is still its own capped pool of session connections. Any other URL
  * leaves the pool absent with a refusal that names no credential, and only
- * Pending Registration consumes are refused.
+ * Pending Registration consumes and Invitation Acceptance attempts are refused.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12537
  */
 export function createPendingRegistrationLockPool(
   config: PlatformApiBaseConfig,
@@ -94,8 +98,8 @@ export function createPendingRegistrationLockPool(
     if (lock.port !== "25060") {
       return refuse(`${PENDING_REGISTRATION_LOCK_URL_KEY} is not a direct port 25060 URL`);
     }
-    if (!runtime || lockUrl === runtimeUrl?.trim()) {
-      return refuse(`${PENDING_REGISTRATION_LOCK_URL_KEY} is the runtime Auth URL`);
+    if (!runtime) {
+      return refuse("the Auth runtime URL is not a database URL");
     }
     const lockUser = decodeUserName(lock);
     if (lockUser === null || lockUser !== decodeUserName(runtime)) {

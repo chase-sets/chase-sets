@@ -26,7 +26,10 @@ export type PaymentTransaction = Readonly<{
   lock: (key: string) => Promise<void>;
 }>;
 
-export type PaymentWebhookTransaction = PaymentTransaction;
+export type PaymentWebhookTransaction = PaymentTransaction &
+  Readonly<{
+    afterCommit: (work: () => Promise<void>) => void;
+  }>;
 
 export const paymentLockKey = (paymentId: string) => `payment:${paymentId}`;
 
@@ -95,12 +98,14 @@ export function createPaymentWebhookRunner(pool: PgTransactionalPool, store: Pos
       await client.query("SAVEPOINT payment_webhook_processing");
       try {
         return await runWithEventCommitMetadata(async () => {
+          const afterCommit: Array<() => Promise<void>> = [];
           const eventStore: EventStore = {
             readStream: async (input) => {
               const events = await store.readStreamInTransaction(client, input);
               const payment = input.streamId.startsWith("payments.payment-");
-              const prefix = payment ? "payments.payment-" : "payments.refund-";
-              const idField = payment ? "paymentId" : "refundId";
+              const funding = input.streamId.startsWith("payments.wallet-funding-");
+              const prefix = payment ? "payments.payment-" : funding ? "payments.wallet-funding-" : "payments.refund-";
+              const idField = payment ? "paymentId" : funding ? "fundingId" : "refundId";
               for (const event of events) {
                 const publication =
                   payment &&
@@ -114,7 +119,9 @@ export function createPaymentWebhookRunner(pool: PgTransactionalPool, store: Pos
                 const root = payment
                   ? (!publication && event.eventType === "payments.payment-created") ||
                     event.eventType === "payments.payment.creation-recorded.v1"
-                  : event.eventType === "payments.refund-requested";
+                  : funding
+                    ? event.eventType === "payments.wallet-funding-quoted"
+                    : event.eventType === "payments.refund-requested";
                 if (
                   (event.streamVersion === 1) !== root ||
                   ((root || event.payload[idField] !== undefined) &&
@@ -134,8 +141,9 @@ export function createPaymentWebhookRunner(pool: PgTransactionalPool, store: Pos
             db: client,
             eventStore,
             lock: transactionLock(client),
+            afterCommit: (work) => afterCommit.push(work),
           });
-          return { result, events: getEventCommitMetadata().committedEvents };
+          return { result, events: getEventCommitMetadata().committedEvents, afterCommit };
         });
       } catch (error) {
         if (!(error instanceof PaymentWebhookInvariant)) throw error;
@@ -148,6 +156,9 @@ export function createPaymentWebhookRunner(pool: PgTransactionalPool, store: Pos
       }
     });
     recordCommittedEvents(committed.events);
+    if ("afterCommit" in committed) {
+      for (const work of committed.afterCommit) await work();
+    }
     return committed;
   };
 }

@@ -8,6 +8,10 @@ A **Channel Fulfillment Record** is a seller-private packing obligation for a sa
 
 It is neither a Shipment nor a buyer Order. It grants no payment, inventory, settlement or review effect. A conflicting tenant or seller permanently quarantines its postage authority.
 
+## Channel Pick List
+
+A **Channel Pick List** groups the exact products needed for a selection of ready Channel Fulfillment Records. The Storage Location's ship-from code orders locations and its seller-assigned name labels the shelf or bin. The stable Storage Location ID, never a label or an address, determines access and grouping. An allocation identifies a package within one record, not by package ID alone. A refused sale quantity is already short, even before the picker reports missing units.
+
 ## Shipment
 
 A **Shipment** is the physical delivery workflow that fulfills an order.
