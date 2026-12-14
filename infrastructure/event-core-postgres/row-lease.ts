@@ -85,8 +85,13 @@ async function acquire(db: PgQueryable, settings: LeaseSettings): Promise<HeldLe
   const holderId = randomUUID();
   // The local deadline starts before the statement, so it never outlives the expiry Postgres records.
   const startedAt = performance.now();
+  // The same statement sweeps other keys' leases that expired long ago, such as those of crashed holders.
   const result = await db.query<{ holder_id: string }>(
-    `INSERT INTO ${settings.table} AS lease (lease_key, holder_id, expires_at)
+    `WITH swept AS (
+       DELETE FROM ${settings.table}
+       WHERE lease_key <> $1 AND expires_at <= clock_timestamp() - interval '1 hour'
+     )
+     INSERT INTO ${settings.table} AS lease (lease_key, holder_id, expires_at)
      VALUES ($1, $2, clock_timestamp() + $3::double precision * interval '1 millisecond')
      ON CONFLICT (lease_key) DO UPDATE SET holder_id = EXCLUDED.holder_id, expires_at = EXCLUDED.expires_at
      WHERE lease.expires_at <= clock_timestamp()
