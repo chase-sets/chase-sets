@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Icon } from "../../icons";
-import { cx } from "../../utils/cx";
-import { Box, Grid, IconRow, Inline } from "../../primitives/layout";
+import { Grid, Inline } from "../../primitives/layout";
 import { Button, LinkButton } from "../actions";
 import { SearchInput } from "../forms";
 import { Card } from "../data-display/card";
@@ -106,93 +105,6 @@ export function AppliedFilterChips({ filters, clearAction, removeLabel }: Applie
       ))}
       {clearAction}
     </Inline>
-  );
-}
-
-export interface SavedSearchPromptProps {
-  title: ReactNode;
-  description: ReactNode;
-  action: ReactNode;
-}
-
-export function SavedSearchPrompt({ title, description, action }: SavedSearchPromptProps) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-tokenMd border border-border bg-surface-2 p-4">
-      <IconRow gap={3} icon={<Icon name="bell" size="md" tone="accent" aria-hidden="true" />}>
-        <div className="font-semibold text-foreground">{title}</div>
-        <div className="text-sm leading-5 text-secondary">{description}</div>
-      </IconRow>
-      {action}
-    </div>
-  );
-}
-
-interface SearchControlBarBaseProps {
-  search: ReactNode;
-  sort?: ReactNode;
-  filters?: ReactNode;
-  actions?: ReactNode;
-  appliedFilters?: ReactNode;
-  summary?: ReactNode;
-  savedSearch?: ReactNode;
-}
-
-/**
- * Filter visibility contract for `SearchControlBar`. `"always"` (the default) renders
- * `filters` at every breakpoint and needs no counterpart. `"desktop"` hides `filters`
- * below `lg` (`hidden lg:block`), so it requires a `mobileFilters` node — rendered
- * `lg:hidden` — to avoid making filtering unreachable on mobile; compiling `"desktop"`
- * without `mobileFilters` is a type error.
- */
-export type SearchControlBarProps = SearchControlBarBaseProps &
-  ({ filterControlsVisibility?: "always" } | { filterControlsVisibility: "desktop"; mobileFilters: ReactNode });
-
-export function SearchControlBar(props: SearchControlBarProps) {
-  const {
-    search,
-    sort,
-    filters,
-    actions,
-    filterControlsVisibility = "always",
-    appliedFilters,
-    summary,
-    savedSearch,
-  } = props;
-  const mobileFilters = props.filterControlsVisibility === "desktop" ? props.mobileFilters : undefined;
-  const hasControls = Boolean(sort || filters || actions);
-  const filterControlsClass = filterControlsVisibility === "desktop" ? "hidden lg:block" : "block";
-
-  return (
-    <section className="grid gap-3 rounded-tokenLg border border-border bg-surface p-3 shadow-tokenSm">
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-        <Box minWidth="0">{search}</Box>
-        {hasControls ? (
-          <div className="flex min-w-0 flex-wrap items-end gap-3 lg:justify-end">
-            {sort ? <div className="min-w-44">{sort}</div> : null}
-            {filters || actions ? (
-              <div className="flex min-w-0 flex-wrap items-end gap-3">
-                {filters ? <div className={cx(filterControlsClass, "min-w-44")}>{filters}</div> : null}
-                {actions ? <div className="flex items-end">{actions}</div> : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-      {mobileFilters ? <div className="lg:hidden">{mobileFilters}</div> : null}
-      {appliedFilters || summary || savedSearch ? (
-        <div className="grid gap-3 border-t border-border pt-3 md:grid-cols-[1fr_auto] md:items-center">
-          <div className="grid gap-2">
-            {appliedFilters}
-            {summary ? (
-              <div className="text-sm text-secondary" role="status" aria-live="polite" aria-atomic="true">
-                {summary}
-              </div>
-            ) : null}
-          </div>
-          {savedSearch}
-        </div>
-      ) : null}
-    </section>
   );
 }
 

@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { ChaseSetsLogo } from "../../brand/chase-sets-logo";
 import type { IconName } from "../../icons";
 import { Icon } from "../../icons";
 import { Cluster, Container, Inline, layoutWidthClasses, Show, type LayoutWidth } from "../../primitives/layout";
@@ -615,26 +614,6 @@ export function TopNav({
         headerContent
       )}
     </nav>
-  );
-}
-
-export interface BrandLinkProps {
-  href?: string;
-  label: string;
-}
-
-export function BrandLink({ href = "/", label }: BrandLinkProps) {
-  const Link = useLinkComponent();
-
-  return (
-    <Link
-      href={href}
-      aria-label={label}
-      className="focus-ring inline-flex items-center gap-2 rounded-tokenSm px-1 py-1 text-sm font-semibold text-foreground transition hover:text-accent"
-    >
-      <ChaseSetsLogo decorative size={20} />
-      <span>{label}</span>
-    </Link>
   );
 }
 

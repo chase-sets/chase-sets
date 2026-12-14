@@ -145,45 +145,8 @@ const canonicalReserveZeroConsumerExports = [
   reason: "canonical design-system reserve surface; no production consumer yet",
 }));
 
-// The item page was these exports' only consumer; it left with marketplace-web and the
-// Corten marketplace draws its own markup. They are queued for deletion with the
-// other React code only marketplace-web reached.
-const retiredConsumerZeroConsumerExports = ["OrderProtectionBadge", "TrustBadge"].map((symbol) => ({
-  symbol,
-  reason: "only consumer was marketplace-web's item page, removed with that deployable; queued for deletion in #12102",
-}));
-
-// Discovery's React search page and shell were these exports' only consumers; they
-// left with marketplace-web's routes and the Corten marketplace draws its own markup.
-// They are queued for deletion with the other React code only marketplace-web reached.
-const retiredDiscoverySearchUiZeroConsumerExports = [
-  "BrandFoilText",
-  "BrandLink",
-  "CommerceSheet",
-  "FeatureCard",
-  "ListingCard",
-  "MarketplaceFacetChoiceGroup",
-  "MarketplaceFacetRail",
-  "MarketplaceFilterBottomSheet",
-  "MarketplaceMobileFilterBar",
-  "MarketplaceShell",
-  "PanelSectionAccordion",
-  "PromoStrip",
-  "SavedSearchPrompt",
-  "SearchControlBar",
-  "SearchResultsLayout",
-  "SearchResultsTransition",
-  "Slot",
-].map((symbol) => ({
-  symbol,
-  reason:
-    "only consumer was Discovery's React search page or shell, removed with marketplace-web's routes; queued for deletion in #12102",
-}));
-
 const defaultAllowedZeroConsumerExports = [
   ...canonicalReserveZeroConsumerExports,
-  ...retiredConsumerZeroConsumerExports,
-  ...retiredDiscoverySearchUiZeroConsumerExports,
   {
     symbol: "Eyebrow",
     reason:
