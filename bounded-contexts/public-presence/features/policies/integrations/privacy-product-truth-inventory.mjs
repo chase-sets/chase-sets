@@ -1313,7 +1313,14 @@ function deriveWebStorage(index) {
 const cspScriptDirectives = ["script-src", "frame-src"];
 const externalOriginPattern = /https:\/\/[a-z0-9.*-]+\.[a-z]{2,}/gi;
 
-function deriveConsumerRouteGraph(index, repoRoot, trackedPaths, consumerDeployables, metadataOnlyDeployables) {
+function deriveConsumerRouteGraph(
+  index,
+  repoRoot,
+  trackedPaths,
+  consumerDeployables,
+  metadataOnlyDeployables,
+  manifestSources,
+) {
   const importsOf = new Map();
   const externalPackagesOf = new Map();
 
@@ -1335,7 +1342,7 @@ function deriveConsumerRouteGraph(index, repoRoot, trackedPaths, consumerDeploya
   for (const manifestPath of trackedPaths.filter((entry) => entry.endsWith("/context.json"))) {
     let manifest;
     try {
-      manifest = JSON.parse(readTrackedText(repoRoot, manifestPath));
+      manifest = JSON.parse(manifestSources[manifestPath] ?? readTrackedText(repoRoot, manifestPath));
     } catch {
       continue;
     }
@@ -1944,15 +1951,18 @@ function deriveSocialProviderProfiles(index) {
 export const defaultConsumerDeployables = ["marketplace-web", "public-web"];
 
 // Consumer hosts whose route records are metadata only (no route module); the
-// Corten pilot serves their pages. Mirrors metadataOnlyWebHosts in
-// infrastructure/platform-runtime/web.ts, which the inventory test pins.
+// Corten pilot serves their pages. Mirrors the consumer hosts in
+// metadataOnlyWebHosts in infrastructure/platform-runtime/web.ts, which the
+// inventory test pins.
 export const defaultMetadataOnlyConsumerDeployables = ["marketplace-web", "public-web"];
 
 /**
  * Derives every fact family from an already-loaded set of source records. Pure
  * with respect to the working tree apart from reading tracked manifests, so
  * partition fixtures and one-variable mutants run the exact production
- * derivation rather than a lookalike.
+ * derivation rather than a lookalike. `manifestSources` supplies a context
+ * manifest's text by tracked path in place of the working-tree read, so a
+ * control can add a routed host without writing to the checkout.
  */
 export function derivePrivacyProductTruthInventory(input) {
   const {
@@ -1963,6 +1973,7 @@ export function derivePrivacyProductTruthInventory(input) {
     externalPackageClassifications = {},
     consumerDeployables = defaultConsumerDeployables,
     metadataOnlyDeployables = defaultMetadataOnlyConsumerDeployables,
+    manifestSources = {},
   } = input;
 
   const workspacePackages = readWorkspacePackages(repoRoot, trackedPaths);
@@ -1972,7 +1983,14 @@ export function derivePrivacyProductTruthInventory(input) {
     .filter((record) => record.readError !== undefined)
     .map((record) => ({ relativePath: record.relativePath, reason: record.readError }));
 
-  const graph = deriveConsumerRouteGraph(index, repoRoot, trackedPaths, consumerDeployables, metadataOnlyDeployables);
+  const graph = deriveConsumerRouteGraph(
+    index,
+    repoRoot,
+    trackedPaths,
+    consumerDeployables,
+    metadataOnlyDeployables,
+    manifestSources,
+  );
 
   const cookies = deriveFirstPartyCookies(index);
   const webStorage = deriveWebStorage(index);

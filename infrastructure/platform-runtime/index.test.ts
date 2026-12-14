@@ -2305,38 +2305,6 @@ describe("platform host web registry", () => {
       );
     }
   });
-
-  it("requires a route module on every host that is not metadata only", () => {
-    const withoutModule = (deployable: "admin-web") =>
-      [
-        {
-          contextName: "test-context",
-          packageName: "@test/context",
-          manifest: {
-            contextName: "test-context",
-            deployableContributions: [
-              {
-                deployable,
-                routes: [
-                  {
-                    routeId: "no-module",
-                    routePath: "no-module",
-                    routeType: "route",
-                    sourceContext: "test-context",
-                    section: "catalog",
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      ] satisfies WebContextRegistry;
-    for (const host of ["admin-web"] as const) {
-      expect(() => resolveWebHostRouteRecords(withoutModule(host), host)).toThrow(
-        new RegExp(`'test-context/no-module' contributed to ${host} must name its route module`),
-      );
-    }
-  });
 });
 
 describe("platform worker runner loop", () => {

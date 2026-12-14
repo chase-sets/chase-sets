@@ -258,12 +258,10 @@ const sourceScopeWorksetDataContract = readFileSync(
   "bounded-contexts/catalog/features/source-observations/ui/primary-workbench-source-scope-workset.ts",
   "utf8",
 );
-const sourceScopeWorksetRenderContract = readFileSync(
-  "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/import-to-promotion/source-scope-workset-module.tsx",
-  "utf8",
-);
-const catalogSyncScopeRenderContract = readFileSync(
-  "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/import-to-promotion/catalog-sync-scope-module.tsx",
+// The Corten admin's daily page renders each source-scope unit's commands from the read model's action keys and
+// the scope's sync form with its canonical command.
+const catalogDailyPageRenderContract = readFileSync(
+  "deployables/corten-pilot/admin/src/catalog/views/daily_page.rs",
   "utf8",
 );
 
@@ -2551,8 +2549,8 @@ test.describe("catalog staging provider sync UAT helpers", () => {
     );
 
     await expect(sourceScopeSyncForms(page, unitKey)).toHaveCount(1);
-    expect(sourceScopeWorksetRenderContract).toContain("data-catalog-primary-workbench-command={action.key}");
-    expect(catalogSyncScopeRenderContract).toContain(
+    expect(catalogDailyPageRenderContract).toContain("data-catalog-primary-workbench-command={&state.key}");
+    expect(catalogDailyPageRenderContract).toContain(
       `data-catalog-primary-workbench-command="${catalogWorkbenchCommand.sync}"`,
     );
     for (const command of [

@@ -44,19 +44,17 @@ describe("Account enforcement caller census", () => {
     expect(seed).toContain("reference: null");
   });
 
-  it("keeps the registered operator chain and both form origins intact", () => {
-    const client = source("support/shell-support/api/client.ts");
-    const registeredRoute = source("routes/admin/accounts-detail.tsx");
-    const accountDetail = source("features/accounts/ui/account-detail-page.tsx");
-    const accessHub = source("features/access-hub/ui/account-access-hub-page.tsx");
+  it("keeps the Corten admin operator chain and its account form intact", () => {
+    const cortenAccess = path.resolve(identityRoot, "../../deployables/corten-pilot/admin/src/access");
+    const action = readFileSync(path.join(cortenAccess, "account.rs"), "utf8");
+    const accountPage = readFileSync(path.join(cortenAccess, "views", "account_page.rs"), "utf8");
 
-    for (const method of ["suspendAccount", "reactivateAccount", "closeAccount"]) {
-      expect(client).toContain(`async ${method}<T>`);
-      expect(registeredRoute).toContain(`api.${method}(accountId)`);
-    }
+    expect(action).toContain('action @ ("suspend" | "reactivate" | "close")');
+    expect(action).toContain('format!("/accounts/{acc}/{action}")');
+    const accountRoutes = source("features/accounts/api/route.ts");
     for (const intent of ["suspend", "reactivate", "close"]) {
-      expect(accountDetail).toContain(`value="${intent}"`);
-      expect(accessHub).toContain(`value="${intent}"`);
+      expect(accountPage).toContain(`intent="${intent}"`);
+      expect(accountRoutes).toContain(`app.post("/:id/${intent}"`);
     }
     const mcp = source("features/accounts/api/mcp.ts");
     expect(mcp).toContain('"identity.suspend-account"');
