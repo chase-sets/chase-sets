@@ -167,7 +167,7 @@ Progress, with no action: `Order history is importing (62%). Reports fill in as 
 ### 2.8 Packages, Postage And Labels
 
 - **Default:** each order's package comes from its committed plan. The seller reads one line, `42 packages. $38.16 total. Wallet balance after: $174.24.`, and confirms once with `Buy 42 labels for $38.16`. Postage may be bought before packing.
-- **Combining orders.** Chase Sets proposes one package for several orders only when all of this holds: they are channel orders from the same channel account, their ship-to addresses are identical after normalization including the suite or unit, and none has a label yet. Combining happens before postage is bought and never after. Chase Sets marketplace shipments are never combined with channel orders and keep their own rules. The review reads `3 packages combine 2 orders each` with `Ship separately` on each. Every order keeps its own order number and its own channel update; a shared tracking number is sent once to each eligible order.
+- **Combining orders.** Chase Sets proposes one package for several orders only when all of this holds: they are channel orders on the same connection (the server compares `connectionId`), their ship-to addresses are identical after normalization including the suite or unit, and none has a label yet. Combining happens before postage is bought and never after. Chase Sets marketplace shipments are never combined with channel orders and keep their own rules. The review reads `3 packages combine 2 orders each` with `Ship separately` on each. Every order keeps its own order number and its own channel update; a shared tracking number is sent once to each eligible order.
 - **Letters.** A package ships as a letter only when its contents are letter eligible and, for a TCGplayer order, its verified product value is strictly below USD 50.00 before tax and shipping. A value that cannot be verified, or a missing or unqualified currency, is not a letter, and no exchange rate is guessed. At USD 50.00 or more it ships tracked; above USD 250.00 it needs a signature. Signature, insurance and service requirements hold even when the seller overrides a package size. Flats are never bought automatically; until flat classification is qualified, a package that is not letter eligible is planned as a tracked parcel. A letter's barcode (the IMb) is never sent to a channel as tracking.
 - **Always visible:** package count, total, funding source and balance after, subtotals by service, and one line for every package that is not a letter or will not be bought, with the reason (`Order 1234 is $50.00 or more, so it ships tracked.` `Order 1251 cannot ship as a letter because its value could not be verified.`).
 - **Disclosed:** per-package rate, package size override, which orders a combined package holds.
@@ -207,7 +207,7 @@ Progress, with no action: `Checking whether 1 label was bought. You will not be 
 
 | Seller sees | One action |
 | --- | --- |
-| `TCGplayer did not accept tracking for order 1234.` | `Send again` (a new attempt for the update only, never a second buyer message) |
+| `TCGplayer did not accept tracking for order 1234.` | `Send again` (a new attempt for the update only, never a second buyer message), shown only while the server says a retry is allowed. A proven rejection allows one retry as a new attempt; after a second rejection the seller sees the reason and `Open order 1234 on TCGplayer`, with no further retry. |
 | `Chase Sets could not confirm that order 1240 was marked shipped on TCGplayer and will not send it twice.` | `Check order on TCGplayer` (clears when the extension next reads the order as shipped) |
 | `3 orders are past their ship-by date.` | `Ship now` |
 
@@ -272,13 +272,13 @@ A distinct path, entered when the seller chooses `I use another tool to update T
 | --- | --- | --- |
 | Records | Optional `Bring your records`: an upload from the old tool with stock, purchases, costs and past orders. It resumes if interrupted. | Imported history never changes live stock. |
 | Compare, reading only | `Units: 4,112 of 4,112 cards agree.` `Prices: Chase Sets would set a different price on 162 cards.` with `See differences` | Chase Sets runs beside the old tool and sends nothing. Every managed card is compared for units and for price, with totals by game, form, language, location and currency over all managed stock, never a sample or a first page. Zero wrong or duplicated units. Price differences inform and do not block. |
-| Other tool stopped | `Checking that nothing else is updating TCGplayer: 40 minutes of 2 hours.` | A quiet period of complete reads in which every change on TCGplayer is explained by a recorded sale. An outside change restarts it. |
-| Switch | One confirmation, on the authorization screen above: `I turned off my other tool. Switch to Chase Sets when the checks pass.` | The confirmation is stored. Chase Sets starts writing by itself only when all checks pass, and the seller may cancel until then. |
+| Other tool stopped | `Checking that nothing else is updating TCGplayer: 40 minutes of 2 hours.` | A quiet period of complete reads in which every change on TCGplayer is explained by a recorded sale. An outside change restarts it and voids any stored switch confirmation. |
+| Switch | One confirmation, on the authorization screen above: `I turned off my other tool. Switch to Chase Sets when the checks pass.` | The confirmation is stored. Chase Sets starts writing by itself only when all checks pass, and the seller may cancel until then. An outside change seen after the confirmation voids it, so the seller confirms again once the other tool is truly off. |
 
 | Seller sees | One action |
 | --- | --- |
 | `3 cards do not match your old records. Chase Sets cannot switch until they agree.` | `Review cards` |
-| `Something else changed 14 listings on TCGplayer at 3:10 PM. The check starts again once your other tool is off.` | `See changes` |
+| `Something else changed 14 listings on TCGplayer at 3:10 PM. Turn off your other tool, then confirm again.` | `See changes` |
 
 ## 4. Copy Glossary
 
@@ -376,7 +376,7 @@ Every screen read returns the same top level, so the page draws without joining 
 | Labels and slips | `documents[] {kind, size, count, ready}` in package order | None | Regenerate (never repurchases), set slip format |
 | Pack | `{packages, packed}`; each package's lines with packed quantity | Shipment detail | Pack package (new: all lines or refused), set line quantity, scan, report shortage |
 | Ship | `{ready, notPacked[], noLabel[]}` | None | Mark shipped (packed packages only) |
-| Order channel update | Per order `channelUpdate {kind, state, at, reason}` where `kind` is `tracking` or `shipped-no-tracking` and `state` is `queued`, `sending`, `applied`, `rejected`, `unknown` or `waiting-sign-in`; `buyerMessage {state, reason}` | Attempts | Send again, offered only when `rejected` |
+| Order channel update | Per order `channelUpdate {kind, state, at, reason}` where `kind` is `tracking` or `shipped-no-tracking` and `state` is `queued`, `sending`, `applied`, `rejected`, `unknown` or `waiting-sign-in`; `retryAllowed`; `buyerMessage {state, reason}` | Attempts | Send again, offered only when `rejected` and `retryAllowed` (server computed; one retry after a proven rejection, none after `unknown`) |
 | Performance | `turnaround`, `shipping {cost, collected}`, `soldLast30Days`, `knownCostPercent`, each with `source` and `coveragePercent` | Method and cohort | Set window |
 | eBay adoption | `{found, proven, unsupported}` | Per-listing `reason` | Manage proven matches, choose listing |
 
