@@ -3,13 +3,17 @@
 //! stdin carries one line per stored Catalog event the projection consumes, in
 //! global order: a JSON header `{"type","streamId","globalPosition"}`, a tab,
 //! then the stored jsonb text. Each event is planned by the same decoder and
-//! envelope the native runner uses. Accepted field values are also checked for
-//! the JSON shapes the document builder refuses or matches only for parity (see
-//! the backend README). stdout carries one JSON document of counts keyed by
-//! event type and class. Payload values, stream identifiers and event
+//! envelope the native runner uses. Each accepted field value is also built
+//! into a search document by the native document builder, under each field
+//! definition it could meet, and checked for the string the builder matches
+//! only for parity (see the backend README). stdout carries one JSON document
+//! of counts keyed by event type and class. Payload values, stream identifiers and event
 //! identifiers never reach the output; a refusal is described only by the
 //! decoder's field name and the top-level JSON shape found there.
-use chase_sets_discovery_search_projection::{CatalogTransportEvent, DecodeError};
+use chase_sets_discovery_search_projection::{
+    CatalogTransportEvent, DecodeError,
+    document::{ItemRow, Mirrors},
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -105,40 +109,112 @@ fn outcome(data: &Value, result: Result<(), DecodeError>) -> String {
     }
 }
 
-/// Field-value shapes the backend README asks to census before cutover: an
-/// object-valued (non-string) default locale beside a values container, an
-/// object or array member inside a values array (both refused by the document
-/// builder where the incumbent emits text), and a string-valued values
-/// container holding a supplementary character (the incumbent's UTF-16 split,
-/// matched only for parity). Values nested deeper are opaque to both engines.
-fn value_shapes(data: &Value) -> Vec<&'static str> {
-    let mut found = Vec::new();
-    let Some(value) = data.get("value").and_then(Value::as_object) else {
-        return found;
-    };
-    let values = value.get("values");
-    if values.is_some()
-        && value
-            .get("defaultLocale")
-            .is_some_and(|l| !l.is_string() && !l.is_null())
-    {
-        found.push("default-locale-not-text");
+/// Field definitions a stored value may meet when its item is refreshed. The
+/// census cannot know which applied, so it builds the value under each:
+/// without a definition, as a filterable text field (facet label selection)
+/// and as a localized text field, plain and filterable.
+const DEFINITIONS: [(&str, Option<(&str, bool)>); 4] = [
+    ("any-definition", None),
+    ("filterable", Some(("text", true))),
+    ("localized-text", Some(("localized_text", false))),
+    ("localized-text", Some(("localized_text", true))),
+];
+
+fn refused_field(error: DecodeError) -> &'static str {
+    match error {
+        DecodeError::InvalidPayload(field) => field,
+        DecodeError::UnknownEvent | DecodeError::WrongStream => "decode",
     }
-    match values {
-        Some(Value::Array(members)) if members.iter().any(|m| m.is_object() || m.is_array()) => {
-            found.push("values-structured-member");
+}
+
+/// Builds one search document holding only this field value, through the
+/// native document builder, and returns the first definition under which it
+/// is refused. A value naming a reference is built as if the reference did
+/// not resolve; a resolved, unfiltered reference skips this text, so that
+/// condition is reported separately rather than as a refusal under every
+/// definition.
+fn document_refusal(value: Option<&Value>) -> Option<String> {
+    let mut field = json!({"fieldId": "census-field"});
+    if let Some(value) = value {
+        field["value"] = value.clone();
+    }
+    let item: ItemRow = serde_json::from_value(json!({
+        "catalog_item_id": "census-item",
+        "slug": "census-item",
+        "language_code": "en",
+        "title_i18n": null,
+        "title": "Census",
+        "subtitle_i18n": null,
+        "subtitle": null,
+        "display_badges": [],
+        "description_i18n": null,
+        "description": "",
+        "blueprint_id": null,
+        "status": "active",
+        "field_values": [field],
+        "category_ids": [],
+        "tags": [],
+        "image_urls": [],
+        "product_asset_sets": [],
+        "image_fallback": null,
+        "resolved_aliases": null,
+        "updated_at": "2025-01-01T00:00:00.000Z",
+    }))
+    .ok()?;
+    for (condition, definition) in DEFINITIONS {
+        let fields = definition.map_or_else(Vec::new, |(value_type, filterable)| {
+            vec![json!({
+                "field_id": "census-field",
+                "key": "census",
+                "name": "Census",
+                "value_type": value_type,
+                "filterable": filterable,
+            })]
+        });
+        let mirrors: Mirrors = serde_json::from_value(json!({
+            "blueprints": [], "categories": [], "fields": fields, "references": [], "dimensions": [],
+        }))
+        .ok()?;
+        if let Err(error) = mirrors.document(Some(&item), &[], false) {
+            let reference = value
+                .and_then(|v| v.get("referenceId"))
+                .is_some_and(Value::is_string);
+            let condition = if condition == "any-definition" && reference {
+                "unresolved-reference"
+            } else {
+                condition
+            };
+            return Some(format!(
+                "document-refused:{}:{condition}",
+                refused_field(error)
+            ));
         }
-        Some(Value::String(s)) if s.chars().any(|c| u32::from(c) > 0xFFFF) => {
-            found.push("values-text-supplementary");
-        }
-        _ => {}
+    }
+    None
+}
+
+/// The incumbent enumerates a string-valued values container by UTF-16 unit,
+/// splitting a supplementary character; the native builder matches that only
+/// for parity, pending a decision.
+fn supplementary(value: Option<&Value>) -> bool {
+    value
+        .and_then(|v| v.get("values"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.chars().any(|c| u32::from(c) > 0xFFFF))
+}
+
+fn value_shapes(data: &Value) -> Vec<String> {
+    let value = data.get("value");
+    let mut found: Vec<String> = document_refusal(value).into_iter().collect();
+    if supplementary(value) {
+        found.push("values-text-supplementary".into());
     }
     found
 }
 
 fn census(input: impl BufRead) -> Result<Value, &'static str> {
     let mut classes: BTreeMap<(&'static str, String), Class> = BTreeMap::new();
-    let mut shapes: BTreeMap<&'static str, Class> = BTreeMap::new();
+    let mut shapes: BTreeMap<String, Class> = BTreeMap::new();
     // The runner quarantines a stream at its first refusal and defers every
     // later event of that stream, so those are not decoded here either.
     let mut refused_streams: HashSet<String> = HashSet::new();
@@ -173,8 +249,10 @@ fn census(input: impl BufRead) -> Result<Value, &'static str> {
         }
         events += 1;
         // The runner reads every fetched payload, including events it will
-        // defer, so a payload its own JSON read cannot parse fails the pass even
-        // in an already-quarantined stream. It is classified, not fatal here.
+        // defer, so a payload its own JSON read cannot parse fails the whole
+        // pass, even in an already-quarantined stream: the projection cannot
+        // advance past it. It is classified, not fatal here, and the census
+        // continues as if that stream were quarantined.
         let outcome = match serde_json::from_str::<Value>(payload) {
             Err(_) => "refused:unreadable-payload".to_owned(),
             Ok(_) if refused_streams.contains(&header.stream_id) => "deferred".to_owned(),
@@ -317,10 +395,13 @@ mod tests {
         assert_eq!(
             report["valueShapes"],
             json!([
-                {"shape": "default-locale-not-text", "events": 1, "streams": 1},
-                {"shape": "values-structured-member", "events": 1, "streams": 1},
+                {"shape": "document-refused:field.translation:localized-text", "events": 1, "streams": 1},
+                {"shape": "document-refused:field.values:localized-text", "events": 1, "streams": 1},
+                {"shape": "document-refused:toString:any-definition", "events": 1, "streams": 1},
+                {"shape": "document-refused:toString:unresolved-reference", "events": 1, "streams": 1},
                 {"shape": "values-text-supplementary", "events": 1, "streams": 1},
-            ])
+            ]),
+            "{report}"
         );
         let sum: u64 = classes.iter().map(|c| c["events"].as_u64().unwrap()).sum();
         assert_eq!(sum, 11);
@@ -328,6 +409,66 @@ mod tests {
         for fragment in ["Secret", "zq-", "Foil", "\"k\""] {
             assert!(!text.contains(fragment), "{fragment} leaked");
         }
+    }
+
+    #[test]
+    fn builds_each_value_under_every_definition_it_could_meet() {
+        let shape = |value: Value| document_refusal(Some(&value));
+        // Refused whatever the field's definition.
+        for (value, expected) in [
+            (json!({"values": {"x": {"toString": "y"}}}), "toString"),
+            (json!({"values": [{"toString": "y"}]}), "toString"),
+            (json!({"values": null}), "field.values"),
+            (json!({"toString": "x"}), "toString"),
+            (
+                json!({"defaultLocale": "constructor", "values": {"fr": "x"}}),
+                "defaultLocale",
+            ),
+            (
+                json!({"defaultLocale": "map", "values": ["x"]}),
+                "defaultLocale",
+            ),
+            (
+                json!({"defaultLocale": {"toString": "x"}, "values": ["Foil"]}),
+                "toString",
+            ),
+        ] {
+            assert_eq!(
+                shape(value.clone()).as_deref(),
+                Some(format!("document-refused:{expected}:any-definition").as_str()),
+                "{value}"
+            );
+        }
+        // Accepted under every definition.
+        for value in [
+            json!("plain"),
+            json!(7),
+            json!(null),
+            json!([1, {"a": 1}]),
+            json!({"defaultLocale": "en", "values": {"en": "Foil", "fr": "Feuille"}}),
+            json!({"defaultLocale": "constructor", "values": {"en": "x"}}),
+            json!({"defaultLocale": {"no": "conversion"}, "values": {"en": "x"}}),
+        ] {
+            assert_eq!(shape(value.clone()), None, "{value}");
+        }
+        assert_eq!(document_refusal(None), None);
+        // Refused only under some definitions.
+        assert_eq!(
+            shape(json!({"values": [1, "label"]})).as_deref(),
+            Some("document-refused:field.label:filterable")
+        );
+        assert_eq!(
+            shape(json!({"values": "text"})).as_deref(),
+            Some("document-refused:field.values:localized-text")
+        );
+        // A reference that does not resolve is reported apart: it would not be
+        // built as text if it resolved on an unfiltered field.
+        assert_eq!(
+            shape(json!({"referenceId": "r", "values": [{"toString": "y"}]})).as_deref(),
+            Some("document-refused:toString:unresolved-reference")
+        );
+        assert!(supplementary(Some(&json!({"values": "\u{1F600}"}))));
+        assert!(!supplementary(Some(&json!({"values": ["\u{1F600}"]}))));
     }
 
     #[test]
