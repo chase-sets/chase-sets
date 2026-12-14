@@ -236,8 +236,16 @@ it.skipIf(!config)(
           }
           return append("catalog.blueprint-" + blueprint, "blueprint.revised", { name });
         };
-        const midCascade = async (event: { eventId: string }, blueprint: string, pinned: number) => {
+        // Returns the starting writer's fencing token on the native target's claim.
+        const midCascade = async (event: { eventId: string }, blueprint: string, pinned: number, owner: string) => {
           await parity(pinned);
+          const claim = (
+            await native.query<{ lease_owner_id: string; lease_fencing_token: string }>(
+              "SELECT lease_owner_id,lease_fencing_token FROM event_subscription_applications WHERE event_id=$1",
+              [event.eventId],
+            )
+          ).rows;
+          expect(claim).toEqual([{ lease_owner_id: owner, lease_fencing_token: String(await token(control)) }]);
           for (const db of targets) {
             expect(await cursors(db)).toEqual([
               {
@@ -253,6 +261,7 @@ it.skipIf(!config)(
                 .rows,
             ).toEqual([{ status: "started" }]);
           }
+          return BigInt(claim[0]!.lease_fencing_token);
         };
         const drained = async (name: string) => {
           for (const db of targets) {
@@ -268,24 +277,24 @@ it.skipIf(!config)(
         const toNative = await fanOut("fanb", "Fan B");
         expect((await ts(native, control)).processed).toBe(500);
         expect((await ts()).processed).toBe(500);
-        await midCascade(toNative, "fanb", completed);
+        const startedByIncumbent = await midCascade(toNative, "fanb", completed, "search-incumbent");
         const toNativePosition = Number(toNative.globalPosition);
         expect(await probe(toNativePosition, 1)).toBe("matched");
         expect((await ts()).processed).toBe(1);
         await parity(toNativePosition);
-        await fence("search-native", toNativePosition);
+        expect(BigInt(await fence("search-native", toNativePosition))).toBeGreaterThan(startedByIncumbent);
         await drained("Fan B");
 
         // Native first chunk, incumbent completion.
         const toIncumbent = await fanOut("fanc", "Fan C");
         expect(await probe(toNativePosition, 500)).toBe("matched");
         expect((await ts()).processed).toBe(500);
-        await midCascade(toIncumbent, "fanc", toNativePosition);
+        const startedByNative = await midCascade(toIncumbent, "fanc", toNativePosition, "search-native");
         const toIncumbentPosition = Number(toIncumbent.globalPosition);
         expect((await ts(native, control)).processed).toBe(1);
         expect((await ts()).processed).toBe(1);
         await parity(toIncumbentPosition);
-        await fence("search-incumbent", toIncumbentPosition);
+        expect(BigInt(await fence("search-incumbent", toIncumbentPosition))).toBeGreaterThan(startedByNative);
         await drained("Fan C");
 
         for (const db of targets) {
