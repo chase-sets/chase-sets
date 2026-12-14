@@ -105,7 +105,7 @@ describeDb("Catalog Product selection against domain Blueprints", () => {
     await db.query(
       `INSERT INTO catalog_external_product_references (catalog_item_id,provider_key,external_key,selected_options)
       VALUES ('item','tcgplayer','sku:101',$1::jsonb),('item','tcgplayer','sku:102',$2::jsonb)`,
-      [JSON.stringify(selection.toReversed()), JSON.stringify(selection.slice(1))],
+      [JSON.stringify([...selection].reverse()), JSON.stringify(selection.slice(1))],
     );
     const product = { catalogItemId: "item", productId: "product", providerKey: "tcgplayer", sku: "101" };
     expect(
