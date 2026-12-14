@@ -5,6 +5,7 @@ import type { ChannelPickPorts, PickBlock, PickProduct, ReadyPickOrder } from ".
 import { channelFulfillmentRecordId } from "../domain/record";
 import { t } from "../ui/localization/translator";
 import { productKey, variantBlock } from "./pick-list";
+import { projectPickSummary } from "./pick-projection";
 
 export type PickAccess = Readonly<{ accountId: string; sessionId?: string; locationScope?: readonly string[] }>;
 type Summary = Omit<ReadyPickOrder, "quantity" | "packageNumber" | "packageId"> & {
@@ -43,13 +44,14 @@ export async function readyQueue(
   const ids = ready.map((identity) => channelFulfillmentRecordId({ ...identity, accountId: access.accountId }));
   // One indexed projection read over current identities. No stream replay, address, postage
   // snapshot or per-location lookup is needed for queue totals, including multipart records.
-  const rows = ids.length
-    ? (
-        await db.query<{ summary: Summary }>(
-          `SELECT authority.pick_summary AS summary
+  const read = async () =>
+    ids.length
+      ? (
+          await db.query<{ summary: Summary | null; id: string }>(
+            `SELECT authority.pick_summary AS summary,channel_fulfillment_record_id AS id
      FROM fulfillment_channel_fulfillment_record_tenant_resolutions authority
      WHERE seller_account_id=$1 AND status='resolved' AND tenant_id IS NOT NULL
-       AND channel_fulfillment_record_id=ANY($2::text[]) AND pick_summary IS NOT NULL
+       AND channel_fulfillment_record_id=ANY($2::text[])
        AND ($3::text[] IS NULL OR NOT EXISTS (
          SELECT 1 FROM jsonb_array_elements(pick_summary->'lines') line
          WHERE NOT coalesce((line->>'storageLocationId')=ANY($3::text[]),false)))
@@ -59,10 +61,20 @@ export async function readyQueue(
            AND e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
              'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached'))
      ORDER BY resolved_at,channel_fulfillment_record_id`,
-          [access.accountId, ids, access.locationScope ?? null],
-        )
-      ).rows
-    : [];
+            [access.accountId, ids, access.locationScope ?? null],
+          )
+        ).rows
+      : [];
+  // A rollback may have let an older worker checkpoint a creation after the ledgered backfill.
+  // Repair one batch, then run the scope filter again. Never report a partially counted queue.
+  let projected = await read();
+  const missing = projected.filter(({ summary }) => !summary);
+  if (missing.length) {
+    await db.query(projectPickSummary("repair"), [access.accountId, missing.slice(0, pageSize).map((row) => row.id)]);
+    projected = await read();
+  }
+  const rows = projected.filter((row): row is { summary: Summary; id: string } => row.summary !== null);
+  if (rows.length !== projected.length) return null;
   const requests = rows.flatMap(({ summary }) =>
     summary.lines.map((line) => ({
       connectionId: summary.connectionId,

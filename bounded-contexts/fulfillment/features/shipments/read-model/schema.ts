@@ -674,7 +674,7 @@ export const fulfillmentShipmentSchemaMigrations: readonly BcSchemaMigration[] =
     description: "Project only address-free order and line facts for the location-scoped pick queue.",
     statements: [
       "ALTER TABLE fulfillment_channel_fulfillment_record_tenant_resolutions ADD COLUMN IF NOT EXISTS pick_summary jsonb",
-      projectPickSummary(false),
+      projectPickSummary("backfill"),
     ],
   },
 ];

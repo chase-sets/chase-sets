@@ -14,7 +14,7 @@ export function buildChannelRecordProjectionHandlers(db: PgQueryable) {
         sellerAccountId: data.sellerAccountId,
         resolvedAt: data.createdAt,
       });
-      await db.query(projectPickSummary(true), [data.channelFulfillmentRecordId]);
+      await db.query(projectPickSummary("created"), [data.channelFulfillmentRecordId]);
     },
     "fulfillment.channel-fulfillment-record.quarantined": async ({ data }) => {
       await db.query(

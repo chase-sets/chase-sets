@@ -72,6 +72,18 @@ describe("Channel Fulfillment Record committed authority", () => {
     await observationHandlers[type]!(buildTransportEvent(type, accepted, authority));
     const recordId = channelFulfillmentRecordId(accepted);
     const selection = { recordIds: [recordId] };
+    // A pre-upgrade worker can commit after the one-time migration if a rollout rolls back.
+    await pool.query(
+      "UPDATE fulfillment_channel_fulfillment_record_tenant_resolutions SET pick_summary=NULL WHERE channel_fulfillment_record_id=$1",
+      [recordId],
+    );
+    expect(await picks.listReady({ ...actor, locationScope: ["other"] })).toMatchObject({ items: [], orderCount: 0 });
+    const repaired = await pool.query<{ pick_summary: unknown }>(
+      "SELECT pick_summary FROM fulfillment_channel_fulfillment_record_tenant_resolutions WHERE channel_fulfillment_record_id=$1",
+      [recordId],
+    );
+    expect(repaired.rows[0]?.pick_summary).toMatchObject({ recordId });
+    expect(JSON.stringify(repaired.rows[0])).not.toMatch(/Recipient|shipTo|shipFrom|Address|postalCode/);
     expect(await picks.listReady(actor)).toMatchObject({ items: [{ recordId }] });
     expect(await picks.select(actor, selection)).toMatchObject({ quantity: 2, shortageQuantity: 1 });
     expect(await picks.select({ accountId: "other" }, selection)).toEqual({ error: "selection_unavailable" });

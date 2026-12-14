@@ -1,6 +1,12 @@
 // Build only the seller-safe facts needed for the pick queue, once at creation or backfill.
 // The private shipping addresses and large package-plan snapshots never enter this projection.
-export function projectPickSummary(single: boolean) {
+export function projectPickSummary(mode: "created" | "backfill" | "repair") {
+  const predicate =
+    mode === "created"
+      ? "AND authority.channel_fulfillment_record_id=$1"
+      : mode === "repair"
+        ? "AND authority.seller_account_id=$1 AND authority.channel_fulfillment_record_id=ANY($2::text[]) LIMIT 50"
+        : "";
   return `WITH headers AS (
     SELECT authority.channel_fulfillment_record_id AS id, e.payload, e.stream_id, e.tenant_id, e.for_account_id
     FROM fulfillment_channel_fulfillment_record_tenant_resolutions authority
@@ -8,7 +14,7 @@ export function projectPickSummary(single: boolean) {
       AND e.event_type='fulfillment.channel-fulfillment-record.created'
       AND e.tenant_id=authority.tenant_id AND e.for_account_id=authority.seller_account_id
     WHERE authority.status='resolved' AND authority.pick_summary IS NULL
-      ${single ? "AND authority.channel_fulfillment_record_id=$1" : ""}
+      ${predicate}
   ), snapshots AS MATERIALIZED (
     SELECT id,for_account_id,CASE WHEN payload ? 'partCount' THEN (
       SELECT CASE WHEN count(*)=(headers.payload->>'partCount')::int
@@ -30,5 +36,6 @@ export function projectPickSummary(single: boolean) {
       'catalogItemId',line->'catalogItemId','productId',line->'productId','quantity',line->'quantity'))
       FROM jsonb_array_elements(snapshot->'lines') line))
   FROM snapshots WHERE authority.channel_fulfillment_record_id=id AND snapshot->>'channelFulfillmentRecordId'=id
+    AND authority.status='resolved' AND authority.pick_summary IS NULL
     AND snapshot->>'sellerAccountId'=for_account_id AND snapshot->>'status'='active'`;
 }
