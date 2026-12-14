@@ -835,6 +835,33 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
 });
 
 describe("wallet-funding contradictory observations remain visible without money movement", () => {
+  it("observes a refund on the webhook transaction and settles only after commit", async () => {
+    const h = harness();
+    await h.captured();
+    vi.mocked(h.gateway.createRefund).mockResolvedValueOnce({
+      processorName: "stripe",
+      processorRefundReference: "re_synthetic",
+      processorStatus: "pending",
+    });
+    await h.runtime.refund(identity, context);
+    const afterCommit: Array<() => Promise<void>> = [];
+    const readStream = vi.fn(h.store.readStream);
+    const appendToStream = vi.fn(h.store.appendToStream);
+    await h.runtime.processWebhook(refundWebhook({ processorStatus: "succeeded" }), context, {
+      db: h.pool,
+      eventStore: { ...h.store, readStream, appendToStream },
+      afterCommit: (work) => afterCommit.push(work),
+    });
+    expect(readStream).toHaveBeenCalled();
+    expect(appendToStream).toHaveBeenCalledOnce();
+    expect((await h.runtime.stateFor(fundingId)).refunds[identity.refundId].status).toBe("success-awaiting-commit");
+    expect(h.authority.commit).not.toHaveBeenCalled();
+    expect(afterCommit).toHaveLength(1);
+    await afterCommit[0]();
+    expect((await h.runtime.stateFor(fundingId)).refunds[identity.refundId].status).toBe("committed");
+    expect(h.authority.commit).toHaveBeenCalledOnce();
+  });
+
   it.each([
     [{ processorStatus: "failed" }, "refund_terminal_outcome_conflict"],
     [{ processorStatus: "succeeded", amount: "9.00" }, "refund_observation_conflict"],

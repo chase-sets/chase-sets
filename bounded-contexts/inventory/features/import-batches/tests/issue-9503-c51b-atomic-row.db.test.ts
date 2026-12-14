@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import {
   bootstrapContextDatabase,
   drainContextRuntime,
@@ -12,7 +12,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import { module as inventoryModule } from "../../../index";
@@ -51,9 +51,11 @@ function countQueries<T extends object>(target: T, count: (sql: unknown) => void
 
 describeDb("issue-9503-c51b atomic frozen import row", () => {
   let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
+  let inventoryUrl: string;
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["inventory"], "inventory_c51b_atomic_row");
+    inventoryUrl = urls.inventory;
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
   });
@@ -245,23 +247,28 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     expect((await inventory.importBatches.getBatch(batchId, accountId))?.committed_count).toBe(1);
   });
 
-  it("F3 item append failure rolls back the row unit and committed counter", async () => {
-    const { inventory, commitJob, batchId } = await setupAcceptedCommitJob();
+  it("F3 item append failure rolls back the row claim and counter on one connection", async () => {
+    const single = createPgPool(inventoryUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    onTestFinished(() => closeMultiContextTestPools({ inventory: single }));
+    const { inventory, commitJob, batchId } = await setupAcceptedCommitJob(1, single);
+    let appended = false;
     const rowItems = {
       ...inventory.items,
       createItem: async (params: Parameters<typeof inventory.items.createItem>[0], itemContext: typeof context) => {
         await inventory.items.createItem(params, itemContext);
+        appended = true;
         throw new Error("synthetic item append barrier");
       },
     };
     const worker = createInventoryImportBatchRuntime({
-      db: pools.inventory,
+      db: inventory.mutations.db,
       items: inventory.items,
       rowItems,
       catalogItems: inventory.catalogItems,
       executeMutation: inventory.mutations.execute,
     });
     expect(await worker.processNextImportBatchJob(claim)).toBe(1);
+    expect(appended).toBe(true);
     expect((await worker.getImportBatchJob(commitJob.jobId))?.status).toBe("failed");
     expect(
       (
@@ -279,9 +286,13 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       ).rows,
     ).toEqual([{ status: "uploaded", committed_count: 0 }]);
     expect(
-      (await pools.inventory.query("SELECT status FROM inventory_import_batch_rows WHERE batch_id = $1", [batchId]))
-        .rows,
-    ).toEqual([{ status: "accepted" }]);
+      (
+        await pools.inventory.query(
+          "SELECT status, commit_generation, commit_claim_token FROM inventory_import_batch_rows WHERE batch_id = $1",
+          [batchId],
+        )
+      ).rows,
+    ).toEqual([{ status: "accepted", commit_generation: 0, commit_claim_token: null }]);
   });
 
   it("F3 outbox/row transition failure rolls back item, outbox, row and counter together", async () => {
