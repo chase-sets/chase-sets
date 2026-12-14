@@ -1,13 +1,22 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { cortenMarketplaceBinaryPath } from "../../../../scripts/dev-system-config.mjs";
 import { signInWithPassword } from "./auth";
 import { marketplaceBrowserE2eSellerCredentials } from "./seed-contract";
 import { onCortenMarketplace, onDeployedMarketplace } from "./system";
 
 const path = "/api/marketplace/account/sales/channel-picks";
+// The same binary the marketplace browser gate builds and runs (scripts/dev-system-config.mjs).
+const marketplaceBinary =
+  process.env.CORTEN_MARKETPLACE_BINARY?.trim() ||
+  fileURLToPath(
+    new URL(
+      "../../target/debug/corten-pilot-marketplace" + (process.platform === "win32" ? ".exe" : ""),
+      import.meta.url,
+    ),
+  );
 const orders = [
   { recordId: "first", externalOrderReference: "SHOP-31", quantity: 2 },
   { recordId: "second", externalOrderReference: "SHOP-32", quantity: 1 },
@@ -112,7 +121,7 @@ async function withSeller(page: Page, run: (origin: string) => Promise<void>) {
   const origin = "http://127.0.0.1:" + port;
   reservation.close();
   await once(reservation, "close");
-  const child = spawn(cortenMarketplaceBinaryPath(), [], {
+  const child = spawn(marketplaceBinary, [], {
     windowsHide: true,
     stdio: "ignore",
     env: {
