@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import {
+  tcgplayerAnyPrintingSynonyms,
+  tcgplayerConditionSynonyms,
+  tcgplayerYugiohPrintingSynonyms,
+} from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import { resolveChannelSku, type ChannelSkuCatalogTarget } from "../domain/resolution";
 import type {
@@ -41,12 +47,85 @@ const language = dimension("dim_language", "Language", [
   ["en", "English"],
   ["ja", "Japanese"],
 ]);
-/** A printing dimension with options no TCGplayer printing name maps to, so an unknown printing could be either. */
+/** A printing dimension with options no TCGplayer printing name maps to. */
 const specialtyPrinting = dimension("dim_printing", "Printing", [
   ["normal", "Normal"],
   ["holofoil", "Holofoil"],
   ["cosmos-holo", "Cosmos Holo"],
   ["cracked-ice", "Cracked Ice Holo"],
+]);
+/** TCGplayer's "Holofoil" names both `holofoil` (Pokemon) and `foil` (Magic); an item carrying both is a real question. */
+const holofoilOrFoil = dimension("dim_printing", "Printing", [
+  ["normal", "Normal"],
+  ["holofoil", "Holofoil"],
+  ["foil", "Foil"],
+]);
+
+/** Catalog's seeded card blueprint: Form, then Condition for raw cards or grading for graded ones. */
+const seeded = catalogSeedIds.dimensions;
+function seededCardSchema(): InventoryProductSchema {
+  const option = (optionId: string, code: string, label: string) => ({ optionId, code, label });
+  const form: InventoryProductDimension = {
+    dimensionId: seeded.form.dimensionId,
+    dimensionName: "Form",
+    required: true,
+    appliesWhen: [],
+    allowedOptions: [
+      option(seeded.form.optionIds.raw, "raw", "Raw"),
+      option(seeded.form.optionIds.graded, "graded", "Graded"),
+    ],
+  };
+  const ids = seeded.condition.optionIds;
+  const conditionDimension: InventoryProductDimension = {
+    dimensionId: seeded.condition.dimensionId,
+    dimensionName: "Condition",
+    required: true,
+    appliesWhen: [{ dimensionId: seeded.form.dimensionId, optionIds: [seeded.form.optionIds.raw] }],
+    allowedOptions: [
+      option(ids.pristine, "pristine", "Pristine"),
+      option(ids.mint, "mint", "Mint"),
+      option(ids.nearMint, "near-mint", "Near Mint"),
+      option(ids.excellent, "excellent", "Excellent"),
+      option(ids.good, "good", "Good"),
+      option(ids.poor, "poor", "Poor"),
+      option(ids.damaged, "damaged", "Damaged"),
+    ],
+  };
+  const graded = [{ dimensionId: seeded.form.dimensionId, optionIds: [seeded.form.optionIds.graded] }];
+  const gradingCompany: InventoryProductDimension = {
+    dimensionId: seeded.gradingCompany.dimensionId,
+    dimensionName: "Grading Company",
+    required: true,
+    appliesWhen: graded,
+    allowedOptions: [option(seeded.gradingCompany.optionIds.psa, "psa", "PSA")],
+  };
+  const grade: InventoryProductDimension = {
+    dimensionId: seeded.grade.dimensionId,
+    dimensionName: "Grade",
+    required: true,
+    appliesWhen: graded,
+    allowedOptions: [
+      option(seeded.grade.optionIds.nm7, "nm-7", "NM 7"),
+      option(seeded.grade.optionIds.mint9, "mint-9", "Mint 9"),
+    ],
+  };
+  return schema(form, conditionDimension, gradingCompany, grade);
+}
+const seededConditionId: Readonly<Record<string, string>> = {
+  pristine: seeded.condition.optionIds.pristine,
+  mint: seeded.condition.optionIds.mint,
+  "near-mint": seeded.condition.optionIds.nearMint,
+  excellent: seeded.condition.optionIds.excellent,
+  good: seeded.condition.optionIds.good,
+  poor: seeded.condition.optionIds.poor,
+  damaged: seeded.condition.optionIds.damaged,
+};
+/** A Yu-Gi-Oh card's printing dimension, keyed the way Catalog's Yu-Gi-Oh profile maps TCGplayer editions. */
+const yugiohEdition = dimension("dim_printing", "Printing", [
+  ["unlimited", "Unlimited"],
+  ["first-edition", "1st Edition"],
+  ["limited", "Limited"],
+  ["duel-terminal", "Duel Terminal"],
 ]);
 
 function target(overrides: Partial<ChannelSkuCatalogTarget> = {}): ChannelSkuCatalogTarget {
@@ -145,30 +224,31 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
     });
   });
 
-  it("asks rather than trusting an exact reference when the facts cannot settle a dimension", () => {
+  it("asks rather than trusting an exact reference when the facts name two options", () => {
     const exactSelection = [
       { dimensionId: "dim_condition", optionId: "opt_near-mint" },
-      { dimensionId: "dim_printing", optionId: "opt_cosmos-holo" },
+      { dimensionId: "dim_printing", optionId: "opt_foil" },
     ];
-    const specialty = target({ productSchema: schema(condition, specialtyPrinting), exactSelection });
-    const galaxy = { ...facts, printing: "Galaxy Foil" };
-    expect(resolveChannelSku(galaxy, specialty)).toMatchObject({
+    const both = target({ productSchema: schema(condition, holofoilOrFoil), exactSelection });
+    expect(resolveChannelSku(facts, both)).toMatchObject({
       kind: "needs-you",
       question: "choose-printing",
-      optionIds: ["opt_cosmos-holo", "opt_cracked-ice"],
+      optionIds: ["opt_holofoil", "opt_foil"],
     });
     // The seller's answer must agree with the reference too.
-    expect(
-      resolveChannelSku(galaxy, specialty, [{ dimensionId: "dim_printing", optionId: "opt_cracked-ice" }]),
-    ).toEqual({ kind: "excluded", reason: "catalog-reference-conflict" });
-    expect(
-      resolveChannelSku(galaxy, specialty, [{ dimensionId: "dim_printing", optionId: "opt_cosmos-holo" }]),
-    ).toMatchObject({ kind: "matched", productId: expect.stringContaining("opt_cosmos-holo") });
+    expect(resolveChannelSku(facts, both, [{ dimensionId: "dim_printing", optionId: "opt_holofoil" }])).toEqual({
+      kind: "excluded",
+      reason: "catalog-reference-conflict",
+    });
+    expect(resolveChannelSku(facts, both, [{ dimensionId: "dim_printing", optionId: "opt_foil" }])).toMatchObject({
+      kind: "matched",
+      productId: expect.stringContaining("opt_foil"),
+    });
     // A reference naming an option the facts rule out is a conflict, not a question.
     expect(
-      resolveChannelSku(galaxy, {
-        ...specialty,
-        exactSelection: [exactSelection[0]!, { dimensionId: "dim_printing", optionId: "opt_holofoil" }],
+      resolveChannelSku(facts, {
+        ...both,
+        exactSelection: [exactSelection[0]!, { dimensionId: "dim_printing", optionId: "opt_normal" }],
       }),
     ).toEqual({ kind: "excluded", reason: "catalog-reference-conflict" });
   });
@@ -179,28 +259,40 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
     );
   });
 
-  it("asks which printing only among the options an unknown TCGplayer printing could still be", () => {
-    const galaxy = { ...facts, printing: "Galaxy Foil" };
-    const specialty = target({ productSchema: schema(condition, specialtyPrinting) });
-    expect(resolveChannelSku(galaxy, specialty)).toEqual({
+  it("asks which printing only between the options TCGplayer's printing name means", () => {
+    const both = target({ productSchema: schema(condition, holofoilOrFoil) });
+    expect(resolveChannelSku(facts, both)).toEqual({
       kind: "needs-you",
       question: "choose-printing",
       catalogItemId: "cat_eevee",
       dimensionId: "dim_printing",
-      optionIds: ["opt_cosmos-holo", "opt_cracked-ice"],
+      optionIds: ["opt_holofoil", "opt_foil"],
       selectedOptions: [{ dimensionId: "dim_condition", optionId: "opt_near-mint" }],
     });
-    // Normal and Holofoil are printings TCGplayer names itself; a Galaxy Foil SKU is neither.
-    for (const optionId of ["opt_normal", "opt_holofoil"]) {
-      expect(resolveChannelSku(galaxy, specialty, [{ dimensionId: "dim_printing", optionId }])).toMatchObject({
-        kind: "needs-you",
-        optionIds: ["opt_cosmos-holo", "opt_cracked-ice"],
+    // Normal is not something a Holofoil SKU can be, so that answer is not taken.
+    expect(resolveChannelSku(facts, both, [{ dimensionId: "dim_printing", optionId: "opt_normal" }])).toMatchObject({
+      kind: "needs-you",
+      optionIds: ["opt_holofoil", "opt_foil"],
+    });
+    expect(resolveChannelSku(facts, both, [{ dimensionId: "dim_printing", optionId: "opt_holofoil" }])).toMatchObject({
+      kind: "matched",
+      productId: expect.stringContaining("opt_holofoil"),
+    });
+  });
+
+  it("holds out a printing Catalog's TCGplayer vocabulary does not know, even beside unrecognized options", () => {
+    const specialty = target({ productSchema: schema(condition, specialtyPrinting) });
+    for (const printing of ["Galaxy Foil", "Cosmos Holo", "1st Edition Holofoil", "Surge Foil"]) {
+      expect(resolveChannelSku({ ...facts, printing }, specialty)).toEqual({
+        kind: "excluded",
+        reason: "printing-not-in-catalog",
       });
+      for (const optionId of ["opt_cosmos-holo", "opt_cracked-ice", "opt_normal", "opt_holofoil"]) {
+        expect(
+          resolveChannelSku({ ...facts, printing }, specialty, [{ dimensionId: "dim_printing", optionId }]),
+        ).toEqual({ kind: "excluded", reason: "printing-not-in-catalog" });
+      }
     }
-    const answered = resolveChannelSku(galaxy, specialty, [
-      { dimensionId: "dim_printing", optionId: "opt_cracked-ice" },
-    ]);
-    expect(answered).toMatchObject({ kind: "matched", productId: expect.stringContaining("opt_cracked-ice") });
   });
 
   it("holds out a known fact that contradicts every Catalog option, whatever the seller picks", () => {
@@ -227,11 +319,9 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
   });
 
   it("ignores a seller answer for an option the Catalog no longer allows", () => {
-    const resolution = resolveChannelSku(
-      { ...facts, printing: "Galaxy Foil" },
-      target({ productSchema: schema(condition, specialtyPrinting) }),
-      [{ dimensionId: "dim_printing", optionId: "opt_retired" }],
-    );
+    const resolution = resolveChannelSku(facts, target({ productSchema: schema(condition, holofoilOrFoil) }), [
+      { dimensionId: "dim_printing", optionId: "opt_retired" },
+    ]);
     expect(resolution).toMatchObject({ kind: "needs-you", question: "choose-printing" });
   });
 
@@ -260,7 +350,7 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
       kind: "excluded",
       reason: "language-not-in-catalog",
     });
-    // An unknown language cannot be English or Japanese either; it is asked only among other options.
+    // A language Chase Sets does not know is held out; it is never asked or guessed.
     expect(resolveChannelSku({ ...facts, language: "Phyrexian" }, withLanguage)).toEqual({
       kind: "excluded",
       reason: "language-not-in-catalog",
@@ -276,11 +366,19 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
         ]),
       ),
     });
-    expect(resolveChannelSku({ ...facts, language: "Phyrexian" }, withOther)).toMatchObject({
-      kind: "needs-you",
-      question: "choose-language",
-      dimensionId: "dim_language",
-      optionIds: ["opt_other"],
+    expect(resolveChannelSku({ ...facts, language: "Phyrexian" }, withOther)).toEqual({
+      kind: "excluded",
+      reason: "language-not-in-catalog",
+    });
+    expect(
+      resolveChannelSku({ ...facts, language: "Phyrexian" }, withOther, [
+        { dimensionId: "dim_language", optionId: "opt_other" },
+      ]),
+    ).toEqual({ kind: "excluded", reason: "language-not-in-catalog" });
+    // TCGplayer's own abbreviation reads as English too.
+    expect(resolveChannelSku({ ...facts, language: "EN" }, withOther)).toMatchObject({
+      kind: "matched",
+      selectedOptions: expect.arrayContaining([{ dimensionId: "dim_language", optionId: "opt_en" }]),
     });
   });
 
@@ -337,5 +435,150 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
     expect(
       resolveChannelSku(facts, ambiguousTarget, [{ dimensionId: "dim_printing", optionId: "opt_foil" }]),
     ).toMatchObject({ kind: "matched", productId: expect.stringContaining("opt_foil") });
+  });
+});
+
+describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => {
+  const seededTarget = () => target({ productSchema: seededCardSchema() });
+  const allConditionIds = Object.values(seededConditionId);
+
+  it("maps every TCGplayer condition name and abbreviation to its seeded Catalog condition, as a raw card", () => {
+    for (const { optionKey, providerValues } of tcgplayerConditionSynonyms) {
+      for (const providerValue of providerValues) {
+        for (const spelling of [providerValue, providerValue.toUpperCase(), ` ${providerValue.toLowerCase()} `]) {
+          expect(resolveChannelSku({ ...facts, condition: spelling, printing: "Normal" }, seededTarget())).toEqual({
+            kind: "matched",
+            catalogItemId: "cat_eevee",
+            productId: `cat_eevee::${seeded.form.dimensionId}:${seeded.form.optionIds.raw}|${seeded.condition.dimensionId}:${seededConditionId[optionKey]}|${seeded.gradingCompany.dimensionId}:-|${seeded.grade.dimensionId}:-`,
+            selectedOptions: [
+              { dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.raw },
+              { dimensionId: seeded.condition.dimensionId, optionId: seededConditionId[optionKey] },
+            ],
+          });
+        }
+      }
+    }
+  });
+
+  it("covers the abbreviations the seeded conditions are read from", () => {
+    const expected: Readonly<Record<string, string>> = {
+      NM: "near-mint",
+      LP: "excellent",
+      MP: "good",
+      HP: "poor",
+      DMG: "damaged",
+      "Near-Mint": "near-mint",
+      "Lightly Played": "excellent",
+      "Moderately Played": "good",
+      "Heavily Played": "poor",
+    };
+    for (const [providerValue, optionKey] of Object.entries(expected)) {
+      expect(
+        resolveChannelSku({ ...facts, condition: providerValue, printing: "Normal" }, seededTarget()),
+      ).toMatchObject({
+        kind: "matched",
+        selectedOptions: expect.arrayContaining([
+          { dimensionId: seeded.condition.dimensionId, optionId: seededConditionId[optionKey] },
+        ]),
+      });
+    }
+  });
+
+  it("holds out a condition the vocabulary does not know, whatever seeded option the seller picks", () => {
+    for (const condition of ["Sealed", "Unopened", "Played", "Graded", "PSA 10", "Near Mint Foil", "Gem Mint"]) {
+      const sku = { ...facts, condition, printing: "Normal" };
+      expect(resolveChannelSku(sku, seededTarget())).toEqual({ kind: "excluded", reason: "condition-not-in-catalog" });
+      for (const optionId of allConditionIds) {
+        expect(
+          resolveChannelSku(sku, seededTarget(), [
+            { dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.raw },
+            { dimensionId: seeded.condition.dimensionId, optionId },
+          ]),
+        ).toEqual({ kind: "excluded", reason: "condition-not-in-catalog" });
+      }
+    }
+  });
+
+  it("never lets a seller answer turn a TCGplayer SKU into a graded card", () => {
+    const answers = [
+      { dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.graded },
+      { dimensionId: seeded.gradingCompany.dimensionId, optionId: seeded.gradingCompany.optionIds.psa },
+      { dimensionId: seeded.grade.dimensionId, optionId: seeded.grade.optionIds.nm7 },
+    ];
+    expect(resolveChannelSku({ ...facts, condition: "NM", printing: "Normal" }, seededTarget(), answers)).toEqual({
+      kind: "matched",
+      catalogItemId: "cat_eevee",
+      productId: expect.stringContaining(seeded.form.optionIds.raw),
+      selectedOptions: [
+        { dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.raw },
+        { dimensionId: seeded.condition.dimensionId, optionId: seeded.condition.optionIds.nearMint },
+      ],
+    });
+  });
+
+  it("holds out a printing on a seeded card, which models no printing", () => {
+    expect(resolveChannelSku({ ...facts, condition: "NM", printing: "Holofoil" }, seededTarget())).toEqual({
+      kind: "excluded",
+      reason: "printing-not-in-catalog",
+    });
+  });
+
+  it("maps every Yu-Gi-Oh edition name to its own edition and never to another", () => {
+    const editionTarget = target({ productSchema: schema(condition, yugiohEdition) });
+    const editionKeys = tcgplayerYugiohPrintingSynonyms.map((synonym) => synonym.optionKey);
+    for (const { optionKey, providerValues } of tcgplayerYugiohPrintingSynonyms) {
+      for (const printing of providerValues) {
+        expect(resolveChannelSku({ ...facts, printing }, editionTarget)).toMatchObject({
+          kind: "matched",
+          selectedOptions: [
+            { dimensionId: "dim_condition", optionId: "opt_near-mint" },
+            { dimensionId: "dim_printing", optionId: `opt_${optionKey}` },
+          ],
+        });
+        for (const other of editionKeys.filter((key) => key !== optionKey)) {
+          expect(
+            resolveChannelSku({ ...facts, printing }, editionTarget, [
+              { dimensionId: "dim_printing", optionId: `opt_${other}` },
+            ]),
+          ).toMatchObject({ kind: "matched", productId: expect.stringContaining(`opt_${optionKey}`) });
+        }
+      }
+    }
+    // An edition the item does not carry is held out, not offered as the nearest one.
+    const unlimitedOnly = target({
+      productSchema: schema(condition, dimension("dim_printing", "Printing", [["unlimited", "Unlimited"]])),
+    });
+    for (const printing of ["1st Edition", "First Edition", "1st", "Limited", "Duel Terminal"]) {
+      expect(resolveChannelSku({ ...facts, printing }, unlimitedOnly)).toEqual({
+        kind: "excluded",
+        reason: "printing-not-in-catalog",
+      });
+      expect(
+        resolveChannelSku({ ...facts, printing }, unlimitedOnly, [
+          { dimensionId: "dim_printing", optionId: "opt_unlimited" },
+        ]),
+      ).toEqual({ kind: "excluded", reason: "printing-not-in-catalog" });
+    }
+    // A printing name that is not an edition is not one of these options either.
+    for (const printing of ["Holofoil", "Normal", "1st Edition Holofoil", "Unlimited Holofoil"]) {
+      expect(resolveChannelSku({ ...facts, printing }, editionTarget)).toEqual({
+        kind: "excluded",
+        reason: "printing-not-in-catalog",
+      });
+    }
+  });
+
+  it("maps every product line's printing name to an option keyed the way Catalog keys it", () => {
+    for (const { optionKey, providerValues } of tcgplayerAnyPrintingSynonyms) {
+      const only = target({
+        productSchema: schema(condition, dimension("dim_printing", "Printing", [[optionKey, optionKey]])),
+      });
+      for (const printing of providerValues) {
+        expect(resolveChannelSku({ ...facts, printing }, only)).toMatchObject({
+          kind: "matched",
+          productId: expect.stringContaining(`dim_printing:opt_${optionKey}`),
+        });
+      }
+    }
   });
 });

@@ -6,6 +6,7 @@
   "exports": {
     ".": "./index.ts",
     "./live-export": "./live-export.ts",
+    "./option-vocabulary": "./option-vocabulary.ts",
     "./sku-facts": "./sku-facts.ts"
   },
   "scripts": {

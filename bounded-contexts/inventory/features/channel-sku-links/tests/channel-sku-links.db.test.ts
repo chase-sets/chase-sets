@@ -254,6 +254,30 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
   });
 
   it("asks the seller one question, holds out what cannot be stocked, and reads summary first", async () => {
+    // A card whose Catalog Item carries both Holofoil and Foil: TCGplayer's "Holofoil" names either.
+    const foilSchema = {
+      canonicalDimensionOrder: schema.canonicalDimensionOrder,
+      dimensions: [
+        schema.dimensions[0],
+        {
+          ...schema.dimensions[1],
+          allowedOptions: [
+            { optionId: "opt_m_normal", code: "normal", label: "Normal" },
+            { optionId: "opt_m_holo", code: "holofoil", label: "Holofoil" },
+            { optionId: "opt_m_foil", code: "foil", label: "Foil" },
+          ],
+        },
+      ],
+    };
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema)
+       VALUES ('cat_foil', 'en', 'Foil card', 'active', $1::jsonb)`,
+      [JSON.stringify(foilSchema)],
+    );
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'product:620002', 'cat_foil')`,
+    );
     const service = links();
     const skus = ["7001001", "7001002", "7001003", "7001004", "7001005"];
     await service.noteListedSkus({
@@ -270,10 +294,10 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       accountId: "acc_seller",
       results: [
         { ...claimed("7001001"), outcome: { kind: "observed", facts: facts("7001001") } },
-        // A printing TCGplayer names that Chase Sets does not know: it can only be the item's own specialty printing.
+        // A printing name that means two of the item's options: the seller says which.
         {
           ...claimed("7001002"),
-          outcome: { kind: "observed", facts: facts("7001002", { printing: "Cosmos Holofoil" }) },
+          outcome: { kind: "observed", facts: facts("7001002", { productId: "620002" }) },
         },
         { ...claimed("7001003"), outcome: { kind: "observed", facts: facts("7001003", { productId: "999999" }) } },
         { ...claimed("7001004"), outcome: { kind: "sku-absent" } },
@@ -295,7 +319,10 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           kind: "choose-option",
           dimensionId: "dim_printing",
           dimensionName: "Printing",
-          options: [{ optionId: "opt_cosmos", label: "Cosmos Holo" }],
+          options: [
+            { optionId: "opt_m_holo", label: "Holofoil" },
+            { optionId: "opt_m_foil", label: "Foil" },
+          ],
         },
       },
     ]);
@@ -308,7 +335,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
 
     const question = review.needsYou.items[0]!;
     // An unknown option, or a Catalog option the facts rule out, is not an answer.
-    for (const optionId of ["opt_x", "opt_holo"]) {
+    for (const optionId of ["opt_x", "opt_m_normal", "opt_holo"]) {
       expect(
         await service.answer({ accountId: "acc_seller", skuId: "7001002", revision: question.revision, optionId }),
       ).toEqual({ kind: "refused", reason: "option-not-allowed" });
@@ -318,7 +345,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         accountId: "acc_seller",
         skuId: "7001002",
         revision: question.revision,
-        optionId: "opt_cosmos",
+        optionId: "opt_m_foil",
       }),
     ).toEqual({ kind: "answered", state: "matched", revision: question.revision + 1 });
     // The same answer against the old revision is refused instead of overwriting newer state.
@@ -327,7 +354,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         accountId: "acc_seller",
         skuId: "7001002",
         revision: question.revision,
-        optionId: "opt_normal",
+        optionId: "opt_m_holo",
       }),
     ).toEqual({ kind: "refused", reason: "changed" });
 

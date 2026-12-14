@@ -1,15 +1,17 @@
 import {
-  tcgplayerLanguageCode,
-  tcgplayerLanguageVocabulary,
-  type TcgplayerSkuFacts,
-} from "@chase-sets/tcgplayer-market-observations/sku-facts";
+  normalizeTcgplayerOptionName,
+  tcgplayerAnyPrintingSynonyms,
+  tcgplayerConditionSynonyms,
+  tcgplayerLanguageSynonyms,
+  tcgplayerOptionKeysFor,
+} from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
+import { tcgplayerLanguageCode, type TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import {
   createInventoryProductDescriptor,
   getOrderedDimensions,
   isDimensionActive,
   selectionEntriesToRecord,
   type InventoryProductDimension,
-  type InventoryProductOption,
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
 } from "../../inventory-items/integrations/catalog/versioning";
@@ -55,53 +57,22 @@ export type ChannelSkuResolution =
     }>
   | Readonly<{ kind: "excluded"; reason: ChannelSkuExclusion }>;
 
-type FactDimension = "condition" | "printing" | "language";
+type FactDimension = "form" | "condition" | "printing" | "language";
 
 const dimensionNames: Readonly<Record<FactDimension, readonly string[]>> = {
+  form: ["form", "product form"],
   condition: ["condition"],
   printing: ["printing", "finish"],
   language: ["language"],
 };
-
-/** The provider vocabulary Catalog's TCGplayer profile already maps; exact labels are tried first. */
-const conditionSynonyms: Readonly<Record<string, readonly string[]>> = {
-  nearmint: ["near-mint"],
-  lightlyplayed: ["excellent"],
-  moderatelyplayed: ["good"],
-  heavilyplayed: ["poor"],
-  damaged: ["damaged"],
-};
-const printingSynonyms: Readonly<Record<string, readonly string[]>> = {
-  normal: ["normal", "standard"],
-  holofoil: ["holofoil", "holo", "foil"],
-  foil: ["foil", "holofoil"],
-  reverseholofoil: ["reverse-holofoil", "reverse-holo"],
-};
-function vocabulary(synonyms: Readonly<Record<string, readonly string[]>>): ReadonlySet<string> {
-  return new Set([...Object.keys(synonyms), ...Object.values(synonyms).flat()].map(key));
-}
-/**
- * Values whose meaning is known. A known fact that matches no option of the Catalog Item is a
- * value the item does not carry, so the SKU is held out; a seller cannot relabel it. An option
- * named by a known value is never a plausible answer for some other, unknown fact.
- */
-const knownValues: Readonly<Record<FactDimension, ReadonlySet<string>>> = {
-  condition: vocabulary(conditionSynonyms),
-  printing: vocabulary(printingSynonyms),
-  language: new Set(tcgplayerLanguageVocabulary.map(key)),
-};
 /** Values that carry no distinction when the Catalog Item has no dimension for them. */
-const neutralValues: Readonly<Record<FactDimension, readonly string[]>> = {
+const neutralValues: Readonly<Record<"condition" | "printing", readonly string[]>> = {
   condition: ["sealed", "unopened"],
   printing: ["normal", "sealed"],
-  language: [],
 };
 
 function key(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "");
+  return normalizeTcgplayerOptionName(value);
 }
 
 function findDimension(schema: InventoryProductSchema | null, kind: FactDimension): InventoryProductDimension | null {
@@ -113,57 +84,44 @@ function findDimension(schema: InventoryProductSchema | null, kind: FactDimensio
   return matches.length === 1 ? matches[0]! : null;
 }
 
-function optionKeys(option: InventoryProductOption): Set<string> {
-  return new Set([option.code, option.label].filter((value) => typeof value === "string" && value).map(key));
-}
-
-type OptionMatch =
-  | Readonly<{ kind: "one"; optionId: string }>
-  | Readonly<{ kind: "none" }>
-  | Readonly<{ kind: "ambiguous"; optionIds: readonly string[] }>;
-
-/** One option whose code or label equals a candidate, in candidate order; two matches are ambiguous. */
-function matchOption(dimension: InventoryProductDimension, candidates: readonly string[]): OptionMatch {
-  for (const candidate of candidates.map(key).filter(Boolean)) {
-    const matches = dimension.allowedOptions.filter((option) => optionKeys(option).has(candidate));
-    if (matches.length === 1) return { kind: "one", optionId: matches[0]!.optionId };
-    if (matches.length > 1) return { kind: "ambiguous", optionIds: matches.map((option) => option.optionId) };
-  }
-  return { kind: "none" };
-}
-
 /**
- * The options a fact that settled nothing may still be. An ambiguous fact may be only the options
- * it names. A known fact naming no option is not carried, so nothing is plausible. An unknown fact
- * may be only an option whose own name is not some other known value.
+ * The Catalog option keys a SKU fact may mean, read through Catalog's own TCGplayer vocabulary.
+ * Empty means the fact is not positive evidence for any option. A printing may mean any product
+ * line's key for that name (Holofoil is `holofoil` for Pokemon and `foil` for Magic). Form is
+ * not reported; it follows from the condition, as in Catalog's profile: a graded condition is a
+ * raw single, a sealed one is unopened.
  */
-function plausibleOptions(
-  kind: FactDimension,
-  dimension: InventoryProductDimension,
-  observed: Exclude<OptionMatch, { kind: "one" }>,
-  facts: TcgplayerSkuFacts,
-): readonly string[] {
-  if (observed.kind === "ambiguous") return observed.optionIds;
-  const fact = key(kind === "condition" ? facts.condition : kind === "printing" ? facts.printing : facts.language);
-  const known = knownValues[kind];
-  if (known.has(fact)) return [];
-  return dimension.allowedOptions
-    .filter((option) => ![...optionKeys(option)].some((value) => known.has(value)))
-    .map((option) => option.optionId);
+function optionKeysFor(kind: FactDimension, facts: TcgplayerSkuFacts, languageCode: string | null): readonly string[] {
+  switch (kind) {
+    case "form":
+      if (tcgplayerOptionKeysFor(facts.condition, tcgplayerConditionSynonyms).length > 0) return ["raw"];
+      return neutralValues.condition.some((value) => key(value) === key(facts.condition)) ? ["unopened"] : [];
+    case "condition":
+      return tcgplayerOptionKeysFor(facts.condition, tcgplayerConditionSynonyms);
+    case "printing":
+      return tcgplayerOptionKeysFor(facts.printing, tcgplayerAnyPrintingSynonyms);
+    case "language":
+      return [
+        ...(languageCode ? [languageCode] : []),
+        ...tcgplayerOptionKeysFor(facts.language, tcgplayerLanguageSynonyms),
+      ];
+  }
 }
 
-function candidatesFor(kind: FactDimension, facts: TcgplayerSkuFacts, languageCode: string | null): string[] {
-  if (kind === "condition") return [facts.condition, ...(conditionSynonyms[key(facts.condition)] ?? [])];
-  if (kind === "printing") return [facts.printing, ...(printingSynonyms[key(facts.printing)] ?? [])];
-  return languageCode ? [languageCode, facts.language] : [];
+/** The options a fact names, in Catalog order: an option is named only when its code is one of the keys. */
+function namedOptions(dimension: InventoryProductDimension, optionKeys: readonly string[]): readonly string[] {
+  const keys = new Set(optionKeys.map(key).filter(Boolean));
+  return dimension.allowedOptions.filter((option) => keys.has(key(option.code))).map((option) => option.optionId);
 }
 
 const questionFor: Readonly<Record<FactDimension, ChannelSkuQuestion>> = {
+  form: "choose-details",
   condition: "choose-condition",
   printing: "choose-printing",
   language: "choose-language",
 };
 const exclusionFor: Readonly<Record<FactDimension, ChannelSkuExclusion>> = {
+  form: "condition-not-in-catalog",
   condition: "condition-not-in-catalog",
   printing: "printing-not-in-catalog",
   language: "language-not-in-catalog",
@@ -186,10 +144,11 @@ function allowed(
 /**
  * Resolves observed SKU facts to one exact Catalog Product. Only structured identities link: the
  * SKU's provider product's Catalog Item (or the SKU's exact Product reference) plus options mapped
- * from TCGplayer's condition, printing and language. An exact reference is never trusted on its
- * own: every observed fact must agree with it, or the SKU is held out. A seller's earlier choice
- * answers only a dimension the facts could not settle, and only with an option the facts still
- * allow. Nothing is matched by title and no language is assumed.
+ * from TCGplayer's condition, printing and language through Catalog's TCGplayer vocabulary. A fact
+ * the vocabulary does not know, or that names no option of the item, holds the SKU out; no seller
+ * answer can override it. Only a fact that names two options of the item is a question, and the
+ * seller picks only between those. An exact reference is never trusted on its own: every fact must
+ * agree with it. Nothing is matched by title and no language is assumed.
  */
 export function resolveChannelSku(
   facts: TcgplayerSkuFacts,
@@ -206,9 +165,9 @@ export function resolveChannelSku(
   ) {
     return { kind: "excluded", reason: "catalog-reference-conflict" };
   }
-  const languageCode = tcgplayerLanguageCode(facts.language);
+  const languageCode = languageCodeOf(facts.language);
   const selection: InventorySelectedOptionEntry[] = [];
-  for (const kind of ["condition", "printing", "language"] as const) {
+  for (const kind of ["form", "condition", "printing", "language"] as const) {
     const dimension = findDimension(schema, kind);
     if (!dimension) {
       if (kind === "language") {
@@ -217,6 +176,7 @@ export function resolveChannelSku(
         }
         continue;
       }
+      if (kind === "form") continue;
       const value = key(kind === "condition" ? facts.condition : facts.printing);
       if (!neutralValues[kind].some((neutral) => key(neutral) === value)) {
         return { kind: "excluded", reason: exclusionFor[kind] };
@@ -224,18 +184,16 @@ export function resolveChannelSku(
       continue;
     }
     const referenced = exact?.find((entry) => entry.dimensionId === dimension.dimensionId)?.optionId ?? null;
-    const observed = matchOption(dimension, candidatesFor(kind, facts, languageCode));
-    if (observed.kind === "one") {
-      if (referenced !== null && referenced !== observed.optionId) {
+    const optionIds = namedOptions(dimension, optionKeysFor(kind, facts, languageCode));
+    if (optionIds.length === 0) return { kind: "excluded", reason: exclusionFor[kind] };
+    if (optionIds.length === 1) {
+      if (referenced !== null && referenced !== optionIds[0]) {
         return { kind: "excluded", reason: "catalog-reference-conflict" };
       }
-      selection.push({ dimensionId: dimension.dimensionId, optionId: observed.optionId });
+      selection.push({ dimensionId: dimension.dimensionId, optionId: optionIds[0]! });
       continue;
     }
-    // Only a fact that is ambiguous, or unknown with a Catalog option it could still be, is a
-    // question; a fact that contradicts every option is held out without a seller override.
-    const optionIds = plausibleOptions(kind, dimension, observed, facts);
-    if (optionIds.length === 0) return { kind: "excluded", reason: exclusionFor[kind] };
+    // The fact names more than one option of this item: only the seller can say which.
     if (referenced !== null && !optionIds.includes(referenced)) {
       return { kind: "excluded", reason: "catalog-reference-conflict" };
     }
@@ -258,10 +216,10 @@ export function resolveChannelSku(
   }
 
   // Dimensions TCGplayer does not report (for example an edition) come from the exact reference,
-  // else from the seller's answer.
+  // else from the seller's answer, and only while the facts leave that dimension in play.
   const answered = new Set(selection.map((entry) => entry.dimensionId));
   for (const entry of [...(exact ?? []), ...sellerSelection]) {
-    if (answered.has(entry.dimensionId) || !allowed(schema, entry)) continue;
+    if (answered.has(entry.dimensionId) || !allowed(schema, entry) || !inPlay(schema, entry, selection)) continue;
     selection.push({ dimensionId: entry.dimensionId, optionId: entry.optionId });
     answered.add(entry.dimensionId);
   }
@@ -280,6 +238,25 @@ export function resolveChannelSku(
   } catch {
     return needsDetails(target, selection);
   }
+}
+
+/** The language code a TCGplayer language name or abbreviation (`EN`) means, or null when unknown. */
+function languageCodeOf(language: string): string | null {
+  const named = tcgplayerLanguageCode(language);
+  if (named !== null) return named;
+  const codes = tcgplayerOptionKeysFor(language, tcgplayerLanguageSynonyms)
+    .map(tcgplayerLanguageCode)
+    .filter((code): code is string => code !== null);
+  return codes.length === 1 ? codes[0]! : null;
+}
+
+function inPlay(
+  schema: InventoryProductSchema | null,
+  entry: InventorySelectedOptionEntry,
+  selection: readonly InventorySelectedOptionEntry[],
+): boolean {
+  const dimension = schema?.dimensions.find((candidate) => candidate.dimensionId === entry.dimensionId);
+  return Boolean(dimension && isDimensionActive(dimension, selectionEntriesToRecord(selection)));
 }
 
 function needsDetails(
