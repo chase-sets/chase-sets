@@ -15,6 +15,7 @@ import { mutatedOutboundRuntime } from "../../outbound-sync/tests/runtime-mutati
 import { createTcgplayerClaimedReservationRunSettlementPort } from "../../tcgplayer-csv/integrations/outbound-sync-settlement";
 import { createChannelListingPublicationOutcomeRecorder } from "../../outbound-sync/integrations/listing-composition";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { runOutsideSamePoolGuard } from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 import { channelSyncRunEventCodec } from "../../tcgplayer-csv/domain/codec";
 import { buildTcgplayerCsvProjectionHandlers } from "../../tcgplayer-csv/read-model/projection";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
@@ -606,7 +607,10 @@ describeDb("connector-settlement-refusal-replay", () => {
         const original = h.services.outboundSync.reportClaimedOperationOutcomes;
         const spy = vi
           .spyOn(h.services.outboundSync, "reportClaimedOperationOutcomes")
-          .mockImplementation(({ runSettlement: _removed, ...input }) => original(input));
+          // The mutant reintroduces the second-transaction settlement the guard exists to catch, so it runs unguarded.
+          .mockImplementation(({ runSettlement: _removed, ...input }) =>
+            runOutsideSamePoolGuard(() => original(input)),
+          );
         await expect(oracle()).rejects.toThrow();
         expect(observedStatus).toBe(409);
         spy.mockRestore();

@@ -9,29 +9,145 @@ export const SAME_POOL_REENTRY_GUARD_ENV = "CHASE_SETS_PG_SAME_POOL_REENTRY_GUAR
 /** Where recorded violations live, so the Vitest setup file can read them without sharing a module instance. */
 export const SAME_POOL_REENTRY_VIOLATIONS_KEY = Symbol.for("chase-sets.same-pool-reentry-violations");
 
+/** A stack frame: a repository-relative source path and, when given, the function running at that frame. */
+export type SamePoolReentrySite = Readonly<{ path: string; function?: string }>;
+
 export type SamePoolReentryAllowance = Readonly<{
-  /** A repository-relative source path that appears in the stack of the second checkout. */
-  path: string;
+  /** Every site must appear in the stack of the second checkout, so an entry covers only that call path. */
+  sites: readonly SamePoolReentrySite[];
   reason: string;
-  /** The issue that tracks fixing or formally accepting the path. */
+  /** The issue that tracks fixing or formally accepting the reentry. */
   issue: string;
 }>;
 
 const reentryIssue = "https://github.com/chase-sets/chase-sets/issues/12536";
+const knownProductionReentry = "Known production reentry, fix tracked in #12536.";
+const walletFundingRuntime = "bounded-contexts/payments/features/wallet-funding/api/runtime.ts";
+const paymentsWebhookTransaction = "bounded-contexts/payments/features/payments/api/webhook-transaction.ts";
+const evidenceWindowSourceRelease = "bounded-contexts/ordering/features/orders/api/evidence-window-source-release.ts";
+const orderingRuntime = "bounded-contexts/ordering/features/orders/api/runtime.ts";
 
 /**
- * Accepted same-pool checkouts. Each entry names a stack frame of the second checkout and why it is accepted.
- * Remove an entry when its path is fixed; new cases fail instead of joining this list.
+ * Accepted same-pool checkouts. Production entries name the exact call path; test entries name the test file and,
+ * where the reentry comes from one harness step, that step. Remove an entry when its path is fixed; new cases fail
+ * instead of joining this list.
  */
 export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   {
-    path: "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer.ts",
+    sites: [{ path: "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer.ts" }],
     reason:
       "Inventory draft delivery reads the listing evidence policy and event store heads through the Marketplace pool " +
       "inside its owner predicate transaction. Contention only at Marketplace's pool size; to be fixed or accepted.",
     issue: reentryIssue,
   },
+  {
+    sites: [
+      { path: walletFundingRuntime, function: "stateFor" },
+      { path: paymentsWebhookTransaction, function: "runWebhookTransaction" },
+    ],
+    reason: `${knownProductionReentry} Wallet funding webhook state loads read the Payments pool's event store inside the webhook transaction.`,
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      { path: walletFundingRuntime, function: "command" },
+      { path: paymentsWebhookTransaction, function: "runWebhookTransaction" },
+    ],
+    reason: `${knownProductionReentry} Wallet funding webhook commands load and append through the Payments pool's event store inside the webhook transaction.`,
+    issue: reentryIssue,
+  },
+  {
+    sites: [{ path: "infrastructure/platform-runtime/agent-guardrails.ts", function: "resolveMandate" }],
+    reason:
+      `${knownProductionReentry} The agent spend policy transaction resolves the grant mandate through the ` +
+      "Postgres directory on the same control pool (platform-api wires both to pools.control; control pool size 3 in " +
+      "production, 4 in staging), so it contends rather than deadlocks until more than size checkouts overlap.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      { path: evidenceWindowSourceRelease, function: "observeEvidenceWindowSource" },
+      { path: orderingRuntime, function: "readOrder" },
+    ],
+    reason: `${knownProductionReentry} Evidence window source release reads Order streams through the Ordering pool's repository inside its release transaction.`,
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      { path: evidenceWindowSourceRelease, function: "observeEvidenceWindowSource" },
+      { path: orderingRuntime, function: "readSellerSignal" },
+    ],
+    reason: `${knownProductionReentry} Evidence window source release reads seller capacity signals through the Ordering pool's repository inside its release transaction.`,
+    issue: reentryIssue,
+  },
+  {
+    sites: [{ path: "bounded-contexts/inventory/features/import-batches/tests/issue-9503-c51b-atomic-row.db.test.ts" }],
+    reason:
+      "Test harness: the fixture injects the Inventory pool as the import runtime's db, where production uses " +
+      "mutations.db, which routes to the held client.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [{ path: "bounded-contexts/ordering/features/orders/api/order-capacity.db.test.ts" }],
+    reason:
+      "Test harness: the test's seller reconcile callback drops the compensation transaction's client, which " +
+      "production passes through reconcileAndSignalSellerCapacity.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      { path: "bounded-contexts/discovery/tests/acceptance/marketplace-search.test.ts" },
+      {
+        path: "bounded-contexts/discovery/features/search/read-model/projection.ts",
+        function: "rebuildDiscoverySearchIndex",
+      },
+    ],
+    reason:
+      "Test harness: the test's onShadowReady callback projects through handlers built on the raw Discovery pool " +
+      "while the rebuild transaction is open. No production caller passes onShadowReady.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      {
+        path: "bounded-contexts/catalog/features/source-observations/tests/promotion-target-exclusion-profile-and-concurrency.db.test.ts",
+      },
+      {
+        path: "bounded-contexts/catalog/features/source-observations/api/promotion/promotion-target-exclusion.ts",
+        function: "append",
+      },
+    ],
+    reason:
+      "Deliberate contention: the test's authority validation hook writes profile versions through the Catalog pool " +
+      "inside the exclusion append transaction to prove the profile write barrier.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [{ path: "bounded-contexts/marketplace/features/reviews/tests/review-opportunity-publication.db.test.ts" }],
+    reason:
+      "Deliberate contention: the test holds an eligibility page update open while publication runs, to prove a " +
+      "racing refresh is retained.",
+    issue: reentryIssue,
+  },
 ];
+
+/** Whether `stack` contains every site of some allowance. */
+export function samePoolReentryAllowed(
+  stack: string,
+  allowances: readonly SamePoolReentryAllowance[] = samePoolReentryAllowances,
+): boolean {
+  const frames = stack.split("\n");
+  return allowances.some((allowance) =>
+    allowance.sites.every((site) => frames.some((frame) => frameMatches(frame, site))),
+  );
+}
+
+function frameMatches(frame: string, site: SamePoolReentrySite): boolean {
+  if (!frame.includes(`/${site.path}:`)) return false;
+  if (!site.function) return true;
+  const name = site.function.replace(/[$.*+?^()[\]{}|\\]/g, "\\$&");
+  return new RegExp(`\\bat (?:async )?(?:[\\w$<>]+\\.)*${name} \\(`).test(frame);
+}
 
 type GuardedPool = object;
 type OpenTransaction = { readonly pool: GuardedPool; open: boolean };
@@ -99,7 +215,7 @@ function recordSamePoolReentry(pool: GuardedPool): void {
   if (open === undefined || open === "unguarded") return;
   if (!open.some((transaction) => transaction.open && transaction.pool === pool)) return;
   const stack = captureStack();
-  if (samePoolReentryAllowances.some((allowance) => stack.includes(allowance.path))) return;
+  if (samePoolReentryAllowed(stack)) return;
   const store = globalThis as typeof globalThis & { [SAME_POOL_REENTRY_VIOLATIONS_KEY]?: string[] };
   (store[SAME_POOL_REENTRY_VIOLATIONS_KEY] ??= []).push(stack);
 }

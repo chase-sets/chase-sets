@@ -5,6 +5,8 @@ import {
   guardSamePoolReentry,
   runInGuardedTransaction,
   runOutsideSamePoolGuard,
+  samePoolReentryAllowed,
+  samePoolReentryAllowances,
   samePoolReentryGuardEnabled,
 } from "./same-pool-reentry-guard";
 
@@ -102,5 +104,43 @@ describe("same-pool reentry guard", () => {
     });
 
     expect(takeViolations()).toHaveLength(1);
+  });
+  it("allows a stack only when it contains every site of one allowance", () => {
+    const allowances = [
+      {
+        sites: [
+          { path: "bounded-contexts/a/runtime.ts", function: "load" },
+          { path: "bounded-contexts/a/transaction.ts" },
+        ],
+        reason: "test",
+        issue: "test",
+      },
+    ];
+    const stack = (loadFrame: string) =>
+      [
+        "Error: Same-pool checkout while a transaction on that pool is open",
+        `    at ${loadFrame}`,
+        "    at /repo/bounded-contexts/a/transaction.ts:9:3",
+      ].join("\n");
+
+    expect(samePoolReentryAllowed(stack("Object.load (/repo/bounded-contexts/a/runtime.ts:4:1)"), allowances)).toBe(
+      true,
+    );
+    expect(samePoolReentryAllowed(stack("async load (/repo/bounded-contexts/a/runtime.ts:4:1)"), allowances)).toBe(
+      true,
+    );
+    expect(samePoolReentryAllowed(stack("loadMore (/repo/bounded-contexts/a/runtime.ts:4:1)"), allowances)).toBe(false);
+    expect(samePoolReentryAllowed(stack("load (/repo/bounded-contexts/b/runtime.ts:4:1)"), allowances)).toBe(false);
+    expect(samePoolReentryAllowed("    at Object.load (/repo/bounded-contexts/a/runtime.ts:4:1)", allowances)).toBe(
+      false,
+    );
+  });
+
+  it("names every allowance with sites, a reason and the tracking issue", () => {
+    for (const allowance of samePoolReentryAllowances) {
+      expect(allowance.sites.length).toBeGreaterThan(0);
+      expect(allowance.reason).not.toBe("");
+      expect(allowance.issue).toMatch(/^https:\/\/github\.com\/chase-sets\/chase-sets\/issues\/\d+$/);
+    }
   });
 });
