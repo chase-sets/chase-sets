@@ -291,7 +291,8 @@ async function exerciseSellerPicks(page: Page) {
 // comes before the new count's pause ends or after; a save refused because another device saved
 // first drops the save queued behind it and puts every count back to the latest, so moving to the
 // next items afterwards sends nothing typed before the picker saw them. Counts cannot change while
-// the next items are on their way. Each is checked again from a fresh load.
+// the next items are on their way, and a save never applies a search still being typed. Each is
+// checked again from a fresh load.
 async function exerciseSavesOnTheirWay(page: Page) {
   await withSeller(
     page,
@@ -357,6 +358,27 @@ async function exerciseSavesOnTheirWay(page: Page) {
       await open();
       await expect(luffy).toHaveValue("0");
       await expect(zoro).toHaveValue("2");
+      // A search typed but not yet asked for does not change the rows a save draws: Picked all on
+      // one row saves with the rows on the page, so a count typed on a row the search would hide
+      // stays in view and is saved once that answer is in. Update list then applies the search.
+      const search = page.getByRole("searchbox", { name: /Find an item/ });
+      await search.fill("Monkey");
+      release = api.hold();
+      await page.getByRole("button", { name: "Picked all" }).first().click();
+      await sent();
+      await zoro.fill("1");
+      release();
+      await expect.poll(() => savedAs("zoro"), { timeout: 5000 }).toBe(1);
+      expect(savedAs("luffy")).toBe(1);
+      await expect(zoro).toHaveValue("1");
+      await expect(page.getByText("Items 1–100 of 102")).toBeVisible();
+      await expect(search).toHaveValue("Monkey");
+      await search.press("Enter");
+      await expect(zoro).toBeHidden();
+      await expect(luffy).toHaveValue("1");
+      await open();
+      await expect(luffy).toHaveValue("1");
+      await expect(zoro).toHaveValue("1");
     },
     { rows: 102, catchingUp: false },
   );

@@ -5,8 +5,9 @@ const changed = (field) => field !== undefined && field.value !== field.defaultV
 
 /**
  * Saves counts as they change. A save sends only the rows changed since the page was drawn; the
- * server keeps every other saved count. A count typed while an earlier save was on its way stays
- * in the redrawn form unsaved, so it is saved once the form is in. When the server refused the
+ * server keeps every other saved count, and the rows stay those of the search last asked for, so a
+ * search still being typed never redraws the rows mid-count. A count typed while an earlier save
+ * was on its way stays in the redrawn form unsaved, so it is saved once the form is in. When the server refused the
  * earlier save because the counts changed elsewhere (`hold`), every count goes back to the latest
  * the page shows, so nothing typed before the picker saw them is sent later. While a post that
  * changes the page (search, view, print, previous or next) is on its way, the counts cannot be

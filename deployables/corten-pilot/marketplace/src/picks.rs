@@ -28,8 +28,17 @@ pub struct PickInput {
     pub missing: Vec<String>,
     pub label: Vec<String>,
     pub retry: Option<u8>,
+    /// The search as typed. It filters the rows only once the picker asks for it (`apply`).
     pub query: String,
     pub view: String,
+    /// The search and view the rows were last drawn with. A save or a page turn keeps them, so a
+    /// search typed but not yet asked for does not change the rows while the picker counts.
+    pub applied_query: String,
+    pub applied_view: String,
+    /// Set by a page that posts the search and view its rows were drawn with.
+    pub applied: Option<String>,
+    /// Sent by Update list: draw the rows with the typed search and the chosen view.
+    pub apply: Option<String>,
     /// `all` draws the print layout: every row, with no fields to post.
     pub detail: String,
     pub more: Option<String>,
@@ -37,6 +46,22 @@ pub struct PickInput {
     pub start: Option<usize>,
     /// The first row of the page asked for (Previous or Next items).
     pub turn: Option<usize>,
+}
+
+impl PickInput {
+    /// The search the rows are filtered by.
+    pub fn shown_query(&self) -> &str {
+        if self.keeps_applied() { &self.applied_query } else { &self.query }
+    }
+
+    /// The view the rows are drawn in.
+    pub fn shown_view(&self) -> &str {
+        if self.keeps_applied() { &self.applied_view } else { &self.view }
+    }
+
+    fn keeps_applied(&self) -> bool {
+        self.apply.is_none() && self.applied.is_some()
+    }
 }
 
 #[derive(Deserialize)]

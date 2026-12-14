@@ -9367,6 +9367,15 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     assert_eq!(status, StatusCode::OK);
     assert!(legacy.contains("Monkey D. Luffy"), "{legacy}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
+    // A save keeps the rows of the search and view last asked for: what is still being typed or
+    // chosen changes them only when the picker asks for it (Update list).
+    let typing = format!("{counted}&query=not-here&view=pictures&applied_query=&applied_view=table&applied=1");
+    let (_, _, kept) = pilot.send(post(uri, "shipper", &typing, false)).await;
+    assert!(kept.contains(r#"name="picked""#) && kept.contains("<table") && !kept.contains("No items match"), "{kept}");
+    assert!(kept.contains(r#"value="not-here""#) && kept.contains(r#"name="applied_query" value="""#), "{kept}");
+    let (_, _, asked) = pilot.send(post(uri, "shipper", &format!("{typing}&apply=1"), false)).await;
+    assert!(asked.contains("No items match") && asked.contains(r#"name="applied_query" value="not-here""#), "{asked}");
+    assert!(asked.contains(r#"name="applied_view" value="pictures""#), "{asked}");
 }
 
 #[tokio::test]

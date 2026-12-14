@@ -80,6 +80,9 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                 for id in &input.order { <input type="hidden" name={f.order} value={id}> }
                 <input type="hidden" name={f.query} value={&input.query}>
                 <input type="hidden" name={f.view} value={&input.view}>
+                <input type="hidden" name={f.applied_query} value={input.shown_query()}>
+                <input type="hidden" name={f.applied_view} value={input.shown_view()}>
+                <input type="hidden" name={f.applied} value="1">
                 <input type="hidden" name={f.detail} value={&input.detail}>
                 if let Some(revision) = &input.revision { <input type="hidden" name={f.revision} value={revision}> }
                 if let Some(replace) = &input.replace { <input type="hidden" name={f.replace} value={replace}> }
@@ -259,8 +262,8 @@ const PAGE: usize = 100;
 fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
     let f = PickInput::FIELDS;
     let printing = input.detail == "all";
-    let pictures = input.view == "pictures";
-    let query = input.query.trim().to_lowercase();
+    let pictures = input.shown_view() == "pictures";
+    let query = input.shown_query().trim().to_lowercase();
     let tone = match list.status.as_str() {
         "blocked" | "short" => ProgressTone::Warning,
         "picked" => ProgressTone::Success,
@@ -274,7 +277,10 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
     };
     let matching: Vec<&Row> = list.rows.iter().filter(|row| printing || matches(row, &query)).collect();
     let last = matching.len().saturating_sub(1) / PAGE * PAGE;
-    let start = if printing { 0 } else { (input.turn.or(input.start).unwrap_or_default() / PAGE * PAGE).min(last) };
+    // A newly asked-for search starts at its first page.
+    let searched = input.apply.is_some() && input.applied.is_some() && input.applied_query != input.query;
+    let first = if searched { None } else { input.start };
+    let start = if printing { 0 } else { (input.turn.or(first).unwrap_or_default() / PAGE * PAGE).min(last) };
     let end = if printing { matching.len() } else { (start + PAGE).min(matching.len()) };
     let total = matching.len();
     let shown: Vec<&Row> = matching[start..end].to_vec();
@@ -316,6 +322,9 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             }
             for id in &input.order { <input type="hidden" name={f.order} value={id}> }
             if !printing { <input type="hidden" name={f.start} value={start.to_string()}> }
+            <input type="hidden" name={f.applied_query} value={input.shown_query()}>
+            <input type="hidden" name={f.applied_view} value={input.shown_view()}>
+            <input type="hidden" name={f.applied} value="1">
             <div class={Tools}>
                 <label class={Field}>
                     {t.picks_search()}
@@ -324,11 +333,16 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                 <label class={Field}>
                     {t.picks_view()}
                     <select class={Input {}} name={f.view}>
-                        <option value="table" selected={!pictures}>{t.picks_table()}</option>
-                        <option value="pictures" selected={pictures}>{t.picks_pictures()}</option>
+                        <option value="table" selected={input.view != "pictures"}>{t.picks_table()}</option>
+                        <option value="pictures" selected={input.view == "pictures"}>{t.picks_pictures()}</option>
                     </select>
                 </label>
-                <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                <button
+                    class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                    type="submit"
+                    name={f.apply}
+                    value="1"
+                >
                     {t.picks_update()}
                 </button>
                 if printing {
@@ -434,12 +448,19 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     <button
                         class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
                         type="submit"
+                        name={f.apply}
+                        value="1"
                         on:connect={js::conceal(target)}
                     >
                         {t.picks_update()}
                     </button>
                 } else {
-                    <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                    <button
+                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        type="submit"
+                        name={f.apply}
+                        value="1"
+                    >
                         {t.picks_update()}
                     </button>
                 }
