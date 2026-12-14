@@ -208,5 +208,3 @@ components:
       - maxSkew: 1
         topologyKey: "kubernetes.io/hostname"
         whenUnsatisfiable: "ScheduleAnyway"
-  admin-web:
-    enabled: false
