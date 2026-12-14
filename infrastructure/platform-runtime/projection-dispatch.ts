@@ -5,7 +5,6 @@ import {
   type CategoryHostDatabase,
   type HostSetting,
   type ProjectionPort,
-  type ProjectionReply,
 } from "./projection-socket";
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
@@ -82,14 +81,6 @@ export function createProjectionDispatch(
     leaseHeld?: (signal: AbortSignal) => Promise<boolean>;
     /** Monotonic milliseconds; defaults to performance.now(). */
     now?: () => number;
-    /**
-     * Sees every host run call: its outcome ("error" when the call threw), its
-     * duration including any wait for host admission, and the events it applied.
-     * An observer that throws is ignored.
-     */
-    observeRun?: (
-      run: Readonly<{ outcome: ProjectionReply["kind"] | "error"; durationMs: number; processed: number }>,
-    ) => void;
     /**
      * The host this worker expects: the build it deployed and the databases it
      * configured the host with. An "unversioned" (local) build is refused unless
@@ -270,22 +261,7 @@ export function createProjectionDispatch(
     }
     // The run frame repeats the expectation, so a host that replaced the attested
     // one between attestation and this request refuses instead of running.
-    const runStartedAt = clock();
-    const observeRun = (outcome: ProjectionReply["kind"] | "error", processed: number) => {
-      try {
-        input.observeRun?.({ outcome, durationMs: Math.max(0, clock() - runStartedAt), processed });
-      } catch {
-        // Observation never changes a pass.
-      }
-    };
-    let reply: ProjectionReply;
-    try {
-      reply = await port.run(fingerprint, signal);
-    } catch (error) {
-      observeRun("error", 0);
-      throw error;
-    }
-    observeRun(reply.kind, reply.kind === "applied" ? reply.processed : 0);
+    const reply = await port.run(fingerprint, signal);
     check();
     if (reply.kind === "failed") refuse();
     const after = await read();

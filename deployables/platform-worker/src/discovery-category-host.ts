@@ -20,6 +20,7 @@ import {
   type ProjectionBinding,
   type ProjectionDispatch,
   type ProjectionPort,
+  type ProjectionReply,
 } from "@chase-sets/platform-runtime/worker";
 import {
   createPostgresWorkerLeasePort,
@@ -441,21 +442,61 @@ export type DiscoveryCategoryHost = Awaited<ReturnType<typeof startDiscoveryCate
 /** A host run call at least this long is logged with its duration. */
 export const SLOW_HOST_PASS_MS = 10_000;
 
+type HostRun = Readonly<{ outcome: ProjectionReply["kind"] | "error"; runMs: number; processed: number }>;
+
 /**
- * Logs host run calls that failed, threw or took at least SLOW_HOST_PASS_MS, so
+ * Logs host requests that failed, threw or took at least SLOW_HOST_PASS_MS, so
  * pass latency on the deployed topology is visible without logging every pass.
+ * The outcome is the host's reply, before the dispatcher verifies it.
  */
 export function hostPassTimingObserver(logger: HostLogger | undefined, projection: "category" | "search") {
   if (!logger) return undefined;
-  return (run: Readonly<{ outcome: string; durationMs: number; processed: number }>) => {
-    if (run.outcome !== "failed" && run.outcome !== "error" && run.durationMs < SLOW_HOST_PASS_MS) return;
+  return (run: HostRun) => {
+    if (run.outcome !== "failed" && run.outcome !== "error" && run.runMs < SLOW_HOST_PASS_MS) return;
     logger.warn(`Discovery ${projection} host pass was slow or did not apply.`, {
       type: `discovery-${projection}-host.pass_timing`,
       outcome: run.outcome,
-      // Includes any wait for the fleet-wide host admission.
-      durationMs: Math.round(run.durationMs),
+      runMs: Math.round(run.runMs),
       processed: run.processed,
     });
+  };
+}
+
+/**
+ * Times each host request. Wrapped inside the admission, it measures only the
+ * host's own work, never a wait for admission or a cancelled wait. An observer
+ * that throws never changes the reply.
+ */
+export function timedHostPort(
+  port: ProjectionPort,
+  observe: ((run: HostRun) => void) | undefined,
+  now: () => number = () => performance.now(),
+): ProjectionPort {
+  if (!observe) return port;
+  const report = (run: HostRun) => {
+    try {
+      observe(run);
+    } catch {
+      // Observation never changes a pass.
+    }
+  };
+  return {
+    ...port,
+    run: async (fingerprint, signal) => {
+      const startedAt = now();
+      try {
+        const reply = await port.run(fingerprint, signal);
+        report({
+          outcome: reply.kind,
+          runMs: Math.max(0, now() - startedAt),
+          processed: reply.kind === "applied" ? reply.processed : 0,
+        });
+        return reply;
+      } catch (error) {
+        report({ outcome: "error", runMs: Math.max(0, now() - startedAt), processed: 0 });
+        throw error;
+      }
+    },
   };
 }
 
@@ -469,15 +510,14 @@ export function createDiscoveryCategoryDispatch(
     logger?: HostLogger;
   }>,
 ): ProjectionDispatch {
-  const observeRun = hostPassTimingObserver(input.logger, "category");
+  const observe = hostPassTimingObserver(input.logger, "category");
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_CATEGORY_PROJECTION_BINDING,
-    port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),
+    port: admittedHostPort(timedHostPort(createCategoryProjectionSocket(input.host.socket), observe), input.admission),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases },
     leaseHeld: discoveryCategoryLeaseHeld(input.control),
-    ...(observeRun ? { observeRun } : {}),
   });
 }
 
@@ -497,15 +537,14 @@ export function createDiscoverySearchDispatch(
 ): ProjectionDispatch {
   const search = input.host.search;
   if (!search) throw new Error("Discovery search host not configured.");
-  const observeRun = hostPassTimingObserver(input.logger, "search");
+  const observe = hostPassTimingObserver(input.logger, "search");
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_SEARCH_PROJECTION_BINDING,
-    port: admittedHostPort(createProjectionSocket(search.socket, "search"), input.admission),
+    port: admittedHostPort(timedHostPort(createProjectionSocket(search.socket, "search"), observe), input.admission),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases, setting: search.setting },
     leaseHeld: projectionLeaseHeld(input.control, DISCOVERY_SEARCH_PROJECTION_BINDING),
-    ...(observeRun ? { observeRun } : {}),
   });
 }
 
