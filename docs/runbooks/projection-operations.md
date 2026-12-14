@@ -142,6 +142,8 @@ Hand back to TypeScript, at any time and in either environment:
 
 While the host is native, the worker refuses rebuild, context rebuild and blocked-stream retry operations on this group with `handback required`. Hand back first, run the operation on the TypeScript runner, then set the selector back to `native`. Seed drains (staging only) run the group in TypeScript between native passes under the same group lease.
 
+A natively hosted group (category, and search where it is native) recovers by itself after a database crash or failover truncates its unlogged tables, after a projection revision change, and from an unfinished rebuild. When the group reports `recoveryRequired`, `revisionStale` or a rebuild in progress, the worker's dispatcher calls no host; the worker takes the group lease, runs the TypeScript reset and replay on its pooled sessions until the group is caught up and its revision is synced, and native passes then resume in the new generation. The worker logs `discovery-category-host.recovery_recovered` (or `discovery-search-host.…`) at warning level when it recovered a group, and `recovery_contended` when another worker holds the lease. A repeating `recovery_failed` error means the replay cannot finish, for example on a poison event; hand that group back and repair it on the TypeScript runner.
+
 Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
 
 ### Native Discovery Search On Staging
