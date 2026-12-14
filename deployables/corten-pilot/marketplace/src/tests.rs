@@ -9339,8 +9339,7 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let counted = format!("{selected}&row=luffy&picked=2&missing=1&revision=version1");
     let (_, _, filtered) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here"), false)).await;
     assert!(filtered.contains("No items match") && !filtered.contains(r#"name="picked""#), "{filtered}");
-    let (_, _, pictures) =
-        pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650"), false)).await;
+    let (_, _, pictures) = pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650"), false)).await;
     assert!(
         pictures.contains(r#"alt="""#)
             && pictures.contains("SHOP-31")
@@ -9395,7 +9394,8 @@ async fn the_largest_pick_list_draws_and_posts_one_page_of_rows_through_the_form
     let mut body = format!("{selected}&revision=version1&start=0&query=&view=table");
     for i in 0..100 {
         let sku = format!("9009876{i:05}");
-        let label = percent_encoding::utf8_percent_encode(&format!("{label} · {sku}"), percent_encoding::NON_ALPHANUMERIC).to_string();
+        let label =
+            percent_encoding::utf8_percent_encode(&format!("{label} · {sku}"), percent_encoding::NON_ALPHANUMERIC).to_string();
         body.push_str(&format!("&row={i:064x}&label={label}&picked=1&missing=0"));
     }
     assert!(body.len() < 2 * 1024 * 1024 / 20, "one page posts well under the form limit: {}", body.len());
@@ -9403,7 +9403,9 @@ async fn the_largest_pick_list_draws_and_posts_one_page_of_rows_through_the_form
     assert_eq!(status, StatusCode::OK);
     assert!(saved.contains("Saved 100 rows."), "only the page's rows go to the API");
     let (_, _, last) = pilot.send(post(uri, "shipper", &format!("{selected}&start=0&turn=49900"), false)).await;
-    assert!(text(&last).contains("Items 49901–50000 of 50000") && last.contains("Previous items") && !last.contains("Next items"));
+    assert!(
+        text(&last).contains("Items 49901–50000 of 50000") && last.contains("Previous items") && !last.contains("Next items")
+    );
     let (_, _, beyond) = pilot.send(post(uri, "shipper", &format!("{selected}&start=99999"), false)).await;
     assert!(text(&beyond).contains("Items 49901–50000 of 50000"), "a page past the end shows the last");
 }

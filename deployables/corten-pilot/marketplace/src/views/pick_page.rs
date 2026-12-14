@@ -234,10 +234,8 @@ fn orders_named(t: Pilot, references: &[String]) -> String {
     match references {
         [] => String::new(),
         [first] => t.picks_order(first).to_string(),
-        [first, second] => t.picks_saved_two(pilot::PicksSavedTwo { first, second }).to_string(),
-        [first, second, rest @ ..] => {
-            t.picks_saved_many(pilot::PicksSavedMany { first, second, count: rest.len() }).to_string()
-        }
+        [first, second] => t.picks_saved_pair(pilot::PicksSavedPair { first, second }).to_string(),
+        [first, second, rest @ ..] => t.picks_saved_more(pilot::PicksSavedMore { first, second, count: rest.len() }).to_string(),
     }
 }
 
@@ -278,7 +276,8 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
     let last = matching.len().saturating_sub(1) / PAGE * PAGE;
     let start = if printing { 0 } else { (input.turn.or(input.start).unwrap_or_default() / PAGE * PAGE).min(last) };
     let end = if printing { matching.len() } else { (start + PAGE).min(matching.len()) };
-    let shown = &matching[start..end];
+    let total = matching.len();
+    let shown: Vec<&Row> = matching[start..end].to_vec();
     // After a 409 the page waits for the picker's next change rather than sending counts typed
     // before they saw the latest ones.
     let hold = if list.conflict { "hold" } else { "save" };
@@ -346,12 +345,12 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                 }
             </div>
             <p class={Help}>{if list.can_update { t.picks_session() } else {t.picks_read_only()}}</p>
-            if matching.is_empty() { <p role="status">{t.picks_none()}</p> }
+            if total == 0 { <p role="status">{t.picks_none()}</p> }
             if printing {
-                <Sheet t={t} rows={shown} />
+                <Sheet t={t} rows={&shown} />
             } else if pictures {
                 <div class={Pictures}>
-                    for row in shown {
+                    for row in &shown {
                         <article class={Panel}>
                             <img
                                 class={Photo}
@@ -378,7 +377,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                             </tr>
                         </thead>
                         <tbody>
-                            for row in shown {
+                            for row in &shown {
                                 <tr>
                                     <th scope="row">
                                         {t.picks_shelf(pilot::PicksShelf{location:&row.location_code,bin:&row.bin})}
@@ -403,10 +402,10 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     </table>
                 </Table>
             }
-            if !printing && matching.len() > PAGE {
+            if !printing && total > PAGE {
                 <div class={Tools}>
                     <span>
-                        {t.picks_showing(pilot::PicksShowing{from:start + 1,to:end,total:matching.len()})}
+                        {t.picks_showing(pilot::PicksShowing{from:start + 1,to:end,total})}
                     </span>
                     if start > 0 {
                         <button
@@ -418,7 +417,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                             {t.picks_previous()}
                         </button>
                     }
-                    if end < matching.len() {
+                    if end < total {
                         <button
                             class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
                             type="submit"
@@ -490,7 +489,7 @@ fn Sheet<'a>(t: Pilot, rows: &'a [&'a Row]) -> impl Render {
                         }
                         <tr>
                             <td><span class={Tick}></span></td>
-                            <td><Identity t={t} row={*row} /></td>
+                            <td><Identity t={t} row={row} /></td>
                             <td>
                                 <CellLabel>{t.picks_needed()}</CellLabel>
                                 {row.quantity}

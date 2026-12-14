@@ -1,7 +1,7 @@
 // @ts-check
 
-/** A count the picker changed from the one the page was drawn with. @param {Element | undefined} field */
-const changed = (field) => field instanceof HTMLInputElement && field.value !== field.defaultValue;
+/** A count the picker changed from the one the page was drawn with. @param {HTMLInputElement | undefined} field */
+const changed = (field) => field !== undefined && field.value !== field.defaultValue;
 
 /**
  * Saves counts as they change. A save sends only the rows changed since the page was drawn; the
@@ -9,14 +9,13 @@ const changed = (field) => field instanceof HTMLInputElement && field.value !== 
  * in the redrawn form unsaved, so it is saved once the form is in, unless the server refused the
  * earlier save because the counts changed elsewhere (`hold`): the picker sees the latest first.
  * @param {HTMLFormElement} form @param {AbortSignal} signal @param {string} hold
- * @param {string} row @param {string} label @param {string} picked @param {string} missing
+ * @param {HTMLInputElement[]} rows @param {HTMLInputElement[]} labels
+ * @param {HTMLInputElement[]} picked @param {HTMLInputElement[]} missing
  */
-export function autosave(form, signal, hold, row, label, picked, missing) {
+export function autosave(form, signal, hold, rows, labels, picked, missing) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   const cancel = () => clearTimeout(timer);
-  /** @param {string} name */
-  const fields = (name) => Array.from(form.elements).filter((el) => el instanceof HTMLInputElement && el.name === name);
   const save = () => {
     cancel();
     timer = setTimeout(() => {
@@ -31,16 +30,17 @@ export function autosave(form, signal, hold, row, label, picked, missing) {
     },
     { signal },
   );
+  const columns = [rows, labels, picked, missing];
   form.addEventListener(
     "formdata",
     (event) => {
-      const counts = fields(missing);
-      const keep = fields(picked).map((field, index) => changed(field) || changed(counts[index]));
+      const keep = picked.map((field, index) => changed(field) || changed(missing[index]));
       const data = event.formData;
-      const all = [row, label, picked, missing].map((name) => data.getAll(name));
+      const names = columns.map((fields) => fields[0]?.name ?? "");
+      const all = names.map((name) => data.getAll(name));
       // Not the rows this page drew (a field added since): send them all, as without the script.
-      if (all.some((values) => values.length !== keep.length)) return;
-      [row, label, picked, missing].forEach((name, at) => {
+      if (keep.length === 0 || all.some((values) => values.length !== keep.length)) return;
+      names.forEach((name, at) => {
         data.delete(name);
         all[at]?.forEach((value, index) => keep[index] && data.append(name, value));
       });
@@ -49,7 +49,7 @@ export function autosave(form, signal, hold, row, label, picked, missing) {
   );
   form.addEventListener("submit", cancel, { signal });
   signal.addEventListener("abort", cancel, { once: true });
-  if (hold !== "hold" && [...fields(picked), ...fields(missing)].some(changed)) save();
+  if (hold !== "hold" && [...picked, ...missing].some(changed)) save();
 }
 
 /** @param {HTMLFormElement} form @param {AbortSignal} signal @param {string} seconds */
