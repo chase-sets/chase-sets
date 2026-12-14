@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::{
     api::{ApiError, Method, segment},
-    app::{SUPPORT_VIEW, Shared, read_failed},
+    app::{SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed},
     auth::{Shipper, Viewer},
     text::Pilot,
     views::{Layout, PickNotice, PickPage},
@@ -35,6 +35,8 @@ pub struct PickInput {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ready {
+    #[serde(default)]
+    pub needs_owner: bool,
     pub blocked_count: u64,
     pub order_count: u64,
     pub quantity: u64,
@@ -147,7 +149,9 @@ async fn ready(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap,
     };
     if response.status().is_success() {
         return match response.json().await {
-            Ok(page) => show(req, viewer, input, &Screen::Ready(page, viewer.actor.can(SUPPORT_VIEW))),
+            Ok(page) => {
+                show(req, viewer, input, &Screen::Ready(page, viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE)))
+            }
             Err(error) => read_failed(req, Some(viewer), error.into(), None),
         };
     }

@@ -63,8 +63,6 @@ const OPEN: &str = "open-support-request";
 #[derive(Clone, Debug, Default, Deserialize, Serialize, Route)]
 #[route(query)]
 pub struct Ask {
-    #[serde(rename = "channelOrder")]
-    pub channel_order: Option<String>,
     #[serde(rename = "orderId")]
     pub order_id: Option<String>,
     pub flow: Option<String>,
@@ -609,7 +607,6 @@ mod tests {
     fn the_intake_keeps_to_the_order_and_its_partys_flows() {
         let flows = [flow("damaged", "buyer", Some("buyer")), flow("late", "buyer", None), flow("cannot", "seller", None)];
         let ask = |step: &str, lines: &[&str], flow: Option<&str>| Ask {
-            channel_order: None,
             order_id: Some("ord_1".to_owned()),
             step: Some(step.to_owned()),
             line: lines.iter().map(|l| (*l).to_owned()).collect(),

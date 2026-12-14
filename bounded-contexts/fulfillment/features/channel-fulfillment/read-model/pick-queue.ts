@@ -47,8 +47,18 @@ export async function readyQueue(
   const read = async () =>
     ids.length
       ? (
-          await db.query<{ summary: Summary | null; id: string }>(
-            `SELECT authority.pick_summary AS summary,channel_fulfillment_record_id AS id
+          await db.query<{ summary: Summary | null; id: string; in_scope?: boolean; failed?: boolean }>(
+            `SELECT authority.pick_summary AS summary,channel_fulfillment_record_id AS id,
+       pick_summary ? 'repairFailedAt' AS failed,
+       CASE WHEN $3::text[] IS NOT NULL AND (pick_summary IS NULL OR pick_summary ? 'repairFailedAt')
+         THEN EXISTS (
+           SELECT 1 FROM event_store_events created
+           CROSS JOIN LATERAL jsonb_array_elements(created.payload->'lines') line
+           WHERE created.stream_id='fulfillment.channel-fulfillment-record-' || authority.channel_fulfillment_record_id
+             AND created.event_type='fulfillment.channel-fulfillment-record.created'
+             AND created.tenant_id=authority.tenant_id AND created.for_account_id=authority.seller_account_id
+             AND (line->>'storageLocationId')=ANY($3::text[])
+         ) ELSE false END AS in_scope
      FROM fulfillment_channel_fulfillment_record_tenant_resolutions authority
      WHERE seller_account_id=$1 AND status='resolved' AND tenant_id IS NOT NULL
        AND channel_fulfillment_record_id=ANY($2::text[])
@@ -68,16 +78,25 @@ export async function readyQueue(
   // A rollback may have let an older worker checkpoint a creation after the ledgered backfill.
   // Repair one batch, then run the scope filter again. Never report a partially counted queue.
   let projected = await read();
-  const missing = projected.filter(({ summary }) => !summary);
+  const missing = projected.filter(({ summary, failed }) => !summary && !failed);
   if (missing.length) {
-    await db.query(projectPickSummary("repair"), [access.accountId, missing.slice(0, pageSize).map((row) => row.id)]);
+    const attempted = missing.slice(0, pageSize).map((row) => row.id);
+    await db.query(projectPickSummary("repair"), [access.accountId, attempted]);
+    // A failed summary is not usable work. Record it once so the next batch can advance.
+    const failures = await db.query<{ id: string }>(
+      `UPDATE fulfillment_channel_fulfillment_record_tenant_resolutions
+        SET pick_summary=jsonb_build_object('repairFailedAt',clock_timestamp())
+        WHERE seller_account_id=$1 AND channel_fulfillment_record_id=ANY($2::text[])
+          AND status='resolved' AND pick_summary IS NULL
+        RETURNING channel_fulfillment_record_id AS id`,
+      [access.accountId, attempted],
+    );
+    for (const { id } of failures.rows) console.warn("Pick summary could not be rebuilt.", { recordId: id });
     projected = await read();
   }
-  const rows = projected.filter((row): row is { summary: Summary; id: string } => row.summary !== null);
-  const pending = projected.filter((row) => !row.summary);
-  const attempted = new Set(missing.slice(0, pageSize).map((row) => row.id));
-  if (pending.some((row) => !attempted.has(row.id)) && pending.length < missing.length)
-    return { error: "pick_summary_catching_up" } as const;
+  const rows = projected.filter((row): row is { summary: Summary; id: string } => row.summary !== null && !row.failed);
+  const pending = projected.filter((row) => row.failed);
+  if (projected.some((row) => !row.summary && !row.failed)) return { error: "pick_summary_catching_up" } as const;
   const requests = rows.flatMap(({ summary }) =>
     summary.lines.map((line) => ({
       connectionId: summary.connectionId,
@@ -126,7 +145,6 @@ export async function readyQueue(
   if (pending.length) {
     const references = new Map(ready.map((order, index) => [ids[index], order.externalOrderReference]));
     for (const { id } of pending) {
-      if (attempted.has(id)) console.warn("Pick summary could not be rebuilt.", { recordId: id });
       // Without verified location facts we cannot disclose even an order reference to a restricted viewer.
       const externalOrderReference = references.get(id);
       if (access.locationScope === undefined && externalOrderReference)
@@ -172,5 +190,14 @@ export async function readyQueue(
     } else if (!nextCursor) nextCursor = tokens.token(items[pageSize - 1]!.recordId);
   }
   if (!after) return stale;
-  return { orderCount, blockedCount, quantity, items, blocked, nextCursor };
+  const needsOwner = access.locationScope !== undefined && pending.some((row) => row.in_scope);
+  return {
+    orderCount,
+    blockedCount,
+    quantity,
+    items,
+    blocked,
+    nextCursor,
+    ...(needsOwner ? { needsOwner: true } : {}),
+  };
 }
