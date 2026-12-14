@@ -1458,7 +1458,9 @@ describe("platform-worker category host wiring", () => {
     );
     expect(host).toContain('port: admittedHostPort(createProjectionSocket(search.socket, "search"), input.admission),');
     expect(host).toContain("const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}) };");
-    expect(host).toContain("startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });");
+    expect(host).toContain(
+      "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
+    );
     // Both dispatchers take the startup admission, so category and search passes share it.
     expect(host.split("control: input.control, admission, });")).toHaveLength(3);
   });
