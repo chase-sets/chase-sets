@@ -198,11 +198,20 @@ jobs:
           }
           NODE
 
-      - name: Upload the census
-        if: ${{ always() && steps.census.outcome != 'skipped' }}
+      - name: Upload the category census
+        if: ${{ always() && steps.census.outcome != 'skipped' && inputs.projection == 'category' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: discovery-${{ inputs.projection }}-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/discovery-${{ inputs.projection }}-census/discovery-${{ inputs.projection }}-decode-census.json
+          name: discovery-category-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/discovery-category-census/discovery-category-decode-census.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload the search census
+        if: ${{ always() && steps.census.outcome != 'skipped' && inputs.projection == 'search' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: discovery-search-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/discovery-search-census/discovery-search-decode-census.json
           if-no-files-found: error
           retention-days: 90
