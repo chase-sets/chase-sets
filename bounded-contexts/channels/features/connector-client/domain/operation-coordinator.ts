@@ -1045,6 +1045,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       }
       let pollWindowSeconds: number | undefined;
       let inventoryClear: true | undefined;
+      let restoredHold: StagedHold | undefined;
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
         if (input.reason === "unpair" || (await authority(input)) !== "paired-idle") break;
@@ -1085,11 +1086,13 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         if (body.reservation === null) {
           const inventory = response.headers.get("X-Channel-Inventory-Hold");
           if (inventory === "none") inventoryClear = true;
-          else if (inventory) {
+          else if (inventory !== null) {
             const [code, count, extra] = inventory.split(":");
             const reason = stagedHoldReasons.find((item) => item === code);
-            if (!reason || extra !== undefined || !count || !/^[1-9]\d{0,9}$/.test(count)) return refuse();
-            return { outcome: "ok", stagedHold: stagedHold(reason, Number(count)), pollWindowSeconds };
+            if (!reason || extra !== undefined || !count || !/^[1-9]\d{0,9}$/.test(count) || Number(count) > 2147483647)
+              return refuse();
+            restoredHold = stagedHold(reason, Number(count));
+            break;
           }
           const lease = response.headers.get("X-Channel-Required-Lease-Ms");
           if (lease === null) break;
@@ -1125,6 +1128,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return {
         outcome: remaining.reservations.some((row) => row.phase !== "acked") ? "unknown" : "ok",
         ...(inventoryClear ? { inventoryClear } : {}),
+        ...(restoredHold ? { stagedHold: restoredHold } : {}),
         ...(pollWindowSeconds === undefined ? {} : { pollWindowSeconds }),
       };
     } catch (error) {

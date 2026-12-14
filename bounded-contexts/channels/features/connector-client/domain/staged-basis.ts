@@ -17,7 +17,8 @@ import {
 // schema and independent completeness discriminator, never a count inferred from CSV.
 export type StagedBasisReader = Readonly<{
   url: string;
-  // Only a new, seller-local sign-in event, never a poll of the provider or its credentials.
+  // Fixture only: the released extension has no live sign-in event. A future
+  // qualified adapter may consume a seller-local event, never credentials.
   takeSignInRecovery?(): boolean;
   inspect(headers: Headers): Readonly<{
     connectionId: string;
@@ -29,7 +30,10 @@ export type StagedBasisReader = Readonly<{
 
 const holds = {
   unavailable: ["Chase Sets couldn't check TCGplayer inventory.", "We'll retry automatically."],
-  signIn: ["TCGplayer needs you to sign in.", "Sign in to TCGplayer to resume syncing."],
+  signIn: [
+    "TCGplayer needs you to sign in.",
+    "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
+  ],
   overflow: [
     "Your TCGplayer inventory is larger than Chase Sets can sync automatically yet.",
     "We'll leave your prices and quantities as they are. No action is needed.",

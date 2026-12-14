@@ -91,8 +91,18 @@ export function createConnectorTransport(
         async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
-          if (signedIn && dispatchWindows && authority.connectionState === "active")
-            await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
+          if (signedIn && dispatchWindows && authority.connectionState === "active") {
+            // This fixture hint is not proof of sign-in. Only release retry timing,
+            // never dispatch pacing, and never more than once per five minutes.
+            const admitted = await db.query(
+              `UPDATE channel_connector_pairings SET inventory_recovery_after=$3::timestamptz + interval '5 minutes'
+               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired'
+                 AND (inventory_recovery_after IS NULL OR inventory_recovery_after <= $3)
+               RETURNING pairing_id`,
+              [input.connectionId, authority.pairingId, at],
+            );
+            if (admitted.rows.length) await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
+          }
           await recordConnectorHeartbeat(db, {
             connectionId: input.connectionId,
             pairingId: authority.pairingId,
