@@ -77,8 +77,12 @@ describe("ebay-account-deletion-consumer-match", () => {
     const r = f.runtime();
     const target = await f.connect(r);
     await f.record();
-    const omission = vi.spyOn(r.feed, "disconnectChannelConnectionInTransaction").mockImplementation(async () => {
-      const { state, version } = await loadOwned(r.eventStore, owner, target.connectionId);
+    const omission = vi.spyOn(r.feed, "disconnectChannelConnectionInTransaction").mockImplementation(async (db) => {
+      const { state, version } = await loadOwned(
+        { readStream: (input) => r.eventStore.readStreamInTransaction(db, input) },
+        owner,
+        target.connectionId,
+      );
       return { state, version, newEvents: [], storedEvents: [] };
     });
     try {
