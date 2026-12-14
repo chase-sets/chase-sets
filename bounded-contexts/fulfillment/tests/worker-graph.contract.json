@@ -33,6 +33,56 @@
       "order": 10
     },
     {
+      "subscriptionName": "fulfillment.channel-observation-subscription",
+      "handlerKind": "projection",
+      "projectionName": "fulfillment-channel-observation-subscription",
+      "sourceContextName": "channels",
+      "targetContextName": "fulfillment",
+      "subscriptionVersion": 1,
+      "checkpointKey": "fulfillment-channel-observation-subscription:channels:v1",
+      "handlers": {
+        "channels.order-fulfillment-observation.accepted": "<function>",
+        "channels.order-fulfillment-observation.status-changed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "channels.order-fulfillment-observation.accepted",
+        "channels.order-fulfillment-observation.status-changed"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 50
+    },
+    {
+      "subscriptionName": "fulfillment.fulfillment-channel-record-projection",
+      "handlerKind": "projection",
+      "projectionName": "fulfillment-channel-record-projection",
+      "sourceContextName": "fulfillment",
+      "targetContextName": "fulfillment",
+      "subscriptionVersion": 1,
+      "checkpointKey": "fulfillment-channel-record-projection:fulfillment:v1",
+      "handlers": {
+        "fulfillment.channel-fulfillment-record.created": "<function>",
+        "fulfillment.channel-fulfillment-record.quarantined": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "fulfillment.channel-fulfillment-record.created",
+        "fulfillment.channel-fulfillment-record.quarantined"
+      ],
+      "streamPrefixes": ["fulfillment."],
+      "order": 3
+    },
+    {
       "subscriptionName": "fulfillment.order-group-admission-subscription",
       "handlerKind": "projection",
       "projectionName": "fulfillment-order-group-admission-subscription",
@@ -181,7 +231,6 @@
       "subscriptionVersion": 1,
       "checkpointKey": "fulfillment-shipment-projection:fulfillment:v1",
       "handlers": {
-        "fulfillment.channel-fulfillment-record.created": "<function>",
         "fulfillment.shipment.created": "<function>",
         "fulfillment.shipment.packing-started": "<function>",
         "fulfillment.shipment.packing-line-confirmed": "<function>",
@@ -206,7 +255,6 @@
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
-        "fulfillment.channel-fulfillment-record.created",
         "fulfillment.shipment.cancellation-conflict-recorded",
         "fulfillment.shipment.cancelled",
         "fulfillment.shipment.created",
@@ -310,6 +358,30 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 10
+    },
+    {
+      "subscriptionName": "fulfillment.channel-observation-subscription",
+      "handlerKind": "projection",
+      "sourceContextName": "channels",
+      "projectionName": "fulfillment-channel-observation-subscription",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "channels.order-fulfillment-observation.accepted": "<function>",
+        "channels.order-fulfillment-observation.status-changed": "<function>"
+      },
+      "eventTypes": [
+        "channels.order-fulfillment-observation.accepted",
+        "channels.order-fulfillment-observation.status-changed"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 50
     },
     {
       "subscriptionName": "fulfillment.order-group-admission-subscription",

@@ -37,6 +37,7 @@ import {
   transitionPostageOperation,
 } from "../read-model/postage-operation-authority";
 import { buildFulfillmentShipmentProjectionHandlers } from "../read-model/projection";
+import { buildChannelRecordProjectionHandlers } from "../../channel-fulfillment/read-model/projection";
 import { createFulfillmentShipmentRuntime } from "./runtime";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -409,7 +410,10 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
   });
 
   it("keeps Shipment and Channel Fulfillment Record authority quarantined after any identity conflict", async () => {
-    const handlers = buildFulfillmentShipmentProjectionHandlers(pool);
+    const handlers = {
+      ...buildFulfillmentShipmentProjectionHandlers(pool),
+      ...buildChannelRecordProjectionHandlers(pool),
+    };
     const recordCreated = {
       type: "fulfillment.channel-fulfillment-record.created",
       tenantId: "tnt_1",

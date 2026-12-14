@@ -84,12 +84,14 @@
     "bounded-contexts/fulfillment/features/seller-checkout-readiness/ui/localization/locales/en.ts"
   ],
   "ownedNouns": [
+    "channel-fulfillment-record",
     "shipment",
     "return-shipment"
   ],
   "streamPrefix": "fulfillment.",
   "apiBasePath": "/api/marketplace",
   "slices": [
+    "channel-fulfillment",
     "shipments",
     "return-shipments",
     "seller-checkout-readiness"
@@ -114,6 +116,20 @@
     "ordering"
   ],
   "eventSubscriptions": [
+    {
+      "sourceContextName": "channels",
+      "projectionName": "fulfillment-channel-observation-subscription",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "channels.order-fulfillment-observation.accepted",
+        "channels.order-fulfillment-observation.status-changed"
+      ],
+      "order": 50,
+      "projectionHandlerSetNames": [
+        "fulfillment-channel-observation-subscription"
+      ]
+    },
     {
       "sourceContextName": "ordering",
       "projectionName": "fulfillment-order-group-admission-subscription",
@@ -198,6 +214,27 @@
   ],
   "projectionGroups": [
     {
+      "projectionName": "fulfillment-channel-observation-subscription",
+      "sourceContextNames": [
+        "channels"
+      ],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "fulfillment-channel-record-projection",
+      "sourceContextNames": [
+        "fulfillment"
+      ],
+      "ownedTables": [
+        "fulfillment_channel_fulfillment_record_tenant_resolutions"
+      ],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
       "projectionName": "fulfillment-order-group-admission-subscription",
       "sourceContextNames": [
         "ordering"
@@ -266,8 +303,7 @@
         "fulfillment_label_address_override_audit_pages",
         "fulfillment_postage_label_operations",
         "fulfillment_postage_provider_events",
-        "fulfillment_shipment_tenant_resolutions",
-        "fulfillment_channel_fulfillment_record_tenant_resolutions"
+        "fulfillment_shipment_tenant_resolutions"
       ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
@@ -288,6 +324,21 @@
     }
   ],
   "hostPorts": [
+    {
+      "portName": "postagePolicyResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read Ordering's active postage policy when a channel record is first committed."
+    },
+    {
+      "portName": "productMeasureResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read Catalog product measurements for the accepted sale lines."
+    },
+    {
+      "portName": "storageLocationShipFromResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read Inventory's seller-scoped sale location, including archived locations."
+    },
     {
       "portName": "operatorAuthority",
       "providedBy": "platform-api",
@@ -1023,6 +1074,13 @@
     }
   ],
   "directoryIntent": {
+    "channel-fulfillment": {
+      "classification": "slice",
+      "purpose": "Own seller-private packing records and their postage identity for accepted channel sales.",
+      "expectedConsumers": [
+        "Internal fulfillment module composition"
+      ]
+    },
     "shipments": {
       "classification": "slice",
       "purpose": "Own shipments feature behavior, read models, and UI contracts for the fulfillment context.",
@@ -1058,7 +1116,8 @@
       "classification": "support",
       "purpose": "Provide reusable runtime-support assets shared by fulfillment-owned features and composition seams.",
       "expectedConsumers": [
-        "seller-checkout-readiness"
+        "channel-fulfillment",
+        "shipments"
       ]
     },
     "seed-support": {

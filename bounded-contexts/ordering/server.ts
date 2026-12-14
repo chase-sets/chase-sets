@@ -1,3 +1,4 @@
+export { getActivePolicy } from "./features/postage-policies/api/runtime";
 export { createOrderingRequestApiClient, OrderingApiError } from "./support/request-support/api-client";
 export type { CheckoutFulfillmentPreview, PurchaseDetail, SaleDetail } from "./support/request-support/api-client";
 export { createMountedOrderingApiBindings } from "./support/runtime-support/mounted-api-bindings";

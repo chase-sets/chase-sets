@@ -50,6 +50,7 @@ import {
   catalogApiPermissionMiddleware,
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
+  listResolvedProductMeasuresByProductIds,
   readCatalogProviderReadiness,
   type CatalogOperatorAuthority,
 } from "@chase-sets/catalog/server";
@@ -72,6 +73,7 @@ import {
   createInventorySavedListImportBatchCreator,
   createInventoryStockAuthorityForPool,
   createStorageLocationAuthorityBinding,
+  getStorageLocation,
   createImportResolutionAttentionSourceFromReadModel,
   createInventoryHoldCleanupAuthorityForPool,
   createInventoryItemGradedCardAuthority,
@@ -79,6 +81,7 @@ import {
 } from "@chase-sets/inventory/server";
 import {
   createOrderingInventoryCleanupAuthorityCapability,
+  getActivePolicy,
   createMountedOrderingApiBindings,
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
@@ -89,6 +92,7 @@ import {
   createSellerShippingSetupServices,
   createSellerCheckoutReadinessReader,
   createFulfillmentShipmentGroupAdmissionAuthority,
+  type ChannelPackagePlanPorts,
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
 } from "@chase-sets/fulfillment/server";
@@ -449,6 +453,13 @@ export function createPlatformApiHost(
       inventoryDraftListingConsumer,
       draftListingDelivery: inventoryDraftListingConsumer,
       ...options.hostPorts,
+      ...(catalogPool && orderingPool && inventoryPool
+        ? ({
+            postagePolicyResolver: () => getActivePolicy(orderingPool),
+            productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(catalogPool, ids),
+            storageLocationShipFromResolver: (id, seller) => getStorageLocation(inventoryPool, id, seller),
+          } satisfies ChannelPackagePlanPorts)
+        : {}),
       ...(marketplacePool ? { pricingPredicateConsumerPool: marketplacePool } : {}),
       ...(listingTargets
         ? {

@@ -1,0 +1,55 @@
+{
+  "projectionGroups": [
+    {
+      "projectionName": "fulfillment-channel-observation-subscription",
+      "sourceContextNames": ["channels"],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "fulfillment-channel-record-projection",
+      "sourceContextNames": ["fulfillment"],
+      "ownedTables": ["fulfillment_channel_fulfillment_record_tenant_resolutions"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    }
+  ],
+  "hostPorts": [
+    {
+      "portName": "postagePolicyResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read Ordering's active postage policy when a channel record is first committed."
+    },
+    {
+      "portName": "productMeasureResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read Catalog product measurements for the accepted sale lines."
+    },
+    {
+      "portName": "storageLocationShipFromResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read Inventory's seller-scoped sale location, including archived locations."
+    }
+  ],
+  "eventSubscriptions": [
+    {
+      "sourceContextName": "channels",
+      "projectionName": "fulfillment-channel-observation-subscription",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "channels.order-fulfillment-observation.accepted",
+        "channels.order-fulfillment-observation.status-changed"
+      ],
+      "order": 50,
+      "projectionHandlerSetNames": ["fulfillment-channel-observation-subscription"]
+    }
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own seller-private packing records and their postage identity for accepted channel sales.",
+    "expectedConsumers": ["Internal fulfillment module composition"]
+  }
+}
