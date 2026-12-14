@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "@chase-sets/typescript-compiler-api";
 import * as validation from "../../outbound-sync/domain/validation";
+import * as outboundContracts from "../../outbound-sync/domain/contracts";
 import * as protocol from "../domain/operation-protocol";
 import * as journal from "../integrations/connector-indexeddb";
 import * as retention from "../domain/raw-export-record";
@@ -10,6 +11,7 @@ import * as execution from "../domain/order-pull-execution";
 import * as liveExportExecution from "../domain/live-export-execution";
 import * as liveExportHandoff from "../domain/live-export-handoff";
 import * as stagedImport from "../domain/staged-import-dispatch";
+import * as stagedBasis from "../domain/staged-basis";
 import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
 import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
@@ -47,6 +49,8 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       clearTimeout,
       crypto: globalThis.crypto,
       require: (specifier: string) => {
+        if (specifier === "./staged-basis") return stagedBasis;
+        if (specifier === "../../outbound-sync/domain/contracts") return outboundContracts;
         if (!Object.hasOwn(dependencies, specifier)) throw new Error(`coordinator-mutant-import-unbound: ${specifier}`);
         return dependencies[specifier];
       },

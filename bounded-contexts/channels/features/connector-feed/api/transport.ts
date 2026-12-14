@@ -1,6 +1,7 @@
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
+import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
 import { connectorJournalMemberLimit, type OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import { ConnectorPairingError, type ConnectorIdentity } from "../domain/contracts";
 import type { ConnectorPolicy } from "../domain/policy";
@@ -46,7 +47,13 @@ export function createConnectorTransport(
   return {
     resolveTransportPolicy: policy,
     readAdmittedConnectorInboundEvents: createConnectorInboundReader(deps.db),
-    async claim(input: RequestAuthority, value: unknown, identify: Identify, dispatchWindows = false) {
+    async claim(
+      input: RequestAuthority,
+      value: unknown,
+      identify: Identify,
+      dispatchWindows = false,
+      signedIn = false,
+    ) {
       assertConnectorClaim(value);
       const admittedPolicy = await snapshot();
       const resolved = admittedPolicy.value;
@@ -84,6 +91,18 @@ export function createConnectorTransport(
         async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
+          if (signedIn && dispatchWindows && authority.connectionState === "active") {
+            // This fixture hint is not proof of sign-in. Only release retry timing,
+            // never dispatch pacing, and never more than once per five minutes.
+            const admitted = await db.query(
+              `UPDATE channel_connector_pairings SET inventory_recovery_after=$3::timestamptz + interval '5 minutes'
+               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired'
+                 AND (inventory_recovery_after IS NULL OR inventory_recovery_after <= $3)
+               RETURNING pairing_id`,
+              [input.connectionId, authority.pairingId, at],
+            );
+            if (admitted.rows.length) await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
+          }
           await recordConnectorHeartbeat(db, {
             connectionId: input.connectionId,
             pairingId: authority.pairingId,
@@ -92,6 +111,7 @@ export function createConnectorTransport(
             policyIdentity,
           });
           return {
+            accountId: authority.accountId,
             accessExpiresAtMs,
             paused: authority.connectionState === "paused",
             pairingId: authority.pairingId,
@@ -126,6 +146,17 @@ export function createConnectorTransport(
             });
       if (!reservation && !admission.paused && insufficient())
         return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
+      if (!reservation && value.capabilities?.some((kind) => ["publish", "update", "delist"].includes(kind))) {
+        const [hold] = await readStagedHolds(deps.db, {
+          accountId: admission.accountId,
+          connectionId: input.connectionId,
+        });
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
+        };
+      }
       return { reservation, pollWindowSeconds: resolved.pollWindowSeconds };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {

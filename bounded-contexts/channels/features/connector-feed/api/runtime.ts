@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
 import { changeConnectorLivenessPairing } from "../read-model/liveness";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
@@ -451,12 +452,19 @@ export function createConnectorFeedRuntime(
   }
   async function exchange(input: unknown, identify: Identify = ignoreIdentity) {
     const exchanged = await oauth().exchange(input);
-    const authority = await readAuthority({
+    const scope = {
       accountId: exchanged.grant.accountId,
       connectionId: exchanged.grant.connectionId,
+    };
+    const authority = await transact(scope, async (db, state) => {
+      const current = await readAuthorityLocked(db, scope, state);
+      if (current.inbound !== "live" || current.grant?.grantId !== exchanged.grant.grantId)
+        throw new ConnectorPairingError("invalid-credential");
+      const paired =
+        input && typeof input === "object" && "grant_type" in input && input.grant_type === "authorization_code";
+      await retryAfterConnectorRecovery(db, scope.connectionId, now().toISOString(), paired ? "paired" : "refresh");
+      return current;
     });
-    if (authority.inbound !== "live" || authority.grant?.grantId !== exchanged.grant.grantId)
-      throw new ConnectorPairingError("invalid-credential");
     identify({ connectionId: authority.connectionId, pairingId: authority.pairingId });
     return { ...exchanged.tokens, connection_id: authority.connectionId };
   }
