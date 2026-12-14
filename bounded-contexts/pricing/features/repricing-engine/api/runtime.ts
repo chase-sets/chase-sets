@@ -4,7 +4,7 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, withRowLease, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { moneyToCents } from "@chase-sets/primitives/money";
@@ -35,6 +35,7 @@ import {
   type RepricingRoundDirection,
 } from "../domain/fact";
 import { buildRepricingEvaluationProjectionHandlers } from "../read-model/projection";
+import { pricingProductRoundLeaseTable } from "../read-model/schema";
 import { repricingEnginePolicy, type RepricingEnginePolicyValue } from "../domain/policy";
 import {
   getRepricingProductForListing,
@@ -435,39 +436,41 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
   };
 }
 
+// The admitted round renews its product lease every third of this TTL while it runs.
+const PRODUCT_ROUND_LEASE_TTL_MS = 30_000;
+const PRODUCT_ROUND_LEASE_POLL_MS = 250;
+
 async function executeProductRound(
   afterAdmission: () => Promise<void>,
-  ...args: Parameters<typeof executeAdmittedProductRound>
+  ...[deps, factCodec, job, input, policy]: Parameters<typeof executeAdmittedProductRound>
 ): Promise<RepricingEvaluationJobResult> {
-  const [deps, , job] = args;
-  const lockKey = JSON.stringify(["pricing:product-round", job.payload.catalogItemId, job.payload.productId]);
-  const lockClient = await deps.db.connect();
-  let lockHeld = false;
-  let failed = false;
-  let releaseError: unknown;
-  try {
-    await lockClient.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [lockKey]);
-    lockHeld = true;
-    await afterAdmission();
-    // Admission precedes input/freeze reads and lasts through commands, state and facts.
-    return await executeAdmittedProductRound(...args);
-  } catch (error) {
-    failed = true;
-    releaseError = error;
-    throw error;
-  } finally {
-    try {
-      if (lockHeld) {
-        await lockClient.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lockKey]);
-      }
-    } catch (error) {
-      releaseError = error;
-      if (!failed) throw error;
-    } finally {
-      // An uncertain lock session must be discarded, never returned to the pool.
-      lockClient.release(releaseError);
-    }
-  }
+  // Rounds commit intermediate writes and call Marketplace, so a row lease, not one transaction, admits a single
+  // round per product. Admission precedes input/freeze reads and lasts through commands, state and facts.
+  return withRowLease(
+    deps.db,
+    {
+      table: pricingProductRoundLeaseTable,
+      key: JSON.stringify(["pricing:product-round", job.payload.catalogItemId, job.payload.productId]),
+      ttlMs: PRODUCT_ROUND_LEASE_TTL_MS,
+      pollIntervalMs: PRODUCT_ROUND_LEASE_POLL_MS,
+    },
+    async (lease) => {
+      await afterAdmission();
+      return executeAdmittedProductRound(
+        deps,
+        factCodec,
+        job,
+        {
+          ...input,
+          throwIfLeaseLost: () => {
+            input.throwIfLeaseLost?.();
+            lease.throwIfLost();
+          },
+        },
+        policy,
+      );
+    },
+  );
 }
 
 async function executeAdmittedProductRound(

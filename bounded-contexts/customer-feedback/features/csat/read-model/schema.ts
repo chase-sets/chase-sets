@@ -1,4 +1,8 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import { rowLeaseTableSql } from "@chase-sets/event-core-postgres";
+
+/** One row lease admits a single response retention batch at a time. */
+export const customerFeedbackRetentionLeaseTable = "customer_feedback_retention_leases";
 
 export const csatInvitationProjectionSchemaSql = `
 CREATE TABLE IF NOT EXISTS customer_feedback_csat_outcome_facts (
@@ -239,6 +243,8 @@ CREATE TABLE IF NOT EXISTS customer_feedback_retention_runs (
   updated_at timestamptz NOT NULL,
   completed_at timestamptz NULL
 );
+
+${rowLeaseTableSql(customerFeedbackRetentionLeaseTable)};
 `;
 
 export const csatAdminExportSchemaMigrations: readonly BcSchemaMigration[] = [

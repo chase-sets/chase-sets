@@ -1,6 +1,10 @@
 import { durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-store";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import { rowLeaseTableSql } from "@chase-sets/event-core-postgres";
 import { pricingListingOutcomeSchemaSql, pricingRepricingDigestSchemaSql } from "./migrations";
+
+/** One row lease per product admits a single repricing round at a time. */
+export const pricingProductRoundLeaseTable = "pricing_repricing_product_round_leases";
 
 const shippingApplicationSql = `ALTER TABLE pricing_repricing_listing_outcomes
   ADD COLUMN IF NOT EXISTS shipping_application jsonb NULL`;
@@ -86,6 +90,8 @@ CREATE TABLE IF NOT EXISTS pricing_repricing_daily_sweep_cursor (
   completed boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL
 );
+
+${rowLeaseTableSql(pricingProductRoundLeaseTable)};
 `;
 
 export const pricingRepricingEngineSchemaMigrations: readonly BcSchemaMigration[] = [

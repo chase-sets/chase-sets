@@ -1,8 +1,9 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { tryWithRowLease, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { createCsatInvitationRuntime } from "../../csat/api/runtime";
+import { customerFeedbackRetentionLeaseTable } from "../../csat/read-model/schema";
 import {
   customerFeedbackPrivacyPolicyVersion,
   customerFeedbackRetentionPolicy,
@@ -10,6 +11,9 @@ import {
 } from "../domain/policy";
 
 type InvitationsRuntime = ReturnType<typeof createCsatInvitationRuntime>;
+
+// Outlasts one bounded batch step; the running batch renews it until it finishes.
+const retentionLeaseTtlMs = 60_000;
 
 export type CustomerFeedbackRetentionMode = "preview" | "execute";
 export type CustomerFeedbackRetentionBatchInput = Readonly<{
@@ -192,40 +196,56 @@ async function runRetentionBatch(
   const mode = batch.mode;
   const now = batch.now ?? new Date().toISOString();
   const batchLimit = Math.max(1, Math.min(batch.batchLimit ?? 100, 500));
-  const client = await pool.connect();
-  let lockAcquired = false;
-  try {
-    const lock = await client.query<{ acquired: boolean }>(
-      `SELECT pg_try_advisory_lock(hashtextextended('customer-feedback:response-retention', 0)) AS acquired`,
-    );
-    lockAcquired = lock.rows[0]?.acquired === true;
-    if (!lockAcquired) throw new Error("Customer Feedback response retention is already running.");
+  // Each redaction commits on its own, so a row lease rather than one transaction admits a single batch.
+  const admitted = await tryWithRowLease(
+    pool,
+    { table: customerFeedbackRetentionLeaseTable, key: "response-retention", ttlMs: retentionLeaseTtlMs },
+    (lease) =>
+      runAdmittedRetentionBatch(
+        pool,
+        invitations,
+        policies,
+        { runId, mode, now, batchLimit },
+        context,
+        lease.throwIfLost,
+      ),
+  );
+  if (!admitted.acquired) throw new Error("Customer Feedback response retention is already running.");
+  return admitted.value;
+}
 
-    await client.query(
-      `INSERT INTO customer_feedback_retention_runs
+async function runAdmittedRetentionBatch(
+  db: PgQueryable,
+  invitations: InvitationsRuntime,
+  policies: Pick<PolicyRuntime, "resolvePolicy"> | undefined,
+  batch: Readonly<{ runId: string; mode: CustomerFeedbackRetentionMode; now: string; batchLimit: number }>,
+  context: EventStoreContext,
+  throwIfLeaseLost: () => void,
+): Promise<CustomerFeedbackRetentionBatchResult> {
+  const { runId, mode, now, batchLimit } = batch;
+  await db.query(
+    `INSERT INTO customer_feedback_retention_runs
          (run_id, policy_version, data_class, mode, state, started_at, updated_at)
        VALUES ($1, $2, 'response-content', $3, 'running', $4, $4)
        ON CONFLICT (run_id) DO NOTHING`,
-      [runId, customerFeedbackPrivacyPolicyVersion, mode, now],
-    );
-    const run = await client.query<{ cursor_invitation_id: string | null }>(
-      `SELECT cursor_invitation_id FROM customer_feedback_retention_runs
+    [runId, customerFeedbackPrivacyPolicyVersion, mode, now],
+  );
+  const run = await db.query<{ cursor_invitation_id: string | null }>(
+    `SELECT cursor_invitation_id FROM customer_feedback_retention_runs
        WHERE run_id = $1 AND policy_version = $2 AND mode = $3`,
-      [runId, customerFeedbackPrivacyPolicyVersion, mode],
-    );
-    if (!run.rows[0]) throw new Error("Retention run id belongs to a different policy version or mode.");
+    [runId, customerFeedbackPrivacyPolicyVersion, mode],
+  );
+  if (!run.rows[0]) throw new Error("Retention run id belongs to a different policy version or mode.");
 
-    const retention = policies
-      ? (await policies.resolvePolicy(customerFeedbackRetentionPolicy, { at: now })).value
-      : customerFeedbackRetentionPolicy.defaultValue;
-    const responseCutoff = new Date(
-      Date.parse(now) - retention.responseContentDays * 24 * 60 * 60 * 1_000,
-    ).toISOString();
-    const candidates = await client.query<{
-      invitation_id: string;
-      privacy_hold: { releasedAt?: string | null } | null;
-    }>(
-      `SELECT invitation_id, privacy_hold
+  const retention = policies
+    ? (await policies.resolvePolicy(customerFeedbackRetentionPolicy, { at: now })).value
+    : customerFeedbackRetentionPolicy.defaultValue;
+  const responseCutoff = new Date(Date.parse(now) - retention.responseContentDays * 24 * 60 * 60 * 1_000).toISOString();
+  const candidates = await db.query<{
+    invitation_id: string;
+    privacy_hold: { releasedAt?: string | null } | null;
+  }>(
+    `SELECT invitation_id, privacy_hold
        FROM customer_feedback_csat_invitations
        WHERE submitted_at < $1::timestamptz
          AND response_content_redacted_at IS NULL
@@ -233,41 +253,43 @@ async function runRetentionBatch(
          AND ($2::text IS NULL OR invitation_id > $2)
        ORDER BY invitation_id ASC
        LIMIT $3`,
-      [responseCutoff, run.rows[0].cursor_invitation_id, batchLimit],
-    );
+    [responseCutoff, run.rows[0].cursor_invitation_id, batchLimit],
+  );
 
-    let redactedCount = 0;
-    let heldCount = 0;
-    let errorCount = 0;
-    for (const candidate of candidates.rows) {
-      if (candidate.privacy_hold && candidate.privacy_hold.releasedAt == null) {
-        heldCount += 1;
-        continue;
-      }
-      if (mode === "preview") continue;
-      try {
-        await invitations.executePrivacyByInvitationId(
-          candidate.invitation_id,
-          {
-            type: "RedactCsatResponse",
-            scope: "all-sensitive",
-            reason: "retention-schedule-elapsed",
-            actorId: "customer-feedback-retention",
-            idempotencyKey: `${customerFeedbackPrivacyPolicyVersion}:${candidate.invitation_id}`,
-            redactedAt: now,
-          },
-          context,
-        );
-        redactedCount += 1;
-      } catch {
-        errorCount += 1;
-      }
+  let redactedCount = 0;
+  let heldCount = 0;
+  let errorCount = 0;
+  for (const candidate of candidates.rows) {
+    if (candidate.privacy_hold && candidate.privacy_hold.releasedAt == null) {
+      heldCount += 1;
+      continue;
     }
+    if (mode === "preview") continue;
+    throwIfLeaseLost();
+    try {
+      await invitations.executePrivacyByInvitationId(
+        candidate.invitation_id,
+        {
+          type: "RedactCsatResponse",
+          scope: "all-sensitive",
+          reason: "retention-schedule-elapsed",
+          actorId: "customer-feedback-retention",
+          idempotencyKey: `${customerFeedbackPrivacyPolicyVersion}:${candidate.invitation_id}`,
+          redactedAt: now,
+        },
+        context,
+      );
+      redactedCount += 1;
+    } catch {
+      errorCount += 1;
+    }
+  }
 
-    const cursorInvitationId = candidates.rows.at(-1)?.invitation_id ?? run.rows[0].cursor_invitation_id;
-    const state = candidates.rows.length < batchLimit ? "completed" : "running";
-    await client.query(
-      `UPDATE customer_feedback_retention_runs
+  const cursorInvitationId = candidates.rows.at(-1)?.invitation_id ?? run.rows[0].cursor_invitation_id;
+  const state = candidates.rows.length < batchLimit ? "completed" : "running";
+  throwIfLeaseLost();
+  await db.query(
+    `UPDATE customer_feedback_retention_runs
        SET cursor_invitation_id = $2,
            scanned_count = scanned_count + $3,
            eligible_count = eligible_count + $4,
@@ -278,38 +300,29 @@ async function runRetentionBatch(
            updated_at = $9,
            completed_at = CASE WHEN $8 = 'completed' THEN $9 ELSE NULL END
        WHERE run_id = $1`,
-      [
-        runId,
-        cursorInvitationId,
-        candidates.rows.length,
-        candidates.rows.length - heldCount,
-        redactedCount,
-        heldCount,
-        errorCount,
-        state,
-        now,
-      ],
-    );
-    return {
+    [
       runId,
-      mode,
-      scannedCount: candidates.rows.length,
-      eligibleCount: candidates.rows.length - heldCount,
+      cursorInvitationId,
+      candidates.rows.length,
+      candidates.rows.length - heldCount,
       redactedCount,
       heldCount,
       errorCount,
-      cursorInvitationId,
       state,
-    };
-  } finally {
-    try {
-      if (lockAcquired) {
-        await client.query(`SELECT pg_advisory_unlock(hashtextextended('customer-feedback:response-retention', 0))`);
-      }
-    } finally {
-      client.release();
-    }
-  }
+      now,
+    ],
+  );
+  return {
+    runId,
+    mode,
+    scannedCount: candidates.rows.length,
+    eligibleCount: candidates.rows.length - heldCount,
+    redactedCount,
+    heldCount,
+    errorCount,
+    cursorInvitationId,
+    state,
+  };
 }
 
 async function recordAudit(

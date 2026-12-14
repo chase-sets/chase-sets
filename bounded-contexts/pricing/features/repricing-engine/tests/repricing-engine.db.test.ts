@@ -24,7 +24,7 @@ import {
   recordProductRoundDirection,
   reserveProductRoundCooldown,
 } from "../read-model/product-round-state";
-import { pricingRepricingEngineSchemaMigrations } from "../read-model/schema";
+import { pricingProductRoundLeaseTable, pricingRepricingEngineSchemaMigrations } from "../read-model/schema";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
 import { buildRepricingEvaluationProjectionHandlers } from "../read-model/projection";
 import { listAssignedRepricingProducts, loadRepricingRoundInputs } from "../read-model/queries";
@@ -413,25 +413,40 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     }
   }
 
-  // Reads pg_backend_pid on the product-lock client itself before that client queues for the lock.
-  function lockSessionDb(
+  // Observes the product-round lease attempts a runtime issues; lease statements bypass `hooks.query`.
+  function leaseSessionDb(
     pool: PgTransactionalPool,
     hooks: Readonly<{
       query?: PgTransactionalPool["query"];
       afterClaimCommit?: () => Promise<void>;
-      beforeLockPid?: () => Promise<void>;
+      beforeLeaseAttempt?: () => Promise<void>;
       onAdmitted?: () => void;
     }> = {},
   ) {
-    let resolvePid!: (pid: number) => void;
-    const lockPid = new Promise<number>((resolve) => {
-      resolvePid = resolve;
+    let markAttempted!: () => void;
+    const attempted = new Promise<void>((resolve) => {
+      markAttempted = resolve;
+    });
+    let markRefused!: () => void;
+    const refused = new Promise<void>((resolve) => {
+      markRefused = resolve;
     });
     let claimCommitted = false;
     let progressGated = false;
-    let lockQueries = 0;
+    let leaseAttempts = 0;
+    const query = hooks.query ?? pool.query.bind(pool);
     const db: PgTransactionalPool = {
-      query: hooks.query ?? pool.query.bind(pool),
+      query: (async <Row>(sql: string, values?: readonly unknown[]) => {
+        if (!sql.includes(pricingProductRoundLeaseTable)) return query<Row>(sql, values);
+        if (!sql.includes("INSERT INTO")) return pool.query<Row>(sql, values);
+        if (leaseAttempts === 0) await hooks.beforeLeaseAttempt?.();
+        leaseAttempts += 1;
+        markAttempted();
+        const result = await pool.query<Row>(sql, values);
+        if (result.rows.length === 1) hooks.onAdmitted?.();
+        else markRefused();
+        return result;
+      }) as PgTransactionalPool["query"],
       connect: async () => {
         if (claimCommitted && !progressGated) {
           progressGated = true;
@@ -444,41 +459,23 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           query: async <Row>(sql: string, values?: readonly unknown[]) => {
             if (sql.includes("FOR UPDATE SKIP LOCKED")) claimTransaction = true;
             if (sql === "COMMIT" && claimTransaction) claimCommitted = true;
-            if (!sql.includes("pg_advisory_lock(")) return client.query<Row>(sql, values);
-            lockQueries += 1;
-            await hooks.beforeLockPid?.();
-            resolvePid((await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid);
-            const result = await client.query<Row>(sql, values);
-            hooks.onAdmitted?.();
-            return result;
+            return client.query<Row>(sql, values);
           },
         };
       },
     };
-    return { db, lockPid, lockQueries: () => lockQueries };
+    return { db, attempted, refused, leaseAttempts: () => leaseAttempts };
   }
 
-  // Exact scope: this database and user, the product-round advisory key, and optionally one backend.
-  async function productLockSessions(pool: PgTransactionalPool, lockKey: string, pid?: number) {
-    const sessions = await pool.query<{ pid: number; granted: boolean; blockers: number[] }>(
-      `SELECT l.pid, l.granted, pg_blocking_pids(l.pid) AS blockers
-       FROM pg_locks l
-       JOIN pg_stat_activity a ON a.pid = l.pid
-       WHERE l.locktype = 'advisory'
-         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-         AND l.classid::bigint = (hashtextextended($1, 0) >> 32) & 4294967295
-         AND l.objid::bigint = hashtextextended($1, 0) & 4294967295
-         AND l.objsubid = 1
-         AND a.usename = current_user
-         AND ($2::integer IS NULL OR l.pid = $2)
-       ORDER BY l.pid`,
-      [lockKey, pid ?? null],
-    );
-    return sessions.rows.map((session) => ({ ...session, blockers: [...session.blockers].sort((a, b) => a - b) }));
-  }
-
-  async function waitingOnProductLock(pool: PgTransactionalPool, lockKey: string, pid: number) {
-    return (await productLockSessions(pool, lockKey, pid)).some((session) => !session.granted);
+  // Exact scope: the one product-round lease row for this product.
+  async function productLeases(pool: PgTransactionalPool, leaseKey: string) {
+    return (
+      await pool.query<{ holder_id: string; live: boolean }>(
+        `SELECT holder_id, expires_at > clock_timestamp() AS live
+         FROM ${pricingProductRoundLeaseTable} WHERE lease_key = $1`,
+        [leaseKey],
+      )
+    ).rows;
   }
 
   async function evaluationJobs(pool: PgTransactionalPool) {
@@ -541,7 +538,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       const appendReleased = new Promise<void>((resolve) => {
         releaseAppend = resolve;
       });
-      const winnerSession = lockSessionDb(precondition.db);
+      const winnerSession = leaseSessionDb(precondition.db);
       const winner = createRepricingEngineRuntime({
         economics: economicsNeverResolved,
         db: winnerSession.db,
@@ -556,7 +553,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         },
       });
       let loserInputReads = 0;
-      const loserSession = lockSessionDb(pool, {
+      const loserSession = leaseSessionDb(pool, {
         query: async <Row>(sql: string, values?: readonly unknown[]) => {
           if (sql.includes("AS policy_revision")) loserInputReads += 1;
           return pool.query<Row>(sql, values);
@@ -587,22 +584,12 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       let loserWork: Promise<number> | undefined;
       try {
         await beforeSettlement(precondition.reached, winnerWork, "winner admission", testSignal);
-        const winnerPid = await beforeSettlement(winnerSession.lockPid, winnerWork, "winner lock PID", testSignal);
+        await beforeSettlement(winnerSession.attempted, winnerWork, "winner lease attempt", testSignal);
+        expect(await productLeases(pool, lockKey)).toEqual([{ holder_id: expect.any(String), live: true }]);
         await loser.enqueueMarketPriceSignal({ ...signal("evt_synthetic_f1_loser"), ...syntheticProduct });
         loserWork = run(loser, "loser", loserGateway);
-        const loserPid = await beforeSettlement(loserSession.lockPid, loserWork, "loser lock PID", testSignal);
-        await untilBeforeSettlement(
-          () => waitingOnProductLock(pool, lockKey, loserPid),
-          loserWork,
-          "loser product-lock wait",
-          testSignal,
-        );
-        expect(await productLockSessions(pool, lockKey)).toEqual(
-          [
-            { pid: winnerPid, granted: true, blockers: [] },
-            { pid: loserPid, granted: false, blockers: [winnerPid] },
-          ].sort((a, b) => a.pid - b.pid),
-        );
+        await beforeSettlement(loserSession.refused, loserWork, "loser product-lease refusal", testSignal);
+        expect(await productLeases(pool, lockKey)).toHaveLength(1);
         const jobs = await pool.query(
           "SELECT claim_owner_id FROM pricing_repricing_evaluation_jobs WHERE status = 'running'",
         );
@@ -657,12 +644,12 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         releaseAppend();
         await Promise.allSettled([winnerWork, ...(loserWork ? [loserWork] : [])]);
       }
-      expect(await productLockSessions(pool, lockKey)).toEqual([]);
+      expect(await productLeases(pool, lockKey)).toEqual([]);
     },
   );
 
   it.each(["acquire", "input", "pause", "fact", "unlock", "input-and-unlock"] as const)(
-    "releases the product lock and preserves the error after %s failure",
+    "preserves the error after %s failure and frees the product lease for recovery",
     async (failure) => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(now);
@@ -685,8 +672,11 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       const originalError = new Error(`synthetic ${failure} failure`);
       const cleanupError = new Error("synthetic unlock failure");
       const store = createPostgresEventStore({ pool });
-      const released = vi.fn();
-      let lockPid: number | undefined;
+      const leaseKey = JSON.stringify([
+        "pricing:product-round",
+        syntheticProduct.catalogItemId,
+        syntheticProduct.productId,
+      ]);
       const runtime = createRepricingEngineRuntime({
         economics: economicsNeverResolved,
         eventStore: {
@@ -700,30 +690,15 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           query: async <Row>(sql: string, values?: readonly unknown[]) => {
             if ((failure === "input" || failure === "input-and-unlock") && sql.includes("AS policy_revision"))
               throw originalError;
+            if (failure === "acquire" && sql.includes(`INSERT INTO ${pricingProductRoundLeaseTable}`))
+              throw originalError;
+            if (sql.startsWith(`DELETE FROM ${pricingProductRoundLeaseTable}`)) {
+              if (failure === "unlock") throw originalError;
+              if (failure === "input-and-unlock") throw cleanupError;
+            }
             return pool.query<Row>(sql, values);
           },
-          connect: async () => {
-            const client = await pool.connect();
-            let lockSession = false;
-            return {
-              query: async <Row>(sql: string, values?: readonly unknown[]) => {
-                if (sql.includes("pg_advisory_lock(")) {
-                  lockSession = true;
-                  lockPid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
-                  if (failure === "acquire") throw originalError;
-                }
-                if (sql.includes("pg_advisory_unlock(")) {
-                  if (failure === "unlock") throw originalError;
-                  if (failure === "input-and-unlock") throw cleanupError;
-                }
-                return client.query<Row>(sql, values);
-              },
-              release: (error?: unknown) => {
-                if (lockSession) released(error);
-                client.release(error);
-              },
-            };
-          },
+          connect: pool.connect.bind(pool),
         },
       });
       const failingGateway = {
@@ -740,12 +715,15 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           marketplaceGatewayForAccount: () => failingGateway,
         }),
       ).rejects.toBe(originalError);
-      expect(released).toHaveBeenCalledExactlyOnceWith(failure === "input-and-unlock" ? cleanupError : originalError);
-      await vi.waitFor(async () => {
-        expect(
-          (await pool.query("SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = 'advisory'", [lockPid])).rows,
-        ).toHaveLength(0);
-      });
+      if (failure === "unlock" || failure === "input-and-unlock") {
+        // An unreleased lease holds the product only until it expires; expire it rather than wait.
+        expect(await productLeases(pool, leaseKey)).toEqual([{ holder_id: expect.any(String), live: true }]);
+        await pool.query(
+          `UPDATE ${pricingProductRoundLeaseTable} SET expires_at = clock_timestamp() - interval '1 second'`,
+        );
+      } else {
+        expect(await productLeases(pool, leaseKey)).toEqual([]);
+      }
       const next = createRepricingEngineRuntime({ economics: economicsNeverResolved, db: pool, eventStore: store });
       await next.enqueueMarketPriceSignal({ ...signal(`evt_synthetic_recovery_${failure}`), ...syntheticProduct });
       expect(
@@ -780,14 +758,14 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       const afterAdmissionQueries: string[] = [];
       let admitted = false;
       const progressGate = gate();
-      const pidGate = gate();
-      const staleSession = lockSessionDb(pool, {
+      const leaseGate = gate();
+      const staleSession = leaseSessionDb(pool, {
         query: async <Row>(sql: string, values?: readonly unknown[]) => {
           if (admitted && !sql.includes("pricing_repricing_evaluation_jobs")) afterAdmissionQueries.push(sql);
           return pool.query<Row>(sql, values);
         },
         afterClaimCommit: progressGate.pass,
-        beforeLockPid: pidGate.pass,
+        beforeLeaseAttempt: leaseGate.pass,
         onAdmitted: () => {
           admitted = true;
         },
@@ -808,9 +786,14 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       ]);
       const staleOwner = "worker:synthetic-stale-owner";
       const recoveryOwner = "worker:synthetic-recovery-owner";
-      const lockClient = await pool.connect();
-      await lockClient.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [lockKey]);
-      const holderPid = (await lockClient.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+      // Another round holds this product's lease until the deliberate stimulus is in place.
+      await pool.query(
+        `INSERT INTO ${pricingProductRoundLeaseTable} (lease_key, holder_id, expires_at)
+         VALUES ($1, 'synthetic-holder', clock_timestamp() + interval '1 hour')`,
+        [lockKey],
+      );
+      const releaseHolder = () =>
+        pool.query(`DELETE FROM ${pricingProductRoundLeaseTable} WHERE holder_id = 'synthetic-holder'`);
       const controller = new AbortController();
       const leaseError = new Error("Synthetic platform runner lease lost.");
       let leaseLost = false;
@@ -831,26 +814,17 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       );
       let recoveryWork: Promise<number> | undefined;
       try {
-        // Held setup: progress acquisition and lock-client PID completion wait on gates, never on a clock.
+        // Held setup: progress acquisition and the first lease attempt wait on gates, never on a clock.
         await beforeSettlement(progressGate.reached, work, "stale progress acquisition", testSignal);
         expect(await evaluationJobs(pool)).toMatchObject([
           { claim_owner_id: staleOwner, status: "running", attempt_count: 1, claim_valid: true },
         ]);
-        expect(staleSession.lockQueries()).toBe(0);
+        expect(staleSession.leaseAttempts()).toBe(0);
         progressGate.open();
-        await beforeSettlement(pidGate.reached, work, "stale lock-client PID", testSignal);
-        expect(await productLockSessions(pool, lockKey)).toEqual([{ pid: holderPid, granted: true, blockers: [] }]);
-        pidGate.open();
-        const stalePid = await beforeSettlement(staleSession.lockPid, work, "stale lock PID", testSignal);
-        await untilBeforeSettlement(
-          () => waitingOnProductLock(pool, lockKey, stalePid),
-          work,
-          "stale product-lock wait",
-          testSignal,
-        );
-        expect(await productLockSessions(pool, lockKey, stalePid)).toEqual([
-          { pid: stalePid, granted: false, blockers: [holderPid] },
-        ]);
+        await beforeSettlement(leaseGate.reached, work, "stale lease attempt", testSignal);
+        expect(await productLeases(pool, lockKey)).toEqual([{ holder_id: "synthetic-holder", live: true }]);
+        leaseGate.open();
+        await beforeSettlement(staleSession.refused, work, "stale product-lease refusal", testSignal);
         const [setup] = await evaluationJobs(pool);
         expect(setup, "30 000 ms setup claim expired before the deliberate stimulus").toMatchObject({
           claim_owner_id: staleOwner,
@@ -867,7 +841,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           ]);
         }
         if (failure === "claim-expired") {
-          const recoverySession = lockSessionDb(pool);
+          const recoverySession = leaseSessionDb(pool);
           const recovery = createRepricingEngineRuntime({
             economics: economicsNeverResolved,
             db: recoverySession.db,
@@ -878,25 +852,8 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
             claimTtlMs: 30_000,
             marketplaceGatewayForAccount: () => recoveryGateway,
           });
-          const recoveryPid = await beforeSettlement(
-            recoverySession.lockPid,
-            recoveryWork,
-            "recovery lock PID",
-            testSignal,
-          );
-          await untilBeforeSettlement(
-            () => waitingOnProductLock(pool, lockKey, recoveryPid),
-            recoveryWork,
-            "recovery product-lock wait",
-            testSignal,
-          );
-          expect(await productLockSessions(pool, lockKey)).toEqual(
-            [
-              { pid: holderPid, granted: true, blockers: [] },
-              { pid: stalePid, granted: false, blockers: [holderPid] },
-              { pid: recoveryPid, granted: false, blockers: [holderPid, stalePid].sort((a, b) => a - b) },
-            ].sort((a, b) => a.pid - b.pid),
-          );
+          await beforeSettlement(recoverySession.refused, recoveryWork, "recovery product-lease refusal", testSignal);
+          expect(await productLeases(pool, lockKey)).toEqual([{ holder_id: "synthetic-holder", live: true }]);
           const reclaimed = await evaluationJobs(pool);
           expect(reclaimed).toMatchObject([
             { claim_owner_id: recoveryOwner, status: "running", attempt_count: 2, claim_valid: true },
@@ -906,7 +863,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           expect(await evaluationJobs(pool)).toEqual(reclaimed);
         }
         expect(admitted).toBe(false);
-        await lockClient.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lockKey]);
+        await releaseHolder();
         const result = await outcome;
         expect(result.value).toBeUndefined();
         if (failure === "lease-lost") expect(result.error).toBe(leaseError);
@@ -945,7 +902,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
               result: expect.objectContaining({ listingsChanged: 1 }),
             }),
           ]);
-          expect(await productLockSessions(pool, lockKey)).toEqual([]);
+          expect(await productLeases(pool, lockKey)).toEqual([]);
         } else {
           if (failure === "claim-expired-unreclaimed")
             expect(await evaluationJobs(pool)).toMatchObject([
@@ -956,16 +913,15 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         }
       } finally {
         progressGate.open();
-        pidGate.open();
-        await lockClient.query("SELECT pg_advisory_unlock_all()");
-        lockClient.release();
+        leaseGate.open();
+        await releaseHolder();
         await Promise.allSettled([outcome, ...(recoveryWork ? [recoveryWork] : [])]);
       }
-      expect(await productLockSessions(pool, lockKey)).toEqual([]);
+      expect(await productLeases(pool, lockKey)).toEqual([]);
     },
   );
 
-  it("rejects a native 100 ms claim that expires before progress acquisition without taking the product lock", async ({
+  it("rejects a native 100 ms claim that expires before progress acquisition without taking the product lease", async ({
     signal: testSignal,
   }) => {
     const pool = pools.pricing;
@@ -984,7 +940,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     const queriesAfterClaim: string[] = [];
     let claimed = false;
     const progressGate = gate();
-    const session = lockSessionDb(pool, {
+    const session = leaseSessionDb(pool, {
       query: async <Row>(sql: string, values?: readonly unknown[]) => {
         if (claimed) queriesAfterClaim.push(sql);
         return pool.query<Row>(sql, values);
@@ -1025,10 +981,10 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       progressGate.open();
       await expect(work).rejects.toMatchObject({ name: "RepricingEvaluationClaimLostError" });
       // Early rejection is legitimate here, so the settlement race must report it rather than wait for a PID.
-      await expect(beforeSettlement(session.lockPid, work, "native lock PID", testSignal)).rejects.toThrow(
-        "native lock PID: work failed first: RepricingEvaluationClaimLostError",
+      await expect(beforeSettlement(session.attempted, work, "native lease attempt", testSignal)).rejects.toThrow(
+        "native lease attempt: work failed first: RepricingEvaluationClaimLostError",
       );
-      expect(session.lockQueries()).toBe(0);
+      expect(session.leaseAttempts()).toBe(0);
       expect(queriesAfterClaim).toEqual([]);
       expect(nativeGateway.calls).toEqual([]);
       expect(nativeGateway.pauseCalls).toEqual([]);
@@ -1043,7 +999,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       progressGate.open();
       await Promise.allSettled([work]);
     }
-    expect(await productLockSessions(pool, lockKey)).toEqual([]);
+    expect(await productLeases(pool, lockKey)).toEqual([]);
   });
 
   it.each(["complete", "fail-claim-lost", "fail-write-error"] as const)(
@@ -1077,7 +1033,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       let outcome: Promise<unknown> | undefined;
       try {
         if (failure !== "complete") {
-          // Existing pool: gate holder + observer + round lock + four inputs <= 7 of 10.
+          // Existing pool: gate holder + observer + one lease statement + four inputs <= 7 of 10.
           await seedRound(pool, { listingPrices: ["16.00"] });
           gateHolder = await pool.connect();
           acquired();

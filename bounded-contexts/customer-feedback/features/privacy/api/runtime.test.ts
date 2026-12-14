@@ -18,20 +18,20 @@ function retentionRuntime(input: {
     if (invitationId === input.rejectInvitationId) throw new Error("append failed");
     return { invitationId: "csatinv_01" };
   });
-  const query = vi.fn(async (sql: string) => {
-    if (sql.includes("pg_try_advisory_lock")) return { rows: [{ acquired: input.acquired ?? true }] };
+  const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+    if (sql.includes("INSERT INTO customer_feedback_retention_leases"))
+      return { rows: (input.acquired ?? true) ? [{ holder_id: values[1] }] : [] };
     if (sql.includes("SELECT cursor_invitation_id")) return { rows: [{ cursor_invitation_id: null }] };
     if (sql.includes("SELECT invitation_id, privacy_hold")) return { rows: [...input.candidates] };
     return { rows: [] };
   });
-  const release = vi.fn();
-  const pool = { query, connect: vi.fn(async () => ({ query, release })) };
+  const pool = { query, connect: vi.fn() };
   const runtime = createCustomerFeedbackPrivacyRuntime({
     pool: pool as never,
     db: pool as never,
     invitations: { executePrivacyByInvitationId } as never,
   });
-  return { runtime, executePrivacyByInvitationId, query, release };
+  return { runtime, executePrivacyByInvitationId, query, connect: pool.connect };
 }
 
 describe("Customer Feedback retention runtime", () => {
@@ -80,7 +80,10 @@ describe("Customer Feedback retention runtime", () => {
     await expect(
       concurrent.runtime.runRetentionBatch({ mode: "preview", now: "2026-07-14T00:00:00.000Z" }, context),
     ).rejects.toThrow("already running");
-    expect(concurrent.release).toHaveBeenCalledOnce();
+    expect(concurrent.query).toHaveBeenCalledOnce();
+    expect(concurrent.connect).not.toHaveBeenCalled();
+    expect(active.connect).not.toHaveBeenCalled();
+    expect(active.query.mock.calls.at(-1)?.[0]).toContain("DELETE FROM customer_feedback_retention_leases");
   });
 
   it("records partial failures and advances the durable cursor for a bounded retry run", async () => {
