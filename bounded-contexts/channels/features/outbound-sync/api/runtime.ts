@@ -1490,7 +1490,7 @@ function toLogItem(row: OperationRow): OutboundOperationLogItem {
     operationKind: row.operation_kind,
     status: row.status,
     terminalReason: row.terminal_reason,
-    rejectionCode: row.last_rejection_code,
+    rejectionCode: row.last_rejection_code?.startsWith("staged-") ? null : row.last_rejection_code,
     attemptCount: Number(row.attempt_count),
     linkWriteState: row.link_write_state,
     sourceOccurredAt: timestamp(row.source_occurred_at)!,

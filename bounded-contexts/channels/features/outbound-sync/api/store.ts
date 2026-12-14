@@ -4,6 +4,7 @@ import { parseGlobalPosition } from "@chase-sets/event-core/storage";
 import { assertAdditionalOutboundHold, resolveConnectionExecutionAdmission } from "../domain/admission";
 import {
   OutboundSyncError,
+  connectionWideStagedHolds,
   connectorClaimCapabilities,
   outboundOperationKinds,
   type ClaimedOperationReservation,
@@ -512,12 +513,12 @@ async function reserveClaimedOutboundOperations(
            WHERE operation.connection_id = $1
              AND operation.operation_kind = ANY($4::text[])
              AND operation.status = 'pending'
-             AND operation.next_attempt_at <= $2
-             AND NOT EXISTS (
+             AND (operation.next_attempt_at <= $2 OR ($5 = 'manual' AND operation.staged_hold_count > 0))
+             AND ($5 <> 'connector' OR NOT EXISTS (
                SELECT 1 FROM channel_outbound_operations AS pause
                WHERE pause.connection_id=$1 AND pause.status='pending' AND pause.next_attempt_at > $2
-                 AND pause.last_rejection_code IN ('staged-overflow','staged-pending','staged-incomplete','staged-signIn','staged-unavailable')
-             )
+                 AND pause.last_rejection_code = ANY($6::text[])
+             ))
              AND lane.blocked_operation_id IS NULL
              AND operation.operation_id = (
                SELECT earliest.operation_id FROM channel_outbound_operations AS earliest
@@ -538,7 +539,14 @@ async function reserveClaimedOutboundOperations(
            ORDER BY operation.enqueued_at, operation.operation_id
            LIMIT $3
            FOR UPDATE OF operation SKIP LOCKED`,
-        [input.connectionId, reservedAt, input.maxOperations, listingKinds],
+        [
+          input.connectionId,
+          reservedAt,
+          input.maxOperations,
+          listingKinds,
+          input.claimant.claimantKind,
+          connectionWideStagedHolds.map((reason) => `staged-${reason}`),
+        ],
       )
     : { rows: [] };
   if (capabilities?.includes("tcgplayer-order-pull")) {

@@ -2,7 +2,7 @@ import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observ
 import { decodeStagedImportDispatchPolicyResponse } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
-import type { StagedHoldReason } from "../../outbound-sync/domain/contracts";
+import { connectionWideStagedHolds, type StagedHoldReason } from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
 import { closedRecord } from "./extension-records";
@@ -17,6 +17,8 @@ import {
 // schema and independent completeness discriminator, never a count inferred from CSV.
 export type StagedBasisReader = Readonly<{
   url: string;
+  // Only a new, seller-local sign-in event, never a poll of the provider or its credentials.
+  takeSignInRecovery?(): boolean;
   inspect(headers: Headers): Readonly<{
     connectionId: string;
     pairingId: string;
@@ -29,21 +31,21 @@ const holds = {
   unavailable: ["Chase Sets couldn't check TCGplayer inventory.", "We'll retry automatically."],
   signIn: ["TCGplayer needs you to sign in.", "Sign in to TCGplayer to resume syncing."],
   overflow: [
-    "There are too many inventory details to check safely (512 listings or 1 MiB maximum).",
-    "We'll check again automatically in a day or more.",
+    "Your TCGplayer inventory is larger than Chase Sets can sync automatically yet.",
+    "We'll leave your prices and quantities as they are. No action is needed.",
   ],
   incomplete: ["Chase Sets couldn't verify all TCGplayer listings.", "We'll retry automatically."],
   batch: ["There are too many changes to send together safely.", "We'll retry automatically."],
   unlinked: [
-    "A listing isn't linked to TCGplayer yet.",
-    "We'll check the link again automatically. Other listings can sync.",
+    "Chase Sets can't create new listings on TCGplayer yet.",
+    "We'll check again for a matching listing. Other listings can sync.",
   ],
   absent: ["Chase Sets couldn't match a listing on TCGplayer.", "Check your listings on TCGplayer."],
   pending: ["TCGplayer has pending quantity changes.", "Review pending changes on TCGplayer."],
   invalid: ["A listing has an invalid price or quantity.", "Check your listing price and quantity."],
   changed: ["The connected seller or listing details changed.", "We'll check again automatically."],
   duplicate: ["Two Chase Sets listings are linked to the same TCGplayer item.", "Review your listings in Chase Sets."],
-  session: ["Your Chase Sets session expired.", "Sign in to Chase Sets to reconnect."],
+  session: ["Your TCGplayer connector lost its connection to Chase Sets.", "Reconnect the TCGplayer connector."],
   lease: ["There wasn't enough time to check inventory safely.", "We'll retry automatically."],
 } as const satisfies Record<StagedHoldReason, readonly [string, string]>;
 export type StagedHold = Readonly<{
@@ -78,7 +80,12 @@ export type StagedBasisRun = Readonly<{
   composedRows: readonly Readonly<Record<string, string>>[];
 }>;
 
-type Held = Readonly<{ kind: "held"; reason: StagedHoldReason; operationIds?: readonly string[] }>;
+type Held = Readonly<{
+  kind: "held";
+  reason: StagedHoldReason;
+  operationIds?: readonly string[];
+  memberReasons?: ReadonlyMap<string, StagedHoldReason>;
+}>;
 const held = (reason: StagedHoldReason, operationIds?: readonly string[]): Held => ({
   kind: "held",
   reason,
@@ -91,7 +98,10 @@ const overflow = () => held("overflow");
 export function stagedHold(reason: Held["reason"], heldListings: number): StagedHold {
   const [explanation, nextAction] = holds[reason];
   const count = heldListings === 1 ? "1 listing" : `${heldListings} listings`;
-  return { heldListings, summary: `${count} on hold. ${explanation}`, nextAction };
+  const scope = connectionWideStagedHolds.includes(reason)
+    ? "All automatic TCGplayer inventory changes are paused."
+    : `${count} on hold.`;
+  return { heldListings, summary: `${scope} ${explanation}`, nextAction };
 }
 
 type Ports = Readonly<{
@@ -163,6 +173,7 @@ async function current(ports: Ports) {
   const targets: Target[] = [];
   const links = new Map<string, string>();
   const unlinked: string[] = [];
+  const invalid: string[] = [];
   const duplicates = new Set<string>();
   const seen = new Set<string>();
   for (const input of body.members) {
@@ -217,8 +228,10 @@ async function current(ports: Ports) {
       !Number.isSafeInteger(quantity) ||
       quantity < 0 ||
       quantity > 1_000_000
-    )
-      return held("invalid", [member.operationId]);
+    ) {
+      invalid.push(member.operationId);
+      continue;
+    }
     targets.push({
       operationId: member.operationId,
       attemptId: member.attemptId,
@@ -232,6 +245,7 @@ async function current(ports: Ports) {
   }
   if (unlinked.length) return held("unlinked", unlinked);
   if (duplicates.size) return held("duplicate", [...duplicates]);
+  if (invalid.length) return held("invalid", invalid);
   return { kind: "current" as const, targets, policy: dispatch.policy, maxRows: body.maxRows };
 }
 
@@ -326,11 +340,14 @@ async function compose(
     });
   }
   const members: StagedBasisRun["members"][number][] = [];
+  const memberReasons = new Map<string, StagedHoldReason>();
   const projections = [];
   for (const target of targets) {
     const row = links.get(target.externalListingId);
-    if (!row) return held("absent", [target.operationId]);
-    if (row.priceAmountMinor === null) return held("invalid", [target.operationId]);
+    if (!row || row.priceAmountMinor === null) {
+      memberReasons.set(target.operationId, row ? "invalid" : "absent");
+      continue;
+    }
     const csvRow = {
       ...row.referenceColumns,
       "Add to Quantity": String(target.targetQuantity - row.totalQuantity),
@@ -346,6 +363,8 @@ async function compose(
       row.totalQuantity === target.targetQuantity && row.priceAmountMinor === target.targetPriceAmountMinor;
     members.push({ ...target, ...before, csvRow: satisfied ? null : csvRow });
   }
+  const firstReason = memberReasons.values().next().value;
+  if (firstReason) return { ...held(firstReason, [...memberReasons.keys()]), memberReasons };
   const check = preflightTcgplayerStagedImport(
     { rows: pre.rows, completeness: { kind: "complete", expectedRows: proof.expectedRows } },
     projections,

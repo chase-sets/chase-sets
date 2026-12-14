@@ -624,7 +624,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     await serial(async () => {
       const profile = await current(captured.fence);
       if (!profile) return;
-      if (!result.waitingForWindow)
+      if (!result.waitingForWindow && (result.stagedHold || result.inventoryClear))
         stagedHold = result.stagedHold
           ? { connectionId: profile.connectionId, stagedHold: result.stagedHold }
           : undefined;

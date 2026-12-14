@@ -67,6 +67,8 @@ async function fixture(rows = records) {
     earlyWake: false,
     authorityStatus: 200,
     oversizedAuthority: false,
+    inventoryHold: null as string | null,
+    signedIn: false,
   };
   const windows: { phase: string; cooldownMs: number }[] = [];
   const wait = async (ms: number) => f.advance(ms - Number(settings.earlyWake));
@@ -88,13 +90,26 @@ async function fixture(rows = records) {
     ...f.executor,
     prepare,
     dispatchOnce,
-    stagedBasis: { url, inspect: () => settings.proof },
+    stagedBasis: {
+      url,
+      inspect: () => settings.proof,
+      takeSignInRecovery: () => {
+        const recovered = settings.signedIn;
+        settings.signedIn = false;
+        return recovered;
+      },
+    },
   };
   const request = vi.fn(async (req: Request) => {
     if (req.url === url) return fetch(req);
     if (req.url.endsWith("/claim")) {
       const entry = (await req.clone().json()).providerWindow;
       if (entry) windows.push(entry);
+      else if (settings.inventoryHold)
+        return Response.json(
+          { reservation: null, pollWindowSeconds: 120 },
+          { headers: { "X-Channel-Inventory-Hold": settings.inventoryHold } },
+        );
     }
     if (new URL(req.url).searchParams.has("basis")) {
       if (settings.authorityStatus !== 200) return new Response(null, { status: settings.authorityStatus });
@@ -123,7 +138,7 @@ async function fixture(rows = records) {
 }
 
 describe("automatic Staged reservation preparation", () => {
-  it("displays a scoped hold until the next successful poll, without pausing unrelated work", async () => {
+  it("keeps a hold through waiting and empty claims until the server explicitly clears it", async () => {
     const f = backgroundFixture("paired-idle");
     const stagedHold = {
       heldListings: 1,
@@ -137,11 +152,44 @@ describe("automatic Staged reservation preparation", () => {
     await f.alarm("connector-work");
     expect(await f.background.status()).toMatchObject({ state: "paired-idle", stagedHold });
     expect(f.ports.action.setTitle).toHaveBeenLastCalledWith(expect.objectContaining({ stagedHold }));
-    vi.mocked(f.ports.transport.coordinate!).mockResolvedValueOnce({ outcome: "ok", waitingForWindow: true });
+    vi.mocked(f.ports.transport.coordinate!).mockResolvedValueOnce({
+      outcome: "ok",
+      waitingForWindow: true,
+      inventoryClear: true,
+    });
     await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toEqual(stagedHold);
     await f.alarm("connector-work");
+    expect((await f.background.status()).stagedHold).toEqual(stagedHold);
+    vi.mocked(f.ports.transport.coordinate!).mockResolvedValueOnce({ outcome: "ok", inventoryClear: true });
+    await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toBeUndefined();
+  });
+  it("restores the badge from empty claims and sends only a newly observed sign-in event", async () => {
+    const f = await fixture();
+    f.settings.inventoryHold = "signIn:3";
+    expect((await f.run()).stagedHold).toMatchObject({
+      heldListings: 3,
+      nextAction: "Sign in to TCGplayer to resume syncing.",
+    });
+    f.settings.inventoryHold = "none";
+    f.settings.signedIn = true;
+    expect((await f.run()).inventoryClear).toBe(true);
+    await f.run();
+    expect(f.request.mock.calls.map(([request]) => request.headers.get("X-Channel-Sign-In-Recovered"))).toEqual([
+      null,
+      "1",
+      null,
+    ]);
+    expect(calls).toEqual([]);
+  });
+  it("returns every missing listing after just one export", async () => {
+    const f = await fixture(["103,Near Mint,c,1,0,1.00"]);
+    expect((await f.run()).stagedHold?.heldListings).toBe(2);
+    expect(
+      JSON.parse(f.reports[0]!).outcomes.map((item: { outcome: { reason: string } }) => item.outcome.reason),
+    ).toEqual(["staged-absent", "staged-absent"]);
+    expect(calls).toHaveLength(1);
   });
   it("uses the paired, paced worker to compare every linked SKU and prepares only changed rows", async () => {
     const f = await fixture();
@@ -186,7 +234,7 @@ describe("automatic Staged reservation preparation", () => {
   it("distinguishes expired Chase Sets authorization from a changed seller", async () => {
     const f = await fixture();
     f.settings.authorityStatus = 401;
-    expect((await f.run()).stagedHold?.nextAction).toBe("Sign in to Chase Sets to reconnect.");
+    expect((await f.run()).stagedHold?.nextAction).toBe("Reconnect the TCGplayer connector.");
     expect(calls).toEqual([]);
   });
   it("never reads without a claim", async () => {
@@ -202,7 +250,7 @@ describe("automatic Staged reservation preparation", () => {
     status = 401;
     expect((await f.run()).stagedHold).toEqual({
       heldListings: 2,
-      summary: "2 listings on hold. TCGplayer needs you to sign in.",
+      summary: "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.",
       nextAction: "Sign in to TCGplayer to resume syncing.",
     });
     expect(calls).toHaveLength(1);
@@ -247,11 +295,11 @@ describe("automatic Staged reservation preparation", () => {
     ["absent", records.slice(0, 1), "couldn't match a listing"],
     ["pending", [records[0]!, "102,Near Mint,b,1,-1,1.00"], "pending quantity changes"],
     ["nonmember pending", [...records, "103,Near Mint,c,1,1,1.00"], "pending quantity changes"],
-    ["oversize", [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"], "too many inventory details"],
+    ["oversize", [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"], "larger than Chase Sets"],
     [
       "too many rows",
       Array.from({ length: 513 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
-      "too many inventory details",
+      "larger than Chase Sets",
     ],
     ["incomplete", records, "couldn't verify all"],
     ["schema", records, "couldn't verify all"],

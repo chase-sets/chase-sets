@@ -254,6 +254,13 @@ export const stagedHoldReasons = [
   "lease",
 ] as const;
 export type StagedHoldReason = (typeof stagedHoldReasons)[number];
+export const connectionWideStagedHolds: readonly StagedHoldReason[] = [
+  "overflow",
+  "pending",
+  "incomplete",
+  "signIn",
+  "unavailable",
+];
 
 export type ClaimedOperationOutcome = Readonly<{
   operationId: string;

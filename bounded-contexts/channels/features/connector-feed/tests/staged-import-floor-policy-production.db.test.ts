@@ -9,6 +9,8 @@ import { decodeStagedImportDispatchPolicyResponse } from "../domain/staged-impor
 import { connectorAuditRoutes } from "../domain/contracts";
 import { connectorFeedSchemaMigrations } from "../read-model/schema";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
+import { channelProviderRegistry } from "../../publication-port/api/registry";
+import { connectorPolicyDefaults } from "../domain/policy";
 import { describeDb, seller, target, transportContext, transportDatabase } from "./transport-test-support";
 
 describeDb("staged-import-floor-policy-production", () => {
@@ -126,9 +128,9 @@ describeDb("staged-import-floor-policy-production", () => {
     const delays = async () =>
       (
         await h.db.query<{ listing_id: string; staged_hold_count: number; minutes: number }>(
-          `SELECT listing_id,staged_hold_count,round(extract(epoch from next_attempt_at - now()) / 60)::int AS minutes
+          `SELECT listing_id,staged_hold_count,round(extract(epoch from next_attempt_at - $2::timestamptz) / 60)::int AS minutes
          FROM channel_outbound_operations WHERE connection_id=$1 ORDER BY listing_id`,
-          [target.connectionId],
+          [target.connectionId, new Date().toISOString()],
         )
       ).rows;
     const first = await claim();
@@ -144,12 +146,66 @@ describeDb("staged-import-floor-policy-production", () => {
     expect((await delays())[0]).toMatchObject({ staged_hold_count: 1, minutes: 1440 });
     await h.enqueue("another-listing");
     expect(await claim()).toBeNull();
-    await h.db.query("UPDATE channel_outbound_operations SET next_attempt_at=now() WHERE listing_id='linked-listing'");
+    const empty = await h.request("claim", { capabilities: ["publish"] });
+    expect(empty.headers.get("X-Channel-Inventory-Hold")).toBe("overflow:1");
+    await h.db.query("UPDATE channel_outbound_operations SET next_attempt_at=$1 WHERE listing_id='linked-listing'", [
+      new Date().toISOString(),
+    ]);
     await release((await claim())!, "staged-overflow");
     expect((await delays()).find((row) => row.listing_id === "linked-listing")).toMatchObject({
       staged_hold_count: 2,
       minutes: 2880,
     });
+    const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
+      registry: channelProviderRegistry,
+      connectionId: target.connectionId,
+      claimant: { claimantKind: "manual", claimantId: "manual-synthetic" },
+      maxOperations: 100,
+      leaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(manual?.operations.map((operation) => operation.listingId).sort()).toEqual([
+      "another-listing",
+      "linked-listing",
+      "new-listing",
+    ]);
+  });
+  it("only releases the recovered sign-in or connector session, not unrelated backoffs", async () => {
+    await h.enqueue("expired");
+    await h.enqueue("signed-out");
+    await h.enqueue("missing");
+    await h.db.query(
+      `UPDATE channel_outbound_operations SET staged_hold_count=7, next_attempt_at=$1,
+        last_rejection_code=CASE listing_id WHEN 'expired' THEN 'staged-session' WHEN 'signed-out' THEN 'staged-signIn' ELSE 'staged-absent' END`,
+      [new Date(Date.now() + 3600000).toISOString()],
+    );
+    await h.refresh();
+    const read = async () =>
+      (
+        await h.db.query(
+          `SELECT listing_id,staged_hold_count,last_rejection_code,next_attempt_at <= $1 AS ready
+       FROM channel_outbound_operations ORDER BY listing_id`,
+          [new Date().toISOString()],
+        )
+      ).rows;
+    expect(await read()).toMatchObject([
+      { listing_id: "expired", staged_hold_count: 0, last_rejection_code: null, ready: true },
+      { listing_id: "missing", staged_hold_count: 7, ready: false },
+      { listing_id: "signed-out", staged_hold_count: 7, ready: false },
+    ]);
+    await h.services.connectorFeed.claim(
+      { connectionId: target.connectionId, token: h.token },
+      { capabilities: ["publish"] },
+      () => {},
+      true,
+      true,
+    );
+    expect(await read()).toMatchObject([
+      { listing_id: "expired", staged_hold_count: 0 },
+      { listing_id: "missing", staged_hold_count: 7, ready: false },
+      { listing_id: "signed-out", staged_hold_count: 0, last_rejection_code: null, ready: true },
+    ]);
+    const log = await h.services.outboundSync.readOutboundOperationLog(target);
+    expect(log.items.find((item) => item.listingId === "missing")?.rejectionCode).toBeNull();
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();
