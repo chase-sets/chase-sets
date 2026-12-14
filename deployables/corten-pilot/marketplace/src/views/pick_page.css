@@ -43,6 +43,19 @@
 .choice strong {
   margin-inline-start: auto;
 }
+.page button,
+.page a,
+.page input:not([type="hidden"]):not([type="checkbox"]),
+.page select {
+  min-height: 2.75rem;
+}
+.page a {
+  display: inline-flex;
+  align-items: center;
+}
+.page [hidden] {
+  display: none;
+}
 .field {
   gap: var(--space-1);
   justify-items: start;

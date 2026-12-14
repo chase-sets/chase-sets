@@ -60,6 +60,7 @@ export type ChannelPickRow = Omit<PickVariant, "evidenceVersion"> &
     itemTitle: string;
     quantity: number;
     refusedQuantity: number;
+    orderReferences: readonly string[];
     shortage: Readonly<{ reason: string; nextAction: string }> | null;
     blocker: Readonly<{ reason: string; nextAction: string }> | null;
     allocations?: readonly PickAllocation[];

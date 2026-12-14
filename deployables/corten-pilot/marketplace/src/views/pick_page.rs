@@ -24,33 +24,100 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
         <section id={PickListId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.picks_back()}</a></div>
             <h1 class={Title}>{t.picks_title()}</h1>
+            <PickNotice message={if let Screen::Refused(message) = screen { message.as_str() } else { "" }} />
             match screen {
-                Screen::Preparing => {
+                Screen::Preparing{delay,attempt} => {
                     <p role="status">{t.picks_preparing()}</p>
-                    if let Some(cursor) = &input.more {
-                        <form method="post" action={url::PickList} data-patch on:connect={js::retry(target, signal)}>
-                            for id in &input.order { <input type="hidden" name={PickInput::FIELDS.order} value={id}> }
-                            <input type="hidden" name={PickInput::FIELDS.more} value={cursor}>
-                            <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
-                                {t.picks_retry()}
-                            </button>
-                        </form>
-                    } else {
-                        <form method="get" action={url::PickList} on:connect={js::retry(target, signal)}>
-                            <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
-                                {t.picks_retry()}
-                            </button>
-                        </form>
-                    }
+                    <form
+                        method="post"
+                        action={url::PickList}
+                        data-patch
+                        on:connect={js::retry(target,signal,&delay.to_string())}
+                    >
+                        for id in &input.order { <input type="hidden" name={PickInput::FIELDS.order} value={id}> }
+                        if let Some(cursor) = &input.more { <input type="hidden" name={PickInput::FIELDS.more} value={cursor}> }
+                        <input type="hidden" name={PickInput::FIELDS.retry} value={attempt.to_string()}>
+                        <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                            {t.picks_retry()}
+                        </button>
+                    </form>
                 }
+                Screen::Support => {
+                    <p role="alert" class={Warning}>{t.picks_unavailable()}</p>
+                    <a href={url::SupportList::default()}>{t.picks_support()}</a>
+                }
+                Screen::Refused(_) => { <Draft t={t} input={input} /> }
                 Screen::Ready(page) => { <Choose t={t} page={page} input={input} /> }
                 Screen::List(list) => { <Work t={t} list={list} input={input} /> }
                 Screen::Unavailable(message) => {
                     <div role="alert" class={Warning}>{message}</div>
-                    <a href={url::PickList}>{t.picks_refresh()}</a>
+                    <a href={url::PickList}>{t.picks_retry()}</a>
                 }
             }
         </section>
+    }
+}
+
+#[derive(Id)]
+struct PickNoticeId;
+
+#[component(css = PickPage)]
+pub fn PickNotice<'a>(message: &'a str) -> impl Patch {
+    html! {
+        <div id={PickNoticeId} role="alert">
+            if !message.is_empty() { <p class={Warning}>{message}</p> }
+        </div>
+    }
+}
+
+#[component(css = PickPage)]
+fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
+    let f = PickInput::FIELDS;
+    html! {
+        if !input.order.is_empty() {
+            <form method="post" action={url::PickList} data-patch class={Panel}>
+                for id in &input.order { <input type="hidden" name={f.order} value={id}> }
+                <input type="hidden" name={f.query} value={&input.query}>
+                <input type="hidden" name={f.view} value={&input.view}>
+                <input type="hidden" name={f.detail} value={&input.detail}>
+                if !input.row.is_empty() { <h2>{t.picks_draft()}</h2> }
+                for (index,id) in input.row.iter().enumerate() {
+                    <input type="hidden" name={f.row} value={id}>
+                    if let Some(label) = input.label.get(index) {
+                        <strong>{label}</strong>
+                        <input type="hidden" name={f.label} value={label}>
+                    }
+                    <div class={CountsLine}>
+                        <label>
+                            {t.picks_picked()}
+                            <input
+                                class={Input {}}
+                                type="number"
+                                min="0"
+                                required
+                                name={f.picked}
+                                value={input.picked.get(index).map_or("",String::as_str)}
+                            >
+                        </label>
+                        <label>
+                            {t.picks_missing()}
+                            <input
+                                class={Input {}}
+                                type="number"
+                                min="0"
+                                required
+                                name={f.missing}
+                                value={input.missing.get(index).map_or("",String::as_str)}
+                            >
+                        </label>
+                    </div>
+                }
+                <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
+                    {t.picks_retry()}
+                </button>
+            </form>
+        }
+        <a href={url::PickList}>{t.picks_change()}</a>
     }
 }
 
@@ -59,9 +126,9 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
     let f = PickInput::FIELDS;
     html! {
         <form method="post" action={url::PickList} data-patch class={Panel}>
-            <h2>{t.picks_ready()}": "{page.order_count}" · "{t.picks_units()}": "{page.quantity}</h2>
+            <h2>{t.picks_ready_summary(&page.order_count.to_string(),&page.quantity.to_string())}</h2>
             if !input.order.is_empty() {
-                <p>{t.picks_selected()}": "{input.order.len()}</p>
+                <p>{t.picks_summary(t.picks_selected(),&input.order.len().to_string())}</p>
                 for id in &input.order { <input type="hidden" name={f.order} value={id}> }
             }
             if page.items.is_empty() {
@@ -72,7 +139,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
                     <label class={Choice}>
                         <input type="checkbox" name={f.order} value={&order.record_id} checked>
                         <span>{t.picks_order()}" "{&order.external_order_reference}</span>
-                        <strong>{t.picks_units()}": "{order.quantity}</strong>
+                        <strong>{t.picks_summary(t.picks_units(),&order.quantity.to_string())}</strong>
                     </label>
                 }
             }
@@ -96,7 +163,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
         </form>
         if !page.blocked.is_empty() {
             <section class={Panel}>
-                <h2>{t.picks_fix()}": "{page.blocked_count}</h2>
+                <h2>{t.picks_summary(t.picks_fix(),&page.blocked_count.to_string())}</h2>
                 for block in &page.blocked {
                     <div class={Warning}>
                         <strong>{t.picks_order()}" "{&block.external_order_reference}</strong>
@@ -115,6 +182,7 @@ fn matches(row: &Row, query: &str) -> bool {
             .into_iter()
             .chain(row.printing.iter())
             .chain(row.language.iter())
+            .chain(row.order_references.iter())
             .any(|text| text.to_lowercase().contains(query))
 }
 
@@ -124,20 +192,32 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
     let pictures = input.view == "pictures";
     let query = input.query.trim().to_lowercase();
     let printing = input.detail == "all";
+    let tone = match list.status.as_str() {
+        "blocked" | "short" => ProgressTone::Warning,
+        "picked" => ProgressTone::Success,
+        _ => ProgressTone::Primary,
+    };
+    let progress = match list.remaining_quantity {
+        0 if list.shortage_quantity > 0 => t.picks_done_short(&list.shortage_quantity.to_string()).to_string(),
+        0 if list.status == "blocked" => t.picks_review().to_owned(),
+        0 => t.picks_done().to_owned(),
+        left => t.picks_left(&left.to_string()).to_string(),
+    };
     let (visible, hidden): (Vec<_>, Vec<_>) = list.rows.iter().partition(|row| printing || matches(row, &query));
     html! {
-        <div class={Panel} role="status">
+        <div class={Panel}>
+            <strong role="status">{progress}</strong>
             <div class={Summary}>
-                <span>{t.picks_orders()}": "{list.order_count}</span>
-                <span>{t.picks_packages()}": "{list.package_count}</span>
-                <strong>{t.picks_picked()}": "{list.picked_quantity}" / "{list.quantity}</strong>
-                <strong>{t.picks_missing()}": "{list.shortage_quantity}</strong>
-                if list.blocked_count > 0 { <strong>{t.picks_fix()}": "{list.blocked_count}</strong> }
+                <span>{t.picks_summary(t.picks_orders(),&list.order_count.to_string())}</span>
+                <span>{t.picks_summary(t.picks_packages(),&list.package_count.to_string())}</span>
+                <strong>{t.picks_progress_summary(&list.picked_quantity.to_string(),&list.quantity.to_string())}</strong>
+                <strong>{t.picks_summary(t.picks_missing(),&list.shortage_quantity.to_string())}</strong>
+                if list.blocked_count > 0 { <strong>{t.picks_summary(t.picks_fix(),&list.blocked_count.to_string())}</strong> }
             </div>
             <progress
-                class={Progress {size:ProgressSize::Md,tone:ProgressTone::Primary}}
+                class={Progress {size:ProgressSize::Md,tone}}
                 max={list.quantity}
-                value={list.picked_quantity}
+                value={list.quantity.saturating_sub(list.remaining_quantity)}
                 aria-label={t.picks_progress()}
             ></progress>
             <strong>{&list.next_action}</strong>
@@ -147,7 +227,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             <div class={Tools}>
                 <label class={Field}>
                     {t.picks_search()}
-                    <input type="search" class={Input {}} name={f.query} value={if printing { "" } else { &input.query }}>
+                    <input type="search" class={Input {}} name={f.query} value={&input.query}>
                 </label>
                 <label class={Field}>
                     {t.picks_view()}
@@ -176,6 +256,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             if visible.is_empty() { <p role="status">{t.picks_none()}</p> }
             for row in hidden {
                 <input type="hidden" name={f.row} value={&row.row_id}>
+                <input type="hidden" name={f.label} value={t.picks_variant(&row.item_title,&row.sku).to_string()}>
                 <input type="hidden" name={f.picked} value={row.picked_quantity.to_string()}>
                 <input type="hidden" name={f.missing} value={row.shortage_quantity.to_string()}>
             }
@@ -186,12 +267,12 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                             <img
                                 class={Photo}
                                 src={&on_marketplace(row.image_url.as_deref().unwrap_or(DEFAULT_PRODUCT_IMAGE))}
-                                alt={&row.item_title}
+                                alt=""
                                 loading="lazy"
                             >
-                            <strong>{&row.location_code}" · "{&row.bin}</strong>
+                            <strong>{t.picks_shelf(&row.location_code,&row.bin)}</strong>
                             <Identity t={t} row={row} />
-                            <strong>{t.picks_needed()}": "{row.quantity}</strong>
+                            <strong>{t.picks_summary(t.picks_needed(),&row.quantity.to_string())}</strong>
                             <Counts t={t} row={row} />
                         </article>
                     }
@@ -210,7 +291,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                         <tbody>
                             for row in visible {
                                 <tr>
-                                    <th scope="row">{&row.location_code}" · "{&row.bin}</th>
+                                    <th scope="row">{t.picks_shelf(&row.location_code,&row.bin)}</th>
                                     <td><Identity t={t} row={row} /></td>
                                     <td>
                                         <CellLabel>{t.picks_needed()}</CellLabel>
@@ -235,15 +316,16 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
 
 #[component(css = PickPage)]
 fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
+    let variant = row
+        .printing
+        .iter()
+        .chain(row.language.iter())
+        .fold(row.condition.clone(), |first, second| t.picks_variant(&first, second).to_string());
     let f = PickInput::FIELDS;
     html! {
         <div class={Field}>
             <strong>{&row.item_title}</strong>
-            <span>
-                {&row.condition}
-                if let Some(printing) = &row.printing { " · "{printing} }
-                if let Some(language) = &row.language { " · "{language} }
-            </span>
+            <span>{variant}</span>
             <span class={Muted}>{t.picks_sku()}" "{&row.sku}</span>
             if let Some(block) = &row.blocker {
                 <div class={Warning}>
@@ -263,8 +345,7 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
             } else {
                 for allocation in &row.allocations {
                     <span>
-                        {t.picks_order()}" "{&allocation.external_order_reference}" · "{t.picks_package()}" "
-                        {allocation.package_number}" · "{allocation.quantity}
+                        {t.picks_allocation(&allocation.external_order_reference,&allocation.package_number.to_string(),&allocation.quantity.to_string())}
                     </span>
                 }
             }
@@ -272,38 +353,57 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
     }
 }
 
-#[component(css = PickPage)]
+#[component(css = PickPage, js = PickPage)]
 fn Counts<'a>(t: Pilot, row: &'a Row) -> impl Render {
     let f = PickInput::FIELDS;
+    let (picked, missing, warning) = refs();
+    let item = t.picks_variant(&row.item_title, &row.sku).to_string();
     html! {
         <div class={Field}>
             <input type="hidden" name={f.row} value={&row.row_id}>
+            <input type="hidden" name={f.label} value={&item}>
             <div class={CountsLine}>
                 <label class={Field}>
                     {t.picks_picked()}
                     <input
+                        ref={picked}
                         class={Input {}}
                         type="number"
                         name={f.picked}
+                        aria-label={t.picks_for_item(t.picks_picked(),&item).to_string()}
                         value={row.picked_quantity.to_string()}
                         min="0"
                         max={row.quantity.to_string()}
                         required
+                        on:input={js::check(picked,missing,warning)}
                     >
                 </label>
                 <label class={Field}>
                     {t.picks_missing()}
                     <input
+                        ref={missing}
                         class={Input {}}
                         type="number"
                         name={f.missing}
+                        aria-label={t.picks_for_item(t.picks_missing(),&item).to_string()}
                         value={row.shortage_quantity.to_string()}
                         min={row.refused_quantity.to_string()}
                         max={row.quantity.to_string()}
                         required
+                        on:input={js::check(picked,missing,warning)}
                     >
                 </label>
             </div>
+            <div class={Warning} ref={warning} role="alert" hidden>{t.picks_over()}</div>
+            <button
+                type="button"
+                hidden
+                class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                on:connect={js::reveal(target)}
+                on:click={js::complete(picked,missing,warning)}
+            >
+                {t.picks_all()}
+            </button>
             if let Some(shortage) = &row.shortage {
                 <div class={Warning}>
                     <strong>{&shortage.reason}</strong>
