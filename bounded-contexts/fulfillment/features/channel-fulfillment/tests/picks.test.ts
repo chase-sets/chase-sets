@@ -369,6 +369,36 @@ describe("seller channel picks", () => {
     expect(await read("Foil", "v2", refreshed.rows[0]!.rowId)).toMatchObject({ pickedQuantity: 2, readyToPack: true });
   });
 
+  it.each([true, false])(
+    "retries only a queue with more unattempted summaries (recoverable: %s)",
+    async (recoverable) => {
+      const missing = Array.from({ length: 51 }, (_, i) => ({ id: "missing-" + i, summary: null }));
+      const query = vi
+        .fn()
+        .mockResolvedValueOnce({ rows: missing })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: recoverable ? missing.slice(50) : missing });
+      const reader = createChannelPickReader({ query }, createInMemoryEventStore().eventStore, {
+        channelPickReadyResolver: async () => [accepted],
+        channelPickSaleResolver: async () => [],
+        channelPickProductResolver: async () => [],
+      });
+      const app = new Hono<FulfillmentApiEnv>()
+        .use("*", async (c, next) => {
+          c.set("actor", actor);
+          await next();
+        })
+        .route(base, createChannelPickRoutes(reader));
+      const response = await app.request(base + "/ready");
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Retry-After")).toBe(recoverable ? "3" : null);
+      expect(await response.json()).toEqual({
+        error: { code: recoverable ? "pick_summary_catching_up" : "pick_summary_unavailable" },
+      });
+      expect(query.mock.calls[1]![1][1]).toHaveLength(50);
+    },
+  );
+
   it("counts and pages only eligible work across more than one batch without revealing hidden counts", async () => {
     const { accept, reader } = setup();
     for (let i = 0; i < 51; i++) await accept({ ...accepted, externalOrderReference: "batch-" + i });

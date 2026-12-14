@@ -715,6 +715,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     // Before Ordering's, whose sales path is a prefix of the seller's shipments.
     if uri.path() == "/api/marketplace/account/sales/channel-picks/ready" && method == Method::GET {
+        if uri.query() == Some("cursor=waiting") {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "pick_summary_catching_up", "Catch up");
+        }
+        if uri.query() == Some("cursor=broken") {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "pick_summary_unavailable", "Internal failure");
+        }
         return Json(json!({
             "orderCount":2, "quantity":3, "blockedCount":0, "blocked":[], "nextCursor":null,
             "items":[
@@ -9158,6 +9164,18 @@ fn center_writes(pilot: &Pilot) -> Vec<(String, String, String)> {
             (c.path.trim_start_matches(SELLER_SHIPMENTS).to_owned(), attempt, c.body)
         })
         .collect()
+}
+
+#[tokio::test]
+async fn pick_list_retries_only_temporary_catch_up_and_keeps_the_selection() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/pick-list";
+    let (_, _, waiting) = pilot.send(post(uri, "shipper", "order=first&more=waiting", false)).await;
+    assert!(waiting.contains("Getting your orders ready") && waiting.contains("Try again"), "{waiting}");
+    assert!(waiting.contains(r#"name="order" value="first""#) && waiting.contains(r#"name="more" value="waiting""#));
+    let (_, _, broken) = pilot.send(post(uri, "shipper", "order=first&more=broken", false)).await;
+    assert!(broken.contains("load all your ready orders") && broken.contains("Review ready orders"), "{broken}");
+    assert!(!broken.contains("Internal failure") && !broken.contains("Getting your orders ready"));
 }
 
 #[tokio::test]

@@ -106,6 +106,7 @@ pub struct Allocation {
 }
 
 pub enum Screen {
+    Preparing,
     Ready(Ready),
     List(List),
     Unavailable(String),
@@ -128,6 +129,11 @@ async fn ready(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap,
     };
     match caller.read(&path, "fulfillment").await {
         Ok(page) => show(req, viewer, input, &Screen::Ready(page)),
+        Err(error) if error.code() == Some("pick_summary_catching_up") => show(req, viewer, input, &Screen::Preparing),
+        Err(error) if error.code() == Some("pick_summary_unavailable") => {
+            let t: Pilot = req.t();
+            show(req, viewer, input, &Screen::Unavailable(t.picks_unavailable().to_owned()))
+        }
         Err(error @ ApiError::Status { status, .. }) if status.as_u16() == 409 => {
             let t: Pilot = req.t();
             show(req, viewer, input, &Screen::Unavailable(error.refusal().unwrap_or(t.picks_refresh()).to_owned()))

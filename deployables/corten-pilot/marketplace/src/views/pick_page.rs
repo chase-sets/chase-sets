@@ -18,13 +18,31 @@ use crate::{
 #[derive(Id)]
 pub struct PickListId;
 
-#[component(css)]
+#[component(css, js)]
 pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl Patch {
     html! {
         <section id={PickListId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.picks_back()}</a></div>
             <h1 class={Title}>{t.picks_title()}</h1>
             match screen {
+                Screen::Preparing => {
+                    <p role="status">{t.picks_preparing()}</p>
+                    if let Some(cursor) = &input.more {
+                        <form method="post" action={url::PickList} data-patch on:connect={js::retry(target, signal)}>
+                            for id in &input.order { <input type="hidden" name={PickInput::FIELDS.order} value={id}> }
+                            <input type="hidden" name={PickInput::FIELDS.more} value={cursor}>
+                            <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                {t.picks_retry()}
+                            </button>
+                        </form>
+                    } else {
+                        <form method="get" action={url::PickList} on:connect={js::retry(target, signal)}>
+                            <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                {t.picks_retry()}
+                            </button>
+                        </form>
+                    }
+                }
                 Screen::Ready(page) => { <Choose t={t} page={page} input={input} /> }
                 Screen::List(list) => { <Work t={t} list={list} input={input} /> }
                 Screen::Unavailable(message) => {

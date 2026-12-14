@@ -74,7 +74,12 @@ export async function readyQueue(
     projected = await read();
   }
   const rows = projected.filter((row): row is { summary: Summary; id: string } => row.summary !== null);
-  if (rows.length !== projected.length) return null;
+  if (rows.length !== projected.length) {
+    const attempted = new Set(missing.slice(0, pageSize).map((row) => row.id));
+    return projected.some((row) => !row.summary && attempted.has(row.id))
+      ? ({ error: "pick_summary_unavailable" } as const)
+      : ({ error: "pick_summary_catching_up" } as const);
+  }
   const requests = rows.flatMap(({ summary }) =>
     summary.lines.map((line) => ({
       connectionId: summary.connectionId,
