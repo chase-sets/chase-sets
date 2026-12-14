@@ -91,6 +91,12 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
     html! {
         <header class={Header}>
             <h1 class={Title}>{t.list_title()}</h1>
+            if let Some(reference) = &screen.ask.channel_order {
+                <dl>
+                    <dt>{t.list_order()}</dt>
+                    <dd>{reference}</dd>
+                </dl>
+            }
             <p class={Muted}>{t.list_description()}</p>
         </header>
         <div class={Notices} role="status" aria-live="polite">

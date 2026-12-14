@@ -42,12 +42,8 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
                         </button>
                     </form>
                 }
-                Screen::Support => {
-                    <p role="alert" class={Warning}>{t.picks_unavailable()}</p>
-                    <a href={url::SupportList::default()}>{t.picks_support()}</a>
-                }
                 Screen::Refused(_) => { <Draft t={t} input={input} /> }
-                Screen::Ready(page) => { <Choose t={t} page={page} input={input} /> }
+                Screen::Ready(page,can_support) => { <Choose t={t} page={page} input={input} can_support={*can_support} /> }
                 Screen::List(list) => { <Work t={t} list={list} input={input} /> }
                 Screen::Unavailable(message) => {
                     <div role="alert" class={Warning}>{message}</div>
@@ -96,6 +92,7 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                                 min="0"
                                 required
                                 name={f.picked}
+                                aria-label={t.picks_for_item(pilot::PicksForItem{field:t.picks_picked(),item:input.label.get(index).map_or(t.picks_card(),String::as_str)}).to_string()}
                                 value={input.picked.get(index).map_or("",String::as_str)}
                             >
                         </label>
@@ -107,6 +104,7 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                                 min="0"
                                 required
                                 name={f.missing}
+                                aria-label={t.picks_for_item(pilot::PicksForItem{field:t.picks_missing(),item:input.label.get(index).map_or(t.picks_card(),String::as_str)}).to_string()}
                                 value={input.missing.get(index).map_or("",String::as_str)}
                             >
                         </label>
@@ -122,7 +120,7 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
 }
 
 #[component(css = PickPage)]
-fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
+fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool) -> impl Render {
     let f = PickInput::FIELDS;
     html! {
         <form method="post" action={url::PickList} data-patch class={Panel}>
@@ -138,7 +136,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
                 for order in &page.items {
                     <label class={Choice}>
                         <input type="checkbox" name={f.order} value={&order.record_id} checked>
-                        <span>{t.picks_order()}" "{&order.external_order_reference}</span>
+                        <span>{t.picks_order(&order.external_order_reference)}</span>
                         <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_units(),value:order.quantity})}</strong>
                     </label>
                 }
@@ -166,9 +164,22 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
                 <h2>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:page.blocked_count})}</h2>
                 for block in &page.blocked {
                     <div class={Warning}>
-                        <strong>{t.picks_order()}" "{&block.external_order_reference}</strong>
+                        <strong>{t.picks_order(&block.external_order_reference)}</strong>
                         if let Some(item) = &block.item_title { <p>{item}</p> }
-                        <p>{&block.reason}" "{&block.next_action}</p>
+                        if block.contact_support {
+                            <p>{&block.reason}</p>
+                            if can_support {
+                                <a
+                                    href={url::SupportList{ask:crate::support_list::Ask{channel_order:Some(block.external_order_reference.clone()),..Default::default()}}}
+                                >
+                                    {t.picks_support()}
+                                </a>
+                            } else {
+                                <p>{t.picks_ask_owner()}</p>
+                            }
+                        } else {
+                            <p>{t.picks_recovery(pilot::PicksRecovery{reason:&block.reason,action:&block.next_action})}</p>
+                        }
                     </div>
                 }
             </section>
@@ -336,7 +347,7 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
         <div class={Field}>
             <strong>{&row.item_title}</strong>
             <span>{variant}</span>
-            <span class={Muted}>{t.picks_sku()}" "{&row.sku}</span>
+            <span class={Muted}>{t.picks_sku(&row.sku)}</span>
             if let Some(block) = &row.blocker {
                 <div class={Warning}>
                     <strong>{&block.reason}</strong>

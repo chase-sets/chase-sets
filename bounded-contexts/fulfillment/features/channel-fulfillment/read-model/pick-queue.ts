@@ -74,12 +74,10 @@ export async function readyQueue(
     projected = await read();
   }
   const rows = projected.filter((row): row is { summary: Summary; id: string } => row.summary !== null);
-  if (rows.length !== projected.length) {
-    const attempted = new Set(missing.slice(0, pageSize).map((row) => row.id));
-    return projected.some((row) => !row.summary && attempted.has(row.id))
-      ? ({ error: "pick_summary_unavailable" } as const)
-      : ({ error: "pick_summary_catching_up" } as const);
-  }
+  const pending = projected.filter((row) => !row.summary);
+  const attempted = new Set(missing.slice(0, pageSize).map((row) => row.id));
+  if (pending.some((row) => !attempted.has(row.id)) && pending.length < missing.length)
+    return { error: "pick_summary_catching_up" } as const;
   const requests = rows.flatMap(({ summary }) =>
     summary.lines.map((line) => ({
       connectionId: summary.connectionId,
@@ -124,6 +122,21 @@ export async function readyQueue(
   function block(entry: PickBlock) {
     blockedCount++;
     if (blocked.length < pageSize) blocked.push(entry);
+  }
+  if (pending.length) {
+    const references = new Map(ready.map((order, index) => [ids[index], order.externalOrderReference]));
+    for (const { id } of pending) {
+      if (attempted.has(id)) console.warn("Pick summary could not be rebuilt.", { recordId: id });
+      // Without verified location facts we cannot disclose even an order reference to a restricted viewer.
+      const externalOrderReference = references.get(id);
+      if (access.locationScope === undefined && externalOrderReference)
+        block({
+          externalOrderReference,
+          contactSupport: true,
+          reason: t("fulfillment.features.channelFulfillment.picks.rebuild"),
+          nextAction: t("fulfillment.features.channelFulfillment.picks.support"),
+        });
+    }
   }
   for (const [i, { summary }] of rows.entries()) {
     const { lines, packageId, ...identity } = summary;

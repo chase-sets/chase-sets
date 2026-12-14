@@ -544,7 +544,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "merchant" => actor(&["orders.view", "orders.manage", "listings.view"]),
             "looker" => actor(&["orders.view"]),
             // The account's shipments, as a buyer and as the seller who sends them.
-            "shipper" | "pick_fixture" => actor(&["fulfillment.view", "fulfillment.manage"]),
+            "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
+            "pick_support" => actor(&["fulfillment.view","support.view"]),
             // A seller who may see the shipments but not pack them.
             "tracker" => actor(&["fulfillment.view"]),
             // An account that may change its shipping addresses (`watcher` may only read them).
@@ -715,21 +716,23 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     // Before Ordering's, whose sales path is a prefix of the seller's shipments.
     if uri.path() == "/api/marketplace/account/sales/channel-picks/ready" && method == Method::GET {
-        if session == "pick_fixture" && stand.calls.lock().unwrap().iter().filter(|call| call.path == uri.path()).count() == 1 {
-            let mut answer = refusal(StatusCode::SERVICE_UNAVAILABLE, "pick_summary_catching_up", "Preparing");
-            answer.headers_mut().insert("retry-after", "1".parse().unwrap());
-            return answer;
-        }
         if uri.query() == Some("cursor=waiting") {
             let mut answer = refusal(StatusCode::SERVICE_UNAVAILABLE, "pick_summary_catching_up", "Catch up");
             answer.headers_mut().insert("retry-after", "4".parse().unwrap());
             return answer;
         }
-        if uri.query() == Some("cursor=broken") {
-            return refusal(StatusCode::SERVICE_UNAVAILABLE, "pick_summary_unavailable", "Internal failure");
+        if uri.query() == Some("cursor=stale") {
+            return refusal(StatusCode::CONFLICT, "selection_unavailable", "Select again.");
         }
+        let blocked = if uri.query() == Some("cursor=broken") {
+            vec![
+                json!({"externalOrderReference":"SHOP-33","reason":"This order needs help.","nextAction":"Contact support.","contactSupport":true}),
+            ]
+        } else {
+            vec![]
+        };
         return Json(json!({
-            "orderCount":2, "quantity":3, "blockedCount":0, "blocked":[], "nextCursor":null,
+            "orderCount":2, "quantity":3, "blockedCount":blocked.len(), "blocked":blocked, "nextCursor":null,
             "items":[
                 {"recordId":"first","externalOrderReference":"SHOP-31","quantity":2},
                 {"recordId":"second","externalOrderReference":"SHOP-32","quantity":1}
@@ -763,6 +766,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "quantity":3, "pickedQuantity":picked, "shortageQuantity":1,"refusedQuantity":1,
             "shortage":{"reason":"One copy is missing.","nextAction":"Review stock before packing."}
         });
+        if sent["detail"] == "legacy" {
+            row.as_object_mut().unwrap().remove("orderReferences");
+        }
         if matches!(sent["detail"].as_str(), Some("all" | "luffy")) {
             row["allocations"] = json!([
                 {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
@@ -9191,31 +9197,6 @@ fn center_writes(pilot: &Pilot) -> Vec<(String, String, String)> {
 }
 
 #[tokio::test]
-#[ignore = "Runs the seeded browser scenario with the local Playwright Chromium installation"]
-async fn pick_list_browser_smoke() {
-    let pilot = Pilot::new().await;
-    let router = Router::new().fallback(move |mut req: Request<axum::body::Body>| {
-        req.headers_mut().insert(header::COOKIE, "chase_sets_session=pick_fixture".parse().unwrap());
-        let app = pilot.router.clone();
-        async move {
-            let (parts, body) = req.into_parts();
-            let request = Request::from_parts(parts, Body::from(body.collect().await.unwrap().to_bytes()));
-            app.oneshot(request).await.unwrap().map(axum::body::Body::new)
-        }
-    });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let status = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("node").arg("../scripts/smoke-seller-picks.mjs").arg(origin).status().unwrap()
-    })
-    .await
-    .unwrap();
-    server.abort();
-    assert!(status.success());
-}
-
-#[tokio::test]
 async fn pick_list_retries_only_temporary_catch_up_and_keeps_the_selection() {
     let pilot = Pilot::new().await;
     let uri = "/account/sales/shipments/pick-list";
@@ -9223,8 +9204,15 @@ async fn pick_list_retries_only_temporary_catch_up_and_keeps_the_selection() {
     assert!(waiting.contains("Getting your orders ready") && waiting.contains("Try again"), "{waiting}");
     assert!(waiting.contains(r#"name="order" value="first""#) && waiting.contains(r#"name="more" value="waiting""#));
     let (_, _, broken) = pilot.send(post(uri, "shipper", "order=first&more=broken", false)).await;
-    assert!(broken.contains("load all your ready orders") && broken.contains("Contact support"), "{broken}");
-    assert!(!broken.contains("Internal failure") && !broken.contains("Getting your orders ready"));
+    assert!(
+        broken.contains("Ask the account owner") && broken.contains("SHOP-33") && broken.contains("Start picking"),
+        "{broken}"
+    );
+    assert!(!broken.contains("channelOrder=") && !broken.contains("Getting your orders ready"));
+    let (_, _, supported) = pilot.send(post(uri, "pick_support", "more=broken", false)).await;
+    assert!(supported.contains("channelOrder=SHOP-33") && supported.contains("Contact support"), "{supported}");
+    let (_, _, stale) = pilot.send(post(uri, "shipper", "more=stale", false)).await;
+    assert!(stale.contains("Your ready orders have changed. Select again."), "{stale}");
     let (_, _, paused) = pilot.send(post(uri, "shipper", "more=waiting&retry=5", false)).await;
     assert!(paused.contains("still being prepared") && !paused.contains("Getting your orders ready"));
 }
@@ -9246,6 +9234,8 @@ async fn pick_list_refusals_keep_the_form_and_show_the_recovery_action() {
             page.contains(message)
                 && page.contains("Luffy")
                 && page.contains("SHOP-32")
+                && page.contains("Picked for Luffy")
+                && page.contains("Missing for Luffy")
                 && page.contains(r#"name="order" value="second""#),
             "{page}"
         );
@@ -9287,6 +9277,9 @@ async fn pick_list_keeps_counts_through_search_pictures_and_disclosing_the_packa
     assert!(print.contains("Print pick list") && print.contains("SHOP-32") && print.contains("English"), "{print}");
     assert!(print.contains("Quantity: 2") && print.contains("not-here"));
     let (_, _, by_order) = pilot.send(post(uri, "shipper", &format!("{counted}&query=SHOP-32"), false)).await;
+    let (status, _, legacy) = pilot.send(post(uri, "shipper", &format!("{counted}&detail=legacy"), false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(legacy.contains("Monkey D. Luffy"), "{legacy}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
 }
 

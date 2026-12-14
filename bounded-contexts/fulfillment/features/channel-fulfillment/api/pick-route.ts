@@ -58,8 +58,6 @@ export function createChannelPickRoutes(reader: ReturnType<typeof createChannelP
       c.header("Retry-After", "3");
       return c.json({ error: { code: result.error } }, 503);
     }
-    if ("error" in result && result.error === "pick_summary_unavailable")
-      return c.json({ error: { code: result.error } }, 503);
     if ("error" in result)
       return c.json(
         { error: { code: result.error, message: t("fulfillment.features.channelFulfillment.picks.refresh") } },

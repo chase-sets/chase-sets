@@ -27,7 +27,10 @@ export function reveal(button) {
 
 /** @param {HTMLInputElement} picked @param {HTMLInputElement} missing @param {HTMLDivElement} warning */
 export function complete(picked, missing, warning) {
-  picked.value = String(Number(picked.max) - Number(missing.value));
+  if (!missing.reportValidity()) return;
+  const left = Number(picked.max) - missing.valueAsNumber;
+  if (!Number.isFinite(left) || left < 0) return;
+  picked.value = String(left);
   check(picked, missing, warning);
   picked.form?.requestSubmit();
 }

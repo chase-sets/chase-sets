@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::{
     api::{ApiError, Method, segment},
-    app::{Shared, read_failed},
+    app::{SUPPORT_VIEW, Shared, read_failed},
     auth::{Shipper, Viewer},
     text::Pilot,
     views::{Layout, PickNotice, PickPage},
@@ -54,6 +54,8 @@ pub struct Order {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
+    #[serde(default)]
+    pub contact_support: bool,
     pub external_order_reference: String,
     pub item_title: Option<String>,
     pub reason: String,
@@ -78,6 +80,7 @@ pub struct List {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
+    #[serde(default)]
     pub order_references: Vec<String>,
     pub row_id: String,
     pub location_code: String,
@@ -115,11 +118,10 @@ pub struct Allocation {
 
 pub enum Screen {
     Preparing { delay: u64, attempt: u8 },
-    Ready(Ready),
+    Ready(Ready, bool),
     List(List),
     Unavailable(String),
     Refused(String),
-    Support,
 }
 
 pub(crate) async fn page(
@@ -145,7 +147,7 @@ async fn ready(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap,
     };
     if response.status().is_success() {
         return match response.json().await {
-            Ok(page) => show(req, viewer, input, &Screen::Ready(page)),
+            Ok(page) => show(req, viewer, input, &Screen::Ready(page, viewer.actor.can(SUPPORT_VIEW))),
             Err(error) => read_failed(req, Some(viewer), error.into(), None),
         };
     }
@@ -164,8 +166,9 @@ async fn ready(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap,
             Screen::Preparing { delay, attempt: attempt + 1 }
         }
         Some("pick_summary_catching_up") => Screen::Unavailable(t.picks_slow().to_owned()),
-        Some("pick_summary_unavailable") => Screen::Support,
-        _ if status == StatusCode::CONFLICT => Screen::Unavailable(t.picks_refresh().to_owned()),
+        _ if status == StatusCode::CONFLICT => {
+            Screen::Unavailable(t.picks_stale(body["error"]["message"].as_str().unwrap_or_default()).to_string())
+        }
         _ => {
             return read_failed(
                 req,
@@ -242,23 +245,31 @@ pub(crate) async fn preview(
     let caller = config.platform.caller(&headers, config.proto, None);
     let request = caller.request(Method::POST, &format!("{ROOT}/preview"), "fulfillment").json(&body);
     let Ok(response) = request.send().await else {
+        tracing::warn!("Seller pick preview request failed");
         return refused(t.picks_temporarily_unavailable());
     };
     let status = response.status();
     if status.is_success() {
         return match response.json().await {
             Ok(list) => show(&req, &viewer, &input, &Screen::List(list)),
-            Err(_) => refused(t.picks_temporarily_unavailable()),
+            Err(_) => {
+                tracing::warn!("Seller pick preview response was unreadable");
+                refused(t.picks_temporarily_unavailable())
+            }
         };
     }
     if matches!(status.as_u16(), 400 | 409 | 422) {
         let body: serde_json::Value = response.json().await.unwrap_or_default();
         let error = &body["error"];
-        let message =
-            [error["message"].as_str(), error["nextAction"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let message = match (error["message"].as_str(), error["nextAction"].as_str()) {
+            (Some(reason), Some(action)) => t.picks_recovery(crate::text::pilot::PicksRecovery { reason, action }).to_string(),
+            (Some(text), _) | (_, Some(text)) => text.to_owned(),
+            _ => String::new(),
+        };
         return refused(if message.is_empty() { t.picks_check() } else { &message });
     }
     if status.is_server_error() {
+        tracing::warn!(%status,"Seller pick preview unavailable");
         return refused(t.picks_temporarily_unavailable());
     }
     read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None)

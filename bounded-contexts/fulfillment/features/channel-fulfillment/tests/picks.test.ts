@@ -26,7 +26,7 @@ const tenant = "tnt_channels_worker";
 const audit = { performedByUserId: "usr_worker", forAccountId: accepted.accountId };
 const base = "/account/sales/channel-picks";
 
-function setup() {
+function setup(unrepairable?: string) {
   const { eventStore: store } = createInMemoryEventStore();
   const resolvers = ports();
   resolvers.productMeasureResolver.mockImplementation(async (ids) =>
@@ -60,7 +60,8 @@ function setup() {
         rows:
           seller !== actor.accountId
             ? []
-            : ids.flatMap((id) => {
+            : ids.flatMap<{ id: string; summary: unknown }>((id) => {
+                if (unrepairable === id) return [{ id, summary: null }];
                 const history = events.filter(
                   (event) => event.streamId === "fulfillment.channel-fulfillment-record-" + id,
                 );
@@ -72,6 +73,7 @@ function setup() {
                 if (scope && record.lines.some((line) => !scope.includes(line.storageLocationId))) return [];
                 return [
                   {
+                    id,
                     summary: {
                       recordId: id,
                       connectionId: record.connectionId,
@@ -193,6 +195,7 @@ describe("seller channel picks", () => {
       language: "English",
       condition: "Near Mint",
       refusedQuantity: 1,
+      orderReferences: ["synthetic-order", "short"],
       allocations: [
         { recordId: recordIds[0], packageId: expect.any(String), quantity: 2 },
         { recordId: recordIds[1], externalOrderReference: "short", quantity: 2, refusedQuantity: 1 },
@@ -369,35 +372,55 @@ describe("seller channel picks", () => {
     expect(await read("Foil", "v2", refreshed.rows[0]!.rowId)).toMatchObject({ pickedQuantity: 2, readyToPack: true });
   });
 
-  it.each([true, false])(
-    "retries only a queue with more unattempted summaries (recoverable: %s)",
-    async (recoverable) => {
-      const missing = Array.from({ length: 51 }, (_, i) => ({ id: "missing-" + i, summary: null }));
-      const query = vi
-        .fn()
-        .mockResolvedValueOnce({ rows: missing })
-        .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: recoverable ? missing.slice(50) : missing });
-      const reader = createChannelPickReader({ query }, createInMemoryEventStore().eventStore, {
-        channelPickReadyResolver: async () => [accepted],
-        channelPickSaleResolver: async () => [],
-        channelPickProductResolver: async () => [],
+  it("keeps an unrepairable order out of the usable selection and hides it without verified location access", async () => {
+    const id = channelFulfillmentRecordId(accepted);
+    const { app, accept, preview } = setup(id);
+    await accept();
+    const other = await accept({ ...accepted, externalOrderReference: "other" });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const page = await (await app().request(base + "/ready")).json();
+      expect(page).toMatchObject({
+        orderCount: 1,
+        blockedCount: 1,
+        items: [{ recordId: other }],
+        blocked: [{ externalOrderReference: "synthetic-order", contactSupport: true }],
       });
-      const app = new Hono<FulfillmentApiEnv>()
-        .use("*", async (c, next) => {
-          c.set("actor", actor);
-          await next();
-        })
-        .route(base, createChannelPickRoutes(reader));
-      const response = await app.request(base + "/ready");
-      expect(response.status).toBe(503);
-      expect(response.headers.get("Retry-After")).toBe(recoverable ? "3" : null);
-      expect(await response.json()).toEqual({
-        error: { code: recoverable ? "pick_summary_catching_up" : "pick_summary_unavailable" },
-      });
-      expect(query.mock.calls[1]![1][1]).toHaveLength(50);
-    },
-  );
+      expect(warning).toHaveBeenCalledWith(expect.any(String), { recordId: id });
+      expect((await preview({ recordIds: [other] })).status).toBe(200);
+      const restricted = await (await app({ ...actor, locationScope: ["loc_1"] }).request(base + "/ready")).json();
+      expect(restricted).toMatchObject({ orderCount: 1, blockedCount: 0, blocked: [] });
+      expect(JSON.stringify(restricted)).not.toContain("synthetic-order");
+    } finally {
+      warning.mockRestore();
+    }
+  });
+  it("retries only a queue with more unattempted summaries", async () => {
+    const missing = Array.from({ length: 51 }, (_, i) => ({ id: "missing-" + i, summary: null }));
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: missing })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: missing.slice(50) });
+    const reader = createChannelPickReader({ query }, createInMemoryEventStore().eventStore, {
+      channelPickReadyResolver: async () => [accepted],
+      channelPickSaleResolver: async () => [],
+      channelPickProductResolver: async () => [],
+    });
+    const app = new Hono<FulfillmentApiEnv>()
+      .use("*", async (c, next) => {
+        c.set("actor", actor);
+        await next();
+      })
+      .route(base, createChannelPickRoutes(reader));
+    const response = await app.request(base + "/ready");
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("3");
+    expect(await response.json()).toEqual({
+      error: { code: "pick_summary_catching_up" },
+    });
+    expect(query.mock.calls[1]![1][1]).toHaveLength(50);
+  });
 
   it("counts and pages only eligible work across more than one batch without revealing hidden counts", async () => {
     const { accept, reader } = setup();
