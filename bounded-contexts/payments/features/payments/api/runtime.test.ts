@@ -1017,7 +1017,7 @@ describe("payment runtime", () => {
     "runs webhook settlement only after a successful commit and release: %s",
     async (outcome) => {
       const steps: string[] = [];
-      const query: PgTransactionalPool["query"] = async (sql) => {
+      const query: PgTransactionalPool["query"] = async (sql: string) => {
         if (sql === "COMMIT") {
           if (outcome === "commit failure") throw new Error("synthetic commit failure");
           steps.push("commit");
