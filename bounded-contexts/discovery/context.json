@@ -105,7 +105,6 @@
     "browse",
     "categories",
     "google-shopping-operations",
-    "home",
     "item-detail",
     "product-alerts",
     "saved-list-addition",
@@ -118,7 +117,6 @@
     "realtime-support",
     "request-support",
     "runtime-support",
-    "shell-support",
     "ui-support",
     "ucp-support"
   ],
@@ -867,7 +865,6 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/discovery/features/saved-list-addition/ui/add-to-saved-list.test.tsx",
           "bounded-contexts/discovery/support/request-support/saved-list-addition.test.ts",
           "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-freshness.db.test.ts"
         ]
@@ -952,45 +949,6 @@
       "proof": {
         "authoritativeResponse": "Product Alert create, claim, pause, resume, and delete responses include the committed id/version/status or anonymous-intent snapshot from the Discovery command; item-detail tests cover guest save, signed-in claim, and recovery paths.",
         "tests": ["bounded-contexts/discovery/features/product-alerts/api/route.test.ts"]
-      }
-    },
-    {
-      "id": "discovery.saved-list-addition-picker-self-refresh",
-      "owner": "discovery",
-      "risk": "critical",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "fetcher-submit:bounded-contexts/discovery/features/saved-list-addition/ui/add-to-saved-list.tsx:H7f1ccc11975d#1",
-        "fetcher-submit:bounded-contexts/discovery/features/saved-list-addition/ui/add-to-saved-list.tsx:H7f1ccc11975d#2"
-      ],
-      "freshnessSlo": {
-        "flowClass": "important-self-refresh",
-        "p95Ms": 2500,
-        "p99Ms": 5000
-      },
-      "source": {
-        "routeIds": ["search", "item-detail"],
-        "actions": ["Commit Saved List addition and reopen picker"],
-        "command": "Collections Saved List create-and-add or add command",
-        "helperUses": ["navigateAfterWriteFromSourcesWithPlatformPostWriteToken"]
-      },
-      "visibleDestination": {
-        "routeIds": ["search", "item-detail"],
-        "apiContextName": "discovery",
-        "apiRoutePath": "/account/saved-lists/recent",
-        "readModelTables": ["discovery_saved_list_picker"],
-        "transientRecovery": {
-          "kinds": ["pending-projection", "refreshable-catching-up"],
-          "behavior": "The Saved List commit retains an opaque platform token in picker component state; the next picker preparation resolves it and forwards only the Collections receipt to Discovery's exact picker dependency. Expired receipts fall back to an ordinary picker read, while unresolved tokens and freshness timeouts use localized retryable copy."
-        }
-      },
-      "proof": {
-        "authoritativeResponse": "The Collections command response carries its commit receipt; the Discovery route mints the compact token before returning JSON, and the picker reads only the Discovery-owned recent-list projection after the platform exact-dependency wait.",
-        "tests": [
-          "bounded-contexts/discovery/features/saved-list-addition/ui/add-to-saved-list.test.tsx",
-          "bounded-contexts/discovery/support/request-support/saved-list-addition.test.ts",
-          "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-freshness.db.test.ts"
-        ]
       }
     }
   ],
@@ -1283,11 +1241,6 @@
       "purpose": "Own item-detail feature behavior, read models, and UI contracts for the discovery context.",
       "expectedConsumers": ["Internal discovery module composition"]
     },
-    "home": {
-      "classification": "slice",
-      "purpose": "Own home-page merchandising composition over Discovery category and search read models.",
-      "expectedConsumers": ["Marketplace home route"]
-    },
     "google-shopping-operations": {
       "classification": "slice",
       "purpose": "Own Discovery Google Shopping operator diagnostics for feed readiness without exposing provider secrets.",
@@ -1311,7 +1264,7 @@
     "client-support": {
       "classification": "support",
       "purpose": "Provide reusable client-support assets shared by discovery-owned features and composition seams.",
-      "expectedConsumers": ["browse", "google-shopping-operations", "home", "item-detail", "search"]
+      "expectedConsumers": ["browse", "google-shopping-operations", "item-detail", "search"]
     },
     "item-support": {
       "classification": "support",
@@ -1339,15 +1292,10 @@
       "purpose": "Provide reusable runtime-support assets shared by discovery-owned features and composition seams.",
       "expectedConsumers": ["browse", "categories", "item-detail", "product-alerts", "search"]
     },
-    "shell-support": {
-      "classification": "support",
-      "purpose": "Provide reusable shell-support assets shared by discovery-owned features and composition seams.",
-      "expectedConsumers": ["Deployable composition for discovery"]
-    },
     "ui-support": {
       "classification": "support",
       "purpose": "Provide browser-safe Discovery UI contracts and shared formatting for item-detail and search surfaces.",
-      "expectedConsumers": ["home", "item-detail", "search"]
+      "expectedConsumers": ["item-detail"]
     },
     "ucp-support": {
       "classification": "support",
