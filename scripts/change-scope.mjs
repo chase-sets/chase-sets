@@ -264,13 +264,11 @@ const rootRuntimePatterns = [
   /^tsconfig\.json$/,
   /^tsconfig\.base\.json$/,
   /^tailwind\.config\.ts$/,
-  /^playwright\.config\.ts$/,
 ];
 const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$/];
-// Root vitest configuration shared by every workspace test run: changing it
-// must re-run every workspace's tests, but it is test-only, so it must not
-// fan out to builds, docker images, or deploys.
-const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/];
+// Shared test configuration can affect verification without changing the
+// shipped runtime. scripts/e2e-suites.mjs still selects the browser E2E suites for the Playwright config.
+const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
 const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",
   "scripts/run-workspaces.test.mjs",

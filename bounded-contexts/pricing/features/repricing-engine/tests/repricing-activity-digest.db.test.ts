@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createPgPool,
   createPostgresEventStore,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
+  type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
 import {
   createCheckpointKey,
@@ -17,8 +19,8 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { EventStore } from "@chase-sets/event-core/event-store";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
+import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { encodePolicyValue } from "@chase-sets/platform-policy/define-policy";
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
@@ -96,10 +98,12 @@ const isNewest = (sql: string) => sql.includes("ORDER BY window_day DESC LIMIT 1
 
 describeDb("repricing activity digest PostgreSQL timelines", () => {
   let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
+  let pricingUrl: string;
   let db: PgTransactionalPool;
-  let store: EventStore;
+  let store: PostgresEventStore;
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["pricing"], "repricing_digest_7913");
+    pricingUrl = urls.pricing;
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
     db = pools.pricing;
@@ -457,29 +461,72 @@ describeDb("repricing activity digest PostgreSQL timelines", () => {
     expect(await digests()).toHaveLength(2);
   });
 
-  it("resumes a mid-window append crash using authoritative streams despite notification projection lag", async () => {
+  it("rolls a mid-window append crash back with its window and resumes using authoritative streams", async () => {
     await activate();
     await append("a", `${D}T12:00:00Z`);
     await append("b", `${D}T12:00:00Z`, { seller: "acc_b" });
     await projectThrough("102");
-    let crashed = false;
-    const crashStore: EventStore = {
+    let first: AppendToStreamInput | undefined;
+    const crashStore: PostgresEventStore = {
       ...store,
-      appendToStream: async (input) => {
-        const result = await store.appendToStream(input);
-        if (!crashed) {
-          crashed = true;
-          throw new Error("synthetic crash after committed append");
+      appendToStreamInTransaction: async (client, input) => {
+        const result = await store.appendToStreamInTransaction(client, input);
+        if (!first) {
+          first = input;
+          throw new Error("synthetic crash after an uncommitted append");
         }
         return result;
       },
     };
     await expect(run("2026-09-21T00:01:00Z", db, crashStore)).rejects.toThrow("synthetic crash");
-    expect(await digests()).toHaveLength(1);
+    expect(await digests()).toEqual([]);
     expect((await windows())[1]!.emitted_at).toBeNull();
+    // A request an earlier pass committed before its window emitted stays exactly-once: its stream already exists.
+    await store.appendToStream(first!);
+    expect(await digests()).toHaveLength(1);
     await run("2026-09-21T00:02:00Z");
     await run("2026-09-21T00:03:00Z");
     expect(await digests()).toMatchObject([{ sellerAccountId: "acc_a" }, { sellerAccountId: "acc_b" }]);
+    expect((await windows())[1]!.emitted_at).not.toBeNull();
+  });
+
+  it("skips only a digest stream that already exists and propagates any other append conflict", async () => {
+    await activate();
+    await append("a", `${D}T12:00:00Z`);
+    await projectThrough("101");
+    const retryable: PostgresEventStore = {
+      ...store,
+      appendToStreamInTransaction: async () => {
+        throw createEventStoreError("concurrency_conflict", "Retryable Postgres conflict while appending events.", {
+          postgresCode: "40001",
+        });
+      },
+    };
+    await expect(run("2026-09-21T00:01:00Z", db, retryable)).rejects.toMatchObject({ code: "concurrency_conflict" });
+    expect(await digests()).toEqual([]);
+    expect((await windows())[1]!.emitted_at).toBeNull();
+    await run("2026-09-21T00:02:00Z");
+    expect(await digests()).toMatchObject([{ day: D, sellerAccountId: "acc_a" }]);
+    expect((await windows())[1]!.emitted_at).not.toBeNull();
+  });
+
+  // A one-connection client pool stands in for Pricing's size-1 PgBouncer transaction pool: a second checkout while
+  // the window lock's transaction holds the connection can only wait, so it fails on the acquisition timeout instead.
+  it("emits a day's digest on a single-connection pool without a second checkout under the window lock", async () => {
+    await activate();
+    await append("a", `${D}T12:00:00Z`);
+    await append("b", `${D}T12:00:00Z`, { seller: "acc_b" });
+    await projectThrough("102");
+    const single = createPgPool(pricingUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    try {
+      await run("2026-09-21T00:01:00Z", single, createPostgresEventStore({ pool: single }));
+    } finally {
+      await (single as unknown as { end(): Promise<void> }).end();
+    }
+    expect(await digests()).toMatchObject([
+      { day: D, sellerAccountId: "acc_a" },
+      { day: D, sellerAccountId: "acc_b" },
+    ]);
     expect((await windows())[1]!.emitted_at).not.toBeNull();
   });
 

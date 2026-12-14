@@ -385,6 +385,7 @@ export interface OutboundSyncServices {
   scheduleDueOrderPulls(input: Readonly<{ registry: ChannelProviderRegistry }>): Promise<number>;
   scheduleDueLiveExports(input: Readonly<{ registry: ChannelProviderRegistry }>): Promise<number>;
   readOrderPullOperations(input: Readonly<{ connectionId: string }>): Promise<readonly OrderPullOperationRecord[]>;
+  /** Settles in `transaction` when given, such as the connector authority's, so its fence covers the settlement. */
   reportClaimedOperationOutcomes(
     input: Readonly<{
       reservationId: string;
@@ -392,6 +393,7 @@ export interface OutboundSyncServices {
       outcomes: readonly ClaimedSubjectOutcome[];
       runSettlement?: ClaimedReservationRunSettlement;
     }>,
+    transaction?: PgQueryable,
   ): Promise<void>;
   clearOutboundOperationLane(
     input: Readonly<{
@@ -438,19 +440,23 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
   /** The connection-subject order-pull producer; omitted means no pull is ever scheduled. */
   orderPull?: OrderPullProducerDependencies;
   liveExport?: Readonly<{ resolveConnectorPolicy: () => Promise<ConnectorPolicy> }>;
+  /** Reads through `db`, the caller's open Channels transaction; never a second checkout from the same pool. */
   readAdditionalOutboundHold: (
     input: Readonly<{
       connectionId: string;
       providerIdentity: ChannelProviderIdentity;
     }>,
+    db: PgQueryable,
   ) => Promise<Readonly<{ held: boolean; sources: readonly ("health" | "operator-kill")[] }>>;
 }>;
 
 export type OrderPullProducerDependencies = Readonly<{
   /** Governed bound and selector authority; absent or malformed authority denies scheduling. */
   resolveAuthority: () => Promise<unknown>;
-  /** The effective connector transport policy: the cadence floor and the claim lease. */
-  resolveConnectorPolicy: () => Promise<Readonly<{ pollWindowSeconds: number; leaseMs: number }>>;
+  /** The effective connector transport policy: the cadence floor and the claim lease. Reads through an open transaction. */
+  resolveConnectorPolicy: (
+    transaction?: PgQueryable,
+  ) => Promise<Readonly<{ pollWindowSeconds: number; leaseMs: number }>>;
 }>;
 
 export class OutboundSyncError extends Error {

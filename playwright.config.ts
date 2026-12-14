@@ -123,7 +123,6 @@ export default defineConfig({
   reporter: [
     ["list"],
     [retryTelemetryReporterPath],
-    ["./scripts/lib/journey-package-reporter.mjs"],
     ["html", { open: "never", outputFolder: "artifacts/playwright/report" }],
   ],
   use: {

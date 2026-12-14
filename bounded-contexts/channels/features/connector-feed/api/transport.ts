@@ -133,14 +133,19 @@ export function createConnectorTransport(
       assertConnectorReport(value);
       await deps.authority.withAuthority(
         { ...input, operation: "report" },
-        async (authority) => {
+        async (authority, db) => {
           if (!authority.pairingId) throw new ConnectorPairingError("invalid-credential");
-          await deps.outboundSync.reportClaimedOperationOutcomes({
-            reservationId: value.reservationId,
-            outcomes: value.outcomes,
-            ...(value.runSettlement ? { runSettlement: { ...value.runSettlement, context: null } } : {}),
-            claimant: { claimantKind: "connector", claimantId: authority.pairingId },
-          });
+          // Settle on the authority transaction: its connection lock fences the settlement, and a second
+          // checkout would wait on Channels' size-1 pool.
+          await deps.outboundSync.reportClaimedOperationOutcomes(
+            {
+              reservationId: value.reservationId,
+              outcomes: value.outcomes,
+              ...(value.runSettlement ? { runSettlement: { ...value.runSettlement, context: null } } : {}),
+              claimant: { claimantKind: "connector", claimantId: authority.pairingId },
+            },
+            db,
+          );
         },
         identify,
       );

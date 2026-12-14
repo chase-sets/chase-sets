@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { compareGlobalPosition, parseGlobalPosition, type GlobalPosition } from "@chase-sets/event-core/storage";
-import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PolicyHistoryReader, PolicyHistoryRecord } from "@chase-sets/platform-policy/policy-history-reader";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import {
@@ -318,67 +318,82 @@ export function createCohortEvaluationRuntime(
   }
 
   async function runTick(input: Readonly<{ tick?: string; limit?: number }> = {}) {
-    const tick = new Date(parseIsoUtcTimestamp(input.tick ?? new Date().toISOString())).toISOString();
+    const explicitTick =
+      input.tick === undefined ? undefined : new Date(parseIsoUtcTimestamp(input.tick)).toISOString();
     const limit = input.limit ?? 100;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100)
       throw new Error("Cohort tick limit must be between 1 and 100.");
-    return withPgTransaction(pool, async (db) => {
-      let checkpoint = await readCohortSweepCheckpoint(db);
-      let history;
-      try {
-        history = await readCompleteHistory(
-          historyReader,
-          tick,
-          checkpoint.currentPolicyHorizon === null ? undefined : parseGlobalPosition(checkpoint.currentPolicyHorizon),
-        );
-      } catch {
-        throw new Error("Seller compliance sweep requires complete policy history; checkpoint was not advanced.");
-      }
-      if (checkpoint.currentSnapshot === null) {
-        checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, {
-          ...checkpoint,
-          currentSnapshot: await readSellerComplianceSnapshotChangeSequence(db),
-          currentPolicyHorizon: history.horizon,
-          evaluationAt: tick,
-          rawPageCursor: null,
-          sellerCursor: null,
-        });
-      }
-      const sellers = await listCohortChangedSellers(db, {
-        lastCompletedSnapshot: checkpoint.lastCompletedSnapshot,
-        currentSnapshot: checkpoint.currentSnapshot!,
-        afterSellerAccountId: checkpoint.sellerCursor,
-        evaluationAt: tick,
-        policyChanged:
-          checkpoint.policyHorizon !== history.horizon ||
-          history.records.some((record) =>
-            [startsAt(record), record.effectiveUntil].some(
-              (at) =>
-                at !== null && at <= tick && (checkpoint.lastEvaluationAt === null || at > checkpoint.lastEvaluationAt),
-            ),
-          ),
-        limit,
+    // Each statement commits on its own. A tick-wide transaction would hold the context's only transaction-pool
+    // backend while the policy history reader and seller evaluations check out further clients from the same pool,
+    // and they would wait on it until PgBouncer drops them. The checkpoint's read-version compare-and-set refuses a
+    // concurrent tick's stale write, and the persisted seller cursor resumes an interrupted pass.
+    const db = pool;
+    let checkpoint = await readCohortSweepCheckpoint(db);
+    // A resumed pass keeps the instant it started at, so its pinned policy horizon, due boundaries and seller sales
+    // windows all describe one moment; a later tick only starts the next pass. A fresh pass reads its sales watermark
+    // before sampling the clock, so every sale the watermark covers occurred at or before the pass instant.
+    const resumed = checkpoint.currentSnapshot !== null;
+    const freshSnapshot = resumed ? null : await readSellerComplianceSnapshotChangeSequence(db);
+    const passTick =
+      resumed && checkpoint.evaluationAt !== null
+        ? checkpoint.evaluationAt
+        : (explicitTick ?? new Date().toISOString());
+    let history;
+    try {
+      history = await readCompleteHistory(
+        historyReader,
+        passTick,
+        checkpoint.currentPolicyHorizon === null ? undefined : parseGlobalPosition(checkpoint.currentPolicyHorizon),
+      );
+    } catch {
+      throw new Error("Seller compliance sweep requires complete policy history; checkpoint was not advanced.");
+    }
+    if (freshSnapshot !== null) {
+      checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, {
+        ...checkpoint,
+        currentSnapshot: freshSnapshot,
+        currentPolicyHorizon: history.horizon,
+        evaluationAt: passTick,
+        rawPageCursor: null,
+        sellerCursor: null,
       });
-      const rawPageCursor = sellers.at(-1) ?? checkpoint.rawPageCursor;
-      checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, { ...checkpoint, rawPageCursor });
-      let failed = 0;
-      for (const seller of sellers) {
-        if (!(await evaluate(seller, tick, history.records))) failed++;
-        checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, { ...checkpoint, sellerCursor: seller });
-      }
-      if (sellers.length < limit) {
-        await writeCohortSweepCheckpoint(db, checkpoint, {
-          ...checkpoint,
-          lastCompletedSnapshot: checkpoint.currentSnapshot!,
-          currentSnapshot: null,
-          policyHorizon: checkpoint.currentPolicyHorizon!,
-          currentPolicyHorizon: null,
-          lastEvaluationAt: checkpoint.evaluationAt,
-          evaluationAt: null,
-        });
-      }
-      return { processed: sellers.length, failed };
+    }
+    const sellers = await listCohortChangedSellers(db, {
+      lastCompletedSnapshot: checkpoint.lastCompletedSnapshot,
+      currentSnapshot: checkpoint.currentSnapshot!,
+      afterSellerAccountId: checkpoint.sellerCursor,
+      evaluationAt: passTick,
+      policyChanged:
+        checkpoint.policyHorizon !== history.horizon ||
+        history.records.some((record) =>
+          [startsAt(record), record.effectiveUntil].some(
+            (at) =>
+              at !== null &&
+              at <= passTick &&
+              (checkpoint.lastEvaluationAt === null || at > checkpoint.lastEvaluationAt),
+          ),
+        ),
+      limit,
     });
+    const rawPageCursor = sellers.at(-1) ?? checkpoint.rawPageCursor;
+    checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, { ...checkpoint, rawPageCursor });
+    let failed = 0;
+    for (const seller of sellers) {
+      if (!(await evaluate(seller, passTick, history.records))) failed++;
+      checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, { ...checkpoint, sellerCursor: seller });
+    }
+    if (sellers.length < limit) {
+      await writeCohortSweepCheckpoint(db, checkpoint, {
+        ...checkpoint,
+        lastCompletedSnapshot: checkpoint.currentSnapshot!,
+        currentSnapshot: null,
+        policyHorizon: checkpoint.currentPolicyHorizon!,
+        currentPolicyHorizon: null,
+        lastEvaluationAt: checkpoint.evaluationAt,
+        evaluationAt: null,
+      });
+    }
+    return { processed: sellers.length, failed };
   }
   return { evaluateSeller, runTick };
 }

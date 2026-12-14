@@ -26,7 +26,7 @@ Both exports are best-effort. Embedding observations include no raw query, item/
 
 ## Result Set click
 
-Selecting a Search Result card dispatches `search_result_selected` through `chase-sets:item-detail-rail-analytics`. Its payload includes the one-based click position, query hash, opaque Result Set key, and `surface=search_results`. The marketplace bridge forwards the same allowlisted payload to `/analytics/item-detail-rail`.
+Selecting a Search Result card on the Corten marketplace's search page dispatches `search_result_selected` through `chase-sets:item-detail-rail-analytics` (`deployables/corten-pilot/marketplace/src/views/rail_analytics.js`). Its payload includes the one-based click position, query hash, opaque Result Set key, and `surface=search_results`, and the same script sends the allowlisted payload to `/analytics/item-detail-rail`.
 
 Raw query text, item identifiers, titles, account identifiers, and any Filter values are prohibited from both payloads. The query hash and Result Set key are correlation tokens only; they are never used as metric labels or logged by the capture route.
 
@@ -36,13 +36,13 @@ The production `search_result_selected` payload is deliberately closed. Its requ
 
 | Field | Producer | Consumer |
 | --- | --- | --- |
-| `event=search_result_selected` | `features/search/ui/search-page.tsx` | marketplace root bridge, then `/analytics/item-detail-rail` |
-| `surface=search_results` | `features/search/ui/search-page.tsx` | marketplace root bridge, then `/analytics/item-detail-rail` |
-| one-based `position` | `features/search/ui/search-page.tsx` | marketplace root bridge, then `/analytics/item-detail-rail` |
-| SHA-256 `queryHash` | `features/search/api/runtime.ts` → `features/search/api/route.ts` → Discovery search loader → `features/search/ui/search-page.tsx` | marketplace root bridge, then `/analytics/item-detail-rail` |
-| opaque SHA-256 `resultSetKey` | `features/search/api/runtime.ts` → `features/search/api/route.ts` → Discovery search loader → `features/search/ui/search-page.tsx` | marketplace root bridge, then `/analytics/item-detail-rail` |
+| `event=search_result_selected` | Corten marketplace search page | `rail_analytics.js`, then `/analytics/item-detail-rail` |
+| `surface=search_results` | Corten marketplace search page | `rail_analytics.js`, then `/analytics/item-detail-rail` |
+| one-based `position` | Corten marketplace search page | `rail_analytics.js`, then `/analytics/item-detail-rail` |
+| SHA-256 `queryHash` | `features/search/api/runtime.ts` → `features/search/api/route.ts` → Corten marketplace search page | `rail_analytics.js`, then `/analytics/item-detail-rail` |
+| opaque SHA-256 `resultSetKey` | `features/search/api/runtime.ts` → `features/search/api/route.ts` → Corten marketplace search page | `rail_analytics.js`, then `/analytics/item-detail-rail` |
 
-The search UI dispatches the event only when both identities are non-empty. Empty identities are reserved for its explicit SSR failure fallback; the marketplace bridge independently accepts only 64-character lowercase SHA-256 values.
+The search page sends the event only when both identities are non-empty; the capture route independently accepts only 64-character lowercase SHA-256 values.
 
 ## Runtime contract inventory
 

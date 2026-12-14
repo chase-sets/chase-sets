@@ -1,11 +1,11 @@
 import { createCheckpointKey, loadSubscriptionCheckpoint } from "@chase-sets/bounded-context-runtime";
-import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   readGapSafeEventStoreHead,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
+  type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { repricingManagementPolicy } from "../domain/management-policy";
@@ -49,6 +49,19 @@ async function newestWindow(db: PgQueryable): Promise<Window | undefined> {
   ).rows[0];
 }
 
+/**
+ * An earlier pass already appended this digest. The event store rejects it before writing, so the transaction stays
+ * usable. Other conflicts (a unique violation or a retryable Postgres error) abort the transaction and must propagate.
+ */
+function isExistingDigestStream(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "concurrency_conflict")
+    return false;
+  const details = "details" in error ? (error.details as Record<string, unknown> | undefined) : undefined;
+  return (
+    details?.expectedVersion === "no_stream" && typeof details.currentVersion === "number" && details.currentVersion > 0
+  );
+}
+
 /** Only a fact's own membership, never a numerical position horizon, proves delivery. */
 export function digestedFactSql(emittedThrough: string | null): string {
   if (emittedThrough !== null && !/^\d{4}-\d{2}-\d{2}$/.test(emittedThrough)) {
@@ -66,7 +79,7 @@ export function digestedFactSql(emittedThrough: string | null): string {
 export function createRepricingActivityDigestRunner(
   deps: Readonly<{
     pool: PgTransactionalPool;
-    eventStore: EventStore;
+    eventStore: Pick<PostgresEventStore, "appendToStreamInTransaction">;
     policies: Pick<PolicyRuntime, "resolvePolicy">;
   }>,
 ) {
@@ -195,7 +208,9 @@ export function createRepricingActivityDigestRunner(
         for (const count of counts.rows) {
           const digestId = `${count.sellerAccountId}-${day}`;
           try {
-            await deps.eventStore.appendToStream({
+            // Append on the transaction that holds the window lock: the request and its window's emission commit
+            // together, and no second client is checked out of the (size-1) pool while the lock is held.
+            await deps.eventStore.appendToStreamInTransaction(tx, {
               streamId: `pricing.repricing-activity-digest-${digestId}`,
               expectedVersion: "no_stream",
               context: {
@@ -211,13 +226,7 @@ export function createRepricingActivityDigestRunner(
               ],
             });
           } catch (error) {
-            if (
-              typeof error !== "object" ||
-              error === null ||
-              !("code" in error) ||
-              error.code !== "concurrency_conflict"
-            )
-              throw error;
+            if (!isExistingDigestStream(error)) throw error;
           }
         }
         await tx.query(

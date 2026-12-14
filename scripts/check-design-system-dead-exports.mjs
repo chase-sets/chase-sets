@@ -175,6 +175,7 @@ const retiredAdminWebZeroConsumerExports = [
   "LocalDateTimeInput",
   "ProgressiveDisclosureGroup",
   "PromoBar",
+  "SearchInput",
   "StatusReasonList",
   "Subheading",
   "Table",
@@ -193,10 +194,38 @@ const retiredAdminWebZeroConsumerExports = [
   reason: "only consumers were admin-web's pages, removed with that deployable; queued for deletion",
 }));
 
+// Discovery's React search page and shell were these exports' only consumers; they
+// left with marketplace-web's routes and the Corten marketplace draws its own markup.
+// They are queued for deletion with the other React code only marketplace-web reached.
+const retiredDiscoverySearchUiZeroConsumerExports = [
+  "BrandFoilText",
+  "BrandLink",
+  "CommerceSheet",
+  "FeatureCard",
+  "ListingCard",
+  "MarketplaceFacetChoiceGroup",
+  "MarketplaceFacetRail",
+  "MarketplaceFilterBottomSheet",
+  "MarketplaceMobileFilterBar",
+  "MarketplaceShell",
+  "PanelSectionAccordion",
+  "PromoStrip",
+  "SavedSearchPrompt",
+  "SearchControlBar",
+  "SearchResultsLayout",
+  "SearchResultsTransition",
+  "Slot",
+].map((symbol) => ({
+  symbol,
+  reason:
+    "only consumer was Discovery's React search page or shell, removed with marketplace-web's routes; queued for deletion in #12102",
+}));
+
 const defaultAllowedZeroConsumerExports = [
   ...canonicalReserveZeroConsumerExports,
   ...retiredConsumerZeroConsumerExports,
   ...retiredAdminWebZeroConsumerExports,
+  ...retiredDiscoverySearchUiZeroConsumerExports,
   {
     symbol: "Eyebrow",
     reason:

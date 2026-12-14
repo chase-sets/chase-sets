@@ -1,1 +1,0 @@
-export { DiscoveryShellLayout } from "./layout";

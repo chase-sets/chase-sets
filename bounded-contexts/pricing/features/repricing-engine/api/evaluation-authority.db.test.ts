@@ -14,6 +14,7 @@ import { createInventoryStockAuthorityForPool } from "@chase-sets/inventory/serv
 import type { RequestTerminalBinding } from "@chase-sets/event-core/owner-stream-reservation";
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import {
+  createPgPool,
   createPostgresEventStore,
   createPostgresOwnerStreamReservationStore,
   EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
@@ -92,8 +93,10 @@ function previousClock(pool: PgTransactionalPool, time = previousTime): PgTransa
 
 describeDb("Pricing Evaluated Decision with separate owner stores", () => {
   let pools: Readonly<Record<(typeof names)[number], PgTransactionalPool>>;
+  let pricingUrl: string;
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseUrl!, names, "synthetic_evaluated_decision");
+    pricingUrl = urls.pricing;
     await ensureMultiContextTestDatabases(databaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
   });
@@ -106,7 +109,7 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
   });
   afterAll(async () => closeMultiContextTestPools(pools));
 
-  async function fixture(ownScope = dryRunBody.scope, maxChangesPerDay = 1) {
+  async function fixture(ownScope = dryRunBody.scope, maxChangesPerDay = 1, rules = dryRunBody.rules) {
     const identity = await evaluationOwnerIdentity(pools.marketplace, "marketplace");
     const ports = {
       commercialTermsResolver: createNoopCommercialTermsResolver(),
@@ -124,7 +127,7 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
       const run = await services.repricingEngine.enqueueDryRun(
         {
           sellerAccountId,
-          body: { ...dryRunBody, scope, maxChangesPerDay },
+          body: { ...dryRunBody, scope, maxChangesPerDay, rules },
         },
         sellerContext,
       );
@@ -1119,6 +1122,45 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     expect(await f.status()).toEqual(["ABORTED"]);
     expect(await f.charges()).toBe(0);
     await expect(f.authority.prepare(later.binding, later.listing, context)).resolves.toBeDefined();
+  });
+
+  // A one-connection client pool stands in for Pricing's size-1 PgBouncer transaction pool: a read that checks out a
+  // second client while the capture transaction holds the connection can only wait, and fails on the acquisition timeout.
+  it("resolves a matched rule's Economics on the capture transaction of a single-connection Pricing pool", async () => {
+    const [rule] = dryRunBody.rules;
+    const guardrails = [
+      {
+        kind: "shipping-threshold-snap",
+        thresholdsCents: [600],
+        netCostCents: [0, 100],
+        minimumSamples: 20,
+        rangeBps: 1000,
+      },
+    ] as const;
+    const f = await fixture(dryRunBody.scope, 1, [{ ...rule!, directive: { ...rule!.directive, guardrails } }]);
+    const request = await f.request("single-pool");
+    const single = createPgPool(pricingUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    try {
+      const authority = pricingModule.createServices(single, {
+        ...f.ports,
+        channelConnectionIdentityReader: {
+          resolve: async ({ connectionId }) => ({
+            connectionId,
+            providerKey: "synthetic-channel",
+            environment: "sandbox",
+          }),
+        },
+      }).evaluationAuthority!;
+      await expect(authority.prepare(request.binding, request.listing, context)).resolves.toBeDefined();
+    } finally {
+      await (single as unknown as { end(): Promise<void> }).end();
+    }
+    expect(await f.status()).toEqual(["PREPARED"]);
+    const evidence = await pools.pricing.query<{ economics: unknown }>(
+      "SELECT evidence->'inputs'->'economics' AS economics FROM pricing_evaluated_decisions WHERE request_id = $1",
+      [request.binding.requestId],
+    );
+    expect(evidence.rows[0]!.economics).toMatchObject({ kind: "unavailable", reason: "provider-unavailable" });
   });
 
   it("uses consumer DB time and refuses a foreign incarnation without durable decision authority", async () => {

@@ -25,7 +25,7 @@ export async function readCohortSweepCheckpoint(db: PgQueryable): Promise<Cohort
     `SELECT version::text, last_completed_snapshot::text AS "lastCompletedSnapshot", current_snapshot::text AS "currentSnapshot",
       raw_page_cursor AS "rawPageCursor", seller_cursor AS "sellerCursor", policy_horizon::text AS "policyHorizon",
       current_policy_horizon::text AS "currentPolicyHorizon", evaluation_at AS "evaluationAt", last_evaluation_at AS "lastEvaluationAt"
-     FROM platform_operations_seller_compliance_sweep_checkpoints WHERE trigger = 'cohort' FOR UPDATE`,
+     FROM platform_operations_seller_compliance_sweep_checkpoints WHERE trigger = 'cohort'`,
   );
   const row = result.rows[0];
   if (!row) throw new Error("Seller compliance sweep checkpoint is unavailable.");

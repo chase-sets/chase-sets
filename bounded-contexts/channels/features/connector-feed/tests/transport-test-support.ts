@@ -8,7 +8,12 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPgPool,
+  createPostgresEventStore,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as authModule } from "@chase-sets/auth";
@@ -57,6 +62,8 @@ export function transportDatabase(
   }> = {},
 ) {
   let pools: Readonly<Record<"channels" | "auth", PgTransactionalPool>>;
+  let channelsUrl: string;
+  const singleConnectionPools: PgTransactionalPool[] = [];
   let auth: ReturnType<typeof authModule.createServices>;
   let oauth: ReturnType<typeof createConnectorOAuthService>;
   let services: ReturnType<typeof channelsModule.createServices>;
@@ -116,6 +123,16 @@ export function transportDatabase(
   function restart() {
     services = channelsModule.createServices(pools.channels, { ...ports, ...hostPorts, connectorOAuth: oauth });
     return services;
+  }
+  // A one-connection client pool stands in for a size-1 PgBouncer transaction pool: a second checkout while the
+  // first connection is held can only wait, so a path that nests checkouts fails on the acquisition timeout.
+  function singleConnectionServices() {
+    const pool = createPgPool(channelsUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    singleConnectionPools.push(pool);
+    return {
+      pool,
+      services: channelsModule.createServices(pool, { ...ports, ...hostPorts, connectorOAuth: oauth }),
+    };
   }
   async function projectConnection(connectionId = target.connectionId) {
     const store = createPostgresEventStore({ pool: pools.channels });
@@ -215,6 +232,7 @@ export function transportDatabase(
     const urls = createMultiContextTestDatabaseUrls(baseUrl, ["channels", "auth"], suffix);
     await ensureMultiContextTestDatabases(baseUrl, urls);
     pools = createMultiContextTestPools(urls);
+    channelsUrl = urls.channels;
   });
   beforeEach(async () => {
     await resetMultiContextTestSchemas(pools);
@@ -239,9 +257,10 @@ export function transportDatabase(
     await healthy();
     ({ token, pairingId, refresh } = await pair());
   });
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+    for (const pool of singleConnectionPools.splice(0)) await (pool as unknown as { end(): Promise<void> }).end();
   });
   afterAll(async () => {
     if (pools) await closeMultiContextTestPools(pools);
@@ -266,6 +285,7 @@ export function transportDatabase(
       return pairingId;
     },
     restart,
+    singleConnectionServices,
     connection,
     pair,
     projectConnection,
@@ -282,20 +302,20 @@ export function transportDatabase(
     async request(
       operation: "claim" | "report" | "ingest",
       value: unknown = {},
-      options: { token?: string; connectionId?: string; service?: ConnectorTransportServices } = {},
+      options: { token?: string; connectionId?: string; service?: ConnectorTransportServices; db?: PgQueryable } = {},
     ) {
-      return createConnectorTransportRoutes(options.service ?? services.connectorFeed, pools.channels).request(
-        `/connections/${options.connectionId ?? target.connectionId}/${operation}`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${options.token ?? token}`,
-            "content-type": "application/json",
-            ...(operation === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
-          },
-          body: JSON.stringify(value),
+      return createConnectorTransportRoutes(
+        options.service ?? services.connectorFeed,
+        options.db ?? pools.channels,
+      ).request(`/connections/${options.connectionId ?? target.connectionId}/${operation}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${options.token ?? token}`,
+          "content-type": "application/json",
+          ...(operation === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
         },
-      );
+        body: JSON.stringify(value),
+      });
     },
     async membership(active: boolean) {
       await pools.auth.query(
