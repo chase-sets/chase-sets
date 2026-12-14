@@ -111,10 +111,17 @@ describeDb("TCGplayer connector sale interpretation", () => {
       const exact = { ...handoff, sealDigest: canarySealDigest(handoff) };
       const routes = createConnectorTransportRoutes(services.connectorFeed, pools.channels);
       const prefix = "/channel-connector/oauth/connections/connection-1";
-      const transport = (action: string, value: unknown, token = first.token) =>
+      const transport = (action: string, value: unknown, authority: string | Headers = first.token) =>
         routes.request(`/connections/connection-1/${action}`, {
           method: "POST",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          headers:
+            typeof authority === "string"
+              ? {
+                  authorization: `Bearer ${authority}`,
+                  "content-type": "application/json",
+                  ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
+                }
+              : authority,
           body: JSON.stringify(value),
         });
       expect(await (await transport("claim", { readyToShipCanary: true })).json()).toMatchObject({ reservation: null });
@@ -168,8 +175,9 @@ describeDb("TCGplayer connector sale interpretation", () => {
             expect((await transport("ingest", value, "synthetic-foreign-token")).status).toBe(403);
           }
         }
-        const response = await transport(action, value);
+        const response = await transport(action, value, request.headers);
         if (action === "claim") {
+          expect(request.headers.get("X-Channel-Dispatch-Protocol")).toBe("1");
           expect(value).toEqual({ readyToShipCanary: true });
           const body = await response.clone().json();
           if (body.reservation) {
