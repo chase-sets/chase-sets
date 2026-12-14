@@ -313,7 +313,8 @@ mod tests {
                 .any(|c| c["eventType"] == CONTENTS && c["outcome"].as_str().unwrap().starts_with("refused:")),
             "{report}"
         );
-        assert_eq!(report["refusedStreams"], 5);
+        // c, d, f and g; a and b are accepted.
+        assert_eq!(report["refusedStreams"], 4);
         assert_eq!(
             report["valueShapes"],
             json!([
