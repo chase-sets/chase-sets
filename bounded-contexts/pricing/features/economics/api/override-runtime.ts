@@ -1,7 +1,7 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { foldEvents } from "@chase-sets/event-core";
-import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { readCompleteStream, type CompleteStreamReader } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -66,14 +66,7 @@ export function createEconomicsOverrideRuntime(
         throw new EconomicsOverrideConflictError(command.expectedVersion, actual.version);
       }
     },
-    loadAt: async (key, effectiveAt) => {
-      const cutoff = Date.parse(requireRfc3339Instant(effectiveAt, "effectiveAt"));
-      const events = await readCompleteStream(deps.eventStore, { streamId: economicsOverrideStreamId(key) });
-      const applicable = events
-        .map((stored) => codec.decode({ eventType: stored.eventType, payload: stored.payload }))
-        .filter((event) => Date.parse(requireRfc3339Instant(event.data.occurredAt, "override occurredAt")) <= cutoff);
-      return foldEvents(initialEconomicsOverridesState(key), evolveEconomicsOverrides, applicable);
-    },
+    loadAt: (key, effectiveAt) => loadEconomicsOverridesAt(deps.eventStore, key, effectiveAt),
     readCurrentProjection: (key) => readCurrentEconomicsOverrides(deps.db, key),
     streamIdForKey: economicsOverrideStreamId,
     projectors: [
@@ -83,6 +76,21 @@ export function createEconomicsOverrideRuntime(
       }),
     ],
   };
+}
+
+/** Folds one key's override history as of `effectiveAt` from the given stream reader. */
+export async function loadEconomicsOverridesAt(
+  reader: CompleteStreamReader,
+  key: EconomicsOverrideKey,
+  effectiveAt: string,
+): Promise<EconomicsOverridesState> {
+  const codec = createPassthroughDomainEventCodec<EconomicsOverrideEvent>();
+  const cutoff = Date.parse(requireRfc3339Instant(effectiveAt, "effectiveAt"));
+  const events = await readCompleteStream(reader, { streamId: economicsOverrideStreamId(key) });
+  const applicable = events
+    .map((stored) => codec.decode({ eventType: stored.eventType, payload: stored.payload }))
+    .filter((event) => Date.parse(requireRfc3339Instant(event.data.occurredAt, "override occurredAt")) <= cutoff);
+  return foldEvents(initialEconomicsOverridesState(key), evolveEconomicsOverrides, applicable);
 }
 
 function isEventStoreConcurrencyConflict(error: unknown): boolean {
