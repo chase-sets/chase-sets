@@ -33,10 +33,8 @@ import {
   LiveRegion,
   MountPoint,
   MediaFrame,
-  MobileStickyBar,
   Show,
   Slot,
-  StickyBar,
 } from "../primitives/layout";
 import { Heading, Text } from "../primitives/typography";
 
@@ -286,48 +284,6 @@ describe("IconRow primitive", () => {
 
     expect(screen.getByTestId("row").className).toContain("items-center");
     expect(container.querySelector('[aria-hidden="true"]')?.className).not.toContain("mt-0.5");
-  });
-});
-
-describe("StickyBar primitive", () => {
-  it("pins to the bottom with a frosted backdrop and passes contract attributes through", () => {
-    const markup = renderToString(
-      <StickyBar data-primary-action-count="1">
-        <button type="submit">Buy</button>
-      </StickyBar>,
-    );
-
-    expect(markup).toContain("fixed inset-x-0");
-    expect(markup).toContain("bottom-0");
-    expect(markup).toContain("pb-[max(0.5rem,env(safe-area-inset-bottom))]");
-    expect(markup).toContain("backdrop-blur-xl");
-    expect(markup).toContain('data-primary-action-count="1"');
-  });
-
-  it("supports a top edge, a hide-from breakpoint, and an opaque variant", () => {
-    const markup = renderToString(
-      <StickyBar position="top" hideFrom="md" backdrop={false}>
-        <span>Top</span>
-      </StickyBar>,
-    );
-
-    expect(markup).toContain("top-0");
-    expect(markup).toContain("md:hidden");
-    expect(markup).toContain("bg-background");
-    expect(markup).not.toContain("backdrop-blur-xl");
-  });
-
-  it("keeps MobileStickyBar rendering the same fixed bottom chrome", () => {
-    const markup = renderToString(
-      <MobileStickyBar>
-        <span>Cta</span>
-      </MobileStickyBar>,
-    );
-
-    expect(markup).toContain("fixed inset-x-0");
-    expect(markup).toContain("bottom-0");
-    expect(markup).toContain("md:hidden");
-    expect(markup).toContain("backdrop-blur-xl");
   });
 });
 

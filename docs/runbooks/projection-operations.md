@@ -136,13 +136,26 @@ No deploy step reads these checks, so neither a fallback nor failing native pass
 
 Hand back to TypeScript, at any time and in either environment:
 
-1. Set the worker to `WORKER_DISCOVERY_CATEGORY_HOST=off`. For an immediate handback run `kubectl set env deployment/<worker> WORKER_DISCOVERY_CATEGORY_HOST=off` in `chase-sets-platform`; the next Helm deploy restores the rendered value, so land a values change too if the handback must last.
+1. Set the worker to `WORKER_DISCOVERY_CATEGORY_HOST=off`. For an immediate handback run `kubectl set env deployment/<worker> WORKER_DISCOVERY_CATEGORY_HOST=off` in `chase-sets-platform`; the next Helm deploy restores the rendered value, so land a values change too if the handback must last. Where the worker also has `WORKER_DISCOVERY_SEARCH_HOST=native` (staging), set it to `off` in the same command and the same values change: a worker with search native and category off refuses to start.
 2. Wait for the new worker to become ready and the old pod to finish its 180 s grace. The host's fenced lease and receipts keep a pass that is still draining from writing after the TypeScript runner takes over.
 3. Confirm the status snapshot owner becomes a `platform-worker-…` owner and the category checkpoint keeps advancing.
 
 While the host is native, the worker refuses rebuild, context rebuild and blocked-stream retry operations on this group with `handback required`. Hand back first, run the operation on the TypeScript runner, then set the selector back to `native`. Seed drains (staging only) run the group in TypeScript between native passes under the same group lease.
 
 Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
+
+### Native Discovery Search On Staging
+
+Staging also hands the Discovery search-item projection (`discovery-search-item-projection`) to the same host with `WORKER_DISCOVERY_SEARCH_HOST=native` (rendered from `doksStagingWorkerSearchHostEnv`). The selector requires `WORKER_DISCOVERY_CATEGORY_HOST=native`. Search passes run on the host's second socket under the category host's admission, so they add no database sessions. Production keeps search on the TypeScript runner until the staging soak is recorded on the cutover issue.
+
+After each staging deploy that changes it, check by hand:
+
+1. The category host checks above still pass: the host is shared, so a search failure that stops it also stops category passes on that worker.
+2. Logs carry no `discovery-search-host.boot_refused`, `pass_unconfirmed` or `drain_unconfirmed`. A `boot_refused` means the TypeScript runner kept search while category stays native; treat it as a failed smoke.
+3. In the control database the `discovery-search-item-projection` status snapshot is owned by a `native-search-…` owner, and the search checkpoint keeps advancing with the category checkpoint.
+4. Host requests stay well inside the search runner's 40 s pass deadline, including pages that start a large cascade. The worker logs `discovery-search-host.pass_timing` (and `discovery-category-host.pass_timing`) with `runMs`, `outcome` and `processed` for every host request that takes 10 s or more, fails or throws. `runMs` is measured inside the admission, so it excludes any wait for the other projection's turn. A page that overruns the deadline makes the host reply `failed` after its 40 s deadline and then exit. Because `runMs` also covers opening the sessions, taking the lease and the runner's outer limit, it shows as a `failed` `pass_timing` of roughly 40 to 50 s followed by `discovery-category-host.exited` and rising `restarts`, repeating on every worker that takes the page. Hand search back at once and size the deadline or cascade split before re-enabling.
+
+Hand search back with `WORKER_DISCOVERY_SEARCH_HOST=off` (the category host stays native), as for the category host above. While search is native the worker refuses search rebuilds; hand back before rebuilding.
 
 ## Ledger Maintenance
 

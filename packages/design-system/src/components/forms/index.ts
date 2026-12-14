@@ -31,7 +31,7 @@ export {
   type InlineMessageProps,
 } from "./field";
 export { Fieldset, type FieldsetProps, FormSection, type FormSectionProps } from "./fieldset";
-export { HiddenInput, HoneypotInput, type HiddenInputProps, type HoneypotInputProps } from "./hidden-input";
+export { HiddenInput, type HiddenInputProps } from "./hidden-input";
 export {
   TextInput,
   type TextInputProps,

@@ -542,5 +542,3 @@ components:
       - name: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
         secret: true
         secretKey: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
-  admin-web:
-    enabled: false

@@ -15,6 +15,14 @@ const withRuntimeValues = (mutate) => (file) => {
 const withSource = (target, edit) => (file) => (file === target ? edit(readSource(file)) : readSource(file));
 const envEntry = (values, component, name) => values.components[component].env.find((entry) => entry.name === name);
 const sum = (rows) => rows.reduce((total, row) => total + row.max, 0);
+// A web service outside the connection inventory, with no database env of its own.
+const syntheticWeb = ({ replicas = 1 } = {}) => ({
+  enabled: true,
+  kind: "service",
+  replicas,
+  command: "node synthetic-web.js",
+  env: [{ name: "PORT", value: "8080" }],
+});
 
 describe("preview Postgres connection demand (#10022)", () => {
   it("admits every connection the preview workloads can open", () => {
@@ -152,7 +160,7 @@ describe("preview Postgres connection demand (#10022)", () => {
     const baseline = previewPostgresDemand();
     const scaledWeb = previewPostgresDemand({
       readSource: withRuntimeValues((values) => {
-        values.components["admin-web"].replicas = 2;
+        values.components["synthetic-web"] = syntheticWeb({ replicas: 2 });
       }),
     });
     expect(scaledWeb.demand).toBe(baseline.demand);
@@ -208,10 +216,11 @@ describe("preview Postgres connection demand (#10022)", () => {
     expect(() =>
       previewPostgresDemand({
         readSource: withRuntimeValues((values) => {
-          values.components["admin-web"].env.push({ name: "DATABASE_URL_CATALOG", secret: true });
+          values.components["synthetic-web"] = syntheticWeb();
+          values.components["synthetic-web"].env.push({ name: "DATABASE_URL_CATALOG", secret: true });
         }),
       }),
-    ).toThrow("Unaccounted preview database consumer: admin-web");
+    ).toThrow("Unaccounted preview database consumer: synthetic-web");
     expect(() =>
       previewPostgresDemand({
         readSource: withSource(

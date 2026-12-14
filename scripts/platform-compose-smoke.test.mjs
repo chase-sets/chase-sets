@@ -27,10 +27,9 @@ function envValue(component, name) {
 describe("platform-compose-smoke", () => {
   it("covers every enabled platform Helm component, matching the deployables the Dockerfile ships", () => {
     const names = composeSmokeComponentNames();
-    expect(names).toEqual(
-      expect.arrayContaining(["admin-web", "platform-api", "platform-worker", "platform-bootstrap"]),
-    );
-    // The Corten apps serve the marketplace and the public site from their own images.
+    expect(names).toEqual(expect.arrayContaining(["platform-api", "platform-worker", "platform-bootstrap"]));
+    // The Corten apps serve admin, the marketplace and the public site from their own images.
+    expect(names).not.toContain("admin-web");
     expect(names).not.toContain("marketplace");
     expect(names).not.toContain("public-web");
   });
@@ -106,17 +105,15 @@ describe("platform-compose-smoke", () => {
     }
   });
 
-  it("points every web-facing component's internal API origin at the compose platform-api service", () => {
+  it("points platform-api's internal API origin at the compose platform-api service", () => {
     // platform-worker talks to Postgres directly and never calls
     // platform-api over HTTP, so it (correctly) has no
     // CHASE_SETS_INTERNAL_API_ORIGIN entry in the Helm chart -- only
-    // platform-api itself and the web deployable do.
+    // platform-api itself does.
     const values = buildComposeSmokeValues();
-    for (const componentName of ["admin-web", "platform-api"]) {
-      expect(envValue(values.components[componentName], "CHASE_SETS_INTERNAL_API_ORIGIN")).toBe(
-        composeSmokePlatformApiOrigin,
-      );
-    }
+    expect(envValue(values.components["platform-api"], "CHASE_SETS_INTERNAL_API_ORIGIN")).toBe(
+      composeSmokePlatformApiOrigin,
+    );
   });
 
   it("wires consistent bootstrap admin credentials and internal auth secret across bootstrap and api", () => {
@@ -158,13 +155,14 @@ describe("platform-compose-smoke", () => {
     expect(() => renderComposeSmokeEnvFile("does-not-exist")).toThrow(/Unknown platform Helm component/);
   });
 
-  it("gives the two ingress-fronted services the rendered forwarded-headers switch through their env files only", () => {
+  it("gives the ingress-fronted platform-api the rendered forwarded-headers switch through its env file only", () => {
     const switchName = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
     const rendered = buildPlatformHelmValues();
     const compose = parseYaml(readFileSync(new URL("../docker-compose.pr-smoke.yml", import.meta.url), "utf8"));
 
     expect(compose.services).not.toHaveProperty("public-web");
-    for (const componentName of ["admin-web", "platform-api"]) {
+    expect(compose.services).not.toHaveProperty("admin-web");
+    for (const componentName of ["platform-api"]) {
       const runtimeEntries = rendered.components[componentName].env.filter((entry) => entry.name === switchName);
       expect(runtimeEntries, componentName).toEqual([{ name: switchName, value: "true" }]);
       const switchLines = renderComposeSmokeEnvFile(componentName)

@@ -2157,7 +2157,7 @@ describe("platform Kubernetes deployment", () => {
     });
   });
 
-  it("waits on admin-corten, never admin-web, in staging and production, and leaves live values alone", () => {
+  it("waits on admin-corten in staging and production, never on admin-web, and leaves live values alone", () => {
     const web = "proof-chase-sets-platform-admin-web";
     const corten = "proof-chase-sets-platform-admin-corten";
     for (const environment of ["staging", "production"]) {
@@ -2170,12 +2170,15 @@ describe("platform Kubernetes deployment", () => {
       expect(targets, environment).toContain(corten);
       expect(targets, environment).toContain("proof-chase-sets-platform-platform-api");
     }
-    // Previews keep admin-web until it is removed from them.
+    // Previews run no admin app at all.
     const preview = platformKubernetesWorkloads({
       release: "proof",
       envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview", PREVIEW_IDENTIFIER: "pr-123" },
     });
-    expect([...preview.deployments, ...preview.rollouts]).toContain(web);
+    const previewTargets = [...preview.deployments, ...preview.rollouts, ...preview.jobs];
+    expect(previewTargets).not.toContain(web);
+    expect(previewTargets).not.toContain(corten);
+    expect(previewTargets).toContain("proof-chase-sets-platform-platform-api");
     // The rollback path reads the release's live values, so an earlier release that still enabled admin-web is
     // waited on as it was deployed.
     expect(
@@ -7451,7 +7454,6 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
 
   it("reserves memory and requires single-node, cross-namespace release isolation for PR, gate and verify", () => {
     const memoryByComponent = {
-      "admin-web": "960Mi",
       "platform-api": "1408Mi",
       "platform-worker": "960Mi",
       "platform-bootstrap": "896Mi",
@@ -7461,7 +7463,7 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       const args = deployArgs("preview", release);
       expect(args).toEqual(expect.arrayContaining(["--values", "infrastructure/helm/platform/values.preview.yaml"]));
       const pods = documents(helmTemplate(templateArgs(args))).filter((item) => item.spec?.template);
-      expect(pods).toHaveLength(5);
+      expect(pods).toHaveLength(4);
       expect(pods.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort()).toEqual(
         Object.keys(memoryByComponent).sort(),
       );
@@ -7521,7 +7523,7 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       const workloads = rendered.filter(
         (item) => item.spec?.template && item.metadata.labels["app.kubernetes.io/component"] !== "preview-postgres",
       );
-      expect(workloads).toHaveLength(4);
+      expect(workloads).toHaveLength(3);
       for (const workload of workloads) {
         const container = workload.spec.template.spec.containers[0];
         const env = Object.fromEntries(container.env.filter((entry) => "value" in entry).map((e) => [e.name, e.value]));
@@ -7823,6 +7825,10 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       expect(host(spec), environment).toEqual({ name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" });
       expect(bootstrapSecrets(spec), environment).toEqual(expect.arrayContaining(directBindings));
     }
+    // Only staging hands the search-item projection to the native host so far.
+    const searchHost = (spec) => spec.containers[0].env.find((entry) => entry.name === "WORKER_DISCOVERY_SEARCH_HOST");
+    expect(searchHost(worker("staging"))).toEqual({ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" });
+    expect(searchHost(worker("production"))).toBeUndefined();
     for (const grace of ["0", "abc"]) {
       expect(() =>
         helmTemplate([

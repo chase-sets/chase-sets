@@ -104,4 +104,4 @@ The primary conversion action is requesting early access. Use `seller beta` for 
 
 The embedded hero form should remain compact, seller-first, and explicit that requesting early access does not require buying, listing, or payment. It should also let visitors choose seller, buyer, or both intent before submitting so invite signals are obvious inside the first screen.
 
-The first viewport should include a concrete product or economics signal in addition to the headline and form. Prefer design-system-owned marketing hero highlights, product previews, or seller math summaries over page-local decorative treatment.
+The first viewport should include a concrete product or economics signal in addition to the headline and form. Prefer hero highlights, product previews, or seller math summaries over decorative treatment.

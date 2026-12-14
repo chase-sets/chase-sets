@@ -5414,16 +5414,31 @@ describe("DigitalOcean platform configuration", () => {
     expect(buildStep).not.toContain("--push");
     expect(buildStep).toContain('echo "built=true" >> "$GITHUB_OUTPUT"');
 
-    // The smoke mirrors runtime commands and health checks from
-    // infrastructure/digitalocean/platform/main.tf so a non-booting image
-    // fails the parallel build job instead of crashing the deploy lane
-    // (issue #1417).
+    // The smoke starts the image's services with their deployed commands so an
+    // image that builds but will not load fails the parallel build job instead
+    // of crashing the deploy lane (issue #1417). The image builds no web app, and
+    // platform-api and platform-worker need a database to start, so each must
+    // load its whole bundle and stop at its database configuration refusal.
     const smokeStep = workflowStep(platformProductionWorkflow, "Boot smoke release image");
     expect(smokeStep).toContain("if: steps.release_image.outputs.built == 'true'");
-    expect(smokeStep).not.toContain("app-marketplace-web");
-    // The image no longer builds public-web, so the smoke boots admin-web, the one web host it still builds.
-    expect(smokeStep).not.toContain("app-public-web");
-    expect(smokeStep).toContain('boot_smoke admin-web "@chase-sets/app-admin-web" /health/live 18081');
+    for (const retired of ["app-marketplace-web", "app-public-web", "app-admin-web"]) {
+      expect(smokeStep).not.toContain(retired);
+    }
+    expect(smokeStep).toContain("SMOKE_IMAGE: ${{ steps.release_image.outputs.image }}");
+    expect(smokeStep).toContain(
+      'entry_smoke platform-api "@chase-sets/app-platform-api" \\\n            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required for platform control-plane coordination."',
+    );
+    expect(smokeStep).toContain(
+      'entry_smoke platform-worker "@chase-sets/app-platform-worker" \\\n            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required."',
+    );
+    expect(smokeStep).toContain(`grep -qF '"type":"observability.started"' <<<"$output"`);
+    // The PR merge-group smoke runs the same function on its image.
+    const prSmokeStep = workflowStep(
+      readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8"),
+      "Boot smoke runtime image",
+    );
+    const entrySmoke = (step) => step.slice(step.indexOf("entry_smoke() {"));
+    expect(entrySmoke(prSmokeStep)).toBe(entrySmoke(smokeStep));
 
     const pushStep = workflowStep(platformProductionWorkflow, "Push release image");
     expect(pushStep).toContain('docker push "$RELEASE_IMAGE"');
@@ -5460,12 +5475,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(runtimeStage.indexOf("RUN pnpm install --frozen-lockfile --prod")).toBeLessThan(
       runtimeStage.indexOf("COPY --chown=node:node bounded-contexts ./bounded-contexts"),
     );
-    expect(runtimeStage).toContain(
-      "COPY --chown=node:node --from=build /app/deployables/admin-web/build ./deployables/admin-web/build",
-    );
-    // The Corten public app serves the public hosts, so the image neither builds nor carries public-web.
-    expect(dockerfile).not.toContain("app-public-web");
-    expect(dockerfile).not.toContain("deployables/public-web/build");
+    // The Corten apps serve the public, marketplace and admin hosts, so the image builds and carries no web app.
+    for (const retired of ["public-web", "admin-web"]) {
+      expect(dockerfile).not.toContain(`app-${retired}`);
+      expect(dockerfile).not.toContain(`deployables/${retired}/build`);
+    }
     expect(dockerfile).toContain("-name __tests__");
     expect(dockerfile).toContain('-name "*.test.*"');
   });

@@ -65,10 +65,10 @@ describe("production admin app", () => {
   });
 
   it("no longer deploys admin-web in production", () => {
-    expect(buildPlatformHelmProductionValues().components["admin-web"]).toEqual({ enabled: false });
-    const values = read("infrastructure/helm/platform/values.production.yaml");
-    expect(values).toContain("  admin-web:\n    enabled: false\n");
-    expect(values).not.toMatch(/\n {2}admin-web:\n {4}resources:/);
+    expect(buildPlatformHelmProductionValues().components).not.toHaveProperty("admin-web");
+    for (const file of ["values.yaml", "values.production.yaml"]) {
+      expect(read(`infrastructure/helm/platform/${file}`)).not.toContain("admin-web:");
+    }
     const routes = JSON.stringify(
       buildDoksIngressValues({ environment: "production", env: production().env }).hosts.flatMap(({ paths }) => paths),
     );

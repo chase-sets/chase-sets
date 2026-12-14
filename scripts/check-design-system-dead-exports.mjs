@@ -153,22 +153,6 @@ const retiredConsumerZeroConsumerExports = ["OrderProtectionBadge", "TrustBadge"
   reason: "only consumer was marketplace-web's item page, removed with that deployable; queued for deletion in #12102",
 }));
 
-const retiredPublicWebZeroConsumerExports = [
-  "HoneypotInput",
-  "MarketingImageHero",
-  "MobileStickyBar",
-  "MobileStickyInset",
-  "SkipLink",
-  "SplitPane",
-  "Stagger",
-  "StickyBar",
-  "ToneIcon",
-].map((symbol) => ({
-  symbol,
-  reason:
-    "only consumer was the public-presence feature UI public-web rendered, removed after that deployable; queued for deletion in #12141",
-}));
-
 // Discovery's React search page and shell were these exports' only consumers; they
 // left with marketplace-web's routes and the Corten marketplace draws its own markup.
 // They are queued for deletion with the other React code only marketplace-web reached.
@@ -200,7 +184,6 @@ const defaultAllowedZeroConsumerExports = [
   ...canonicalReserveZeroConsumerExports,
   ...retiredConsumerZeroConsumerExports,
   ...retiredDiscoverySearchUiZeroConsumerExports,
-  ...retiredPublicWebZeroConsumerExports,
   {
     symbol: "Eyebrow",
     reason:

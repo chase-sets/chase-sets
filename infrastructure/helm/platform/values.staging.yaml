@@ -176,8 +176,6 @@ components:
         memory: "512Mi"
     podAnnotations: {}
     podLabels: {}
-  admin-web:
-    enabled: false
   platform-api:
     replicas: 2
     envOverrides:
@@ -898,6 +896,8 @@ components:
       - name: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
         secret: true
         secretKey: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
+      - name: "WORKER_DISCOVERY_SEARCH_HOST"
+        value: "native"
     envOverrides:
       DATABASE_POOL_MAX: "12"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"

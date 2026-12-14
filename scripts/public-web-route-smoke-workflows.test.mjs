@@ -77,7 +77,7 @@ function withChangedFileEnvironmentCleared(action) {
   }
 }
 
-async function startCompositionServer({ deliberatelyBroken = true } = {}) {
+async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false } = {}) {
   const requests = [];
   const sockets = new Set();
   const server = createServer((request, response) => {
@@ -91,6 +91,11 @@ async function startCompositionServer({ deliberatelyBroken = true } = {}) {
     if (pathname === "/api/health/ready") {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end('{"ready":true}');
+      return;
+    }
+    if (adminSignIn && pathname === "/api/auth/password-sign-in") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end('{"type":"session-started","sessionToken":"synthetic-session"}');
       return;
     }
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -976,6 +981,106 @@ describe("platform smoke landing web opt-out", () => {
       (relativePath) =>
         relativePath.startsWith("scripts/") &&
         readFileSync(path.join(repoRoot, relativePath), "utf8").includes("SMOKE_LANDING_WEB"),
+    );
+    expect(scriptReaders).toEqual(["scripts/platform-smoke.mjs"]);
+  });
+});
+
+// Only the admin host is in play: the landing smoke is off, so every request is to the admin origin.
+const adminOnlyEnv = {
+  PLATFORM_ADMIN_EMAIL: "",
+  PLATFORM_ADMIN_PASSWORD: "",
+  SMOKE_REQUIRE_LANDING: "false",
+};
+const signedInAdminEnv = {
+  ...adminOnlyEnv,
+  PLATFORM_ADMIN_EMAIL: "admin-smoke@chasesets.test",
+  PLATFORM_ADMIN_PASSWORD: "synthetic-password",
+  // The fixture fails the first API probe; one attempt keeps that failure inside the composition timeout.
+  SMOKE_FETCH_ATTEMPTS: "1",
+};
+
+function smokeAdminWebValues(document) {
+  return Object.values(document.jobs ?? {}).flatMap((job) => [
+    ...(Object.hasOwn(job.env ?? {}, "SMOKE_ADMIN_WEB") ? [job.env.SMOKE_ADMIN_WEB] : []),
+    ...(job.steps ?? []).flatMap((step) =>
+      Object.hasOwn(step.env ?? {}, "SMOKE_ADMIN_WEB") ? [step.env.SMOKE_ADMIN_WEB] : [],
+    ),
+  ]);
+}
+
+describe("platform smoke admin web opt-out", () => {
+  it("skips only the admin home under SMOKE_ADMIN_WEB=absent and keeps API health through the admin origin", async () => {
+    const fixture = await startCompositionServer();
+    const result = await runPlatformSmoke(fixture.baseUrl, { env: { ...adminOnlyEnv, SMOKE_ADMIN_WEB: "absent" } });
+
+    expect(result.code, result.stderr).toBe(0);
+    expect(fixture.requests).toEqual(["/api/health/ready"]);
+    expect(result.stderr).toContain("Skipping the admin home and admin pages; SMOKE_ADMIN_WEB is absent.");
+    expect(result.stdout).toContain("Platform smoke checks passed.");
+  });
+
+  it("still checks the admin home when SMOKE_ADMIN_WEB is unset", async () => {
+    const fixture = await startCompositionServer();
+    const result = await runPlatformSmoke(fixture.baseUrl, { env: adminOnlyEnv });
+
+    expect(result.code, result.stderr).toBe(0);
+    expect(fixture.requests).toEqual(["/", "/api/health/ready"]);
+  });
+
+  it("keeps the signed-in admin API probes and skips only the admin pages under SMOKE_ADMIN_WEB=absent", async () => {
+    const fixture = await startCompositionServer({ adminSignIn: true });
+    const result = await runPlatformSmoke(fixture.baseUrl, { env: { ...signedInAdminEnv, SMOKE_ADMIN_WEB: "absent" } });
+
+    // The fixture answers the API probes with HTML, so the first probe fails; its request proves the probes ran.
+    expect(result.code).toBe(1);
+    expect(fixture.requests.slice(0, 2)).toEqual(["/api/health/ready", "/api/auth/password-sign-in"]);
+    expect(fixture.requests.length).toBeGreaterThan(2);
+    for (const request of fixture.requests) expect(request).toMatch(/^\/api\//);
+  });
+
+  it("still requests the admin pages after sign-in when SMOKE_ADMIN_WEB is unset", async () => {
+    const fixture = await startCompositionServer({ adminSignIn: true });
+    const result = await runPlatformSmoke(fixture.baseUrl, { env: signedInAdminEnv });
+
+    expect(result.code).toBe(1);
+    expect(fixture.requests.slice(0, 3)).toEqual(["/", "/api/health/ready", "/api/auth/password-sign-in"]);
+    expect(fixture.requests.slice(3).some((request) => !request.startsWith("/api/"))).toBe(true);
+  });
+
+  it("refuses any other SMOKE_ADMIN_WEB value before requesting anything", async () => {
+    const fixture = await startCompositionServer();
+    const result = await runPlatformSmoke(fixture.baseUrl, { env: { ...adminOnlyEnv, SMOKE_ADMIN_WEB: "absnet" } });
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('SMOKE_ADMIN_WEB must be "absent" or unset, got "absnet".');
+    expect(fixture.requests).toEqual([]);
+  });
+
+  it("is set to absent by exactly the preview and Compose Boot Smoke workflows", () => {
+    const workflowFiles = callerSourceFiles().filter((relativePath) => relativePath.startsWith(".github/workflows/"));
+    const setters = workflowFiles.filter((relativePath) =>
+      readFileSync(path.join(repoRoot, relativePath), "utf8").includes("SMOKE_ADMIN_WEB"),
+    );
+    expect(setters).toEqual(landingWebOptOutWorkflows);
+    for (const relativePath of setters) {
+      const values = smokeAdminWebValues(parseWorkflow(relativePath));
+      expect(values.length, relativePath).toBeGreaterThan(0);
+      expect(new Set(values), relativePath).toEqual(new Set(["absent"]));
+    }
+
+    // Staging and production smoke the served Corten admin, so neither may opt out.
+    for (const relativePath of [
+      ".github/workflows/platform-production.yml",
+      ".github/workflows/platform-staging-admin-smoke.yml",
+      ".github/workflows/platform-staging-rollback-drill.yml",
+    ]) {
+      expect(readFileSync(path.join(repoRoot, relativePath), "utf8"), relativePath).not.toContain("SMOKE_ADMIN_WEB");
+    }
+    const scriptReaders = callerSourceFiles().filter(
+      (relativePath) =>
+        relativePath.startsWith("scripts/") &&
+        readFileSync(path.join(repoRoot, relativePath), "utf8").includes("SMOKE_ADMIN_WEB"),
     );
     expect(scriptReaders).toEqual(["scripts/platform-smoke.mjs"]);
   });

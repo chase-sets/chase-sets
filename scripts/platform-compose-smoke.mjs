@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Renders per-component .env files for the CI compose boot+smoke job:
-// containerized platform-api + platform-worker + the three web
-// deployables, against real compose Postgres, using the SAME production
+// containerized platform-bootstrap + platform-api + platform-worker,
+// against real compose Postgres, using the SAME production
 // image, command, and env-var *names* the Helm chart deploys to
 // preview/staging/production (buildPlatformHelmValues). Only the *values*
 // differ: every `secret: true` entry gets a safe, non-functional

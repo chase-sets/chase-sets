@@ -51,6 +51,7 @@ export {
   type HostProjection,
   type HostSetting,
   type ProjectionPort,
+  type ProjectionReply,
 } from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";

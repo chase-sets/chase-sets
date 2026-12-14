@@ -171,7 +171,7 @@ const authorityAnchors = [
         "    },\n" +
         "    {\n" +
         "      host: `${previewIdentifier}-admin.${previewEnvironmentZone}`,\n" +
-        '      paths: doksIngressPaths("admin-web"),\n' +
+        '      paths: doksIngressPaths("platform-api"),\n' +
         "    },\n" +
         "  ];\n" +
         "}",
