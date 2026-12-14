@@ -216,6 +216,8 @@ export type ClaimedOperationReservation<TOperation extends ClaimedSubjectOperati
   }>;
 
 export type ReserveClaimedOutboundOperationsInput = Readonly<{
+  /** Trusted server-side batch composition, never accepted from a connector feed request. */
+  purpose?: "listing-composition";
   registry: ChannelProviderRegistry;
   connectionId: string;
   claimant: ClaimedOperationClaimant;
@@ -224,9 +226,14 @@ export type ReserveClaimedOutboundOperationsInput = Readonly<{
   maxLeaseExpiresAtMs?: number;
 }>;
 
-/** Connection-subject members require their corresponding declared capability. */
-export const connectorClaimCapabilities = ["tcgplayer-order-pull", "tcgplayer-live-export"] as const;
+/** Every feed member requires its corresponding declared capability. */
+export const connectorClaimCapabilities = [
+  "tcgplayer-order-pull",
+  "tcgplayer-live-export",
+  ...outboundOperationKinds,
+] as const;
 export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[number];
+export const connectorJournalMemberLimit = 4096;
 
 export type ReserveConnectorClaimedOperationsInput = ReserveClaimedOutboundOperationsInput &
   Readonly<{ capabilities: readonly ConnectorClaimCapability[]; canaryGrantId?: string }>;

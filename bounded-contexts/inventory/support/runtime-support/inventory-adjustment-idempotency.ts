@@ -7,6 +7,7 @@ import type {
   InventoryOfflineSaleChannel,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { InventoryRuntimeDeps } from "./index";
+import type { ReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 
 type ExistingInventoryAdjustmentCommandFingerprintInput = Readonly<{
   accountId: string;
@@ -20,6 +21,7 @@ type ExistingInventoryAdjustmentCommandFingerprintInput = Readonly<{
   channel?: InventoryOfflineSaleChannel;
   collisionMode?: "protect-orders" | "honor-offline";
   acquisitionOccurrence?: AcquisitionOccurrence;
+  receiptCost?: ReceiptCost;
 }>;
 
 type ExternalChannelSaleCommandFingerprintInput = Readonly<{
@@ -125,6 +127,7 @@ export function inventoryAdjustmentCommandFingerprint(input: InventoryAdjustment
         ...extendedReason,
         ...sale,
         ...acquisition,
+        ...(input.receiptCost !== undefined ? { receiptCost: input.receiptCost } : {}),
       }),
     )
     .digest("hex");
@@ -196,6 +199,7 @@ export async function recoverInventoryAdjustmentIdempotency(
     }
 
     const payload = event.payload as {
+      requestIdempotencyKey?: unknown;
       itemId?: unknown;
       quantityDelta?: unknown;
       reason?: unknown;
@@ -210,6 +214,7 @@ export async function recoverInventoryAdjustmentIdempotency(
         : (payload.reasonCode ?? null) === (input.reasonCode ?? null) &&
           (payload.note ?? null) === (input.note === undefined ? null : normalizeInventoryAdjustmentNote(input.note));
     return (
+      payload.requestIdempotencyKey === input.idempotencyKey &&
       payload.itemId === input.itemId &&
       payload.quantityDelta === input.quantityDelta &&
       payload.reason === normalizedReason &&

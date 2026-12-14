@@ -409,6 +409,7 @@ export async function reserveOrderPull(
     reservedAt: string;
     leaseExpiresAt: string;
     attemptId: string;
+    oldestListingAt?: string;
   }>,
 ): Promise<ClaimedOrderPullOperation | null> {
   if (input.claimant.claimantKind !== "connector" || input.providerIdentity.providerKey !== orderPullProviderKey) {
@@ -423,6 +424,13 @@ export async function reserveOrderPull(
   const row = pending.rows[0];
   if (!row) return null;
   const record = mapOrderPullRow(row);
+  // A continuation is a newly queued pull, not an extension of its predecessor's priority.
+  if (
+    input.oldestListingAt &&
+    (record.enqueuedAt > input.oldestListingAt ||
+      (record.enqueuedAt === input.oldestListingAt && record.payload.predecessor))
+  )
+    return null;
   if (!dependencies.orderPull) return null;
   const authority = await dependencies.orderPull.resolveAuthority();
   const budget = resolveOrderPullBudget(authority, record.payload.bounds.plan);

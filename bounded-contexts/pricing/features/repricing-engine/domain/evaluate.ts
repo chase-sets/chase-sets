@@ -40,6 +40,10 @@ import type {
   GuardrailDefinition,
 } from "../../repricing-policies/domain/guardrails/registry";
 import { filterCompetingAskOutliers } from "./competing-ask-outliers";
+import type {
+  ShippingBaskets,
+  ShippingThresholdTrace,
+} from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 
 export type RepricingInputState = "present" | "stale" | "absent" | "currency-incomplete" | "currency-mismatch";
 
@@ -72,6 +76,8 @@ export type RepricingMarketInputSnapshot = Readonly<{
   }>[];
   demandCurve: RepricingDemandCurveInput | null;
   economics: RepricingListingEconomics | null;
+  economicsRevision?: string | null;
+  shippingBaskets?: ShippingBaskets | null;
 }>;
 
 export type RepricingListingEvaluationInput = Readonly<{
@@ -129,6 +135,7 @@ export type RepricingListingEvaluation = Readonly<{
   anchor: RepricingAnchorTrace | null;
   exhaustedAnchors: readonly RepricingExhaustedAnchor[];
   clamps: RepricingClampTrace;
+  shippingThresholdSnap?: ShippingThresholdTrace;
   tolerance: RepricingRuleDirective["tolerance"];
   flags: readonly (
     | "floor-binding"
@@ -329,7 +336,7 @@ export function reachPortfolioAnchor(
         costBasisAmount: compatibleListing.costBasisAmount,
         costBasisCurrencyCode: compatibleListing.costBasisCurrencyCode,
         guardrailEvidence: rule.directive.guardrails?.length
-          ? captureGuardrailEvidence(compatibleListing, snapshot, currentCents, candidate.source)
+          ? captureGuardrailEvidence(compatibleListing, snapshot, currentCents, candidate.source, rule.directive)
           : null,
       }),
       apply: (amount) => {
@@ -735,7 +742,7 @@ function evaluateTarget(
   const current = moneyToCents(listing.currentPriceAmount);
   const anchorCents = moneyToCents(resolved.baseAmount);
   const guardrailEvidence = directive.guardrails?.length
-    ? captureGuardrailEvidence(listing, snapshot, current, anchor?.source ?? directive.terminal.kind)
+    ? captureGuardrailEvidence(listing, snapshot, current, anchor?.source ?? directive.terminal.kind, directive)
     : null;
   const tracedAnchor = (priceCents: bigint) =>
     anchor && goal ? { ...anchor, goal: traceGoalAtPrice(goal, priceCents) } : anchor;
@@ -776,9 +783,10 @@ function evaluateTarget(
   // The movement guard constrains the proposal first; a post-max-move
   // guardrail may then raise it. Seller-authored floor/ceiling clamps are
   // terminal and no earlier stage may escape them.
+  let maxDown = 0n;
   if (directive.maxMovePercent !== null) {
     const moveBps = Math.round(directive.maxMovePercent * 100);
-    const maxDown = current - roundRational(current * BigInt(moveBps), 10_000n, "nearest");
+    maxDown = current - roundRational(current * BigInt(moveBps), 10_000n, "nearest");
     const maxUp = current + roundRational(current * BigInt(moveBps), 10_000n, "nearest");
     const bounded = max(maxDown, min(maxUp, target));
     if (bounded !== target) {
@@ -804,6 +812,23 @@ function evaluateTarget(
     clamps.ceiling = true;
   }
 
+  // Compare against the actual bounded policy price. A blocked candidate
+  // never substitutes an unscored intermediate price.
+  let shippingThresholdSnap: ShippingThresholdTrace | undefined;
+  if (guardrailEvidence?.shipping) {
+    const comparison = applyGuardrails("shipping-threshold", directive, guardrailEvidence, target);
+    if (comparison.outcome === "hold") return hold(comparison.reason);
+    shippingThresholdSnap = comparison.comparison;
+    if (shippingThresholdSnap?.outcome === "snapped") {
+      const candidate = moneyToCents(shippingThresholdSnap.candidatePriceAmount);
+      const checked = applyGuardrails("post-max-move", directive, guardrailEvidence, candidate);
+      if (checked.outcome === "hold") return hold(checked.reason);
+      if (candidate < floor || candidate < maxDown || (ceiling !== null && candidate > ceiling) || checked.clamped)
+        shippingThresholdSnap = { ...shippingThresholdSnap, outcome: "floor", reason: "hard-limit" };
+      else target = candidate;
+    }
+  }
+
   const tolerance =
     directive.tolerance.mode === "absolute"
       ? moneyToCents(directive.tolerance.amount)
@@ -823,6 +848,7 @@ function evaluateTarget(
     targetPriceAmount: centsToMoneyAmount(target),
     ruleIndex,
     anchor: tracedAnchor(target),
+    ...(shippingThresholdSnap ? { shippingThresholdSnap } : {}),
     exhaustedAnchors,
     clamps,
     tolerance: directive.tolerance,
@@ -847,7 +873,7 @@ function applyGuardrails(
   targetCents: bigint,
 ):
   | Readonly<{ outcome: "hold"; reason: "hopeless-forecast-hold" }>
-  | Readonly<{ outcome: "continue"; targetCents: bigint; clamped: boolean }> {
+  | Readonly<{ outcome: "continue"; targetCents: bigint; clamped: boolean; comparison?: ShippingThresholdTrace }> {
   let target = targetCents;
   let clamped = false;
   for (const { kind, ...parameters } of directive.guardrails ?? []) {
@@ -856,6 +882,8 @@ function applyGuardrails(
     if (definition.slot !== slot) continue;
     const result = definition.apply({ ...evidence!, parameters, targetCents: target });
     if (result.outcome === "hold") return { outcome: "hold", reason: result.reason };
+    if (result.outcome === "comparison")
+      return { outcome: "continue", targetCents: target, clamped, comparison: result.trace };
     if (result.outcome === "clamp" && result.amountCents > target) {
       target = result.amountCents;
       clamped = true;
@@ -870,6 +898,7 @@ function captureGuardrailEvidence(
   snapshot: RepricingMarketInputSnapshot,
   currentCents: bigint,
   resolvedAnchorSource: string,
+  directive: RepricingRuleDirective,
 ): GuardrailEvidence {
   const currencyCode = listing.currentPriceCurrencyCode;
   const estimate = snapshot.marketEstimate;
@@ -910,6 +939,17 @@ function captureGuardrailEvidence(
       })),
     hardAskOutlierPriceRatio: snapshot.hardAskOutlierPriceRatio,
     curve,
+    ...(directive.guardrails?.some((entry) => entry.kind === "shipping-threshold-snap")
+      ? {
+          shipping: {
+            baskets: snapshot.shippingBaskets ?? null,
+            economics: snapshot.economics?.availability === "resolved" ? snapshot.economics : null,
+            economicsRevision: snapshot.economicsRevision ?? null,
+            curveVersion: snapshot.demandCurve?.version ?? null,
+            curve: curveState === "present" ? toGoalCurveViews(snapshot.demandCurve!.points) : null,
+          },
+        }
+      : {}),
   };
 }
 

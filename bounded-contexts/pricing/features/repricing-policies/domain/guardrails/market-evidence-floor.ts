@@ -17,6 +17,7 @@ export const marketEvidenceFloor: GuardrailDefinition = {
   apply(context) {
     const estimate = context.marketEstimate;
     if (estimate.state !== "present" || estimate.currencyCode !== context.currencyCode) return { outcome: "inert" };
+    if (!("percentOfEstimate" in context.parameters)) throw new Error("Missing market evidence floor percentage.");
     const [whole, fraction = ""] = context.parameters.percentOfEstimate!.toString().split(".");
     let floor = roundRational(
       estimate.amountCents * BigInt(whole! + fraction),

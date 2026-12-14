@@ -392,6 +392,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   projectionGroups: runtime.projectionGroups,
   urls: config.discoveryCategoryHostUrls,
   control: pools.control,
+  ownerId: config.workerId,
   logger,
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;

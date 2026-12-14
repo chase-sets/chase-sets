@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { channelProviderRegistry, createChannelProviderRegistry } from "../../publication-port/api/registry";
 import { createOutboundOperationStore } from "../../outbound-sync/api/store";
+import * as orderPull from "../../outbound-sync/api/order-pull";
 import { createUnavailableOutboundSyncServices } from "../../outbound-sync/tests/test-support";
 import { createConnectorFeedRuntime, type ConnectorFeedServices } from "../api/runtime";
 import { createConnectorTransport } from "../api/transport";
@@ -10,7 +11,13 @@ import { connectorPolicyDefaults, connectorTransportPolicy } from "../domain/pol
 import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import type { ConnectorRunSettlement } from "../domain/run-settlement";
 
-function harness(paused = false, member = true, remainingMs = 3_600_000, windowBusy = false) {
+function harness(
+  paused = false,
+  member = true,
+  remainingMs = 3_600_000,
+  maxOperationsPerClaim = 100,
+  windowBusy = false,
+) {
   const calls: string[] = [];
   const db: PgTransactionalPool = {
     query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => {
@@ -68,7 +75,7 @@ function harness(paused = false, member = true, remainingMs = 3_600_000, windowB
     registry: createChannelProviderRegistry([]),
     resolvePolicy: async () => ({
       policyKey: connectorTransportPolicy.policyKey,
-      value: connectorPolicyDefaults,
+      value: { ...connectorPolicyDefaults, maxOperationsPerClaim },
       source: "fallback",
       documentId: null,
       effectiveFrom: null,
@@ -96,7 +103,7 @@ describe("connector authority and producer boundary", () => {
     expect(h.reserve).not.toHaveBeenCalled();
   });
   it("a blocked dispatch renews liveness without reserving another operation", async () => {
-    const h = harness(false, true, 3_600_000, true);
+    const h = harness(false, true, 3_600_000, 100, true);
     const result = await h.services.claim(
       h.input,
       {
@@ -125,36 +132,108 @@ describe("connector authority and producer boundary", () => {
       h.services.claim(h.input, { providerWindow: { ...providerWindow, nonce: "not-a-nonce" } }, h.identify),
     ).rejects.toThrow();
   });
-  it.each([0, 61_000])("rechecks the expiry ceiling after a %i ms hold read before reserving", async (delay) => {
-    let time = Date.parse("2026-10-07T12:00:00Z");
+  it("uses the oldest eligible listing as the cutoff before a pull can reserve", async () => {
+    const enqueuedAt = "2026-10-07T11:58:00.000Z";
+    const row = {
+      operation_kind: "publish",
+      operation_id: "listing",
+      enqueued_at: enqueuedAt,
+      source_occurred_at: enqueuedAt,
+    };
     const query = vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => ({
       rows: sql.includes("FROM channel_connections")
         ? [{ connection_id: "connection_test", provider_key: "tcgplayer", environment: "sandbox", status: "active" }]
-        : [],
+        : sql.includes("channel_outbound_operations")
+          ? [row]
+          : [],
     }));
     const store = createOutboundOperationStore(
       {
         db: { query, connect: async () => ({ query, release: () => undefined }) },
-        clock: { now: () => new Date(time) },
-        readAdditionalOutboundHold: async () => {
-          time += delay;
-          return { held: false, sources: [] };
-        },
+        readAdditionalOutboundHold: async () => ({ held: false, sources: [] }),
       },
       { assertDelistDirective: () => {} },
     );
-    const reservation = await store.reserveConnectorClaimedOperations({
-      connectionId: "connection_test",
-      claimant: { claimantKind: "connector", claimantId: "pair_test" },
-      registry: channelProviderRegistry,
-      maxOperations: 1,
-      capabilities: [],
-      leaseMs: 1_800_000,
-      maxLeaseExpiresAtMs: time + 1_830_000,
-    });
-    expect(reservation).toBeNull();
-    expect(query.mock.calls.some(([sql]) => sql.includes("FROM channel_outbound_operations"))).toBe(delay === 0);
+    const reserve = vi.spyOn(orderPull, "reserveOrderPull").mockResolvedValue(null);
+    try {
+      const claim = await store.reserveConnectorClaimedOperations({
+        connectionId: "connection_test",
+        claimant: { claimantKind: "connector", claimantId: "pair_test" },
+        registry: channelProviderRegistry,
+        maxOperations: 2,
+        leaseMs: 1_800_000,
+        capabilities: ["publish", "tcgplayer-order-pull"],
+      });
+      expect(claim?.operations[0].operationId).toBe("listing");
+      expect(reserve).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ oldestListingAt: enqueuedAt }),
+      );
+    } finally {
+      reserve.mockRestore();
+    }
   });
+  it("rejects connector claimants on both generic listing ports unless explicitly composing a non-feed batch", async () => {
+    const query = vi.fn<PgTransactionalPool["query"]>().mockRejectedValue(new Error("unexpected query"));
+    const store = createOutboundOperationStore(
+      {
+        db: { query, connect: async () => ({ query, release: () => undefined }) },
+        readAdditionalOutboundHold: async () => ({ held: false, sources: [] }),
+      },
+      { assertDelistDirective: () => {} },
+    );
+    const input = {
+      connectionId: "connection_test",
+      claimant: { claimantKind: "connector" as const, claimantId: "pair_test" },
+      registry: channelProviderRegistry,
+      maxOperations: 2,
+      leaseMs: 1_800_000,
+    };
+    await expect(store.reserveClaimedOutboundOperations(input)).rejects.toMatchObject({ code: "invalid-input" });
+    await expect(store.reserveClaimedOutboundOperationsInTransaction(input, { query })).rejects.toMatchObject({
+      code: "invalid-input",
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+  it.each([
+    { capabilities: [], delay: 0, selectsListings: false },
+    { capabilities: ["tcgplayer-order-pull"], delay: 0, selectsListings: false },
+    { capabilities: ["publish"], delay: 0, selectsListings: true },
+    { capabilities: ["publish"], delay: 61_000, selectsListings: false },
+  ] as const)(
+    "gates listing selection on capability and lease: %o",
+    async ({ capabilities, delay, selectsListings }) => {
+      let time = Date.parse("2026-10-07T12:00:00Z");
+      const query = vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => ({
+        rows: sql.includes("FROM channel_connections")
+          ? [{ connection_id: "connection_test", provider_key: "tcgplayer", environment: "sandbox", status: "active" }]
+          : [],
+      }));
+      const store = createOutboundOperationStore(
+        {
+          db: { query, connect: async () => ({ query, release: () => undefined }) },
+          clock: { now: () => new Date(time) },
+          readAdditionalOutboundHold: async () => {
+            time += delay;
+            return { held: false, sources: [] };
+          },
+        },
+        { assertDelistDirective: () => {} },
+      );
+      const reservation = await store.reserveConnectorClaimedOperations({
+        connectionId: "connection_test",
+        claimant: { claimantKind: "connector", claimantId: "pair_test" },
+        registry: channelProviderRegistry,
+        maxOperations: 1,
+        capabilities,
+        leaseMs: 1_800_000,
+        maxLeaseExpiresAtMs: time + 1_830_000,
+      });
+      expect(reservation).toBeNull();
+      expect(query.mock.calls.some(([sql]) => sql.includes("FROM channel_outbound_operations"))).toBe(selectsListings);
+    },
+  );
   it("keeps the heartbeat but refuses to reserve a lease that outlives access", async () => {
     const h = harness(false, true, connectorPolicyDefaults.leaseMs + 30_000);
     expect(await h.services.claim(h.input, {}, h.identify, true)).toEqual({
@@ -196,6 +275,27 @@ describe("connector authority and producer boundary", () => {
         code: "invalid-input",
       });
       expect(refused.calls).toEqual([]);
+    }
+  });
+  it("accepts heartbeat-only backpressure and can only reduce the server claim limit", async () => {
+    const large = harness(false, true, 3_600_000, 1_000_000);
+    for (const body of [{}, { maxOperations: 1_000_000 }]) {
+      await large.services.claim(large.input, body, large.identify, true);
+      expect(large.reserve).toHaveBeenLastCalledWith(expect.objectContaining({ maxOperations: 4096 }));
+    }
+    const h = harness();
+    await h.services.claim(h.input, { maxOperations: 0 }, h.identify, true);
+    expect(h.calls).toEqual(["authority", "E2", "commit"]);
+    for (const maxOperations of [1, 4096]) {
+      await h.services.claim(h.input, { maxOperations }, h.identify, true);
+      expect(h.reserve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ maxOperations: Math.min(100, maxOperations) }),
+      );
+    }
+    for (const maxOperations of [-1, 0.5, "1", null, 1_000_001]) {
+      await expect(h.services.claim(h.input, { maxOperations }, h.identify)).rejects.toMatchObject({
+        code: "invalid-input",
+      });
     }
   });
   it("does not even call reserve on paused polls, including a producer that would throw", async () => {

@@ -269,6 +269,7 @@ for (const unit of ["operation", "reservation"] as const) {
           .toBe(transition === "acked-compaction" ? "acked" : "prepared");
         const before = await snapshot(f.worker);
         const future = Date.now() + (transition === "acked-compaction" ? 86400001 : 1800001);
+        server.setServerTime(future);
         const next = syntheticClaim(future);
         const newer = {
           ...next,

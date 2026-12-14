@@ -2573,6 +2573,17 @@
       "enrollment": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts::createInventoryStockReservations > appendInTransaction"
     },
     {
+      "file": "bounded-contexts/inventory/features/inventory-items/api/receipt-history.ts",
+      "symbol": "correctReceiptCost",
+      "sink": "store.appendToStream",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/inventory/features/inventory-items/api/receipt-history.ts::correctReceiptCost",
+      "foldTest": "bounded-contexts/inventory/features/inventory-items/api/receipt-history.test.ts::keeps receipts on their own stock events and appends only linked, current-entry cost replacements",
+      "reason": "Only appends cost revisions to the receipt-cost stream. The original physical Item append remains enrolled and corrections leave its stock history unchanged."
+    },
+    {
       "file": "bounded-contexts/inventory/features/inventory-items/api/route.ts",
       "symbol": "inventoryItemRoutes",
       "sink": "holdCollisions.reduceItem",

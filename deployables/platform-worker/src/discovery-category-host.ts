@@ -16,7 +16,13 @@ import {
   type CategoryHostDatabase,
   type ProjectionBinding,
   type ProjectionDispatch,
+  type ProjectionPort,
 } from "@chase-sets/platform-runtime/worker";
+import {
+  createPostgresWorkerLeasePort,
+  type PlatformLease,
+  type WorkerLeasePort,
+} from "@chase-sets/platform-runtime/worker-lease";
 
 /** Where the platform image installs the native host and its build id (see the root Dockerfile). */
 export const DISCOVERY_CATEGORY_HOST_BINARY = "/usr/local/bin/chase-sets-discovery-projections";
@@ -185,6 +191,9 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   environment?: Readonly<Record<string, string | undefined>>;
   /** Where the worker's own exit is observed; the process unless a test substitutes it. */
   processEvents?: Pick<NodeJS.EventEmitter, "once" | "removeListener">;
+  /** Holds fleet-wide admission while a restarted host verifies its bindings. */
+  admission?: Pick<HostAdmission, "start" | "exited">;
+  readyTimeoutMs?: number;
 }>;
 
 /**
@@ -231,6 +240,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     void exited.then(async (code) => {
       if (stopping || child !== current) return;
       child = undefined;
+      await options.admission?.exited();
       if (Date.now() - startedAt >= HEALTHY_RUN_MS) failures = 0;
       failures += 1;
       restarts += 1;
@@ -246,26 +256,51 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     });
   };
   const restartDelay = () => Math.min(RESTART_MAX_MS, RESTART_MIN_MS * 2 ** Math.min(6, failures - 1));
+  const readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
+  // A restarted host verifies its bindings under admission, so its sessions never
+  // sit beside another host's pass. A host that never gets ready is killed.
+  const holdUntilReady = async (current: ChildProcess, end: () => Promise<void>) => {
+    const deadline = Date.now() + readyTimeoutMs;
+    while (!stopping && child === current) {
+      if ((await stat(socket).catch(() => undefined))?.isSocket()) break;
+      if (Date.now() >= deadline) {
+        current.kill("SIGKILL");
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await end();
+  };
   const scheduleRun = (delay: number) => {
     restartTimer = setTimeout(() => {
       restartTimer = undefined;
-      if (stopping) return;
-      try {
-        run();
-      } catch {
-        // A respawn that throws synchronously must not crash the worker from a
-        // timer; its message can echo the environment, so log a fixed event.
-        failures += 1;
-        restarts += 1;
-        const retryIn = restartDelay();
-        options.logger.error("Discovery category host could not be respawned; retrying.", {
-          type: "discovery-category-host.respawn_failed",
-          restartInMs: retryIn,
-        });
-        scheduleRun(retryIn);
-      }
+      void respawn();
     }, delay);
     restartTimer.unref?.();
+  };
+  const respawn = async () => {
+    if (stopping) return;
+    const end = options.admission ? await options.admission.start(() => stopping) : null;
+    if (stopping) {
+      await end?.();
+      return;
+    }
+    try {
+      run();
+      if (end && child) void holdUntilReady(child, end);
+    } catch {
+      await end?.();
+      // A respawn that throws synchronously must not crash the worker from a
+      // timer; its message can echo the environment, so log a fixed event.
+      failures += 1;
+      restarts += 1;
+      const retryIn = restartDelay();
+      options.logger.error("Discovery category host could not be respawned; retrying.", {
+        type: "discovery-category-host.respawn_failed",
+        restartInMs: retryIn,
+      });
+      scheduleRun(retryIn);
+    }
   };
   try {
     run();
@@ -319,6 +354,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
         }
       }
       child = undefined;
+      // The host has exited, so an unanswered pass no longer holds sessions.
+      await options.admission?.exited();
       processEvents.removeListener("exit", onProcessExit);
       await rm(directory, { recursive: true, force: true });
       return clean;
@@ -334,12 +371,13 @@ export function createDiscoveryCategoryDispatch(
     projectionGroups: readonly ContextProjectionGroup[];
     host: Pick<DiscoveryCategoryHost, "build" | "socket" | "databases">;
     control: PgQueryable;
+    admission: Pick<HostAdmission, "pass">;
   }>,
 ): ProjectionDispatch {
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_CATEGORY_PROJECTION_BINDING,
-    port: createCategoryProjectionSocket(input.host.socket),
+    port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases },
     leaseHeld: discoveryCategoryLeaseHeld(input.control),
@@ -351,6 +389,189 @@ export type DiscoveryCategoryNative =
   | Readonly<{ state: "native"; host: DiscoveryCategoryHost; dispatch: ProjectionDispatch }>
   /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
   | Readonly<{ state: "fallback" }>;
+
+/**
+ * Admits one native category pass, and with it the host's three direct database
+ * sessions, at a time across the fleet. The connection budget counts exactly one
+ * admitted pass. It is a resource bound only: the host's own lease and receipt
+ * fences still decide which writes count.
+ */
+export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE =
+  "projection-host-admission:" + createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
+/**
+ * Outlasts the longest a host can hold sessions without this worker renewing:
+ * one pass (the socket's 75 s envelope, a statement finishing and socket I/O)
+ * or one startup verification. A worker that stalls cannot let a pass overlap.
+ */
+export const HOST_ADMISSION_TTL_MS = 90_000;
+/** How long after a request without a reply the host may still hold its sessions. */
+export const HOST_UNANSWERED_PASS_MS = 90_000;
+const HOST_ADMISSION_RENEW_MS = 10_000;
+const HOST_ADMISSION_RETRY_MS = 2_000;
+
+export type HostAdmission = Readonly<{
+  /**
+   * Runs one host pass while holding the fleet-wide admission. Reports
+   * {admitted: false} when another replica holds it, or while this host may still
+   * be running an earlier request that got no reply: disconnecting does not
+   * cancel a host pass, and the host would queue a second request behind it.
+   */
+  pass: <T>(signal: AbortSignal, work: () => Promise<T>) => Promise<HostAdmissionResult<T>>;
+  /**
+   * Waits for admission before a supervised restart verifies its bindings, until
+   * admitted or stopping() is true. The returned function ends the hold.
+   */
+  start: (stopping: () => boolean) => Promise<(() => Promise<void>) | null>;
+  /** The host process exited, so none of its sessions remain. */
+  exited: () => Promise<void>;
+}>;
+export type HostAdmissionResult<T> = Readonly<{ admitted: true; value: T }> | Readonly<{ admitted: false }>;
+
+/**
+ * Admits one host at a time across the fleet to hold direct sessions: a pass
+ * (three sessions) or a restart's verification (one at a time). The first boot's
+ * verification runs where the connection budget counts a starting worker's one
+ * direct session, after its Settlement bootstrap pool has closed.
+ */
+export function createHostAdmission(
+  leases: WorkerLeasePort,
+  ownerId: string,
+  options: Readonly<{ ttlMs?: number; renewIntervalMs?: number; unansweredMs?: number; retryMs?: number }> = {},
+): HostAdmission {
+  const ttlMs = options.ttlMs ?? HOST_ADMISSION_TTL_MS;
+  const renewIntervalMs = options.renewIntervalMs ?? HOST_ADMISSION_RENEW_MS;
+  const unansweredMs = options.unansweredMs ?? HOST_UNANSWERED_PASS_MS;
+  const retryMs = options.retryMs ?? HOST_ADMISSION_RETRY_MS;
+  let lease: PlatformLease | null = null;
+  let busy: "idle" | "pass" | "unanswered" | "starting" = "idle";
+  // The host process exited while a pass was outstanding: its sessions are gone.
+  let exitedDuringPass = false;
+  let renewTimer: ReturnType<typeof setTimeout> | undefined;
+  let unansweredTimer: ReturnType<typeof setTimeout> | undefined;
+  // Every change to the lease and busy state runs in order.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(step: () => Promise<T>): Promise<T> => {
+    const next = chain.then(step);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+
+  const renew = (held: PlatformLease) => {
+    renewTimer = setTimeout(() => {
+      leases.renewLease(held, ttlMs).then(
+        // Lost to expiry: nothing is held any more, so stop renewing.
+        (renewed) => {
+          if (renewed && lease === held) renew(held);
+        },
+        // A transient failure (a busy pool, say) retries; the TTL covers the gap.
+        () => {
+          if (lease === held) renew(held);
+        },
+      );
+    }, renewIntervalMs);
+    renewTimer.unref?.();
+  };
+  const acquire = async () => {
+    const acquired = await leases.acquireLease({ leaseName: DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE, ownerId, ttlMs });
+    if (!acquired) return false;
+    lease = acquired;
+    renew(acquired);
+    return true;
+  };
+  const release = async () => {
+    busy = "idle";
+    clearTimeout(unansweredTimer);
+    clearTimeout(renewTimer);
+    const held = lease;
+    lease = null;
+    if (held) await leases.releaseLease(held).catch(() => undefined);
+  };
+
+  return {
+    async pass<T>(signal: AbortSignal, work: () => Promise<T>): Promise<HostAdmissionResult<T>> {
+      const admitted = await serial(async () => {
+        if (busy !== "idle" || signal.aborted) return false;
+        if (!(await acquire())) return false;
+        busy = "pass";
+        exitedDuringPass = false;
+        return true;
+      });
+      if (!admitted) {
+        if (signal.aborted) throw new Error("Discovery category host admission cancelled.");
+        return { admitted: false };
+      }
+      if (signal.aborted) {
+        // Nothing was sent, so the host holds nothing for this pass.
+        await serial(async () => {
+          if (busy === "pass") await release();
+        });
+        throw new Error("Discovery category host admission cancelled.");
+      }
+      let value: T;
+      try {
+        value = await work();
+      } catch (error) {
+        // Without a reply the host may still be running this pass.
+        await serial(async () => {
+          if (busy !== "pass") return;
+          if (exitedDuringPass) {
+            await release();
+            return;
+          }
+          busy = "unanswered";
+          unansweredTimer = setTimeout(() => {
+            void serial(async () => {
+              if (busy === "unanswered") await release();
+            });
+          }, unansweredMs);
+          unansweredTimer.unref?.();
+        });
+        throw error;
+      }
+      await serial(async () => {
+        if (busy === "pass") await release();
+      });
+      return { admitted: true, value };
+    },
+    async start(stopping) {
+      for (;;) {
+        if (stopping()) return null;
+        const admitted = await serial(async () => {
+          if (busy !== "idle") return false;
+          if (!(await acquire().catch(() => false))) return false;
+          busy = "starting";
+          return true;
+        });
+        if (admitted) {
+          // Ends only this start's hold, never a later one.
+          const mine = lease;
+          return () =>
+            serial(async () => {
+              if (busy === "starting" && lease === mine) await release();
+            });
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryMs));
+      }
+    },
+    exited() {
+      return serial(async () => {
+        if (busy === "pass") exitedDuringPass = true;
+        else if (busy === "unanswered" || busy === "starting") await release();
+      });
+    },
+  };
+}
+
+/** Runs each host pass only once admitted; an unadmitted pass reports contention. */
+export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmission, "pass">): ProjectionPort {
+  return {
+    ...port,
+    run: async (fingerprint, signal) => {
+      const result = await admission.pass(signal, () => port.run(fingerprint, signal));
+      return result.admitted ? result.value : { kind: "contended" };
+    },
+  };
+}
 
 /**
  * Whether another owner holds the category group's lease, so a pass can skip the
@@ -378,6 +599,8 @@ export async function startDiscoveryCategoryNative(
     projectionGroups: readonly ContextProjectionGroup[];
     urls: DiscoveryCategoryHostUrls;
     control: PgQueryable;
+    /** This worker's lease owner id. */
+    ownerId: string;
     logger: HostLogger;
     /** Test seams only; deployed wiring uses the image paths. */
     launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
@@ -389,12 +612,14 @@ export async function startDiscoveryCategoryNative(
   // Log the stage, never an error message: some can echo a configured URL.
   let stage: "host" | "dispatcher" | "ready" = "host";
   try {
-    host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger });
+    const admission = createHostAdmission(createPostgresWorkerLeasePort(input.control), input.ownerId);
+    host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger, admission });
     stage = "dispatcher";
     const dispatch = createDiscoveryCategoryDispatch({
       projectionGroups: input.projectionGroups,
       host,
       control: input.control,
+      admission,
     });
     // Decide at boot, not on every later pass, whether the host can verify its
     // bindings (wrong URLs, missing CA, a privileged role).

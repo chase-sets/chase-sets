@@ -20,8 +20,8 @@ failures still schedule the existing retention retry, even when an expired alarm
 is present. No alarm persistence is assumed.
 The coordinator is inert unless supplied. `createConnectorOperationCoordinator`
 owns the operation journal and executor registry. It uses the same
-`connector-raw-exports` database, additively upgraded to v3 with
-`operation-attempts` and `reservations`. Both stores are enumerated in one
+`connector-raw-exports` database, additively upgraded to v5 with
+`operation-attempts`, `reservations` and `replay-receipts`. Both active stores are enumerated in one
 transaction against independent counts before work; every mutation uses the
 same transaction and retained revisions. Reservation executors commit all
 members' dispatch intent together and return a context-free bound-run settlement;
@@ -29,7 +29,18 @@ operation executors commit each member separately. An interrupted dispatch is
 never repeated. Reconciliation can supply proof, otherwise unbound operations
 report unknown and bound operations retain unknown until settlement can be proven.
 The canonical total report is committed before HTTP and retained unchanged on
-refusal or response loss. Acknowledged rows are inert until 24-hour compaction.
+refusal or response loss. Acknowledged rows are inert. At 64 active members,
+the next claim cycle atomically replaces acknowledged batches with short receipts
+indexed by connection, reservation, operation and expiry. Replay protection lasts
+at least 24 hours from server acknowledgement. Only the platform's successful
+claim and report timestamps advance retention, not the browser clock. Without a
+trusted acknowledgement time, the first timed heartbeat starts a full window.
+The 4,096 active-member limit is separate from
+the per-connection budget of 160,000 active and indexed operation identities.
+One 100-listing batch and one pull per minute plus four daily exports would use
+145,444 identities in 24 hours. A reduced claim limit keeps work within available
+room; at zero capacity the connector sends only a heartbeat. The server always
+retains its own lower policy limit.
 The optional order-pull handoff retains allocated work and closed admission
 bundles inside that journal. Sale admissions retain exact non-PII bytes;
 fulfillment admissions retain only identity, status, variant and digest for a
@@ -190,9 +201,15 @@ raises a domain conflict rather than silently losing a heartbeat. The existing
 transport maps that conflict to HTTP 403 `authorization-refused` without exposing
 pairing state.
 
-A claim body of `{}` is incapable and only ever receives listing operations. A
-claim declaring `{"capabilities":["tcgplayer-order-pull"]}` may also receive the
-connection's single Channel Order Pull. Background schedules new idle work on its
+A claim body of `{}` is a heartbeat only. The connector advertises the exact
+operation kinds its registered executors support. A Live export reserves alone
+first. An order pull reserves alone if no eligible listing is older; a continuation
+also yields to an equally old listing. Otherwise the oldest eligible listing
+selects one advertised kind (`publish`, `update` or `delist`) for the entire
+reservation. Manual and explicit server-side listing composition retain their
+existing batch rules. Only a newer generation of an acknowledged pre-dispatch
+abandonment can be retried after an executor upgrade.
+Background schedules new idle work on its
 persisted cadence boundary; the existing report transaction commits bounded
 discovery/checkpoint progress and exactly one due-now successor when traversal,
 unread references or a due follow-up tail remain. Claim does not schedule work.

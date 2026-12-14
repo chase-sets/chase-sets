@@ -112,6 +112,7 @@ describeDb(
       });
 
       const reservation = await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant: { claimantKind: "connector", claimantId: "connector-a" },
@@ -126,6 +127,7 @@ describeDb(
       current = new Date("2026-09-07T19:01:00.001Z");
       expect(await runtime.recoverExpiredClaimedOperations()).toBe(1);
       const recovered = await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant: { claimantKind: "connector", claimantId: "connector-a" },
@@ -155,6 +157,7 @@ describeDb(
         outcomes: [memberOutcome(recoveredQ2, { kind: "abandoned", reason: "superseded-basis" })],
       });
       const next = await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant: { claimantKind: "connector", claimantId: "connector-a" },
@@ -241,6 +244,7 @@ describeDb(
       ).resolves.toMatchObject({ operationId: claimedRepair!.operationId });
 
       const firstClaimed = await claimedRuntime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant: { claimantKind: "connector", claimantId: "tie-claimed-1" },
@@ -265,6 +269,7 @@ describeDb(
         ],
       });
       const secondClaimed = await claimedRuntime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant: { claimantKind: "connector", claimantId: "tie-claimed-2" },
@@ -285,6 +290,7 @@ describeDb(
       expect(equalTimeRepush!.enqueuedAt).toBe(repushRepair!.enqueuedAt);
       expect(equalTimeRepush!.operationId > repushRepair!.operationId).toBe(true);
       const claimedRepush = await claimedRuntime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant: { claimantKind: "connector", claimantId: "tie-repush-1" },
@@ -426,6 +432,7 @@ describeDb(
 
         if (execution === "claimed") {
           const reservation = await runtime.reserveClaimedOutboundOperations({
+            purpose: "listing-composition",
             registry: claimedRegistry,
             connectionId: "connection-a",
             claimant: { claimantKind: "connector", claimantId: "repush-supersession" },
@@ -1058,6 +1065,7 @@ describeDb(
       );
       expect(
         await runtime.reserveClaimedOutboundOperations({
+          purpose: "listing-composition",
           registry: claimedRegistry,
           connectionId: "connection-a",
           claimant: { claimantKind: "connector", claimantId: "idle-connector" },
@@ -1086,6 +1094,7 @@ describeDb(
           leaseMs: 60_000,
         }),
         runtime.reserveClaimedOutboundOperations({
+          purpose: "listing-composition",
           registry: claimedRegistry,
           connectionId: "connection-a",
           claimant: claimantB,
@@ -1140,6 +1149,7 @@ describeDb(
       await runtime.enqueueDesiredState(desiredState("listing-b", 1, 7, "event-b"));
       const claimant = { claimantKind: "connector" as const, claimantId: "connector-a" };
       const reservation = await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant,
@@ -1169,6 +1179,7 @@ describeDb(
 
       await runtime.enqueueDesiredState(desiredState(unknown!.listingId, 2, 7, "event-newer"));
       const blockedReservation = await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant,
@@ -1184,6 +1195,7 @@ describeDb(
       });
       expect(
         await runtime.reserveClaimedOutboundOperations({
+          purpose: "listing-composition",
           registry: claimedRegistry,
           connectionId: "connection-a",
           claimant,
@@ -1608,6 +1620,7 @@ describeDb(
       }
       const claimant = { claimantKind: "connector" as const, claimantId: "connector-a" };
       const reservation = (await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant,
@@ -1736,6 +1749,7 @@ describeDb(
       await runtime.enqueueDesiredState(desiredState("listing-race", 1, 7, "event-run-race"));
       const claimant = { claimantKind: "connector" as const, claimantId: "connector-a" };
       const reservation = (await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant,
@@ -1798,6 +1812,7 @@ describeDb(
         await runtime.enqueueDesiredState(desiredState("listing-omission", 1, 7, "event-omission"));
         const claimant = { claimantKind: "connector" as const, claimantId: "connector-a" };
         const reservation = (await runtime.reserveClaimedOutboundOperations({
+          purpose: "listing-composition",
           registry: claimedRegistry,
           connectionId: "connection-a",
           claimant,
@@ -1859,6 +1874,7 @@ describeDb(
       }
       const claimant = { claimantKind: "connector" as const, claimantId: "connector-log" };
       const reservation = (await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
         registry: claimedRegistry,
         connectionId: "connection-a",
         claimant,

@@ -8,9 +8,11 @@ import {
   type DemandCurveWithPoints,
 } from "../../market-estimates/read-model/demand-curve-queries";
 import type { CreateRepricingPolicyCommand, RepricingRule } from "../../repricing-policies/domain/domain";
+import { sha256 } from "../../repricing-policies/domain/portfolio/portfolio";
+import type { ShippingBaskets } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import { candidateAssignmentSql } from "../../repricing-policies/read-model/schema";
 import type { RepricingListingEconomics } from "../domain/evaluate";
-import type { RepricingEnginePolicyValue } from "../domain/policy";
+import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
 import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
 
 /** A curve read that throws fails the round; an absent curve never does. */
@@ -62,8 +64,10 @@ export type RepricingRoundListing = Readonly<{
   policyRevision: string;
   rules: readonly RepricingRule[];
   maxChangesPerDay: number;
-  /** Null unless the matched chain holds a curve-objective anchor whose goal requires Economics. */
+  /** Null unless the matched goal or guardrail requires Economics. */
   economics: RepricingListingEconomics | null;
+  economicsRevision?: string | null;
+  shippingBaskets?: ShippingBaskets | null;
 }>;
 
 export type RepricingRoundInputs = Readonly<{
@@ -382,17 +386,99 @@ async function readGoalInputs(
     if (input.includeHealth) round.healthDemandCurve = curve;
     if (round.listings.some((listing) => readsDemandCurve(listing.rules))) round.demandCurve = curve;
   }
+  const readsBaskets = (listing: RepricingRoundListing) =>
+    listing.rules.some((rule) => rule.directive.guardrails?.some((guard) => guard.kind === "shipping-threshold-snap"));
+  const sellers = new Set(
+    Array.from(rounds.values()).flatMap((round) =>
+      round.listings.filter(readsBaskets).map((listing) => listing.sellerAccountId),
+    ),
+  );
+  // The Trades Tape describes native orders only. Never substitute that
+  // basket mix for a connection's missing order history.
+  const baskets =
+    sellers.size && input.economicsScope?.kind !== "channel-connection"
+      ? await readShippingBaskets(
+          db,
+          [...sellers],
+          input.capturedAt,
+          input.policy.shippingBasketHistoryDays ?? REPRICING_ENGINE_LAUNCH_POLICY_VALUE.shippingBasketHistoryDays,
+        )
+      : null;
   for (const round of rounds.values()) {
     for (const [index, listing] of round.listings.entries()) {
       if (!requiresGoalEconomics(round, listing, input.capturedAt, input.policy)) continue;
       const resolved = await resolveListingEconomics(input, round, listing);
-      round.listings[index] = { ...listing, economics: resolved.goal };
+      const resolution = resolved.resolution;
+      round.listings[index] = {
+        ...listing,
+        economics: resolved.goal,
+        ...(readsBaskets(listing)
+          ? {
+              economicsRevision:
+                resolution?.kind === "resolved" ? resolution.economics.revision : (resolution?.revision ?? null),
+              shippingBaskets: baskets?.get(listing.sellerAccountId)?.get(listing.priceCurrencyCode!) ?? null,
+            }
+          : {}),
+      };
       if ((input.includeHealth || input.ownAuthority) && resolved.resolution) {
         round.healthEconomics ??= new Map();
         round.healthEconomics.set(listing.listingId, resolved.resolution);
       }
     }
   }
+}
+
+/** Reject an entire incomplete or
+ * excluded order rather than treating its surviving lines as solo sales. */
+async function readShippingBaskets(
+  db: PgQueryable,
+  sellers: readonly string[],
+  capturedAt: string,
+  historyDays: number,
+) {
+  const result = await db.query<{
+    seller_account_id: string;
+    currency_code: string;
+    samples: ShippingBaskets["samples"];
+  }>(
+    `WITH candidates AS MATERIALIZED (
+       SELECT DISTINCT seller_account_id, order_id
+       FROM pricing_market_trades
+       WHERE seller_account_id = ANY($1::text[])
+         AND sold_at BETWEEN $3::timestamptz AND $2::timestamptz
+     ), orders AS (
+       SELECT seller_account_id, order_id, min(currency_code) AS currency_code,
+         sum(unit_price_amount * quantity) AS total
+       FROM candidates JOIN pricing_market_trades USING (seller_account_id, order_id)
+       GROUP BY seller_account_id, order_id
+       HAVING bool_and(NOT excluded AND currency_code IS NOT NULL AND sold_at IS NOT NULL
+         AND sold_at BETWEEN $3::timestamptz AND $2::timestamptz
+         AND updated_at <= $2::timestamptz AND unit_price_amount > 0)
+         AND min(currency_code) = max(currency_code)
+     ), baskets AS (
+       SELECT orders.seller_account_id, orders.currency_code, trade.unit_price_amount * 100 AS unit_cents,
+         (orders.total - trade.unit_price_amount) * 100 AS remaining_cents, sum(trade.quantity) AS units
+       FROM orders JOIN pricing_market_trades AS trade USING (seller_account_id, order_id)
+       GROUP BY orders.seller_account_id, orders.currency_code, trade.unit_price_amount, orders.total
+     )
+     SELECT seller_account_id, currency_code, jsonb_agg(jsonb_build_object(
+       'unitCents', unit_cents, 'remainingCents', remaining_cents, 'units', units
+     ) ORDER BY unit_cents, remaining_cents) AS samples
+     FROM baskets GROUP BY seller_account_id, currency_code`,
+    [sellers, capturedAt, new Date(Date.parse(capturedAt) - historyDays * 86_400_000).toISOString()],
+  );
+  const bySeller = new Map<string, Map<string, ShippingBaskets>>();
+  for (const { seller_account_id: sellerAccountId, currency_code: currencyCode, samples } of result.rows) {
+    const currencies = bySeller.get(sellerAccountId) ?? new Map<string, ShippingBaskets>();
+    currencies.set(currencyCode, {
+      sellerAccountId,
+      currencyCode,
+      samples,
+      version: sha256([sellerAccountId, currencyCode, samples]),
+    });
+    bySeller.set(sellerAccountId, currencies);
+  }
+  return bySeller;
 }
 
 /** Economics at the capture instant for one unit, valued at the currency-equal estimate or else the listing price. */

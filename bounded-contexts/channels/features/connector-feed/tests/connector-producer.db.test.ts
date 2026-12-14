@@ -153,18 +153,33 @@ function report(
 }
 describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connector-feed-claim-interleavings", () => {
   const h = transportDatabase("connector_producer_7994");
-  async function claim(token = h.token): Promise<ClaimedOperationReservation | null> {
-    const response = await h.request("claim", {}, { token });
+  async function claim(
+    capabilities = ["publish", "update", "delist"],
+    token = h.token,
+  ): Promise<ClaimedOperationReservation | null> {
+    const response = await h.request("claim", { capabilities }, { token });
     expect(response.status).toBe(200);
     const value: Awaited<ReturnType<ConnectorTransportServices["claim"]>> = await response.json();
     if (!value.reservation) return null;
-    // An incapable claim never receives a connection-subject order-pull member.
+    // Publication capabilities do not grant connection-subject work.
     const operations = value.reservation.operations.filter(
-      (operation): operation is ClaimedOutboundOperation => operation.operationKind !== "tcgplayer-order-pull",
+      (operation): operation is ClaimedOutboundOperation => "listingId" in operation,
     );
     expect(operations).toHaveLength(value.reservation.operations.length);
     return { ...value.reservation, operations };
   }
+  it("leaves unsupported listings pending and batches only one supported operation kind", async () => {
+    await h.enqueue("oldest");
+    await h.enqueue("other", 1, "update");
+    await h.enqueue("third", 1, "delist");
+    const before = await h.effects();
+    expect(await claim([])).toBeNull();
+    expect(await claim(["tcgplayer-order-pull"])).toBeNull();
+    expect((await h.effects()).e1).toEqual(before.e1);
+    expect((await claim(["update"]))?.operations.map((op) => op.operationKind)).toEqual(["update"]);
+    const remaining = [await claim(), await claim()];
+    expect(remaining.map((r) => r?.operations.map((op) => op.operationKind)).sort()).toEqual([["delist"], ["publish"]]);
+  });
   it("serializes two profiles, fences stale completions and retains the seller cooldown across pairing replacement", async () => {
     await h.enqueue("dispatch_window");
     const reservation = await claim();
@@ -216,7 +231,7 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
     const replacement = await h.pair();
     expect((await control("begin", loser)).status).toBe(401);
     await h.enqueue("replacement_window");
-    const fresh = await claim(replacement.token);
+    const fresh = await claim(undefined, replacement.token);
     if (!fresh) throw new Error("missing-replacement-reservation");
     expect(fresh.claimant.claimantId).toBe(replacement.pairingId);
     expect(fresh.reservationId).not.toBe(reservation.reservationId);

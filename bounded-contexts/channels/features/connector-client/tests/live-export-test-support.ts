@@ -144,6 +144,7 @@ export async function liveExportFixture(options: Options = {}) {
     }
     if (url.origin !== platformOrigin) throw new TypeError("synthetic-origin-refused");
     const body = await input.text();
+    const headers = { "X-Channel-Server-Time": new Date(now).toISOString() };
     if (url.pathname.endsWith("/claim")) {
       const parsed = JSON.parse(body) as { capabilities?: string[]; providerWindow?: { nonce: string } };
       if (parsed.providerWindow)
@@ -156,11 +157,14 @@ export async function liveExportFixture(options: Options = {}) {
       const capable = parsed.capabilities?.includes("tcgplayer-live-export") === true;
       const reservation = capable ? (platform.claims.shift() ?? null) : null;
       if (!capable && platform.claims.length) platform.withheld++;
-      return Response.json({ reservation, pollWindowSeconds: 60 });
+      return Response.json({ reservation, pollWindowSeconds: 60 }, { headers });
     }
     if (url.pathname.endsWith("/report")) {
       platform.reports.push(JSON.parse(body));
-      return new Response("{}", { status: 200 });
+      return new Response("{}", {
+        status: 200,
+        headers: input.headers.get("X-Channel-Server-Time") === "requested" ? headers : {},
+      });
     }
     if (url.pathname.endsWith("/ingest")) {
       platform.posts.push(body);

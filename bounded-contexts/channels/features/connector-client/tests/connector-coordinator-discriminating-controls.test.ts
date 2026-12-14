@@ -67,7 +67,7 @@ async function unsupportedClaim(shape: "export-only" | "export-first" | "export-
 afterEach(() => vi.restoreAllMocks());
 describe("connector-coordinator discriminating controls", () => {
   it.each(["export-only", "export-first", "export-last"] as const)(
-    "rejects the whole valid %s claim without writes, dispatch, report or capability advertisement",
+    "advertises only publish and refuses the whole %s claim without writes, dispatch or report",
     async (shape) => {
       const f = await unsupportedClaim(shape);
       const writes = vi.spyOn(IDBObjectStore.prototype, "put");
@@ -77,7 +77,7 @@ describe("connector-coordinator discriminating controls", () => {
       expect(f.prepare).not.toHaveBeenCalled();
       expect(f.dispatchOnce).not.toHaveBeenCalled();
       expect(f.reports).toEqual([]);
-      expect(await f.request.mock.calls[0][0].clone().json()).toEqual({});
+      expect(await f.request.mock.calls[0][0].clone().json()).toEqual({ capabilities: ["publish"] });
     },
   );
   it.each(["export-only", "export-first", "export-last"] as const)(

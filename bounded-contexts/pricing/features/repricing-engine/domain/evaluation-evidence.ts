@@ -9,6 +9,10 @@ import {
 } from "../../repricing-policies/domain/configuration-state";
 import { evaluationBindingSchema, evaluationDigest, exactUtc, readCompetitorCapture } from "./evaluation-authority";
 import { repricingEnginePolicy } from "./policy";
+import {
+  shippingBasketsSchema,
+  shippingThresholdTraceSchema,
+} from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 
 const id = z.string().min(1);
 const version = z.number().int().positive();
@@ -121,6 +125,8 @@ const listing = z
     rules: z.array(z.unknown()),
     maxChangesPerDay: version,
     economics: z.unknown(),
+    economicsRevision: id.nullable().optional(),
+    shippingBaskets: shippingBasketsSchema.nullable().optional(),
   })
   .refine((value) => Object.hasOwn(value, "economics"));
 const valuationAnchor = z.strictObject({
@@ -147,6 +153,7 @@ const evaluation = z.strictObject({
   ruleIndex: size,
   action: z.literal("update-price"),
   anchor: valuationAnchor.nullable(),
+  shippingThresholdSnap: shippingThresholdTraceSchema.optional(),
   exhaustedAnchors: z.array(
     z.strictObject({
       source: id,

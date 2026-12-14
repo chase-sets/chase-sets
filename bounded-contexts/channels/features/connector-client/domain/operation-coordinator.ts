@@ -23,6 +23,7 @@ import {
   assertTotalResult,
   browserPayloadDigest,
   identifier,
+  journalLimit,
   nextRevision,
   parseExecutorResult,
   parseOperationClaim,
@@ -107,13 +108,16 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     }
     executors.set(executor.key, executor);
   }
-  // A connection-subject capability is advertised exactly when a registered executor accepts its pair.
-  const capabilities = (["tcgplayer-order-pull", "tcgplayer-live-export"] as const).filter((kind) =>
-    [...executors.values()].some(
-      (executor) => !executor.readyToShipCanary && executor.accepts.some(([accepted]) => accepted === kind),
-    ),
+  // Each supported kind has exactly one valid payload pair. Canary grants stay separate.
+  const capabilities = [...executors.values()].flatMap((executor) =>
+    executor.readyToShipCanary ? [] : executor.accepts.map(([kind]) => kind),
   );
   const readyToShipCanary = [...executors.values()].some((executor) => executor.readyToShipCanary);
+  function serverTime(response: Response) {
+    const value = response.headers.get("X-Channel-Server-Time");
+    if (value && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) return value;
+    return undefined;
+  }
   const origin = new URL(ports.platformOrigin);
   if (
     origin.origin !== ports.platformOrigin ||
@@ -166,6 +170,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${input.accessToken}`,
+            ...(action === "report" ? { "X-Channel-Server-Time": "requested" } : {}),
             ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
           },
           body: typeof body === "string" ? body : canonicalJson(body),
@@ -312,14 +317,32 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     const executor = select(claim);
     const incomingIds = new Set(operations.map((operation) => operation.operationId));
     const previous = new Map(state.members.map((member) => [member.operationId, member]));
+    const released = new Set<string>();
     // Inspect the entire claim before producing either store's replacement.
     for (const operation of operations) {
       const old = previous.get(operation.operationId);
+      if (old?.state === "acked") {
+        const prior = state.reservations.find((row) => row.reservationId === old.reservationId);
+        const outcome = prior?.reportEnvelope?.outcomes.find((row) => row.operationId === operation.operationId);
+        if (
+          !executor ||
+          old.dispatchedAt ||
+          old.receipt ||
+          old.unknownReason ||
+          ("handoff" in old && old.handoff) ||
+          prior?.stagedImport ||
+          prior?.reportEnvelope?.runSettlement ||
+          outcome?.outcome.kind !== "abandoned" ||
+          operation.claimGeneration <= old.claimGeneration ||
+          operation.attemptId === old.attemptId
+        )
+          refuse();
+        released.add(old.operationId);
+      }
       if (
         old &&
         ((operation.operationKind === "tcgplayer-order-pull" && operation.payload.canary) ||
           old.payloadDigest !== operation.payloadDigest ||
-          old.state === "acked" ||
           old.operationKind !== operation.operationKind ||
           ("desiredStateSequence" in old &&
             "desiredStateSequence" in operation &&
@@ -373,8 +396,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 desiredStateSequence: operation.desiredStateSequence,
               }),
         payloadDigest: operation.payloadDigest,
-        state: old?.state === "dispatched" ? "outcome-unknown" : (old?.state ?? "prepared"),
-        preparedAt: old?.preparedAt ?? instant(),
+        state: released.has(operation.operationId)
+          ? "prepared"
+          : old?.state === "dispatched"
+            ? "outcome-unknown"
+            : (old?.state ?? "prepared"),
+        preparedAt: released.has(operation.operationId) ? instant() : (old?.preparedAt ?? instant()),
         ...(old?.dispatchedAt ? { dispatchedAt: old.dispatchedAt } : {}),
         ...(old?.state === "dispatched" || old?.state === "outcome-unknown"
           ? { unknownReason: "incomplete-rebind" }
@@ -403,7 +430,20 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     for (const old of state.reservations) {
       const retained = old.memberOperationIds.filter((id) => !incomingIds.has(id));
       if (retained.length === old.memberOperationIds.length) reservations.push(old);
-      else if (retained.length) reservations.push(revise(old, { memberOperationIds: retained }));
+      else if (retained.length)
+        reservations.push(
+          revise(old, {
+            memberOperationIds: retained,
+            ...(old.phase === "acked" && old.reportEnvelope
+              ? {
+                  reportEnvelope: {
+                    ...old.reportEnvelope,
+                    outcomes: old.reportEnvelope.outcomes.filter((row) => !incomingIds.has(row.operationId)),
+                  },
+                }
+              : {}),
+          }),
+        );
     }
     reservations.push({
       schemaVersion: 1,
@@ -465,10 +505,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       };
     }
     const exact = unit(state, reservation);
+    const time = serverTime(response);
+    const serverAckedAt = time && Date.parse(time) >= Date.parse(reservation.reservedAt) ? time : undefined;
     await write(
       input,
       state,
-      revise(reservation, { phase: "acked", ackedAt: instant() }),
+      revise(reservation, { phase: "acked", ackedAt: instant(), ...(serverAckedAt ? { serverAckedAt } : {}) }),
       exact.members.map((member) => revise(member, { state: "acked" })),
     );
     return { outcome: "ok" };
@@ -884,6 +926,30 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     }
     return process(input, state, reservation);
   }
+  async function sweepAcknowledged(connectionId: string, time: string, state: OperationJournal) {
+    const now = Date.parse(time);
+    await journal.expireReceipts(connectionId, now);
+    const expired = new Set<string>();
+    let anchored = false;
+    const reservations = state.reservations.flatMap((row) => {
+      if (row.phase !== "acked" || row.reservationId.startsWith(canaryReservationPrefix)) return [row];
+      if (now < Date.parse(row.reservedAt)) return [row];
+      if (!row.serverAckedAt) {
+        // A pre-upgrade or headerless ack has no trusted timestamp. Start a full
+        // retention period at the first successful heartbeat that observes it.
+        anchored = true;
+        return [revise(row, { serverAckedAt: time })];
+      }
+      if (expired.size >= 32 || now < Date.parse(row.serverAckedAt) + 86_400_000) return [row];
+      expired.add(row.reservationId);
+      return [];
+    });
+    if (anchored || expired.size)
+      await journal.change(connectionId, state, {
+        members: state.members.filter((row) => !expired.has(row.reservationId)),
+        reservations,
+      });
+  }
   async function coordinate(input: CoordinatorInput): Promise<CoordinatorResult> {
     try {
       identifier(input.connectionId);
@@ -897,11 +963,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         )
           refuse();
       const expired = state.reservations
-        .filter((row) =>
-          row.reservationId.startsWith(canaryReservationPrefix)
-            ? row.phase === "acked" || ports.clock.now() >= Date.parse(row.leaseExpiresAt)
-            : (row.phase === "acked" && ports.clock.now() >= Date.parse(row.ackedAt!) + 86400000) ||
-              (ports.clock.now() >= Date.parse(row.leaseExpiresAt) && unstartedStagedAdmission(row, state.members)),
+        .filter(
+          (row) =>
+            (row.reservationId.startsWith(canaryReservationPrefix) &&
+              (row.phase === "acked" || ports.clock.now() >= Date.parse(row.leaseExpiresAt))) ||
+            (ports.clock.now() >= Date.parse(row.leaseExpiresAt) && unstartedStagedAdmission(row, state.members)),
         )
         .slice(0, 32);
       if (expired.length) {
@@ -923,9 +989,26 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
         if (input.reason === "unpair" || (await authority(input)) !== "paired-idle") break;
+        state = await journal.read(input.connectionId);
+        if (state.members.length >= 64) {
+          const archive = state.reservations.filter(
+            (row) =>
+              row.phase === "acked" &&
+              row.serverAckedAt &&
+              !row.reservationId.startsWith(canaryReservationPrefix) &&
+              // A later generation may rebind an abandonment that never reached dispatch.
+              !row.reportEnvelope?.outcomes.some((result) => result.outcome.kind === "abandoned") &&
+              (!row.stagedImport || row.stagedImport.state === "released"),
+          );
+          if (archive.length)
+            state = await journal.archive(input.connectionId, state, new Set(archive.map((row) => row.reservationId)));
+        }
+        const available = await journal.capacity(input.connectionId);
+        if ((await authority(input)) !== "paired-idle") break;
         const response = await request(input, "claim", {
-          ...(capabilities.length ? { capabilities } : {}),
-          ...(readyToShipCanary ? { readyToShipCanary: true } : {}),
+          ...(available && capabilities.length ? { capabilities } : {}),
+          ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
+          ...(available < journalLimit ? { maxOperations: available } : {}),
         });
         if (!response.ok)
           return {
@@ -938,6 +1021,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           };
         const body = record(await response.json(), ["reservation", "pollWindowSeconds"]);
         pollWindowSeconds = pollSeconds(body.pollWindowSeconds);
+        const time = serverTime(response);
+        if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
           const lease = response.headers.get("X-Channel-Required-Lease-Ms");
           if (lease === null) break;
@@ -957,6 +1042,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           if (error instanceof OperationProtocolError && error.code === "incomplete-authority") throw error;
           refuse();
         }
+        if (claim.operations.length > available) return { outcome: "unknown" };
         if (seen.has(claim.reservationId)) break;
         seen.add(claim.reservationId);
         state = await journal.read(input.connectionId);

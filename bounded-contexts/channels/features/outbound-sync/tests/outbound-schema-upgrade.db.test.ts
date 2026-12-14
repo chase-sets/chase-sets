@@ -157,6 +157,7 @@ describeDb("outbound-sync schema upgrades", () => {
     );
     await runtime.enqueueDesiredState(desiredState());
     const reservation = await runtime.reserveClaimedOutboundOperations({
+      purpose: "listing-composition",
       registry: channelProviderRegistry,
       connectionId: "connection-upgrade",
       claimant: { claimantKind: "connector", claimantId: "connector-upgrade" },
@@ -243,6 +244,7 @@ describeDb("outbound-sync schema upgrades", () => {
       ).rows,
     ).toEqual([{ migration_id: migrationId }]);
     const reservation = await runtime.reserveClaimedOutboundOperations({
+      purpose: "listing-composition",
       registry: channelProviderRegistry,
       connectionId: "connection-upgrade",
       claimant: { claimantKind: "connector", claimantId: "synthetic-index-upgrade" },

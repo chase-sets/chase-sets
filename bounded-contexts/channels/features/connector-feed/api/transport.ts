@@ -1,7 +1,7 @@
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
-import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
+import { connectorJournalMemberLimit, type OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import { ConnectorPairingError, type ConnectorIdentity } from "../domain/contracts";
 import type { ConnectorPolicy } from "../domain/policy";
 import { decodeServedConnectorPolicy, deriveServedPolicyIdentity } from "../domain/served-policy-identity";
@@ -108,13 +108,17 @@ export function createConnectorTransport(
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
       const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
       const reservation =
-        !dispatchWindows || admission.paused || insufficient()
+        !dispatchWindows || admission.paused || value.maxOperations === 0 || insufficient()
           ? null
           : await deps.outboundSync.reserveConnectorClaimedOperations({
               connectionId: input.connectionId,
               claimant: { claimantKind: "connector", claimantId: admission.pairingId },
               registry: deps.registry,
-              maxOperations: resolved.maxOperationsPerClaim,
+              maxOperations: Math.min(
+                value.maxOperations ?? connectorJournalMemberLimit,
+                connectorJournalMemberLimit,
+                resolved.maxOperationsPerClaim,
+              ),
               leaseMs: resolved.leaseMs,
               maxLeaseExpiresAtMs,
               capabilities: value.capabilities ?? [],

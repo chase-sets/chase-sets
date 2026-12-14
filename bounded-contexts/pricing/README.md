@@ -55,8 +55,9 @@ path. The same evaluator powers dry-run preview; live execution adds daily-budge
 
 Candidate Repricing Dry Runs use the same `planRepricingRound` as preview and live execution.
 The page loader captures listings, competing asks, estimates, and last sold in four set-based queries,
-then plans in memory. Each nonempty page has at most 500 Product keys and seven statements: keyset,
-four inputs, one idempotent trace insert, and a cursor/claim-generation-fenced advance. Live admission,
+then plans in memory. Each nonempty page has at most 500 Product keys and seven base statements: keyset,
+four inputs, one idempotent trace insert, and a cursor/claim-generation-fenced advance. Goals and guardrails
+can additionally read Demand Curves, Economics and one page-wide basket query. Live admission,
 including budget, revision checks, pause recovery, cooldown and Spiral Breaker, is unchanged.
 
 Dry runs never request a Marketplace gateway or append domain events. Their outcomes are `changed`,
@@ -76,6 +77,37 @@ recursively sorted object keys, preserves array order, and includes only scope, 
 maxChangesPerDay. First activation consumes one completed exact-body-hash run atomically with policy
 creation from its stored body. Validity is indefinite; revise, resume, pause and delete are ungated.
 UI, outcome projections and digest remain separate slices.
+
+To opt a seller's rule into shipping comparisons, add a guardrail to its directive, for example:
+
+```json
+{
+  "kind": "shipping-threshold-snap",
+  "thresholdsCents": [600, 4500],
+  "netCostCents": [-30, 70, 420],
+  "minimumSamples": 20,
+  "rangeBps": 1000
+}
+```
+
+Supply the seller's postage less buyer shipping after fees for each band, lowest first.
+The optional `"founder-usd"` value for `thresholdsCents` selects 500, 5000 and 25000 cents
+in USD only; the seller still supplies all four costs. No rule opts in by default.
+The example compares 600 through 660 cents with 599 and 4500 through 4950 with 4499.
+Pricing learns the marginal cost from the seller's own same-currency native orders over
+`pricing.repricing-engine.shippingBasketHistoryDays` (1-365 whole days, 90 if absent),
+requiring at least 20 units sold between half and twice the threshold. It never borrows native
+baskets for channel connections without order evidence. Only a higher discounted net with
+observed forecasts at both prices can move a bounded target. The trace records the comparison,
+and activity reports subsequent matching units for the latest applied decision, not attribution.
+A skipped evaluation does not restart the applied price's sales window. A new publication replaces it.
+
+The basket-window migration drops and rebuilds its index concurrently on an unrecorded retry.
+Verify `pg_index.indisvalid` and `indisready` for `pricing_market_trades_seller_sold_order_idx`
+before relying on the access path. To roll back, remove the guardrail from active policies before
+rolling back the evaluator. The nullable application marker and index can remain. If the index
+must be removed, use a follow-up migration with `DROP INDEX CONCURRENTLY IF EXISTS
+pricing_market_trades_seller_sold_order_idx` outside a transaction; do not erase the migration receipt.
 
 `/account/repricing-policies` exposes account-scoped policy controls, scope preview, daily budget use,
 category names and a Repricing Halt (`pricing.view` reads, `pricing.manage` writes). ID-addressed foreign

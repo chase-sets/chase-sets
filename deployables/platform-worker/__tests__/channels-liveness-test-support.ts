@@ -111,7 +111,7 @@ export function livenessWorkerDatabase(name: string) {
       return registered[0]!.runOnce();
     },
     async poll(connectionId?: string, token?: string) {
-      const response = await h.request("claim", {}, { connectionId, token });
+      const response = await h.request("claim", { capabilities: ["publish"] }, { connectionId, token });
       expect(response.status).toBe(200);
       return response.json();
     },

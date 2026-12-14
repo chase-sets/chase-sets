@@ -216,6 +216,7 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         if (!profile) throw new Error("TCGplayer composition profile is not registered.");
         const reservation = await dependencies.outboundSync.reserveClaimedOutboundOperationsInTransaction(
           {
+            purpose: "listing-composition",
             registry: dependencies.providerRegistry,
             connectionId: input.connectionId,
             claimant: input.claimant,

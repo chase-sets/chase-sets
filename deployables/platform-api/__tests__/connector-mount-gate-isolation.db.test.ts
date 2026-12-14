@@ -436,7 +436,7 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
         ({ status }) => status,
       );
     const poll = async (reservedOperationIds: readonly string[] = []) => {
-      const response = await connector("claim");
+      const response = await connector("claim", { capabilities: ["publish"] });
       expect(response.status).toBe(200);
       const body = await response.json();
       if (reservedOperationIds.length === 0) expect(body.reservation).toBeNull();

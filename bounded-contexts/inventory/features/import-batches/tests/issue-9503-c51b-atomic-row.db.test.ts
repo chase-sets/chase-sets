@@ -152,6 +152,8 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
               catalogItemId: "cat_c51b_synthetic",
               storageLocationId: "loc_c51b_synthetic",
               totalQuantity: quantity,
+              acquisitionCostAmount: "1.25",
+              acquisitionCostCurrencyCode: "USD",
               listingPriceAmount: "5.00",
               listingPriceCurrencyCode: "USD",
               listingQuantityCap: quantity,
@@ -219,6 +221,10 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       "SELECT total_quantity FROM inventory_items WHERE item_id = 'inv_c51b_existing'",
     );
     expect(item.rows).toEqual([{ total_quantity: 7 }]);
+    expect((await inventory.items.getItem("inv_c51b_existing", accountId))?.receiptHistory).toMatchObject([
+      { receipt: { quantity: 5, status: "unknown" } },
+      { receipt: { quantity: 2, status: "actual", currencyCode: "USD", totalCents: "250" } },
+    ]);
     expect(
       (
         await pools.inventory.query(
@@ -411,6 +417,11 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
         )
       ).rows,
     ).toEqual([{ items: 1, outbox: 1, committed_count: 1, row_attempts: 1 }]);
+    const batch = await inventory.importBatches.getBatch(batchId, accountId);
+    const itemId = batch!.rows[0]!.committed_inventory_item_id!;
+    expect((await inventory.items.getItem(itemId, accountId))?.receiptHistory).toMatchObject([
+      { receipt: { quantity: 2, status: "actual", totalCents: "250" } },
+    ]);
     expect((await inventory.importBatches.getImportBatchJob(commitJob.jobId))?.status).toBe("completed");
   });
 

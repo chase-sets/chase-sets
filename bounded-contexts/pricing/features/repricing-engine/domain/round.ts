@@ -175,8 +175,8 @@ export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
 }
 
 /**
- * Whether the listing's matched chain holds a curve-objective anchor whose
- * goal requires Economics. Rule matching reads only listing and market
+ * Whether the listing's matched goal or guardrail requires Economics.
+ * Rule matching reads only listing and market
  * inputs, never the Economics being decided.
  */
 export function requiresGoalEconomics(
@@ -191,6 +191,7 @@ export function requiresGoalEconomics(
 }
 
 function holdsEconomicsGoal(rule: RepricingRule): boolean {
+  if (rule.directive.guardrails?.some((entry) => entry.kind === "shipping-threshold-snap")) return true;
   return rule.directive.anchorChain.some((anchor) => {
     if (anchor.source !== "curve-objective") return false;
     const goal = resolvePricingGoal(anchor.goalId, anchor.goalVersion);
@@ -222,6 +223,8 @@ function listingSnapshot(
     competingAsks: round.competingAsks,
     demandCurve: round.demandCurve,
     economics: listing.economics,
+    economicsRevision: listing.economicsRevision,
+    shippingBaskets: listing.shippingBaskets,
   };
 }
 
@@ -255,6 +258,7 @@ export function traceFromEvaluation(
     anchor: evaluation.anchor,
     exhaustedAnchors: evaluation.exhaustedAnchors,
     clamps: evaluation.clamps,
+    ...(evaluation.shippingThresholdSnap ? { shippingThresholdSnap: evaluation.shippingThresholdSnap } : {}),
     flags: evaluation.flags,
     ...(evaluation.portfolioPlanId === undefined ? {} : { portfolioPlanId: evaluation.portfolioPlanId }),
     outcome,

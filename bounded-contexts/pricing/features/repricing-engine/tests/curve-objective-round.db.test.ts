@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNoopCommercialTermsResolver, type CommercialTermsResolver } from "@chase-sets/commercial-terms/server";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
-import { eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
+import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -182,10 +182,12 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     });
     const resolve = vi.fn<EconomicsServices["resolve"]>((request) => real.resolve(request));
     const statements: string[] = [];
+    const basketReads: { sql: string; values?: readonly unknown[] }[] = [];
     const db: PgTransactionalPool = {
       connect: pool.connect.bind(pool),
       query: async <Row>(sql: string, values?: readonly unknown[]) => {
         statements.push(sql);
+        if (sql.includes("remaining_cents")) basketReads.push({ sql, values });
         if (options.failingSql?.test(sql)) throw new Error("synthetic curve read outage");
         return pool.query<Row>(sql, values);
       },
@@ -225,7 +227,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       statements.length = 0;
       resolve.mockClear();
     };
-    return { eventStore, services, resolve, curveQueries, runLive, reset };
+    return { eventStore, services, resolve, curveQueries, runLive, reset, basketReads };
   }
 
   const expectedRequest = (effectiveAt: string) => ({
@@ -346,6 +348,182 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       [listings.percentile, "changed"],
       [listings.profit, "changed"],
     ]);
+  });
+
+  async function seedShippingRule() {
+    await seed();
+    const shippingRules: RepricingRule[] = [
+      {
+        conditions: [],
+        directive: goalDirective({
+          anchorChain: [{ source: "market-estimate" }],
+          guardrails: [
+            {
+              kind: "shipping-threshold-snap",
+              thresholdsCents: [900],
+              netCostCents: [0, 100],
+              minimumSamples: 20,
+              rangeBps: 1000,
+            },
+          ],
+        }),
+      },
+    ];
+    await pool.query("UPDATE pricing_repricing_policies SET rules = $1::jsonb WHERE policy_id = $2", [
+      JSON.stringify(shippingRules),
+      policyId,
+    ]);
+    return shippingRules;
+  }
+
+  it("learns the same seller baskets in preview, dry run and live and keeps applied sales through a no-op", async () => {
+    const shippingRules = await seedShippingRule();
+    await pool.query(
+      `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,
+         catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,
+         sold_at,updated_at,excluded,exclusion_reason)
+       SELECT 'ord_' || n,'line',CASE WHEN n = 22 THEN 'acc_other' ELSE $1 END,'buyer','other','product',
+         9,CASE WHEN n=23 THEN 'CAD' ELSE 'USD' END,CASE WHEN n=21 THEN 2 ELSE 1 END,'listing',
+         now() - CASE WHEN n=24 THEN interval '91 days' ELSE interval '1 day' END, now() - interval '1 hour',
+         n=25,CASE WHEN n=25 THEN 'cancelled' END
+       FROM generate_series(1,25) AS n`,
+      [seller],
+    );
+    // A partial order must not be counted as a solo sale after window filtering.
+    await pool.query(
+      `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,
+      catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,sold_at,updated_at)
+      VALUES ('ord_24','recent',$1,'buyer','other','product',9,'USD',1,'listing',now() - interval '1 day',now() - interval '1 hour')`,
+      [seller],
+    );
+    const { eventStore, services, runLive } = harness();
+    const preview = await services.previewProductRound({ ...product, now: new Date().toISOString() });
+    const run = await services.enqueueDryRun(
+      {
+        sellerAccountId: seller,
+        body: { scope: { kind: "all-listings" }, rules: shippingRules, maxChangesPerDay: 100 },
+        replacingPolicyId: policyId,
+      },
+      context,
+    );
+    await services.processNextDryRunJob({ claimOwnerId: "shipping-dry", claimTtlMs: 30_000 });
+    const dry = await services.listDryRunTraces(seller, run!.dryRunId);
+    await expect(runLive()).resolves.toBe(1);
+    const event = (await eventStore.readAll()).find((entry) => entry.eventType === repricingPolicyEvaluatedEventType)!;
+    const data = event.payload as RepricingPolicyEvaluatedEvent["data"];
+    for (const traces of [preview, dry, data.listings]) {
+      const priced = traces.find((trace) => trace.listingId === listings.percentile)!;
+      expect(priced).toMatchObject({
+        targetPriceAmount: "8.99",
+        shippingThresholdSnap: {
+          outcome: "snapped",
+          sampleCount: 22,
+          curveVersion: 1,
+          basketVersion: expect.any(String),
+          economicsRevision: expect.any(String),
+        },
+      });
+      expect(priced.shippingThresholdSnap!.policy!.expectedCost).toBeCloseTo(20 / 22);
+      expect(traces.find((trace) => trace.listingId === listings.noInventoryItem)).toMatchObject({
+        targetPriceAmount: "9.00",
+        shippingThresholdSnap: { outcome: "kept", reason: "economics-unavailable" },
+      });
+    }
+    await services.projectors[0]!.handlers[event.eventType]!(toTransportEvent(event));
+    // The new evaluation is visible in Activity but does not publish a price.
+    const noOp = {
+      ...data,
+      evaluationId: "evl_later_noop",
+      evaluatedAt: new Date(Date.parse(data.evaluatedAt) + 60_000).toISOString(),
+      listingsChanged: 0,
+      listingsSkipped: data.listings.length,
+      listings: data.listings.map(({ shippingThresholdSnap: _comparison, ...trace }) => ({
+        ...trace,
+        currentPriceAmount: trace.targetPriceAmount!,
+        outcome: "skipped" as const,
+        skipReason: "within-tolerance" as const,
+      })),
+    };
+    await eventStore.appendToStream({
+      streamId: "pricing.repricing-evaluation-later-noop",
+      expectedVersion: "no_stream",
+      context,
+      events: [{ eventType: repricingPolicyEvaluatedEventType, payload: noOp }],
+    });
+    const last = (await eventStore.readAll()).find(
+      (entry) => (entry.payload as { evaluationId?: string }).evaluationId === noOp.evaluationId,
+    )!;
+    await services.projectors[0]!.handlers[last.eventType]!(toTransportEvent(last));
+    await pool.query(
+      `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,inventory_item_id,
+         catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,
+         order_created_at,sold_at,updated_at)
+       SELECT 'later_' || n,'line',$1,'buyer','inv_goal_percentile',$2,$3,
+         CASE WHEN n=2 THEN 9 ELSE 8.99 END,'USD',2,'listing',
+         $4::timestamptz + CASE WHEN n=3 THEN interval '-1 day' ELSE interval '1 hour' END,
+         $4::timestamptz + interval '2 hours',$4::timestamptz + interval '2 hours'
+       FROM generate_series(1,3) AS n`,
+      [seller, product.catalogItemId, product.productId, data.evaluatedAt],
+    );
+    const activity = await listRepricingActivity(pool, {
+      accountId: seller,
+      policyId,
+      limit: 10,
+      now: new Date(Date.parse(data.evaluatedAt) + 86_400_000).toISOString(),
+    });
+    expect(activity.rows.find((row) => row.listingId === listings.percentile)).toMatchObject({
+      evaluationId: noOp.evaluationId,
+      trace: { outcome: "skipped" },
+      shippingThresholdSales: {
+        evaluationId: data.evaluationId,
+        priceAmount: "8.99",
+        decision: "snapped",
+        units: 2,
+        firstSoldAt: expect.any(String),
+      },
+    });
+  });
+
+  it("prefilters seller orders with the indexed evidence window before qualifying all their lines", async () => {
+    await bootstrapContextDatabase(pricingModule, pool);
+    await seedShippingRule();
+    const { services, basketReads } = harness();
+    await services.previewProductRound({ ...product, now: new Date().toISOString() });
+    // Most of this seller's tape is outside the evidence window. Check the
+    // real query plan, not just the presence of a date predicate in the SQL.
+    await pool.query(
+      `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,
+      catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,sold_at,updated_at)
+      SELECT 'old_' || n,'line',$1,'buyer','other','product',9,'USD',1,'listing',
+        now() - CASE WHEN n <= 20 THEN interval '1 day' ELSE interval '1 year' END,now()
+      FROM generate_series(1,5000) AS n`,
+      [seller],
+    );
+    await pool.query("ANALYZE pricing_market_trades");
+    type Node = {
+      Plans?: Node[];
+      "Actual Rows"?: number;
+      "Subplan Name"?: string;
+      "Index Name"?: string;
+      "Index Cond"?: string;
+    };
+    type Plan = { "QUERY PLAN": { Plan: Node }[] };
+    const nodes = (node: Node): Node[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
+    expect(basketReads).toHaveLength(1);
+    const { sql: basketRead, values } = basketReads[0]!;
+    const measured = await pool.query<Plan>(`EXPLAIN (ANALYZE, FORMAT JSON) ${basketRead}`, values);
+    const actual = nodes(measured.rows[0]!["QUERY PLAN"][0]!.Plan);
+    expect(actual.find((node) => node["Subplan Name"] === "CTE candidates")?.["Actual Rows"]).toBe(20);
+
+    // Check index eligibility independently of the optimizer's preferred
+    // plan on a small fixture. The setting is local to this transaction.
+    await withPgTransaction(pool, async (db) => {
+      await db.query("SET LOCAL enable_seqscan = off");
+      const eligible = await db.query<Plan>(`EXPLAIN (FORMAT JSON) ${basketRead}`, values);
+      const scans = nodes(eligible.rows[0]!["QUERY PLAN"][0]!.Plan);
+      const index = scans.find((node) => node["Index Name"] === "pricing_market_trades_seller_sold_order_idx");
+      expect(index?.["Index Cond"]).toMatch(/seller_account_id.*sold_at.*sold_at/s);
+    });
   });
 
   it("applies the daily change budget to goal-priced listings exactly as to existing anchors", async () => {
