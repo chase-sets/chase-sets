@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RowLeaseLostError, rowLeaseTableSql, tryWithRowLease, withRowLease } from "./row-lease";
+import {
+  RowLeaseContendedError,
+  RowLeaseLostError,
+  rowLeaseTableSql,
+  tryWithRowLease,
+  withRowLease,
+} from "./row-lease";
 import type { PgQueryable, PgTransactionalPool } from "./types";
 
 type Statement = Readonly<{ sql: string; values: readonly unknown[] }>;
@@ -261,7 +267,10 @@ describe("row leases", () => {
   it("refuses a fenced transaction while a session lock holder of the previous release has the legacy key", async () => {
     const lease = leaseDb({ legacyFree: false });
     await tryWithRowLease(lease.db, { ...options, legacySessionLockKey: "legacy-key" }, async (held) => {
-      await expect(held.fenceInTransaction(lease.db)).rejects.toThrow("session advisory lock holder");
+      const refusal = held.fenceInTransaction(lease.db);
+      await expect(refusal).rejects.toBeInstanceOf(RowLeaseContendedError);
+      await expect(refusal).rejects.toBeInstanceOf(RowLeaseLostError);
+      await expect(refusal).rejects.toThrow("session advisory lock holder");
     });
     expect(lease.kinds()).toEqual(["INSERT", "FENCE", "LEGACY", "DELETE"]);
     expect(lease.statements[2]!.values).toEqual(["legacy-key"]);
@@ -294,15 +303,19 @@ describe("row leases", () => {
     expect(lease.release).toHaveBeenCalledTimes(2);
   });
 
-  it("fences every statement through a fenced pool except a narrow set of plain SELECTs", async () => {
+  it("fences every statement through a fenced pool except a SELECT with no parenthesis", async () => {
     const lease = leaseDb();
     const reads = [
       "SELECT updated_at FROM t",
+      "  select a, b FROM t JOIN u ON u.id = t.id WHERE b = $1 AND c <> $2::text ORDER BY a LIMIT $3",
+      "SELECT a FROM t WHERE b = $1 OR b IS NULL",
+    ];
+    const writes = [
       "  with x AS (SELECT 1) SELECT * FROM x",
       "WITH x AS MATERIALIZED (SELECT a FROM t) SELECT a FROM x WHERE a IN ($1, $2) AND NOT EXISTS (SELECT 1 FROM u)",
       "SELECT a FROM t JOIN LATERAL (SELECT b FROM u) v ON (true) WHERE (a = $1 OR a = ANY ($2))",
-    ];
-    const writes = [
+      "SELECT a FROM t WHERE b = -($1) OR b >= ($2)",
+      "TABLE t",
       "WITH x AS (DELETE FROM t RETURNING 1) SELECT * FROM x",
       "SELECT * FROM t FOR UPDATE",
       "SELECT * FROM t FOR NO KEY UPDATE",
@@ -323,14 +336,19 @@ describe("row leases", () => {
     expect(lease.kinds().filter((kind) => kind === "COMMIT")).toHaveLength(writes.length);
   });
 
-  it("fences a function call that a comment, qualifier, quote or non-ASCII name separates from its parenthesis", async () => {
+  it("fences a function call however a comment, qualifier, quote, keyword-like or non-ASCII name disguises it", async () => {
     const lease = leaseDb();
-    const reads = [
+    const writes = [
       "SELECT a FROM t JOIN (SELECT b FROM u) v ON (true)",
       "WITH x AS MATERIALIZED (VALUES (1)) SELECT * FROM x",
-      "SELECT a FROM t WHERE b = -($1) OR b >= ($2)",
-    ];
-    const writes = [
+      "SELECT materialized(values$arg) FROM (SELECT 1 AS values$arg) AS data",
+      "SELECT join(select$x) FROM (SELECT 1 AS select$x) AS data",
+      "SELECT lateral(with_x) FROM (SELECT 1 AS with_x) AS data",
+      "SELECT public . lateral(1)",
+      "SELECT public\n.\nlateral (1)",
+      'SELECT "public" . "values"(1)',
+      "SELECT a FROM t WHERE b IN (SELECT synthetic_writer($1))",
+      "SELECT a FROM t WHERE b = ANY (ARRAY[synthetic_writer($1)])",
       "SELECT pg_advisory_lock /* x */ (1)",
       "SELECT pg_advisory_lock/**/(1)",
       "SELECT pg_advisory_lock /* outer /* nested */ still outer */ (1)",
@@ -349,7 +367,34 @@ describe("row leases", () => {
       "SELECT a FROM t WHERE b = materialized ($1)",
       "SELECT a FROM t WHERE b = 1+synthetic_writer($1)",
     ];
-    expect(await fencedStatements(lease, [...reads, ...writes])).toEqual(writes);
+    expect(await fencedStatements(lease, writes)).toEqual(writes);
+  });
+
+  it("probes the legacy session lock key when confirming before a remote effect", async () => {
+    const lease = leaseDb();
+    await tryWithRowLease(lease.db, { ...options, legacySessionLockKey: "legacy-key" }, async (held) => {
+      await held.confirm();
+    });
+    expect(lease.kinds()).toEqual(["INSERT", "UPDATE", "LEGACY", "DELETE"]);
+    expect(lease.statements[2]!.sql).toContain("pg_try_advisory_xact_lock_shared(hashtextextended($1, 0))");
+    expect(lease.statements[2]!.values).toEqual(["legacy-key"]);
+
+    const unkeyed = leaseDb();
+    await tryWithRowLease(unkeyed.db, options, async (held) => {
+      await held.confirm();
+    });
+    expect(unkeyed.kinds()).toEqual(["INSERT", "UPDATE", "DELETE"]);
+  });
+
+  it("refuses a confirmation while the legacy key is visibly held, without losing the lease", async () => {
+    const lease = leaseDb({ legacyFree: false });
+    const remoteEffect = vi.fn();
+    await tryWithRowLease(lease.db, { ...options, legacySessionLockKey: "legacy-key" }, async (held) => {
+      await expect(held.confirm().then(() => remoteEffect())).rejects.toBeInstanceOf(RowLeaseContendedError);
+      held.throwIfLost();
+    });
+    expect(remoteEffect).not.toHaveBeenCalled();
+    expect(lease.kinds()).toEqual(["INSERT", "UPDATE", "LEGACY", "DELETE"]);
   });
 
   it("waits for a held lease and runs once the holder releases it", async () => {

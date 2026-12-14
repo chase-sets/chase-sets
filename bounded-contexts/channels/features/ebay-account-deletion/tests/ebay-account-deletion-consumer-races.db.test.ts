@@ -321,7 +321,7 @@ describe("ebay-account-deletion-consumer-races", () => {
     expect(await f.completions()).toHaveLength(1);
     expect(await leases()).toEqual([]);
   });
-  it("refuses local completion while a consumer of the previous release holds its session lock", async () => {
+  it("refuses remote revocation and local completion while a consumer of the previous release holds its session lock", async () => {
     const r = f.runtime();
     await f.connect(r);
     await f.record();
@@ -330,6 +330,7 @@ describe("ebay-account-deletion-consumer-races", () => {
     try {
       await legacy.query(lockSql("pg_advisory_lock"), ["synthetic-notice"]);
       expect(await f.consumer(r).consume("synthetic-notice")).toBe(0);
+      expect(r.provider.revoke).not.toHaveBeenCalled();
       expect(await f.completions()).toEqual([]);
       expect(await leases()).toEqual([]);
       await legacy.query(lockSql("pg_advisory_unlock"), ["synthetic-notice"]);
@@ -338,6 +339,7 @@ describe("ebay-account-deletion-consumer-races", () => {
     }
     expect(await f.consumer(r).consume("synthetic-notice")).toBe(1);
     expect(await f.completions()).toHaveLength(1);
+    expect(r.provider.revoke).toHaveBeenCalledTimes(1);
   });
   async function leases() {
     return (

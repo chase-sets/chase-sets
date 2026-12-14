@@ -17,10 +17,11 @@ export type RowLeaseOptions = Readonly<{
   /**
    * The key an earlier release passed to `hashtextextended(key, 0)` for a session advisory lock on the same work.
    * Fenced transactions also try it shared and transaction-scoped and refuse when it is visibly held exclusively.
-   * This is best effort, not exclusion: on a PgBouncer transaction pool the try runs on whichever backend the
-   * transaction gets, so it cannot see a session lock taken on the same backend, and an old worker can take the
-   * session lock between two fenced commits. Callers must keep the guarded effects idempotent for the overlap of one
-   * rollout or rollback.
+   * `confirm` probes it the same way before each remote effect. This is best effort, not exclusion: a probe conflicts
+   * only with a session lock held on a different backend, so on a PgBouncer transaction pool it cannot see one taken
+   * on the backend the probe happens to get, and an old worker can take the session lock after a probe, during the
+   * remote effect or between two fenced commits. Callers must keep the guarded effects idempotent for the overlap of
+   * one rollout or rollback.
    */
   legacySessionLockKey?: string;
 }>;
@@ -31,7 +32,9 @@ export type RowLease = Readonly<{
   /**
    * Renews the lease on the server now and throws `RowLeaseLostError` unless this holder still owns it and the
    * renewal's response arrived before the expiry it set, measured from when the renewal was sent. Call it
-   * immediately before each effect outside the database, such as a provider or Marketplace call.
+   * immediately before each effect outside the database, such as a provider or Marketplace call. With
+   * `legacySessionLockKey`, it also throws `RowLeaseContendedError` while that key is visibly held, without marking the
+   * lease lost, so the caller can retry the work later.
    */
   confirm: () => Promise<void>;
   /**
@@ -42,7 +45,8 @@ export type RowLease = Readonly<{
   fenceInTransaction: (client: PgQueryable) => Promise<void>;
   /**
    * A pool whose transactions are fenced immediately before COMMIT, after their writes and isolation settings, and
-   * whose single statements each run as one fenced transaction, except a narrow set of plain SELECTs. A refused
+   * whose single statements each run as one fenced transaction, except a SELECT with no parenthesis, comment, row lock,
+   * INTO or data change. A refused
    * fence rolls the transaction back.
    */
   fencedPool: (pool: PgTransactionalPool) => PgTransactionalPool;
@@ -54,6 +58,17 @@ export class RowLeaseLostError extends Error {
   constructor(table: string, reason = "was lost before its work finished") {
     super(`Row lease in ${table} ${reason}.`);
     this.name = "RowLeaseLostError";
+  }
+}
+
+/**
+ * A fenced transaction or confirmation refused because the previous release's session lock on the same work is visibly
+ * held. The lease itself is still held, and the refusal itself wrote nothing.
+ */
+export class RowLeaseContendedError extends RowLeaseLostError {
+  constructor(table: string) {
+    super(table, "is contended by a session advisory lock holder");
+    this.name = "RowLeaseContendedError";
   }
 }
 
@@ -154,49 +169,14 @@ function release(db: PgQueryable, settings: LeaseSettings, holderId: string) {
 }
 
 const transactionCommit = /^\s*(?:commit|end)\s*(?:work|transaction)?\s*;?\s*$/i;
-// Only a narrow allowlist of plain SELECTs skips the fence, so a misclassification can only add a fence. A plain
-// SELECT starts with SELECT or WITH, is one statement, has no comment, names no data change, INTO or row lock, and
-// calls no function: each parenthesis must follow nothing, an operator or a SQL keyword, so even a harmless function
-// call, a function that writes, nextval or a pg_ server function is fenced. Postgres accepts a comment between a
-// function name and its parenthesis, and a comment marker may sit in a string literal, so any marker fences.
-const readStart = /^\s*(?:select|with)\b/i;
-const notPlainRead = /;|--|\/\*|\b(?:insert|update|delete|merge|truncate|into|share)\b/i;
-// What precedes each parenthesis back to whitespace, a parenthesis or a comma (a bare, qualified, quoted or non-ASCII
-// name, or an operator), and the word that opens it, read ahead without consuming it.
-const tokenBeforeParenthesis = /([^\s(),]*)\s*\((?=\s*(\w*))/g;
-const operator = /^[-+*/<>=~!@#%^&|`?]+$/;
-const keywordsBeforeParenthesis = new Set([
-  "all",
-  "and",
-  "any",
-  "as",
-  "exists",
-  "from",
-  "in",
-  "lateral",
-  "not",
-  "on",
-  "or",
-  "select",
-  "using",
-  "values",
-  "where",
-]);
-// Postgres also accepts these as function names, so they count as keywords only when a subquery follows.
-const keywordsBeforeSubquery = new Set(["join", "materialized"]);
-const subqueryStart = new Set(["select", "with", "values"]);
-const isPlainRead = (sql: string) =>
-  readStart.test(sql) &&
-  !notPlainRead.test(sql) &&
-  [...sql.matchAll(tokenBeforeParenthesis)].every(([, token = "", opening = ""]) => {
-    const word = token.toLowerCase();
-    return (
-      word === "" ||
-      operator.test(word) ||
-      keywordsBeforeParenthesis.has(word) ||
-      (keywordsBeforeSubquery.has(word) && subqueryStart.has(opening.toLowerCase()))
-    );
-  });
+// Only a narrow allowlist of plain SELECTs skips the fence, so a misclassification can only add a fence. Rather than
+// parse SQL, a plain SELECT is defined by what it lacks: it starts with SELECT, is one statement, has no parenthesis
+// at all (so it calls no function and has no subquery or CTE), no comment marker, and names no data
+// change, INTO or row lock. A marker or keyword inside a string literal also fences. This assumes the schema defines no
+// writing operator and no writing function reachable through attribute notation (`t.f` calling `f(t)`).
+const readStart = /^\s*select\b/i;
+const notPlainRead = /[;(]|--|\/\*|\b(?:insert|update|delete|merge|truncate|into|share)\b/i;
+const isPlainRead = (sql: string) => readStart.test(sql) && !notPlainRead.test(sql);
 
 async function hold<T>(
   db: PgQueryable,
@@ -236,6 +216,18 @@ async function hold<T>(
   const throwIfLost = () => {
     if (lost || performance.now() >= confirmedUntil) throw lostError();
   };
+  // Never waits: a wait here could hold a fenced transaction's row locks against the legacy holder's own work. Shared,
+  // so it conflicts with the previous release's exclusive session lock on another backend but not with this holder's
+  // concurrent fenced transactions, such as parallel reads that the fence does not classify as plain. Outside a
+  // transaction the lock ends with the statement, so the probe alone only reports a holder visible at that moment.
+  const probeLegacyLock = async (queryable: PgQueryable) => {
+    if (settings.legacySessionLockKey === undefined) return;
+    const legacyLock = await queryable.query<{ free: boolean }>(
+      "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 0)) AS free",
+      [settings.legacySessionLockKey],
+    );
+    if (legacyLock.rows[0]?.free !== true) throw new RowLeaseContendedError(settings.table);
+  };
   const fence = async (client: PgQueryable) => {
     throwIfLost();
     const owned = await client.query(
@@ -245,16 +237,7 @@ async function hold<T>(
       [settings.key, held.holderId],
     );
     if (owned.rows.length !== 1) throw lostError();
-    if (settings.legacySessionLockKey === undefined) return;
-    // Never waits: a wait here could hold this transaction's row locks against the legacy holder's own work. Shared,
-    // so it conflicts with the previous release's exclusive session lock but not with this holder's concurrent
-    // fenced transactions, such as parallel reads that the fence does not classify as plain.
-    const legacyLock = await client.query<{ free: boolean }>(
-      "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 0)) AS free",
-      [settings.legacySessionLockKey],
-    );
-    if (legacyLock.rows[0]?.free !== true)
-      throw new RowLeaseLostError(settings.table, "is contended by a session advisory lock holder");
+    await probeLegacyLock(client);
   };
   const fencedPool = (pool: PgTransactionalPool): PgTransactionalPool => {
     const fenced: PgTransactionalPool = {
@@ -299,6 +282,8 @@ async function hold<T>(
     confirm: async () => {
       throwIfLost();
       await extend();
+      // A visible previous-release holder refuses the remote effect before it starts, not only at the next commit.
+      await probeLegacyLock(db);
       // extend() dates the expiry from before the UPDATE was sent, so a response or resume delayed past it fails here
       // instead of letting a stale holder start a remote effect after another holder took the lease over.
       throwIfLost();
