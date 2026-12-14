@@ -272,6 +272,7 @@ describeDb("independent repricing plan parity through preview/live/dry-run", () 
     }
     const eventStore = createPostgresEventStore({ pool });
     const append = vi.spyOn(eventStore, "appendToStream");
+    const appendInTransaction = vi.spyOn(eventStore, "appendToStreamInTransaction");
     if (row.lastSold)
       await pool.query(
         `INSERT INTO pricing_market_trades
@@ -333,6 +334,7 @@ describeDb("independent repricing plan parity through preview/live/dry-run", () 
     await services.processNextDryRunJob(dryInput);
     expect(await eventStore.readAll()).toEqual([]);
     expect(append).not.toHaveBeenCalled();
+    expect(appendInTransaction).not.toHaveBeenCalled();
     expect(gatewayForAccount).not.toHaveBeenCalled();
     expect(gateway.applyBulkListingPriceUpdates).not.toHaveBeenCalled();
     expect(gateway.pauseListing).not.toHaveBeenCalled();

@@ -4,7 +4,7 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
@@ -127,7 +127,7 @@ export type RepricingMarketplaceGateway = Readonly<{
 }>;
 
 type RepricingEngineRuntimeDeps = Readonly<{
-  eventStore: EventStore;
+  eventStore: EventStore & Pick<PostgresEventStore, "appendToStreamInTransaction">;
   db: PgTransactionalPool;
   pricingPredicateConsumerPool?: PgTransactionalPool | undefined;
   economics: Pick<EconomicsServices, "resolve">;
@@ -460,8 +460,9 @@ async function executeProductRound(
     },
     async (lease) => {
       await afterAdmission();
-      // Every round write commits only while this round still owns the lease, and none while a round of the
-      // previous release holds the product; this empty fenced transaction refuses such a round before any effect.
+      // Every round write commits only while this round still owns the lease. Fenced transactions also refuse
+      // while a previous-release round visibly holds the product's session lock (best effort, not exclusion; see
+      // legacySessionLockKey), and this empty one does so before any effect.
       const db = lease.fencedPool(deps.db);
       await withPgTransaction(db, async () => undefined);
       const throwIfLeaseLost = () => {
@@ -500,6 +501,13 @@ async function executeAdmittedProductRound(
   policy: RepricingEnginePolicyValue,
 ): Promise<RepricingEvaluationJobResult> {
   const nowIso = new Date().toISOString();
+  const confirmLeaseWithinMarketplaceHandling = async () => {
+    try {
+      await input.confirmLease?.();
+    } catch (error) {
+      throw new LeaseConfirmationFailure(error);
+    }
+  };
   const round = await loadRepricingRoundInputs(deps.db, {
     product: { catalogItemId: job.payload.catalogItemId, productId: job.payload.productId },
     capturedAt: nowIso,
@@ -680,7 +688,7 @@ async function executeAdmittedProductRound(
           resumeEligibleListingIds.has(outcome.listingId) &&
           (outcome.outcome === "applied" || outcome.outcome === "no_op")
         ) {
-          await input.confirmLease?.();
+          await confirmLeaseWithinMarketplaceHandling();
           await input.marketplaceGatewayForAccount(accountId).publishListing(outcome.listingId, {
             idempotencyKey: buildMarketplaceMutationIdempotencyKey(
               job.payload.trigger.eventId,
@@ -694,7 +702,9 @@ async function executeAdmittedProductRound(
         }
       }
     } catch (error) {
-      // A lost product lease ends the round; it is never recorded as a Marketplace command error.
+      // A lost product lease or a failed confirmation ends the round; neither is a Marketplace command error, so
+      // applied outcomes are not rewritten and their daily budget is not refunded.
+      if (error instanceof LeaseConfirmationFailure) throw error.failure;
       if (error instanceof RowLeaseLostError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       updates.forEach((update) =>
@@ -841,12 +851,16 @@ async function executeAdmittedProductRound(
       : fact;
     await input.confirmLease?.();
     try {
-      await deps.eventStore.appendToStream({
-        streamId,
-        expectedVersion: "no_stream",
-        events: [factCodec.encode(retainedFact)],
-        context: REPRICING_SYSTEM_CONTEXT,
-      });
+      // The append commits through the round's fenced pool, so a round that lost its lease after confirming
+      // appends nothing. Confirmation stays outside the transaction: it must not wait on a second connection.
+      await withPgTransaction(deps.db, (client) =>
+        deps.eventStore.appendToStreamInTransaction(client, {
+          streamId,
+          expectedVersion: "no_stream",
+          events: [factCodec.encode(retainedFact)],
+          context: REPRICING_SYSTEM_CONTEXT,
+        }),
+      );
     } catch (error) {
       if (!isConcurrencyConflict(error)) {
         throw error;
@@ -1014,6 +1028,13 @@ async function canRepausePolicyListing(
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505";
+}
+
+/** Carries a lease confirmation failure, transient or not, past the Marketplace command error handling. */
+class LeaseConfirmationFailure extends Error {
+  constructor(readonly failure: unknown) {
+    super("Product round lease confirmation failed.");
+  }
 }
 
 function isConcurrencyConflict(error: unknown): error is EventStoreError {

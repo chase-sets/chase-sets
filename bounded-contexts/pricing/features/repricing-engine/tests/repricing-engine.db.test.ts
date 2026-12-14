@@ -545,8 +545,8 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         db: winnerSession.db,
         eventStore: {
           ...store,
-          appendToStream: async (request) => {
-            const result = await store.appendToStream(request);
+          appendToStreamInTransaction: async (client, request) => {
+            const result = await store.appendToStreamInTransaction(client, request);
             appended();
             await appendReleased;
             return result;
@@ -682,9 +682,9 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         economics: economicsNeverResolved,
         eventStore: {
           ...store,
-          appendToStream: async (request) => {
+          appendToStreamInTransaction: async (client, request) => {
             if (failure === "fact") throw originalError;
-            return store.appendToStream(request);
+            return store.appendToStreamInTransaction(client, request);
           },
         },
         db: {
@@ -755,7 +755,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         new Date(Date.now() + 86_400_000).toISOString(),
       ]);
       const store = createPostgresEventStore({ pool });
-      const append = vi.fn(store.appendToStream);
+      const append = vi.fn(store.appendToStreamInTransaction);
       const afterAdmissionQueries: string[] = [];
       let admitted = false;
       const progressGate = gate();
@@ -773,7 +773,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       });
       const runtime = createRepricingEngineRuntime({
         economics: economicsNeverResolved,
-        eventStore: { ...store, appendToStream: append },
+        eventStore: { ...store, appendToStreamInTransaction: append },
         db: staleSession.db,
       });
       await runtime.enqueueMarketPriceSignal({
@@ -1002,6 +1002,41 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     expect(await productLeases(pool, leaseKey)).toEqual([]);
   });
 
+  it("refuses the fact append of a round whose lease is taken over after its last confirmation", async () => {
+    const pool = pools.pricing;
+    const { syntheticProduct, leaseKey } = await seedMarketRound(pool, "late_fact");
+    const store = createPostgresEventStore({ pool });
+    const runtime = createRepricingEngineRuntime({
+      economics: economicsNeverResolved,
+      eventStore: {
+        ...store,
+        appendToStreamInTransaction: async (client, request) => {
+          const result = await store.appendToStreamInTransaction(client, request);
+          // The append is written but not committed when another round's takeover expires this lease.
+          await pool.query(
+            `UPDATE ${pricingProductRoundLeaseTable} SET expires_at = clock_timestamp() - interval '1 second'
+             WHERE lease_key = $1`,
+            [leaseKey],
+          );
+          return result;
+        },
+      },
+      db: pool,
+    });
+    await runtime.enqueueMarketPriceSignal({ ...signal("evt_synthetic_late_fact"), ...syntheticProduct });
+    const lateGateway = gateway(() => "applied");
+    await expect(
+      runtime.processNextEvaluationJob({
+        claimOwnerId: "worker:synthetic-late-fact",
+        claimTtlMs: 30_000,
+        marketplaceGatewayForAccount: () => lateGateway,
+      }),
+    ).rejects.toBeInstanceOf(RowLeaseLostError);
+    expect(lateGateway.calls).toHaveLength(1);
+    expect(await evaluationFacts(pool)).toEqual([]);
+    expect(await productLeases(pool, leaseKey)).toEqual([]);
+  });
+
   it("refuses a round while a round of the previous release holds the product's session lock", async () => {
     const pool = pools.pricing;
     const { syntheticProduct, leaseKey } = await seedMarketRound(pool, "legacy_holder");
@@ -1057,7 +1092,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       },
     });
     const store = createPostgresEventStore({ pool });
-    const append = vi.fn(store.appendToStream);
+    const append = vi.fn(store.appendToStreamInTransaction);
     const queriesAfterClaim: string[] = [];
     let claimed = false;
     const progressGate = gate();
@@ -1073,7 +1108,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     });
     const runtime = createRepricingEngineRuntime({
       economics: economicsNeverResolved,
-      eventStore: { ...store, appendToStream: append },
+      eventStore: { ...store, appendToStreamInTransaction: append },
       db: session.db,
     });
     await runtime.enqueueMarketPriceSignal({ ...signal("evt_synthetic_native_expiry"), ...syntheticProduct });
@@ -2316,6 +2351,102 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         marketplaceGatewayForAccount: () => marketplace,
       });
       expect(marketplace.publishCalls).toEqual([seeded.listingIds[0]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("aborts a resume round without rewriting applied outcomes or refunding budget when a lease confirmation fails", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-07-17T12:00:00.000Z"));
+      const pool = pools.pricing;
+      const seeded = await seedRound(pool, { listingPrices: ["10.00"] });
+      const pauseRule: RepricingRule = {
+        conditions: [],
+        directive: {
+          ...defaultRule.directive,
+          anchorChain: [{ source: "market-estimate" }],
+          terminal: { kind: "pause", reason: "Required pricing input is unavailable." },
+        },
+      };
+      await pool.query(`UPDATE pricing_repricing_policies SET rules = $2::jsonb WHERE policy_id = $1`, [
+        seeded.policyId,
+        JSON.stringify([pauseRule]),
+      ]);
+      await pool.query(
+        `UPDATE pricing_market_price_estimates SET fresh_until = '2026-07-17T11:00:00.000Z' WHERE product_id = 'cat_1::'`,
+      );
+      const eventStore = createPostgresEventStore({ pool });
+      const runtime = createRepricingEngineRuntime({ economics: economicsNeverResolved, eventStore, db: pool });
+      const confirmationError = new Error("synthetic transient lease confirmation failure");
+      let leaseConfirmations = 0;
+      const failing = createRepricingEngineRuntime({
+        economics: economicsNeverResolved,
+        eventStore,
+        db: {
+          query: async <Row>(sql: string, values?: readonly unknown[]) => {
+            // The first confirmation precedes the bulk price command; the second precedes the resume publish,
+            // inside the Marketplace command error handling.
+            if (sql.trimStart().startsWith(`UPDATE ${pricingProductRoundLeaseTable}`) && ++leaseConfirmations === 2)
+              throw confirmationError;
+            return pool.query<Row>(sql, values);
+          },
+          connect: pool.connect.bind(pool),
+        },
+      });
+      const marketplace = gateway(() => "applied");
+      const enqueue = (target: typeof runtime, eventId: string) => target.enqueueMarketPriceSignal(signal(eventId));
+      const runRound = (target: typeof runtime, owner: string) =>
+        target.processNextEvaluationJob({
+          claimOwnerId: owner,
+          claimTtlMs: 30_000,
+          marketplaceGatewayForAccount: () => marketplace,
+        });
+
+      await enqueue(runtime, "evt_confirm_pause");
+      await runRound(runtime, "worker:confirm-pause");
+      expect(marketplace.pauseCalls).toEqual([seeded.listingIds[0]]);
+      const listingHandlers = buildPricingMarketplaceInputProjectionHandlers(pool);
+      await listingHandlers["marketplace.listing.paused"]!(
+        event(
+          "marketplace.listing.paused",
+          { reason: "policy-input-missing" },
+          `marketplace.listing-${seeded.listingIds[0]}`,
+          3,
+        ),
+      );
+      await pool.query(
+        `UPDATE pricing_market_price_estimates SET fresh_until = '2026-07-20T00:00:00.000Z' WHERE product_id = 'cat_1::'`,
+      );
+      vi.setSystemTime(new Date("2026-07-17T12:01:00.000Z"));
+      await enqueue(runtime, "evt_confirm_input_returned");
+      await runRound(runtime, "worker:confirm-wait");
+      expect(marketplace.publishCalls).toHaveLength(0);
+
+      vi.setSystemTime(new Date("2026-07-18T00:02:00.000Z"));
+      const commandsBefore = marketplace.calls.length;
+      await enqueue(failing, "evt_confirm_resume");
+      await expect(runRound(failing, "worker:confirm-resume")).rejects.toBe(confirmationError);
+      expect(leaseConfirmations).toBe(2);
+      expect(marketplace.calls.slice(commandsBefore)).toEqual([
+        [expect.objectContaining({ listingId: seeded.listingIds[0] })],
+      ]);
+      expect(marketplace.publishCalls).toEqual([]);
+      // Before the fix the catch rewrote the applied price to an error, refunded its budget and recorded the fact.
+      expect(
+        (await evaluationFacts(pool)).filter(
+          ({ payload }) => (payload as RepricingPolicyEvaluatedEvent["data"]).trigger.eventId === "evt_confirm_resume",
+        ),
+      ).toEqual([]);
+      expect(
+        (
+          await pool.query(
+            "SELECT changes_reserved FROM pricing_repricing_daily_change_budgets WHERE budget_day = $1::date",
+            ["2026-07-18"],
+          )
+        ).rows,
+      ).toEqual([{ changes_reserved: 1 }]);
     } finally {
       vi.useRealTimers();
     }
