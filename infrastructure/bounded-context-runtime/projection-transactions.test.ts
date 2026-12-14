@@ -309,7 +309,7 @@ describe("projection transactions", () => {
 
   it("runs deferred work after rolling back and releasing the backend, then retries once", async () => {
     const { calls, pool } = createRecordingPool();
-    const projectionAwarePool = createProjectionAwarePool(pool);
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
     const deferred: boolean[] = [];
     let attempts = 0;
 
@@ -340,7 +340,7 @@ describe("projection transactions", () => {
 
   it("settles deferred work without another retry when the retried transaction defers again", async () => {
     const { pool } = createRecordingPool();
-    const projectionAwarePool = createProjectionAwarePool(pool);
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
     const deferred: boolean[] = [];
 
     await expect(
@@ -359,7 +359,7 @@ describe("projection transactions", () => {
 
   it("refuses deferred work outside an enclosing projection transaction", async () => {
     const { pool } = createRecordingPool();
-    const projectionAwarePool = createProjectionAwarePool(pool);
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
     const work = vi.fn(async () => undefined);
 
     expect(projectionAwarePool.deferUntilBackendReleased?.(work)).toBe(false);
