@@ -19,6 +19,7 @@ vi.mock("@chase-sets/observability", async (importOriginal) => ({
 
 import {
   createProjectionAwarePool,
+  MAX_PROJECTION_BACKEND_RELEASE_RETRIES,
   runInProjectionDbContext,
   withProjectionTransaction,
 } from "./projection-transactions";
@@ -306,4 +307,144 @@ describe("projection transactions", () => {
       ]);
     },
   );
+
+  it("runs deferred work after rolling back and releasing the backend, then retries once", async () => {
+    const { calls, pool } = createRecordingPool();
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
+    const deferred: boolean[] = [];
+    let attempts = 0;
+
+    await expect(
+      withProjectionTransaction(pool, undefined, (client) =>
+        runInProjectionDbContext(client, async () => {
+          attempts += 1;
+          if (attempts > 1) return "applied";
+          const accepted = projectionAwarePool.deferUntilBackendReleased?.("predicate-a", async (retrying) => {
+            deferred.push(retrying);
+            calls.push({ sql: "DEFERRED", values: undefined });
+          });
+          expect(accepted).toBe(true);
+          throw new Error("settlement pending");
+        }),
+      ),
+    ).resolves.toBe("applied");
+
+    expect(deferred).toEqual([true]);
+    expect(calls.map((call) => call.sql).filter((sql) => !sql.startsWith("SELECT set_config"))).toEqual([
+      "BEGIN",
+      "ROLLBACK",
+      "DEFERRED",
+      "BEGIN",
+      "COMMIT",
+    ]);
+  });
+
+  it("settles deferred work without another retry when the retried transaction defers again", async () => {
+    const { pool } = createRecordingPool();
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
+    const deferred: boolean[] = [];
+
+    await expect(
+      withProjectionTransaction(pool, undefined, (client) =>
+        runInProjectionDbContext(client, async () => {
+          projectionAwarePool.deferUntilBackendReleased?.("predicate-a", async (retrying) => {
+            deferred.push(retrying);
+          });
+          throw new Error("settlement pending");
+        }),
+      ),
+    ).rejects.toSatisfy((error: unknown) => {
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe("settlement pending");
+      expect(isTransientProjectionError(error)).toBe(false);
+      return true;
+    });
+
+    expect(deferred).toEqual([true, false]);
+  });
+
+  it("retries once for each distinct deferred key, as a multi-item projection meets them", async () => {
+    const { pool } = createRecordingPool();
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
+    const settled = new Set<string>();
+    const deferred: string[] = [];
+
+    await expect(
+      withProjectionTransaction(pool, undefined, (client) =>
+        runInProjectionDbContext(client, async () => {
+          for (const key of ["predicate-a", "predicate-b"]) {
+            if (settled.has(key)) continue;
+            projectionAwarePool.deferUntilBackendReleased?.(key, async (retrying) => {
+              deferred.push(`${key}:${retrying}`);
+              settled.add(key);
+            });
+            throw new Error("settlement pending");
+          }
+          return "applied";
+        }),
+      ),
+    ).resolves.toBe("applied");
+
+    expect(deferred).toEqual(["predicate-a:true", "predicate-b:true"]);
+  });
+
+  function runMultiConflictProjection(pool: PgTransactionalPool, keys: readonly string[], settled: Set<string>) {
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
+    const deferred: string[] = [];
+    const run = withProjectionTransaction(pool, undefined, (client) =>
+      runInProjectionDbContext(client, async () => {
+        for (const key of keys) {
+          if (settled.has(key)) continue;
+          projectionAwarePool.deferUntilBackendReleased?.(key, async (retrying) => {
+            deferred.push(`${key}:${retrying}`);
+            if (retrying) settled.add(key);
+          });
+          throw new Error("settlement pending");
+        }
+        return "applied";
+      }),
+    );
+    return { deferred, run };
+  }
+
+  it("applies a projection that meets exactly the retry budget of distinct deferred keys", async () => {
+    const { pool } = createRecordingPool();
+    const keys = Array.from({ length: MAX_PROJECTION_BACKEND_RELEASE_RETRIES }, (_, index) => `predicate-${index}`);
+    const settled = new Set<string>();
+    const { deferred, run } = runMultiConflictProjection(pool, keys, settled);
+
+    await expect(run).resolves.toBe("applied");
+    expect(deferred).toEqual(keys.map((key) => `${key}:true`));
+  });
+
+  it("settles a new key past the retry budget and fails as transient so the runner re-enters", async () => {
+    const { pool } = createRecordingPool();
+    const keys = Array.from({ length: MAX_PROJECTION_BACKEND_RELEASE_RETRIES + 1 }, (_, index) => `predicate-${index}`);
+    const settled = new Set<string>();
+    const first = runMultiConflictProjection(pool, keys, settled);
+
+    await expect(first.run).rejects.toSatisfy((error: unknown) => {
+      expect(isTransientProjectionError(error)).toBe(true);
+      expect((error as Error).cause).toEqual(new Error("settlement pending"));
+      return true;
+    });
+    expect(first.deferred).toEqual(keys.map((key) => `${key}:true`));
+    expect(settled).toEqual(new Set(keys));
+
+    const reentry = runMultiConflictProjection(pool, keys, settled);
+    await expect(reentry.run).resolves.toBe("applied");
+    expect(reentry.deferred).toEqual([]);
+  });
+
+  it("refuses deferred work outside an enclosing projection transaction", async () => {
+    const { pool } = createRecordingPool();
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
+    const work = vi.fn(async () => undefined);
+
+    expect(projectionAwarePool.deferUntilBackendReleased?.("predicate-a", work)).toBe(false);
+    expect(
+      runInProjectionDbContext(pool, () => projectionAwarePool.deferUntilBackendReleased?.("predicate-a", work)),
+    ).toBe(false);
+    expect(work).not.toHaveBeenCalled();
+  });
 });
