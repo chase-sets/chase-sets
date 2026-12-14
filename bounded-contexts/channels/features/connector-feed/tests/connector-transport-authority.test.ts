@@ -11,7 +11,7 @@ import { connectorPolicyDefaults, connectorTransportPolicy } from "../domain/pol
 import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import type { ConnectorRunSettlement } from "../domain/run-settlement";
 
-function harness(paused = false, member = true, remainingMs = 3_600_000) {
+function harness(paused = false, member = true, remainingMs = 3_600_000, maxOperationsPerClaim = 100) {
   const calls: string[] = [];
   const db: PgTransactionalPool = {
     query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => {
@@ -68,7 +68,7 @@ function harness(paused = false, member = true, remainingMs = 3_600_000) {
     registry: createChannelProviderRegistry([]),
     resolvePolicy: async () => ({
       policyKey: connectorTransportPolicy.policyKey,
-      value: connectorPolicyDefaults,
+      value: { ...connectorPolicyDefaults, maxOperationsPerClaim },
       source: "fallback",
       documentId: null,
       effectiveFrom: null,
@@ -231,6 +231,27 @@ describe("connector authority and producer boundary", () => {
         code: "invalid-input",
       });
       expect(refused.calls).toEqual([]);
+    }
+  });
+  it("accepts heartbeat-only backpressure and can only reduce the server claim limit", async () => {
+    const large = harness(false, true, 3_600_000, 1_000_000);
+    for (const body of [{}, { maxOperations: 1_000_000 }]) {
+      await large.services.claim(large.input, body, large.identify);
+      expect(large.reserve).toHaveBeenLastCalledWith(expect.objectContaining({ maxOperations: 4096 }));
+    }
+    const h = harness();
+    await h.services.claim(h.input, { maxOperations: 0 }, h.identify);
+    expect(h.calls).toEqual(["authority", "E2", "commit"]);
+    for (const maxOperations of [1, 4096]) {
+      await h.services.claim(h.input, { maxOperations }, h.identify);
+      expect(h.reserve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ maxOperations: Math.min(100, maxOperations) }),
+      );
+    }
+    for (const maxOperations of [-1, 0.5, "1", null, 1_000_001]) {
+      await expect(h.services.claim(h.input, { maxOperations }, h.identify)).rejects.toMatchObject({
+        code: "invalid-input",
+      });
     }
   });
   it("does not even call reserve on paused polls, including a producer that would throw", async () => {

@@ -149,6 +149,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       let reservationId: string | undefined;
       let postCount = 0;
       let reportCount = 0;
+      const claimBodies: unknown[] = [];
       const request = async (request: Request) => {
         const url = new URL(request.url);
         expect(url.origin).toBe("https://canary-loopback.invalid");
@@ -170,7 +171,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
         }
         const response = await transport(action, value);
         if (action === "claim") {
-          expect(value).toEqual({ readyToShipCanary: true });
+          claimBodies.push(value);
           const body = await response.clone().json();
           if (body.reservation) {
             expect(body.reservation.operations).toHaveLength(1);
@@ -219,6 +220,12 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await coordinate()).toMatchObject({ outcome: "unknown" });
       expect(await coordinate()).toMatchObject({ outcome: "ok" });
       expect({ postCount, reportCount }).toEqual({ postCount: 2, reportCount: 2 });
+      // The one retained sale still occupies a slot during both recovery polls.
+      expect(claimBodies).toEqual([
+        { readyToShipCanary: true },
+        { readyToShipCanary: true, maxOperations: 4095 },
+        { readyToShipCanary: true, maxOperations: 4095 },
+      ]);
       expect(await services.tcgplayerOrders.interpretConnection("connection-1")).toBe(0);
       expect(await observations()).toEqual([{ state: "completed" }]);
       expect(await pulls()).toEqual([]);

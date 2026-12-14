@@ -24,7 +24,11 @@ export type ConnectorInbound = Readonly<{ externalReference: string; canaryReser
       }>
     | Readonly<{ inboundKind: "export"; payload: DerivedTcgplayerSnapshot }>
   );
-export type ConnectorClaim = Readonly<{ capabilities?: readonly ConnectorClaimCapability[]; readyToShipCanary?: true }>;
+export type ConnectorClaim = Readonly<{
+  capabilities?: readonly ConnectorClaimCapability[];
+  readyToShipCanary?: true;
+  maxOperations?: number;
+}>;
 export type ConnectorReport = Readonly<{
   reservationId: string;
   outcomes: readonly ClaimedSubjectOutcome[];
@@ -79,7 +83,15 @@ export function assertConnectorInbound(value: unknown, policy: ConnectorPolicy):
 
 /** An empty claim is a heartbeat, not permission to reserve work. */
 export function assertConnectorClaim(value: unknown): asserts value is ConnectorClaim {
-  assertClosedRecord(value, ["capabilities", "readyToShipCanary"], "connector claim");
+  assertClosedRecord(value, ["capabilities", "readyToShipCanary", "maxOperations"], "connector claim");
+  if (
+    Object.hasOwn(value, "maxOperations") &&
+    (typeof value.maxOperations !== "number" ||
+      !Number.isSafeInteger(value.maxOperations) ||
+      value.maxOperations < 0 ||
+      value.maxOperations > connectorMaxOperations)
+  )
+    invalid();
   if (Object.hasOwn(value, "readyToShipCanary") && value.readyToShipCanary !== true) invalid();
   if (!Object.hasOwn(value, "capabilities")) return;
   const capabilities = value.capabilities;

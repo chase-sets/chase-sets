@@ -10,10 +10,9 @@ const rows = ["acked", "reported", "outcome-unknown", "intent", "dispatched", "p
 const reasons = ["boot", "update", "work", "unpair"] as const;
 type Row = (typeof rows)[number];
 const paused = (row: Row) => row === "outcome-unknown" || row === "intent" || row === "dispatched";
-const sweepFilter = 'row.phase === "acked" && ports.clock.now() >= Date.parse(row.ackedAt!) + 86400000';
 const sweepPausedUnit = [
-  sweepFilter,
-  "ports.clock.now() >= Date.parse(row.ackedAt ?? row.reservedAt) + 86400000",
+  '(row.phase === "acked" || ports.clock.now() >= Date.parse(row.leaseExpiresAt))',
+  '(row.phase === "acked" || ports.clock.now() >= Date.parse(row.leaseExpiresAt)) || ports.clock.now() >= Date.parse(row.ackedAt ?? row.reservedAt) + 86400000',
 ] as const;
 const journalDeleteGuard = ['(row.phase !== "acked" || row.stagedImport.state !== "released")', "false"] as const;
 const reconcileUnrouted = [

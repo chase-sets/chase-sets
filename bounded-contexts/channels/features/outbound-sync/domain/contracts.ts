@@ -233,6 +233,7 @@ export const connectorClaimCapabilities = [
   ...outboundOperationKinds,
 ] as const;
 export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[number];
+export const connectorJournalMemberLimit = 4096;
 
 export type ReserveConnectorClaimedOperationsInput = ReserveClaimedOutboundOperationsInput &
   Readonly<{ capabilities: readonly ConnectorClaimCapability[]; canaryGrantId?: string }>;
