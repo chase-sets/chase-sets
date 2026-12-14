@@ -140,6 +140,8 @@ Hand back to TypeScript, at any time and in either environment:
 2. Wait for the new worker to become ready and the old pod to finish its 180 s grace. The host's fenced lease and receipts keep a pass that is still draining from writing after the TypeScript runner takes over.
 3. Confirm the status snapshot owner becomes a `platform-worker-…` owner and the category checkpoint keeps advancing.
 
+While the host is native, the worker refuses rebuild, context rebuild and blocked-stream retry operations on this group with `handback required`. Hand back first, run the operation on the TypeScript runner, then set the selector back to `native`. Seed drains (staging only) run the group in TypeScript between native passes under the same group lease.
+
 Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
 
 ## Ledger Maintenance
