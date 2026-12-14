@@ -58,8 +58,11 @@ describeDb("outbound schedulers lock the connection stream before the pairing ro
     let authorityWhileParked: "settled" | "blocked" | undefined;
     let interleavingFailure: unknown;
     try {
-      // A scheduler that settles without reaching its hold read fails the scheduler assertion below.
-      await Promise.race([hold.entered, scheduler]);
+      const first = await Promise.race([
+        hold.entered.then(() => "hold" as const),
+        scheduler.then(() => "scheduler" as const),
+      ]);
+      if (first !== "hold") throw new Error("The scheduler settled before reaching its hold read.");
       authority = h.services.connectorFeed.withAuthority(
         { token: h.token, connectionId: target.connectionId, operation: "claim" },
         async () => "authorized",
