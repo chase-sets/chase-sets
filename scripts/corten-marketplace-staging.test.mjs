@@ -43,11 +43,13 @@ describe("Corten marketplace staging, first slice", () => {
     for (const [file, sha] of Object.entries({
       // Moved for retiring marketplace-web: the chart has no marketplace component.
       // Then for retiring public-web: the base values no longer carry the public-web component.
-      "values.yaml": "a89b9bf980f0f88d66a328159214ffe66e674b390eb6f978d5afdb2afbb8851d",
+      // Then for retiring admin-web: the base values no longer carry the admin-web component.
+      "values.yaml": "9d0f0f1a2579aeda129e01a2018e2eed52380f6184e0de70437ed91d92d8ca22",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
-      "values.production.yaml": "ffad93ff3250226b95a9c41b9df3d532d9adeb0dfb981b301978c793be311f63",
+      // Then for removing admin-web from the base values: production no longer needs to disable it.
+      "values.production.yaml": "c00c87514acfee9db84a611b9e78cdd88e587da3e20a50a9fea7ac01a1d6a918",
     })) {
       expect(
         createHash("sha256")
