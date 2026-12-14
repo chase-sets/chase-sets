@@ -54,14 +54,26 @@ describeDb("outbound schedulers lock the connection stream before the pairing ro
   async function interleave(schedule: (hold: ReturnType<typeof gatedHold>) => Promise<number>) {
     const hold = gatedHold();
     const scheduler = schedule(hold);
-    await hold.entered;
-    const authority = h.services.connectorFeed.withAuthority(
-      { token: h.token, connectionId: target.connectionId, operation: "claim" },
-      async () => "authorized",
-    );
-    const authorityWhileParked = await settledOrBlocked(authority);
-    hold.open();
-    const outcomes: Outcome[] = (await Promise.allSettled([scheduler, authority])).map((outcome) =>
+    let authority: Promise<unknown> = Promise.resolve(null);
+    let authorityWhileParked: "settled" | "blocked" | undefined;
+    let interleavingFailure: unknown;
+    try {
+      // A scheduler that settles without reaching its hold read fails the scheduler assertion below.
+      await Promise.race([hold.entered, scheduler]);
+      authority = h.services.connectorFeed.withAuthority(
+        { token: h.token, connectionId: target.connectionId, operation: "claim" },
+        async () => "authorized",
+      );
+      authorityWhileParked = await settledOrBlocked(authority);
+    } catch (error) {
+      interleavingFailure = error;
+    } finally {
+      // Never leave the scheduler's transaction parked into teardown.
+      hold.open();
+    }
+    const settled = await Promise.allSettled([scheduler, authority]);
+    if (interleavingFailure) throw interleavingFailure;
+    const outcomes: Outcome[] = settled.map((outcome) =>
       outcome.status === "fulfilled"
         ? { status: "fulfilled", value: outcome.value }
         : { status: "rejected", code: (outcome.reason as { code?: unknown }).code ?? String(outcome.reason) },
