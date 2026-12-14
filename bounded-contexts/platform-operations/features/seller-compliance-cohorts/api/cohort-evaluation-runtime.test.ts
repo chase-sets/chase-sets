@@ -669,6 +669,52 @@ describe("cohort-evaluation-runtime", () => {
     expect(writeSellerComplianceCohort).toHaveBeenCalledTimes(102);
   });
 
+  it("a resumed pass evaluates at its persisted instant, not the retry tick", async () => {
+    // The pass started at `tick` and was interrupted after committing its checkpoint. Before the retry the policy was
+    // deactivated and the seller sold again; neither may reach this pass, which must describe `tick` only.
+    let checkpoint: CohortSweepCheckpoint = {
+      version: "3",
+      lastCompletedSnapshot: "0",
+      currentSnapshot: "7",
+      rawPageCursor: "synthetic-seller",
+      sellerCursor: null,
+      policyHorizon: "100",
+      currentPolicyHorizon: "100",
+      evaluationAt: tick,
+      lastEvaluationAt: null,
+    };
+    vi.mocked(readCohortSweepCheckpoint).mockImplementation(async () => checkpoint);
+    vi.mocked(writeCohortSweepCheckpoint).mockImplementation(async (_, old, next) => {
+      checkpoint = { ...next, version: (BigInt(old.version) + 1n).toString() };
+      return checkpoint;
+    });
+    vi.mocked(listCohortChangedSellers).mockResolvedValue(["synthetic-seller"]);
+    const deactivated = record({
+      eventId: "synthetic-deactivated",
+      eventType: "platform-policy.document.revised",
+      streamVersion: 2,
+      globalPosition: "9" as GlobalPosition,
+      recordedAt: "2025-05-01T00:00:00.000Z",
+      value: { ...policy, activated: false },
+    });
+    const retryTick = "2025-05-20T00:00:00.000Z";
+    const runtime = createCohortEvaluationRuntime({ pool, historyReader: reader([record(), deactivated]) });
+
+    expect(await runtime.runTick({ tick: retryTick })).toEqual({ processed: 1, failed: 0 });
+
+    expect(readSellerComplianceSnapshotChangeSequence).not.toHaveBeenCalled();
+    expect(listCohortChangedSellers).toHaveBeenCalledWith(pool, expect.objectContaining({ evaluationAt: tick }));
+    expect(readSellerCompletedSalesSnapshotToken).toHaveBeenCalledWith(
+      pool,
+      expect.objectContaining({ toExclusive: "2025-04-20T00:00:00.001Z" }),
+    );
+    expect(vi.mocked(writeSellerComplianceCohort).mock.lastCall?.[1].evaluation).toMatchObject({
+      policyIdentity: identity(record()),
+      observedAt: tick,
+    });
+    expect(checkpoint).toMatchObject({ currentSnapshot: null, lastCompletedSnapshot: "7", lastEvaluationAt: tick });
+  });
+
   it("snapshot range SQL binds durable sequence bounds, never a 24-hour wall clock", async () => {
     const actual = await vi.importActual<typeof import("../read-model/cohort-queries")>("../read-model/cohort-queries");
     const query = vi.fn<PgQueryFunction>().mockResolvedValue({ rows: [], rowCount: 0 });

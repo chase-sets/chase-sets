@@ -328,11 +328,15 @@ export function createCohortEvaluationRuntime(
     // concurrent tick's stale write, and the persisted seller cursor resumes an interrupted pass.
     const db = pool;
     let checkpoint = await readCohortSweepCheckpoint(db);
+    // A resumed pass keeps the instant it started at, so its pinned policy horizon, due boundaries and seller sales
+    // windows all describe one moment; a later tick only starts the next pass.
+    const passTick =
+      checkpoint.currentSnapshot !== null && checkpoint.evaluationAt !== null ? checkpoint.evaluationAt : tick;
     let history;
     try {
       history = await readCompleteHistory(
         historyReader,
-        tick,
+        passTick,
         checkpoint.currentPolicyHorizon === null ? undefined : parseGlobalPosition(checkpoint.currentPolicyHorizon),
       );
     } catch {
@@ -343,7 +347,7 @@ export function createCohortEvaluationRuntime(
         ...checkpoint,
         currentSnapshot: await readSellerComplianceSnapshotChangeSequence(db),
         currentPolicyHorizon: history.horizon,
-        evaluationAt: tick,
+        evaluationAt: passTick,
         rawPageCursor: null,
         sellerCursor: null,
       });
@@ -352,13 +356,15 @@ export function createCohortEvaluationRuntime(
       lastCompletedSnapshot: checkpoint.lastCompletedSnapshot,
       currentSnapshot: checkpoint.currentSnapshot!,
       afterSellerAccountId: checkpoint.sellerCursor,
-      evaluationAt: tick,
+      evaluationAt: passTick,
       policyChanged:
         checkpoint.policyHorizon !== history.horizon ||
         history.records.some((record) =>
           [startsAt(record), record.effectiveUntil].some(
             (at) =>
-              at !== null && at <= tick && (checkpoint.lastEvaluationAt === null || at > checkpoint.lastEvaluationAt),
+              at !== null &&
+              at <= passTick &&
+              (checkpoint.lastEvaluationAt === null || at > checkpoint.lastEvaluationAt),
           ),
         ),
       limit,
@@ -367,7 +373,7 @@ export function createCohortEvaluationRuntime(
     checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, { ...checkpoint, rawPageCursor });
     let failed = 0;
     for (const seller of sellers) {
-      if (!(await evaluate(seller, tick, history.records))) failed++;
+      if (!(await evaluate(seller, passTick, history.records))) failed++;
       checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, { ...checkpoint, sellerCursor: seller });
     }
     if (sellers.length < limit) {
