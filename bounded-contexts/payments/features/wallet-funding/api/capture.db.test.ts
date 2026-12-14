@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, afterAll, describe, expect, it, vi, onTestFinished } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -8,7 +8,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
@@ -45,8 +45,10 @@ const secret = "whsec_synthetic_wallet_funding_db";
 
 describe("wallet-funding-capture-once", () => {
   let pools: Readonly<Record<"payments", PgTransactionalPool>>;
+  let paymentsUrl: string;
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseUrl, ["payments"], "wallet_funding_7812");
+    paymentsUrl = urls.payments;
     await ensureMultiContextTestDatabases(databaseUrl, urls);
     pools = createMultiContextTestPools(urls);
   });
@@ -57,13 +59,13 @@ describe("wallet-funding-capture-once", () => {
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
   });
-  function services(prepaidRefundAuthority?: PrepaidRefundAuthority) {
+  function services(prepaidRefundAuthority?: PrepaidRefundAuthority, pool = pools.payments) {
     const stripe = createStripePaymentProcessorGateway({
       secretKey: "sk_test_synthetic",
       publishableKey: "pk_test_synthetic",
       webhookSecret: secret,
     });
-    return createPaymentsServices(pools.payments, {
+    return createPaymentsServices(pool, {
       prepaidRefundAuthority,
       processorGateway: {
         ...createFakePaymentProcessorGateway(),
@@ -269,6 +271,56 @@ describe("wallet-funding-capture-once", () => {
       expect(authority.release).not.toHaveBeenCalled();
     },
   );
+  it("commits a signed cancellation, quota release and inbox receipt once on one connection", async () => {
+    const single = createPgPool(paymentsUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    onTestFinished(() => closeMultiContextTestPools({ payments: single }));
+    const runtime = services(undefined, single);
+    const fundingId = "wfp_synthetic_cancel";
+    await create(runtime, fundingId);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const raw = JSON.stringify({
+      id: "evt_synthetic_funding_cancel",
+      type: "payment_intent.canceled",
+      created: timestamp,
+      data: {
+        object: {
+          id: `pi_synthetic_${fundingId}`,
+          status: "canceled",
+          metadata: { payment_id: fundingId, purpose: "wallet-funding" },
+        },
+      },
+    });
+    const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex")}`;
+    const route = createPaymentProcessorWebhookRoutes(runtime.payments);
+    const deliver = () =>
+      route.request("/webhooks", {
+        method: "POST",
+        headers: { "stripe-signature": signature, "content-type": "application/json" },
+        body: raw,
+      });
+    expect(await (await deliver()).json()).toEqual({ received: true, ignored: false });
+    expect(await (await deliver()).json()).toMatchObject({
+      received: true,
+      ignored: true,
+      failure_class: "inbox-conflict",
+    });
+    expect((await runtime.walletFunding.stateFor(fundingId)).status).toBe("cancelled");
+    expect(
+      (
+        await single.query("SELECT released FROM payments_wallet_funding_creation_reservations WHERE funding_id = $1", [
+          fundingId,
+        ])
+      ).rows,
+    ).toEqual([{ released: true }]);
+    expect(
+      (
+        await single.query(
+          "SELECT event_id FROM event_store_events WHERE event_type = 'payments.wallet-funding-cancelled'",
+        )
+      ).rows,
+    ).toHaveLength(1);
+    expect((await single.query("SELECT provider_event_id FROM payments_provider_webhook_events")).rows).toHaveLength(1);
+  });
   it("signed metadata-only funding capture uses one inbox row and fact, no Payment row or order fact, across two funding attempts", async () => {
     const runtime = services();
     await create(runtime, "wfp_synthetic_a");

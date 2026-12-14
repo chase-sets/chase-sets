@@ -16,9 +16,14 @@ import {
   createPaymentRuntime as createRuntime,
 } from "./runtime";
 import { createPaymentTransactionRunner, createPaymentWebhookRunner } from "./webhook-transaction";
+import { PaymentWebhookInvariant } from "./webhook-errors";
 import { paymentAggregate } from "./creation-recovery";
 import { createPaymentProcessorWebhookRoutes } from "./route";
-import type { PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  type PgTransactionalPool,
+  type PostgresEventStore,
+} from "@chase-sets/event-core-postgres";
 import {
   ProviderAdapterError,
   ProviderWebhookError,
@@ -1008,6 +1013,50 @@ const attachedCreationEvents = [
 ];
 
 describe("payment runtime", () => {
+  it.each(["commit", "savepoint rollback", "commit failure"])(
+    "runs webhook settlement only after a successful commit and release: %s",
+    async (outcome) => {
+      const steps: string[] = [];
+      const query: PgTransactionalPool["query"] = async (sql) => {
+        if (sql === "COMMIT") {
+          if (outcome === "commit failure") throw new Error("synthetic commit failure");
+          steps.push("commit");
+        }
+        return { rows: [], rowCount: 1 };
+      };
+      const pool: PgTransactionalPool = {
+        query,
+        connect: async () => ({ query, release: () => steps.push("release") }),
+      };
+      const run = createPaymentWebhookRunner(pool, createPostgresEventStore({ pool }));
+      const result = run(
+        {
+          tableName: "payments_provider_webhook_events",
+          providerName: "stripe",
+          providerEventId: "evt_synthetic",
+          eventKind: "payment-refunded",
+        },
+        async ({ afterCommit }) => {
+          afterCommit(async () => {
+            steps.push("settle");
+          });
+          if (outcome === "savepoint rollback")
+            throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
+          return { received: true, ignored: false };
+        },
+      );
+      if (outcome === "commit failure") await expect(result).rejects.toThrow("synthetic commit failure");
+      else await result;
+      expect(steps).toEqual(
+        outcome === "commit"
+          ? ["commit", "release", "settle"]
+          : outcome === "savepoint rollback"
+            ? ["commit", "release"]
+            : ["release"],
+      );
+    },
+  );
+
   it.each([
     { name: "checkout PaymentIntent", internalId: "metadata", target: true, ignored: false },
     { name: "reference-only checkout PaymentIntent", internalId: null, target: true, ignored: false },
