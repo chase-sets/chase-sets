@@ -10,6 +10,8 @@ import {
   parseOperationAttempt,
   parseOperationReservation,
   parseExecutorResult,
+  canRetryAbandoned,
+  refreshedPullMembership,
   type OperationAttempt,
   type OperationReservation,
 } from "../domain/operation-protocol";
@@ -185,11 +187,25 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
                   if (
                     !("operationKind" in row) ||
                     row.operationKind !== "tcgplayer-order-pull" ||
-                    prior.payloadDigest !== row.payloadDigest ||
-                    canonicalJson(prior.payload) !== canonicalJson(row.payload) ||
                     prior.scheduleGeneration !== row.scheduleGeneration
                   )
                     throw new OperationProtocolError("stale-fence");
+                  if (
+                    prior.payloadDigest !== row.payloadDigest ||
+                    canonicalJson(prior.payload) !== canonicalJson(row.payload)
+                  ) {
+                    const reservation = result.reservations.find(
+                      (entry) => entry.reservationId === prior.reservationId,
+                    );
+                    if (
+                      row.state !== "prepared" ||
+                      row.handoff ||
+                      row.reservationId === prior.reservationId ||
+                      !canRetryAbandoned(prior, row, reservation) ||
+                      !refreshedPullMembership(prior, row)
+                    )
+                      throw new OperationProtocolError("stale-fence");
+                  }
                   if (prior.handoff) {
                     if (!row.handoff) throw new OperationProtocolError("stale-fence");
                     assertHandoffTransition(prior.handoff, row.handoff);
