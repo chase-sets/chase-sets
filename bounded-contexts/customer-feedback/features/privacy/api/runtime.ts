@@ -1,6 +1,6 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { tryWithRowLease } from "@chase-sets/event-core-postgres/row-lease";
+import { tryWithRowLease, type RowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { createCsatInvitationRuntime } from "../../csat/api/runtime";
@@ -197,18 +197,24 @@ async function runRetentionBatch(
   const mode = batch.mode;
   const now = batch.now ?? new Date().toISOString();
   const batchLimit = Math.max(1, Math.min(batch.batchLimit ?? 100, 500));
-  // Each redaction commits on its own, so a row lease rather than one transaction admits a single batch.
+  // Each redaction commits on its own, so a row lease rather than one transaction admits a single batch. The batch's
+  // run writes go through the lease's fenced pool, so a batch that lost the lease cannot move the run cursor.
   const admitted = await tryWithRowLease(
     pool,
-    { table: customerFeedbackRetentionLeaseTable, key: "response-retention", ttlMs: retentionLeaseTtlMs },
+    {
+      table: customerFeedbackRetentionLeaseTable,
+      key: "response-retention",
+      ttlMs: retentionLeaseTtlMs,
+      legacySessionLockKey: "customer-feedback:response-retention",
+    },
     (lease) =>
       runAdmittedRetentionBatch(
-        pool,
+        lease.fencedPool(pool),
         invitations,
         policies,
         { runId, mode, now, batchLimit },
         context,
-        lease.throwIfLost,
+        lease,
       ),
   );
   if (!admitted.acquired) throw new Error("Customer Feedback response retention is already running.");
@@ -221,7 +227,7 @@ async function runAdmittedRetentionBatch(
   policies: Pick<PolicyRuntime, "resolvePolicy"> | undefined,
   batch: Readonly<{ runId: string; mode: CustomerFeedbackRetentionMode; now: string; batchLimit: number }>,
   context: EventStoreContext,
-  throwIfLeaseLost: () => void,
+  lease: RowLease,
 ): Promise<CustomerFeedbackRetentionBatchResult> {
   const { runId, mode, now, batchLimit } = batch;
   await db.query(
@@ -266,7 +272,9 @@ async function runAdmittedRetentionBatch(
       continue;
     }
     if (mode === "preview") continue;
-    throwIfLeaseLost();
+    // Redactions are idempotent per invitation; the server-side check keeps a batch that lost the lease from
+    // starting another.
+    await lease.confirm();
     try {
       await invitations.executePrivacyByInvitationId(
         candidate.invitation_id,
@@ -288,7 +296,6 @@ async function runAdmittedRetentionBatch(
 
   const cursorInvitationId = candidates.rows.at(-1)?.invitation_id ?? run.rows[0].cursor_invitation_id;
   const state = candidates.rows.length < batchLimit ? "completed" : "running";
-  throwIfLeaseLost();
   await db.query(
     `UPDATE customer_feedback_retention_runs
        SET cursor_invitation_id = $2,
@@ -298,8 +305,8 @@ async function runAdmittedRetentionBatch(
            held_count = held_count + $6,
            error_count = error_count + $7,
            state = $8,
-           updated_at = $9,
-           completed_at = CASE WHEN $8 = 'completed' THEN $9 ELSE NULL END
+           updated_at = $9::timestamptz,
+           completed_at = CASE WHEN $8 = 'completed' THEN $9::timestamptz ELSE NULL END
        WHERE run_id = $1`,
     [
       runId,

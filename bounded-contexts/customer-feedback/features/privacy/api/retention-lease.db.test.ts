@@ -8,6 +8,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { RowLeaseLostError } from "@chase-sets/event-core-postgres/row-lease";
 import { module as customerFeedbackModule } from "../../../index";
 import { customerFeedbackRetentionLeaseTable } from "../../csat/read-model/schema";
 import { customerFeedbackRetentionPolicy } from "../domain/policy";
@@ -117,6 +118,60 @@ describeDb("customer feedback response retention lease", { timeout: 30_000 }, ()
     expect(await leases()).toEqual([]);
     await expect(
       runtime().runRetentionBatch({ runId: "run-after-failure", mode: "execute", now }, context),
+    ).resolves.toMatchObject({ state: "completed" });
+  });
+
+  it("refuses the run update of a batch that resumes after another batch took over its lease", async () => {
+    const db = pools["customer-feedback"];
+    const entered = gate();
+    const finish = gate();
+    const stale = runtime(async () => {
+      entered.open();
+      await finish.opened;
+      return { value: customerFeedbackRetentionPolicy.defaultValue };
+    }).runRetentionBatch({ runId: "run-shared", mode: "execute", now }, context);
+    await entered.opened;
+    const later = "2026-07-15T00:00:00.000Z";
+    try {
+      await db.query(
+        `UPDATE ${customerFeedbackRetentionLeaseTable} SET expires_at = clock_timestamp() - interval '1 second'`,
+      );
+      await expect(
+        runtime().runRetentionBatch({ runId: "run-shared", mode: "execute", now: later }, context),
+      ).resolves.toMatchObject({ runId: "run-shared", state: "completed" });
+    } finally {
+      finish.open();
+    }
+    await expect(stale).rejects.toThrow(RowLeaseLostError);
+    expect(
+      (
+        await db.query<{ updated_at: string; completed_at: string }>(
+          `SELECT to_json(updated_at)#>>'{}' AS updated_at, to_json(completed_at)#>>'{}' AS completed_at
+           FROM customer_feedback_retention_runs WHERE run_id = 'run-shared'`,
+        )
+      ).rows.map((row) => [Date.parse(row.updated_at), Date.parse(row.completed_at)]),
+    ).toEqual([[Date.parse(later), Date.parse(later)]]);
+    expect(await leases()).toEqual([]);
+  });
+
+  it("refuses a batch while a batch of the previous release holds the session lock", async () => {
+    const legacy = await pools["customer-feedback"].connect();
+    const lockSql = (fn: string) => `SELECT ${fn}(hashtextextended('customer-feedback:response-retention', 0))`;
+    try {
+      await legacy.query(lockSql("pg_advisory_lock"));
+      await expect(
+        runtime().runRetentionBatch({ runId: "run-legacy", mode: "execute", now }, context),
+      ).rejects.toThrow("session advisory lock holder");
+      expect(
+        (await pools["customer-feedback"].query("SELECT run_id FROM customer_feedback_retention_runs")).rows,
+      ).toEqual([]);
+      expect(await leases()).toEqual([]);
+      await legacy.query(lockSql("pg_advisory_unlock"));
+    } finally {
+      legacy.release();
+    }
+    await expect(
+      runtime().runRetentionBatch({ runId: "run-legacy", mode: "execute", now }, context),
     ).resolves.toMatchObject({ state: "completed" });
   });
 

@@ -21,17 +21,22 @@ function retentionRuntime(input: {
   const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
     if (sql.includes("INSERT INTO customer_feedback_retention_leases"))
       return { rows: (input.acquired ?? true) ? [{ holder_id: values[1] }] : [] };
+    if (sql.includes("UPDATE customer_feedback_retention_leases")) return { rows: [{ holder_id: values[1] }] };
+    if (sql.includes("FOR SHARE")) return { rows: [{ owned: 1 }] };
+    if (sql.includes("pg_try_advisory_xact_lock")) return { rows: [{ free: true }] };
     if (sql.includes("SELECT cursor_invitation_id")) return { rows: [{ cursor_invitation_id: null }] };
     if (sql.includes("SELECT invitation_id, privacy_hold")) return { rows: [...input.candidates] };
     return { rows: [] };
   });
-  const pool = { query, connect: vi.fn() };
+  const release = vi.fn();
+  const pool = { query, connect: vi.fn(async () => ({ query, release })) };
   const runtime = createCustomerFeedbackPrivacyRuntime({
     pool: pool as never,
     db: pool as never,
     invitations: { executePrivacyByInvitationId } as never,
   });
-  return { runtime, executePrivacyByInvitationId, query, connect: pool.connect };
+  const statements = () => query.mock.calls.map(([sql]) => sql.replace(/\s+/g, " ").trim());
+  return { runtime, executePrivacyByInvitationId, query, connect: pool.connect, release, statements };
 }
 
 describe("Customer Feedback retention runtime", () => {
@@ -82,8 +87,27 @@ describe("Customer Feedback retention runtime", () => {
     ).rejects.toThrow("already running");
     expect(concurrent.query).toHaveBeenCalledOnce();
     expect(concurrent.connect).not.toHaveBeenCalled();
-    expect(active.connect).not.toHaveBeenCalled();
-    expect(active.query.mock.calls.at(-1)?.[0]).toContain("DELETE FROM customer_feedback_retention_leases");
+    // Only the run writes check out a client, each for one fenced transaction that it releases.
+    expect(active.connect).toHaveBeenCalledTimes(2);
+    expect(active.release).toHaveBeenCalledTimes(2);
+    const statements = active.statements();
+    const confirm = statements.findIndex((sql) => sql.startsWith("UPDATE customer_feedback_retention_leases"));
+    expect(confirm).toBeGreaterThan(-1);
+    expect(confirm).toBeLessThan(
+      statements.findIndex((sql) => sql.startsWith("UPDATE customer_feedback_retention_runs")),
+    );
+    const runUpdate = statements.findIndex((sql) => sql.startsWith("UPDATE customer_feedback_retention_runs"));
+    expect(statements.slice(runUpdate - 1, runUpdate + 4).map((sql) => sql.split(" ")[0])).toEqual([
+      "BEGIN",
+      "UPDATE",
+      "SELECT",
+      "SELECT",
+      "COMMIT",
+    ]);
+    expect(statements[runUpdate + 1]).toContain("FOR SHARE");
+    expect(statements[runUpdate + 2]).toContain("pg_try_advisory_xact_lock");
+    expect(statements[runUpdate]).toContain("updated_at = $9::timestamptz");
+    expect(statements.at(-1)).toContain("DELETE FROM customer_feedback_retention_leases");
   });
 
   it("records partial failures and advances the durable cursor for a bounded retry run", async () => {

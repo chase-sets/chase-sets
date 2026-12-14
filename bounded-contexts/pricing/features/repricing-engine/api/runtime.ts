@@ -5,7 +5,7 @@ import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-s
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { withRowLease } from "@chase-sets/event-core-postgres/row-lease";
+import { RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { moneyToCents } from "@chase-sets/primitives/money";
@@ -447,25 +447,37 @@ async function executeProductRound(
 ): Promise<RepricingEvaluationJobResult> {
   // Rounds commit intermediate writes and call Marketplace, so a row lease, not one transaction, admits a single
   // round per product. Admission precedes input/freeze reads and lasts through commands, state and facts.
+  const leaseKey = JSON.stringify(["pricing:product-round", job.payload.catalogItemId, job.payload.productId]);
   return withRowLease(
     deps.db,
     {
       table: pricingProductRoundLeaseTable,
-      key: JSON.stringify(["pricing:product-round", job.payload.catalogItemId, job.payload.productId]),
+      key: leaseKey,
       ttlMs: PRODUCT_ROUND_LEASE_TTL_MS,
       pollIntervalMs: PRODUCT_ROUND_LEASE_POLL_MS,
+      // The previous release held this key per session for a whole round.
+      legacySessionLockKey: leaseKey,
     },
     async (lease) => {
       await afterAdmission();
+      // Every round write commits only while this round still owns the lease, and none while a round of the
+      // previous release holds the product; this empty fenced transaction refuses such a round before any effect.
+      const db = lease.fencedPool(deps.db);
+      await withPgTransaction(db, async () => undefined);
+      const throwIfLeaseLost = () => {
+        input.throwIfLeaseLost?.();
+        lease.throwIfLost();
+      };
       return executeAdmittedProductRound(
-        deps,
+        { ...deps, db },
         factCodec,
         job,
         {
           ...input,
-          throwIfLeaseLost: () => {
-            input.throwIfLeaseLost?.();
-            lease.throwIfLost();
+          throwIfLeaseLost,
+          confirmLease: async () => {
+            throwIfLeaseLost();
+            await lease.confirm();
           },
         },
         policy,
@@ -481,6 +493,8 @@ async function executeAdmittedProductRound(
   input: Readonly<{
     marketplaceGatewayForAccount: (accountId: string) => RepricingMarketplaceGateway;
     throwIfLeaseLost?: () => void;
+    /** Confirms the product lease on the server; awaited immediately before each Marketplace call and fact append. */
+    confirmLease?: () => Promise<void>;
     afterRoundPlanned?: () => Promise<void>;
   }>,
   policy: RepricingEnginePolicyValue,
@@ -603,6 +617,7 @@ async function executeAdmittedProductRound(
           repauseCooldownListingIds.add(entry.listing.listingId);
           continue;
         }
+        await input.confirmLease?.();
         await gateway.pauseListing(entry.listing.listingId, {
           reason: "policy-input-missing",
           idempotencyKey: buildMarketplaceMutationIdempotencyKey(
@@ -656,6 +671,7 @@ async function executeAdmittedProductRound(
     if (updates.length === 0) {
       continue;
     }
+    await input.confirmLease?.();
     try {
       const result = await input.marketplaceGatewayForAccount(accountId).applyBulkListingPriceUpdates({ updates });
       result.items.forEach((outcome) => outcomesByListingId.set(outcome.listingId, outcome));
@@ -664,6 +680,7 @@ async function executeAdmittedProductRound(
           resumeEligibleListingIds.has(outcome.listingId) &&
           (outcome.outcome === "applied" || outcome.outcome === "no_op")
         ) {
+          await input.confirmLease?.();
           await input.marketplaceGatewayForAccount(accountId).publishListing(outcome.listingId, {
             idempotencyKey: buildMarketplaceMutationIdempotencyKey(
               job.payload.trigger.eventId,
@@ -677,6 +694,8 @@ async function executeAdmittedProductRound(
         }
       }
     } catch (error) {
+      // A lost product lease ends the round; it is never recorded as a Marketplace command error.
+      if (error instanceof RowLeaseLostError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       updates.forEach((update) =>
         outcomesByListingId.set(update.listingId, { listingId: update.listingId, outcome: "error", message }),
@@ -820,6 +839,7 @@ async function executeAdmittedProductRound(
           },
         }
       : fact;
+    await input.confirmLease?.();
     try {
       await deps.eventStore.appendToStream({
         streamId,
