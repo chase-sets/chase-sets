@@ -248,6 +248,26 @@ describe("row leases", () => {
     expect(lease.release).toHaveBeenCalledTimes(2);
   });
 
+  it("passes only plain reads through a fenced pool unfenced", async () => {
+    const lease = leaseDb();
+    const reads = ["SELECT updated_at FROM t", "  with x AS (SELECT 1) SELECT * FROM x"];
+    const writes = [
+      "WITH x AS (DELETE FROM t RETURNING 1) SELECT * FROM x",
+      "SELECT * FROM t FOR UPDATE",
+      "SELECT * FROM t FOR NO KEY UPDATE",
+      "SELECT * FROM t FOR SHARE",
+      "SELECT pg_notify('c', 'p')",
+      "SELECT nextval('s')",
+      "UPDATE t SET a = 1",
+    ];
+    await tryWithRowLease(lease.db, options, async (held) => {
+      const fenced = held.fencedPool(lease.pool);
+      for (const sql of [...reads, ...writes]) await fenced.query(sql);
+    });
+    expect(lease.kinds().filter((kind) => kind === "BEGIN")).toHaveLength(writes.length);
+    expect(lease.kinds().filter((kind) => kind === "COMMIT")).toHaveLength(writes.length);
+  });
+
   it("waits for a held lease and runs once the holder releases it", async () => {
     const lease = leaseDb();
     lease.hold("other-holder");
