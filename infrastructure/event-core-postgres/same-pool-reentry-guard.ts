@@ -43,8 +43,6 @@ export type SamePoolReentryAllowance = Readonly<{
 }>;
 
 const reentryIssue = "https://github.com/chase-sets/chase-sets/issues/12536";
-const knownProductionReentry = "Known production reentry, fix tracked in #12536.";
-const fixLaneAssigned = "A fix lane is assigned and removes this entry with the fix.";
 const listingRuntime = "bounded-contexts/marketplace/features/listings/api/runtime.ts";
 const draftConsumer = "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer.ts";
 const catalogSync =
@@ -106,7 +104,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   {
     sites: [{ path: "infrastructure/platform-runtime/agent-guardrails.ts", function: "resolveMandate" }],
     reason:
-      `${knownProductionReentry} The agent spend policy transaction resolves the grant mandate through the ` +
+      "Known production reentry: the agent spend policy transaction resolves the grant mandate through the " +
       "Postgres directory on the same control pool (platform-api wires both to pools.control; control pool size 3 in " +
       "production, 4 in staging), so it contends rather than deadlocks until more than size checkouts overlap.",
     issue: reentryIssue,
@@ -122,31 +120,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
     reason:
       "Accepted contention (item 6): Scope Sync Batch confirmation rereads Scrydex count sources through the Catalog " +
       "pool inside its reservation transaction.",
-    issue: reentryIssue,
-  },
-  {
-    sites: [
-      { path: "bounded-contexts/channels/features/connections/api/runtime.ts", function: "loadOwned" },
-      {
-        path: "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
-        function: "disconnectChannelConnectionInTransaction",
-      },
-    ],
-    reason:
-      `${knownProductionReentry} An in-transaction connection disconnect (eBay account deletion) loads the owned ` +
-      `connection through the Channels pool's event store while the caller's transaction is open. ${fixLaneAssigned}`,
-    issue: reentryIssue,
-  },
-  {
-    sites: [
-      {
-        path: "bounded-contexts/channels/features/ebay-account-deletion/tests/ebay-account-deletion-consumer-match.db.test.ts",
-      },
-      { path: "bounded-contexts/channels/features/connections/api/runtime.ts", function: "loadOwned" },
-    ],
-    reason:
-      "Test harness: the omitted-disconnect mutant stands in for the in-transaction disconnect with the same " +
-      "pool-backed owned load the production entry above covers. Update it with that fix.",
     issue: reentryIssue,
   },
   {
