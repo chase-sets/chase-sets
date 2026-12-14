@@ -90,6 +90,17 @@ export function categoryHostFingerprint(
   return line;
 }
 
+/**
+ * The most cascade refreshes one pass of each projection may commit beyond its
+ * events: the runner's chunk budget, which a dispatcher binding repeats.
+ */
+export const HOST_CASCADE_BUDGET: Readonly<Record<HostProjection, number>> = Object.freeze({
+  category: 0,
+  search: 500,
+});
+// A pass reads at most one page of events.
+const PAGE_LIMIT = 100;
+
 const APPLIED = {
   category: /^applied (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
   search: /^applied (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
@@ -104,7 +115,13 @@ function parseReply(frame: string, projection: HostProjection): ProjectionReply 
   const fencingToken = BigInt(match[2]!);
   const checkpoint = BigInt(match[3]!);
   const processed = Number(match[4]);
-  if (fencingToken > MAX_I64 || checkpoint > MAX_I64 || processed > 100 || BigInt(processed) > checkpoint)
+  const budget = HOST_CASCADE_BUDGET[projection];
+  if (
+    fencingToken > MAX_I64 ||
+    checkpoint > MAX_I64 ||
+    processed > PAGE_LIMIT + budget ||
+    BigInt(processed) > checkpoint + BigInt(budget)
+  )
     throw unavailable();
   return { kind: "applied", ownerId: match[1]!, fencingToken, checkpoint, processed };
 }

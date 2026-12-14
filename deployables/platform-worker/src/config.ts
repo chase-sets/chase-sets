@@ -276,6 +276,7 @@ export function loadConfig(): PlatformWorkerConfig {
   });
 
   const port = Number(process.env.PORT ?? 6183);
+  const discoveryCategoryHost = loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST);
   const easyPostApiKey = getOptionalEnv("EASYPOST_API_KEY");
   const googleMerchantSyncEnabled = getBooleanEnv("GOOGLE_MERCHANT_SYNC_ENABLED", false);
   const googleMerchantDryRun = getBooleanEnv("GOOGLE_MERCHANT_DRY_RUN", true);
@@ -495,11 +496,8 @@ export function loadConfig(): PlatformWorkerConfig {
       failureBackoffMaxMs: getPositiveNumberEnv("WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS", 60_000),
     },
     projectionWakeDisabledProjections: getProjectionKeyListEnv("WORKER_WAKE_DISABLED_PROJECTIONS"),
-    discoveryCategoryHost: loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST),
-    discoverySearchHost: loadDiscoverySearchHostMode(
-      process.env.WORKER_DISCOVERY_SEARCH_HOST,
-      loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST),
-    ),
+    discoveryCategoryHost,
+    discoverySearchHost: loadDiscoverySearchHostMode(process.env.WORKER_DISCOVERY_SEARCH_HOST, discoveryCategoryHost),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
     paymentDeadlineSweepIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_DEADLINE_SWEEP_INTERVAL_MS", 60_000),

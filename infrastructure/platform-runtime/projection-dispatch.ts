@@ -18,6 +18,12 @@ export type ProjectionBinding = Readonly<{
   checkpointKey: string;
   order: number;
   eventTypes: readonly string[];
+  /**
+   * The most cascade refreshes one pass may commit without moving the checkpoint
+   * (the group's `projectionCascadeChunkSize`). Absent for a group that does not
+   * cascade.
+   */
+  cascadeBudget?: number;
 }>;
 
 function refuse(): never {
@@ -96,6 +102,8 @@ export function createProjectionDispatch(
   const { port, publish } = input;
   const binding = Object.freeze({ ...input.binding, eventTypes: Object.freeze([...input.binding.eventTypes]) });
   if (input.host.build === "unversioned" && input.host.allowUnversioned !== true) refuse();
+  const budget = binding.cascadeBudget;
+  if (budget !== undefined && !(Number.isSafeInteger(budget) && budget > 0)) refuse();
   // Derived from the same binding assertBound checks, so the host is held to the
   // replay contract of the TypeScript group it replaces.
   let fingerprint: string;
@@ -139,6 +147,7 @@ export function createProjectionDispatch(
       subscription.subscriptionVersion !== binding.subscriptionVersion ||
       subscription.checkpointKey !== binding.checkpointKey ||
       subscription.order !== binding.order ||
+      subscription.projectionCascadeChunkSize !== binding.cascadeBudget ||
       subscription.streamPrefixes?.length ||
       subscription.inlineApply ||
       !binding.eventTypes.length ||
@@ -259,15 +268,16 @@ export function createProjectionDispatch(
     check();
     if (reply.kind === "contended") return { kind: "contended" as const, before, after, processed: 0 };
     // A new acquisition always outranks the durable writer fence, even across a
-    // dispatcher restart. This group does not cascade: each processed event
-    // occupies its own position in (before, after].
+    // dispatcher restart. Each processed event occupies its own position in
+    // (before, after]; a cascading group may also have committed up to its budget
+    // of refreshes for the event it stopped at, without moving the checkpoint.
     const priorToken = before.writer.token === null ? 0n : BigInt(before.writer.token);
     if (
       reply.kind !== "applied" ||
       reply.checkpoint !== after.position ||
       reply.fencingToken <= lastToken ||
       reply.fencingToken <= priorToken ||
-      BigInt(reply.processed) > after.position - before.position ||
+      BigInt(reply.processed) > after.position - before.position + BigInt(binding.cascadeBudget ?? 0) ||
       (after.position > before.position &&
         (after.writer.owner !== reply.ownerId || after.writer.token !== String(reply.fencingToken)))
     )

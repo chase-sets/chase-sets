@@ -12,6 +12,7 @@ import {
   collectWorkerRunners,
   createCategoryProjectionSocket,
   createProjectionSocket,
+  HOST_CASCADE_BUDGET,
   type ProjectionDispatch,
   createDurableJobLaneRunners,
   createWorkerRunnerLeaseName,
@@ -315,6 +316,39 @@ describe("native projection transport", () => {
         } finally {
           connect.mockRestore();
         }
+      }
+    }
+  });
+  it("bounds each receipt's processed count by a page plus that projection's cascade budget", async () => {
+    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500 });
+    const search = "native-search-" + "b".repeat(32);
+    for (const [projection, ownerId, receipt, accepted] of [
+      ["category", owner, "200 100", true],
+      ["category", owner, "200 101", false],
+      // Processed never exceeds the checkpoint for a group without cascades.
+      ["category", owner, "3 4", false],
+      ["search", search, "1000 600", true],
+      ["search", search, "1000 601", false],
+      // A first chunk may commit before any checkpoint exists.
+      ["search", search, "0 500", true],
+      ["search", search, "0 501", false],
+    ] as const) {
+      const { connect, peer } = socket();
+      try {
+        const pass = createProjectionSocket("/private/fixture.sock", projection).run(
+          hostLine,
+          new AbortController().signal,
+        );
+        peer.push(`applied ${ownerId} 2 ${receipt}\n`);
+        peer.push(null);
+        if (accepted)
+          await expect(pass, receipt).resolves.toMatchObject({
+            kind: "applied",
+            processed: Number(receipt.split(" ")[1]),
+          });
+        else await expect(pass, receipt).rejects.toThrow("unavailable");
+      } finally {
+        connect.mockRestore();
       }
     }
   });

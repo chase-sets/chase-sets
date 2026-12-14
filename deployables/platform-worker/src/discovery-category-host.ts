@@ -72,6 +72,8 @@ export const DISCOVERY_SEARCH_PROJECTION_BINDING: ProjectionBinding = Object.fre
   subscriptionVersion: 9,
   checkpointKey: "discovery-search-item-projection:catalog:v9",
   order: 10,
+  // A pass may stop partway through one event's cascade, committing up to one chunk.
+  cascadeBudget: 500,
   eventTypes: Object.freeze([
     "catalog.category.created",
     "catalog.category.revised",
@@ -328,7 +330,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const holdUntilReady = async (current: ChildProcess, end: () => Promise<void>) => {
     const deadline = Date.now() + readyTimeoutMs;
     while (!stopping && child === current) {
-      if ((await stat(socket).catch(() => undefined))?.isSocket()) break;
+      if (await bound()) break;
       if (Date.now() >= deadline) {
         current.kill("SIGKILL");
         break;
@@ -395,7 +397,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     async waitForSocket(timeoutMs: number) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline && !stopping) {
-        if ((await stat(socket).catch(() => undefined))?.isSocket()) return true;
+        if (await bound()) return true;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       return false;
@@ -574,6 +576,9 @@ export function createHostAdmission(
   let exitedDuringPass = false;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
   let unansweredTimer: ReturnType<typeof setTimeout> | undefined;
+  // Settles when this worker's admitted pass ends, so a pass for the host's other
+  // projection takes the next turn instead of backing off behind a backlog.
+  let localPassEnded: { promise: Promise<void>; resolve: () => void } | undefined;
   // Every change to the lease and busy state runs in order.
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(step: () => Promise<T>): Promise<T> => {
@@ -606,6 +611,8 @@ export function createHostAdmission(
   };
   const release = async () => {
     busy = "idle";
+    localPassEnded?.resolve();
+    localPassEnded = undefined;
     clearTimeout(unansweredTimer);
     clearTimeout(renewTimer);
     const held = lease;
@@ -615,15 +622,41 @@ export function createHostAdmission(
 
   return {
     async pass<T>(signal: AbortSignal, work: () => Promise<T>): Promise<HostAdmissionResult<T>> {
-      const admitted = await serial(async () => {
-        if (busy !== "idle" || signal.aborted) return false;
-        // A probe that cannot answer does not hold passes back.
-        if (await startWaiting().catch(() => false)) return false;
-        if (!(await acquire())) return false;
-        busy = "pass";
-        exitedDuringPass = false;
-        return true;
-      });
+      type Attempt = boolean | Readonly<{ after: Promise<void> }>;
+      const attempt = () =>
+        serial(async (): Promise<Attempt> => {
+          if (signal.aborted) return false;
+          // Another projection's pass in this worker: take the next turn once it ends.
+          if (busy === "pass" && localPassEnded) return { after: localPassEnded.promise };
+          if (busy !== "idle") return false;
+          // A probe that cannot answer does not hold passes back.
+          if (await startWaiting().catch(() => false)) return false;
+          if (!(await acquire())) return false;
+          busy = "pass";
+          exitedDuringPass = false;
+          let resolve!: () => void;
+          const promise = new Promise<void>((done) => {
+            resolve = done;
+          });
+          localPassEnded = { promise, resolve };
+          return true;
+        });
+      let first = await attempt();
+      if (typeof first !== "boolean") {
+        const { after } = first;
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            signal.removeEventListener("abort", done);
+            resolve();
+          };
+          signal.addEventListener("abort", done, { once: true });
+          void after.then(done);
+        });
+        // One more attempt only: a pass that ends unanswered, or another
+        // replica's, still reports contention.
+        first = await attempt();
+      }
+      const admitted = first === true;
       if (!admitted) {
         if (signal.aborted) throw new Error("Discovery category host admission cancelled.");
         return { admitted: false };
@@ -647,6 +680,9 @@ export function createHostAdmission(
             return;
           }
           busy = "unanswered";
+          // The waiting pass then reports contention rather than wait out this one.
+          localPassEnded?.resolve();
+          localPassEnded = undefined;
           unansweredTimer = setTimeout(() => {
             void serial(async () => {
               if (busy === "unanswered") await release();
