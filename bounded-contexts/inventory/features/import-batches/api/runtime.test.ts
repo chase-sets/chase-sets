@@ -190,6 +190,7 @@ class ImportBatchDb implements PgQueryable {
   public readonly locations = new Map<string, StoredLocation>();
   public readonly items = new Map<string, StoredInventoryItem>();
   public accountSkuMappings: StoredAccountSkuMapping[] = [];
+  public channelSkuLinks: Array<Record<string, unknown> & { account_id: string; sku_id: string }> = [];
   private resolveWrites = 0;
 
   public async query<Row = Record<string, unknown>>(
@@ -197,6 +198,13 @@ class ImportBatchDb implements PgQueryable {
     values: readonly unknown[] = [],
   ): Promise<PgQueryResult<Row>> {
     this.queries.push({ sql, values });
+
+    if (sql.includes("FROM inventory_channel_sku_links")) {
+      const rows = this.channelSkuLinks.filter(
+        (link) => link.account_id === String(values[0]) && link.sku_id === String(values[1]),
+      );
+      return this.result(rows as Row[]);
+    }
 
     if (sql.includes("FROM inventory_import_account_sku_mappings")) {
       const accountId = String(values[0]);
@@ -2299,6 +2307,77 @@ describe("inventory import batch runtime", () => {
       listing_price_amount: null,
       listing_quantity_cap: null,
     });
+  });
+
+  it("stocks Live SKUs through the seller's own link and holds unresolved ones out with a plain reason", async () => {
+    const db = dbWithLocations();
+    const link = (accountId: string, skuId: string, fields: Record<string, unknown>) => ({
+      account_id: accountId,
+      provider_key: "tcgplayer",
+      sku_id: skuId,
+      connection_id: "conn_1",
+      evidence_digest: "0".repeat(64),
+      listing: {},
+      reason: null,
+      facts: null,
+      catalog_item_id: null,
+      dimension_id: null,
+      selected_options: [],
+      product_id: null,
+      seller_selection: [],
+      ignored: false,
+      attempts: 1,
+      revision: 2,
+      ...fields,
+    });
+    const linked = { state: "matched", catalog_item_id: "cat_linked", product_id: "cat_linked::condition:near_mint" };
+    db.channelSkuLinks = [
+      link("acc_1", "12345", { ...linked, selected_options: [{ dimensionId: "condition", optionId: "near_mint" }] }),
+      link("acc_1", "54321", { state: "needs-you", reason: "choose-printing", catalog_item_id: "cat_sku" }),
+      link("acc_1", "77777", { ...linked, ignored: true }),
+      link("acc_other", "88888", linked),
+      link("acc_1", "66666", { state: "matching" }),
+    ];
+    const catalog = catalogServices();
+    const services = runtime(db, [], [], [], {
+      ...catalog,
+      // A global SKU reference exists for every row; the account's own link still decides.
+      getExternalProductReference: async (providerKey, key) => ({
+        provider_key: providerKey,
+        external_key: key,
+        catalog_item_id: "cat_sku",
+        selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
+        updated_at: now,
+      }),
+    });
+    const header =
+      "TCGplayer Id,Product Line,Set Name,Product Name,Title,Number,Rarity,Condition,TCG Market Price,TCG Direct Low,TCG Low Price With Shipping,TCG Low Price,Total Quantity,Add to Quantity,TCG Marketplace Price,Photo URL";
+    const batch = await services.createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        sourceKey: "tcgplayer-csv",
+        defaultStorageLocationId: "loc_active",
+        csvText: [
+          header,
+          ...["12345", "54321", "77777", "88888", "66666"].map(
+            (sku) => `${sku},Game,Set,Card,,1,Rare,Near Mint,1.00,,,1.00,2,0,1.00,`,
+          ),
+        ].join("\n"),
+      },
+      context,
+    );
+
+    expect(batch.rows.map((row) => [row.status, row.product_id])).toEqual([
+      ["accepted", "cat_linked::condition:near_mint"],
+      ["rejected", null],
+      ["rejected", null],
+      ["accepted", "cat_sku::condition:near_mint"],
+      ["accepted", "cat_sku::condition:near_mint"],
+    ]);
+    // The plain reason leads; the import's generic unresolved-row message follows it.
+    expect(batch.rows[1]?.validation_errors?.[0]).toBe("Confirm which printing this is to stock it.");
+    expect(batch.rows[2]?.validation_errors?.[0]).toBe("You chose to ignore this item, so it isn't stocked.");
+    expect(batch.rows[1]).toMatchObject({ resolution_status: "unresolved", catalog_item_id: null });
   });
 
   it("does not apply a Live balance or its pending delta as an additive import", () => {

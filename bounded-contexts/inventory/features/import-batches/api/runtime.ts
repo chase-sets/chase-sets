@@ -80,6 +80,8 @@ import {
   type InventorySavedListImportBatchHandoff,
 } from "./saved-list-import";
 import { validateImportProduct } from "../domain/product-validation";
+import { channelSkuHeldMessage } from "../../channel-sku-links/domain/seller-copy";
+import { readChannelSkuLink } from "../../channel-sku-links/read-model/store";
 import {
   prepareInventoryImportSnapshot,
   stageInventoryImportSnapshot,
@@ -956,6 +958,25 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
             break;
           }
           continue;
+        }
+
+        // The seller's own SKU link is exact and account scoped; a held SKU stops here rather than
+        // falling through to a looser reference that could stock the wrong printing or language.
+        const channelSkuId =
+          candidate.providerKey === "tcgplayer" && /^sku:[1-9]\d{0,15}$/.test(candidate.externalKey)
+            ? candidate.externalKey.slice("sku:".length)
+            : null;
+        const channelSku = channelSkuId ? await readChannelSkuLink(deps.db, { accountId, skuId: channelSkuId }) : null;
+        if (channelSku && (channelSku.state !== "matching" || channelSku.ignored)) {
+          externalReference = candidate;
+          if (channelSku.state === "matched" && !channelSku.ignored && channelSku.catalogItemId) {
+            catalogItemId = channelSku.catalogItemId;
+            selectedOptions = channelSku.selectedOptions;
+            resolutionStatus = "resolved";
+          } else {
+            resolutionError = channelSkuHeldMessage(channelSku.ignored ? "ignored" : (channelSku.reason ?? ""));
+          }
+          break;
         }
 
         if (candidate.targetIntent !== "catalog-item-reference") {

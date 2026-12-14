@@ -1,0 +1,79 @@
+import { Hono } from "hono";
+import { describe, expect, it, vi } from "vitest";
+import type { InventoryApiEnv } from "../../../api";
+import { inventoryChannelSkuLinkRoutes } from "./route";
+import type { InventoryChannelSkuLinkServices } from "./runtime";
+
+function app(services: Partial<InventoryChannelSkuLinkServices>) {
+  const root = new Hono<InventoryApiEnv>();
+  root.use("*", async (c, next) => {
+    c.set("actor", { accountId: "account-synthetic", permissions: ["inventory.view", "inventory.manage"] });
+    await next();
+  });
+  root.route("/channel-skus", inventoryChannelSkuLinkRoutes(services as InventoryChannelSkuLinkServices));
+  return root;
+}
+
+function post(body: unknown) {
+  return { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+}
+
+describe("channel SKU review HTTP route", () => {
+  it("returns the committed revision so the screen can act again without trusting a stale read", async () => {
+    const answer = vi.fn(async () => ({ kind: "answered" as const, state: "matched" as const, revision: 4 }));
+    const setIgnored = vi.fn(async () => ({ kind: "saved" as const, ignored: true, revision: 7 }));
+    const routes = app({ answer, setIgnored } as never);
+
+    const answered = await routes.request(
+      "/channel-skus/tcgplayer/7001002/answer",
+      post({ optionId: "opt_holo", revision: 3 }),
+    );
+    expect(answered.status).toBe(200);
+    expect(await answered.json()).toEqual({ kind: "answered", state: "matched", revision: 4 });
+    expect(answer).toHaveBeenCalledWith({
+      accountId: "account-synthetic",
+      skuId: "7001002",
+      revision: 3,
+      optionId: "opt_holo",
+    });
+
+    const ignored = await routes.request(
+      "/channel-skus/tcgplayer/7001003/ignore",
+      post({ ignored: true, revision: 6 }),
+    );
+    expect(ignored.status).toBe(200);
+    expect(await ignored.json()).toEqual({ kind: "saved", ignored: true, revision: 7 });
+  });
+
+  it("refuses stale or malformed commands without exposing internal states", async () => {
+    const answer = vi.fn(async () => ({ kind: "refused" as const, reason: "changed" as const }));
+    const routes = app({ answer } as never);
+
+    const stale = await routes.request("/channel-skus/tcgplayer/7001002/answer", post({ optionId: "o", revision: 1 }));
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: "channel_sku_refused" }, reason: "changed" });
+
+    const malformed = await routes.request("/channel-skus/tcgplayer/7001002/answer", post({ optionId: 1 }));
+    expect(malformed.status).toBe(400);
+    expect(answer).toHaveBeenCalledTimes(1);
+
+    const badGroup = await routes.request("/channel-skus/items?group=matching");
+    expect(badGroup.status).toBe(400);
+  });
+
+  it("reads the summary and pages a group for the signed-in account only", async () => {
+    const readReview = vi.fn(async () => ({ status: "all-set" }));
+    const readReviewItems = vi.fn(async () => ({ items: [], nextCursor: null }));
+    const routes = app({ readReview, readReviewItems } as never);
+
+    expect(await (await routes.request("/channel-skus")).json()).toEqual({ review: { status: "all-set" } });
+    expect(readReview).toHaveBeenCalledWith({ accountId: "account-synthetic" });
+    await routes.request("/channel-skus/items?group=excluded&cursor=7001003&limit=5");
+    expect(readReviewItems).toHaveBeenCalledWith({
+      accountId: "account-synthetic",
+      group: "excluded",
+      cursor: "7001003",
+      limit: 5,
+    });
+  });
+});

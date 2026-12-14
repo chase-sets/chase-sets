@@ -10,6 +10,10 @@ import {
   createInventoryChannelStockAllocationRuntime,
   type InventoryChannelStockAllocationServices,
 } from "../../features/channel-allocations/api/runtime";
+import {
+  createInventoryChannelSkuLinkRuntime,
+  type InventoryChannelSkuLinkServices,
+} from "../../features/channel-sku-links/api/runtime";
 import { createInventoryHoldRuntime } from "../../features/holds/api/runtime";
 import {
   createInventoryHoldCleanupAuthority,
@@ -61,6 +65,8 @@ export type InventoryServices = Readonly<{
   holdCollisions: ReturnType<typeof createInventoryHoldCollisionRuntime>;
   channelSales: InventoryExternalChannelSaleServices;
   channelStockAllocations: InventoryChannelStockAllocationServices;
+  /** Account-scoped channel SKU links to exact Catalog Products, and the seller's review of them. */
+  channelSkuLinks: InventoryChannelSkuLinkServices;
   reservations: ReturnType<typeof createInventoryReservationRuntime>;
   restockDecisions: ReturnType<typeof createRestockDecisionRuntime>;
   recoveredItems: ReturnType<typeof createRecoveredItemRuntime>;
@@ -185,6 +191,7 @@ export function createInventoryServices(
   const holdCollisions = recoverInventoryReductions(rawHoldCollisions, mutations);
   const channelSales = createInventoryExternalChannelSaleRuntime(deps, rawHoldCollisions);
   const channelStockAllocations = createInventoryChannelStockAllocationRuntime(deps);
+  const channelSkuLinks = createInventoryChannelSkuLinkRuntime({ db, catalogItems });
   const restockDecisions = recoverRestockDecisions(createRestockDecisionRuntime(deps, pendingItems), mutations);
   const recoveredItems = createRecoveredItemRuntime(deps);
 
@@ -200,6 +207,7 @@ export function createInventoryServices(
     holdCollisions,
     channelSales,
     channelStockAllocations,
+    channelSkuLinks,
     reservations,
     restockDecisions,
     recoveredItems,

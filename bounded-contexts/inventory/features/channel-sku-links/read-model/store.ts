@@ -1,0 +1,298 @@
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
+import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
+
+export type ChannelSkuLinkState = "matching" | "matched" | "needs-you" | "excluded";
+export type ChannelSkuListing = Readonly<{
+  productLine: string;
+  setName: string;
+  productName: string;
+  number: string;
+  condition: string;
+}>;
+
+export type ChannelSkuLinkRow = Readonly<{
+  accountId: string;
+  providerKey: "tcgplayer";
+  skuId: string;
+  connectionId: string;
+  evidenceDigest: string;
+  listing: ChannelSkuListing;
+  state: ChannelSkuLinkState;
+  reason: string | null;
+  facts: TcgplayerSkuFacts | null;
+  catalogItemId: string | null;
+  dimensionId: string | null;
+  selectedOptions: readonly InventorySelectedOptionEntry[];
+  productId: string | null;
+  sellerSelection: readonly InventorySelectedOptionEntry[];
+  ignored: boolean;
+  attempts: number;
+  revision: number;
+}>;
+
+type RawRow = Readonly<{
+  account_id: string;
+  provider_key: "tcgplayer";
+  sku_id: string;
+  connection_id: string;
+  evidence_digest: string;
+  listing: ChannelSkuListing;
+  state: ChannelSkuLinkState;
+  reason: string | null;
+  facts: TcgplayerSkuFacts | null;
+  catalog_item_id: string | null;
+  dimension_id: string | null;
+  selected_options: InventorySelectedOptionEntry[] | null;
+  product_id: string | null;
+  seller_selection: InventorySelectedOptionEntry[] | null;
+  ignored: boolean;
+  attempts: number;
+  revision: string | number;
+}>;
+
+const columns = `account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, reason, facts,
+  catalog_item_id, dimension_id, selected_options, product_id, seller_selection, ignored, attempts, revision`;
+
+function toRow(row: RawRow): ChannelSkuLinkRow {
+  return {
+    accountId: row.account_id,
+    providerKey: row.provider_key,
+    skuId: row.sku_id,
+    connectionId: row.connection_id,
+    evidenceDigest: row.evidence_digest,
+    listing: row.listing,
+    state: row.state,
+    reason: row.reason,
+    facts: row.facts,
+    catalogItemId: row.catalog_item_id,
+    dimensionId: row.dimension_id,
+    selectedOptions: row.selected_options ?? [],
+    productId: row.product_id,
+    sellerSelection: row.seller_selection ?? [],
+    ignored: row.ignored,
+    attempts: Number(row.attempts),
+    revision: Number(row.revision),
+  };
+}
+
+/**
+ * Opens matching work for SKUs that are new or whose row evidence changed. An unchanged SKU keeps
+ * its link, answers and attempt history, so each SKU is enriched once per distinct evidence.
+ * A changed SKU drops the seller's earlier answers (they answered a different listing) but keeps
+ * an explicit ignore.
+ */
+export async function openChannelSkuLinks(
+  db: PgQueryable,
+  input: Readonly<{
+    accountId: string;
+    connectionId: string;
+    skus: readonly Readonly<{ skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>[];
+    now: string;
+  }>,
+): Promise<number> {
+  if (input.skus.length === 0) return 0;
+  const result = await db.query<{ sku_id: string }>(
+    `INSERT INTO inventory_channel_sku_links AS link
+       (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
+     SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching', $4, $4
+     FROM jsonb_to_recordset($3::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb)
+     ON CONFLICT (account_id, provider_key, sku_id) DO UPDATE SET
+       connection_id = EXCLUDED.connection_id,
+       evidence_digest = EXCLUDED.evidence_digest,
+       listing = EXCLUDED.listing,
+       state = 'matching', reason = NULL, facts = NULL, catalog_item_id = NULL, dimension_id = NULL,
+       selected_options = '[]'::jsonb, product_id = NULL, seller_selection = '[]'::jsonb,
+       attempts = 0, next_attempt_at = EXCLUDED.next_attempt_at,
+       revision = link.revision + 1, updated_at = EXCLUDED.updated_at
+     WHERE link.evidence_digest <> EXCLUDED.evidence_digest
+     RETURNING sku_id`,
+    [
+      input.accountId,
+      input.connectionId,
+      JSON.stringify(
+        input.skus.map((sku) => ({ sku_id: sku.skuId, evidence_digest: sku.evidenceDigest, listing: sku.listing })),
+      ),
+      input.now,
+    ],
+  );
+  return result.rows.length;
+}
+
+/**
+ * Hands out due matching work and pushes each SKU's next attempt past the lease, so a lost
+ * connector response is retried after the lease instead of being dispatched twice at once.
+ */
+export async function claimDueChannelSkuLinks(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; connectionId: string; limit: number; leaseUntil: string; now: string }>,
+): Promise<readonly ChannelSkuLinkRow[]> {
+  const result = await db.query<RawRow>(
+    `UPDATE inventory_channel_sku_links AS link
+     SET attempts = link.attempts + 1, next_attempt_at = $4, updated_at = $5
+     FROM (
+       SELECT account_id, provider_key, sku_id FROM inventory_channel_sku_links
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND connection_id = $2
+         AND state = 'matching' AND NOT ignored AND next_attempt_at <= $5
+       ORDER BY next_attempt_at, length(sku_id), sku_id
+       LIMIT $3
+       FOR UPDATE SKIP LOCKED
+     ) AS due
+     WHERE link.account_id = due.account_id AND link.provider_key = due.provider_key AND link.sku_id = due.sku_id
+     RETURNING link.*`,
+    [input.accountId, input.connectionId, input.limit, input.leaseUntil, input.now],
+  );
+  return result.rows.map(toRow).sort((left, right) => compareSku(left.skuId, right.skuId));
+}
+
+export async function readChannelSkuLink(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; skuId: string }>,
+): Promise<ChannelSkuLinkRow | null> {
+  const result = await db.query<RawRow>(
+    `SELECT ${columns} FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2`,
+    [input.accountId, input.skuId],
+  );
+  return result.rows[0] ? toRow(result.rows[0]) : null;
+}
+
+export type ChannelSkuLinkWrite =
+  | Readonly<{
+      state: "matched";
+      facts: TcgplayerSkuFacts;
+      catalogItemId: string;
+      productId: string;
+      selectedOptions: readonly InventorySelectedOptionEntry[];
+    }>
+  | Readonly<{
+      state: "needs-you";
+      facts: TcgplayerSkuFacts;
+      reason: string;
+      catalogItemId: string;
+      dimensionId: string;
+      selectedOptions: readonly InventorySelectedOptionEntry[];
+    }>
+  | Readonly<{ state: "excluded"; facts: TcgplayerSkuFacts | null; reason: string }>;
+
+/**
+ * Writes a resolution only over the exact revision it was computed from, so a concurrent changed
+ * export or seller answer wins and this result is dropped rather than applied to stale evidence.
+ */
+export async function writeChannelSkuResolution(
+  db: PgQueryable,
+  input: Readonly<{
+    accountId: string;
+    skuId: string;
+    revision: number;
+    write: ChannelSkuLinkWrite;
+    sellerSelection?: readonly InventorySelectedOptionEntry[];
+    now: string;
+  }>,
+): Promise<boolean> {
+  const { write } = input;
+  const result = await db.query(
+    `UPDATE inventory_channel_sku_links SET
+       state = $4, reason = $5, facts = $6::jsonb, catalog_item_id = $7, dimension_id = $8,
+       selected_options = $9::jsonb, product_id = $10,
+       seller_selection = COALESCE($11::jsonb, seller_selection),
+       revision = revision + 1, updated_at = $12
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3`,
+    [
+      input.accountId,
+      input.skuId,
+      input.revision,
+      write.state,
+      write.state === "matched" ? null : write.reason,
+      write.facts === null ? null : JSON.stringify(write.facts),
+      write.state === "excluded" ? null : write.catalogItemId,
+      write.state === "needs-you" ? write.dimensionId : null,
+      JSON.stringify(write.state === "excluded" ? [] : write.selectedOptions),
+      write.state === "matched" ? write.productId : null,
+      input.sellerSelection ? JSON.stringify(input.sellerSelection) : null,
+      input.now,
+    ],
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
+/** An incomplete attempt stays matching and becomes due again after `retryAt`. */
+export async function deferChannelSkuLink(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; skuId: string; revision: number; retryAt: string; now: string }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE inventory_channel_sku_links SET next_attempt_at = $4, revision = revision + 1, updated_at = $5
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3 AND state = 'matching'`,
+    [input.accountId, input.skuId, input.revision, input.retryAt, input.now],
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
+export async function setChannelSkuLinkIgnored(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; skuId: string; revision: number; ignored: boolean; now: string }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE inventory_channel_sku_links SET ignored = $4, revision = revision + 1, updated_at = $5
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3`,
+    [input.accountId, input.skuId, input.revision, input.ignored, input.now],
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
+export type ChannelSkuLinkCounts = Readonly<{ matched: number; needsYou: number; excluded: number; matching: number }>;
+
+export async function countChannelSkuLinks(db: PgQueryable, accountId: string): Promise<ChannelSkuLinkCounts> {
+  const result = await db.query<{ matched: string; needs_you: string; excluded: string; matching: string }>(
+    `SELECT
+       count(*) FILTER (WHERE state = 'matched' AND NOT ignored) AS matched,
+       count(*) FILTER (WHERE state = 'needs-you' AND NOT ignored) AS needs_you,
+       count(*) FILTER (WHERE state = 'excluded' OR ignored) AS excluded,
+       count(*) FILTER (WHERE state = 'matching' AND NOT ignored) AS matching
+     FROM inventory_channel_sku_links WHERE account_id = $1`,
+    [accountId],
+  );
+  const row = result.rows[0];
+  return {
+    matched: Number(row?.matched ?? 0),
+    needsYou: Number(row?.needs_you ?? 0),
+    excluded: Number(row?.excluded ?? 0),
+    matching: Number(row?.matching ?? 0),
+  };
+}
+
+export async function listChannelSkuLinks(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; group: "needs-you" | "excluded"; after: string | null; limit: number }>,
+): Promise<readonly ChannelSkuLinkRow[]> {
+  const result = await db.query<RawRow>(
+    `SELECT ${columns} FROM inventory_channel_sku_links
+     WHERE account_id = $1
+       AND (CASE WHEN $2::text = 'needs-you' THEN state = 'needs-you' AND NOT ignored ELSE state = 'excluded' OR ignored END)
+       AND ($3::text IS NULL OR (length(sku_id), sku_id) > (length($3::text), $3::text))
+     ORDER BY length(sku_id), sku_id
+     LIMIT $4`,
+    [input.accountId, input.group, input.after, input.limit],
+  );
+  return result.rows.map(toRow);
+}
+
+/** Only matched, un-ignored links count as managed supply; every other state is held out. */
+export async function readMatchedChannelSkuLinks(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; skuIds: readonly string[] }>,
+): Promise<readonly ChannelSkuLinkRow[]> {
+  if (input.skuIds.length === 0) return [];
+  const result = await db.query<RawRow>(
+    `SELECT ${columns} FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+       AND state = 'matched' AND NOT ignored`,
+    [input.accountId, [...input.skuIds]],
+  );
+  return result.rows.map(toRow);
+}
+
+function compareSku(left: string, right: string): number {
+  return left.length - right.length || (left < right ? -1 : left > right ? 1 : 0);
+}
