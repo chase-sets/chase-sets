@@ -7,7 +7,10 @@ import {
   goalListing,
   goalSnapshot,
   parityCurve,
+  typicalFeeTerms,
 } from "../../features/repricing-engine/tests/curve-objective-fixture";
+import { resolvedGoalEconomics } from "../../features/repricing-policies/tests/fixtures/goal-economics";
+import { toGoalCurveViews } from "../../features/repricing-policies/domain/goals/curve-math";
 import {
   resolveRepricingGuardrail,
   type RepricingGuardrail,
@@ -29,7 +32,7 @@ vi.mock("../../features/repricing-policies/domain/guardrails/registry", async (i
 });
 
 type GuardrailScenario = Readonly<{
-  parameters: Readonly<Record<string, number>>;
+  parameters: GuardrailContext["parameters"];
   /** Evidence under which the kind acts, and evidence under which it stays inert. */
   hit: GuardrailContext;
   miss: GuardrailContext;
@@ -60,8 +63,44 @@ const hopelessCurve = (hopeless: boolean): GuardrailContext["curve"] => ({
   ],
 });
 
+const shippingParameters = { thresholdsCents: [900], netCostCents: [0, 100], minimumSamples: 20, rangeBps: 1000 };
+const economics = resolvedGoalEconomics(typicalFeeTerms, 0);
+const baskets = {
+  sellerAccountId: "acc_goal",
+  currencyCode: "USD",
+  version: "basket-v1",
+  samples: [{ unitCents: 900, remainingCents: 0, units: 20 }],
+};
+const shipping = {
+  baskets,
+  economics: economics.availability === "resolved" ? economics : null,
+  curve: toGoalCurveViews(parityCurve.points),
+  curveVersion: parityCurve.version,
+  economicsRevision: "economics-v1",
+};
+
 /** Keyed by every authorable kind, so a new kind does not compile until it declares its scenario. */
 const scenarios = {
+  "shipping-threshold-snap": {
+    parameters: shippingParameters,
+    hit: context({ parameters: shippingParameters, targetCents: 900n, shipping }),
+    miss: context({ parameters: shippingParameters, targetCents: 899n, shipping }),
+    evaluation: (overrides) => [
+      goalListing(
+        goalDirective({
+          anchorChain: [{ source: "market-estimate" }],
+          guardrails: [{ kind: "shipping-threshold-snap", ...shippingParameters }],
+          ...overrides,
+        }),
+      ),
+      goalSnapshot({
+        economics,
+        economicsRevision: shipping.economicsRevision,
+        shippingBaskets: baskets,
+        marketEstimate: { amount: "9.00", currencyCode: "USD", freshUntil },
+      }),
+    ],
+  },
   "market-evidence-floor": {
     parameters: { percentOfEstimate: 80 },
     hit: context({
@@ -143,6 +182,10 @@ const guardrailProperties: readonly ConformanceProperty<GuardrailDefinition>[] =
       const outcome = definition.apply(hit);
       expect(outcome.outcome).not.toBe("inert");
       if (outcome.outcome === "clamp") expect(outcome.amountCents > hit.targetCents).toBe(true);
+      if (outcome.outcome === "comparison") {
+        expect(outcome.trace.outcome).toBe("snapped");
+        expect(moneyToCents(outcome.trace.candidatePriceAmount) < hit.targetCents).toBe(true);
+      }
       expect(definition.apply(miss)).toEqual({ outcome: "inert" });
     },
   },
@@ -153,6 +196,12 @@ const guardrailProperties: readonly ConformanceProperty<GuardrailDefinition>[] =
       const sweep = Array.from({ length: 21 }, (_, index) => ({ ...hit, targetCents: BigInt(index * 100) }));
       for (const evidence of [hit, miss, ...sweep]) {
         const outcome = definition.apply(evidence);
+        if (outcome.outcome === "comparison" && outcome.trace.outcome === "snapped") {
+          expect(
+            definition.apply({ ...evidence, targetCents: moneyToCents(outcome.trace.candidatePriceAmount) }),
+          ).toEqual({ outcome: "inert" });
+          continue;
+        }
         const again = definition.apply(
           outcome.outcome === "clamp" ? { ...evidence, targetCents: outcome.amountCents } : evidence,
         );
@@ -169,7 +218,10 @@ const guardrailProperties: readonly ConformanceProperty<GuardrailDefinition>[] =
       expect(evaluation).not.toEqual(evaluateWith(definition, { guardrails: undefined }));
       if (outcome.outcome === "hold")
         expect(evaluation).toMatchObject({ action: "hold", skipReason: outcome.reason, targetPriceAmount: null });
-      else expect(evaluation.flags).toContain("evidence-floor-binding");
+      else if (outcome.outcome === "comparison") {
+        expect(evaluation.shippingThresholdSnap).toEqual(outcome.trace);
+        expect(evaluation.targetPriceAmount).toBe(outcome.trace.candidatePriceAmount);
+      } else expect(evaluation.flags).toContain("evidence-floor-binding");
     },
   },
   {

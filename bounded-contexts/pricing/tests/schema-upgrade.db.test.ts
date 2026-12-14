@@ -265,6 +265,48 @@ describeDb("pricing schema upgrades", () => {
     ]);
   });
 
+  it("replaces an invalid concurrent basket index on bootstrap retry before recording the migration", async () => {
+    const pool = pools.pricing;
+    const migrationId = "20261213_pricing_shipping_basket_window";
+    await bootstrapContextDatabase(pricingModule, pool);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+    await pool.query("DROP INDEX CONCURRENTLY pricing_market_trades_seller_sold_order_idx");
+    await pool.query(`INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,
+      catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,sold_at,updated_at)
+      SELECT 'order_' || n,'line','acc_seller','buyer','item','product',9,'USD',1,'listing',now(),now()
+      FROM generate_series(1,2) AS n`);
+    // A failed unique build leaves the same named invalid artifact as an interrupted concurrent build.
+    await expect(
+      pool.query(`CREATE UNIQUE INDEX CONCURRENTLY pricing_market_trades_seller_sold_order_idx
+      ON pricing_market_trades (seller_account_id)`),
+    ).rejects.toThrow(/could not create unique index/);
+    const index = async () =>
+      (
+        await pool.query<{
+          oid: number;
+          indisvalid: boolean;
+          indisready: boolean;
+          definition: string;
+        }>(`SELECT indexrelid AS oid, indisvalid, indisready, pg_get_indexdef(indexrelid) AS definition
+      FROM pg_index WHERE indexrelid='pricing_market_trades_seller_sold_order_idx'::regclass`)
+      ).rows[0]!;
+    expect((await index()).indisvalid).toBe(false);
+    await bootstrapContextDatabase(pricingModule, pool);
+    const repaired = await index();
+    expect(repaired).toMatchObject({ indisvalid: true, indisready: true });
+    expect(repaired.definition).toContain("(seller_account_id, sold_at, order_id)");
+    expect(repaired.definition).toContain("sold_at IS NOT NULL");
+    expect(
+      (
+        await pool.query("SELECT migration_id FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+          migrationId,
+        ])
+      ).rows,
+    ).toEqual([{ migration_id: migrationId }]);
+    await bootstrapContextDatabase(pricingModule, pool);
+    expect(await index()).toEqual(repaired);
+  });
+
   it("boots currency-keyed tables and series index on a fresh database", async () => {
     await bootstrapContextDatabase(pricingModule, pools.pricing);
     await bootstrapContextDatabase(pricingModule, pools.pricing);

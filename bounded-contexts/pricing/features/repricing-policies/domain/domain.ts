@@ -12,6 +12,7 @@ import { createPricingGoalRegistry, validateParameters } from "./goals/registry"
 import { createGuardrailRegistry, type RepricingGuardrail } from "./guardrails/registry";
 import { marketEvidenceFloor } from "./guardrails/market-evidence-floor";
 import { hopelessForecastHold } from "./guardrails/hopeless-forecast-hold";
+import { shippingThresholdSnap } from "./guardrails/shipping-threshold-snap";
 import {
   REPRICING_POLICY_ANCHOR_CHAIN_CAP,
   REPRICING_POLICY_COMP_PERCENTILE_MAX,
@@ -37,7 +38,7 @@ const pricingGoals = createPricingGoalRegistry([
 export const pricingGoalDefinitions = () => pricingGoals.definitions();
 /** Null when the authored goal version is no longer registered (retired). */
 export const resolvePricingGoal = (goalId: string, goalVersion: number) => pricingGoals.resolve(goalId, goalVersion);
-const guardrailKinds = createGuardrailRegistry([marketEvidenceFloor, hopelessForecastHold]);
+const guardrailKinds = createGuardrailRegistry([marketEvidenceFloor, hopelessForecastHold, shippingThresholdSnap]);
 export const resolveRepricingGuardrail = (kind: string) => guardrailKinds.resolve(kind);
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -438,6 +439,11 @@ function normalizeDirective(directive: RepricingRuleDirective): RepricingRuleDir
   const anchorChain = normalizeAnchorChain(directive.anchorChain);
   const guardrails =
     directive.guardrails === undefined ? undefined : normalizeGuardrails(directive.guardrails, anchorChain);
+  assert(
+    !guardrails?.some((entry) => entry.kind === "shipping-threshold-snap" && entry.thresholdsCents === "founder-usd") ||
+      normalizeCurrencyCode(directive.currencyCode) === "USD",
+    "guardrail-preset-requires-usd",
+  );
   return {
     currencyCode: normalizeCurrencyCode(directive.currencyCode),
     anchorChain,

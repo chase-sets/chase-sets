@@ -129,6 +129,17 @@ ALTER TABLE pricing_market_trade_linkage_clusters
 
 export const pricingMarketTradesSchemaMigrations: readonly BcSchemaMigration[] = [
   {
+    migrationId: "20261213_pricing_shipping_basket_window",
+    description: "Find candidate seller orders in the shipping basket evidence window.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // A concurrent build may leave an invalid index without a ledger receipt.
+      `DROP INDEX CONCURRENTLY IF EXISTS pricing_market_trades_seller_sold_order_idx`,
+      `CREATE INDEX CONCURRENTLY pricing_market_trades_seller_sold_order_idx
+       ON pricing_market_trades (seller_account_id, sold_at, order_id) WHERE sold_at IS NOT NULL`,
+    ],
+  },
+  {
     migrationId: "20261120_pricing_market_trade_integrity_replay",
     description: "Retain immutable order creation times and version linkage applications.",
     statements: [

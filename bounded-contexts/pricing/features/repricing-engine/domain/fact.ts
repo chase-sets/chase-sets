@@ -77,6 +77,7 @@ export type RepricingPolicyListingTrace = Readonly<{
   anchor: RepricingAnchorTrace | null;
   exhaustedAnchors: readonly RepricingExhaustedAnchor[];
   clamps: RepricingClampTrace;
+  shippingThresholdSnap?: RepricingListingEvaluation["shippingThresholdSnap"];
   flags: readonly string[];
   frozenUntil?: string;
   /** The listing's quantity when it was evaluated; absent from evaluations recorded before it was traced. */

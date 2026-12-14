@@ -2,12 +2,16 @@ import { durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-st
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import { pricingListingOutcomeSchemaSql, pricingRepricingDigestSchemaSql } from "./migrations";
 
+const shippingApplicationSql = `ALTER TABLE pricing_repricing_listing_outcomes
+  ADD COLUMN IF NOT EXISTS shipping_application jsonb NULL`;
+
 /**
  * Durable signal work, seller-visible evaluation facts, and the two small
  * coordination ledgers owned by the reactive repricing engine.
  */
 export const pricingRepricingEngineSchemaSql = `
 ${pricingListingOutcomeSchemaSql}
+${shippingApplicationSql};
 ${pricingRepricingDigestSchemaSql}
 ${durableJobSchemaSql({
   jobsTable: "pricing_repricing_evaluation_jobs",
@@ -85,6 +89,11 @@ CREATE TABLE IF NOT EXISTS pricing_repricing_daily_sweep_cursor (
 `;
 
 export const pricingRepricingEngineSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261213_pricing_shipping_application",
+    description: "Keep the last applied shipping comparison through no-op evaluations and fact compaction.",
+    statements: [shippingApplicationSql],
+  },
   {
     migrationId: "20261123_pricing_evaluated_decision_recovery",
     description: "Enroll only new decisions and retain the recovery gate and bounded scan position.",

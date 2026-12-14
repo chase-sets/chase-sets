@@ -62,8 +62,11 @@ const BASIS_POINTS = 10_000n;
  * and floors its `netProceedsAmount` at zero, so it is not used here.
  */
 export function netProceedsAtPrice(price: number, terms: SellerOverheadTerms): number {
-  const priceCents = BigInt(Math.round(price * 100));
-  const net =
+  return Number(netProceedsInMillionths(BigInt(Math.round(price * 100)), terms)) / 1_000_000;
+}
+
+export function netProceedsInMillionths(priceCents: bigint, terms: SellerOverheadTerms): bigint {
+  return (
     priceCents * BASIS_POINTS -
     unitOverhead(
       priceCents,
@@ -76,8 +79,8 @@ export function netProceedsAtPrice(price: number, terms: SellerOverheadTerms): n
       terms.sellerHandlingRelativeBps,
       terms.sellerHandlingFixedPerUnitAmount,
       terms.sellerHandlingCapPerUnitAmount,
-    );
-  return Number(net) / 1_000_000;
+    )
+  );
 }
 
 /** One overhead term in sub-cent basis-point units; Economics admits only integer basis points. */
