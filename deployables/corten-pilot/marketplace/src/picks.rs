@@ -294,12 +294,12 @@ pub(crate) async fn preview(
         let body: serde_json::Value = response.json().await.unwrap_or_default();
         let error = &body["error"];
         // Another device saved first: show its counts, so the next change starts from them.
-        if error["code"] == "progress_changed" {
-            if let Some(mut list) = latest(&caller, &input).await {
-                list.can_update = can_update;
-                list.notice = Some(t.picks_changed_elsewhere().to_owned());
-                return show(&req, &viewer, &input, &Screen::List(list));
-            }
+        if error["code"] == "progress_changed"
+            && let Some(mut list) = latest(&caller, &input).await
+        {
+            list.can_update = can_update;
+            list.notice = Some(t.picks_changed_elsewhere().to_owned());
+            return show(&req, &viewer, &input, &Screen::List(list));
         }
         let message = match (error["message"].as_str(), error["nextAction"].as_str()) {
             (Some(reason), Some(action)) => t.picks_recovery(crate::text::pilot::PicksRecovery { reason, action }).to_string(),
