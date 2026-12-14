@@ -318,7 +318,8 @@ export function createCohortEvaluationRuntime(
   }
 
   async function runTick(input: Readonly<{ tick?: string; limit?: number }> = {}) {
-    const tick = new Date(parseIsoUtcTimestamp(input.tick ?? new Date().toISOString())).toISOString();
+    const explicitTick =
+      input.tick === undefined ? undefined : new Date(parseIsoUtcTimestamp(input.tick)).toISOString();
     const limit = input.limit ?? 100;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100)
       throw new Error("Cohort tick limit must be between 1 and 100.");
@@ -329,9 +330,14 @@ export function createCohortEvaluationRuntime(
     const db = pool;
     let checkpoint = await readCohortSweepCheckpoint(db);
     // A resumed pass keeps the instant it started at, so its pinned policy horizon, due boundaries and seller sales
-    // windows all describe one moment; a later tick only starts the next pass.
+    // windows all describe one moment; a later tick only starts the next pass. A fresh pass reads its sales watermark
+    // before sampling the clock, so every sale the watermark covers occurred at or before the pass instant.
+    const resumed = checkpoint.currentSnapshot !== null;
+    const freshSnapshot = resumed ? null : await readSellerComplianceSnapshotChangeSequence(db);
     const passTick =
-      checkpoint.currentSnapshot !== null && checkpoint.evaluationAt !== null ? checkpoint.evaluationAt : tick;
+      resumed && checkpoint.evaluationAt !== null
+        ? checkpoint.evaluationAt
+        : (explicitTick ?? new Date().toISOString());
     let history;
     try {
       history = await readCompleteHistory(
@@ -342,10 +348,10 @@ export function createCohortEvaluationRuntime(
     } catch {
       throw new Error("Seller compliance sweep requires complete policy history; checkpoint was not advanced.");
     }
-    if (checkpoint.currentSnapshot === null) {
+    if (freshSnapshot !== null) {
       checkpoint = await writeCohortSweepCheckpoint(db, checkpoint, {
         ...checkpoint,
-        currentSnapshot: await readSellerComplianceSnapshotChangeSequence(db),
+        currentSnapshot: freshSnapshot,
         currentPolicyHorizon: history.horizon,
         evaluationAt: passTick,
         rawPageCursor: null,

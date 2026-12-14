@@ -715,6 +715,45 @@ describe("cohort-evaluation-runtime", () => {
     expect(checkpoint).toMatchObject({ currentSnapshot: null, lastCompletedSnapshot: "7", lastEvaluationAt: tick });
   });
 
+  it("a fresh pass samples its default instant after reading the sales watermark", async () => {
+    // A sale captured while the watermark is read must not fall inside the snapshot yet after the pass instant.
+    let checkpoint: CohortSweepCheckpoint = {
+      version: "0",
+      lastCompletedSnapshot: "0",
+      currentSnapshot: null,
+      rawPageCursor: null,
+      sellerCursor: null,
+      policyHorizon: "100",
+      currentPolicyHorizon: null,
+      evaluationAt: null,
+      lastEvaluationAt: null,
+    };
+    vi.mocked(readCohortSweepCheckpoint).mockImplementation(async () => checkpoint);
+    vi.mocked(writeCohortSweepCheckpoint).mockImplementation(async (_, old, next) => {
+      checkpoint = { ...next, version: (BigInt(old.version) + 1n).toString() };
+      return checkpoint;
+    });
+    vi.mocked(listCohortChangedSellers).mockResolvedValue([]);
+    const afterWatermark = "2025-04-20T00:00:05.000Z";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(tick));
+      vi.mocked(readSellerComplianceSnapshotChangeSequence).mockImplementation(async () => {
+        vi.setSystemTime(new Date(afterWatermark));
+        return "9";
+      });
+      const runtime = createCohortEvaluationRuntime({ pool, historyReader: reader([record()]) });
+      expect(await runtime.runTick()).toEqual({ processed: 0, failed: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(listCohortChangedSellers).toHaveBeenCalledWith(
+      pool,
+      expect.objectContaining({ currentSnapshot: "9", evaluationAt: afterWatermark }),
+    );
+    expect(checkpoint).toMatchObject({ lastCompletedSnapshot: "9", lastEvaluationAt: afterWatermark });
+  });
+
   it("snapshot range SQL binds durable sequence bounds, never a 24-hour wall clock", async () => {
     const actual = await vi.importActual<typeof import("../read-model/cohort-queries")>("../read-model/cohort-queries");
     const query = vi.fn<PgQueryFunction>().mockResolvedValue({ rows: [], rowCount: 0 });
