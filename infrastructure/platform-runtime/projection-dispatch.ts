@@ -70,6 +70,26 @@ export class ProjectionDispatchRecoveryRequiredError extends Error {
   }
 }
 
+/**
+ * Whether this worker's revision may reset and replay the group: a crash or a
+ * revision this build supersedes, never a newer revision another build is
+ * serving or rebuilding. Two builds that each reset the other's revision during a
+ * rolling deploy would truncate the group over and over; the older one refuses.
+ */
+export function projectionRecoveryOwned(
+  revision: Readonly<{
+    storedProjectionRevision: number | null;
+    rebuildingProjectionRevision?: number | null;
+  }>,
+  projectionRevision: number,
+) {
+  const rebuilding = revision.rebuildingProjectionRevision;
+  return (
+    (revision.storedProjectionRevision === null || revision.storedProjectionRevision <= projectionRevision) &&
+    (rebuilding === undefined || rebuilding === projectionRevision)
+  );
+}
+
 // Local admission pressure, not a host outcome: callers defer without charging.
 export class ProjectionDispatchBusyError extends Error {
   constructor() {
@@ -227,7 +247,7 @@ export function createProjectionDispatch(
       const revision = await bounded(group.refreshStatus({ captureRevisionSyncToken: true }), signal);
       check();
       const token = revision.revisionSyncToken;
-      if (!token) refuse();
+      if (!token || !projectionRecoveryOwned(revision, binding.projectionRevision)) refuse();
       if (
         !("activeGeneration" in token) ||
         revision.revisionStale ||
@@ -330,10 +350,12 @@ export function createProjectionDispatch(
   // during a poll cannot borrow that poll's (possibly earlier) source horizon.
   let tail = Promise.resolve();
   let admitted = 0;
+  let exclusiveHeld = false;
   function pass(admission: Admission = {}) {
     if (drain.signal.aborted)
       return Promise.reject<Awaited<ReturnType<typeof execute>>>(new Error("Projection dispatch unavailable."));
-    if (admitted >= 2) return Promise.reject<Awaited<ReturnType<typeof execute>>>(new ProjectionDispatchBusyError());
+    if (admitted >= 2 || exclusiveHeld)
+      return Promise.reject<Awaited<ReturnType<typeof execute>>>(new ProjectionDispatchBusyError());
     admitted++;
     const result = tail
       .then(() => execute(admission))
@@ -358,6 +380,25 @@ export function createProjectionDispatch(
     pass,
     /** Starts a store write on behalf of a pass; refused once stop() begins. */
     track,
+    /**
+     * Runs work (a leased recovery) after the queued passes, with no pass admitted
+     * until it settles; stop() waits for it like a pass.
+     */
+    exclusive: <T>(work: () => Promise<T>): Promise<T> => {
+      if (drain.signal.aborted) return Promise.reject<T>(new Error("Projection dispatch unavailable."));
+      if (exclusiveHeld) return Promise.reject<T>(new ProjectionDispatchBusyError());
+      exclusiveHeld = true;
+      const result = tail
+        .then(() => track(work))
+        .finally(() => {
+          exclusiveHeld = false;
+        });
+      tail = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
+    },
     /** Resolves true only when no abandoned database call can still land. */
     stop: async () => {
       drain.abort();

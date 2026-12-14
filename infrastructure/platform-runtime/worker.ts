@@ -33,6 +33,7 @@ import {
   dispatchFor,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
+  projectionRecoveryOwned,
   raceAbort,
   type ProjectionDispatch,
 } from "./projection-dispatch";
@@ -495,7 +496,9 @@ export function createProjectionDispatchRecovery(
         }
       : {}),
   });
-  return async (signal: AbortSignal): Promise<boolean> => {
+  // Serialized with this worker's own passes: wakes defer, uncharged, while it runs.
+  return (signal: AbortSignal): Promise<boolean> => dispatch.exclusive(() => recover(signal));
+  async function recover(signal: AbortSignal): Promise<boolean> {
     const outcome = await tryRunWithRenewedLease(
       options.controlPlane,
       {
@@ -509,6 +512,11 @@ export function createProjectionDispatchRecovery(
       async (context) => {
         for (;;) {
           context.throwIfLeaseLost?.();
+          // Under the lease, so no other build can change the revision meanwhile.
+          const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
+          if (!projectionRecoveryOwned(revision, group.projectionRevision))
+            throw new Error(`Projection group '${runner.name}' belongs to another revision; handback required.`);
+          context.throwIfLeaseLost?.();
           const result = await runner.runOnce(context);
           const status = group.getStatus();
           if (result.processed > 0) continue;
@@ -519,7 +527,7 @@ export function createProjectionDispatchRecovery(
       },
     );
     return outcome.acquired && outcome.result;
-  };
+  }
 }
 
 // This pump owns no lease: the socket host acquires and releases the group. A
@@ -532,7 +540,7 @@ export function startProjectionDispatchPump(
     workSignalStore: Pick<PostgresWorkSignalStore, "recordCheckpointReady">;
     onFailure: () => void;
     recover?: (signal: AbortSignal) => Promise<boolean>;
-    onRecovery?: (outcome: "recovered" | "contended" | "failed") => void;
+    onRecovery?: (outcome: "recovered" | "contended" | "failed", error?: unknown) => void;
   }>,
 ) {
   const record = createCheckpointReadinessRecorder(options.workSignalStore);
@@ -561,13 +569,16 @@ export function startProjectionDispatchPump(
       if (controller.signal.aborted) return;
       if (error instanceof ProjectionDispatchRecoveryRequiredError && options.recover) {
         let outcome: "recovered" | "contended" | "failed";
+        let cause: unknown;
         try {
           outcome = (await options.recover(controller.signal)) ? "recovered" : "contended";
-        } catch {
-          outcome = "failed";
+        } catch (recoveryError) {
+          // Busy: a pass or another recovery is queued here; poll again normally.
+          outcome = recoveryError instanceof ProjectionDispatchBusyError ? "contended" : "failed";
+          cause = recoveryError;
         }
         if (controller.signal.aborted) return;
-        options.onRecovery?.(outcome);
+        options.onRecovery?.(outcome, cause);
         if (outcome === "recovered") {
           failures = 0;
           delay = 1;

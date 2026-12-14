@@ -567,11 +567,15 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
     leaseRenewIntervalMs: config.leaseRenewIntervalMs,
     workSignalStore,
   }),
-  onRecovery: (outcome: "recovered" | "contended" | "failed") => {
+  onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
     const fields = { type: `${host}.recovery_${outcome}` };
-    if (outcome === "failed") logger.error("Native projection group recovery failed; handback required.", fields);
+    if (outcome === "failed")
+      logger.error("Native projection group recovery did not finish; it retries with backoff.", {
+        ...fields,
+        reason: cause instanceof Error ? cause.message.slice(0, 300) : String(cause).slice(0, 300),
+      });
     else if (outcome === "recovered") logger.warn("Native projection group recovered in TypeScript.", fields);
-    else logger.info("Native projection group recovery is held by another owner.", fields);
+    else logger.info("Native projection group recovery is waiting for the group lease.", fields);
   },
 });
 // Replaces the polling runner for the dispatched group; the host owns its lease.

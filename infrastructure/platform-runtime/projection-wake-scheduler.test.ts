@@ -11,6 +11,7 @@ import {
   IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
+  createProjectionDispatchRecovery,
   startProjectionDispatchPump,
   type ProjectionPort,
   type ProjectionDispatch,
@@ -70,6 +71,8 @@ function selectedProjection(
     generation: "1",
     revision: 1,
     recovery: false,
+    /** A rebuild in progress toward this revision, or none. */
+    rebuilding: undefined as number | undefined,
   };
   const eventTypes = ["checkout.started"];
   const sub = {
@@ -105,7 +108,12 @@ function selectedProjection(
     refreshStatus: async () => ({
       ...original.getStatus(),
       storedProjectionRevision: state.revision,
-      revisionSyncToken: { activeGeneration: state.generation },
+      ...(state.rebuilding === undefined
+        ? { revisionSyncToken: { activeGeneration: state.generation } }
+        : {
+            revisionSyncToken: { generation: state.generation, startedAt: "2026-06-10 12:00:00+00" },
+            rebuildingProjectionRevision: state.rebuilding,
+          }),
       ...(state.recovery ? { recoveryRequired: true } : {}),
     }),
   };
@@ -323,7 +331,61 @@ describe("delegated projection wakes", () => {
     await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
     expect(f.port.run).not.toHaveBeenCalled();
     expect(f.publish).not.toHaveBeenCalled();
+    // A wake defers without an attempt charge until the pump has recovered the group.
+    await f.runner.runOnce();
+    expect(f.store.deferrals[0].error?.reason).toBe("projection-group-recovering");
+    expect(f.store.completions).toEqual([]);
     f.state.recovery = false;
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+  });
+  it("recovers only its own revision: a newer stored or rebuilding revision refuses instead", async () => {
+    const f = selectedProjection();
+    f.state.rebuilding = 1;
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    f.state.rebuilding = 2;
+    const refused = f.dispatch.pass();
+    await expect(refused).rejects.toThrow("handback required");
+    await expect(refused).rejects.not.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    f.state.rebuilding = undefined;
+    f.state.revision = 2;
+    f.state.recovery = true;
+    const newer = f.dispatch.pass();
+    await expect(newer).rejects.toThrow("handback required");
+    await expect(newer).rejects.not.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    expect(f.port.run).not.toHaveBeenCalled();
+    const recover = createProjectionDispatchRecovery(f.dispatch, {
+      controlPlane: f.leases.controlPlane,
+      workerId: "worker-a",
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+    });
+    // Even with the lease, a build never resets a revision newer than its own.
+    await expect(recover(new AbortController().signal)).rejects.toThrow("belongs to another revision");
+    expect(f.leases.released).toBe(1);
+    expect(f.projection.resetCount()).toBe(0);
+  });
+  it("waits for the group lease and holds this worker's passes off while it recovers", async () => {
+    const f = selectedProjection();
+    const busy = recordingControlPlane({ acquireLease: () => null });
+    const contended = createProjectionDispatchRecovery(f.dispatch, {
+      controlPlane: busy.controlPlane,
+      workerId: "worker-a",
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+    });
+    expect(await contended(new AbortController().signal)).toBe(false);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const held = f.dispatch.exclusive(() => gate);
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+    await expect(f.dispatch.exclusive(async () => {})).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+    const runs = f.runner.runOnce();
+    release();
+    await held;
+    await runs;
+    expect(f.store.deferrals[0].error?.reason).toBe("projection-group-lease-busy");
     expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
   });
   it("adopts a newer generation only when a pass opens; a regression or a mid-pass change refuses", async () => {

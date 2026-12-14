@@ -200,6 +200,7 @@ it.skipIf(!config?.host)(
           let supersede = false;
           let clock = 0;
           let owner = "";
+          let hostCalls = 0;
           const binding = {
             ...target,
             subscriptionVersion: 2,
@@ -238,6 +239,7 @@ it.skipIf(!config?.host)(
             port: {
               ...adapter,
               run: async (expected, signal) => {
+                hostCalls++;
                 const result = await adapter.run(expected, signal);
                 if (result.kind === "applied") {
                   owner = result.ownerId;
@@ -338,9 +340,9 @@ it.skipIf(!config?.host)(
             await native.query(
               "TRUNCATE discovery_categories, discovery_category_catalog_categories, discovery_category_catalog_items, event_projection_recovery_markers",
             );
-            const hostRuns = owner;
+            const hostRuns = hostCalls;
             await expect(dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
-            expect(owner).toBe(hostRuns);
+            expect(hostCalls).toBe(hostRuns);
             const recover = createProjectionDispatchRecovery(dispatch, {
               controlPlane: plane,
               workerId: "worker-recovery",
