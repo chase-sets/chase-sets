@@ -16,13 +16,9 @@ function SkipLink() {
   );
 }
 
-function shellGeometryClasses(hasBottomNavigation: boolean, hasSearch = false, hasSectionBar = false): string {
+function shellGeometryClasses(hasBottomNavigation: boolean, hasSectionBar: boolean): string {
   return cx(
-    hasSearch
-      ? "[--shell-header-height:7.75rem] md:[--shell-header-height:4rem]"
-      : hasSectionBar
-        ? "[--shell-header-height:7rem] lg:[--shell-header-height:4rem]"
-        : "[--shell-header-height:4rem]",
+    hasSectionBar ? "[--shell-header-height:7rem] lg:[--shell-header-height:4rem]" : "[--shell-header-height:4rem]",
     hasBottomNavigation
       ? "[--shell-bottom-nav-height:5.25rem] md:[--shell-bottom-nav-height:0px]"
       : "[--shell-bottom-nav-height:0px]",
@@ -124,9 +120,7 @@ export function AdminShell({
   }, [activeKey]);
 
   return (
-    <div
-      className={cx("min-h-screen bg-background", shellGeometryClasses(mobileNavItems.length > 0, false, hasLocalNav))}
-    >
+    <div className={cx("min-h-screen bg-background", shellGeometryClasses(mobileNavItems.length > 0, hasLocalNav))}>
       <SkipLink />
       <TopNav
         brand={brand}

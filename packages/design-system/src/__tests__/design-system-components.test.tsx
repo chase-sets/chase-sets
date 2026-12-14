@@ -1563,6 +1563,123 @@ describe("design system components", () => {
     expect(badgeMarkup).toContain("<svg");
   });
 
+  it("renders section-list accordions with an edge-aligned rail", () => {
+    const { container } = render(
+      <ChaseRoot>
+        <Accordion
+          variant="sectionList"
+          anchorActiveItemToScrollEnd
+          data-testid="sheet-list-accordion"
+          type="single"
+          edge="panel"
+          defaultValue="item1"
+          items={[
+            { value: "item1", trigger: "Section 1", content: <div>Content 1</div> },
+            { value: "item2", trigger: "Section 2", content: <div>Content 2</div> },
+          ]}
+        />
+      </ChaseRoot>,
+    );
+
+    const accordion = screen.getByTestId("sheet-list-accordion");
+    const activeTrigger = screen.getByRole("button", { name: /Section 1/ });
+    const activePanel = screen.getByText("Content 1").parentElement;
+
+    expect(accordion.className).toContain("-mx-5");
+    expect(accordion.className).toContain("w-[calc(100%+2.5rem)]");
+    expect(accordion.className).toContain("self-stretch");
+    expect(accordion.className).toContain("first:-mt-5");
+    expect(accordion.className).toContain("first:rounded-t-tokenXl");
+    expect(accordion.className).toContain("last:-mb-5");
+    expect(accordion.className).toContain("last:rounded-b-tokenXl");
+    expect(activeTrigger.className).toContain("px-5");
+    expect(activePanel?.className).toContain("pl-12");
+    expect(container.querySelector('[class*="before:w-1"]')).toBeTruthy();
+  });
+
+  it.each(["compact", "panel"] as const)(
+    "separates %s horizontal bleed from vertical edges and keeps insets symbolic",
+    (edge) => {
+      render(
+        <ChaseRoot>
+          <Accordion
+            variant="sectionList"
+            data-testid="horizontal"
+            edge={edge}
+            bleed="horizontal"
+            type="multiple"
+            anchorActiveItemToScrollEnd={false}
+            items={[
+              { value: "a", trigger: "A", content: "First" },
+              { value: "b", trigger: "B", content: "Second" },
+              { value: "c", trigger: "C", content: "Third" },
+            ]}
+          />
+        </ChaseRoot>,
+      );
+      const root = screen.getByTestId("horizontal");
+      const variable = edge === "compact" ? "--sidebar-content-inset,0.75rem" : "--panel-content-inset,1.25rem";
+      expect(root.className).toContain(`mx-[calc(-1*var(${variable}))]`);
+      expect(root.className).toContain(`w-[calc(100%+2*var(${variable}))]`);
+      expect(root.className).not.toMatch(/-m[tyb]-/);
+      expect(root.className).toContain("first:rounded-t-");
+      expect(root.className).toContain("last:rounded-b-");
+      expect(root.className).toContain("[overflow-anchor:none]");
+      const items = root.querySelectorAll<HTMLElement>("[data-accordion-item-value]");
+      expect(items).toHaveLength(3);
+      expect(items[0]!.className).toContain("border-b");
+      expect(items[1]!.className).toContain("border-b");
+      expect(items[2]!.className).not.toContain("border-b");
+      expect(root.querySelectorAll('[class*="overflow-y"]')).toHaveLength(0);
+    },
+  );
+
+  it("leaves panel section lists unanchored so both scroll owners stay unchanged on toggle", () => {
+    render(
+      <ChaseRoot>
+        {["desktop", "mobile"].map((id) => (
+          <div key={id} data-testid={`${id}-scroll`} style={{ overflowY: "auto", height: 100 }}>
+            <Accordion
+              variant="sectionList"
+              id={id}
+              type="multiple"
+              edge="panel"
+              anchorActiveItemToScrollEnd={false}
+              items={[{ value: "a", trigger: `${id} section`, content: "Options" }]}
+            />
+          </div>
+        ))}
+      </ChaseRoot>,
+    );
+    const owners = [screen.getByTestId("desktop-scroll"), screen.getByTestId("mobile-scroll")];
+    owners.forEach((owner, index) => {
+      owner.scrollTop = 30 + index;
+    });
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return {
+        top: 0,
+        bottom: owners.includes(this) ? 100 : 500,
+        left: 0,
+        right: 100,
+        width: 100,
+        height: 500,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      };
+    });
+    try {
+      for (const id of ["desktop", "mobile"]) {
+        fireEvent.click(screen.getByRole("button", { name: `${id} section` }));
+        expect(owners.map((owner) => owner.scrollTop)).toEqual([30, 31]);
+      }
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
   it("renders marketplace facet strips and market status badges", () => {
     const facetStripMarkup = renderToString(
       <MarketplaceFacetStrip
