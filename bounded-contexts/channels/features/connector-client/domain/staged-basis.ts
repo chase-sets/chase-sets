@@ -1,0 +1,302 @@
+import { decodeStagedImportDispatchPolicyResponse } from "../../connector-feed/domain/staged-import-dispatch-policy";
+import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
+import { canonicalJson } from "../../outbound-sync/domain/validation";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { formatTcgplayerMinorUnits, parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
+import { closedRecord } from "./extension-records";
+import type { OperationUnit } from "./operation-protocol";
+import {
+  parseTcgplayerStagedImportReadback,
+  preflightTcgplayerStagedImport,
+  tcgplayerStagedImportReadbackLimits as limits,
+} from "./tcgplayer-staged-import-readback-verdict";
+
+// No live authority exists yet. A qualification adapter must supply the seller binding,
+// schema and independent completeness discriminator, never a count inferred from CSV.
+export type StagedBasisReader = Readonly<{
+  url: string;
+  inspect(headers: Headers): Readonly<{
+    connectionId: string;
+    pairingId: string;
+    header: readonly string[];
+    expectedRows: number;
+  }> | null;
+}>;
+
+export type StagedHold =
+  | "Staged read unavailable"
+  | "Staged export exceeds the readback limit"
+  | "Staged export is incomplete or changed"
+  | "Staged batch exceeds the submission limit"
+  | "Staged SKU is not linked"
+  | "Staged SKU is absent or ambiguous"
+  | "Staged quantity changes are pending"
+  | "Staged price or quantity is invalid"
+  | "Staged listing or seller changed";
+
+type Target = Readonly<{
+  operationId: string;
+  attemptId: string;
+  claimGeneration: number;
+  desiredStateSequence: number;
+  payloadDigest: string;
+  externalListingId: string;
+  targetQuantity: number;
+  targetPriceAmountMinor: number;
+}>;
+
+export type StagedBasisRun = Readonly<{
+  connectionId: string;
+  pairingId: string;
+  reservationId: string;
+  batchDigest: string;
+  members: readonly (Target &
+    Readonly<{
+      externalKey: string;
+      basisTotalQuantity: number;
+      basisPriceAmountMinor: number;
+      csvRow: Readonly<Record<string, string>> | null;
+    }>)[];
+  composedRows: readonly Readonly<Record<string, string>>[];
+}>;
+
+type Held = Readonly<{ kind: "held"; reason: StagedHold }>;
+const held = (reason: StagedHold): Held => ({ kind: "held", reason });
+const changed = () => held("Staged listing or seller changed");
+const incomplete = () => held("Staged export is incomplete or changed");
+const overflow = () => held("Staged export exceeds the readback limit");
+
+type Ports = Readonly<{
+  unit: OperationUnit;
+  reader: StagedBasisReader;
+  request(request: Request): Promise<Response>;
+  platformOrigin: string;
+  accessToken: string;
+  signal: AbortSignal;
+  fence(): Promise<boolean>;
+  wait(ms: number, signal: AbortSignal): Promise<void>;
+  monotonic(): number;
+}>;
+
+async function current(ports: Ports) {
+  const { reservation, members } = ports.unit;
+  const requestNonce = crypto.randomUUID().replaceAll("-", "");
+  const query = new URLSearchParams({ reservationId: reservation.reservationId, requestNonce, basis: "current" });
+  const response = await ports.request(
+    new Request(`${ports.platformOrigin}/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy?${query}`, {
+      redirect: "error",
+      cache: "no-store",
+      signal: ports.signal,
+      headers: { Authorization: `Bearer ${ports.accessToken}` },
+    }),
+  );
+  if (!response.ok) return changed();
+  const body = closedRecord(await response.json(), ["dispatch", "maxRows", "members"]);
+  const dispatch = decodeStagedImportDispatchPolicyResponse(body.dispatch);
+  if (
+    dispatch.requestNonce !== requestNonce ||
+    dispatch.connectionId !== reservation.connectionId ||
+    dispatch.pairingId !== reservation.pairingId ||
+    dispatch.reservationId !== reservation.reservationId ||
+    typeof body.maxRows !== "number" ||
+    !Number.isSafeInteger(body.maxRows) ||
+    body.maxRows < 1 ||
+    body.maxRows > 500
+  )
+    return changed();
+  if (members.length > body.maxRows) return held("Staged batch exceeds the submission limit");
+  if (!Array.isArray(body.members) || body.members.length !== members.length) return changed();
+  const targets: Target[] = [];
+  const links = new Set<string>();
+  for (const input of body.members) {
+    const row = closedRecord(input, [
+      "operationId",
+      "attemptId",
+      "claimGeneration",
+      "payloadDigest",
+      "desiredStateSequence",
+      "channelListingId",
+      "listingRevision",
+      "externalListingId",
+      "current",
+    ]);
+    const member = members.find((item) => item.operationId === row.operationId);
+    if (
+      !member ||
+      !("desiredStateSequence" in member) ||
+      member.state !== "prepared" ||
+      row.current !== true ||
+      member.connectionId !== dispatch.connectionId ||
+      member.reservationId !== dispatch.reservationId ||
+      row.attemptId !== member.attemptId ||
+      row.claimGeneration !== String(member.claimGeneration) ||
+      row.payloadDigest !== member.payloadDigest ||
+      row.desiredStateSequence !== String(member.desiredStateSequence)
+    )
+      return changed();
+    if (typeof row.externalListingId !== "string" || !row.externalListingId) return held("Staged SKU is not linked");
+    if (links.has(row.externalListingId)) return held("Staged SKU is absent or ambiguous");
+    links.add(row.externalListingId);
+    const listing =
+      member.payload.kind === "draft" ? member.payload.draft : (member.payload.delist as ChannelListingDelistDirective);
+    if (row.channelListingId !== listing.channelListingId || row.listingRevision !== String(listing.listingRevision))
+      return changed();
+    const price = "price" in listing ? listing.price : listing.lastPublishedPrice;
+    const quantity = "quantity" in listing ? listing.quantity : 0;
+    if (
+      price.currency !== "USD" ||
+      !Number.isSafeInteger(price.amountMinor) ||
+      price.amountMinor < 0 ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 0 ||
+      quantity > 1_000_000
+    )
+      return held("Staged price or quantity is invalid");
+    targets.push({
+      operationId: member.operationId,
+      attemptId: member.attemptId,
+      claimGeneration: member.claimGeneration,
+      desiredStateSequence: member.desiredStateSequence,
+      payloadDigest: member.payloadDigest,
+      externalListingId: row.externalListingId,
+      targetQuantity: quantity,
+      targetPriceAmountMinor: price.amountMinor,
+    });
+  }
+  if (new Set(targets.map((row) => row.operationId)).size !== members.length) return changed();
+  return { kind: "current" as const, targets, policy: dispatch.policy, maxRows: body.maxRows };
+}
+
+type Current = Extract<Awaited<ReturnType<typeof current>>, { kind: "current" }>;
+function same(before: Current, after: Current | Held) {
+  return (
+    after.kind === "current" &&
+    before.policy.revision === after.policy.revision &&
+    before.maxRows === after.maxRows &&
+    canonicalJson(before.targets) === canonicalJson(after.targets)
+  );
+}
+
+async function read(ports: Ports) {
+  const url = new URL(ports.reader.url);
+  // A live host can only be added with the verified worker authority.
+  if (
+    url.protocol !== "http:" ||
+    url.hostname !== "127.0.0.1" ||
+    url.origin === ports.platformOrigin ||
+    url.username ||
+    url.password ||
+    url.hash
+  )
+    return held("Staged read unavailable");
+  const response = await ports.request(
+    new Request(url, { method: "GET", redirect: "error", cache: "no-store", signal: ports.signal }),
+  );
+  const { reservation } = ports.unit;
+  const reader = response.body?.getReader();
+  if (!reader) return incomplete();
+  try {
+    const proof = ports.reader.inspect(response.headers);
+    if (
+      response.status !== 200 ||
+      response.redirected ||
+      response.url !== url.href ||
+      !/^text\/csv(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") ||
+      !proof
+    )
+      return incomplete();
+    if (proof.connectionId !== reservation.connectionId || proof.pairingId !== reservation.pairingId) return changed();
+    if (Number(response.headers.get("content-length")) > limits.maxBytes || proof.expectedRows > limits.maxRows)
+      return overflow();
+    if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1) return incomplete();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let bytes = 0;
+    let csv = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      bytes += chunk.value.byteLength;
+      if (bytes > limits.maxBytes) return overflow();
+      csv += decoder.decode(chunk.value, { stream: true });
+    }
+    csv += decoder.decode();
+    return { kind: "read" as const, csv, proof };
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function compose(
+  ports: Ports,
+  targets: readonly Target[],
+  basis: Extract<Awaited<ReturnType<typeof read>>, { kind: "read" }>,
+) {
+  const { csv, proof } = basis;
+  const parsed = parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: limits.maxRows });
+  if (parsed.kind === "refused") return parsed.reason === "record-limit-exceeded" ? overflow() : incomplete();
+  if (parsed.rows.length !== proof.expectedRows || canonicalJson(parsed.header) !== canonicalJson(proof.header))
+    return incomplete();
+  const pre = parseTcgplayerStagedImportReadback(csv);
+  if (pre.rows.length !== proof.expectedRows) return incomplete();
+  if (parsed.rows.some((row) => row.pendingQuantityDelta !== 0)) return held("Staged quantity changes are pending");
+  const links = new Map(
+    parsed.rows.map((row) => [tcgplayerExternalListingId(row.externalKey, row.conditionText), row]),
+  );
+  const members: StagedBasisRun["members"][number][] = [];
+  const projections = [];
+  for (const target of targets) {
+    const row = links.get(target.externalListingId);
+    if (!row) return held("Staged SKU is absent or ambiguous");
+    if (row.priceAmountMinor === null) return held("Staged price or quantity is invalid");
+    const csvRow = {
+      ...row.referenceColumns,
+      "Add to Quantity": String(target.targetQuantity - row.totalQuantity),
+      "TCG Marketplace Price": formatTcgplayerMinorUnits(target.targetPriceAmountMinor),
+    };
+    const before = {
+      externalKey: row.externalKey,
+      basisTotalQuantity: row.totalQuantity,
+      basisPriceAmountMinor: row.priceAmountMinor,
+    };
+    projections.push({ ...before, csvRow });
+    const satisfied =
+      row.totalQuantity === target.targetQuantity && row.priceAmountMinor === target.targetPriceAmountMinor;
+    members.push({ ...target, ...before, csvRow: satisfied ? null : csvRow });
+  }
+  const check = preflightTcgplayerStagedImport(
+    { rows: pre.rows, completeness: { kind: "complete", expectedRows: proof.expectedRows } },
+    projections,
+  );
+  if (check.kind !== "proceed") return incomplete();
+  const { connectionId, reservationId } = ports.unit.reservation;
+  const composedRows = members.flatMap((member) => (member.csvRow ? [member.csvRow] : []));
+  const run = { connectionId, reservationId, pairingId: proof.pairingId, members, composedRows };
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(run)));
+  const batchDigest = Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, "0")).join("");
+  return { kind: "composed" as const, run: { ...run, batchDigest } satisfies StagedBasisRun };
+}
+
+export async function prepareStagedBasis(ports: Ports) {
+  if (!ports.unit.members.length) return { kind: "empty" as const };
+  try {
+    const first = await current(ports);
+    if (first.kind === "held") return first;
+    const interval = first.policy.value.minimumRequestStartIntervalSeconds * 1000;
+    const started = ports.monotonic();
+    await ports.wait(interval, ports.signal);
+    const before = await current(ports);
+    if (
+      !same(first, before) ||
+      !(await ports.fence()) ||
+      ports.signal.aborted ||
+      !(ports.monotonic() - started >= interval)
+    )
+      return changed();
+    const basis = await read(ports);
+    if (basis.kind === "held") return basis;
+    const result = await compose(ports, first.targets, basis);
+    if (result.kind === "held") return result;
+    if (!same(first, await current(ports)) || !(await ports.fence()) || ports.signal.aborted) return changed();
+    return result;
+  } catch {
+    return held("Staged read unavailable");
+  }
+}

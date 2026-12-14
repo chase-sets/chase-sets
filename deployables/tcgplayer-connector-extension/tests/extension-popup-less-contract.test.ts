@@ -6,6 +6,22 @@ import { chromeFixture } from "./chrome-test-support";
 
 afterEach(() => vi.unstubAllGlobals());
 describe("extension-popup-less-contract", () => {
+  it("shows the Staged hold without exposing the connection or raw export", async () => {
+    const fixture = chromeFixture();
+    vi.stubGlobal("chrome", fixture.chrome);
+    const status = {
+      state: "paired-idle",
+      connectionId: "secret-id-marker",
+      pauseReason: null,
+      pollWindowSeconds: 60,
+      pollWindowClamped: false,
+      stagedHold: "Staged SKU is not linked",
+    } as const;
+    await chromeAction().setBadge(status);
+    await chromeAction().setTitle(status);
+    expect(fixture.chrome.action.setBadgeText).toHaveBeenCalledExactlyOnceWith({ text: "!" });
+    expect(fixture.chrome.action.setTitle).toHaveBeenCalledExactlyOnceWith({ title: status.stagedHold });
+  });
   it.each([
     ["unpaired", ""],
     ["pairing-pending", "..."],

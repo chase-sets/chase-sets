@@ -10,6 +10,7 @@ import * as execution from "../domain/order-pull-execution";
 import * as liveExportExecution from "../domain/live-export-execution";
 import * as liveExportHandoff from "../domain/live-export-handoff";
 import * as stagedImport from "../domain/staged-import-dispatch";
+import * as stagedBasis from "../domain/staged-basis";
 import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
 import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
@@ -47,6 +48,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       clearTimeout,
       crypto: globalThis.crypto,
       require: (specifier: string) => {
+        if (specifier === "./staged-basis") return stagedBasis;
         if (!Object.hasOwn(dependencies, specifier)) throw new Error(`coordinator-mutant-import-unbound: ${specifier}`);
         return dependencies[specifier];
       },

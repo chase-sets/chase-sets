@@ -77,6 +77,29 @@ describeDb("staged-import-floor-policy-production", () => {
     expect(second.policy.value.minimumRequestStartIntervalSeconds).toBe(61);
     expect(second.policy.documentId).toBe(first.policy.documentId);
   });
+  it("binds preparation to current desired membership and never substitutes Catalog IDs for seller SKUs", async () => {
+    await activate();
+    const reservationId = await reserve();
+    const basis = async () => (await read(reservationId, "&basis=current")).json();
+    expect(await basis()).toMatchObject({
+      dispatch: { connectionId: target.connectionId, pairingId: h.pairingId, reservationId },
+      maxRows: 500,
+      members: [{ current: true, externalListingId: null, desiredStateSequence: "1", listingRevision: "7" }],
+    });
+    await h.db.query("UPDATE channels_channel_listing_links SET external_listing_id=$1 WHERE connection_id=$2", [
+      "tcgplayer:11:product:123:0:",
+      target.connectionId,
+    ]);
+    expect((await basis()).members).toMatchObject([
+      { current: true, externalListingId: "tcgplayer:11:product:123:0:" },
+    ]);
+    await h.enqueue("staged-floor-synthetic", 2);
+    expect((await basis()).members).toMatchObject([{ current: false, externalListingId: null }]);
+    expect((await read(reservationId, "&basis=current&basis=current")).status).toBe(400);
+    expect((await read("missing", "&basis=current")).status).toBe(403);
+    await h.pause();
+    expect((await read(reservationId, "&basis=current")).status).toBe(403);
+  });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();
     expect(await (await read(reservationId)).json()).toEqual({ code: "staged-import-policy-unavailable" });

@@ -15,6 +15,7 @@ import {
   type StagedImportTiming,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
+import { prepareStagedBasis, type StagedHold, type StagedBasisRun } from "./staged-basis";
 import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
 import { createOperationJournal, type OperationJournal } from "../integrations/connector-indexeddb";
@@ -60,6 +61,7 @@ export type CoordinatorResult = Readonly<{
   requiredLeaseMs?: number;
   waitingForWindow?: true;
   refusal?: StagedImportDispatchError["code"];
+  stagedHold?: StagedHold;
 }>;
 type Ports = Readonly<{
   indexedDB: IDBFactory;
@@ -86,6 +88,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       executor.dispatchDeadlineMs < 1000 ||
       executor.dispatchDeadlineMs > 600000 ||
       !executor.accepts.length ||
+      (executor.stagedBasis && executor.providerRequests !== "tcgplayer-staged-import") ||
       (executor.readyToShipCanary &&
         (executor.accepts.length !== 1 ||
           executor.accepts[0]?.[0] !== "tcgplayer-order-pull" ||
@@ -115,6 +118,21 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     executor.readyToShipCanary ? [] : executor.accepts.map(([kind]) => kind),
   );
   const readyToShipCanary = [...executors.values()].some((executor) => executor.readyToShipCanary);
+  const wait =
+    ports.wait ??
+    ((ms: number, signal: AbortSignal) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) return reject(new StagedImportDispatchError("staged-import-authority-refused"));
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(new StagedImportDispatchError("staged-import-authority-refused"));
+          },
+          { once: true },
+        );
+      }));
   function serverTime(response: Response) {
     const value = response.headers.get("X-Channel-Server-Time");
     if (value && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) return value;
@@ -193,6 +211,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     const cooldownMs = Math.max(
       10_000,
       reservation.stagedImport?.intervalMs ?? 0,
+      executors.get(reservation.executorKey)?.stagedBasis ? 60_000 : 0,
       member.operationKind === "tcgplayer-order-pull" ? member.payload.bounds.providerCadenceMs : 0,
     );
     const control = (phase: "begin" | "complete", minimum: number) =>
@@ -763,8 +782,49 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return { outcome: "unknown" };
     if (executor.unit === "reservation" && preparedMembers.length !== exact.members.length)
       return { outcome: "unknown" };
-    const prepared = await executor.prepare({ reservation, members: preparedMembers });
+    const stagedPorts = {
+      unit: { reservation, members: preparedMembers },
+      platformOrigin: origin.origin,
+      accessToken: input.accessToken,
+      request: ports.request,
+      monotonic: () => ports.clock.monotonic?.() ?? performance.now(),
+      wait,
+      fence: async () =>
+        input.reason !== "unpair" &&
+        (await authority(input)) === "paired-idle" &&
+        canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
+    };
+    let run: StagedBasisRun | undefined;
+    let completeBasis: ((uncertain: boolean) => Promise<void>) | undefined;
+    if (executor.stagedBasis) {
+      if (reservation.stagedImport && !unstartedStagedAdmission(reservation, preparedMembers))
+        return { outcome: "unknown" };
+      const window = await beginDispatch(input, reservation, preparedMembers[0]!);
+      if (typeof window !== "function") return window;
+      completeBasis = window;
+      const basis = await prepareStagedBasis({
+        ...stagedPorts,
+        reader: executor.stagedBasis,
+        signal: AbortSignal.timeout(executor.dispatchDeadlineMs),
+      });
+      if (basis.kind !== "composed") {
+        await completeBasis(false);
+        if (basis.kind === "empty" || reservation.stagedImport) return { outcome: "unknown" };
+        // No run has been bound and no mutation was attempted. Return the entire
+        // reservation to the owner; never advance a safe-looking subset.
+        state = await envelope(input, state, reservation, outcome(preparedMembers, "abandoned"));
+        const reported = await report(
+          input,
+          state,
+          state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
+        );
+        return { ...reported, stagedHold: basis.reason };
+      }
+      run = basis.run;
+    }
+    const prepared = run ? await executor.prepare(stagedPorts.unit, run) : await executor.prepare(stagedPorts.unit);
     if (!prepared.ready) {
+      await completeBasis?.(false);
       const result = parseExecutorResult(prepared.result);
       assertTotalResult(result, preparedMembers);
       if (
@@ -788,6 +848,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       });
       return report(input, state, state.reservations.find((row) => row.reservationId === reservation.reservationId)!);
     }
+    if (
+      run &&
+      (prepared.stagedImport?.batchDigest !== run.batchDigest ||
+        prepared.stagedImport.composedRows !== run.composedRows.length)
+    )
+      refuse();
     const groups =
       executor.unit === "reservation"
         ? [exact.members]
@@ -795,37 +861,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     const stagedImport =
       executor.providerRequests === "tcgplayer-staged-import"
         ? await prepareStagedImportDispatch({
-            unit: { reservation, members: preparedMembers },
+            ...stagedPorts,
             preparation: prepared.stagedImport,
             dispatchDeadlineMs: executor.dispatchDeadlineMs,
             epoch,
-            platformOrigin: origin.origin,
-            accessToken: input.accessToken,
-            request: ports.request,
-            monotonic: () => ports.clock.monotonic?.() ?? performance.now(),
-            wait:
-              ports.wait ??
-              ((ms, signal) =>
-                new Promise<void>((resolve, reject) => {
-                  if (signal.aborted) {
-                    reject(new StagedImportDispatchError("staged-import-authority-refused"));
-                    return;
-                  }
-                  const timer = setTimeout(resolve, ms);
-                  signal.addEventListener(
-                    "abort",
-                    () => {
-                      clearTimeout(timer);
-                      reject(new StagedImportDispatchError("staged-import-authority-refused"));
-                    },
-                    { once: true },
-                  );
-                })),
+            freshBasis: !!run,
             current: () => state,
-            fence: async () =>
-              input.reason !== "unpair" &&
-              (await authority(input)) === "paired-idle" &&
-              canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
             save: async (timing) => {
               state = await write(input, state, revise(reservation, { stagedImport: timing }), []);
               reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
@@ -834,7 +875,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         : undefined;
     for (const members of groups) {
       if ((await authority(input)) !== "paired-idle") return { outcome: "unknown" };
-      const complete = executor.readyToShipCanary ? undefined : await beginDispatch(input, reservation, members[0]!);
+      const complete =
+        completeBasis ??
+        (executor.readyToShipCanary ? undefined : await beginDispatch(input, reservation, members[0]!));
       if (complete && typeof complete !== "function") return complete;
       if (
         (await authority(input)) !== "paired-idle" ||
@@ -972,7 +1015,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const reservation = state.reservations.find((row) => row.reservationId === pending.reservationId);
         if (!reservation) return { outcome: "unknown" };
         const result = await process(input, state, reservation);
-        if (result.waitingForWindow) return result;
+        if (result.waitingForWindow || result.stagedHold) return result;
         if (result.outcome !== "ok" && result.outcome !== "unknown") return result;
       }
       let pollWindowSeconds: number | undefined;
@@ -1042,7 +1085,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           state,
           state.reservations.find((row) => row.reservationId === claim.reservationId)!,
         );
-        if (result.outcome !== "ok" || result.waitingForWindow) return result;
+        if (result.outcome !== "ok" || result.waitingForWindow || result.stagedHold) return result;
       }
       const remaining = await journal.read(input.connectionId);
       return {

@@ -1,0 +1,198 @@
+import { createServer } from "node:http";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+import { browserPayloadDigest, type ConnectorExecutor } from "../domain/operation-protocol";
+import { backgroundFixture } from "./connector-background-test-support";
+import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
+
+const header = ["TCGplayer Id", "Condition", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"];
+const records = ["101,Near Mint,private-sentinel,3,0,1.15", "102,Near Mint,unchanged,1,0,1.00"];
+let url: string;
+let body: string;
+let calls: string[];
+const server = createServer((req, res) => {
+  calls.push([req.method, req.url, req.headers.authorization, req.headers.cookie].join("|"));
+  res.writeHead(200, { "Content-Type": "text/csv" });
+  res.write(body);
+  res.end();
+});
+beforeAll(async () => {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("loopback-unavailable");
+  url = `http://127.0.0.1:${address.port}/basis`;
+});
+afterAll(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+async function fixture(rows = records) {
+  calls = [];
+  body = [header.join(","), ...rows].join("\r\n");
+  const f = await floorFixture([1], ["read"]);
+  const first = f.claim.operations[0]!;
+  if (first.payload.kind !== "draft") throw new Error("missing-draft");
+  const second = {
+    ...first,
+    operationId: "operation-2",
+    attemptId: "attempt-2",
+    listingId: "listing-2",
+    channelListingId: "link-2",
+    payload: { kind: "draft" as const, draft: { ...first.payload.draft, channelListingId: "link-2" } },
+  };
+  second.payloadDigest = await browserPayloadDigest(second.payload);
+  const operations = [first, second];
+  f.claims[0] = { ...f.claim, operations };
+  const members = operations.map((op, i) => ({
+    operationId: op.operationId,
+    attemptId: op.attemptId,
+    claimGeneration: String(op.claimGeneration),
+    payloadDigest: op.payloadDigest,
+    desiredStateSequence: String(op.desiredStateSequence),
+    channelListingId: op.channelListingId,
+    listingRevision: String(op.listingRevision),
+    externalListingId: tcgplayerExternalListingId("product:" + (101 + i), "Near Mint") as string | null,
+    current: true,
+  }));
+  const proof = { connectionId: f.input.connectionId, pairingId: "pairing-1", header, expectedRows: rows.length };
+  const settings = { maxRows: 500, proof: proof as typeof proof | null, staleAfterRead: false, wrongPairing: false };
+  const prepare = vi.fn<ConnectorExecutor["prepare"]>(async (unit, run) => {
+    if (!run) throw new Error("missing-automatic-run");
+    const prepared = await f.executor.prepare(unit);
+    if (!prepared.ready || !prepared.stagedImport || !f.plan) throw new Error("missing-fixture-plan");
+    const batch = { batchDigest: run.batchDigest, composedRows: run.composedRows.length };
+    return {
+      ready: true,
+      stagedImport: { ...batch, plan: { ...f.plan, ...batch, requests: batch.composedRows ? f.plan.requests : [] } },
+    };
+  });
+  // Exercise the real coordinator but end at the existing pre-mutation refusal.
+  const dispatchOnce = vi.fn<ConnectorExecutor["dispatchOnce"]>(async (unit) =>
+    validationRejectedResult(unit, f.settlement),
+  );
+  const executor: ConnectorExecutor = {
+    ...f.executor,
+    prepare,
+    dispatchOnce,
+    stagedBasis: { url, inspect: () => settings.proof },
+  };
+  const request = vi.fn(async (req: Request) => {
+    if (req.url === url) return fetch(req);
+    if (new URL(req.url).searchParams.has("basis")) {
+      const dispatch = await (await f.request(req)).json();
+      if (settings.wrongPairing) dispatch.pairingId = "changed";
+      if (settings.staleAfterRead && calls.length) members[0]!.current = false;
+      return Response.json({ dispatch, maxRows: settings.maxRows, members });
+    }
+    return f.request(req);
+  });
+  const coordinator = createConnectorOperationCoordinator({ ...f.ports, request, executors: [executor] });
+  return { ...f, members, proof, settings, request, prepare, dispatchOnce, run: () => coordinator.coordinate(f.input) };
+}
+
+describe("automatic Staged reservation preparation", () => {
+  it("displays a scoped hold until the next successful poll, without pausing unrelated work", async () => {
+    const f = backgroundFixture("paired-idle");
+    vi.mocked(f.ports.transport.coordinate!).mockResolvedValueOnce({
+      outcome: "ok",
+      stagedHold: "Staged SKU is not linked",
+    });
+    await f.alarm("connector-work");
+    expect(await f.background.status()).toMatchObject({ state: "paired-idle", stagedHold: "Staged SKU is not linked" });
+    expect(f.ports.action.setTitle).toHaveBeenLastCalledWith(
+      expect.objectContaining({ stagedHold: "Staged SKU is not linked" }),
+    );
+    await f.alarm("connector-work");
+    expect((await f.background.status()).stagedHold).toBeUndefined();
+  });
+  it("uses the paired, paced worker to compare every linked SKU and prepares only changed rows", async () => {
+    const f = await fixture();
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(calls).toEqual(["GET|/basis||"]);
+    expect(f.ports.clock.monotonic()).toBe(60_000);
+    expect(f.prepare).toHaveBeenCalledOnce();
+    const run = f.prepare.mock.calls[0]![1]!;
+    expect(run).toMatchObject({
+      connectionId: f.input.connectionId,
+      pairingId: "pairing-1",
+      reservationId: f.claim.reservationId,
+      members: [
+        { operationId: "operation-1", basisTotalQuantity: 3, basisPriceAmountMinor: 115, desiredStateSequence: 1 },
+        { operationId: "operation-2", csvRow: null },
+      ],
+      composedRows: [
+        { "TCGplayer Id": "101", Title: "private-sentinel", "Add to Quantity": "-2", "TCG Marketplace Price": "1.00" },
+      ],
+    });
+    expect(f.dispatchOnce).toHaveBeenCalledOnce();
+    expect(JSON.stringify([f.reports, await f.journal.read(f.input.connectionId)])).not.toContain("private-sentinel");
+  });
+  it("never reads without a claim", async () => {
+    const f = await fixture();
+    f.claims.length = 0;
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(calls).toEqual([]);
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.request).toHaveBeenCalledOnce();
+  });
+  it("does not generate submissions for a matching basis", async () => {
+    const f = await fixture(["101,Near Mint,ok,1,0,1", records[1]!]);
+    await f.run();
+    expect(f.prepare.mock.calls[0]![1]!.composedRows).toEqual([]);
+    expect(calls).toEqual(["GET|/basis||"]);
+    expect(f.starts).toEqual([]);
+  });
+  it.each(["new SKU", "duplicate", "stale sequence", "wrong seller", "cap", "wrong digest"] as const)(
+    "holds all members before a provider request: %s",
+    async (reason) => {
+      const f = await fixture();
+      if (reason === "new SKU") f.members[1]!.externalListingId = null;
+      if (reason === "duplicate") f.members[1]!.externalListingId = f.members[0]!.externalListingId;
+      if (reason === "stale sequence") f.members[1]!.desiredStateSequence = "99";
+      if (reason === "wrong seller") f.settings.wrongPairing = true;
+      if (reason === "cap") f.settings.maxRows = 1;
+      if (reason === "wrong digest") f.members[1]!.payloadDigest = "a".repeat(64);
+      expect((await f.run()).stagedHold).toBeTruthy();
+      expect(calls).toEqual([]);
+      expect(f.prepare).not.toHaveBeenCalled();
+      expect(f.dispatchOnce).not.toHaveBeenCalled();
+      expect(JSON.parse(f.reports[0]!).outcomes).toMatchObject([
+        { outcome: { kind: "abandoned" } },
+        { outcome: { kind: "abandoned" } },
+      ]);
+    },
+  );
+  it.each([
+    ["absent", records.slice(0, 1), "Staged SKU is absent or ambiguous"],
+    ["pending", [records[0]!, "102,Near Mint,b,1,-1,1.00"], "Staged quantity changes are pending"],
+    ["nonmember pending", [...records, "103,Near Mint,c,1,1,1.00"], "Staged quantity changes are pending"],
+    [
+      "oversize",
+      [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"],
+      "Staged export exceeds the readback limit",
+    ],
+    [
+      "too many rows",
+      Array.from({ length: 513 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
+      "Staged export exceeds the readback limit",
+    ],
+    ["incomplete", records, "Staged export is incomplete or changed"],
+    ["schema", records, "Staged export is incomplete or changed"],
+    ["no proof", records, "Staged export is incomplete or changed"],
+    ["seller mismatch", records, "Staged listing or seller changed"],
+    ["desired changed", records, "Staged listing or seller changed"],
+  ] as const)("returns no partial run: %s", async (reason, rows, expected) => {
+    const f = await fixture([...rows]);
+    if (reason === "incomplete") f.proof.expectedRows++;
+    if (reason === "schema") f.proof.header = [...header].reverse();
+    if (reason === "no proof") f.settings.proof = null;
+    if (reason === "seller mismatch") f.proof.pairingId = "other";
+    if (reason === "desired changed") f.settings.staleAfterRead = true;
+    expect((await f.run()).stagedHold).toBe(expected);
+    expect(calls).toEqual(["GET|/basis||"]);
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+    expect(JSON.stringify(f.reports)).not.toContain("private-sentinel");
+  });
+});
