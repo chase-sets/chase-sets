@@ -182,10 +182,12 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     });
     const resolve = vi.fn<EconomicsServices["resolve"]>((request) => real.resolve(request));
     const statements: string[] = [];
+    const basketReads: { sql: string; values?: readonly unknown[] }[] = [];
     const db: PgTransactionalPool = {
       connect: pool.connect.bind(pool),
       query: async <Row>(sql: string, values?: readonly unknown[]) => {
         statements.push(sql);
+        if (sql.includes("remaining_cents")) basketReads.push({ sql, values });
         if (options.failingSql?.test(sql)) throw new Error("synthetic curve read outage");
         return pool.query<Row>(sql, values);
       },
@@ -225,7 +227,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       statements.length = 0;
       resolve.mockClear();
     };
-    return { eventStore, services, resolve, curveQueries, runLive, reset, statements };
+    return { eventStore, services, resolve, curveQueries, runLive, reset, basketReads };
   }
 
   const expectedRequest = (effectiveAt: string) => ({
@@ -485,9 +487,8 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
   it("prefilters seller orders with the indexed evidence window before qualifying all their lines", async () => {
     await bootstrapContextDatabase(pricingModule, pool);
     await seedShippingRule();
-    const { services, statements } = harness();
+    const { services, basketReads } = harness();
     await services.previewProductRound({ ...product, now: new Date().toISOString() });
-    const basketRead = statements.find((sql) => sql.includes("remaining_cents"))!;
     // Most of this seller's tape is outside the evidence window. Check the
     // real query plan, not just the presence of a date predicate in the SQL.
     await pool.query(
@@ -508,7 +509,8 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     };
     type Plan = { "QUERY PLAN": { Plan: Node }[] };
     const nodes = (node: Node): Node[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
-    const values = [[seller], new Date().toISOString()];
+    expect(basketReads).toHaveLength(1);
+    const { sql: basketRead, values } = basketReads[0]!;
     const measured = await pool.query<Plan>(`EXPLAIN (ANALYZE, FORMAT JSON) ${basketRead}`, values);
     const actual = nodes(measured.rows[0]!["QUERY PLAN"][0]!.Plan);
     expect(actual.find((node) => node["Subplan Name"] === "CTE candidates")?.["Actual Rows"]).toBe(20);

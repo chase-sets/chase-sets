@@ -94,7 +94,8 @@ Supply the seller's postage less buyer shipping after fees for each band, lowest
 The optional `"founder-usd"` value for `thresholdsCents` selects 500, 5000 and 25000 cents
 in USD only; the seller still supplies all four costs. No rule opts in by default.
 The example compares 600 through 660 cents with 599 and 4500 through 4950 with 4499.
-Pricing learns the marginal cost from the seller's own same-currency native orders over 90 days,
+Pricing learns the marginal cost from the seller's own same-currency native orders over
+`pricing.repricing-engine.shippingBasketHistoryDays` (1-365 whole days, 90 if absent),
 requiring at least 20 units sold between half and twice the threshold. It never borrows native
 baskets for channel connections without order evidence. Only a higher discounted net with
 observed forecasts at both prices can move a bounded target. The trace records the comparison,

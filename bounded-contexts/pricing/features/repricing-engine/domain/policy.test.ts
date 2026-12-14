@@ -10,7 +10,7 @@ const storedRevision = {
 };
 
 describe("repricing engine policy", () => {
-  it("decodes a stored revision with only the two absent breaker keys defaulted", () => {
+  it("preserves the shape of historical revisions and defaults only the two absent breaker keys", () => {
     expect(decodeRepricingEnginePolicyValue(storedRevision)).toEqual({
       ...storedRevision,
       spiralBreakerRounds: 3,
@@ -28,6 +28,10 @@ describe("repricing engine policy", () => {
     ).toThrow(key);
   });
   it.each([
+    ["shippingBasketHistoryDays", 0],
+    ["shippingBasketHistoryDays", 366],
+    ["shippingBasketHistoryDays", 1.5],
+    ["shippingBasketHistoryDays", null],
     ["spiralBreakerRounds", 1],
     ["spiralBreakerRounds", 11],
     ["spiralBreakerRounds", 2.5],
@@ -37,6 +41,11 @@ describe("repricing engine policy", () => {
     ["spiralBreakerFreezeMinutes", null],
   ] as const)("rejects %s=%s", (key, value) => {
     expect(() => decodeRepricingEnginePolicyValue({ ...storedRevision, [key]: value })).toThrow(key);
+  });
+  it.each([1, 365])("accepts a %i-day shipping basket history", (shippingBasketHistoryDays) => {
+    expect(decodeRepricingEnginePolicyValue({ ...storedRevision, shippingBasketHistoryDays })).toMatchObject({
+      shippingBasketHistoryDays,
+    });
   });
   it.each([
     [2, 60],
