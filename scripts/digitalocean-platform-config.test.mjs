@@ -5424,7 +5424,7 @@ describe("DigitalOcean platform configuration", () => {
     for (const retired of ["app-marketplace-web", "app-public-web", "app-admin-web"]) {
       expect(smokeStep).not.toContain(retired);
     }
-    expect(smokeStep).toContain('SMOKE_IMAGE="$RELEASE_IMAGE"');
+    expect(smokeStep).toContain("SMOKE_IMAGE: ${{ steps.release_image.outputs.image }}");
     expect(smokeStep).toContain(
       'entry_smoke platform-api "@chase-sets/app-platform-api" \\\n            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required for platform control-plane coordination."',
     );

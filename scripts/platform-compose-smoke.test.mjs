@@ -27,9 +27,7 @@ function envValue(component, name) {
 describe("platform-compose-smoke", () => {
   it("covers every enabled platform Helm component, matching the deployables the Dockerfile ships", () => {
     const names = composeSmokeComponentNames();
-    expect(names).toEqual(
-      expect.arrayContaining(["platform-api", "platform-worker", "platform-bootstrap"]),
-    );
+    expect(names).toEqual(expect.arrayContaining(["platform-api", "platform-worker", "platform-bootstrap"]));
     // The Corten apps serve admin, the marketplace and the public site from their own images.
     expect(names).not.toContain("admin-web");
     expect(names).not.toContain("marketplace");

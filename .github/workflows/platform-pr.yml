@@ -1200,13 +1200,12 @@ jobs:
         if: github.event_name == 'merge_group'
         env:
           DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          PLATFORM_IMAGE: chase-sets-platform:pr-validation
+          SMOKE_IMAGE: chase-sets-platform:pr-validation
         run: |
           set -euo pipefail
 
           # Keep this aligned with Build Release Image boot smoke in
           # platform-production.yml.
-          SMOKE_IMAGE="$PLATFORM_IMAGE"
           # Build-time success does not prove runtime success (issue #1417).
           # The image carries no web app (the Corten apps serve the public site,
           # the marketplace and admin from their own images), and platform-api

@@ -839,12 +839,11 @@ jobs:
       - name: Boot smoke release image
         if: steps.release_image.outputs.built == 'true'
         env:
-          RELEASE_IMAGE: ${{ steps.release_image.outputs.image }}
+          SMOKE_IMAGE: ${{ steps.release_image.outputs.image }}
         run: |
           set -euo pipefail
 
           # Keep this aligned with Boot smoke runtime image in platform-pr.yml.
-          SMOKE_IMAGE="$RELEASE_IMAGE"
           # Build-time success does not prove runtime success (issue #1417).
           # The image carries no web app (the Corten apps serve the public site,
           # the marketplace and admin from their own images), and platform-api
