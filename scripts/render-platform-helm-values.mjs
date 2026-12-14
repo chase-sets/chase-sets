@@ -189,11 +189,11 @@ export const doksStagingWorkerScalerEnv = [
   },
 ];
 
-// Staging runs the Discovery category projection on the native Rust host. The
-// host reaches its three databases on direct app-role sessions, never the pooled
-// query URLs. One fleet-wide admission bounds them, and each starting worker's
-// direct Settlement bootstrap session, to one holder at a time.
-export const doksStagingWorkerCategoryHostEnv = [
+// Staging and production run the Discovery category projection on the native
+// Rust host. The host reaches its three databases on direct app-role sessions,
+// never the pooled query URLs. One fleet-wide admission bounds them, and each
+// starting worker's direct Settlement bootstrap session, to one holder at a time.
+export const doksWorkerCategoryHostEnv = [
   { name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" },
   ...[
     "BOOTSTRAP_DATABASE_URL_CATALOG",
@@ -208,7 +208,7 @@ export const doksStagingWorkerCategoryHostEnv = [
 // timing out runs longer and ends in SIGKILL, which the host's lease and receipt
 // fences make safe. Quiesces that stop waiting sooner start their Jobs beside the
 // draining pod, and the connection envelope counts that overlap.
-export const doksStagingWorkerTerminationGracePeriodSeconds = 180;
+export const doksWorkerTerminationGracePeriodSeconds = 180;
 
 export const doksStagingWorkerScalerAutoscaling = {
   ...doksStagingWorkerAutoscaling,
@@ -399,6 +399,17 @@ export function buildPlatformHelmValues(options = {}) {
       },
     ]),
   );
+  if (options.deploymentEnvironment === "production") {
+    components["platform-worker"] = {
+      ...components["platform-worker"],
+      env: [
+        ...(components["platform-worker"].env ?? []).filter(
+          (entry) => !doksWorkerCategoryHostEnv.some((hostEntry) => hostEntry.name === entry.name),
+        ),
+        ...doksWorkerCategoryHostEnv,
+      ],
+    };
+  }
   if (options.deploymentEnvironment === "staging") {
     components["platform-api"] = {
       ...components["platform-api"],
@@ -414,12 +425,12 @@ export function buildPlatformHelmValues(options = {}) {
       env: [
         ...(components["platform-worker"].env ?? []).filter(
           (entry) =>
-            ![...doksStagingWorkerScalerEnv, ...doksStagingWorkerCategoryHostEnv].some(
+            ![...doksStagingWorkerScalerEnv, ...doksWorkerCategoryHostEnv].some(
               (stagingEntry) => stagingEntry.name === entry.name,
             ),
         ),
         ...doksStagingWorkerScalerEnv,
-        ...doksStagingWorkerCategoryHostEnv,
+        ...doksWorkerCategoryHostEnv,
       ],
     };
   }
@@ -513,7 +524,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
       },
       "platform-worker": {
         autoscaling: doksStagingWorkerScalerAutoscaling,
-        terminationGracePeriodSeconds: doksStagingWorkerTerminationGracePeriodSeconds,
+        terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
         // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
         env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,
@@ -626,6 +637,13 @@ const productionHostnameSpread = [
 export function buildPlatformHelmProductionValues(options = {}) {
   const rootDir = path.resolve(options.repoRoot ?? repoRoot);
   const { productionEnvOverrides, productionComponents } = readPlatformRuntimeValues(rootDir);
+  const productionWorker = {
+    terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
+    // Helm replaces lists, so the overlay carries the whole worker env with the native host's entries.
+    env: buildPlatformHelmValues({ repoRoot: rootDir, deploymentEnvironment: "production" }).components[
+      "platform-worker"
+    ].env,
+  };
 
   return {
     generatedBy,
@@ -649,6 +667,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
           {
             resources: { requests, limits: productionAppComponentLimits },
             topologySpreadConstraints: productionHostnameSpread,
+            ...(name === "platform-worker" ? productionWorker : {}),
           },
         ]),
       ),

@@ -27,6 +27,8 @@ import {
   nextRevision,
   parseExecutorResult,
   parseOperationClaim,
+  canRetryAbandoned,
+  refreshedPullMembership,
   unstartedStagedAdmission,
   record,
   refuse,
@@ -323,24 +325,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       const old = previous.get(operation.operationId);
       if (old?.state === "acked") {
         const prior = state.reservations.find((row) => row.reservationId === old.reservationId);
-        const outcome = prior?.reportEnvelope?.outcomes.find((row) => row.operationId === operation.operationId);
-        if (
-          !executor ||
-          old.dispatchedAt ||
-          old.receipt ||
-          old.unknownReason ||
-          ("handoff" in old && old.handoff) ||
-          prior?.stagedImport ||
-          prior?.reportEnvelope?.runSettlement ||
-          outcome?.outcome.kind !== "abandoned" ||
-          operation.claimGeneration <= old.claimGeneration ||
-          operation.attemptId === old.attemptId
-        )
-          refuse();
+        if (!executor || !canRetryAbandoned(old, operation, prior)) refuse();
         released.add(old.operationId);
       }
       if (
         old &&
+        !(released.has(old.operationId) && refreshedPullMembership(old, operation)) &&
         ((operation.operationKind === "tcgplayer-order-pull" && operation.payload.canary) ||
           old.payloadDigest !== operation.payloadDigest ||
           old.operationKind !== operation.operationKind ||

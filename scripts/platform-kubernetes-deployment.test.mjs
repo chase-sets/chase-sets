@@ -7803,19 +7803,28 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     }
   });
 
-  it("gives only the staging worker the native category host and a grace that covers its drain", () => {
+  it("gives the staging and production workers the native category host and a grace that covers its drain", () => {
     const worker = (environment) =>
       documents(helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")))).find(
         (item) =>
           item.kind === "Deployment" && item.metadata.labels["app.kubernetes.io/component"] === "platform-worker",
       ).spec.template.spec;
     const host = (spec) => spec.containers[0].env.find((entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST");
-    const staging = worker("staging");
-    expect(staging.terminationGracePeriodSeconds).toBe(180);
-    expect(host(staging)).toEqual({ name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" });
-    const production = worker("production");
-    expect(production.terminationGracePeriodSeconds).toBeUndefined();
-    expect(host(production)?.value).not.toBe("native");
+    const bootstrapSecrets = (spec) =>
+      spec.containers[0].env
+        .filter((entry) => entry.name.startsWith("BOOTSTRAP_"))
+        .map((entry) => [entry.name, entry.valueFrom?.secretKeyRef?.key]);
+    const directBindings = [
+      ["BOOTSTRAP_DATABASE_URL_CATALOG", "BOOTSTRAP_DATABASE_URL_CATALOG"],
+      ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "BOOTSTRAP_DATABASE_URL_DISCOVERY"],
+      ["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"],
+    ];
+    for (const environment of ["staging", "production"]) {
+      const spec = worker(environment);
+      expect(spec.terminationGracePeriodSeconds, environment).toBe(180);
+      expect(host(spec), environment).toEqual({ name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" });
+      expect(bootstrapSecrets(spec), environment).toEqual(expect.arrayContaining(directBindings));
+    }
     for (const grace of ["0", "abc"]) {
       expect(() =>
         helmTemplate([

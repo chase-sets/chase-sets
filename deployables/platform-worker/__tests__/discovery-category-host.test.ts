@@ -19,7 +19,6 @@ import {
   admittedHostPort,
   createDiscoveryCategoryDispatch,
   discoveryCategoryLeaseHeld,
-  hostsDiscoveryCategoryGroup,
   readDeployedCategoryHostBuild,
   admitDiscoveryCategoryStartup,
   startDiscoveryCategoryHost,
@@ -1028,13 +1027,6 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
-  it("selects the category group only where it is hosted", () => {
-    const group = { targetContextName: "discovery", projectionName: "discovery-category-projection" } as never;
-    const other = { targetContextName: "discovery", projectionName: "discovery-search-item-projection" } as never;
-    expect(hostsDiscoveryCategoryGroup([other, group])).toBe(true);
-    expect(hostsDiscoveryCategoryGroup([other])).toBe(false);
-  });
-
   it("refuses to start without a deployed build or with unusable bindings", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -1106,28 +1098,33 @@ describe("platform-worker category host wiring", () => {
     ts.forEachChild(node, visit);
   };
   visit(source);
-  const spreadsDispatch = (call: ts.CallExpression, name = "discoveryCategoryDispatch") =>
+  const passesDispatches = (call: ts.CallExpression, name: string) =>
     call.arguments.some(
       (argument) =>
         ts.isObjectLiteralExpression(argument) &&
         argument.properties.some(
           (property) =>
-            ts.isSpreadAssignment(property) &&
-            property.expression.getText(source).replace(/\s+/gu, " ") === `(${name} ? { dispatch: ${name} } : {})`,
+            ts.isPropertyAssignment(property) &&
+            property.name.getText(source) === "dispatches" &&
+            property.initializer.getText(source) === name,
         ),
     );
+  const flat = mainSource.replace(/\s+/gu, " ");
 
-  it("hands the one dispatcher to polling, operations and wakes", () => {
+  it("hands every native dispatcher to polling, operations and wakes", () => {
+    expect(flat).toContain("const nativeDispatches = discoveryCategoryDispatch ? [discoveryCategoryDispatch] : [];");
     for (const name of ["collectWorkerRunners", "collectProjectionOperationRunners"]) {
       expect(calls.get(name)?.length, name).toBe(1);
-      expect(spreadsDispatch(calls.get(name)![0]!), name).toBe(true);
+      expect(passesDispatches(calls.get(name)![0]!, "nativeDispatches"), name).toBe(true);
     }
-    // Wakes get the same dispatcher unless the category group is wake-disabled.
+    // Wakes get each dispatcher unless its group is wake-disabled.
     const wakes = calls.get("createProjectionWakeSchedulerRunners");
     expect(wakes).toHaveLength(1);
-    expect(spreadsDispatch(wakes![0]!, "discoveryCategoryWakeDispatch")).toBe(true);
-    expect(mainSource.replace(/\s+/gu, " ")).toContain(
-      "const discoveryCategoryWakeDispatch = hostsDiscoveryCategoryGroup(projectionWakeSchedulerProjectionGroups) ? discoveryCategoryDispatch : undefined;",
+    expect(passesDispatches(wakes![0]!, "nativeWakeDispatches")).toBe(true);
+    // Selected by name, never identity, so a cloned group list still refuses.
+    // Compared without whitespace, so formatting alone never breaks it.
+    expect(mainSource.replace(/\s+/gu, "")).toContain(
+      "constnativeWakeDispatches=nativeDispatches.filter((dispatch)=>projectionWakeSchedulerProjectionGroups.some((group)=>group.targetContextName===dispatch.binding.targetContextName&&group.projectionName===dispatch.binding.projectionName",
     );
     expect(calls.get("startProjectionDispatchPump")).toHaveLength(1);
   });

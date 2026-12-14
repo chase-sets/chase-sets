@@ -50,8 +50,9 @@ describe("Corten public staging, first slice", () => {
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
+      // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
       // Then for removing admin-web from the base values: production no longer needs to disable it.
-      "values.production.yaml": "c00c87514acfee9db84a611b9e78cdd88e587da3e20a50a9fea7ac01a1d6a918",
+      "values.production.yaml": "c498913008a31dbe334529187c4958569ab5c0e49f1d066cdd199e3df266e9f3",
     })) {
       expect(
         createHash("sha256")

@@ -118,6 +118,45 @@ export type OperationReservation = Readonly<{
 }>;
 export type OperationUnit = Readonly<{ reservation: OperationReservation; members: readonly OperationAttempt[] }>;
 
+export function canRetryAbandoned(
+  prior: OperationAttempt,
+  next: OperationAttempt | ClaimedSubjectOperation,
+  reservation: OperationReservation | undefined,
+) {
+  return (
+    prior.operationId === next.operationId &&
+    prior.state === "acked" &&
+    !prior.dispatchedAt &&
+    !prior.receipt &&
+    !prior.unknownReason &&
+    !("handoff" in prior && prior.handoff) &&
+    reservation?.reservationId === prior.reservationId &&
+    reservation.phase === "acked" &&
+    !reservation.stagedImport &&
+    !reservation.reportEnvelope?.runSettlement &&
+    reservation.reportEnvelope?.outcomes.find((item) => item.operationId === prior.operationId)?.outcome.kind ===
+      "abandoned" &&
+    next.claimGeneration > prior.claimGeneration &&
+    next.attemptId !== prior.attemptId
+  );
+}
+
+// Only owner acceptance can change when the producer re-reserves a queued pull.
+export function refreshedPullMembership(prior: OperationAttempt, next: OperationAttempt | ClaimedSubjectOperation) {
+  if (
+    prior.operationKind !== "tcgplayer-order-pull" ||
+    next.operationKind !== "tcgplayer-order-pull" ||
+    prior.payload.canary ||
+    next.payload.canary ||
+    prior.scheduleGeneration !== next.scheduleGeneration ||
+    prior.payloadDigest === next.payloadDigest ||
+    canonicalJson(prior.payload.work.acceptedReferences) === canonicalJson(next.payload.work.acceptedReferences)
+  )
+    return false;
+  const work = { ...prior.payload.work, acceptedReferences: next.payload.work.acceptedReferences };
+  return canonicalJson({ ...prior.payload, work }) === canonicalJson(next.payload);
+}
+
 export function unstartedStagedAdmission(row: OperationReservation, members: readonly OperationAttempt[]) {
   return (
     row.phase === "prepared" &&
