@@ -137,7 +137,7 @@ function selectedProjection(
     workerId: "worker-a",
     controlPlane: leases.controlPlane,
     projectionGroups: [group],
-    dispatch,
+    dispatches: [dispatch],
     workSignalStore: store.store,
     lanes: [{ lane: "hot", runnerCount: 1 }],
     maxClaimsPerRun: 1,
@@ -165,6 +165,52 @@ function selectedProjection(
 }
 
 describe("delegated projection wakes", () => {
+  it("routes each group's wakes to its own dispatcher and refuses one group dispatched twice", async () => {
+    const f = selectedProjection();
+    const original = f.group.subscriptionRunners[0]!;
+    const sibling: ContextProjectionGroup = {
+      ...f.group,
+      projectionName: "checkout-sibling",
+      subscriptionRunners: [
+        { ...original, projectionName: "checkout-sibling", checkpointKey: "checkout-sibling:checkout:v1" },
+      ],
+    };
+    const siblingDispatch = {
+      group: sibling,
+      binding: { sourceContextName: "checkout", targetContextName: "checkout", projectionName: "checkout-sibling" },
+      assertBound: vi.fn(),
+      pass: vi.fn(async () => {
+        throw new ProjectionDispatchBusyError();
+      }),
+      track: <T>(start: () => Promise<T>) => start(),
+    } as unknown as ProjectionDispatch;
+    const lane = (intent: ProjectionWakeIntentRecord, dispatches: readonly ProjectionDispatch[]) =>
+      createProjectionWakeSchedulerRunners({
+        workerId: "worker-a",
+        controlPlane: recordingControlPlane().controlPlane,
+        projectionGroups: [f.group, sibling],
+        dispatches,
+        workSignalStore: recordingSchedulerStore([intent]).store,
+        lanes: [{ lane: "hot", runnerCount: 1 }],
+        maxClaimsPerRun: 1,
+        claimTtlMs: 3000,
+        now: () => NOW,
+      })[0]!;
+    expect(() => lane(claimedIntent(), [f.dispatch, f.dispatch])).toThrow("handback");
+    await lane(
+      claimedIntent({
+        requiredPosition: 10n,
+        projectionName: "checkout-sibling",
+        checkpointKey: "checkout-sibling:checkout:v1",
+      }),
+      [f.dispatch, siblingDispatch],
+    ).runOnce();
+    expect(siblingDispatch.pass).toHaveBeenCalledTimes(1);
+    expect(f.port.run).not.toHaveBeenCalled();
+    await lane(claimedIntent({ requiredPosition: 10n }), [f.dispatch, siblingDispatch]).runOnce();
+    expect(f.port.run).toHaveBeenCalledTimes(1);
+    expect(siblingDispatch.pass).toHaveBeenCalledTimes(1);
+  });
   it("requires one exact mounted roster and immutable handler set", async () => {
     const { group, binding, host, fingerprint, port, publish, dispatch } = selectedProjection();
     expect(dispatch.fingerprint).toBe(fingerprint);
@@ -660,7 +706,7 @@ describe("delegated projection wakes", () => {
   it("preserves byte-identical incumbent wake output when dispatch is absent", async () => {
     vi.useFakeTimers({ now: NOW });
     try {
-      async function trace(opts: { dispatch?: ProjectionDispatch }) {
+      async function trace(opts: { dispatches?: readonly ProjectionDispatch[] }) {
         const { group } = checkoutProjection({ position: 9n, headPosition: 10n });
         const store = recordingSchedulerStore([claimedIntent({ requiredPosition: 10n })]);
         const leases = recordingControlPlane();
@@ -679,7 +725,8 @@ describe("delegated projection wakes", () => {
         );
       }
       const ordinary = await trace({});
-      expect(await trace({ dispatch: undefined })).toBe(ordinary);
+      expect(await trace({ dispatches: undefined })).toBe(ordinary);
+      expect(await trace({ dispatches: [] })).toBe(ordinary);
       // Serialized by this fixture against the unmodified 7db2ead3 scheduler.
       expect(createHash("sha256").update(ordinary).digest("hex")).toBe(
         "2cc7732008c4c31a42f6f49aefa8170d3eb7d0c0a4aa94c87ea385875aba84ff",
