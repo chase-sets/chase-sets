@@ -267,7 +267,11 @@ export type EvidenceWindowSourceReport = Readonly<{
 }>;
 
 export type EvidenceWindowSourceReaders = Readonly<{
-  readOrder: (orderId: string, source: EvidenceWindowSource) => Promise<"missing" | "live" | "cancelled" | "unknown">;
+  readOrder: (
+    orderId: string,
+    source: EvidenceWindowSource,
+    db: PgQueryable,
+  ) => Promise<"missing" | "live" | "cancelled" | "unknown">;
   readSellerSignal: (sellerAccountId: string, db: PgQueryable) => Promise<"converged" | "owed" | "unknown">;
 }>;
 
@@ -411,7 +415,7 @@ export async function observeEvidenceWindowSource(
   const orderStates = facts.corrupt
     ? []
     : await Promise.all(
-        facts.orderIds.map(async (id) => readers.readOrder(id, source).catch(() => "unknown" as const)),
+        facts.orderIds.map(async (id) => readers.readOrder(id, source, db).catch(() => "unknown" as const)),
       );
   const capacityOrderIds = new Set(facts.capacityClaims.map((claim) => claim.order_id));
   const missingCapacityForCreatedOrder = orderStates.some(
@@ -497,11 +501,11 @@ export async function releaseEvidenceWindowSource(
   // live Orders, then require every root Order to read cancelled or genuinely
   // absent before any purchase usage or capacity is released.
   for (const orderId of facts.orderIds) {
-    if ((await actions.readOrder(orderId, source).catch(() => "unknown")) === "live")
+    if ((await actions.readOrder(orderId, source, db).catch(() => "unknown")) === "live")
       await actions.cancelOrder(orderId);
   }
   for (const orderId of facts.orderIds) {
-    const state = await actions.readOrder(orderId, source).catch(() => "unknown");
+    const state = await actions.readOrder(orderId, source, db).catch(() => "unknown");
     if (state !== "cancelled" && state !== "missing")
       return observeEvidenceWindowSource(db, input.sourceIdentity, actions);
   }

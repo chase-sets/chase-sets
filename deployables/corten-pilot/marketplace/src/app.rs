@@ -249,7 +249,9 @@ pub mod url {
     pub use repricing::{Repricing, RepricingDryRunLive, RepricingPolicy};
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
-    pub use sale_shipments::{Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, SaleShipment, SaleShipments};
+    pub use sale_shipments::{
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, SaleShipment, SaleShipments,
+    };
     pub use sales::{Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
     pub use security::Security;
@@ -1673,6 +1675,10 @@ pub mod url {
     /// page, packing and the packing slips.
     #[corten::routes(state = crate::app::Shared, area = SaleShipments, caller = crate::auth::Shipper)]
     pub mod sale_shipments {
+        /// Select ready orders and update a pick list without changing packing or stock.
+        #[route("/account/sales/shipments/pick-list", get = crate::picks::page, post = crate::picks::preview)]
+        pub struct PickList;
+
         /// The command center (see `command_center`); its actions post to it.
         #[derive(Clone, Debug, Default)]
         #[route("/account/sales/shipments", get = crate::command_center::page, post = crate::command_center::act)]

@@ -26,7 +26,7 @@ const tenant = "tnt_channels_worker";
 const audit = { performedByUserId: "usr_worker", forAccountId: accepted.accountId };
 const base = "/account/sales/channel-picks";
 
-function setup() {
+function setup(unrepairable?: string) {
   const { eventStore: store } = createInMemoryEventStore();
   const resolvers = ports();
   resolvers.productMeasureResolver.mockImplementation(async (ids) =>
@@ -51,8 +51,14 @@ function setup() {
   const receive = buildChannelObservationHandlers(store, store.appendToStream, resolvers);
   const ids: string[] = [];
   const candidates: ChannelOrderFulfillmentAcceptedPayload[] = [];
+  let failed = false;
   const query = vi.fn(async (_sql: string, values: readonly unknown[]) => {
     const [seller, requested] = values as [string, string[]];
+    if (_sql.includes("SET pick_summary=jsonb_build_object('repairFailedAt'")) {
+      if (failed || !unrepairable || !requested.includes(unrepairable)) return { rows: [] };
+      failed = true;
+      return { rows: [{ id: unrepairable }] };
+    }
     if (_sql.includes("pick_summary AS summary")) {
       const events = await store.readAll();
       const scope = values[2] as string[] | null;
@@ -60,7 +66,8 @@ function setup() {
         rows:
           seller !== actor.accountId
             ? []
-            : ids.flatMap((id) => {
+            : ids.flatMap<{ id: string; summary: unknown }>((id) => {
+                if (unrepairable === id) return [{ id, summary: null, failed, in_scope: scope?.includes("loc_1") }];
                 const history = events.filter(
                   (event) => event.streamId === "fulfillment.channel-fulfillment-record-" + id,
                 );
@@ -72,6 +79,7 @@ function setup() {
                 if (scope && record.lines.some((line) => !scope.includes(line.storageLocationId))) return [];
                 return [
                   {
+                    id,
                     summary: {
                       recordId: id,
                       connectionId: record.connectionId,
@@ -193,6 +201,7 @@ describe("seller channel picks", () => {
       language: "English",
       condition: "Near Mint",
       refusedQuantity: 1,
+      orderReferences: ["synthetic-order", "short"],
       allocations: [
         { recordId: recordIds[0], packageId: expect.any(String), quantity: 2 },
         { recordId: recordIds[1], externalOrderReference: "short", quantity: 2, refusedQuantity: 1 },
@@ -367,6 +376,76 @@ describe("seller channel picks", () => {
       expect(list.rows[0]).not.toHaveProperty("evidenceVersion");
     }
     expect(await read("Foil", "v2", refreshed.rows[0]!.rowId)).toMatchObject({ pickedQuantity: 2, readyToPack: true });
+  });
+
+  it("keeps an unrepairable order out of the usable selection and hides it without verified location access", async () => {
+    const id = channelFulfillmentRecordId(accepted);
+    const { app, accept, preview } = setup(id);
+    await accept();
+    const other = await accept({ ...accepted, externalOrderReference: "other" });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const page = await (await app().request(base + "/ready")).json();
+      expect(page).toMatchObject({
+        orderCount: 1,
+        blockedCount: 1,
+        items: [{ recordId: other }],
+        blocked: [{ externalOrderReference: "synthetic-order", contactSupport: true }],
+      });
+      expect(warning).toHaveBeenCalledWith(expect.any(String), { recordId: id });
+      expect((await preview({ recordIds: [other] })).status).toBe(200);
+      const restricted = await (await app({ ...actor, locationScope: ["loc_1"] }).request(base + "/ready")).json();
+      expect(restricted).toMatchObject({ orderCount: 1, blockedCount: 0, blocked: [], needsOwner: true });
+      expect(JSON.stringify(restricted)).not.toContain("synthetic-order");
+      const unrelated = await (await app({ ...actor, locationScope: ["loc_2"] }).request(base + "/ready")).json();
+      expect(unrelated).not.toHaveProperty("needsOwner");
+      expect(warning).toHaveBeenCalledTimes(1);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+  it("retries only a queue with more unattempted summaries", async () => {
+    const missing = Array.from({ length: 51 }, (_, i) => ({ id: "missing-" + i, summary: null }));
+    const failed = missing
+      .slice(0, 50)
+      .map((row) => ({ ...row, failed: true, summary: { repairFailedAt: "2026-12-14T10:00:00Z" } }));
+    const remaining = [...failed, missing[50]];
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: missing })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: failed })
+      .mockResolvedValueOnce({ rows: remaining })
+      .mockResolvedValueOnce({ rows: remaining })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: failed });
+    const reader = createChannelPickReader({ query }, createInMemoryEventStore().eventStore, {
+      channelPickReadyResolver: async () => [accepted],
+      channelPickSaleResolver: async () => [],
+      channelPickProductResolver: async () => [],
+    });
+    const app = new Hono<FulfillmentApiEnv>()
+      .use("*", async (c, next) => {
+        c.set("actor", actor);
+        await next();
+      })
+      .route(base, createChannelPickRoutes(reader));
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await app.request(base + "/ready");
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Retry-After")).toBe("3");
+      expect(await response.json()).toEqual({
+        error: { code: "pick_summary_catching_up" },
+      });
+      expect(query.mock.calls[1]![1][1]).toHaveLength(50);
+      expect((await app.request(base + "/ready")).status).toBe(200);
+      expect(query.mock.calls[5]![1][1]).toEqual(["missing-50"]);
+      expect(log).toHaveBeenCalledTimes(50);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("counts and pages only eligible work across more than one batch without revealing hidden counts", async () => {
