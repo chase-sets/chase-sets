@@ -79,12 +79,23 @@ export async function withOwnerPredicateWrite<T>(
       if (!(error instanceof OwnerPredicateSettlementRequired)) throw error;
       // Partial business work and its locks have rolled back. Projection callers
       // can roll back their enclosing transaction without losing this close.
-      await withConfigurationEpochTransaction(durableOwner, async (client) => {
-        await lockOwnerStreamInvalidationsInTransaction(client, error.keys);
-        for (const key of error.keys) await beginOwnerStreamInvalidationInTransaction(client, key);
-      });
-      if (drive) for (const key of error.keys) await settleOriginalTerminals(durableOwner, durableConsumer, key);
+      const close = async (driveOriginals: boolean) => {
+        await withConfigurationEpochTransaction(durableOwner, async (client) => {
+          await lockOwnerStreamInvalidationsInTransaction(client, error.keys);
+          for (const key of error.keys) await beginOwnerStreamInvalidationInTransaction(client, key);
+        });
+        if (driveOriginals)
+          for (const key of error.keys) await settleOriginalTerminals(durableOwner, durableConsumer, key);
+      };
+      // An enclosing transaction still holds the owner's backend, which is the only one on a size-1
+      // transaction pool. Close after it rolls back and releases that backend; it then retries the write.
+      if (ownerPool.deferUntilBackendReleased?.(close)) throw pendingOriginalTerminalSettlement();
+      await close(drive);
     }
   }
-  throw createEventStoreError("concurrency_conflict", "Owner predicate write pending original terminal settlement.");
+  throw pendingOriginalTerminalSettlement();
+}
+
+function pendingOriginalTerminalSettlement() {
+  return createEventStoreError("concurrency_conflict", "Owner predicate write pending original terminal settlement.");
 }

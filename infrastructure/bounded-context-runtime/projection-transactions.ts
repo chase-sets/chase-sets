@@ -14,6 +14,8 @@ import {
 } from "@chase-sets/event-core-postgres";
 
 const projectionDbContext = new AsyncLocalStorage<PgQueryable>();
+type BackendReleaseWork = (retrying: boolean) => Promise<void>;
+const projectionBackendReleaseWork = new AsyncLocalStorage<BackendReleaseWork[]>();
 
 const DEFAULT_PROJECTION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS = 15_000;
 const DEFAULT_PROJECTION_TRANSACTION_TIMEOUT_MS = 30_000;
@@ -36,6 +38,14 @@ export function createProjectionAwarePool<TPool extends PgTransactionalPool>(poo
   return new Proxy(pool, {
     get(target, property, receiver) {
       if (property === "independentConnectionPool") return target.independentConnectionPool ?? target;
+      if (property === "deferUntilBackendReleased") {
+        return (work: BackendReleaseWork) => {
+          const pending = projectionDbContext.getStore() && projectionBackendReleaseWork.getStore();
+          if (!pending) return false;
+          pending.push(work);
+          return true;
+        };
+      }
       if (property === "query") {
         return <Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) => {
           const scopedDb = projectionDbContext.getStore();
@@ -59,12 +69,42 @@ export function runInProjectionDbContext<T>(db: PgQueryable, work: () => T): T {
   return projectionDbContext.run(db, work);
 }
 
+/**
+ * Work deferred through a projection-aware pool's `deferUntilBackendReleased` runs after this transaction ends and
+ * releases its backend. If the transaction rolled back, it then runs once more with the deferred work settled.
+ */
 export async function withProjectionTransaction<T>(
   pool: PgTransactionalPool,
   context: ProjectionRunContext | undefined,
   work: (client: PgQueryable) => Promise<T>,
   telemetry: ProjectionTransactionTelemetry = {},
   control: ProjectionTransactionControl = {},
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    const deferred: BackendReleaseWork[] = [];
+    let result: T;
+    try {
+      result = await projectionBackendReleaseWork.run(deferred, () =>
+        runProjectionTransaction(pool, context, work, telemetry, control),
+      );
+    } catch (error) {
+      if (!deferred.length || control.abortSignal?.aborted) throw error;
+      const retrying = attempt === 0;
+      for (const release of deferred) await release(retrying);
+      if (!retrying) throw error;
+      continue;
+    }
+    for (const release of deferred) await release(false);
+    return result;
+  }
+}
+
+async function runProjectionTransaction<T>(
+  pool: PgTransactionalPool,
+  context: ProjectionRunContext | undefined,
+  work: (client: PgQueryable) => Promise<T>,
+  telemetry: ProjectionTransactionTelemetry,
+  control: ProjectionTransactionControl,
 ): Promise<T> {
   context?.throwIfLeaseLost?.();
   const client = await pool.connect();

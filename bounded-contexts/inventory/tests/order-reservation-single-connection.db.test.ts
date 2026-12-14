@@ -1,0 +1,216 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+  drainContextRuntime,
+  resolveModuleSubscriptions,
+} from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import { reservationInput, type RequestTerminalBinding } from "@chase-sets/event-core/owner-stream-reservation";
+import type { OrderingOrderCreatedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import {
+  createPgPool,
+  createPostgresEventStore,
+  eventCorePostgresSchemaSql,
+  initializeConfigurationConsumer,
+  openRequestTerminalInTransaction,
+  ownerPredicateKey,
+  readOwnerPredicateSealInTransaction,
+  reserveOwnerPredicateInTransaction,
+  withPgTransaction,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import { module as inventoryModule } from "..";
+import { createInventoryServices } from "../support/runtime-support/services";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl && process.env.CI)
+  throw new Error("TEST_DATABASE_URL is required for the single-connection order reservation proof.");
+const describeDb = databaseUrl ? describe : describe.skip;
+const names = ["inventory", "marketplace", "ordering"] as const;
+const consumer = { storeId: "synthetic-pricing-consumer", incarnation: "synthetic-order-reservation" };
+const accountId = "acc_synthetic_seller";
+const itemId = "inv_synthetic_order";
+const context: EventStoreContext = {
+  tenantId: "tnt_synthetic",
+  audit: { performedByUserId: "usr_synthetic", forAccountId: accountId },
+};
+const closePool = async (pool: PgTransactionalPool | undefined) =>
+  (pool as unknown as { end(): Promise<void> } | undefined)?.end();
+
+// A one-connection client pool stands in for Inventory's size-1 PgBouncer transaction pool in the worker. The
+// order reservation runs inside the subscription's projection transaction, which holds that only connection.
+describeDb("Inventory order reservation on a single-connection pool", () => {
+  let pools: Readonly<Record<(typeof names)[number], PgTransactionalPool>>;
+  let inventoryUrl: string;
+  let single: PgTransactionalPool | undefined;
+
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, names, "inventory_order_single_connection");
+    await ensureMultiContextTestDatabases(databaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+    inventoryUrl = urls.inventory;
+  });
+  beforeEach(async () => {
+    await closePool(single);
+    single = undefined;
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(inventoryModule, pools.inventory);
+    await initializeConfigurationConsumer(pools.inventory, {
+      storeId: "inventory",
+      incarnation: "synthetic-inventory",
+    });
+    await pools.marketplace.query(eventCorePostgresSchemaSql);
+    await initializeConfigurationConsumer(pools.marketplace, consumer);
+    await pools.ordering.query(eventCorePostgresSchemaSql);
+  });
+  afterAll(async () => {
+    await closePool(single);
+    if (pools) await closeMultiContextTestPools(pools);
+  });
+
+  async function createProjectedItem() {
+    const services = createInventoryServices(pools.inventory, { stockReservationConsumerPool: pools.marketplace });
+    await services.storageLocations.commandHandler({
+      streamId: "inventory.storage-location-loc_synthetic_order",
+      context,
+      command: {
+        type: "CreateStorageLocation",
+        storageLocationId: "loc_synthetic_order",
+        accountId,
+        name: "Synthetic",
+        shipFromCode: "60601",
+        shipFromAddress: {
+          name: "Synthetic",
+          line1: "1 Main St",
+          city: "Chicago",
+          state: "IL",
+          postalCode: "60601",
+          country: "US",
+        },
+      },
+    });
+    await services.items.commandHandler({
+      streamId: `inventory.item-${itemId}`,
+      command: {
+        type: "CreateInventoryItem",
+        itemId: itemId as never,
+        accountId,
+        catalogItemId: "cat_synthetic_order",
+        productId: "cat_synthetic_order::" as never,
+        selectedOptions: [],
+        storageLocationId: "loc_synthetic_order",
+        totalQuantity: 5,
+        acquisitionOccurrence: { kind: "unknown" },
+        commandOccurredAt: "2026-12-14T12:00:00.000Z",
+      },
+      context,
+    });
+    await drainContextRuntime(
+      {
+        subscriptionRunners: resolveModuleSubscriptions([
+          {
+            contextName: "inventory",
+            module: { ...inventoryModule, buildSubscriptions: () => [], eventSubscriptions: [], eventReactions: [] },
+            services,
+            pool: pools.inventory,
+            projectionHandlerSets: inventoryModule.projectionHandlerSets?.(services) ?? [],
+          },
+        ]),
+      },
+      { settleIdleCheckpoints: true },
+    );
+  }
+
+  /** An open Pricing decision on this seller's stock predicate, as a repricing evaluation leaves it. */
+  async function openStockPredicateDecision() {
+    const key = ownerPredicateKey("repricing-stock", accountId, itemId);
+    const requestId = `synthetic-${randomUUID()}`;
+    const target = { sellerAccountId: accountId, fixture: "synthetic-stock-decision" };
+    const reservation = await withPgTransaction(pools.inventory, async (db) => {
+      const seal = await readOwnerPredicateSealInTransaction(db, key);
+      expect(seal).toBeDefined();
+      return reserveOwnerPredicateInTransaction(db, {
+        reservationId: requestId,
+        operationId: requestId,
+        ownerStreamId: key,
+        resourceKey: key,
+        purpose: "synthetic-pricing-predicate",
+        consumer: { ...consumer, requestId },
+        seal: seal!,
+        target,
+        commandFingerprint: requestId,
+      });
+    });
+    const binding: RequestTerminalBinding = {
+      consumerStoreId: consumer.storeId,
+      consumerIncarnation: consumer.incarnation,
+      requestId,
+      commandFingerprint: requestId,
+      target,
+      reservations: [reservationInput(reservation)],
+      preparationDeadline: "2099-01-01T00:00:00.000Z",
+    };
+    await withPgTransaction(pools.marketplace, (db) => openRequestTerminalInTransaction(db, binding));
+    return {
+      key,
+      status: async () =>
+        (
+          await pools.marketplace.query<{ status: string }>(
+            "SELECT status FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = $2",
+            [consumer.storeId, requestId],
+          )
+        ).rows[0]?.status,
+    };
+  }
+
+  it("aborts an open stock predicate decision and confirms the reservation without a second connection", async () => {
+    await createProjectedItem();
+    const decision = await openStockPredicateDecision();
+    single = createPgPool(inventoryUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    // The worker host wraps each context pool this way before building its services.
+    const services = createInventoryServices(createProjectionAwarePool(single), {
+      stockReservationConsumerPool: pools.marketplace,
+    });
+    const subscription = (inventoryModule.buildSubscriptions?.(services) ?? []).find(
+      (candidate) => candidate.subscriptionName === "inventory.order-reservation-workflow",
+    );
+    expect(subscription).toBeDefined();
+    const reservationRequestId = "rsv_synthetic_single";
+    const order: OrderingOrderCreatedPayload = {
+      orderId: "ord_synthetic_single",
+      reservationRequests: [{ reservationRequestId, inventoryItemId: itemId, sellerAccountId: accountId, quantity: 1 }],
+    };
+    await createPostgresEventStore({ pool: pools.ordering }).appendToStream({
+      streamId: "ordering.order-ord_synthetic_single",
+      expectedVersion: "no_stream",
+      events: [{ eventType: "ordering.order.created", payload: order }],
+      context,
+    });
+
+    await drainContextRuntime({
+      subscriptionRunners: [createSubscriptionRunner("inventory", single, pools.ordering, subscription!)],
+    });
+
+    const applications = await pools.inventory.query<{ status: string; error_message: string | null }>(
+      "SELECT status, error_message FROM event_subscription_applications WHERE event_type = 'ordering.order.created'",
+    );
+    expect(applications.rows).toEqual([{ status: "applied", error_message: null }]);
+    expect(await decision.status()).toBe("ABORTED");
+    expect((await services.reservations.getReservationState(reservationRequestId)).status).toBe("confirmed");
+    const invalidation = await pools.inventory.query<{ status: string }>(
+      "SELECT status FROM event_owner_stream_invalidations WHERE owner_stream_id = $1",
+      [decision.key],
+    );
+    expect(invalidation.rows).toEqual([{ status: "APPLIED" }]);
+  });
+});

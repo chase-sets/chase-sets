@@ -306,4 +306,64 @@ describe("projection transactions", () => {
       ]);
     },
   );
+
+  it("runs deferred work after rolling back and releasing the backend, then retries once", async () => {
+    const { calls, pool } = createRecordingPool();
+    const projectionAwarePool = createProjectionAwarePool(pool);
+    const deferred: boolean[] = [];
+    let attempts = 0;
+
+    await expect(
+      withProjectionTransaction(pool, undefined, (client) =>
+        runInProjectionDbContext(client, async () => {
+          attempts += 1;
+          if (attempts > 1) return "applied";
+          const accepted = projectionAwarePool.deferUntilBackendReleased?.(async (retrying) => {
+            deferred.push(retrying);
+            calls.push({ sql: "DEFERRED", values: undefined });
+          });
+          expect(accepted).toBe(true);
+          throw new Error("settlement pending");
+        }),
+      ),
+    ).resolves.toBe("applied");
+
+    expect(deferred).toEqual([true]);
+    expect(calls.map((call) => call.sql).filter((sql) => !sql.startsWith("SELECT set_config"))).toEqual([
+      "BEGIN",
+      "ROLLBACK",
+      "DEFERRED",
+      "BEGIN",
+      "COMMIT",
+    ]);
+  });
+
+  it("settles deferred work without another retry when the retried transaction defers again", async () => {
+    const { pool } = createRecordingPool();
+    const projectionAwarePool = createProjectionAwarePool(pool);
+    const deferred: boolean[] = [];
+
+    await expect(
+      withProjectionTransaction(pool, undefined, (client) =>
+        runInProjectionDbContext(client, async () => {
+          projectionAwarePool.deferUntilBackendReleased?.(async (retrying) => {
+            deferred.push(retrying);
+          });
+          throw new Error("settlement pending");
+        }),
+      ),
+    ).rejects.toThrow("settlement pending");
+
+    expect(deferred).toEqual([true, false]);
+  });
+
+  it("refuses deferred work outside an enclosing projection transaction", async () => {
+    const { pool } = createRecordingPool();
+    const projectionAwarePool = createProjectionAwarePool(pool);
+    const work = vi.fn(async () => undefined);
+
+    expect(projectionAwarePool.deferUntilBackendReleased?.(work)).toBe(false);
+    expect(runInProjectionDbContext(pool, () => projectionAwarePool.deferUntilBackendReleased?.(work))).toBe(false);
+    expect(work).not.toHaveBeenCalled();
+  });
 });
