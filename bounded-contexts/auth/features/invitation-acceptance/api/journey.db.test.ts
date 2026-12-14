@@ -8,7 +8,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as authModule } from "../../../index";
 import { module as identityModule } from "../../../../identity/index";
 import { buildIdentityApi, type IdentityApiEnv } from "../../../../identity/api";
@@ -47,10 +47,13 @@ const request = new Request("http://localhost/invite/ivt_invited");
 
 (base ? describe : describe.skip)("invitation-acceptance-stage-recovery", () => {
   let pools: Readonly<Record<"identity" | "auth", PgTransactionalPool>>;
+  // The platform API's separate direct Auth lock pool, capped at two connections.
+  let locks: PgTransactionalPool;
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(base!, ["identity", "auth"], "invitation_acceptance_recovery");
     await ensureMultiContextTestDatabases(base!, urls);
     pools = createMultiContextTestPools(urls);
+    locks = createPgPool(urls.auth, { max: 2 });
   });
   beforeEach(async () => {
     Object.assign(invitationAttemptRollout, { active: true });
@@ -62,10 +65,10 @@ const request = new Request("http://localhost/invite/ivt_invited");
     vi.unstubAllGlobals();
   });
   afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
+    if (pools) await closeMultiContextTestPools({ ...pools, locks });
   });
   async function fixture(kind: "password" | "passkey", existing: boolean, storedPassword = false) {
-    const services = createAuthServices(pools.auth);
+    const services = createAuthServices(pools.auth, { pendingRegistrationLocks: locks });
     const identity = createIdentityServices(pools.identity, {
       capabilityAdministrationAuthority: DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY,
     });
@@ -261,6 +264,78 @@ const request = new Request("http://localhost/invite/ivt_invited");
     );
     expect((await pools.auth.query("SELECT session_id FROM identity_session_tokens")).rows).toHaveLength(1);
   });
+  async function attemptLockHolders(key: string) {
+    const result = await pools.auth.query<{ pid: number }>(
+      `SELECT pid FROM pg_locks
+        WHERE locktype = 'advisory' AND granted
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
+      [key],
+    );
+    return result.rows.map((row) => row.pid);
+  }
+  it("holds the attempt lock on one direct lock connection through the journey and releases it there", async () => {
+    const f = await fixture("password", false);
+    const key = `auth:invitation-acceptance:${acceptanceContext.tenantId}:${f.input.invitationId}`;
+    const lockPids: number[] = [];
+    const tracked: PgTransactionalPool = {
+      query: locks.query.bind(locks),
+      async connect(): Promise<PgPoolClient> {
+        const client = await locks.connect();
+        lockPids.push((await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid);
+        return client;
+      },
+    };
+    const services = { ...f.services, pendingRegistrationLocks: tracked };
+    let midJourney: { holders: number[]; concurrent: unknown } | undefined;
+    const client = {
+      ...f.client,
+      readInvitationAcceptanceAuthority: async (
+        params: Parameters<typeof f.client.readInvitationAcceptanceAuthority>[0],
+      ) => {
+        if (!midJourney) {
+          midJourney = { holders: await attemptLockHolders(key), concurrent: undefined };
+          midJourney.concurrent = await acceptInvitationAttempt(services, f.client, f.input, request, acceptanceContext)
+            .then((result) => result.type)
+            .catch((error: unknown) => error);
+        }
+        return f.client.readInvitationAcceptanceAuthority(params);
+      },
+    };
+
+    expect((await acceptInvitationAttempt(services, client, f.input, request, acceptanceContext)).type).toBe(
+      "session-started",
+    );
+    expect(midJourney?.holders).toEqual([lockPids[0]]);
+    expect(midJourney?.concurrent).toMatchObject({ code: "invitation_attempt_ambiguous" });
+    expect(await attemptLockHolders(key)).toEqual([]);
+    expect((await pools.auth.query("SELECT session_id FROM identity_session_tokens")).rows).toHaveLength(1);
+  });
+  it("releases the attempt lock when the journey fails", async () => {
+    const f = await fixture("password", false);
+    const key = `auth:invitation-acceptance:${acceptanceContext.tenantId}:${f.input.invitationId}`;
+    const client = {
+      ...f.client,
+      readInvitationAcceptanceAuthority: async () => {
+        expect(await attemptLockHolders(key)).toHaveLength(1);
+        throw new Error("synthetic owner outage");
+      },
+    };
+    await expect(acceptInvitationAttempt(f.services, client, f.input, request, acceptanceContext)).rejects.toThrow(
+      "synthetic owner outage",
+    );
+    expect(await attemptLockHolders(key)).toEqual([]);
+    expect((await acceptInvitationAttempt(f.services, f.client, f.input, request, acceptanceContext)).type).toBe(
+      "session-started",
+    );
+  });
+  it("refuses an attempt without the direct lock pool and writes nothing", async () => {
+    const f = await fixture("password", false);
+    await expect(
+      acceptInvitationAttempt(createAuthServices(pools.auth), f.client, f.input, request, acceptanceContext),
+    ).rejects.toMatchObject({ code: "invitation_attempt_ambiguous" });
+    expect((await pools.auth.query("SELECT event_id FROM event_store_events")).rows).toEqual([]);
+  });
   const waveAdmission = {
     registrationAdmission: {
       mode: "invitation",
@@ -302,7 +377,7 @@ const request = new Request("http://localhost/invite/ivt_invited");
                 acceptInvitationAttempt(services, f.client, f.input, request, acceptanceContext),
               ).rejects.toThrow();
               const resumed = await acceptInvitationAttempt(
-                createAuthServices(pools.auth, admission),
+                createAuthServices(pools.auth, { ...admission, pendingRegistrationLocks: locks }),
                 f.client,
                 f.input,
                 request,
@@ -354,7 +429,7 @@ const request = new Request("http://localhost/invite/ivt_invited");
     try {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(Date.now() + 86400_000);
-      const restarted = createAuthServices(pools.auth);
+      const restarted = createAuthServices(pools.auth, { pendingRegistrationLocks: locks });
       expect(await lookupInvitationAttempt(restarted, f.client, f.input, acceptanceContext)).toEqual({
         type: "accepted-reauth-required",
         attemptId,

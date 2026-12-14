@@ -7,6 +7,9 @@ struct Fake {
     applied: usize,
     override_row: Option<(&'static str, Value)>,
     numbers: Vec<Value>,
+    fan_out: usize,
+    allowance: Option<usize>,
+    saved: Vec<(Option<String>, bool, usize)>,
 }
 
 impl Transaction for Fake {
@@ -31,6 +34,9 @@ impl Transaction for Fake {
                 vec![fixture["item"].clone()]
             }
             (sql::CATEGORY_SLUG, _) => vec![json!({"slug":"old"})],
+            (sql::BY_CATEGORY, _) => (0..self.fan_out)
+                .map(|n| json!({"catalog_item_id": format!("i{n:03}")}))
+                .collect(),
             _ => vec![],
         };
         Ok(Reply {
@@ -44,9 +50,64 @@ impl Transaction for Fake {
     fn load_cursor(&mut self) -> Result<Cursor, ()> {
         Ok(Cursor::default())
     }
-    fn save_cursor(&mut self, _: Cursor, _: usize) -> Result<(), ()> {
+    fn save_cursor(&mut self, cursor: Cursor, refreshed: usize) -> Result<(), ()> {
+        self.saved
+            .push((cursor.cursor_id, cursor.completed, refreshed));
         Ok(())
     }
+    fn allowance(&mut self) -> Result<usize, ()> {
+        Ok(self.allowance.unwrap_or(BUDGET))
+    }
+}
+
+fn category_revision() -> Plan {
+    Plan {
+        id: "category".into(),
+        recorded_at: "at".into(),
+        write: Write::UpsertCategory {
+            name: "new".into(),
+            slug: "new".into(),
+            position: 123,
+            revision: true,
+        },
+    }
+}
+
+#[test]
+fn a_chunk_larger_than_the_allowance_is_left_whole_and_unrefreshed() {
+    let mut tx = Fake {
+        fan_out: 3,
+        allowance: Some(2),
+        ..Fake::default()
+    };
+    assert_eq!(
+        apply(&mut tx, &category_revision(), false).unwrap(),
+        Outcome::Partial { refreshed: 0 }
+    );
+    assert_eq!(tx.saved, vec![(None, false, 0)]);
+    assert!(!tx.seen.contains(&sql::REPAIR), "refreshed before refusing");
+
+    let mut tx = Fake {
+        fan_out: 3,
+        allowance: Some(3),
+        ..Fake::default()
+    };
+    assert_eq!(
+        apply(&mut tx, &category_revision(), false).unwrap(),
+        Outcome::Complete
+    );
+    assert_eq!(tx.saved, vec![(Some("i002".into()), true, 3)]);
+    assert!(tx.seen.contains(&sql::REPAIR));
+
+    let mut tx = Fake {
+        allowance: Some(0),
+        ..Fake::default()
+    };
+    assert_eq!(
+        apply(&mut tx, &category_revision(), false).unwrap(),
+        Outcome::Complete
+    );
+    assert_eq!(tx.saved, vec![(None, true, 0)]);
 }
 
 #[test]

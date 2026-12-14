@@ -297,6 +297,52 @@ it.skipIf(!config)(
         expect(BigInt(await fence("search-incumbent", toIncumbentPosition))).toBeGreaterThan(startedByNative);
         await drained("Fan C");
 
+        // A page that mixes ordinary events with two 501-item cascades. A
+        // native pass refreshes at most one cascade budget, and the shared page
+        // refreshes nothing, so no chunk is refreshed twice (the sequence counts
+        // every refresh write, including rolled-back ones). The incumbent spends
+        // a budget per event. Both land on the same rows, ledger and cursors.
+        for (const db of targets) {
+          await db.query(`CREATE SEQUENCE mix_refreshes;
+            CREATE FUNCTION count_mix_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
+              BEGIN PERFORM nextval('mix_refreshes'); RETURN NEW; END $$;
+            CREATE TRIGGER count_mix_refresh AFTER INSERT OR UPDATE ON discovery_search_items
+              FOR EACH ROW WHEN (NEW.blueprint_name LIKE 'Mix %') EXECUTE FUNCTION count_mix_refresh()`);
+        }
+        const refreshes = async () => {
+          const [row] = (
+            await native.query<{ last_value: string; is_called: boolean }>(
+              "SELECT last_value,is_called FROM mix_refreshes",
+            )
+          ).rows;
+          return row!.is_called ? Number(row!.last_value) : 0;
+        };
+        const revise = async (description: string) =>
+          Number((await append(card, "catalog-item.metadata-revised", { description })).globalPosition);
+        const mixFirst = await revise("Mix one");
+        const mixD = await fanOut("mixd", "Mix D");
+        const mixSecond = await revise("Mix two");
+        const mixE = await fanOut("mixe", "Mix E");
+        const mixTail = await revise("Mix three");
+        expect(await probe(mixFirst, 501)).toBe("matched");
+        expect(await refreshes()).toBe(500);
+        expect(await probe(mixSecond, 3)).toBe("matched");
+        expect(await refreshes()).toBe(501);
+        expect(await cursors(native)).toEqual([
+          { projection_key: key, event_id: mixE.eventId, cascade_ordinal: 0, cursor_id: null, completed: false },
+        ]);
+        expect(await probe(mixSecond, 500)).toBe("matched");
+        expect(await refreshes()).toBe(1001);
+        expect(await probe(mixTail, 2)).toBe("matched");
+        expect(await refreshes()).toBe(1002);
+        expect(await cursors(native)).toEqual([]);
+        for (let pass = 0; pass < 4 && Number((await checkpoint(inc)).pos) < mixTail; pass++) await ts();
+        await parity(mixTail);
+        expect(BigInt(await fence("search-native", mixTail))).toBeGreaterThan(0n);
+        await drained("Mix D");
+        await drained("Mix E");
+        expect(Number(mixD.globalPosition)).toBeLessThan(mixSecond);
+
         for (const db of targets) {
           await db.query(`CREATE FUNCTION reject_document() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
@@ -365,5 +411,5 @@ it.skipIf(!config)(
       await closeMultiContextTestPools(pools);
     }
   },
-  180_000,
+  600_000,
 );

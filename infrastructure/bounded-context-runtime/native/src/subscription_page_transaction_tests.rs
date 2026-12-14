@@ -204,6 +204,7 @@ impl SubscriptionBatchTarget<Row> for Target {
         &mut self,
         row: &Row,
         _: bool,
+        _: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Self::Error> {
         self.log(format!("page {}", row.id));
         if row.position == 2

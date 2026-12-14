@@ -56,7 +56,9 @@ enum Request {
     Save(Cursor, u32, Answer<()>),
 }
 
-struct Port(mpsc::Sender<Request>);
+/// The handler channel and the handler's fan-out allowance, read before the
+/// blocking apply starts.
+struct Port(mpsc::Sender<Request>, usize);
 impl Port {
     fn call<T>(&self, request: impl FnOnce(Answer<T>) -> Request) -> Result<T, Error> {
         let (tx, rx) = oneshot::channel();
@@ -78,6 +80,9 @@ impl Transaction for Port {
     fn save_cursor(&mut self, cursor: Cursor, refreshed: usize) -> Result<(), Error> {
         let count = u32::try_from(refreshed).map_err(|_| Error::State)?;
         self.call(|tx| Request::Save(cursor, count, tx))
+    }
+    fn allowance(&mut self) -> Result<usize, Error> {
+        Ok(self.1)
     }
     fn now(&mut self) -> Result<String, Error> {
         let now = DateTime::<Utc>::from(std::time::SystemTime::now());
@@ -106,9 +111,10 @@ impl Projection for Search {
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let plan = plan(row).map_err(|_| Error::Handler)?;
         let aliases = self.aliases;
+        let allowance = handler.allowance().map_or(0, |n| n as usize);
         let (tx, mut requests) = mpsc::channel(1);
         let worker = tokio::task::spawn_blocking(move || {
-            apply::apply(&mut Port(tx), &plan, aliases).map_err(|e| match e {
+            apply::apply(&mut Port(tx, allowance), &plan, aliases).map_err(|e| match e {
                 apply::Error::Port(error) => error,
                 _ => Error::Handler,
             })
