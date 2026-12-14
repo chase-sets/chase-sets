@@ -119,6 +119,7 @@ impl SubscriptionBatchTarget<Fact> for Memory {
         &mut self,
         row: &Fact,
         bounded: bool,
+        _: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
         assert!(bounded);
         Ok((self.apply(row).await?, true))
