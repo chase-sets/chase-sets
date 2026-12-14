@@ -1117,8 +1117,7 @@
       "purpose": "Provide reusable runtime-support assets shared by fulfillment-owned features and composition seams.",
       "expectedConsumers": [
         "channel-fulfillment",
-        "shipments",
-        "seller-checkout-readiness"
+        "shipments"
       ]
     },
     "seed-support": {

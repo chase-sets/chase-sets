@@ -136,6 +136,12 @@ not reconstructed from translated `active`, transport admission, or projections.
 Older accepted rows without a retained status are unknown and excluded. Payload
 and candidate expiry do not erase this PII-free fact.
 
+### Order Fulfillment Observation
+
+**Order Fulfillment Observation** is the event name for a Channel Order
+Fulfillment Observation. Channels publishes the accepted snapshot once and
+publishes later status changes without repeating the shipping address.
+
 ## Channel Order Fulfillment Observation Reference
 
 A **Channel Order Fulfillment Observation Reference** identifies one observed

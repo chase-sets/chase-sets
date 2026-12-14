@@ -86,7 +86,7 @@ export const contextManifest = {
       "runtime-support": {
         classification: "support",
         purpose: "Provide reusable runtime-support assets shared by fulfillment-owned features and composition seams.",
-        expectedConsumers: ["channel-fulfillment", "shipments", "seller-checkout-readiness"],
+        expectedConsumers: ["channel-fulfillment", "shipments"],
       },
       "seed-support": {
         classification: "support",
