@@ -61,8 +61,8 @@ perform an upgrade.
 targets are also sandbox-aware:
 
 ```bash
-pnpm run dev:admin-web
 pnpm run dev:platform-api
+pnpm run dev:browser-e2e
 pnpm run dev:platform-worker
 ```
 
@@ -188,7 +188,7 @@ To verify isolation manually:
 3. Run `pnpm run dev:bootstrap` in both worktrees.
 4. Run `pnpm run test:db` in both worktrees, either sequentially or at the same
    time.
-5. Start `pnpm run dev:admin-web` in both worktrees.
+5. Start `pnpm run dev:platform-api` in both worktrees.
 6. Use each doctor output to target the correct local URLs.
 7. Run `pnpm run sandbox:clean` in one worktree and confirm the other worktree's
    Compose project and URLs continue working.

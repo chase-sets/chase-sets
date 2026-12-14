@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  collectRouteConfigLiteralPaths,
   computeContributedRouteFamilies,
   findIaRegistryViolations,
   iaFamilyKey,
@@ -33,11 +32,6 @@ function writeRegistry(root, registry) {
 function baseRegistry(overrides = {}) {
   return {
     families: [],
-    infrastructureRoutes: {
-      "admin-web": [],
-      "marketplace-web": [],
-      "public-web": [],
-    },
     ...overrides,
   };
 }
@@ -128,7 +122,7 @@ describe("findIaRegistryViolations — registry membership (the guard's core fix
       }),
     ]);
 
-    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests, routeConfigFiles: [] });
+    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests });
     expect(violations).toEqual([]);
   });
 
@@ -168,7 +162,7 @@ describe("findIaRegistryViolations — registry membership (the guard's core fix
       }),
     ]);
 
-    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests, routeConfigFiles: [] });
+    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests });
     expect(violations).toEqual([]);
   });
 
@@ -189,7 +183,7 @@ describe("findIaRegistryViolations — registry membership (the guard's core fix
       }),
     ]);
 
-    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests, routeConfigFiles: [] });
+    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests });
     expect(violations).toHaveLength(1);
     expect(violations[0]).toContain("bounded-contexts/widgets/context.json");
     expect(violations[0]).toContain("widget-inbox");
@@ -230,7 +224,7 @@ describe("findIaRegistryViolations — registry membership (the guard's core fix
       }),
     ]);
 
-    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests, routeConfigFiles: [] });
+    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests });
     expect(violations).toHaveLength(1);
     expect(violations[0]).toContain("admin-web catalog route family 'sign-in'");
   });
@@ -254,7 +248,7 @@ describe("findIaRegistryViolations — registry membership (the guard's core fix
       contextManifest({ root: "bounded-contexts/widgets", contextName: "widgets", deployableContributions: [] }),
     ]);
 
-    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests, routeConfigFiles: [] });
+    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests });
     expect(violations).toHaveLength(1);
     expect(violations[0]).toContain("stale");
     expect(violations[0]).toContain("retired-surface");
@@ -262,7 +256,7 @@ describe("findIaRegistryViolations — registry membership (the guard's core fix
 
   it("reports a missing registry file", () => {
     const root = createRepo();
-    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests: new Map(), routeConfigFiles: [] });
+    const violations = findIaRegistryViolations({ repoRoot: root, contextManifests: new Map() });
     expect(violations).toEqual(["scripts/check-structure/ia-registry.json: registry file is missing"]);
   });
 });
@@ -325,95 +319,8 @@ describe("validateIaRegistryShape", () => {
   });
 });
 
-describe("collectRouteConfigLiteralPaths / composition-root literal check", () => {
-  it("collects a route() literal path regardless of nesting inside a layout's children array", () => {
-    const root = createRepo();
-    writeFile(
-      root,
-      "deployables/example-web/app/routes.ts",
-      `
-        import { index, layout, route } from "@react-router/dev/routes";
-        const contextRoutes = [];
-        export default [
-          route("health/ready", "routes/health-ready.ts"),
-          layout("routes/access-layout.tsx", [
-            route("access", "routes/access-home.tsx"),
-            ...contextRoutes,
-          ]),
-        ];
-      `,
-    );
-
-    const literals = collectRouteConfigLiteralPaths({
-      repoRoot: root,
-      relativeFile: "deployables/example-web/app/routes.ts",
-    });
-    expect(literals.map((entry) => entry.path)).toEqual(["health/ready", "access"]);
-  });
-
-  it("flags an improvised literal route not declared in infrastructureRoutes", () => {
-    const root = createRepo();
-    writeRegistry(
-      root,
-      baseRegistry({
-        infrastructureRoutes: {
-          "admin-web": [],
-          "marketplace-web": ["health/ready"],
-          "public-web": [],
-        },
-      }),
-    );
-    writeFile(
-      root,
-      "deployables/example-web/app/routes.ts",
-      `
-        import { route } from "@react-router/dev/routes";
-        export default [
-          route("health/ready", "routes/health-ready.ts"),
-          // Improvised: hand-added directly here instead of contributed
-          // through a context's context.json deployableContributions.
-          route("side-quest", "routes/side-quest.tsx"),
-        ];
-      `,
-    );
-
-    const violations = findIaRegistryViolations({
-      repoRoot: root,
-      contextManifests: new Map(),
-      routeConfigFiles: [{ deployable: "marketplace-web", relativeFile: "deployables/example-web/app/routes.ts" }],
-    });
-
-    expect(violations).toHaveLength(1);
-    expect(violations[0]).toContain("side-quest");
-    expect(violations[0]).toContain(
-      "not declared in scripts/check-structure/ia-registry.json infrastructureRoutes.marketplace-web",
-    );
-  });
-
-  it("does not flag a computed (non-literal) route path argument", () => {
-    const root = createRepo();
-    writeRegistry(root, baseRegistry());
-    writeFile(
-      root,
-      "deployables/example-web/app/routes.ts",
-      `
-        import { route } from "@react-router/dev/routes";
-        const computedPath = ["bu", "yer-protection"].join("");
-        export default [route(computedPath, "routes/order-protection-redirect.ts")];
-      `,
-    );
-
-    const violations = findIaRegistryViolations({
-      repoRoot: root,
-      contextManifests: new Map(),
-      routeConfigFiles: [{ deployable: "public-web", relativeFile: "deployables/example-web/app/routes.ts" }],
-    });
-    expect(violations).toEqual([]);
-  });
-});
-
 describe("validateIaRegistry against the real repository", () => {
-  it("keeps every currently-contributed route family, console/desk section, and composition-root route declared", () => {
+  it("keeps every currently-contributed route family and console/desk section declared", () => {
     const result = validateIaRegistry();
     expect(result.violations, result.violations.join("\n")).toEqual([]);
     expect(result.warnings).toEqual([]);

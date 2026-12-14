@@ -3,7 +3,6 @@ export default {
   routeScope: [
     "^bounded-contexts/(?!catalog/)[^/]+/routes/(admin|access-admin)/",
     "^bounded-contexts/settlement/features/payouts/ui/routes/money-health\\.tsx$",
-    "^deployables/admin-web/app/routes/(?!catalog-)",
   ],
   goals: [
     {
@@ -44,7 +43,7 @@ export default {
       routes: {
         "bounded-contexts/auth/routes/access-admin/sign-out.tsx": "signed-out",
       },
-      paths: ["bounded-contexts/auth/support/route-support/", "deployables/admin-web/app/admin-account-menu"],
+      paths: ["bounded-contexts/auth/support/route-support/"],
       permits: "You may sign out of the session the moderator signed in for you.",
     },
     {
@@ -67,7 +66,7 @@ export default {
         "bounded-contexts/auth/routes/access-admin/sessions.tsx": "session-method",
         "bounded-contexts/auth/routes/access-admin/sessions-detail.tsx": "session-expiry",
       },
-      paths: ["bounded-contexts/auth/features/sessions/", "deployables/admin-web/app/"],
+      paths: ["bounded-contexts/auth/features/sessions/"],
     },
     {
       id: "operator-account-access-review",
@@ -91,7 +90,6 @@ export default {
       },
       routes: {
         "bounded-contexts/identity/routes/admin/access-home.tsx": "suspended-accounts",
-        "deployables/admin-web/app/routes/access-home.tsx": "suspended-accounts",
         "bounded-contexts/identity/routes/admin/users.tsx": "owner-user-status",
         "bounded-contexts/identity/routes/admin/accounts-detail.tsx": "membership-history",
       },
@@ -100,7 +98,6 @@ export default {
         "bounded-contexts/identity/features/accounts/",
         "bounded-contexts/identity/features/users/",
         "bounded-contexts/identity/features/memberships/",
-        "deployables/admin-web/app/",
       ],
     },
     {
@@ -303,14 +300,12 @@ export default {
           "Compare against the offer economics summary read model for the default reporting window at run time.",
       },
       routes: {
-        "deployables/admin-web/app/routes/index.tsx": "console-home-entry",
         "bounded-contexts/platform-operations/routes/admin/ops-dashboard.tsx": "gmv-and-trades",
         "bounded-contexts/platform-operations/routes/admin/offer-economics.tsx": "foregone-fees",
       },
       paths: [
         "bounded-contexts/platform-operations/features/insights-dashboards/",
         "bounded-contexts/platform-operations/features/offer-economics/",
-        "deployables/admin-web/app/routes/index",
       ],
     },
     {
@@ -428,16 +423,6 @@ export default {
       reason:
         "fixture-gap: no isolated staff eBay receipt fixture; receipt seeding is test-only, not a product seed writer",
     },
-    { path: "deployables/admin-web/app/routes/access-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/commerce-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/growth-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/platform-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/support-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/commerce-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/growth-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/platform-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/support-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/offline.tsx", reason: "error-page" },
     { path: "bounded-contexts/identity/routes/admin/users-detail.tsx", reason: "redirect-only" },
     { path: "bounded-contexts/identity/routes/admin/memberships-detail.tsx", reason: "redirect-only" },
     { path: "bounded-contexts/identity/routes/admin/invitations-detail.tsx", reason: "redirect-only" },

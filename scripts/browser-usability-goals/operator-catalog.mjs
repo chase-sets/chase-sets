@@ -6,11 +6,7 @@ const catalogRoute = (name) => `bounded-contexts/catalog/routes/admin/${name}.ts
 
 export default {
   id: "operator-catalog",
-  routeScope: [
-    "^bounded-contexts/catalog/routes/",
-    "^bounded-contexts/auth/routes/catalog-admin/",
-    "^deployables/admin-web/app/routes/catalog-",
-  ],
+  routeScope: ["^bounded-contexts/catalog/routes/", "^bounded-contexts/auth/routes/catalog-admin/"],
   goals: [
     {
       id: "catalog-item-status",
@@ -302,8 +298,6 @@ export default {
     },
   ],
   excludedRoutes: [
-    { path: "deployables/admin-web/app/routes/catalog-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/catalog-layout.tsx", reason: "layout-only" },
     {
       path: catalogRoute("scope-coverage"),
       reason:

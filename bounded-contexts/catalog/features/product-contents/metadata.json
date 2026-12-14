@@ -125,8 +125,7 @@
         "authoritativeResponse": "The Product Contents authoring snapshot binds matching lines to the terminal stream version; replace and remove require that expectedVersion and return the resolved fact plus committed version in the same request. The Catalog Item detail UI refreshes Product Contents rows after the guarded command response, while the projection catches up for forward and reverse lookup rows.",
         "tests": [
           "bounded-contexts/catalog/features/product-contents/api/route.test.ts",
-          "bounded-contexts/catalog/features/product-contents/api/runtime.test.ts",
-          "bounded-contexts/catalog/features/catalog-items/ui/catalog-item-detail-page.test.tsx"
+          "bounded-contexts/catalog/features/product-contents/api/runtime.test.ts"
         ]
       }
     }

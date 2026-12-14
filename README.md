@@ -90,7 +90,6 @@ Each context has its own `README.md` and `GLOSSARY.md` where useful. Treat those
 
 Deployables are thin composition roots. Business behavior should not live in deployables. Every package-backed directory under `deployables/` is listed, including operational services and test harnesses; omissions are intentional only for directories without `package.json`.
 
-- `deployables/admin-web` (`@chase-sets/app-admin-web`): package scripts `build`, `dev`, `start`, `test`, `typecheck`.
 - `deployables/agent-apps` (`@chase-sets/app-agent-apps`): package scripts `build`, `test`, `test:chromium`, `typecheck`.
 - `deployables/marketplace-seed-testing` (`@chase-sets/marketplace-seed-testing`): package scripts `test:db`, `test:db:1`, `test:db:2`, `test:db:3`, `test:db:4`, `typecheck`.
 - `deployables/platform-api` (`@chase-sets/app-platform-api`): package scripts `admin-qa-actor-fixtures`, `admin-qa-actor-fixtures:production`, `bootstrap`, `bootstrap:production`, `build`, `dev`, `representative-commerce-state`, `representative-commerce-state:production`, `start`, `start:production`, `test`, `test:db`, `test:db:1`, `test:db:2`, `test:db:3`, `test:db:4`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
@@ -143,7 +142,8 @@ pnpm run sandbox:doctor
 Focused dev targets are available when you only need part of the system:
 
 ```bash
-pnpm run dev:admin-web
+pnpm run dev:platform-api
+pnpm run dev:browser-e2e # platform-api plus the Corten admin (build corten-pilot-admin first)
 ```
 
 Useful local lifecycle commands:

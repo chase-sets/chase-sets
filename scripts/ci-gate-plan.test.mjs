@@ -1221,10 +1221,10 @@ describe("shared CI gate plan", () => {
 
   it("selects Catalog UAT Synthetic Tests from the spec, its support modules, the Playwright config and the Corten admin catalog", () => {
     const triggers = [
-      "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts",
-      "deployables/admin-web/e2e/support/whole-game-rehearsal.ts",
-      "deployables/admin-web/e2e/support/whole-game-credential-probe-test-support.ts",
-      "deployables/admin-web/e2e/support/representative-catalog-evidence.ts",
+      "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts",
+      "deployables/corten-pilot/e2e/admin/support/whole-game-rehearsal.ts",
+      "deployables/corten-pilot/e2e/admin/support/whole-game-credential-probe-test-support.ts",
+      "deployables/corten-pilot/e2e/admin/support/representative-catalog-evidence.ts",
       "playwright.config.ts",
       "deployables/corten-pilot/admin/src/catalog/sync_batches.rs",
     ];
@@ -1264,7 +1264,7 @@ describe("shared CI gate plan", () => {
     expect(job).toContain("unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE");
     expect(job).toContain('PLAYWRIGHT_SKIP_WEB_SERVER: "true"');
     expect(job).toContain(
-      "pnpm exec playwright test deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium",
+      "pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium",
     );
     expect(requiredNeeds(headWorkflow)).toContain("catalog-uat-synthetic");
     expect(requiredCalls(headWorkflow)).toContainEqual({
@@ -1380,10 +1380,10 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/marketplace/src/checkout.rs",
       "deployables/corten-pilot/public/src/home.rs",
       "deployables/corten-pilot/e2e/critical-flows.spec.ts",
-      "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts",
+      "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts",
       "deployables/admin-web/e2e/rendered-copy-sweep.spec.ts",
       "deployables/admin-web/e2e/ink-foil-visual-identity.evidence.spec.ts",
-      "deployables/admin-web/e2e/support/whole-game-rehearsal.ts",
+      "deployables/corten-pilot/e2e/admin/support/whole-game-rehearsal.ts",
       "deployables/admin-web/app/root.tsx",
       "scripts/dev-system-config.test.mjs",
     ];

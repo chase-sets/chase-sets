@@ -8,12 +8,12 @@ The Playwright e2e layer exists to catch composition and wiring failures that on
 
 ## Suite coverage
 
-The lane runs by tag (`scripts/e2e-suites.mjs` maps each suite id to a `@tag`; `scripts/run-e2e-suite.mjs` invokes `playwright test --grep`). Playwright auto-discovers any spec under the admin-web `e2e/**/*.spec.ts` tree via the `admin-web-chromium` project `testMatch` glob, so a new admin-web spec joins the PR lane purely by carrying an existing suite tag -- no config change. That auto-discovery does not extend to `deployables/corten-pilot/e2e/public/**` (see Public specs below). Change-scope selection (`e2eSuiteIdsForChangedFile`) decides _whether_ e2e runs and _which_ suites, keyed off route-file globs.
+The lane runs by tag (`scripts/e2e-suites.mjs` maps each suite id to a `@tag`; `scripts/run-e2e-suite.mjs` invokes `playwright test --grep`). Playwright auto-discovers any spec under `deployables/corten-pilot/e2e/admin/**/*.spec.ts` via the `admin-web-chromium` project `testMatch` glob (the project name predates the Corten admin), so a new admin spec joins the PR lane purely by carrying an existing suite tag -- no config change. That auto-discovery does not extend to `deployables/corten-pilot/e2e/public/**` (see Public specs below). Change-scope selection (`e2eSuiteIdsForChangedFile`) decides _whether_ e2e runs and _which_ suites, keyed off route-file globs.
 
 The marketplace host is served by the Corten marketplace, so the marketplace has no named suite. Its browser coverage is the required `Corten Marketplace Browser Tests` job in `platform-pr.yml`, which runs the kept specs under `deployables/corten-pilot/e2e/` by path. Change scope selects it (`corten_marketplace_browser_required`) for the pilot's marketplace paths and for the Bounded Context, route and spec ownership that used to select a marketplace suite (`cortenMarketplaceBrowserOwnership()` in `scripts/e2e-suites.mjs`). The `@marketplace-*` tags left in those specs are labels only; nothing greps for them.
 
-- `catalog_admin_integrations` (`@catalog-admin-integrations`): the admin-web catalog integration workbench.
-- `catalog_admin_modeling` (`@catalog-admin-modeling`): the admin-web catalog model authoring surfaces, including Dimensions list/detail navigation and create-dialog affordances.
+- `catalog_admin_integrations` (`@catalog-admin-integrations`): the Corten admin's catalog integration workbench.
+- `catalog_admin_modeling` (`@catalog-admin-modeling`): the Corten admin's catalog model authoring surfaces, including Dimensions list/detail navigation and create-dialog affordances.
 
 ### Public specs
 

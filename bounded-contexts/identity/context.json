@@ -578,9 +578,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Account hub redirects carry the Identity command receipt so the composed account, user, membership, invitation, and API-key projections catch up before the account workspace reloads. If the fresh projection wait times out, the loader retries without the freshness token so the workspace remains recoverable while projections converge. API-key creation and rotation return their plaintext secret only as transient same-page action data."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -608,11 +605,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Marketplace account profile redirects carry the Identity account command receipt. While the receipt is valid, transient Auth session freshness failures retry actor resolution without the fresh receipt so the route can continue to Identity-owned fresh reads. Fresh not_found, projection_freshness_timeout, and bounded gateway timeout account reads retry through Identity's command-side account state before using a temporary actor account fallback with refreshable-catching-up recovery metadata. Plain account reads can also recover from committed Account aggregate state when the account projection is absent; missing Account aggregates and unclassified failures surface normally."
         }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"
-        ]
       }
     },
     {
@@ -683,9 +675,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "User detail redirects carry the Identity user command receipt so the user detail loader reads after the user projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -712,9 +701,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Account security profile responses carry the Identity user command receipt destination for one controller GET after the user projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -741,9 +727,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Admin API-key create returns the plaintext secret only as transient action data, then detail navigation reads after the API-key projection catches up. The detail route can re-fetch persisted API-key metadata, but never re-fetches the plaintext secret."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -771,9 +754,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "API key detail redirects carry the Identity API-key command receipt so the detail loader reads after the API-key projection catches up. If the fresh projection wait times out, the loader retries without the freshness token so the Identity API-key API can return committed command-side state."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -799,9 +779,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Admin API-key create keeps the operator on the API-key list to show the plaintext secret once as transient action data, while the persisted API-key list metadata catches up through the API-key projection."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -828,9 +805,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Account security API-key redirects carry the Identity API-key command receipt so the security loader reads after the API-key projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -857,9 +831,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Invitation create remains covered for invitation list freshness because the source list route owns the create form and can refresh invitation list data through the invitation projection freshness route."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -887,9 +858,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Invitation create redirects carry the Identity invitation command receipt to the new detail route so the detail loader reads after the invitation projection catches up. If the fresh projection wait times out, the loader retries without the freshness token so the Identity invitation API can return committed command-side state."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -917,9 +885,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Invitation detail redirects carry the Identity invitation command receipt so the detail loader reads after the invitation projection catches up. If the fresh projection wait times out, the loader retries without the freshness token so the Identity invitation API can return committed command-side state."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -946,9 +911,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Account team invitation responses carry the Identity invitation command receipt destination for one controller GET after the invitation projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -975,9 +937,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Membership detail redirects carry the Identity membership command receipt so the detail loader reads after the membership projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1004,9 +963,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Account team membership responses carry the Identity membership command receipt destination for one controller GET after the membership projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1039,9 +995,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Shipping-address responses carry the Identity command receipt destination for one controller GET after the address-book projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1072,8 +1025,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/identity/features/consents/ui/consent-history-page.test.tsx",
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"
+          "bounded-contexts/identity/features/consents/ui/consent-history-page.test.tsx"
         ]
       }
     }
@@ -1161,81 +1113,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/identity/features/accounts/tests/portable-route.test.ts",
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "identity.account-access-hub-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#1",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#2",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#3",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#4",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#5",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#6",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#7",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#8",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#9",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#10",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#11",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#12",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#13",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#14",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#15",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#16",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#17",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#19",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H90fc6e797b84#1",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H2d99145c77a5#1",
-        "route-action:bounded-contexts/identity/routes/admin/accounts-detail.tsx"
-      ],
-      "visibleDestination": {
-        "routeId": "accounts-detail",
-        "apiContextName": "identity",
-        "apiRoutePath": "/access-hub/accounts/:accountId",
-        "readModelTables": [
-          "identity_accounts",
-          "identity_users",
-          "identity_memberships",
-          "identity_invitations",
-          "identity_api_keys"
-        ],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Account, user, membership, invitation, and API-key mutations redirect back to the same account hub tab with an Identity commit receipt. The account-hub loader waits for the exact composed projections, then retries without freshness after a bounded timeout while those projections converge."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.test.tsx",
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "identity.account-access-hub-api-key-secret-snapshot",
-      "owner": "identity",
-      "risk": "critical",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#18",
-        "post-form:bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.tsx:H1abed2c1c746#20"
-      ],
-      "visibleDestination": {
-        "routeId": "accounts-detail",
-        "description": "Account-hub API-key create and rotate actions return the plaintext secret as same-page transient action data exactly once while persisted key metadata revalidates independently."
-      },
-      "proof": {
-        "authoritativeResponse": "bounded-contexts/identity/routes/admin/accounts-detail.tsx converts Identity API-key create and rotate command snapshots into one-time secret action data without a redirect, URL value, log, or loader-cacheable secret.",
-        "tests": [
-          "bounded-contexts/identity/features/access-hub/ui/account-access-hub-page.test.tsx",
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts",
-          "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts"
+          "bounded-contexts/identity/features/accounts/tests/portable-route.test.ts"
         ]
       }
     },
@@ -1253,8 +1131,7 @@
         "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#5",
         "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#6",
         "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#7",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#8",
-        "route-action:bounded-contexts/identity/routes/admin/users-detail.tsx"
+        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#8"
       ],
       "visibleDestination": {
         "routeId": "users-detail",
@@ -1265,31 +1142,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "User profile, contact-method, auth-method, lifecycle, and context-anchored API-key forms redirect with Identity command receipts and reload user, security, or API-key pages through Identity projection freshness routes."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
-      }
-    },
-    {
-      "id": "identity.api-key-list-secret-snapshot",
-      "owner": "identity",
-      "risk": "critical",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/api-key-list-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/identity/routes/admin/api-keys.tsx"
-      ],
-      "visibleDestination": {
-        "routeId": "api-keys",
-        "description": "The admin API-key list create action returns the newly generated plaintext secret as same-page action data exactly once, with API-key id and prefix, instead of redirecting or waiting for a projected list read."
-      },
-      "proof": {
-        "authoritativeResponse": "bounded-contexts/identity/features/api-keys/api/route.ts creates and hashes the secret in one request, stores only the hash, and returns the plaintext only in the create response; bounded-contexts/identity/routes/admin/api-keys.tsx passes that response through as transient action data.",
-        "tests": [
-          "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts",
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts",
-          "bounded-contexts/identity/tests/admin-api-key-list-page.test.tsx"
-        ]
       }
     },
     {
@@ -1298,8 +1150,7 @@
       "risk": "critical",
       "strategy": "snapshot-return",
       "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/identity/routes/admin/api-keys-detail.tsx"
+        "post-form:bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx:H2df726441e2a#1"
       ],
       "visibleDestination": {
         "routeId": "api-keys-detail",
@@ -1309,7 +1160,6 @@
         "authoritativeResponse": "bounded-contexts/identity/features/api-keys/api/route.ts rotates and hashes the secret in one request, stores only the hash, and returns the plaintext only in the rotate response; bounded-contexts/identity/routes/admin/api-keys-detail.tsx passes that response through as transient action data.",
         "tests": [
           "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts",
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts",
           "bounded-contexts/identity/tests/admin-detail-page.test.tsx"
         ]
       }
@@ -1320,8 +1170,7 @@
       "risk": "critical",
       "strategy": "fresh-read",
       "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx:H2df726441e2a#2",
-        "route-action:bounded-contexts/identity/routes/admin/api-keys-detail.tsx"
+        "post-form:bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx:H2df726441e2a#2"
       ],
       "visibleDestination": {
         "routeId": "api-keys-detail",
@@ -1332,9 +1181,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "API-key revoke forms redirect with Identity command receipts and reload detail pages through the API-key projection freshness route."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1354,7 +1200,6 @@
         "authoritativeResponse": "The keyed Identity owner atom stores private verifier, business events and receipt together; the existing marketplace .data action transports the first secret to controller memory. Replay and read-only lookup return committed-secret-unrecoverable.",
         "tests": [
           "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts",
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts",
           "bounded-contexts/identity/tests/account-security-page.test.tsx",
           "bounded-contexts/identity/features/account-management/api/account-management.db.test.ts"
         ]
@@ -1377,32 +1222,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Account security API-key revoke forms return the Identity command receipt destination for one controller GET through the unchanged API-key projection freshness route."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
-      }
-    },
-    {
-      "id": "identity.invitation-list-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/invitations/ui/invitation-list-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/identity/routes/admin/invitations.tsx"
-      ],
-      "visibleDestination": {
-        "routeId": "invitations",
-        "apiContextName": "identity",
-        "apiRoutePath": "/invitations",
-        "readModelTables": ["identity_invitations"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Invitation create forms redirect with Identity command receipts and reload invitation list pages through the invitation projection freshness route."
-        }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1413,8 +1232,7 @@
       "surfaces": [
         "post-form:bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx:H2df726441e2a#3",
-        "route-action:bounded-contexts/identity/routes/admin/invitations-detail.tsx"
+        "post-form:bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx:H2df726441e2a#3"
       ],
       "visibleDestination": {
         "routeId": "invitations-detail",
@@ -1425,9 +1243,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Invitation resend, cancel, and decline forms redirect with Identity command receipts and reload detail pages through the invitation projection freshness route."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1449,9 +1264,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Account team invitation forms (invite, resend, cancel) redirect with Identity command receipts and reload team invitations through the invitation projection freshness route."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1462,8 +1274,7 @@
       "surfaces": [
         "post-form:bounded-contexts/identity/features/memberships/ui/membership-detail-page.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/identity/features/memberships/ui/membership-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/memberships/ui/membership-detail-page.tsx:H2df726441e2a#3",
-        "route-action:bounded-contexts/identity/routes/admin/memberships-detail.tsx"
+        "post-form:bounded-contexts/identity/features/memberships/ui/membership-detail-page.tsx:H2df726441e2a#3"
       ],
       "visibleDestination": {
         "routeId": "memberships-detail",
@@ -1474,9 +1285,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Membership role and lifecycle forms redirect with Identity command receipts and reload detail pages through the membership projection freshness route."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1498,9 +1306,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Account team membership forms return Identity receipt destinations for one controller GET through the unchanged membership projection freshness route."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1523,9 +1328,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Shipping address forms redirect with Identity command receipts and reload address-book pages through the shipping-address projection freshness route."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -1548,8 +1350,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/identity/features/consents/ui/consent-history-page.test.tsx",
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"
+          "bounded-contexts/identity/features/consents/ui/consent-history-page.test.tsx"
         ]
       }
     },
@@ -1869,7 +1670,6 @@
         {
           "routeId": "accounts",
           "routePath": "accounts",
-          "fileExport": "./routes/admin/accounts",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1877,7 +1677,6 @@
         {
           "routeId": "accounts-detail",
           "routePath": "accounts/:id",
-          "fileExport": "./routes/admin/accounts-detail",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1885,7 +1684,6 @@
         {
           "routeId": "api-keys",
           "routePath": "api-keys",
-          "fileExport": "./routes/admin/api-keys",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1893,7 +1691,6 @@
         {
           "routeId": "api-keys-detail",
           "routePath": "api-keys/:id",
-          "fileExport": "./routes/admin/api-keys-detail",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1901,7 +1698,6 @@
         {
           "routeId": "invitations",
           "routePath": "invitations",
-          "fileExport": "./routes/admin/invitations",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1909,7 +1705,6 @@
         {
           "routeId": "invitations-detail",
           "routePath": "invitations/:id",
-          "fileExport": "./routes/admin/invitations-detail",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1917,7 +1712,6 @@
         {
           "routeId": "memberships",
           "routePath": "memberships",
-          "fileExport": "./routes/admin/memberships",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1925,7 +1719,6 @@
         {
           "routeId": "memberships-detail",
           "routePath": "memberships/:id",
-          "fileExport": "./routes/admin/memberships-detail",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1933,7 +1726,6 @@
         {
           "routeId": "users",
           "routePath": "users",
-          "fileExport": "./routes/admin/users",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -1941,7 +1733,6 @@
         {
           "routeId": "users-detail",
           "routePath": "users/:id",
-          "fileExport": "./routes/admin/users-detail",
           "routeType": "route",
           "sourceContext": "identity",
           "section": "access"
@@ -2280,7 +2071,7 @@
     "route-support": {
       "classification": "support",
       "purpose": "Provide reusable route-support assets shared by identity-owned features and composition seams.",
-      "expectedConsumers": ["access-hub", "accounts", "api-keys", "invitations", "memberships", "users"]
+      "expectedConsumers": ["access-hub"]
     },
     "runtime-support": {
       "classification": "support",

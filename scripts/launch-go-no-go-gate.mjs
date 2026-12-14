@@ -86,7 +86,7 @@ export const SUPPORT_DISPUTE_SELF_SERVICE_SURFACE_FILES = [
   "bounded-contexts/platform-operations/features/support-requests/domain/flow-catalog.ts",
   "bounded-contexts/platform-operations/features/support-requests/read-model/queries.ts",
   "bounded-contexts/platform-operations/features/support-requests/ui/support-request-list-page.tsx",
-  "bounded-contexts/platform-operations/features/support-requests/ui/support-operations-page.tsx",
+  "deployables/corten-pilot/admin/src/support/requests.rs",
 ];
 
 const INCIDENT_BACKLOG_MILESTONE_NUMBER = 100;

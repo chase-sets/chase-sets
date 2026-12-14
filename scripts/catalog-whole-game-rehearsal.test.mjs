@@ -6,7 +6,7 @@ import { parse } from "yaml";
 import ts from "@chase-sets/typescript-compiler-api";
 import { describe, expect, it, vi } from "vitest";
 import { resolveAdminWebRouteConfigRecords } from "../deployables/admin-web/app/host.ts";
-import * as rehearsal from "../deployables/admin-web/e2e/support/whole-game-rehearsal.ts";
+import * as rehearsal from "../deployables/corten-pilot/e2e/admin/support/whole-game-rehearsal.ts";
 
 import {
   WholeGameRehearsalRefusal,
@@ -23,10 +23,10 @@ import {
   startConfirmationRefusal,
   validateWholeGameReceipt,
   wholeGameReceiptSchemaVersion,
-} from "../deployables/admin-web/e2e/support/whole-game-rehearsal.ts";
+} from "../deployables/corten-pilot/e2e/admin/support/whole-game-rehearsal.ts";
 
 // Pure decisions behind the #9220 whole-game staging rehearsal journeys in
-// deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts.
+// deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts.
 
 function refusalCode(action) {
   try {
@@ -84,7 +84,7 @@ const applied = (candidateId, appliedCatalogItemId, overrides = {}) => ({
 const journeySource = ts.createSourceFile(
   "journey.ts",
   readFileSync(
-    new URL("../deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
+    new URL("../deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
     "utf8",
   ),
   ts.ScriptTarget.Latest,
@@ -704,7 +704,7 @@ describe("AC8 bounded complete reads", () => {
     receiptPath,
   } = {}) {
     const file = readFileSync(
-      new URL("../deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
+      new URL("../deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
       "utf8",
     );
     const source = ts.createSourceFile("journey.ts", file, ts.ScriptTarget.Latest, true);

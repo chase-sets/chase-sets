@@ -1618,53 +1618,15 @@ export function isThinRouteAdapter(content) {
   return withoutExports.trim().length === 0;
 }
 
-// Public Presence composes its manifest one feature at a time. Remove paths
-// as their adapters move; no new or migrated route inherits this allowance.
-const unmigratedPublicPresenceRoutes = new Set(
-  [
-    "admin/campaign-analytics",
-    "admin/promo-bar",
-    "admin/waitlist",
-    "marketplace/compare-ebay",
-    "marketplace/compare-tcgplayer",
-    "marketplace/contact",
-    "marketplace/faq",
-    "marketplace/help-article",
-    "marketplace/help-category",
-    "marketplace/help",
-    "marketplace/home",
-    "marketplace/order-protection",
-    "marketplace/press",
-    "marketplace/refunds-and-returns",
-    "marketplace/welcome",
-  ].map((route) => `bounded-contexts/public-presence/routes/${route}.tsx`),
-);
-
 export function findSourceBackedRouteAdapterViolation(file, content) {
   const thin = isThinRouteAdapter(content);
-  if (unmigratedPublicPresenceRoutes.has(file)) {
-    return thin ? "remove the migrated route from unmigratedPublicPresenceRoutes" : null;
-  }
   return thin
     ? null
     : "migrated contexts must keep routes/ modules as thin public adapters; route behavior belongs under features/<slice>";
 }
 
-const catalogAdminMarker = ["catalog", "admin"].join("-");
-
-function resolveAdminWebSection(contextName, fileExportOrKey) {
-  if (contextName === "catalog") {
-    return "catalog";
-  }
-
-  if (contextName === "identity") {
-    return "identity";
-  }
-
-  return fileExportOrKey?.includes(catalogAdminMarker) ? "catalog" : "identity";
-}
-
-function buildManifestHostRouteIdentity(deployable, sourceContext, route) {
+// admin-web routes mount under their declared section, so identity is per section.
+function buildManifestHostRouteIdentity(deployable, route) {
   if (deployable !== "admin-web") {
     return {
       routeId: route.routeId,
@@ -1672,7 +1634,7 @@ function buildManifestHostRouteIdentity(deployable, sourceContext, route) {
     };
   }
 
-  const section = resolveAdminWebSection(sourceContext, route.fileExport);
+  const section = route.section;
   return {
     routeId: `${section}:${route.routeId}`,
     routePath: `${section}:${route.routeType}:${route.routePath}`,
@@ -3138,7 +3100,7 @@ export async function runStructureCheck(options = {}) {
       const routePaths = new Set();
 
       for (const route of routes) {
-        const manifestRouteIdentity = buildManifestHostRouteIdentity(deployable, route.sourceContext, route);
+        const manifestRouteIdentity = buildManifestHostRouteIdentity(deployable, route);
 
         if (routeIds.has(manifestRouteIdentity.routeId)) {
           addPathViolation(
@@ -3291,13 +3253,6 @@ export async function runStructureCheck(options = {}) {
     }
 
     if (relativeFile.startsWith("deployables/")) {
-      if (
-        relativeFile.endsWith("/app/routes.ts") &&
-        normalized === "../../../infrastructure/platform-runtime/web-route-config"
-      ) {
-        return;
-      }
-
       if (
         normalized.includes("bounded-contexts/") ||
         normalized.includes("contracts/") ||
@@ -3902,15 +3857,9 @@ export async function runStructureCheck(options = {}) {
       const message =
         `support file in ${usageRecord.supportDirectory} is imported by only one slice (${sliceName}); ` +
         `relocate it to bounded-contexts/.../${sliceName}/`;
-      // Keep the existing severity until Waitlist migrates; global strict mode still applies.
-      const unmigratedWaitlistSupport =
-        supportFile === "bounded-contexts/public-presence/support/runtime-support/services" &&
-        sliceName === "waitlist" &&
-        unmigratedPublicPresenceRoutes.has("bounded-contexts/public-presence/routes/admin/waitlist.tsx");
       if (
         singleSliceSupportSeverity({
-          sourceBacked:
-            contextManifests.get(usageRecord.contextRoot)?.sourceBacked === true && !unmigratedWaitlistSupport,
+          sourceBacked: contextManifests.get(usageRecord.contextRoot)?.sourceBacked === true,
           enforcementMode: singleSliceSupportEnforcementMode,
         }) === "warn"
       ) {

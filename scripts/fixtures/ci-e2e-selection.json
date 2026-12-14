@@ -750,7 +750,7 @@
       "family": "e2eNoSuiteExclusions:0",
       "pattern": "/^deployables\\/admin-web\\/e2e\\/catalog-staging-provider-sync\\.uat\\.spec\\.ts$/",
       "suites": null,
-      "path": "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts",
+      "path": "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts",
       "trackedCandidates": 1,
       "synthetic": false
     },
@@ -2165,7 +2165,7 @@
       "cortenMarketplaceBrowser": false
     },
     {
-      "changedFiles": ["deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts"],
+      "changedFiles": ["deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts"],
       "suiteIds": [],
       "batches": [],
       "cortenMarketplaceBrowser": false

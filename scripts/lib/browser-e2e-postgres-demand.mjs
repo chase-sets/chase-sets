@@ -21,7 +21,6 @@ const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual
 const constructorRoots = [
   "deployables/platform-api/src",
   "deployables/platform-worker/src",
-  "deployables/admin-web",
   "infrastructure",
   "bounded-contexts",
   "contracts",

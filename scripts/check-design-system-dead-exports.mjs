@@ -153,9 +153,49 @@ const retiredConsumerZeroConsumerExports = ["OrderProtectionBadge", "TrustBadge"
   reason: "only consumer was marketplace-web's item page, removed with that deployable; queued for deletion in #12102",
 }));
 
+// admin-web's pages were these exports' only consumers; the Corten admin draws its own
+// markup. They are queued for deletion with the other React code admin-web reached.
+const retiredAdminWebZeroConsumerExports = [
+  "AccountMenu",
+  "ActionBar",
+  "BadgeCluster",
+  "BulkActionPanel",
+  "BulkActionSurface",
+  "ComparisonModule",
+  "ConnectionStatusIndicator",
+  "DenseAdminWorkbench",
+  "DenseAdminWorkbenchHeader",
+  "DenseAdminWorkbenchLayout",
+  "DetailPanel",
+  "EvidenceList",
+  "EvidencePanel",
+  "EvidenceStringList",
+  "LocalDateTime",
+  "LocalDateTimeInput",
+  "ProgressiveDisclosureGroup",
+  "PromoBar",
+  "StatusReasonList",
+  "Subheading",
+  "Table",
+  "Tabs",
+  "TagInput",
+  "ToggleGroup",
+  "WorkbenchDataCell",
+  "WorkbenchFormGrid",
+  "WorkbenchGrid",
+  "WorkbenchGridSpan",
+  "WorkbenchLinkList",
+  "WorkbenchValueList",
+  "chaseSetsLogoSvg",
+].map((symbol) => ({
+  symbol,
+  reason: "only consumers were admin-web's pages, removed with that deployable; queued for deletion",
+}));
+
 const defaultAllowedZeroConsumerExports = [
   ...canonicalReserveZeroConsumerExports,
   ...retiredConsumerZeroConsumerExports,
+  ...retiredAdminWebZeroConsumerExports,
   {
     symbol: "Eyebrow",
     reason:

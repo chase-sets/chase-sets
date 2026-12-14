@@ -618,11 +618,11 @@ describe("run e2e suite", () => {
         "deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts",
       ),
     ).toBe(true);
-    expect(e2eSuiteIdsForChangedFile("deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts")).toEqual(
-      [],
-    );
     expect(
-      e2eNoSuiteExclusionForChangedFile("deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts"),
+      e2eSuiteIdsForChangedFile("deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts"),
+    ).toEqual([]);
+    expect(
+      e2eNoSuiteExclusionForChangedFile("deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts"),
     ).toMatchObject({ reason: expect.stringContaining("Manual staging UAT") });
   });
 

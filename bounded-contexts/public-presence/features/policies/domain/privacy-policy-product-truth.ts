@@ -184,6 +184,7 @@ export type PrivacyPilotEvidencedFact = Readonly<{
 }>;
 
 const pilotMarketplace = "deployables/corten-pilot/marketplace/src";
+const pilotAdmin = "deployables/corten-pilot/admin/src";
 const stripeLoaderUrl: PrivacyPilotEvidence = {
   ref: `${pilotMarketplace}/views/stripe.js:8`,
   token: "https://js.stripe.com/endive/stripe.js",
@@ -282,6 +283,16 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       { ref: `${pilotMarketplace}/app.rs:1948-1959`, token: "const NETWORK_ONLY" },
       { ref: `${pilotMarketplace}/app.rs:1964`, token: "fn pwa() -> corten::pwa::Pwa" },
       { ref: `${pilotMarketplace}/app.rs:1996`, token: ".pwa(pwa())" },
+    ],
+  },
+  {
+    factId: "cache-storage-admin-pwa",
+    reason:
+      "The Corten admin registers Corten's service worker, which leaves sign-in, the API and health to the network.",
+    evidence: [
+      { ref: `${pilotAdmin}/site.rs:28-37`, token: "const NETWORK_ONLY" },
+      { ref: `${pilotAdmin}/site.rs:80`, token: "pub fn pwa() -> corten::pwa::Pwa" },
+      { ref: `${pilotAdmin}/app.rs:148`, token: ".pwa(crate::site::pwa())" },
     ],
   },
 ];
@@ -568,15 +579,10 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
   {
     factId: "cache-storage-admin-pwa",
     classification: { noticeBoundary: "operator-only", factFamily: "cache-storage" },
-    inventorySubject: "chase-sets-admin-pwa-v1",
-    evidenceRefs: [
-      "deployables/admin-web/app/pwa/service-worker-source.ts:41",
-      "deployables/admin-web/app/pwa/service-worker-source.ts:8-31",
-      "deployables/admin-web/app/root.tsx:41",
-      "deployables/admin-web/app/routes/service-worker.ts:4",
-    ],
+    inventorySubject: "corten-pwa@deployables/corten-pilot/admin",
+    evidenceRefs: pilotEvidenceRefs("cache-storage-admin-pwa"),
     factualSummary:
-      "The Admin deployable declares a typed service-worker policy whose CacheStorage cache is named chase-sets-admin-pwa-v1, registered by the Admin root and served from the Admin worker route. The Admin deployable is the operator surface, so this cache family sits outside the consumer notice boundary and stays a counsel-owned question.",
+      "The Corten admin registers Corten's service worker through the pilot's pwa(): pages come from the network, with an offline page when there is none, and static files from the worker's cache. The pilot leaves its sign-in, sign-out and account selection paths, /api/ and /health/ to the network. Admin is the operator surface, so this cache family sits outside the consumer notice boundary and stays a counsel-owned question.",
     disclosures: [],
   },
 

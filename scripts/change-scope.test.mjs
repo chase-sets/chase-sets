@@ -66,8 +66,8 @@ function expectedRequiredProofPaths(changedFiles) {
 
 // The base classifier predates the Catalog UAT synthetic gate, so its scope never carries the flag.
 const catalogUatSyntheticPaths = [
-  /^deployables\/admin-web\/e2e\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
-  /^deployables\/admin-web\/e2e\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
   /^playwright\.config\.ts$/,
   /^deployables\/corten-pilot\/admin\/src\/catalog\//,
 ];
@@ -4449,7 +4449,7 @@ describe("change-scope", () => {
     for (const [file, synthetic] of [
       [catalog + "/features/provider-scope-mapping/ui/routes/scope-coverage-detail.test.tsx", false],
       [catalog + "/tests/admin-record-scope-routes.test.ts", false],
-      ["deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", true],
+      ["deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", true],
     ]) {
       if (synthetic) expect(existsSync(path.join(repoRoot, file)), file).toBe(true);
       expect(e2eSuiteIdsForChangedFile(file), file).toEqual([]);
@@ -4509,7 +4509,7 @@ describe("change-scope", () => {
       });
     }
 
-    const uat = "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts";
+    const uat = "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts";
     expect(existsSync(path.join(repoRoot, uat)), uat).toBe(true);
     expect(e2eSuiteIdsForChangedFile(uat)).toEqual([]);
     expect(classifyFile(uat)).toMatchObject({
@@ -4552,7 +4552,7 @@ describe("change-scope", () => {
     expect(classifyFile(nearby).cortenMarketplaceBrowserRequired).toBe(true);
 
     const obsolete = catalog + "/support/route-support/admin-integrations/observation-evidence-loader.ts";
-    const uat = "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts";
+    const uat = "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts";
     expect(existsSync(path.join(repoRoot, obsolete)), obsolete).toBe(false);
     expect(existsSync(path.join(repoRoot, uat)), uat).toBe(true);
     for (const [file, synthetic] of [
@@ -4663,7 +4663,7 @@ describe("change-scope", () => {
       expect(classifyFile(file).e2eSuiteIds, file).toEqual(["catalog_admin_integrations"]);
     }
 
-    const providerUat = "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts";
+    const providerUat = "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts";
     expect(existsSync(path.join(repoRoot, providerUat)), providerUat).toBe(true);
     expect(classifyFile(providerUat)).toMatchObject({
       e2eSuiteIds: [],

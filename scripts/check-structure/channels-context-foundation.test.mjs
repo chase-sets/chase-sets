@@ -1203,8 +1203,8 @@ describe("deployable-browser-test-support-import-fence", () => {
     ["deployables/admin-web/app/neutral.ts", false, true],
     ["deployables/platform-api/src/neutral.ts", true, false],
     ["deployables/admin-web/tests/neutral.test.ts", true, true],
-    ["deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", false, true],
-    ["deployables/admin-web/e2e/support/representative-catalog-evidence.ts", false, true],
+    ["deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", false, true],
+    ["deployables/corten-pilot/e2e/admin/support/representative-catalog-evidence.ts", false, true],
   ])("retains public-entrypoint results for %s", (file, rootAllowed, webSurfacesAllowed) => {
     expect(isAllowedDeployableBoundedContextImport(file, "@chase-sets/catalog")).toBe(rootAllowed);
     expect(isAllowedDeployableBoundedContextImport(file, "@chase-sets/catalog/server")).toBe(true);
