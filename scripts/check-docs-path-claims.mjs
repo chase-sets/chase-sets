@@ -170,6 +170,12 @@ export const docsPathClaimsAllowlist = [
   },
   {
     file: "docs/adr/0030-web-ssr-and-local-asset-mobile-clients.md",
+    token: "infrastructure/platform-runtime/web-route-config.ts",
+    reason:
+      "ADR 0030 records the web paths at its adoption anchor commit; the shared React route config was deleted with admin-web, the last host that used it.",
+  },
+  {
+    file: "docs/adr/0030-web-ssr-and-local-asset-mobile-clients.md",
     token: "deployables/marketplace/react-router.config.ts",
     reason:
       "ADR 0030 records the web paths at its adoption anchor commit; marketplace-web and its route modules were deleted later.",

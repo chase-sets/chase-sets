@@ -1432,7 +1432,7 @@ export function isAllowedDeployableBoundedContextImport(relativeFile, specifier,
   }
 
   if (
-    /^deployables\/(admin-web|corten-pilot)\/e2e\/(?:[^/]+\/)*[^/]+\.spec\.ts$/.test(normalizedFile) &&
+    /^deployables\/corten-pilot\/e2e\/(?:[^/]+\/)*[^/]+\.spec\.ts$/.test(normalizedFile) &&
     normalizedFile.split("/").every((segment) => segment !== "." && segment !== "..") &&
     targetContext?.packageName === targetContext?.packageJson?.name &&
     targetContext?.packageName === targetContext?.manifest?.packageName &&
@@ -3759,13 +3759,6 @@ export async function runStructureCheck(options = {}) {
         )
       ) {
         addViolation(file, "deployable build configs must not hard-code workspace source paths");
-      }
-
-      if (
-        /deployables\/(admin-web|marketplace)\/app\/auth\.server\.ts$/.test(normalizedFile) &&
-        !content.includes("defineAuthHost")
-      ) {
-        addViolation(file, "web deployable auth wrappers must use the shared auth host factory");
       }
 
       if (normalizedFile.startsWith("contracts/") && /\bprocess\.env\b/.test(content)) {

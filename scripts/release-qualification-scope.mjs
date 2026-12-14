@@ -105,7 +105,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
   // Deployables by directory name under deployables/. A directory that is not
   // registered here (for example a renamed deployable) fails closed.
   deployables: Object.freeze({
-    "admin-web": "runtime",
     "agent-apps": "runtime",
     "marketplace-seed-testing": "seed-machinery",
     // Not deployed (deployables/corten-pilot/AGENTS.md). `runtime` keeps a pilot change in the

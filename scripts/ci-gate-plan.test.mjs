@@ -20,12 +20,11 @@ import {
   validateCiGatePlan,
 } from "./ci-gate-plan.mjs";
 import {
-  batchBrowserE2eSuiteIds,
   batchE2eSuiteIds,
+  cortenAdminBrowserSelection,
   cortenMarketplaceBrowserSelection,
   e2eSuites,
 } from "./e2e-suites.mjs";
-import { renderedCopyTuples } from "../infrastructure/playwright-evidence/rendered-copy.ts";
 import { listWorkspacePackages } from "./lib/repo.mjs";
 import { ALWAYS_RUN, VERIFY_STATIC_SURFACES } from "./verify-static-surfaces.mjs";
 import { prepareHostedResponsiveEvidenceArtifact } from "./validate-responsive-evidence-artifacts.mjs";
@@ -51,79 +50,6 @@ const scopedCases = selectionFixture.cases.map((entry) => ({
   ...entry,
   scope: classifyChanges({ changedFiles: entry.changedFiles, workspaces }),
 }));
-
-function expectedRenderedCopyBatches(ordinaryBatches) {
-  const owners = new Set(renderedCopyTuples.map((tuple) => tuple.suite));
-  // A selection that names rendered_copy itself (a seed whose owning suites hold no sweep tuple) runs it in
-  // its dedicated batch, and the other suites balance without it.
-  const ids = ordinaryBatches.flatMap((batch) => batch.split(","));
-  if (ids.includes("rendered_copy")) {
-    return [...batchE2eSuiteIds(ids.filter((id) => id !== "rendered_copy")), "rendered_copy"];
-  }
-  return [
-    ...ordinaryBatches,
-    ...(ordinaryBatches.some((batch) => batch.split(",").some((id) => owners.has(id))) ? ["rendered_copy"] : []),
-  ];
-}
-
-describe("rendered-copy construction and event contract", () => {
-  it(
-    "enumerates every current browser subset through both real matrix producers",
-    { timeout: REPOSITORY_SCAN_TEST_TIMEOUT_MS },
-    () => {
-      const browser = e2eSuites.filter((suite) => !suite.command);
-      const owners = new Set(renderedCopyTuples.map((tuple) => tuple.suite));
-      const empty = classifyChanges({ changedFiles: [], workspaces });
-      const subsets = 2 ** browser.length;
-      console.log(`RENDERED_COPY_SUBSETS browserRegistry=${browser.length} subsets=${subsets}`);
-      for (let mask = 0; mask < subsets; mask++) {
-        const ids = browser.filter((_, index) => (mask & (2 ** index)) !== 0).map((suite) => suite.id);
-        const scope = { ...empty, e2eSuiteIds: ids, e2eTestsRequired: ids.length > 0 };
-        const ordinary = batchE2eSuiteIds(ids.filter((id) => id !== "rendered_copy"));
-        const expected = expectedRenderedCopyBatches(ordinary);
-        if (ids.includes("rendered_copy") && !expected.includes("rendered_copy")) expected.push("rendered_copy");
-        const output = JSON.parse(toOutputMap(scope).e2e_suite_batches_json);
-        expect(output, `subset ${mask}`).toEqual(expected);
-        expect(output.filter((batch) => batch.split(",").includes("rendered_copy"))).toEqual(
-          ids.includes("rendered_copy") || ids.some((id) => owners.has(id)) ? ["rendered_copy"] : [],
-        );
-        for (const mode of ["pull-request", "merge-group"]) {
-          expect(
-            createCiGatePlan({ mode, provenance: "same-repository", scope }).gates.find(
-              (gate) => gate.id === "e2e-tests",
-            ).e2eBatches,
-          ).toEqual(expected);
-        }
-      }
-      expect(batchBrowserE2eSuiteIds(["rendered_copy"])).toEqual(["rendered_copy"]);
-    },
-  );
-
-  it("uploads the validated dedicated part only on pull_request, never merge_group", () => {
-    const source = readFileSync(".github/workflows/platform-pr.yml", "utf8");
-    const upload = source.slice(
-      source.indexOf("      - name: Upload rendered-copy observation part"),
-      source.indexOf("      - name: Prepare sanitized operator extension evidence"),
-    );
-    expect(upload).toContain("github.event_name == 'pull_request'");
-    expect(upload).toContain("matrix.suite_batch == 'rendered_copy'");
-    expect(upload).toContain("steps.e2e-producer.outputs.rendered-copy-part != ''");
-    expect(upload).toContain("if-no-files-found: error");
-    expect(upload).toContain("include-hidden-files: true");
-    for (const event of ["pull_request", "merge_group"]) {
-      for (const batch of ["rendered_copy", "admin_access", "rendered_copy,admin_access"]) {
-        for (const part of ["", "synthetic-part"]) {
-          const condition = upload
-            .match(/        if: \$\{\{ (.+) \}\}/)[1]
-            .replaceAll("github.event_name", JSON.stringify(event))
-            .replaceAll("matrix.suite_batch", JSON.stringify(batch))
-            .replaceAll("steps.e2e-producer.outputs.rendered-copy-part", JSON.stringify(part));
-          expect(runInNewContext(condition)).toBe(event === "pull_request" && batch === "rendered_copy" && part !== "");
-        }
-      }
-    }
-  });
-});
 
 function executedSuiteIds(plan, outputMap = ciGatePlanOutputMap) {
   const gate = plan.gates.find(({ id }) => id === "e2e-tests");
@@ -160,16 +86,11 @@ function assertPreservedSelection(planner = createCiGatePlan) {
       staticGate.name = "Static Source Checks";
       const e2e = expected.gates.find(({ id }) => id === "e2e-tests");
       expect(e2e.e2eBatches).toEqual(entry.batches);
-      e2e.e2eBatches = expectedRenderedCopyBatches(entry.batches);
       e2e.category = "scope-gated";
       e2e.selection = entry.suiteIds.length > 0 ? "REQUIRED" : "NOT_REQUIRED";
       e2e.reason = entry.suiteIds.length > 0 ? "scope" : "not-affected";
       expect(candidate, `${JSON.stringify(entry.changedFiles)} ${JSON.stringify(scenario)}`).toEqual(expected);
-      expect(executedSuiteIds(candidate)).toEqual(
-        expectedRenderedCopyBatches(entry.batches)
-          .flatMap((batch) => batch.split(","))
-          .sort(),
-      );
+      expect(executedSuiteIds(candidate)).toEqual(entry.batches.flatMap((batch) => batch.split(",")).sort());
     }
   }
 }
@@ -494,7 +415,7 @@ describe("shared E2E setup regression and enforcement", () => {
           // #11230 also drops the base's W1-W5 Platform API unit selection.
           expect(scope).toEqual({
             ...previous,
-            e2eSuiteIds: ["admin_auth"],
+            e2eSuiteIds: ["agent_apps"],
             e2eTestsRequired: true,
             unitTestsRequired: previous.affectedWorkspaces.length > 0,
             catalogUatSyntheticRequired: false,
@@ -521,10 +442,10 @@ describe("shared E2E setup regression and enforcement", () => {
             const plan = createCiGatePlan({ ...inputs, scope });
             expect(plan.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
               selection: "REQUIRED",
-              e2eBatches: ["admin_auth"],
+              e2eBatches: ["agent_apps"],
             });
             expect(ciGatePlanOutputMap(plan).e2e_tests_required).toBe("true");
-            expect(executedSuiteIds(plan)).toEqual(["admin_auth"]);
+            expect(executedSuiteIds(plan)).toEqual(["agent_apps"]);
           }
         }
       }
@@ -533,7 +454,7 @@ describe("shared E2E setup regression and enforcement", () => {
         [helperPath],
       ]) {
         expect(classifyChanges({ changedFiles }).e2eSuiteIds).toEqual(
-          changedFiles.includes(helperPath) ? ["admin_auth"] : [],
+          changedFiles.includes(helperPath) ? ["agent_apps"] : [],
         );
       }
     } finally {
@@ -697,22 +618,23 @@ describe("shared CI gate plan", () => {
     expect(selectionFixture.incident).toHaveLength(25);
     const scope = classifyChanges({ changedFiles: selectionFixture.incident, workspaces });
     expect(scope.integrationRiskRequired).toBe(false);
-    // marketplace_browse retired with marketplace-web; the same Catalog ownership selects the Corten job.
-    expect(scope.e2eSuiteIds).toEqual(["catalog_admin_integrations"]);
+    // marketplace_browse and catalog_admin_integrations retired with marketplace-web and admin-web; the same
+    // Catalog ownership now selects both Corten browser jobs, which run before merge queue admission.
+    expect(scope.e2eSuiteIds).toEqual([]);
     expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
+    expect(scope.cortenAdminBrowserRequired).toBe(true);
     const inputs = { mode: "pull-request", provenance: "same-repository", labels: [], scope };
     const baseline = priorCreateCiGatePlan(inputs);
     expect(baseline.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
       selection: "NOT_REQUIRED",
-      reason: "pr-fast-lane",
-      e2eBatches: ["catalog_admin_integrations"],
+      e2eBatches: [],
     });
     expect(executedSuiteIds(baseline, priorOutputMap)).toEqual([]);
     for (const mode of ["pull-request", "merge-group"]) {
       const plan = createCiGatePlan({ ...inputs, mode });
-      expect(plan.gates.find(({ id }) => id === "e2e-tests").selection).toBe("REQUIRED");
       expect(plan.gates.find(({ id }) => id === "corten-marketplace-browser").selection).toBe("REQUIRED");
-      expect(executedSuiteIds(plan)).toEqual(["catalog_admin_integrations", "rendered_copy"]);
+      expect(plan.gates.find(({ id }) => id === "corten-admin-browser").selection).toBe("REQUIRED");
+      expect(executedSuiteIds(plan)).toEqual([]);
     }
   });
 
@@ -765,7 +687,7 @@ describe("shared CI gate plan", () => {
       source
         .slice(source.indexOf("const suiteOrder"), source.indexOf("function normalizeFilePath"))
         .replaceAll("export const", "const") + `\n({${names.join(",")}})`,
-      { e2eSuites, marketplaceBrowser: cortenMarketplaceBrowserSelection },
+      { e2eSuites, marketplaceBrowser: cortenMarketplaceBrowserSelection, adminBrowser: cortenAdminBrowserSelection },
     );
     const families = Object.entries(inventory).flatMap(([name, entries]) =>
       [...entries].map((entry, index) => {
@@ -808,7 +730,6 @@ describe("shared CI gate plan", () => {
       "bounded-contexts/catalog/features/operator-session/tests/extension/",
       "deployables/tcgplayer-connector-extension/",
       "bounded-contexts/channels/features/connector-client/",
-      "deployables/admin-web/",
       "deployables/platform-api/",
       "packages/design-system/",
       "deployables/agent-apps/",
@@ -825,8 +746,9 @@ describe("shared CI gate plan", () => {
     }
     // Three synthetic families named marketplace-web route paths and left with it; 28 more named the
     // bounded-context marketplace route modules deleted with marketplace-web, four the route modules deleted
-    // with public-web, and two the feature UI only public-web rendered. They keep their ownership patterns.
-    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(37);
+    // with public-web, and two the feature UI only public-web rendered. Another 38 named the bounded-context
+    // admin route modules and admin-only feature UI deleted with admin-web. They keep their ownership patterns.
+    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(75);
   });
 
   it("selects identical executable E2E sets across modes, provenance and labels", () => {
@@ -875,8 +797,9 @@ describe("shared CI gate plan", () => {
           const group = createCiGatePlan({ mode: "merge-group", scope });
           const priorGroup = priorCreateCiGatePlan({ mode: "merge-group", scope });
           expect(executedSuiteIds(group)).toEqual(
-            expectedRenderedCopyBatches(priorGroup.gates.find((gate) => gate.id === "e2e-tests").e2eBatches)
-              .flatMap((batch) => batch.split(","))
+            priorGroup.gates
+              .find((gate) => gate.id === "e2e-tests")
+              .e2eBatches.flatMap((batch) => batch.split(","))
               .sort(),
           );
           expect(group.gates.find(({ id }) => id === "e2e-tests").e2eBatches).toEqual(batches);
@@ -957,7 +880,15 @@ describe("shared CI gate plan", () => {
   );
 
   it("binds real PR github-output CLI admission to hosted E2E condition and scope batch wiring", () => {
-    const scope = classifyChanges({ changedFiles: selectionFixture.incident, workspaces });
+    // The #8493 incident now runs only in the Corten browser jobs, so a connector-extension change, which still
+    // selects a matrix suite, exercises the hosted E2E admission wiring.
+    const scope = classifyChanges({
+      changedFiles: [
+        "deployables/tcgplayer-connector-extension/__tests__/harness/executors.harness.ts",
+        "bounded-contexts/channels/features/outbound-sync/api/runtime.ts",
+      ],
+      workspaces,
+    });
     const temporary = mkdtempSync(path.join(os.tmpdir(), "ci-e2e-output-"));
     const outputFile = path.join(temporary, "github-output");
     try {
@@ -984,7 +915,7 @@ describe("shared CI gate plan", () => {
       expect(outputs.e2e_tests_required).toBe("true");
       expect(outputs.full_battery_required).toBe("false");
       expect(outputs.targeted_heavy_required).toBe("false");
-      expect(executedSuiteIds(JSON.parse(outputs.plan_json))).toEqual(["catalog_admin_integrations", "rendered_copy"]);
+      expect(executedSuiteIds(JSON.parse(outputs.plan_json))).toEqual(["tcgplayer_connector_extension"]);
       expect(outputs.corten_marketplace_browser_required).toBe("true");
       expect(workflowCondition(headWorkflow, "e2e-tests")).toBe(
         "needs['change-scope'].outputs.e2e_tests_required == 'true'",
@@ -1078,9 +1009,7 @@ describe("shared CI gate plan", () => {
           }
           expect(gate.category).toBe(category);
           expect(gate.affectedWorkspaces).toEqual(scope.affectedWorkspaces);
-          expect(gate.e2eBatches).toEqual(
-            gate.id === "e2e-tests" ? expectedRenderedCopyBatches(batchE2eSuiteIds(scope.e2eSuiteIds)) : [],
-          );
+          expect(gate.e2eBatches).toEqual(gate.id === "e2e-tests" ? batchE2eSuiteIds(scope.e2eSuiteIds) : []);
         }
       }
     }

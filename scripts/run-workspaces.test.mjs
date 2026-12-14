@@ -1452,9 +1452,10 @@ describe("closed duration scheduling contracts", () => {
     expect(validateDurationHintRegistry(registry, workspaces)).toBe(registry);
     expect(validateWorkspaceDurationReplay(replay, registry)).toBe(replay);
     expect(new Set(registryKeys)).toEqual(new Set(eligibleKeys));
-    // @chase-sets/app-public-web's hint and its two replay observations left with that deployable.
-    expect(unitEntries).toHaveLength(66);
-    expect(replay.observations).toHaveLength(88);
+    // @chase-sets/app-public-web's and @chase-sets/app-admin-web's hints and two replay observations each left
+    // with those deployables.
+    expect(unitEntries).toHaveLength(65);
+    expect(replay.observations).toHaveLength(86);
   });
 
   it("derives every checked-in duration hint from the authoritative observations", () => {

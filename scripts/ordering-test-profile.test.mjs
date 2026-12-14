@@ -42,10 +42,10 @@ describe("Ordering hosted unit/DB partition", () => {
       expect(discovered).toEqual(all.filter((file) => !dbFiles.includes(file)).sort());
       expect(discovered).toEqual(
         expect.arrayContaining(
+          // The postage policy route test left with admin-web.
           [
             "features/orders/ui/order-review-opportunity-callout.test.tsx",
             "features/orders/ui/order-list-page.test.tsx",
-            "tests/postage-policy-routes.test.ts",
             "features/orders/api/route.test.ts",
           ].map(normalize),
         ),

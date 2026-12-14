@@ -15,7 +15,6 @@ const rawValuePattern =
   /account_type|role_key|auth_methods|authentication_method|policy_key|recorded_at|withdrawn_at|updated_at|expires_at|last_used_at|[.]status/;
 
 const expectedHitsByFile = {
-  "features/access-hub/ui/access-home-page.tsx": 8,
   "features/access-hub/ui/account-access-hub-page.tsx": 25,
   "features/accounts/ui/account-detail-page.tsx": 6,
   "features/accounts/ui/account-list-page.tsx": 10,

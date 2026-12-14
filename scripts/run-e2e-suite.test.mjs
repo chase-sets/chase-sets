@@ -8,6 +8,7 @@ import * as channelsClient from "../bounded-contexts/channels/client.ts";
 import {
   batchE2eSuiteIds,
   chromiumProbeCallerViolations,
+  cortenAdminBrowserSelectedByChangedFile,
   cortenMarketplaceBrowserSelectedByChangedFile,
   e2eNoSuiteExclusionForChangedFile,
   e2eSuiteIdsForChangedFile,
@@ -17,197 +18,18 @@ import {
   isRouteFile,
 } from "./e2e-suites.mjs";
 import { buildSuiteGrep, commandSuiteInvocation, parseSuiteArgs } from "./run-e2e-suite.mjs";
-import * as renderedCopyRunner from "./run-e2e-suite.mjs";
 import * as suiteRegistry from "./e2e-suites.mjs";
-import {
-  attributeRenderedCopy,
-  buildCapturePart,
-  classifyRenderedCopy,
-  finalRenderedCopyObservations,
-  renderedCopyClasses,
-  renderedCopyTupleKey,
-  renderedCopyTuples,
-  sweepRenderedCopy,
-  validateCapturePart,
-} from "../infrastructure/playwright-evidence/rendered-copy.ts";
 import {
   TCGPLAYER_CONNECTOR_EXTENSION_ID,
   TCGPLAYER_CONNECTOR_EXTENSION_KEY,
   TCGPLAYER_CONNECTOR_REDIRECT_URI,
 } from "../bounded-contexts/channels/features/connector-client/domain/identity.ts";
 
-describe("dedicated rendered-copy substrate", () => {
-  it("isolates the dedicated entry without changing ordinary batching", () => {
-    const ordinary = ["admin_support", "admin_access", "admin_growth"];
-    expect(suiteRegistry.batchBrowserE2eSuiteIds([...ordinary, "rendered_copy"])).toEqual([
-      ...batchE2eSuiteIds(ordinary),
-      "rendered_copy",
-    ]);
-    expect(() => parseSuiteArgs(["rendered_copy,admin_access"])).toThrow("unpaired");
-  });
-
-  it("rejects missing, extra, duplicate, owning-tagged, filtered and reordered listings", () => {
-    const order = renderedCopyRunner.expectedRenderedCopyListing();
-    expect(order).toHaveLength(17);
-    expect(() => renderedCopyRunner.assertRenderedCopyListing(order)).not.toThrow();
-    const owning = structuredClone(order);
-    owning[0].title = owning[0].title.replace("@rendered-copy", "@admin-access");
-    for (const mutant of [
-      order.slice(1),
-      [...order, order[0]],
-      [...order.slice(0, -1), order[0]],
-      owning,
-      order.filter((_, index) => index % 2),
-      [...order].reverse(),
-    ]) {
-      expect(() => renderedCopyRunner.assertRenderedCopyListing(mutant)).toThrow("exact listed set");
-    }
-    const owningGrep = new RegExp(buildSuiteGrep(e2eSuites.filter((suite) => suite.id !== "rendered_copy")));
-    for (const entry of order) expect(owningGrep.test(entry.title), entry.title).toBe(false);
-    for (const spec of new Set(order.map((entry) => entry.path))) {
-      const source = readFileSync(spec, "utf8");
-      expect(source).toContain("@rendered-copy @browser-e2e-seed");
-      expect(source).not.toContain("${tuple.tag}");
-    }
-  });
-
-  const observations = () =>
-    renderedCopyTuples.map((tuple) => ({
-      schema: "rendered-copy-observation/v1",
-      tuple,
-      retry: 0,
-      durationMs: 10,
-      witness: "populated",
-      counts: Object.fromEntries(renderedCopyClasses.map((kind) => [kind, 0])),
-      fields: [],
-    }));
-  const attempts = () =>
-    renderedCopyTuples.map((tuple) => ({ key: renderedCopyTupleKey(tuple), retry: 0, status: "passed" }));
-  const input = () => ({
-    candidate: { commit: "a".repeat(40), tree: "b".repeat(40), sourceHead: "c".repeat(40) },
-    run: {
-      workflow: "platform-pr.yml",
-      event: "pull_request",
-      id: 1,
-      attempt: 2,
-      jobIndex: 3,
-      batch: "rendered_copy",
-      capturedAt: "2026-10-19T00:00:00.000Z",
-    },
-    observations: observations(),
-    attempts: attempts(),
-  });
-
-  it("records a classified unattributed occurrence without a baseline or toggle", async () => {
-    expect(classifyRenderedCopy("ord_seed_visible")).toEqual([{ class: "seed-id", text: "ord_seed_visible" }]);
-    const data = input();
-    const { fields, violations } = attributeRenderedCopy(
-      data.observations[0].tuple.page,
-      [
-        {
-          class: "seed-id",
-          text: "ord_seed_visible",
-          region: "main",
-          label: null,
-          path: "body > main",
-          within: [],
-        },
-      ],
-      [],
-    );
-    expect(violations).toEqual([]);
-    data.observations[0].fields = fields;
-    data.observations[0].counts["seed-id"] = 1;
-    const part = buildCapturePart(data);
-    expect(part.observations[0].fields[0]).toMatchObject({ token: null, count: 1, samples: ["ord_seed_visible"] });
-    expect(validateCapturePart(part)).toEqual([]);
-    expect(validateCapturePart({ ...part, run: { ...part.run, event: "merge_group" } })).toContain(
-      "run: invalid producer identity",
-    );
-    const directory = mkdtempSync(join(tmpdir(), "rendered-copy-observe-"));
-    try {
-      const observed = await sweepRenderedCopy(
-        {
-          evaluate: async () => ({
-            total: ["seed-id"],
-            occurrences: [
-              {
-                class: "seed-id",
-                text: "ord_seed_visible",
-                region: "main",
-                label: null,
-                path: "body > main",
-                within: [],
-              },
-            ],
-          }),
-        },
-        renderedCopyTuples[0],
-        { retry: 0, startedAt: Date.now(), witness: "populated" },
-        directory,
-      );
-      expect(observed.fields[0]).toMatchObject({ token: null, count: 1 });
-      data.observations[0] = observed;
-      expect(validateCapturePart(buildCapturePart(data))).toEqual([]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
-
-  it("emits only final observations, lists retries, and rejects missing/conflicting terminal attempts and failed finals", () => {
-    const data = input();
-    data.attempts[0].status = "failed";
-    data.attempts.push({ ...data.attempts[0], retry: 1, status: "passed" });
-    data.observations.push({ ...data.observations[0], retry: 1, durationMs: 20 });
-    data.observations[0] = { ...data.observations[0], counts: { ...data.observations[0].counts, "seed-id": 7 } };
-    const part = buildCapturePart(data);
-    expect(part.retriedTuples).toEqual([renderedCopyTupleKey(renderedCopyTuples[0])]);
-    expect(part.observations[0].retry).toBe(1);
-    expect(part.observations[0].counts["seed-id"]).toBe(0);
-    expect(part.observations).toHaveLength(renderedCopyTuples.length);
-    expect(validateCapturePart(part)).toEqual([]);
-    const missing = data.attempts.filter((entry) => !(entry.key === data.attempts[0].key && entry.retry === 0));
-    expect(() => finalRenderedCopyObservations(data.observations, missing)).toThrow(
-      "missing or conflicting terminal attempt",
-    );
-    expect(() =>
-      finalRenderedCopyObservations(data.observations, [...data.attempts, { ...data.attempts[0], status: "passed" }]),
-    ).toThrow("conflicting terminal attempt");
-    expect(() => finalRenderedCopyObservations(data.observations, data.attempts.slice(0, -1))).toThrow("final attempt");
-    expect(() => finalRenderedCopyObservations(data.observations.slice(0, -1), data.attempts)).toThrow(
-      "missing final observation",
-    );
-    expect(() => finalRenderedCopyObservations([...data.observations, data.observations[0]], data.attempts)).toThrow(
-      "conflicting observation",
-    );
-  });
-
-  it("derives attempts from the actual terminal reporter, not observation presence", () => {
-    const order = renderedCopyRunner.expectedRenderedCopyListing();
-    const report = {
-      config: { projects: [{ name: "marketplace-chromium" }, { name: "admin-web-chromium" }] },
-      suites: [...new Set(order.map((entry) => entry.path))].map((path) => ({
-        specs: order
-          .filter((entry) => entry.path === path)
-          .map((entry, index) => ({
-            file: path,
-            title: entry.title,
-            line: index,
-            column: 1,
-            tests: [{ projectName: entry.project, results: [{ retry: 0, status: "passed" }] }],
-          })),
-      })),
-    };
-    expect(renderedCopyRunner.renderedCopyAttempts(report)).toEqual(attempts());
-    const unknown = structuredClone(report);
-    unknown.suites[0].specs[0].tests.push({ projectName: "synthetic-unknown", results: [] });
-    expect(() => renderedCopyRunner.renderedCopyAttempts(unknown)).toThrow("unknown project");
-    report.suites[0].specs[0].tests[0].results = [{ retry: 0, status: "failed" }];
-    expect(() =>
-      finalRenderedCopyObservations(observations(), renderedCopyRunner.renderedCopyAttempts(report)),
-    ).toThrow("final attempt 0 failed");
-  });
-});
+// admin-web's browser suites retired with it; the Corten Admin Browser Tests job runs the admin coverage.
+function expectCortenAdmin(filePath) {
+  expect(e2eSuiteIdsForChangedFile(filePath), filePath).toEqual([]);
+  expect(cortenAdminBrowserSelectedByChangedFile(filePath), filePath).toBe(true);
+}
 
 function walkFiles(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -249,19 +71,19 @@ describe("unpaired connector extension batching", () => {
     { name: "the extension only", input: [extension], expected: [extension] },
     { name: "a duplicated extension", input: [extension, extension], expected: [extension] },
     {
-      name: "the reversed access pair",
-      input: [extension, "admin_access"],
-      expected: ["admin_access", extension],
+      name: "the reversed MCP pair",
+      input: [extension, "platform_mcp_sdk"],
+      expected: ["platform_mcp_sdk", extension],
     },
     {
-      name: "a duplicated access pair",
-      input: ["admin_access", extension, "admin_access", extension],
-      expected: ["admin_access", extension],
+      name: "a duplicated MCP pair",
+      input: ["platform_mcp_sdk", extension, "platform_mcp_sdk", extension],
+      expected: ["platform_mcp_sdk", extension],
     },
     {
-      name: "the reversed access and auth selection",
-      input: [extension, "admin_access", "admin_auth"],
-      expected: ["admin_auth,admin_access", extension],
+      name: "the reversed agent and MCP selection",
+      input: [extension, "agent_apps", "platform_mcp_sdk"],
+      expected: ["platform_mcp_sdk,agent_apps", extension],
     },
     {
       name: "the other command suites",
@@ -286,30 +108,12 @@ describe("unpaired connector extension batching", () => {
   );
 
   it("keeps the connector extension alone in the full registered roster, reversed and duplicated", () => {
-    const roster = [
-      "catalog_admin_integrations",
-      "catalog_admin_modeling",
-      "admin_growth",
-      "admin_commerce",
-      "admin_support",
-      "admin_platform",
-      "admin_auth",
-      "admin_access",
-      "platform_mcp_sdk",
-      "agent_apps",
-      extension,
-      "tcgplayer_operator_extension",
-      "rendered_copy",
-    ];
+    const roster = ["platform_mcp_sdk", "agent_apps", extension, "tcgplayer_operator_extension"];
     expect([...roster].sort()).toEqual(e2eSuites.map(({ id }) => id).sort());
     for (const input of [roster, [...roster].reverse(), [...roster, ...roster]]) {
       expect(batchE2eSuiteIds(input)).toEqual([
-        "tcgplayer_operator_extension,rendered_copy",
-        "catalog_admin_integrations,agent_apps",
-        "catalog_admin_modeling,platform_mcp_sdk",
-        "admin_commerce,admin_auth",
-        "admin_growth,admin_platform",
-        "admin_support,admin_access",
+        "platform_mcp_sdk",
+        "agent_apps,tcgplayer_operator_extension",
         extension,
       ]);
     }
@@ -323,26 +127,12 @@ describe("unpaired connector extension batching", () => {
     expect(batchE2eSuiteIds(roster, batchSize)).toEqual(batches);
   });
 
-  it("inherits isolation through the browser dispatch wrapper", () => {
-    expect(suiteRegistry.batchBrowserE2eSuiteIds([extension])).toEqual([extension]);
-    expect(suiteRegistry.batchBrowserE2eSuiteIds(["admin_access", extension])).toEqual([
-      "admin_access",
-      extension,
-      "rendered_copy",
-    ]);
-    expect(suiteRegistry.batchBrowserE2eSuiteIds(["rendered_copy", extension, "platform_mcp_sdk"])).toEqual([
-      "platform_mcp_sdk",
-      extension,
-      "rendered_copy",
-    ]);
-  });
-
   it("matches the pinned planner for small and near-complete selections and appends the extension alone", async () => {
     const pinned = await importPinnedPlanner();
-    // The pinned roster still names the four retired marketplace suites; compare the suites registered now.
+    // The pinned roster still names the retired marketplace and admin suites; compare the suites registered now.
     const registered = new Set(e2eSuites.map(({ id }) => id));
     const companions = pinned.e2eSuites.map(({ id }) => id).filter((id) => id !== extension && registered.has(id));
-    expect(companions).toHaveLength(11);
+    expect(companions).toHaveLength(2);
     const mismatches = [];
     let checked = 0;
     for (let mask = 0; mask < 2 ** companions.length; mask++) {
@@ -360,16 +150,15 @@ describe("unpaired connector extension batching", () => {
         if (JSON.stringify(batchE2eSuiteIds(input)) !== JSON.stringify(output)) mismatches.push({ input, output });
       }
     }
-    expect(checked).toBe(464);
+    expect(checked).toBe(4);
     expect(mismatches).toEqual([]);
   });
 });
 
 describe("run e2e suite", () => {
-  it("claims one playwright root before dispatching registered suites through the production entrypoint", async () => {
+  it("claims one playwright root before dispatching registered command suites through the production entrypoint", async () => {
     const events = [];
     const commandSuites = e2eSuites.filter((suite) => Array.isArray(suite.command));
-    const grepSuites = parseSuiteArgs(["admin_commerce,admin_support"]);
     const argv = process.argv;
     vi.resetModules();
     vi.doMock("./lib/heavy-slot.mjs", () => ({
@@ -391,21 +180,15 @@ describe("run e2e suite", () => {
         process.execPath,
         fileURLToPath(new URL("./run-e2e-suite.mjs", import.meta.url)),
         "--",
-        ...grepSuites.map((suite) => suite.id),
         ...commandSuites.map((suite) => suite.id),
       ];
       await import("./run-e2e-suite.mjs");
       await vi.dynamicImportSettled();
-      const { buildPackageManagerInvocation } = await vi.importActual("./lib/process.mjs");
       const rootDir = fileURLToPath(new URL("../", import.meta.url));
       const options = { cwd: rootDir, stdio: "inherit" };
+      // Every registered suite is a command suite now, so no Playwright grep run or artifact check happens.
       expect(events).toEqual([
         { admission: "playwright" },
-        {
-          ...buildPackageManagerInvocation(["exec", "playwright", "test", "--grep", buildSuiteGrep(grepSuites)]),
-          options,
-        },
-        { artifacts: { repoRoot: rootDir, selectedGreps: grepSuites.map((suite) => suite.grep) } },
         ...commandSuites.map((suite) => ({ ...commandSuiteInvocation(suite), options })),
       ]);
     } finally {
@@ -506,30 +289,23 @@ describe("run e2e suite", () => {
 
   it("accepts comma-separated and positional suite ids", () => {
     const suites = parseSuiteArgs([
-      "catalog_admin_integrations,catalog_admin_modeling",
-      "admin_growth admin_commerce",
-      "admin_support",
-      "admin_platform",
-      "admin_auth",
-      "admin_access",
+      "platform_mcp_sdk,agent_apps",
+      "tcgplayer_operator_extension tcgplayer_connector_extension",
     ]);
 
     expect(suites.map((suite) => suite.id)).toEqual([
-      "catalog_admin_integrations",
-      "catalog_admin_modeling",
-      "admin_growth",
-      "admin_commerce",
-      "admin_support",
-      "admin_platform",
-      "admin_auth",
-      "admin_access",
+      "platform_mcp_sdk",
+      "agent_apps",
+      "tcgplayer_operator_extension",
+      "tcgplayer_connector_extension",
     ]);
   });
 
   it("builds one Playwright grep expression for selected suites", () => {
-    const suites = parseSuiteArgs(["admin_commerce,admin_support"]);
-
-    expect(buildSuiteGrep(suites)).toBe("@admin-commerce|@admin-support");
+    // No registered suite is a Playwright grep suite since admin-web retired, so synthetic entries stand in.
+    expect(buildSuiteGrep([{ grep: "@synthetic-one" }, { grep: "@synthetic-two" }])).toBe(
+      "@synthetic-one|@synthetic-two",
+    );
   });
 
   it("selects the tagged responsive journeys in the existing Chromium suites", () => {
@@ -539,11 +315,11 @@ describe("run e2e suite", () => {
         "utf8",
       ),
     );
+    // The admin's responsive journeys run in the Corten Admin Browser Tests job.
     const tablet = manifest.claims.find((claim) => claim.id === "tablet-import-review-bulk-actions");
-    expect(e2eSuiteIdsForChangedFile(tablet.file)).toEqual(["catalog_admin_integrations"]);
+    expect(tablet.file).toBe("deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts");
     expect(tablet.testTitle.split(" ")).toContain("@tablet");
-    expect(tablet.testTitle).toMatch(new RegExp(buildSuiteGrep(parseSuiteArgs(["catalog_admin_integrations"]))));
-    expect(tablet.testTitle).not.toMatch(new RegExp(buildSuiteGrep(parseSuiteArgs(["rendered_copy"]))));
+    expectCortenAdmin(tablet.file);
     // The marketplace's responsive journeys run in the Corten Marketplace Browser Tests job.
     const mobile = manifest.claims.find((claim) => claim.id === "mobile-buy-cart-quantity");
     expect(mobile.file).toBe("deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts");
@@ -556,32 +332,19 @@ describe("run e2e suite", () => {
   });
 
   it("balances selected suites for CI by estimated duration", () => {
-    expect(
-      batchE2eSuiteIds([
-        "catalog_admin_integrations",
-        "catalog_admin_modeling",
-        "admin_growth",
-        "admin_commerce",
-        "admin_support",
-        "admin_platform",
-        "admin_auth",
-        "admin_access",
-      ]),
-    ).toEqual([
-      "catalog_admin_integrations,admin_auth",
-      "catalog_admin_modeling,admin_platform",
-      "admin_commerce,admin_support",
-      "admin_growth,admin_access",
+    expect(batchE2eSuiteIds(["platform_mcp_sdk", "agent_apps", "tcgplayer_operator_extension"])).toEqual([
+      "platform_mcp_sdk",
+      "agent_apps,tcgplayer_operator_extension",
     ]);
   });
 
-  it("runs the connector extension alone beside an admin pair", () => {
-    expect(batchE2eSuiteIds(["admin_access", "tcgplayer_connector_extension"])).toEqual([
-      "admin_access",
+  it("runs the connector extension alone beside a command pair", () => {
+    expect(batchE2eSuiteIds(["agent_apps", "tcgplayer_connector_extension"])).toEqual([
+      "agent_apps",
       "tcgplayer_connector_extension",
     ]);
-    expect(batchE2eSuiteIds(["admin_auth", "admin_access", "tcgplayer_connector_extension"])).toEqual([
-      "admin_auth,admin_access",
+    expect(batchE2eSuiteIds(["platform_mcp_sdk", "agent_apps", "tcgplayer_connector_extension"])).toEqual([
+      "platform_mcp_sdk,agent_apps",
       "tcgplayer_connector_extension",
     ]);
   });
@@ -591,13 +354,8 @@ describe("run e2e suite", () => {
     "scripts/lib/sandbox.mjs",
     "scripts/dev-system.mjs",
     "scripts/dev-system-config.mjs",
-  ])("shared sandbox runtime %s covers admin suites in normal batches and the Corten marketplace job", (file) => {
-    const selected = e2eSuiteIdsForChangedFile(file);
-    const batched = batchE2eSuiteIds(selected).flatMap((batch) => batch.split(","));
-    expect(selected).toContain("admin_auth");
-    expect(selected).toContain("catalog_admin_integrations");
-    expect(batched).toEqual(expect.arrayContaining(["admin_auth", "catalog_admin_integrations"]));
-    expect(new Set(batched).size).toBe(selected.length);
+  ])("shared sandbox runtime %s selects the Corten admin and marketplace jobs", (file) => {
+    expectCortenAdmin(file);
     expect(cortenMarketplaceBrowserSelectedByChangedFile(file)).toBe(true);
   });
 
@@ -606,12 +364,8 @@ describe("run e2e suite", () => {
     expect(cortenMarketplaceBrowserSelectedByChangedFile("deployables/corten-pilot/e2e/critical-flows.spec.ts")).toBe(
       true,
     );
-    expect(e2eSuiteIdsForChangedFile("deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts")).toEqual([
-      "admin_access",
-    ]);
-    expect(e2eSuiteIdsForChangedFile("deployables/corten-pilot/e2e/admin/catalog-scopes.spec.ts")).toEqual([
-      "catalog_admin_integrations",
-    ]);
+    expectCortenAdmin("deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts");
+    expectCortenAdmin("deployables/corten-pilot/e2e/admin/catalog-scopes.spec.ts");
     expect(e2eSuiteIdsForChangedFile("deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts")).toEqual([]);
     expect(
       cortenMarketplaceBrowserSelectedByChangedFile(
@@ -661,9 +415,7 @@ describe("run e2e suite", () => {
   });
 
   it("routes shared auth changes to marketplace and admin auth coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx")).toEqual([
-      "admin_auth",
-    ]);
+    expectCortenAdmin("bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx");
     expect(
       cortenMarketplaceBrowserSelectedByChangedFile("bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx"),
     ).toBe(true);
@@ -671,9 +423,8 @@ describe("run e2e suite", () => {
 
   it("routes the Auth seed to its owning suites without widening runtime support", () => {
     const seedPath = "bounded-contexts/auth/support/runtime-support/seed.ts";
-    const owningSuites = ["admin_auth", "rendered_copy"];
-    expect(e2eSuiteIdsForChangedFile(seedPath)).toEqual(owningSuites);
-    expect(e2eSuiteIdsForChangedFile(seedPath.replaceAll("/", "\\"))).toEqual(owningSuites);
+    expectCortenAdmin(seedPath);
+    expectCortenAdmin(seedPath.replaceAll("/", "\\"));
     expect(cortenMarketplaceBrowserSelectedByChangedFile(seedPath)).toBe(true);
 
     for (const filePath of [
@@ -689,203 +440,115 @@ describe("run e2e suite", () => {
       expect(e2eSuiteIdsForChangedFile(filePath), filePath).toEqual([]);
     }
 
-    expect(e2eSuiteIdsForChangedFile("scripts/e2e-suites.mjs")).toEqual(
-      e2eSuites
-        .filter((suite) => suite.id !== "rendered_copy" && suite.deployable === "admin-web")
-        .map((suite) => suite.id),
-    );
+    expectCortenAdmin("scripts/e2e-suites.mjs");
   });
 
-  it("routes shared responsive evidence contract changes to every browser suite", () => {
-    const expected = [
-      "catalog_admin_integrations",
-      "catalog_admin_modeling",
-      "admin_growth",
-      "admin_commerce",
-      "admin_support",
-      "admin_platform",
-      "admin_auth",
-      "admin_access",
-    ];
-
-    expect(e2eSuiteIdsForChangedFile("infrastructure/playwright-evidence/index.ts")).toEqual(expected);
-    expect(e2eSuiteIdsForChangedFile("infrastructure/playwright-evidence/package.json")).toEqual(expected);
-    expect(e2eSuiteIdsForChangedFile("infrastructure/playwright-evidence/responsive-evidence-manifest.json")).toEqual(
-      expected,
-    );
-    expect(e2eSuiteIdsForChangedFile("scripts/validate-responsive-evidence-artifacts.mjs")).toEqual(expected);
+  it("routes shared responsive evidence contract changes to both Corten browser jobs", () => {
     for (const file of [
       "infrastructure/playwright-evidence/index.ts",
+      "infrastructure/playwright-evidence/package.json",
       "infrastructure/playwright-evidence/responsive-evidence-manifest.json",
       "scripts/validate-responsive-evidence-artifacts.mjs",
     ]) {
+      expectCortenAdmin(file);
       expect(cortenMarketplaceBrowserSelectedByChangedFile(file), file).toBe(true);
     }
   });
 
-  it("routes catalog admin integration routes to admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/catalog/routes/admin/integrations.tsx")).toEqual([
-      "catalog_admin_integrations",
-    ]);
+  it("routes catalog admin integration routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/catalog/routes/admin/integrations.tsx");
   });
 
-  it("routes catalog admin modeling routes to modeling admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/catalog/routes/admin/dimensions.tsx")).toEqual([
-      "catalog_admin_modeling",
-    ]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/catalog/routes/admin/dimensions-detail.tsx")).toEqual([
-      "catalog_admin_modeling",
-    ]);
-    expect(
-      e2eSuiteIdsForChangedFile("bounded-contexts/catalog/features/dimensions/ui/dimension-list-page.tsx"),
-    ).toEqual(["catalog_admin_modeling"]);
+  it("routes catalog admin modeling routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/catalog/routes/admin/dimensions.tsx");
+    expectCortenAdmin("bounded-contexts/catalog/routes/admin/dimensions-detail.tsx");
+    expectCortenAdmin("bounded-contexts/catalog/features/dimensions/ui/dimension-list-page.tsx");
   });
 
-  it("routes promo bar admin routes to growth admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/public-presence/routes/admin/promo-bar.tsx")).toEqual([
-      "admin_growth",
-    ]);
+  it("routes promo bar admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/public-presence/routes/admin/promo-bar.tsx");
   });
 
-  it("routes Google Shopping and waitlist admin routes to growth admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/discovery/routes/admin/google-shopping.tsx")).toEqual([
-      "admin_growth",
-    ]);
-    expect(
-      e2eSuiteIdsForChangedFile(
-        "bounded-contexts/discovery/features/google-shopping-operations/ui/google-shopping-operations-page.tsx",
-      ),
-    ).toEqual(["admin_growth"]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/public-presence/routes/admin/waitlist.tsx")).toEqual([
-      "admin_growth",
-    ]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/public-presence/features/waitlist/ui/admin-pages.tsx")).toEqual([
-      "admin_growth",
-    ]);
+  it("routes Google Shopping and waitlist admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/discovery/routes/admin/google-shopping.tsx");
+    expectCortenAdmin(
+      "bounded-contexts/discovery/features/google-shopping-operations/ui/google-shopping-operations-page.tsx",
+    );
+    expectCortenAdmin("bounded-contexts/public-presence/routes/admin/waitlist.tsx");
+    expectCortenAdmin("bounded-contexts/public-presence/features/waitlist/ui/admin-pages.tsx");
   });
 
-  it("routes postage policy admin routes to commerce admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/ordering/routes/admin/postage-policies.tsx")).toEqual([
-      "admin_commerce",
-    ]);
-    expect(
-      e2eSuiteIdsForChangedFile(
-        "bounded-contexts/ordering/features/postage-policies/ui/postage-policy-detail-drawer.tsx",
-      ),
-    ).toEqual(["admin_commerce"]);
+  it("routes postage policy admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/ordering/routes/admin/postage-policies.tsx");
+    expectCortenAdmin("bounded-contexts/ordering/features/postage-policies/ui/postage-policy-detail-drawer.tsx");
   });
 
-  it("routes facility return intake to commerce admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/fulfillment/routes/admin/return-intake.tsx")).toEqual([
-      "admin_commerce",
-    ]);
-    expect(
-      e2eSuiteIdsForChangedFile("bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx"),
-    ).toEqual(["admin_commerce"]);
+  it("routes facility return intake to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/fulfillment/routes/admin/return-intake.tsx");
+    expectCortenAdmin("bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx");
   });
 
-  it("routes recovered inventory admin routes to commerce admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/inventory/routes/admin/recovered-items.tsx")).toEqual([
-      "admin_commerce",
-    ]);
-    expect(
-      e2eSuiteIdsForChangedFile("bounded-contexts/inventory/features/recovered-items/ui/recovered-items-page.tsx"),
-    ).toEqual(["admin_commerce"]);
+  it("routes recovered inventory admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/inventory/routes/admin/recovered-items.tsx");
+    expectCortenAdmin("bounded-contexts/inventory/features/recovered-items/ui/recovered-items-page.tsx");
   });
 
-  it("routes commercial terms admin routes to commerce admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/commercial-terms/routes/admin/schedules.tsx")).toEqual([
-      "admin_commerce",
-    ]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/commercial-terms/routes/admin/agreements.tsx")).toEqual([
-      "admin_commerce",
-    ]);
-    expect(
-      e2eSuiteIdsForChangedFile("bounded-contexts/commercial-terms/features/schedules/ui/schedule-list-page.tsx"),
-    ).toEqual(["admin_commerce"]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/commercial-terms/features/agreements/api/runtime.ts")).toEqual([
-      "admin_commerce",
-    ]);
+  it("routes commercial terms admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/commercial-terms/routes/admin/schedules.tsx");
+    expectCortenAdmin("bounded-contexts/commercial-terms/routes/admin/agreements.tsx");
+    expectCortenAdmin("bounded-contexts/commercial-terms/features/schedules/ui/schedule-list-page.tsx");
+    expectCortenAdmin("bounded-contexts/commercial-terms/features/agreements/api/runtime.ts");
   });
 
-  it("routes platform feedback admin routes to support admin coverage", () => {
-    expect(
-      e2eSuiteIdsForChangedFile("bounded-contexts/platform-operations/routes/admin/platform-feedback.tsx"),
-    ).toEqual(["admin_support"]);
+  it("routes platform feedback admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/platform-operations/routes/admin/platform-feedback.tsx");
   });
 
-  it("routes support request admin routes to support admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/platform-operations/routes/admin/requests.tsx")).toEqual([
-      "admin_support",
-    ]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/platform-operations/routes/admin/request-detail.tsx")).toEqual([
-      "admin_support",
-    ]);
-    expect(
-      e2eSuiteIdsForChangedFile(
-        "bounded-contexts/platform-operations/features/support-requests/ui/support-operations-page.tsx",
-      ),
-    ).toEqual(["admin_support"]);
+  it("routes support request admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/platform-operations/routes/admin/requests.tsx");
+    expectCortenAdmin("bounded-contexts/platform-operations/routes/admin/request-detail.tsx");
+    expectCortenAdmin("bounded-contexts/platform-operations/features/support-requests/ui/support-operations-page.tsx");
   });
 
-  it("routes projection operations admin routes to platform admin coverage", () => {
-    expect(
-      e2eSuiteIdsForChangedFile("bounded-contexts/platform-operations/routes/admin/projection-operations.tsx"),
-    ).toEqual(["admin_platform"]);
+  it("routes projection operations admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/platform-operations/routes/admin/projection-operations.tsx");
   });
 
-  it("routes Listing Evidence Policy administration to platform admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/marketplace/routes/admin/listing-evidence-policy.tsx")).toEqual([
-      "admin_platform",
-    ]);
+  it("routes Listing Evidence Policy administration to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/marketplace/routes/admin/listing-evidence-policy.tsx");
     expect(e2eSuiteIdsForChangedFile("bounded-contexts/marketplace/routes/account-desk.tsx")).toEqual([]);
     expect(cortenMarketplaceBrowserSelectedByChangedFile("bounded-contexts/marketplace/routes/account-desk.tsx")).toBe(
       true,
     );
-    expect(
-      e2eSuiteIdsForChangedFile(
-        "bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx",
-      ),
-    ).toEqual(["admin_platform"]);
-  });
-
-  it("routes account admin routes to access admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/identity/routes/admin/accounts-detail.tsx")).toEqual([
-      "admin_access",
-    ]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx")).toEqual(
-      ["admin_access"],
+    expectCortenAdmin(
+      "bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx",
     );
   });
 
-  it("routes invitation admin routes to access admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/identity/routes/admin/invitations.tsx")).toEqual([
-      "admin_access",
-    ]);
-    expect(
-      e2eSuiteIdsForChangedFile("bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx"),
-    ).toEqual(["admin_access"]);
+  it("routes account admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/identity/routes/admin/accounts-detail.tsx");
+    expectCortenAdmin("bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx");
   });
 
-  it("routes API key admin routes to access admin coverage", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/identity/routes/admin/api-keys.tsx")).toEqual(["admin_access"]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/identity/routes/admin/api-keys-detail.tsx")).toEqual([
-      "admin_access",
-    ]);
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx")).toEqual(
-      ["admin_access"],
-    );
+  it("routes invitation admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/identity/routes/admin/invitations.tsx");
+    expectCortenAdmin("bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx");
+  });
+
+  it("routes API key admin routes to the Corten admin job", () => {
+    expectCortenAdmin("bounded-contexts/identity/routes/admin/api-keys.tsx");
+    expectCortenAdmin("bounded-contexts/identity/routes/admin/api-keys-detail.tsx");
+    expectCortenAdmin("bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx");
   });
 
   it("keeps route E2E ownership complete or explicitly excluded", () => {
-    const routeFiles = [...walkFiles("bounded-contexts"), ...walkFiles("deployables/admin-web/app/routes")]
-      .filter(isRouteFile)
-      .sort();
+    const routeFiles = walkFiles("bounded-contexts").filter(isRouteFile).sort();
 
     const unownedRoutes = routeFiles.filter(
       (filePath) =>
         e2eSuiteIdsForChangedFile(filePath).length === 0 &&
         !cortenMarketplaceBrowserSelectedByChangedFile(filePath) &&
+        !cortenAdminBrowserSelectedByChangedFile(filePath) &&
         !e2eNoSuiteExclusionForChangedFile(filePath),
     );
 
@@ -941,9 +604,7 @@ describe("run e2e suite", () => {
   });
 
   it("channels-e2e-suite-ownership", () => {
-    expect(e2eSuiteIdsForChangedFile("bounded-contexts/channels/routes/admin/ebay-account-deletion.tsx")).toEqual([
-      "admin_support",
-    ]);
+    expectCortenAdmin("bounded-contexts/channels/routes/admin/ebay-account-deletion.tsx");
     // Both Channels ownership keys must independently select the Corten marketplace
     // job, so deleting either one fails here instead of silently selecting nothing.
     for (const file of [

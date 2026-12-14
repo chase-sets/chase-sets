@@ -239,7 +239,8 @@ describe("DB selection across workflow changes", () => {
   it.each([false, true])("keeps paths, preview and E2E selected (first parent: %s)", (firstParent) => {
     const { resolved, full } = resolve(previewOnly, [], { firstParent });
     expect(full.dbTestsRequired).toBe(true);
-    expect(full.e2eSuiteIds).toContain("admin_auth");
+    // The workflow change selects the shared Chromium setup suite, Agent Apps since admin_auth retired with admin-web.
+    expect(full.e2eSuiteIds).toContain("agent_apps");
     expect(full.clusterPreviewRequired).toBe(true);
     expect(full.workflowLintRequired).toBe(true);
     expect(resolved).toEqual({ ...full, dbTestsRequired: false });

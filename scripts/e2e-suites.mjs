@@ -109,7 +109,7 @@ const contextSuiteOwnership = new Map([
   ["notifications", [marketplaceBrowser]],
   ["ordering", [marketplaceBrowser, adminBrowser]],
   ["payments", [marketplaceBrowser]],
-  ["platform-operations", [marketplaceBrowser, adminBrowser, adminBrowser]],
+  ["platform-operations", [marketplaceBrowser, adminBrowser]],
   ["pricing", [marketplaceBrowser]],
   ["public-presence", [marketplaceBrowser, adminBrowser]],
   ["settlement", [marketplaceBrowser]],
@@ -585,9 +585,9 @@ function boundedContextSuiteIdsForChangedFile(filePath, contextName) {
 function ordinaryE2eSuiteIdsForChangedFile(filePath) {
   const normalized = normalizeFilePath(filePath);
 
-  // Any platform-pr.yml edit intentionally runs the shortest E2E Tests batch; no hunk parsing.
+  // Any platform-pr.yml or Chromium install edit intentionally runs the shortest Chromium suite; no hunk parsing.
   if (normalized === ".github/workflows/platform-pr.yml" || normalized === "scripts/playwright-chromium-install.mjs") {
-    return ["platform_mcp_sdk"];
+    return ["agent_apps"];
   }
 
   if (normalized === "deployables/platform-api/__tests__/mcp-sdk-agent-journey.e2e.test.ts") {

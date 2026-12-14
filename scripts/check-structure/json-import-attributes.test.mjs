@@ -647,12 +647,14 @@ describe("real repository execution membership", () => {
       // marketplace-web's deletion removed 34 declarations, all in deleted route
       // and test files (30 vite-excluded, 4 vitest-excluded); none were added.
       // public-web's deletion removed the three vite-excluded manifest imports
-      // in its context registry.
-      expect(result.inventory.declarations).toHaveLength(100);
+      // in its context registry. admin-web's deletion removed the last 18
+      // vite-excluded declarations (its context registry and the admin route
+      // modules) and four vitest-excluded ones in deleted route tests.
+      expect(result.inventory.declarations).toHaveLength(78);
       expect(result.inventory.partition).toEqual({
         "node-enforced": 58,
-        "vite-excluded": 18,
-        "vitest-excluded": 24,
+        "vite-excluded": 0,
+        "vitest-excluded": 20,
         "manifest-only": 0,
         indeterminate: 0,
       });
@@ -666,54 +668,12 @@ describe("real repository execution membership", () => {
           disposition,
         }),
       );
-      expect(
-        normalized.filter(
-          (entry) =>
-            entry.resolved === "bounded-contexts/commercial-terms/context.json" &&
-            entry.relativeFile.includes("/ui/routes/"),
-        ),
-      ).toEqual([
-        {
-          relativeFile: "bounded-contexts/commercial-terms/features/home/ui/routes/home.test.ts",
-          form: "import",
-          specifier: "../../../../context.json",
-          attributeText: null,
-          resolved: "bounded-contexts/commercial-terms/context.json",
-          disposition: "vitest-excluded",
-        },
-      ]);
-      // The marketplace-web route and test files these point checks once named
-      // left with the deployable; each check now names a surviving file of the
-      // same shape and disposition.
-      expect(
-        normalized.filter(
-          ({ relativeFile }) => relativeFile === "bounded-contexts/settlement/routes/admin/money-health-route.test.ts",
-        ),
-      ).toEqual([
-        {
-          relativeFile: "bounded-contexts/settlement/routes/admin/money-health-route.test.ts",
-          form: "import",
-          specifier: "../../context.json",
-          attributeText: null,
-          resolved: "bounded-contexts/settlement/context.json",
-          disposition: "vitest-excluded",
-        },
-      ]);
+      // No web route module or registry is left to exclude from a Vite build.
+      expect(normalized.filter((entry) => entry.disposition === "vite-excluded")).toEqual([]);
+      expect(normalized.filter((entry) => /\/(?:ui\/)?routes\//.test(entry.relativeFile))).toEqual([]);
       expect(createHash("sha256").update(JSON.stringify(normalized)).digest("hex")).toBe(
-        "0f99b587f7ada821d1c16f0a93a43d08c8709afd79eb04718d8c1862e26e482f",
+        "4d0019dd5da9bf1def76c79a518922ce0746f9fe6a3d5b895b4b619fcfe869ac",
       );
-      expect(
-        normalized.find(
-          ({ relativeFile }) =>
-            relativeFile === "bounded-contexts/ordering/features/postage-policies/ui/routes/postage-policies.tsx",
-        ),
-      ).toMatchObject({
-        form: "import",
-        specifier: "../../../../context.json",
-        attributeText: null,
-        resolved: "bounded-contexts/ordering/context.json",
-        disposition: "vite-excluded",
-      });
       expect(
         normalized.filter(
           (entry) =>
@@ -729,18 +689,6 @@ describe("real repository execution membership", () => {
           disposition: "vitest-excluded",
         },
       ]);
-      expect(
-        normalized.filter((entry) => entry.relativeFile.startsWith("bounded-contexts/identity/routes/admin/")),
-      ).toEqual(
-        ["accounts-detail.tsx", "api-keys-detail.tsx", "invitations-detail.tsx"].map((file) => ({
-          relativeFile: `bounded-contexts/identity/routes/admin/${file}`,
-          form: "import",
-          specifier: "../../context.json",
-          attributeText: null,
-          resolved: "bounded-contexts/identity/context.json",
-          disposition: "vite-excluded",
-        })),
-      );
       expect(
         normalized.filter(
           (entry) => entry.relativeFile === "bounded-contexts/discovery/tests/search-index-contract.test.ts",
@@ -774,11 +722,6 @@ describe("real repository execution membership", () => {
           disposition: "node-enforced",
         },
       ]);
-      expect(
-        result.inventory.declarations.find(
-          (entry) => entry.relativeFile === "deployables/admin-web/app/context-registry.ts",
-        ),
-      ).toMatchObject({ disposition: "vite-excluded" });
       expect(
         result.inventory.declarations.find(
           (entry) =>
