@@ -1,5 +1,4 @@
-//! A pick session is a read-only preview. The form carries the current counts; Fulfillment
-//! rechecks all selected records and owns eligibility, grouping, shortages and next actions.
+//! Fulfillment rechecks each selected record and owns progress, shortages and next actions.
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -9,7 +8,7 @@ use serde_json::json;
 
 use crate::{
     api::{ApiError, Method, segment},
-    app::{SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed},
+    app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed},
     auth::{Shipper, Viewer},
     text::Pilot,
     views::{Layout, PickNotice, PickPage},
@@ -20,6 +19,7 @@ const ROOT: &str = "/api/marketplace/account/sales/channel-picks";
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct PickInput {
+    pub revision: Option<String>,
     pub order: Vec<String>,
     pub row: Vec<String>,
     pub picked: Vec<String>,
@@ -36,6 +36,8 @@ pub struct PickInput {
 #[serde(rename_all = "camelCase")]
 pub struct Ready {
     #[serde(default)]
+    pub resume: Vec<Saved>,
+    #[serde(default)]
     pub needs_owner: bool,
     pub blocked_count: u64,
     pub order_count: u64,
@@ -43,6 +45,13 @@ pub struct Ready {
     pub items: Vec<Order>,
     pub blocked: Vec<Block>,
     pub next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    pub record_ids: Vec<String>,
+    pub references: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +76,9 @@ pub struct Block {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct List {
+    pub revision: String,
+    #[serde(skip)]
+    pub can_update: bool,
     pub remaining_quantity: u64,
     pub status: String,
     pub blocked_count: u64,
@@ -242,20 +254,33 @@ pub(crate) async fn preview(
     let Some(counts) = counts(&input) else {
         return refused(t.picks_check());
     };
-    let mut body = json!({"recordIds":input.order,"counts":counts});
+    let can_update = viewer.actor.can(FULFILLMENT_MANAGE);
+    let mut body = json!({"recordIds":input.order});
+    if let Some(revision) = &input.revision {
+        if !can_update {
+            return refused(t.picks_read_only());
+        }
+        body["revision"] = json!(revision);
+        body["counts"] = json!(counts);
+    } else if can_update && !counts.is_empty() {
+        return refused(t.picks_changed());
+    }
     if !input.detail.is_empty() {
         body["detail"] = json!(input.detail);
     }
     let caller = config.platform.caller(&headers, config.proto, None);
-    let request = caller.request(Method::POST, &format!("{ROOT}/preview"), "fulfillment").json(&body);
+    let request = caller.request(Method::POST, &format!("{ROOT}/session"), "fulfillment").json(&body);
     let Ok(response) = request.send().await else {
         tracing::warn!("Seller pick preview request failed");
         return refused(t.picks_temporarily_unavailable());
     };
     let status = response.status();
     if status.is_success() {
-        return match response.json().await {
-            Ok(list) => show(&req, &viewer, &input, &Screen::List(list)),
+        return match response.json::<List>().await {
+            Ok(mut list) => {
+                list.can_update = can_update;
+                show(&req, &viewer, &input, &Screen::List(list))
+            }
             Err(_) => {
                 tracing::warn!("Seller pick preview response was unreadable");
                 refused(t.picks_temporarily_unavailable())

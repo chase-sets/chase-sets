@@ -269,6 +269,7 @@
     "bounded-contexts/discovery/support/market-support/queries.ts",
     "bounded-contexts/discovery/support/runtime-support/search-identity-terms-population.ts",
     "bounded-contexts/discovery/support/runtime-support/slugs.ts",
+    "bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-session.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-orders.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-queue.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/projection.ts",

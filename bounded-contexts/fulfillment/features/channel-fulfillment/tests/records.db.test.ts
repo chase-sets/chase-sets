@@ -63,7 +63,7 @@ describe("Channel Fulfillment Record committed authority", () => {
       channelPickProductResolver: async (products) =>
         products.map((product) => ({ ...product, condition: "Near Mint", printing: "Foil", language: "English" })),
     });
-    const actor = { accountId: accepted.accountId };
+    const actor = { accountId: accepted.accountId, tenantId: "tnt_identity" };
     const authority = {
       tenantId: "tnt_channels_worker",
       audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
@@ -107,6 +107,25 @@ describe("Channel Fulfillment Record committed authority", () => {
     await projector.handlers[created.eventType]!(toTransportEvent(created));
     expect(await picks.listReady(actor)).toMatchObject({ items: [{ recordId }] });
     expect(await picks.select(actor, selection)).toMatchObject({ quantity: 2, shortageQuantity: 1 });
+    const context = {
+      tenantId: actor.tenantId as never,
+      audit: { performedByUserId: "usr_picker" as never, forAccountId: actor.accountId as never },
+    };
+    const initial = await picks.session(actor, context, selection);
+    if (!initial || "error" in initial) throw new Error("Expected a readable session");
+    const update = {
+      ...selection,
+      counts: [{ rowId: initial.rows[0]!.rowId, pickedQuantity: 1, shortageQuantity: 1 }],
+    };
+    expect(await picks.session(actor, context, update, initial.revision)).toMatchObject({
+      pickedQuantity: 1,
+      shortageQuantity: 1,
+      readyToPack: false,
+    });
+    expect(await picks.listReady(actor)).toMatchObject({ resume: [{ recordIds: [recordId] }] });
+    expect(await picks.session(actor, context, { ...selection, detail: "all" })).toMatchObject({
+      rows: [{ pickedQuantity: 1, shortageQuantity: 1, allocations: [{ recordId }] }],
+    });
     expect(await picks.select({ accountId: "other" }, selection)).toEqual({ error: "selection_unavailable" });
     expect(await picks.listReady({ ...actor, locationScope: ["other"] })).toMatchObject({
       items: [],
@@ -128,6 +147,8 @@ describe("Channel Fulfillment Record committed authority", () => {
       ),
     );
     expect(await picks.select(actor, selection)).toEqual({ error: "selection_unavailable" });
+    expect(await picks.session(actor, context, selection)).toEqual({ error: "selection_unavailable" });
+    expect(await picks.listReady(actor)).toMatchObject({ resume: [] });
   });
 
   it("atomically commits and replays a multipart snapshot with one postage identity", async () => {

@@ -55,7 +55,12 @@
     "package": "Package",
     "sku": "SKU {value}",
     "none": "No items match. Clear the search and update the list.",
-    "session": "Counts stay in this list until you leave the page. They do not change stock or mark orders packed.",
+    "session": "Counts are saved with this list. Picking does not change stock or mark orders packed.",
+    "saved": "Continue a pick list",
+    "resume": "Resume picking",
+    "handoff": "Check packages before packing",
+    "read_only": "You can review picks and shortages. Ask a fulfillment manager to update counts.",
+    "changed": "Open the latest pick list before changing counts.",
     "change": "Choose different orders",
     "fix": "Needs attention",
     "hint": "Choose the orders to pick together. Up to 100 orders fit on a list."

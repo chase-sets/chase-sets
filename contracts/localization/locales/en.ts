@@ -6562,6 +6562,7 @@ export const englishTranslations = {
   "experience.routes.admin.platformFeedbackDetail.platform.feedback.detail": "Platform Feedback {feedbackId} | Experience Admin",
   "experience.routes.admin.platformFeedbackDetail.platform.feedback.experience.admin": "Platform Feedback | Experience Admin",
   "experience.support.shellSupport.layout.experience": "Experience Ops",
+  "fulfillment.features.channelFulfillment.picks.changed": "Someone else updated this list. Your change wasn't saved.",
   "fulfillment.features.channelFulfillment.picks.checkCounts": "Review the picked and missing quantities.",
   "fulfillment.features.channelFulfillment.picks.continue": "Continue with the next unfinished item.",
   "fulfillment.features.channelFulfillment.picks.counts": "The counts do not match the current pick list.",

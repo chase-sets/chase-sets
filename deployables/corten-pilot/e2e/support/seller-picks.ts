@@ -17,6 +17,7 @@ const orders = [
 // Only the API is a stand-in. Its first queue read is deliberately behind the projection.
 function pickApi() {
   let reads = 0;
+  let saved: number | undefined;
   async function respond(req: IncomingMessage, res: ServerResponse) {
     const json = (body: unknown, status = 200) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -36,14 +37,28 @@ function pickApi() {
         res.setHeader("Retry-After", "2");
         return json({ error: { code: "pick_summary_catching_up" } }, 503);
       }
-      return json({ orderCount: 2, quantity: 3, blockedCount: 0, blocked: [], items: orders, nextCursor: null });
+      const resume =
+        saved === undefined
+          ? []
+          : [{ recordIds: orders.map((o) => o.recordId), references: orders.map((o) => o.externalOrderReference) }];
+      return json({
+        orderCount: 2,
+        quantity: 3,
+        blockedCount: 0,
+        blocked: [],
+        items: orders,
+        nextCursor: null,
+        resume,
+      });
     }
-    if (req.url !== path + "/preview" || req.method !== "POST") return json({}, 404);
+    if (req.url !== path + "/session" || req.method !== "POST") return json({}, 404);
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { recordIds, counts, detail } = JSON.parse(body);
+    const { recordIds, counts, detail, revision } = JSON.parse(body);
     if (recordIds.join(",") !== "first,second") return json({ error: { code: "selection_unavailable" } }, 409);
-    const picked = counts[0]?.pickedQuantity ?? 0;
+    if (counts && revision !== "demo-revision") return json({ error: { code: "progress_changed" } }, 409);
+    if (counts) saved = counts[0].pickedQuantity;
+    const picked = saved ?? 0;
     const row = {
       rowId: "luffy",
       locationCode: "Main",
@@ -64,6 +79,7 @@ function pickApi() {
     };
     json({
       orderCount: 2,
+      revision: "demo-revision",
       packageCount: 2,
       blockedCount: 0,
       quantity: 3,
@@ -156,6 +172,14 @@ async function exerciseSellerPicks(page: Page) {
     await missing.fill("1");
     await picked.fill("2");
     await expect(page.getByText(/cannot exceed/)).toBeHidden();
+    await expect(page.getByText("Done, 1 missing")).toBeVisible();
+    await page.goto(origin + "/account/sales/shipments/pick-list");
+    await page.getByRole("button", { name: "Check packages before packing" }).click();
+    await expect(picked).toHaveValue("2");
+    await expect(page.getByText("Order SHOP-31 · Package 1 · Quantity: 2")).toBeVisible();
+    await page.goto(origin + "/account/sales/shipments/pick-list");
+    await page.getByRole("button", { name: "Resume picking" }).click();
+    await expect(picked).toHaveValue("2");
     await page.getByRole("button", { name: "Show packages", exact: true }).click();
     await expect(page.getByText("Done, 1 missing")).toBeVisible();
     await expect(page.getByText("Order SHOP-31 · Package 1 · Quantity: 2")).toBeVisible();

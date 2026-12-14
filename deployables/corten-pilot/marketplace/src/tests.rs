@@ -734,6 +734,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         };
         return Json(json!({
             "orderCount":2, "quantity":3, "blockedCount":blocked.len(), "blocked":blocked, "nextCursor":null,"needsOwner":uri.query()==Some("cursor=scoped"),
+            "resume":[{"recordIds":["first","second"],"references":["SHOP-31","SHOP-32"]}],
             "items":[
                 {"recordId":"first","externalOrderReference":"SHOP-31","quantity":2},
                 {"recordId":"second","externalOrderReference":"SHOP-32","quantity":1}
@@ -741,8 +742,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         }))
         .into_response();
     }
-    if uri.path() == "/api/marketplace/account/sales/channel-picks/preview" && method == Method::POST {
+    if uri.path() == "/api/marketplace/account/sales/channel-picks/session" && method == Method::POST {
         let sent: Value = serde_json::from_str(&body).unwrap();
+        if sent.get("counts").is_some() {
+            assert_eq!(sent["revision"], "version1");
+            assert_eq!(session, "shipper");
+        }
         if sent["detail"] == "stale" {
             return (StatusCode::CONFLICT,Json(json!({"error":{"code":"selection_unavailable","message":"This order changed.","nextAction":"Check the order."}}))).into_response();
         }
@@ -777,7 +782,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             ]);
         }
         return Json(json!({
-            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,
+            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,"revision":"version1",
             "status":"short","remainingQuantity":2-picked,
             "pickedQuantity":picked,"shortageQuantity":1, "nextAction":"Review the missing copy before packing.",
             "rows":[row]
@@ -9230,7 +9235,7 @@ async fn pick_list_retries_only_temporary_catch_up_and_keeps_the_selection() {
 async fn pick_list_refusals_keep_the_form_and_show_the_recovery_action() {
     let pilot = Pilot::new().await;
     let uri = "/account/sales/shipments/pick-list";
-    let draft = "order=first&order=second&row=luffy&label=Luffy&missing=1&query=SHOP-32";
+    let draft = "order=first&order=second&row=luffy&label=Luffy&missing=1&query=SHOP-32&revision=version1";
     for (entry, message) in [
         ("picked=3", "Review the quantities."),
         ("picked=2&detail=stale", "Check the order."),
@@ -9261,16 +9266,21 @@ async fn pick_list_keeps_counts_through_search_pictures_and_disclosing_the_packa
     let (status, _, html) = pilot.send(get(uri, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("SHOP-31") && html.contains("Start picking"), "{html}");
+    assert!(html.contains("Resume picking") && html.contains("Check packages before packing"));
     let selected = "order=first&order=second";
-    let (status, _, _) = pilot.send(post(uri, "tracker", selected, false)).await;
+    let (status, _, view) = pilot.send(post(uri, "tracker", selected, false)).await;
     assert_eq!(status, StatusCode::OK, "read-only fulfillment users can preview picks");
+    assert!(view.contains("readonly") && !view.contains("name=\"revision\""));
+    let (status, _, _) = pilot.send(post(uri, "tracker", "order=first&revision=version1", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _, _) = pilot.send(post(uri, "seller", selected, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<table") && html.contains("Show packages") && !html.contains("SHOP-31"), "{html}");
     assert!(text(&html).contains("One copy is missing."));
-    let counted = format!("{selected}&row=luffy&picked=2&missing=1");
+    assert!(html.contains(r#"name="revision" value="version1""#));
+    let counted = format!("{selected}&row=luffy&picked=2&missing=1&revision=version1");
     let (_, _, filtered) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here"), false)).await;
     assert!(filtered.contains("No items match") && filtered.contains(r#"name="picked" value="2""#), "{filtered}");
     let (_, _, pictures) =

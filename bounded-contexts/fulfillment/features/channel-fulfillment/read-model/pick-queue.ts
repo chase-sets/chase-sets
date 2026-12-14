@@ -7,8 +7,13 @@ import { t } from "../ui/localization/translator";
 import { productKey, variantBlock } from "./pick-list";
 import { pickRepairDue, projectPickSummary } from "./pick-projection";
 
-export type PickAccess = Readonly<{ accountId: string; tenantId?:string; sessionId?: string; locationScope?: readonly string[] }>;
-type SessionLink={batch?:string; size?:number; position?:string};
+export type PickAccess = Readonly<{
+  accountId: string;
+  tenantId?: string;
+  sessionId?: string;
+  locationScope?: readonly string[];
+}>;
+type SessionLink = { batch?: string; size?: number; position?: string };
 type Summary = Omit<ReadyPickOrder, "quantity" | "packageNumber" | "packageId"> & {
   packageId: string | null;
   lines: readonly Omit<ChannelOrderFulfillmentAcceptedPayload["lines"][number], "itemTitle">[];
@@ -48,13 +53,15 @@ export async function readyQueue(
   const read = async () =>
     ids.length
       ? (
-          await db.query<{
-            summary: Summary | null;
-            id: string;
-            in_scope?: boolean;
-            failed?: boolean;
-            retry_due?: boolean;
-          } & SessionLink>(
+          await db.query<
+            {
+              summary: Summary | null;
+              id: string;
+              in_scope?: boolean;
+              failed?: boolean;
+              retry_due?: boolean;
+            } & SessionLink
+          >(
             `SELECT authority.pick_summary AS summary,channel_fulfillment_record_id AS id,
               progress.payload->>'batch' AS batch,(progress.payload->>'size')::int AS size,
               progress.global_position::text AS position,
@@ -85,7 +92,7 @@ export async function readyQueue(
            AND e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
              'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached'))
      ORDER BY resolved_at,channel_fulfillment_record_id`,
-            [access.accountId, ids, access.locationScope ?? null,access.tenantId??null],
+            [access.accountId, ids, access.locationScope ?? null, access.tenantId ?? null],
           )
         ).rows
       : [];
@@ -108,7 +115,9 @@ export async function readyQueue(
     for (const { id } of failures.rows) console.warn("Pick summary could not be rebuilt.", { recordId: id });
     projected = await read();
   }
-  const rows = projected.filter((row): row is { summary: Summary; id: string } & SessionLink => row.summary !== null && !row.failed);
+  const rows = projected.filter(
+    (row): row is { summary: Summary; id: string } & SessionLink => row.summary !== null && !row.failed,
+  );
   const pending = projected.filter((row) => row.failed);
   if (projected.some((row) => (!row.summary && !row.failed) || row.retry_due))
     return { error: "pick_summary_catching_up" } as const;
@@ -147,7 +156,7 @@ export async function readyQueue(
     ]),
   );
   const items: ReadyPickOrder[] = [];
-  const sessions=new Map<string,{size:number;recordIds:string[];position:bigint;references:string[]}>();
+  const sessions = new Map<string, { size: number; recordIds: string[]; position: bigint; references: string[] }>();
   const blocked: PickBlock[] = [];
   let orderCount = 0,
     blockedCount = 0,
@@ -197,13 +206,13 @@ export async function readyQueue(
     const incomplete = resolved.find((variant) => !variant?.printing || !variant.language);
     if (incomplete) block({ externalOrderReference, ...variantBlock(incomplete)! });
     const units = lines.reduce((sum, line) => sum + line.quantity, 0);
-    const {batch,size,position}=rows[i]!;
-    if(batch&&size&&position){
-      const saved=sessions.get(batch)??{size,recordIds:[],references:[],position:0n};
+    const { batch, size, position } = rows[i]!;
+    if (batch && size && position) {
+      const saved = sessions.get(batch) ?? { size, recordIds: [], references: [], position: 0n };
       saved.recordIds.push(identity.recordId);
       saved.references.push(externalOrderReference);
-      if(BigInt(position)>saved.position)saved.position=BigInt(position);
-      sessions.set(batch,saved);
+      if (BigInt(position) > saved.position) saved.position = BigInt(position);
+      sessions.set(batch, saved);
     }
     quantity += units;
     orderCount++;
@@ -215,9 +224,11 @@ export async function readyQueue(
   }
   if (!after) return stale;
   // Never expose a link or count for a session spanning a hidden or no-longer-ready order.
-  const resume=[...sessions.values()].filter(s=>s.recordIds.length===s.size)
-    .sort((a,b)=>a.position>b.position?-1:1).slice(0,10)
-    .map(({recordIds,references})=>({recordIds,references}));
+  const resume = [...sessions.values()]
+    .filter((s) => s.recordIds.length === s.size)
+    .sort((a, b) => (a.position > b.position ? -1 : 1))
+    .slice(0, 10)
+    .map(({ recordIds, references }) => ({ recordIds, references }));
   const needsOwner = access.locationScope !== undefined && pending.some((row) => row.in_scope);
   return {
     orderCount,

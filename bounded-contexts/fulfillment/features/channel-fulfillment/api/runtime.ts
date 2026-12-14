@@ -25,9 +25,9 @@ export function createChannelFulfillmentRuntime(
       }),
     ports,
   );
-  const reader=createChannelPickReader(pool,store,ports??{});
+  const reader = createChannelPickReader(pool, store, ports ?? {});
   return {
-    picks:{...reader,session:createPickSession(pool,store,reader)},
+    picks: { ...reader, session: createPickSession(pool, store, reader) },
     observationHandlers,
     projector: createProjectionHandlerSet({
       projectionName: "fulfillment-channel-record-projection",

@@ -1,5 +1,26 @@
 // @ts-check
 
+/** @param {HTMLFormElement} form @param {AbortSignal} signal */
+export function autosave(form, signal) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  const cancel = () => clearTimeout(timer);
+  form.addEventListener(
+    "input",
+    (event) => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) || field.type !== "number" || field.readOnly) return;
+      cancel();
+      timer = setTimeout(() => {
+        if (form.isConnected && !signal.aborted && form.checkValidity()) form.requestSubmit();
+      }, 650);
+    },
+    { signal },
+  );
+  form.addEventListener("submit", cancel, { signal });
+  signal.addEventListener("abort", cancel, { once: true });
+}
+
 /** @param {HTMLFormElement} form @param {AbortSignal} signal @param {string} seconds */
 export function retry(form, signal, seconds) {
   const timer = setTimeout(
