@@ -222,6 +222,81 @@ it.skipIf(!config)(
           (await native.query("SELECT count(*)::int AS n FROM discovery_search_items WHERE blueprint_name='Fan'")).rows,
         ).toEqual([{ n: 501 }]);
 
+        // Hand the lease over part-way through a 501-item cascade, in both
+        // directions, on the native target: the writer that finishes must resume
+        // from the other's saved cursor with the claim still started and the
+        // checkpoint and marker pinned, and land where the incumbent-only target does.
+        const fanOut = async (blueprint: string, name: string) => {
+          for (const db of targets) {
+            await db.query(
+              `INSERT INTO discovery_search_catalog_items(catalog_item_id,title,blueprint_id,updated_at)
+                SELECT $1::text||'-'||lpad(n::text,3,'0'),'Fan',$1::text,'2025-01-01T00:00:00Z' FROM generate_series(501,1,-1) n`,
+              [blueprint],
+            );
+          }
+          return append("catalog.blueprint-" + blueprint, "blueprint.revised", { name });
+        };
+        // Returns the starting writer's fencing token on the native target's claim.
+        const midCascade = async (event: { eventId: string }, blueprint: string, pinned: number, owner: string) => {
+          await parity(pinned);
+          const claim = (
+            await native.query<{ lease_owner_id: string; lease_fencing_token: string }>(
+              "SELECT lease_owner_id,lease_fencing_token FROM event_subscription_applications WHERE event_id=$1",
+              [event.eventId],
+            )
+          ).rows;
+          expect(claim).toEqual([{ lease_owner_id: owner, lease_fencing_token: String(await token(control)) }]);
+          for (const db of targets) {
+            expect(await cursors(db)).toEqual([
+              {
+                projection_key: key,
+                event_id: event.eventId,
+                cascade_ordinal: 0,
+                cursor_id: blueprint + "-500",
+                completed: false,
+              },
+            ]);
+            expect(
+              (await db.query("SELECT status FROM event_subscription_applications WHERE event_id=$1", [event.eventId]))
+                .rows,
+            ).toEqual([{ status: "started" }]);
+          }
+          return BigInt(claim[0]!.lease_fencing_token);
+        };
+        const drained = async (name: string) => {
+          for (const db of targets) {
+            expect(await cursors(db)).toEqual([]);
+            expect(
+              (await db.query("SELECT count(*)::int AS n FROM discovery_search_items WHERE blueprint_name=$1", [name]))
+                .rows,
+            ).toEqual([{ n: 501 }]);
+          }
+        };
+
+        // Incumbent first chunk, native completion.
+        const toNative = await fanOut("fanb", "Fan B");
+        expect((await ts(native, control)).processed).toBe(500);
+        expect((await ts()).processed).toBe(500);
+        const startedByIncumbent = await midCascade(toNative, "fanb", completed, "search-incumbent");
+        const toNativePosition = Number(toNative.globalPosition);
+        expect(await probe(toNativePosition, 1)).toBe("matched");
+        expect((await ts()).processed).toBe(1);
+        await parity(toNativePosition);
+        expect(BigInt(await fence("search-native", toNativePosition))).toBeGreaterThan(startedByIncumbent);
+        await drained("Fan B");
+
+        // Native first chunk, incumbent completion.
+        const toIncumbent = await fanOut("fanc", "Fan C");
+        expect(await probe(toNativePosition, 500)).toBe("matched");
+        expect((await ts()).processed).toBe(500);
+        const startedByNative = await midCascade(toIncumbent, "fanc", toNativePosition, "search-native");
+        const toIncumbentPosition = Number(toIncumbent.globalPosition);
+        expect((await ts(native, control)).processed).toBe(1);
+        expect((await ts()).processed).toBe(1);
+        await parity(toIncumbentPosition);
+        expect(BigInt(await fence("search-incumbent", toIncumbentPosition))).toBeGreaterThan(startedByNative);
+        await drained("Fan C");
+
         for (const db of targets) {
           await db.query(`CREATE FUNCTION reject_document() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
