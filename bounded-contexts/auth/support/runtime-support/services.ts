@@ -136,7 +136,11 @@ export type AuthServices = Readonly<{
   awaitInvitationProjectionFreshness?: InvitationProjectionFreshnessWaiter;
   sessions: ReturnType<typeof createSessionRuntime>;
   sessionEpochs?: AuthSessionEpochs;
-  /** Capped direct pool that holds a Pending Registration link's row lock; absent refuses only those consumes. */
+  /**
+   * Capped direct pool for Auth's session-held locks: a Pending Registration
+   * link's row lock and an Invitation Acceptance attempt's advisory lock.
+   * Absent, only those consumes and attempts are refused.
+   */
   pendingRegistrationLocks?: PgTransactionalPool;
   sessionAuthority?: ReturnType<typeof createAuthSessionAuthority>;
   notificationOutbox: NotificationOutbox;
@@ -220,7 +224,8 @@ export type AuthHostPorts = Readonly<{
   /**
    * platform-api's separate, capped direct Auth pool. A Pending Registration
    * consume holds its link's row lock on one of these connections through
-   * finalization, so the lock never occupies a transaction-pooled backend.
+   * finalization, and an Invitation Acceptance attempt holds its advisory lock
+   * on one through the journey, so neither lock rides a transaction-pooled backend.
    */
   pendingRegistrationLocks?: PgTransactionalPool;
   /**

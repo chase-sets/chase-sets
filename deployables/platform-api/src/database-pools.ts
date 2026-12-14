@@ -49,7 +49,7 @@ export function createPlatformApiPools(
   return createContextPools(platformApiPoolRegistry, config);
 }
 
-/** Each API process holds at most two direct Auth connections for Pending Registration row locks. */
+/** Each API process holds at most two direct Auth connections for Pending Registration and Invitation Acceptance locks. */
 export const PENDING_REGISTRATION_LOCK_POOL_MAX = 2;
 const PENDING_REGISTRATION_LOCK_URL_KEY = "BOOTSTRAP_DATABASE_URL_AUTH";
 
@@ -59,11 +59,12 @@ export type PendingRegistrationLockPool =
 
 /**
  * The separate pool a Pending Registration magic-link consume holds its row
- * lock on. Managed staging and production use only the direct
+ * lock on, and an Invitation Acceptance attempt its advisory lock. Managed
+ * staging and production use only the direct
  * `BOOTSTRAP_DATABASE_URL_AUTH` (port 25060) under the Auth runtime user and
  * TLS settings; local, CI and preview use the Auth or shared URL. Any other URL
  * leaves the pool absent with a refusal that names no credential, and only
- * Pending Registration consumes are refused.
+ * Pending Registration consumes and Invitation Acceptance attempts are refused.
  */
 export function createPendingRegistrationLockPool(
   config: PlatformApiBaseConfig,

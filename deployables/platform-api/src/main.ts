@@ -118,10 +118,13 @@ const runtimePools = createPlatformApiRuntimePools(config);
 // The host mounts only the context pools; the lock pool goes to Auth alone, and shutdown closes both.
 const { pendingRegistrationLocks, pendingRegistrationLockRefusal, ...pools } = runtimePools;
 if (pendingRegistrationLockRefusal) {
-  logger.warn("Pending Registration magic-link consumes are refused until the lock pool is configured.", {
-    type: "auth.pending-registration.lock-pool.absent",
-    reason: pendingRegistrationLockRefusal,
-  });
+  logger.warn(
+    "Pending Registration magic-link consumes and Invitation Acceptance attempts are refused until the lock pool is configured.",
+    {
+      type: "auth.pending-registration.lock-pool.absent",
+      reason: pendingRegistrationLockRefusal,
+    },
+  );
 }
 // Every step before listening runs inside this boundary: a failure ends the pools before it propagates.
 await runPlatformApiStartup(runtimePools, async () => {
