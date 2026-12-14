@@ -944,6 +944,22 @@ const paymentMethodStep = Object.entries(
 // Keep the published key order from the former combined Payments catalog.
 const paymentMethodStepTail = paymentMethodStep.findIndex(([key]) => key === "step.continue.shopping");
 if (paymentMethodStepTail === -1) throw new Error("Missing payment methods catalog order boundary");
+// The public help center owns the published mailbox. Use only a single, unambiguous
+// support contact, never an arbitrary address from a policy or an article's prose.
+const publicHelp = await help();
+const supportContacts = new Set(
+  publicHelp.articles.flatMap((article) =>
+    article.blocks.flatMap((block) =>
+      (block.content ?? []).flatMap((link) =>
+        link.type === "link" &&
+        /^mailto:support@[a-z0-9.-]+\.[a-z]{2,}$/i.test(link.href) &&
+        link.href === "mailto:" + link.label
+          ? [link.label]
+          : [],
+      ),
+    ),
+  ),
+);
 const outputs = [
   ...apps.map((app) => [`${app}/static/fonts.css`, fontCss]),
   [
@@ -1768,6 +1784,7 @@ const outputs = [
     ),
   ],
   ["marketplace/agent-scopes.json", json(agentScopes)],
+  ["marketplace/support-contact.json", json({ address: supportContacts.size === 1 ? [...supportContacts][0] : null })],
   [
     "marketplace/locales/listing-new.en.json",
     json(
@@ -2046,7 +2063,7 @@ const outputs = [
     ),
   ],
   ["public/policies.json", json(await policies())],
-  ["public/help.json", json(await help())],
+  ["public/help.json", json(publicHelp)],
   ["public/developers.json", json(await developers())],
   [
     "public/locales/developers.en.json",

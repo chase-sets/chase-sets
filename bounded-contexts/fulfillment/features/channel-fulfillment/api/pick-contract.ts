@@ -31,6 +31,7 @@ export type ChannelPickPorts = Readonly<{
 export type PickCount = Readonly<{ rowId: string; pickedQuantity: number; shortageQuantity: number }>;
 export type PickSelection = Readonly<{ recordIds: readonly string[]; counts?: readonly PickCount[]; detail?: string }>;
 export type PickBlock = Readonly<{
+  contactSupport?: boolean;
   externalOrderReference: string;
   itemTitle?: string;
   reason: string;
@@ -60,6 +61,7 @@ export type ChannelPickRow = Omit<PickVariant, "evidenceVersion"> &
     itemTitle: string;
     quantity: number;
     refusedQuantity: number;
+    orderReferences: readonly string[];
     shortage: Readonly<{ reason: string; nextAction: string }> | null;
     blocker: Readonly<{ reason: string; nextAction: string }> | null;
     allocations?: readonly PickAllocation[];
