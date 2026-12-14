@@ -31,6 +31,7 @@ import { listAssignedRepricingProducts, loadRepricingRoundInputs } from "../read
 import { buildRepricingHaltProjectionHandlers } from "../../repricing-policies/read-model/halt-projection";
 import { RowLeaseLostError } from "@chase-sets/event-core-postgres/row-lease";
 import { economicsNeverResolved, roundCapture } from "./round-capture-fixture";
+import { interceptedPool } from "./intercepted-pool";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -348,19 +349,16 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     });
     let held = false;
     const updates: Array<number | null | undefined> = [];
-    const db: PgTransactionalPool = {
-      connect: pool.connect.bind(pool),
-      query: async <Row>(sql: string, values?: readonly unknown[]) => {
-        const result = await pool.query<Row>(sql, values);
-        if (sql.includes("UPDATE pricing_repricing_product_round_cooldowns")) updates.push(result.rowCount);
-        if (!held && matches(sql)) {
-          held = true;
-          resolveReached();
-          await released;
-        }
-        return result;
-      },
-    };
+    const db = interceptedPool(pool, async (sql, _values, next) => {
+      const result = await next();
+      if (sql.includes("UPDATE pricing_repricing_product_round_cooldowns")) updates.push(result.rowCount);
+      if (!held && matches(sql)) {
+        held = true;
+        resolveReached();
+        await released;
+      }
+      return result;
+    });
     return { db, reached, release, updates };
   }
 
@@ -554,12 +552,12 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         },
       });
       let loserInputReads = 0;
-      const loserSession = leaseSessionDb(pool, {
-        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+      const loserSession = leaseSessionDb(
+        interceptedPool(pool, async (sql, _values, next) => {
           if (sql.includes("AS policy_revision")) loserInputReads += 1;
-          return pool.query<Row>(sql, values);
-        },
-      });
+          return next();
+        }),
+      );
       const loser = createRepricingEngineRuntime({
         economics: economicsNeverResolved,
         eventStore: store,
@@ -687,20 +685,17 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
             return store.appendToStreamInTransaction(client, request);
           },
         },
-        db: {
-          query: async <Row>(sql: string, values?: readonly unknown[]) => {
-            if ((failure === "input" || failure === "input-and-unlock") && sql.includes("AS policy_revision"))
-              throw originalError;
-            if (failure === "acquire" && sql.includes(`INSERT INTO ${pricingProductRoundLeaseTable}`))
-              throw originalError;
-            if (sql.startsWith(`DELETE FROM ${pricingProductRoundLeaseTable}`)) {
-              if (failure === "unlock") throw originalError;
-              if (failure === "input-and-unlock") throw cleanupError;
-            }
-            return pool.query<Row>(sql, values);
-          },
-          connect: pool.connect.bind(pool),
-        },
+        db: interceptedPool(pool, async (sql, _values, next) => {
+          if ((failure === "input" || failure === "input-and-unlock") && sql.includes("AS policy_revision"))
+            throw originalError;
+          if (failure === "acquire" && sql.includes(`INSERT INTO ${pricingProductRoundLeaseTable}`))
+            throw originalError;
+          if (sql.startsWith(`DELETE FROM ${pricingProductRoundLeaseTable}`)) {
+            if (failure === "unlock") throw originalError;
+            if (failure === "input-and-unlock") throw cleanupError;
+          }
+          return next();
+        }),
       });
       const failingGateway = {
         ...gateway(() => "applied"),
@@ -1202,39 +1197,14 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           eventStore: createPostgresEventStore({ pool }),
           db: {
             query: async <Row>(sql: string, values?: readonly unknown[]) => {
-              if (failure !== "complete" && sql.includes("AS policy_revision")) {
-                await readerActive;
-                markInputRejected();
-                throw originalError;
+              const client = await pool.connect();
+              acquired();
+              try {
+                return await client.query<Row>(sql, values);
+              } finally {
+                heldClients -= 1;
+                client.release();
               }
-              const read = (async () => {
-                const client = await pool.connect();
-                acquired();
-                try {
-                  if (failure !== "complete" && sql.includes("AS pricing_mode")) {
-                    readerPid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
-                    return await client.query<Row>(
-                      sql.replace(
-                        "FROM products",
-                        "FROM products CROSS JOIN (SELECT pg_advisory_xact_lock(8232, 1)) AS sibling_gate",
-                      ),
-                      values,
-                    );
-                  }
-                  return await client.query<Row>(sql, values);
-                } finally {
-                  heldClients -= 1;
-                  client.release();
-                  if (sql.includes("AS pricing_mode")) readerFinished = true;
-                }
-              })();
-              if (sql.includes("FROM products")) {
-                siblingReads.push(read);
-                void read.catch((error: unknown) => {
-                  siblingFailure ??= { error };
-                });
-              }
-              return read;
             },
             connect: async () => {
               const client = await pool.connect();
@@ -1245,6 +1215,37 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
                   client.release(error);
                 },
                 query: async <Row>(sql: string, values?: readonly unknown[]) => {
+                  // The round's input reads are fenced transactions, each on its own connected client.
+                  if (failure !== "complete" && sql.includes("AS policy_revision")) {
+                    await readerActive;
+                    markInputRejected();
+                    throw originalError;
+                  }
+                  if (sql.includes("FROM products")) {
+                    const read = (async () => {
+                      try {
+                        if (failure !== "complete" && sql.includes("AS pricing_mode")) {
+                          readerPid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!
+                            .pid;
+                          return await client.query<Row>(
+                            sql.replace(
+                              "FROM products",
+                              "FROM products CROSS JOIN (SELECT pg_advisory_xact_lock(8232, 1)) AS sibling_gate",
+                            ),
+                            values,
+                          );
+                        }
+                        return await client.query<Row>(sql, values);
+                      } finally {
+                        if (sql.includes("AS pricing_mode")) readerFinished = true;
+                      }
+                    })();
+                    siblingReads.push(read);
+                    void read.catch((error: unknown) => {
+                      siblingFailure ??= { error };
+                    });
+                    return read;
+                  }
                   if (
                     sql.includes("WHERE job_id = $1") &&
                     (sql.includes("SET status = 'completed'") || sql.includes("SET status = 'failed'"))

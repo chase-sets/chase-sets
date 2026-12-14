@@ -15,6 +15,7 @@ import * as roundPlanner from "../domain/round";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
 import { dryRunBody, dryRunContext, seedDryRunListings } from "./dry-run-fixture";
 import { economicsNeverResolved } from "./round-capture-fixture";
+import { interceptedPool } from "./intercepted-pool";
 import { registerShadowGoals, shadowGoal } from "./shadow-goal-fixture";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -281,22 +282,19 @@ describeDb("independent repricing plan parity through preview/live/dry-run", () 
        VALUES ('ord_7910', 'line_1', 'acc_sale', 'acc_buyer', $1, $2, 14, 1, 'listing', now(), now())`,
         [product.catalogItemId, product.productId],
       );
-    const db: PgTransactionalPool = {
-      connect: pool.connect.bind(pool),
-      query: async <Row>(sql: string, values?: readonly unknown[]) => {
-        const result = await pool.query<Row>(sql, values);
-        if (row.lastSold !== "supplied-denominated-snapshot" || !sql.includes("NULL::text AS currency_code"))
-          return result;
-        return {
-          ...result,
-          rows: result.rows.map((item) =>
-            item !== null && typeof item === "object" && "currency_code" in item
-              ? { ...item, currency_code: "USD" }
-              : item,
-          ),
-        };
-      },
-    };
+    const db = interceptedPool(pool, async (sql, _values, next) => {
+      const result = await next();
+      if (row.lastSold !== "supplied-denominated-snapshot" || !sql.includes("NULL::text AS currency_code"))
+        return result;
+      return {
+        ...result,
+        rows: result.rows.map((item) =>
+          item !== null && typeof item === "object" && "currency_code" in item
+            ? { ...item, currency_code: "USD" }
+            : item,
+        ),
+      };
+    });
     const services = createRepricingEngineRuntime({ economics: economicsNeverResolved, db, eventStore });
     const spy = vi.spyOn(roundPlanner, "planRepricingRound");
     const preview = (await services.previewProductRound(product)).find(

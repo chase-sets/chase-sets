@@ -27,6 +27,7 @@ import {
 } from "../domain/fact";
 import * as roundPlanner from "../domain/round";
 import { goalAnchor, goalDirective, parityCurve } from "./curve-objective-fixture";
+import { interceptedPool } from "./intercepted-pool";
 import type { RepricingHealthContribution } from "../api/health-summary";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -183,15 +184,12 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     const resolve = vi.fn<EconomicsServices["resolve"]>((request) => real.resolve(request));
     const statements: string[] = [];
     const basketReads: { sql: string; values?: readonly unknown[] }[] = [];
-    const db: PgTransactionalPool = {
-      connect: pool.connect.bind(pool),
-      query: async <Row>(sql: string, values?: readonly unknown[]) => {
-        statements.push(sql);
-        if (sql.includes("remaining_cents")) basketReads.push({ sql, values });
-        if (options.failingSql?.test(sql)) throw new Error("synthetic curve read outage");
-        return pool.query<Row>(sql, values);
-      },
-    };
+    const db = interceptedPool(pool, async (sql, values, next) => {
+      statements.push(sql);
+      if (sql.includes("remaining_cents")) basketReads.push({ sql, values });
+      if (options.failingSql?.test(sql)) throw new Error("synthetic curve read outage");
+      return next();
+    });
     const services = createRepricingEngineRuntime({ db, eventStore, economics: { resolve } });
     const curveQueries = () => ({
       versions: statements.filter((sql) => sql.includes("pricing_demand_curve_versions")).length,
