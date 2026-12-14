@@ -1,3 +1,4 @@
+export { getStorageLocation } from "./features/storage-locations/read-model/queries";
 export { createInventoryRequestApiClient } from "./support/request-support/api-client";
 export {
   inventoryMutationAttemptFromSource,

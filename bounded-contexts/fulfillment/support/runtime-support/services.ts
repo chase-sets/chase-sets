@@ -18,8 +18,11 @@ import type {
 } from "../../features/return-shipments/api/evidence";
 import type { OperatorAuthority } from "@chase-sets/auth-context";
 import { createSellerShippingSetupServices } from "../../features/seller-checkout-readiness/api/runtime";
+import { createChannelFulfillmentRuntime } from "../../features/channel-fulfillment/api/runtime";
+import type { ChannelPackagePlanPorts } from "../../features/channel-fulfillment/api/package-plan-ports";
 
 export type FulfillmentServices = Readonly<{
+  channelFulfillment: ReturnType<typeof createChannelFulfillmentRuntime>;
   shipments: ReturnType<typeof createFulfillmentShipmentRuntime>;
   returnShipments: ReturnType<typeof createFulfillmentReturnShipmentRuntime>;
   sellerShippingSetup: ReturnType<typeof createSellerShippingSetupServices>;
@@ -46,15 +49,16 @@ export function createFulfillmentShipmentGroupAdmissionAuthority(
   };
 }
 
-export type FulfillmentHostPorts = Readonly<{
-  operatorAuthority?: OperatorAuthority;
-  postageLabelProvider?: PostageLabelProvider;
-  postageWebhookGateway?: PostageProviderWebhookGateway;
-  notificationOutbox?: NotificationOutbox;
-  returnFacilityDirectory?: ReturnFacilityDirectory;
-  returnIntakeEvidenceStorage?: ReturnIntakeEvidenceStorage;
-  returnIntakeEvidenceSecurityScanner?: ReturnIntakeEvidenceSecurityScanner;
-}>;
+export type FulfillmentHostPorts = Partial<ChannelPackagePlanPorts> &
+  Readonly<{
+    operatorAuthority?: OperatorAuthority;
+    postageLabelProvider?: PostageLabelProvider;
+    postageWebhookGateway?: PostageProviderWebhookGateway;
+    notificationOutbox?: NotificationOutbox;
+    returnFacilityDirectory?: ReturnFacilityDirectory;
+    returnIntakeEvidenceStorage?: ReturnIntakeEvidenceStorage;
+    returnIntakeEvidenceSecurityScanner?: ReturnIntakeEvidenceSecurityScanner;
+  }>;
 
 export function createFulfillmentServices(
   pool: PgTransactionalPool,
@@ -66,6 +70,7 @@ export function createFulfillmentServices(
   });
   const checkpointStore = createPostgresProjectionStore({ db: pool });
   const db = pool as PgQueryable;
+  const channelFulfillment = createChannelFulfillmentRuntime(pool, eventStore, ports);
   const notificationOutbox = ports?.notificationOutbox ?? createPostgresNotificationOutbox({ db });
   const returnShipments = createFulfillmentReturnShipmentRuntime({
     eventStore,
@@ -89,6 +94,7 @@ export function createFulfillmentServices(
   });
 
   return {
+    channelFulfillment,
     shipments,
     returnShipments,
     sellerShippingSetup: createSellerShippingSetupServices({
@@ -96,7 +102,7 @@ export function createFulfillmentServices(
       eventStore,
       operatorAuthority: ports?.operatorAuthority,
     }),
-    projectors: [...shipments.projectors, ...returnShipments.projectors],
+    projectors: [...shipments.projectors, ...returnShipments.projectors, channelFulfillment.projector],
     pool,
     db,
   };

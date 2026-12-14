@@ -2,7 +2,12 @@ import type { SettlementServices } from "@chase-sets/settlement/server";
 
 import "./uncaught-exception";
 import "./observability-prelude";
-import { createCatalogAssetStorage, createSourceObservationTelemetry } from "@chase-sets/catalog/server";
+import {
+  createCatalogAssetStorage,
+  createSourceObservationTelemetry,
+  listResolvedProductMeasuresByProductIds,
+} from "@chase-sets/catalog/server";
+import type { ChannelPackagePlanPorts } from "@chase-sets/fulfillment/server";
 import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
@@ -30,6 +35,7 @@ import {
   createInventoryItemGradedCardAuthority,
   createInventoryStockAuthorityForPool,
   createStorageLocationAuthorityBinding,
+  getStorageLocation,
 } from "@chase-sets/inventory/server";
 import {
   createCommittedManualPayoutReviewBadgeReader,
@@ -126,7 +132,7 @@ import {
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
-import { resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
+import { getActivePolicy, resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
 import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
 import {
   DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS,
@@ -316,6 +322,11 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       moneyMovementGateway,
       operationsRecorder: settlementOperationsRecorder,
       postageLabelProvider,
+      ...({
+        postagePolicyResolver: () => getActivePolicy(pools.ordering),
+        productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(pools.catalog, ids),
+        storageLocationShipFromResolver: (id, seller) => getStorageLocation(pools.inventory, id, seller),
+      } satisfies ChannelPackagePlanPorts),
       addressVerificationProvider: postageLabelProvider,
       catalogAssetStorage,
       ...(pricingHostPorts ?? {}),

@@ -70,6 +70,10 @@ export type PostagePolicyServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
+export async function getActivePolicy(db: PgQueryable, effectiveAt?: string) {
+  return (await getActivePostagePolicy(db, effectiveAt))?.payload ?? defaultPostagePolicy;
+}
+
 export function createPostagePolicyRuntime(deps: PostagePolicyRuntimeDeps): PostagePolicyServices {
   const { commandHandler } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
@@ -191,9 +195,7 @@ export function createPostagePolicyRuntime(deps: PostagePolicyRuntimeDeps): Post
     },
     listPolicies: (params) => listPostagePolicies(deps.db, params),
     getPolicy: (policyId) => getPostagePolicy(deps.db, policyId),
-    async getActivePolicy(effectiveAt) {
-      return (await getActivePostagePolicy(deps.db, effectiveAt))?.payload ?? defaultPostagePolicy;
-    },
+    getActivePolicy: (effectiveAt) => getActivePolicy(deps.db, effectiveAt),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "ordering-postage-policy-projection",

@@ -53,6 +53,16 @@ export async function listProductMeasureProfiles(db: PgQueryable) {
   }));
 }
 
+export async function listResolvedProductMeasuresByProductIds(db: PgQueryable, productIds: readonly string[]) {
+  if (!productIds.length) return [];
+  const result = await db.query<Pick<CatalogResolvedProductMeasureRow, "product_id" | "measure_snapshot">>(
+    `SELECT product_id, measure_snapshot FROM catalog_resolved_product_measures
+     WHERE product_id = ANY($1::text[])`,
+    [productIds],
+  );
+  return result.rows;
+}
+
 export async function listResolvedProductMeasures(db: PgQueryable, catalogItemId?: string | null) {
   const values: string[] = [];
   const where = catalogItemId ? "WHERE catalog_item_id = $1" : "";

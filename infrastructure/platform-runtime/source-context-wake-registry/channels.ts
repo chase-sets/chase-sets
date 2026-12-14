@@ -17,6 +17,7 @@ export const channelsWakeRegistryEntry = registryEntry({
     "channels:ebay-seller-setup-reconciliation",
     "channels:platform-policy-document-projection",
     "channels:tcgplayer-csv-projection",
+    "fulfillment:fulfillment-channel-observation-subscription",
   ],
   routeDependencyIds: [
     "channels.activation-to-manual-sync",

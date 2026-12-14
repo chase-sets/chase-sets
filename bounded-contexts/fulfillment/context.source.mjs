@@ -1,3 +1,4 @@
+import channelFulfillment from "./features/channel-fulfillment/metadata.json" with { type: "json" };
 import shipments from "./features/shipments/metadata.json" with { type: "json" };
 import returnShipments from "./features/return-shipments/metadata.json" with { type: "json" };
 import sellerCheckoutReadiness from "./features/seller-checkout-readiness/metadata.json" with { type: "json" };
@@ -12,22 +13,28 @@ export const contextManifest = {
     ...returnShipments.localeCatalogs,
     ...sellerCheckoutReadiness.localeCatalogs,
   ],
-  ownedNouns: ["shipment", "return-shipment"],
+  ownedNouns: ["channel-fulfillment-record", "shipment", "return-shipment"],
   streamPrefix: "fulfillment.",
   apiBasePath: "/api/marketplace",
-  slices: ["shipments", "return-shipments", "seller-checkout-readiness"],
+  slices: ["channel-fulfillment", "shipments", "return-shipments", "seller-checkout-readiness"],
   allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
   publicExports: [".", "./context", "./routes/*", "./seed-support/*", "./server", "./integration/link-intents"],
   allowedContextDependencies: [],
   seedRequirements: ["identity", "payments", "ordering"],
-  eventSubscriptions: [...shipments.eventSubscriptions, ...returnShipments.eventSubscriptions],
+  eventSubscriptions: [
+    ...channelFulfillment.eventSubscriptions,
+    ...shipments.eventSubscriptions,
+    ...returnShipments.eventSubscriptions,
+  ],
   projectionGroups: [
+    ...channelFulfillment.projectionGroups,
     ...shipments.projectionGroups,
     returnShipments.supportProjection,
     shipments.shipmentProjection,
     ...returnShipments.projectionGroups,
   ],
   hostPorts: [
+    ...channelFulfillment.hostPorts,
     ...sellerCheckoutReadiness.hostPorts,
     ...shipments.hostPorts,
     ...returnShipments.hostPorts,
@@ -65,6 +72,7 @@ export const contextManifest = {
   ],
   shellContributions: [...returnShipments.navigation, ...shipments.navigation],
   directoryIntent: {
+    "channel-fulfillment": channelFulfillment.directoryIntent,
     shipments: shipments.directoryIntent,
     "return-shipments": returnShipments.directoryIntent,
     "seller-checkout-readiness": sellerCheckoutReadiness.directoryIntent,
@@ -78,7 +86,7 @@ export const contextManifest = {
       "runtime-support": {
         classification: "support",
         purpose: "Provide reusable runtime-support assets shared by fulfillment-owned features and composition seams.",
-        expectedConsumers: ["seller-checkout-readiness"],
+        expectedConsumers: ["channel-fulfillment", "shipments", "seller-checkout-readiness"],
       },
       "seed-support": {
         classification: "support",
