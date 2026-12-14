@@ -662,7 +662,7 @@ function selectionsForChangedFile(filePath) {
       normalized,
     );
   // The Corten admin's kept browser specs run against the seeded catalog, wallets and accounts, so a change to any
-  // context's runtime or authoring seed, or to the seed-support helpers those seeds import, selects the admin
+  // context's runtime or authoring seed, or to any top-level seed-support module beside it, selects the admin
   // browser job.
   const seedFamily =
     /^bounded-contexts\/(?:auth|catalog|checkout|commercial-terms|fulfillment|identity|inventory|marketplace|ordering|payments|platform-operations|pricing|settlement)\/support\/(?:(?:runtime-support|authoring-support)\/seed|seed-support\/(?![^/]*\.test\.ts$)[^/]+)\.ts$/.test(

@@ -468,7 +468,7 @@ describe("channels-context-foundation", () => {
         "reconciliation",
       ],
       allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
-      publicExports: [".", "./client", "./context", "./server", "./test-support", "./routes/*", "./seed-support/*"],
+      publicExports: [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
       allowedContextDependencies: ["@chase-sets/marketplace", "@chase-sets/inventory", "@chase-sets/auth"],
       seedRequirements: ["inventory"],
       hostPorts: [
@@ -668,7 +668,6 @@ describe("channels-context-foundation", () => {
         "./client": "./client.ts",
         "./context": "./context.json",
         "./server": "./server.ts",
-        "./routes/*": "./routes/*.tsx",
       },
       dependencies: {
         "@chase-sets/design-system": "workspace:*",
