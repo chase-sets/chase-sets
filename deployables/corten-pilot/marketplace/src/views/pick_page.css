@@ -91,12 +91,48 @@
   gap: var(--space-2);
   grid-template-columns: repeat(2, minmax(5rem, 6rem));
 }
+.references {
+  margin: var(--space-2) 0 0;
+  padding-inline-start: var(--space-5);
+}
+/* Progress stays in view above the bottom bar while the picker works down a long list. */
+.footer {
+  position: sticky;
+  bottom: var(--shell-bottom-nav-height, 0px);
+  z-index: 1;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
 .saving {
   display: none;
   color: var(--color-text-secondary);
 }
 .page[aria-busy="true"] .saving {
   display: inline;
+}
+/* On a phone each table row shows its picture, as the picture view does. */
+.thumb {
+  display: none;
+}
+@media not (--md) {
+  .thumb {
+    display: block;
+    object-fit: contain;
+    width: 100%;
+    height: 10rem;
+  }
+}
+.tick {
+  display: inline-block;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 2px solid var(--color-text);
+  border-radius: var(--radius-sm);
 }
 .print {
   min-height: 2.75rem;
@@ -106,11 +142,24 @@
   background: var(--color-surface);
   color: var(--color-text);
 }
+/* @responsive-exempt The paper pick list is a fixed Letter page. */
+@page pick-list-letter {
+  size: letter;
+  margin: 0.5in;
+}
 @media print {
+  .page {
+    page: pick-list-letter;
+  }
   .tools,
   .help,
+  .footer,
+  .thumb,
   .field button {
     display: none;
+  }
+  .paper {
+    width: 100%;
   }
   .panel,
   .page tr {

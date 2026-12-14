@@ -1,5 +1,8 @@
 export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.picks.changed": "Someone else updated this list. Your change wasn't saved.",
+  "fulfillment.features.channelFulfillment.picks.inUse": "Some of these orders are in another saved pick list.",
+  "fulfillment.features.channelFulfillment.picks.resumeSaved":
+    "Resume that list, or start this one over to replace it.",
   "fulfillment.features.channelFulfillment.picks.rebuild": "We couldn't prepare this order for picking.",
   "fulfillment.features.channelFulfillment.picks.support": "Contact support about this order.",
   "fulfillment.features.channelFulfillment.picks.unknownPrinting": "The printing is not confirmed.",

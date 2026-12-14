@@ -10,32 +10,44 @@ const prefix = "fulfillment.channel-pick-session-";
 const updated = "fulfillment.channel-pick-session.counted";
 const linked = "fulfillment.channel-pick-session.joined";
 const part = "fulfillment.channel-pick-session.count-part";
-type Head = {
-  id: string;
-  version: number;
-  record_version: number;
-  payload: { batch: string; size: number; parts?: number; counts?: PickCount[] } | null;
+// A saved list's first order in canonical order holds its counts and names its orders
+// (`records`). Each other order of the list names that first order (`first`).
+type Payload = {
+  batch: string;
+  size: number;
+  first?: string;
+  records?: string[];
+  parts?: number;
+  counts?: PickCount[];
 };
+type Head = { id: string; version: number; record_version: number; payload: Payload | null };
 type Store = EventStore;
 type Reader = ReturnType<typeof createChannelPickReader>;
 
 function revision(heads: readonly Head[]) {
+  const sorted = [...heads].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return createHash("sha256")
-    .update(JSON.stringify(heads.map((h) => [h.id, h.version, h.record_version])))
+    .update(JSON.stringify(sorted.map((h) => [h.id, h.version, h.record_version])))
     .digest("hex");
 }
 
 // Only the first order in canonical order stores the counts. The other private streams
 // point at the same batch, so changing a selection never restores partial or double picks.
 // Limit event sizes even for 50,000 distinct SKUs and maximum safe integer quantities.
-export function countEvents(batch: string, size: number, counts: readonly PickCount[]): EventRecordToStore[] {
+export function countEvents(batch: string, records: readonly string[], counts: readonly PickCount[]) {
   const events: EventRecordToStore[] = [];
   const chunk = 300;
   for (let start = 0; start + chunk < counts.length; start += chunk)
     events.push({ eventType: part, payload: { batch, counts: counts.slice(start, start + chunk) } });
   events.push({
     eventType: updated,
-    payload: { batch, size, parts: events.length, counts: counts.slice(events.length * chunk) },
+    payload: {
+      batch,
+      size: records.length,
+      records: [...records],
+      parts: events.length,
+      counts: counts.slice(events.length * chunk),
+    },
   });
   return events;
 }
@@ -68,16 +80,9 @@ function progress(list: ChannelPickList) {
 }
 
 export function createPickSession(db: PgQueryable, store: Store, reader: Reader) {
-  return async function session(
-    access: PickAccess,
-    context: EventStoreContext,
-    input: PickSelection,
-    expected?: string,
-  ) {
-    const stale = { error: "selection_unavailable" } as const;
-    if (context.audit.forAccountId !== access.accountId) return stale;
-    const ids = [...input.recordIds].sort();
-    const { rows: heads } = await db.query<Head>(
+  async function read(ids: readonly string[], access: PickAccess, context: EventStoreContext) {
+    if (!ids.length) return [];
+    const { rows } = await db.query<Head>(
       `SELECT selected.id,coalesce(pick.current_version,0)::int AS version,
            record.current_version::int AS record_version, e.payload
       FROM unnest($1::text[]) AS selected(id)
@@ -88,6 +93,19 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
       ORDER BY selected.id COLLATE "C"`,
       [ids, access.accountId, context.tenantId],
     );
+    return rows;
+  }
+  return async function session(
+    access: PickAccess,
+    context: EventStoreContext,
+    input: PickSelection,
+    expected?: string,
+    replace = false,
+  ) {
+    const stale = { error: "selection_unavailable" } as const;
+    if (context.audit.forAccountId !== access.accountId) return stale;
+    const ids = [...input.recordIds].sort();
+    const heads = await read(ids, access, context);
     if (heads.length !== ids.length || heads.some((head, i) => head.id !== ids[i] || (head.version && !head.payload)))
       return stale;
     const first = heads[0]!;
@@ -95,16 +113,41 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
     const same = previous?.size === ids.length && heads.every((h) => h.payload?.batch === previous.batch);
     const saved = same ? await restore(store, first) : [];
     if (!saved) return stale;
-    const current = revision(heads);
+    // The saved lists these orders would leave are part of this list's revision, so a save made
+    // without seeing a change to one of them is refused rather than splitting that list.
+    const known = new Map(heads.map((head) => [head.id, head]));
+    const add = async (wanted: readonly string[]) => {
+      const missing = [...new Set(wanted)].filter((id) => !known.has(id)).sort();
+      for (const head of await read(missing, access, context)) known.set(head.id, head);
+    };
+    const owners = same ? [] : [...new Set(heads.flatMap((h) => (h.payload ? [h.payload.first ?? h.id] : [])))];
+    await add(owners);
+    await add(owners.flatMap((id) => known.get(id)?.payload?.records?.slice(0, 100) ?? []));
+    const replaces = owners.some((id) => {
+      const owner = known.get(id)?.payload;
+      return (
+        !!owner?.records &&
+        owner.first === undefined &&
+        owner.records.length === owner.size &&
+        owner.records.every((member) => known.get(member)?.payload?.batch === owner.batch)
+      );
+    });
+    const involved = [...known.values()];
+    const current = revision(involved);
     const writing = expected !== undefined;
-    const list = await reader.select(access, { ...input, counts: writing ? (input.counts ?? []) : saved });
+    const list = await reader.select(access, { recordIds: ids, counts: writing ? (input.counts ?? []) : [] }, saved);
     if (!list || "error" in list) return list;
-    const result = (token: string) => ({ ...list, revision: token, recordIds: ids });
+    const result = (token: string, replacing = replaces) => ({
+      ...list,
+      revision: token,
+      recordIds: ids,
+      ...(replacing ? { replacesSaved: true } : {}),
+    });
     if (!writing) return result(current);
     const counts = progress(list);
-    if (counts.length !== input.counts?.length) return { error: "invalid_counts" } as const;
-    // Searching or changing the view of an untouched list leaves nothing to resume.
-    if (!same && counts.every((c) => !c.pickedQuantity && !c.shortageQuantity)) return result(current);
+    // Searching or changing the view of a list still at its defaults leaves nothing to resume.
+    if (!same && list.rows.every((row) => !row.pickedQuantity && row.shortageQuantity === row.refusedQuantity))
+      return result(current);
     // A retry after an uncertain response is harmless. Never replace another device's edit.
     if (
       same &&
@@ -118,6 +161,8 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
     )
       return result(current);
     if (expected !== current) return { error: "progress_changed" } as const;
+    // Taking orders from another saved list replaces it. Only a picker who was told may do that.
+    if (replaces && !replace) return { error: "selection_in_use" } as const;
     if (!store.appendToStreams) return null;
     const batch = same ? previous.batch : randomUUID();
     const changes = heads.map(({ id, version }, index) => ({
@@ -127,16 +172,20 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
       wakeSourceContextName: "fulfillment",
       events:
         index === 0
-          ? countEvents(batch, ids.length, counts)
+          ? countEvents(batch, ids, counts)
           : same
             ? []
-            : [{ eventType: linked, payload: { batch, size: ids.length } }],
+            : [{ eventType: linked, payload: { batch, size: ids.length, first: ids[0] } }],
     }));
     try {
-      // Recheck accepted stream versions and every assignment in the same transaction. An
-      // intervening cancellation, overlap or second picker invalidates the entire write.
+      // Recheck every accepted stream version, every assignment these orders leave and every
+      // record in the same transaction. An intervening cancellation, overlap or second picker
+      // invalidates the entire write.
       await store.appendToStreams([
         ...changes,
+        ...involved
+          .filter((head) => head.version && !ids.includes(head.id))
+          .map((head) => ({ streamId: prefix + head.id, expectedVersion: head.version, events: [], context })),
         ...heads.map((head) => ({
           streamId: "fulfillment.channel-fulfillment-record-" + head.id,
           expectedVersion: head.record_version,
@@ -149,6 +198,7 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
         return { error: "progress_changed" } as const;
       throw error;
     }
-    return result(revision(heads.map((h, i) => ({ ...h, version: h.version + changes[i]!.events.length }))));
+    // Saved as one list now: its revision covers exactly its own orders, as a fresh read's does.
+    return result(revision(heads.map((h, i) => ({ ...h, version: h.version + changes[i]!.events.length }))), false);
   };
 }

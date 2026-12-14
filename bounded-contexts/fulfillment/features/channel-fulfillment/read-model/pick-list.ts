@@ -54,10 +54,13 @@ export function variantBlock(product: PickVariant) {
 export function consolidatePicks(
   orders: readonly PickOrder[],
   counts: readonly PickCount[],
-  detail?: string,
+  saved: readonly PickCount[] = [],
 ): ChannelPickList | null {
+  // Posted counts must each name a row of this work. Saved counts are the base the posted ones
+  // change, and a saved row whose work no longer exists simply drops out.
   const remaining = new Map(counts.map((count) => [count.rowId.slice(0, 32), count]));
   if (!orders.length || remaining.size !== counts.length) return null;
+  const base = new Map(saved.map((count) => [count.rowId.slice(0, 32), count]));
   const groups = new Map<string, PickLine[]>();
   for (const { lines } of orders) {
     for (const line of lines) {
@@ -87,7 +90,7 @@ export function consolidatePicks(
       .slice(0, 32);
     const rowId = work + version;
     // Preserve unchanged rows, but require a fresh count for a corrected or newly verified SKU.
-    const previous = remaining.get(work);
+    const previous = remaining.get(work) ?? base.get(work);
     const count = previous?.rowId === rowId ? previous : undefined;
     remaining.delete(work);
     const picked = count?.pickedQuantity ?? 0;
@@ -106,7 +109,7 @@ export function consolidatePicks(
       blocker: variantBlock(product),
       rowId,
       orderReferences: [...new Set(allocations.map((allocation) => allocation.externalOrderReference))],
-      ...(detail === "all" || detail === rowId ? { allocations } : {}),
+      allocations,
       shortage: short
         ? {
             reason: refused

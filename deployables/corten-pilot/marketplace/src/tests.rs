@@ -734,7 +734,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         };
         return Json(json!({
             "orderCount":2, "quantity":3, "blockedCount":blocked.len(), "blocked":blocked, "nextCursor":null,"needsOwner":uri.query()==Some("cursor=scoped"),
-            "resume":[{"recordIds":["first","second"],"references":["SHOP-31","SHOP-32"]}],
+            "resume":[
+                {"recordIds":["first","second"],"references":["SHOP-31","SHOP-32"]},
+                {"recordIds":["a","b","c","d","e"],"references":["SHOP-41","SHOP-42","SHOP-43","SHOP-44","SHOP-45"]}
+            ],
             "items":[
                 {"recordId":"first","externalOrderReference":"SHOP-31","quantity":2},
                 {"recordId":"second","externalOrderReference":"SHOP-32","quantity":1}
@@ -744,19 +747,49 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if uri.path() == "/api/marketplace/account/sales/channel-picks/session" && method == Method::POST {
         let sent: Value = serde_json::from_str(&body).unwrap();
+        assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
+        // The second order names the case: `stale`, `down`, `legacy`, `shared` (in another saved
+        // list) or `max` (the largest list, 50,000 rows).
+        let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
         if sent.get("counts").is_some() {
             assert_eq!(session, "shipper");
             if sent["revision"] != "version1" {
                 return refusal(StatusCode::CONFLICT, "progress_changed", "Someone else updated this list.");
             }
+            if case == "shared" && sent["replace"] != true {
+                return refusal(StatusCode::CONFLICT, "selection_in_use", "In another saved list.");
+            }
         }
-        if sent["detail"] == "stale" {
+        if case == "stale" {
             return (StatusCode::CONFLICT,Json(json!({"error":{"code":"selection_unavailable","message":"This order changed.","nextAction":"Check the order."}}))).into_response();
         }
-        if sent["detail"] == "down" {
+        if case == "down" {
             return refusal(StatusCode::SERVICE_UNAVAILABLE, "pick_sources_unavailable", "Internal failure");
         }
-        assert_eq!(sent["recordIds"], json!(["first", "second"]));
+        if case == "max" {
+            let rows: Vec<Value> = (0..50_000)
+                .map(|i| {
+                    json!({
+                        "rowId":format!("{i:064x}"),"locationCode":"Main","bin":format!("B-{:05}", i / 10),
+                        "itemTitle":"Monkey D. Luffy (Alternate Art) - Romance Dawn Booster Pack Promotional Card",
+                        "orderReferences":["SHOP-31"],"sku":format!("9009876{i:05}"),"condition":"Near Mint",
+                        "printing":"Normal","language":"English","quantity":1,"pickedQuantity":0,
+                        "shortageQuantity":0,"refusedQuantity":0,"shortage":null,
+                        "allocations":[{"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":1}]
+                    })
+                })
+                .collect();
+            let saved = sent["counts"].as_array().map_or(0, Vec::len);
+            return Json(json!({
+                "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":50_000,"revision":"version1",
+                "status":"ready","remainingQuantity":50_000,"pickedQuantity":0,"shortageQuantity":0,
+                "nextAction":format!("Saved {saved} rows."),"rows":rows
+            }))
+            .into_response();
+        }
+        if !matches!(case.as_str(), "legacy" | "shared") {
+            assert_eq!(sent["recordIds"], json!(["first", "second"]));
+        }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
         if picked > 2 {
             return (
@@ -774,17 +807,16 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "quantity":3, "pickedQuantity":picked, "shortageQuantity":1,"refusedQuantity":1,
             "shortage":{"reason":"One copy is missing.","nextAction":"Review stock before packing."}
         });
-        if sent["detail"] == "legacy" {
+        if case == "legacy" {
             row.as_object_mut().unwrap().remove("orderReferences");
         }
-        if matches!(sent["detail"].as_str(), Some("all" | "luffy")) {
-            row["allocations"] = json!([
-                {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
-                {"externalOrderReference":"SHOP-32","packageNumber":1,"quantity":1}
-            ]);
-        }
+        row["allocations"] = json!([
+            {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
+            {"externalOrderReference":"SHOP-32","packageNumber":1,"quantity":1}
+        ]);
         return Json(json!({
             "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,"revision":"version1",
+            "replacesSaved":case == "shared" && sent["replace"] != true,
             "status":"short","remainingQuantity":2-picked,
             "pickedQuantity":picked,"shortageQuantity":1, "nextAction":"Review the missing copy before packing.",
             "rows":[row]
@@ -9237,11 +9269,11 @@ async fn pick_list_retries_only_temporary_catch_up_and_keeps_the_selection() {
 async fn pick_list_refusals_keep_the_form_and_show_the_recovery_action() {
     let pilot = Pilot::new().await;
     let uri = "/account/sales/shipments/pick-list";
-    let draft = "order=first&order=second&row=luffy&label=Luffy&missing=1&query=SHOP-32&revision=version1";
+    let draft = "order=first&row=luffy&label=Luffy&missing=1&query=SHOP-32&revision=version1&start=0";
     for (entry, message) in [
-        ("picked=3", "Review the quantities."),
-        ("picked=2&detail=stale", "Check the order."),
-        ("picked=2&detail=down", "Your counts are still here."),
+        ("order=second&picked=3", "Review the quantities."),
+        ("order=stale&picked=2", "Check the order."),
+        ("order=down&picked=2", "Your counts are still here."),
     ] {
         let body = format!("{draft}&{entry}");
         let (status, _, page) = pilot.send(post(uri, "shipper", &body, false)).await;
@@ -9252,7 +9284,8 @@ async fn pick_list_refusals_keep_the_form_and_show_the_recovery_action() {
                 && page.contains("SHOP-32")
                 && page.contains("Picked for Luffy")
                 && page.contains("Missing for Luffy")
-                && page.contains(r#"name="order" value="second""#),
+                && page.contains(r#"name="order" value="first""#)
+                && page.contains(r#"name="start" value="0""#),
             "{page}"
         );
         let (status, _, patch) = pilot.send(post(uri, "shipper", &body, true)).await;
@@ -9262,13 +9295,17 @@ async fn pick_list_refusals_keep_the_form_and_show_the_recovery_action() {
 }
 
 #[tokio::test]
-async fn pick_list_keeps_counts_through_search_pictures_and_disclosing_the_package_split() {
+async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_copy_goes() {
     let pilot = Pilot::new().await;
     let uri = "/account/sales/shipments/pick-list";
     let (status, _, html) = pilot.send(get(uri, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("SHOP-31") && html.contains("Start picking"), "{html}");
-    assert!(html.contains("Resume picking") && html.contains("Check packages before packing"));
+    // Every saved list names its orders: two by name, then how many more, with the rest disclosed.
+    let saved = text(&html);
+    assert!(saved.contains("Orders SHOP-31 and SHOP-32") && saved.contains("Orders SHOP-41, SHOP-42 and 3 more"), "{saved}");
+    assert!(saved.contains("Show every order") && saved.contains("Order SHOP-45"), "{saved}");
+    assert_eq!(html.matches("Resume picking").count(), 2);
     let selected = "order=first&order=second";
     let (status, _, view) = pilot.send(post(uri, "tracker", selected, false)).await;
     assert_eq!(status, StatusCode::OK, "read-only fulfillment users can preview picks");
@@ -9279,21 +9316,31 @@ async fn pick_list_keeps_counts_through_search_pictures_and_disclosing_the_packa
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("<table") && html.contains("Show packages") && !html.contains("SHOP-31"), "{html}");
-    assert!(text(&html).contains("One copy is missing."));
-    assert!(html.contains(r#"name="revision" value="version1""#));
+    // Where each copy goes is always on the row, with no button to show it.
+    assert!(html.contains("<table") && text(&html).contains("Order SHOP-31 · Package 1 · Quantity: 2"), "{html}");
+    assert!(!html.contains("Show packages") && text(&html).contains("One copy is missing."));
+    assert!(html.contains(r#"name="revision" value="version1""#) && !html.contains(r#"name="replace""#));
     assert!(html.contains(r#"id="picked-luffy""#) && html.contains(r#"id="missing-luffy""#), "{html}");
     assert!(html.contains("Saving…") && !view.contains("Saving…"), "only editors save as they go");
+    // The form keeps its id through every patch, so a save queued behind another finds it.
+    let (before, _) = html.split_once(r#"name="start" value="0""#).unwrap();
+    let form = before.rsplit_once("<form").map(|(_, tag)| tag.split_once('>').unwrap().0).unwrap();
+    assert!(form.contains(" id=\"") && form.contains("data-patch"), "{form}");
     let behind = format!("{selected}&row=luffy&picked=2&missing=1&revision=version0");
     let (status, _, replaced) = pilot.send(post(uri, "shipper", &behind, true)).await;
-    assert_eq!(status, StatusCode::OK, "{replaced}");
+    // A real 409: the runtime drops a save queued behind the refused one.
+    assert_eq!(status, StatusCode::CONFLICT, "{replaced}");
     assert!(replaced.contains("Someone else saved this list first") && replaced.contains("2 left to pick"), "{replaced}");
     assert!(replaced.contains(r#"name="revision" value="version1""#), "{replaced}");
+    assert!(replaced.contains("hold"), "the page waits for the picker's next change: {replaced}");
+    let (status, _, page) = pilot.send(post(uri, "shipper", &behind, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("Someone else saved this list first"), "{page}");
     let counted = format!("{selected}&row=luffy&picked=2&missing=1&revision=version1");
     let (_, _, filtered) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here"), false)).await;
-    assert!(filtered.contains("No items match") && filtered.contains(r#"name="picked" value="2""#), "{filtered}");
+    assert!(filtered.contains("No items match") && !filtered.contains(r#"name="picked""#), "{filtered}");
     let (_, _, pictures) =
-        pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650&detail=luffy"), false)).await;
+        pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650"), false)).await;
     assert!(
         pictures.contains(r#"alt="""#)
             && pictures.contains("SHOP-31")
@@ -9301,14 +9348,64 @@ async fn pick_list_keeps_counts_through_search_pictures_and_disclosing_the_packa
             && pictures.contains("Done, 1 missing"),
         "{pictures}"
     );
+    // The paper list: every row by shelf with a box to tick, and no fields however long it is.
     let (_, _, print) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here&detail=all"), true)).await;
     assert!(print.contains("Print pick list") && print.contains("SHOP-32") && print.contains("English"), "{print}");
-    assert!(print.contains("Quantity: 2") && print.contains("not-here"));
+    assert!(print.contains("Quantity: 2") && print.contains("not-here") && print.contains(r#"scope="colgroup""#));
+    assert!(text(&print).contains("Main · A-02") && !print.contains(r#"name="picked""#), "{print}");
     let (_, _, by_order) = pilot.send(post(uri, "shipper", &format!("{counted}&query=SHOP-32"), false)).await;
-    let (status, _, legacy) = pilot.send(post(uri, "shipper", &format!("{counted}&detail=legacy"), false)).await;
+    let (status, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(legacy.contains("Monkey D. Luffy"), "{legacy}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
+}
+
+#[tokio::test]
+async fn pick_list_replaces_another_saved_list_only_after_saying_so() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/pick-list";
+    let selected = "order=first&order=shared";
+    let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("Some of these orders are in another saved pick list."), "{html}");
+    assert!(html.contains("Resume the saved list instead") && html.contains(r#"name="replace" value="1""#));
+    let (_, _, view) = pilot.send(post(uri, "tracker", selected, false)).await;
+    assert!(!view.contains("another saved pick list") && !view.contains(r#"name="replace""#), "{view}");
+    // A page drawn without the notice cannot take the orders: the latest list says so, as a 409.
+    let unannounced = format!("{selected}&row=luffy&picked=1&missing=1&revision=version1");
+    let (status, _, page) = pilot.send(post(uri, "shipper", &unannounced, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains(r#"name="replace" value="1""#) && page.contains("another saved pick list"), "{page}");
+    let (status, _, saved) = pilot.send(post(uri, "shipper", &format!("{unannounced}&replace=1"), true)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!saved.contains("another saved pick list") && saved.contains("1 left to pick"), "{saved}");
+}
+
+#[tokio::test]
+async fn the_largest_pick_list_draws_and_posts_one_page_of_rows_through_the_form_limit() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/pick-list";
+    let selected = "order=first&order=max";
+    let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(html.matches(r#"name="picked""#).count(), 100);
+    assert!(text(&html).contains("Items 1–100 of 50000") && html.contains("Next items") && !html.contains("Previous items"));
+    // What a browser without the script posts: every field the page drew, with each count changed.
+    let label = "Monkey D. Luffy (Alternate Art) - Romance Dawn Booster Pack Promotional Card";
+    let mut body = format!("{selected}&revision=version1&start=0&query=&view=table");
+    for i in 0..100 {
+        let sku = format!("9009876{i:05}");
+        let label = percent_encoding::utf8_percent_encode(&format!("{label} · {sku}"), percent_encoding::NON_ALPHANUMERIC).to_string();
+        body.push_str(&format!("&row={i:064x}&label={label}&picked=1&missing=0"));
+    }
+    assert!(body.len() < 2 * 1024 * 1024 / 20, "one page posts well under the form limit: {}", body.len());
+    let (status, _, saved) = pilot.send(post(uri, "shipper", &body, true)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(saved.contains("Saved 100 rows."), "only the page's rows go to the API");
+    let (_, _, last) = pilot.send(post(uri, "shipper", &format!("{selected}&start=0&turn=49900"), false)).await;
+    assert!(text(&last).contains("Items 49901–50000 of 50000") && last.contains("Previous items") && !last.contains("Next items"));
+    let (_, _, beyond) = pilot.send(post(uri, "shipper", &format!("{selected}&start=99999"), false)).await;
+    assert!(text(&beyond).contains("Items 49901–50000 of 50000"), "a page past the end shows the last");
 }
 
 #[tokio::test]

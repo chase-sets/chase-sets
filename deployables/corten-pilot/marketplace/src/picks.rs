@@ -20,6 +20,8 @@ const ROOT: &str = "/api/marketplace/account/sales/channel-picks";
 #[serde(default)]
 pub struct PickInput {
     pub revision: Option<String>,
+    /// The page told the picker that these orders leave another saved list.
+    pub replace: Option<String>,
     pub order: Vec<String>,
     pub row: Vec<String>,
     pub picked: Vec<String>,
@@ -28,8 +30,13 @@ pub struct PickInput {
     pub retry: Option<u8>,
     pub query: String,
     pub view: String,
+    /// `all` draws the print layout: every row, with no fields to post.
     pub detail: String,
     pub more: Option<String>,
+    /// The first row of the page of rows shown.
+    pub start: Option<usize>,
+    /// The first row of the page asked for (Previous or Next items).
+    pub turn: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -77,11 +84,18 @@ pub struct Block {
 #[serde(rename_all = "camelCase")]
 pub struct List {
     pub revision: String,
+    /// Counting here takes some of these orders from another saved list.
+    #[serde(default)]
+    pub replaces_saved: bool,
     #[serde(skip)]
     pub can_update: bool,
-    /// Why the latest counts replaced the ones this browser sent.
+    /// Why the latest counts replaced the ones this browser sent: a 409, after which the page
+    /// does not save on its own until the picker changes a count again.
     #[serde(skip)]
     pub notice: Option<String>,
+    /// The save was refused for the state it was made against (409).
+    #[serde(skip)]
+    pub conflict: bool,
     pub remaining_quantity: u64,
     pub status: String,
     pub blocked_count: u64,
@@ -202,13 +216,19 @@ async fn ready(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap,
 
 fn show(req: &Req, viewer: &Viewer, input: &PickInput, screen: &Screen) -> HtmlResult {
     let t: Pilot = req.t();
+    // A 409 draws the latest list, and the runtime then drops a save queued behind the refused one,
+    // which would otherwise overwrite counts the picker has not seen.
+    let status = match screen {
+        Screen::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        Screen::List(list) if list.conflict => StatusCode::CONFLICT,
+        _ => StatusCode::OK,
+    };
     if let Some(script) = req.action() {
         if let Screen::Refused(message) = screen {
-            return script.patch_with_status(StatusCode::UNPROCESSABLE_ENTITY, html! { <PickNotice message={message} /> });
+            return script.patch_with_status(status, html! { <PickNotice message={message} /> });
         }
-        return script.patch(html! { <PickPage t={t} input={input} screen={screen} /> });
+        return script.patch_with_status(status, html! { <PickPage t={t} input={input} screen={screen} /> });
     }
-    let status = if matches!(screen, Screen::Refused(_)) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
     req.page_with_status(
         status,
         html! {
@@ -265,11 +285,11 @@ pub(crate) async fn preview(
         }
         body["revision"] = json!(revision);
         body["counts"] = json!(counts);
+        if input.replace.is_some() {
+            body["replace"] = json!(true);
+        }
     } else if can_update && !counts.is_empty() {
         return refused(t.picks_changed());
-    }
-    if !input.detail.is_empty() {
-        body["detail"] = json!(input.detail);
     }
     let caller = config.platform.caller(&headers, config.proto, None);
     let request = caller.request(Method::POST, &format!("{ROOT}/session"), "fulfillment").json(&body);
@@ -293,12 +313,15 @@ pub(crate) async fn preview(
     if matches!(status.as_u16(), 400 | 409 | 422) {
         let body: serde_json::Value = response.json().await.unwrap_or_default();
         let error = &body["error"];
-        // Another device saved first: show its counts, so the next change starts from them.
-        if error["code"] == "progress_changed"
+        // Another device saved first, or these orders joined another saved list: show the latest
+        // counts, so the next change starts from them.
+        let changed = error["code"] == "progress_changed";
+        if (changed || error["code"] == "selection_in_use")
             && let Some(mut list) = latest(&caller, &input).await
         {
             list.can_update = can_update;
-            list.notice = Some(t.picks_changed_elsewhere().to_owned());
+            list.conflict = true;
+            list.notice = changed.then(|| t.picks_changed_elsewhere().to_owned());
             return show(&req, &viewer, &input, &Screen::List(list));
         }
         let message = match (error["message"].as_str(), error["nextAction"].as_str()) {
@@ -317,10 +340,7 @@ pub(crate) async fn preview(
 
 /// The saved counts for the selected orders, read without writing.
 async fn latest(caller: &crate::api::Caller<'_>, input: &PickInput) -> Option<List> {
-    let mut body = json!({"recordIds":input.order});
-    if !input.detail.is_empty() {
-        body["detail"] = json!(input.detail);
-    }
+    let body = json!({"recordIds":input.order});
     let response = caller.request(Method::POST, &format!("{ROOT}/session"), "fulfillment").json(&body).send().await.ok()?;
     if !response.status().is_success() {
         return None;

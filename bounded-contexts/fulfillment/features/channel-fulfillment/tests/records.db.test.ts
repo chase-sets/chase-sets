@@ -123,7 +123,7 @@ describe("Channel Fulfillment Record committed authority", () => {
       readyToPack: false,
     });
     expect(await picks.listReady(actor)).toMatchObject({ resume: [{ recordIds: [recordId] }] });
-    expect(await picks.session(actor, context, { ...selection, detail: "all" })).toMatchObject({
+    expect(await picks.session(actor, context, selection)).toMatchObject({
       rows: [{ pickedQuantity: 1, shortageQuantity: 1, allocations: [{ recordId }] }],
     });
     expect(await picks.select({ accountId: "other" }, selection)).toEqual({ error: "selection_unavailable" });

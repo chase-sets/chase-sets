@@ -9,8 +9,7 @@ function isSelection(input: unknown): input is PickSelection {
   if (
     !input ||
     typeof input !== "object" ||
-    Object.keys(input).some((key) => key !== "recordIds" && key !== "counts" && key !== "detail") ||
-    ("detail" in input && (typeof input.detail !== "string" || !/^(?:all|[a-f0-9]{64})$/.test(input.detail))) ||
+    Object.keys(input).some((key) => key !== "recordIds" && key !== "counts") ||
     !("recordIds" in input) ||
     !Array.isArray(input.recordIds) ||
     !input.recordIds.length ||
@@ -81,17 +80,18 @@ export function createChannelPickRoutes(
     const request: unknown = await c.req.json().catch(() => null);
     if (!request || typeof request !== "object" || Array.isArray(request))
       return c.json({ error: { code: "validation_failed" } }, 400);
-    const { revision, ...selection } = request as Record<string, unknown>;
+    const { revision, replace, ...selection } = request as Record<string, unknown>;
     const writing = revision !== undefined;
     if (writing && !actor.permissions.includes("fulfillment.manage"))
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     if (
       !isSelection(selection) ||
       (revision !== undefined && (typeof revision !== "string" || !/^[0-9a-f]{64}$/.test(revision))) ||
-      writing !== (selection.counts !== undefined)
+      writing !== (selection.counts !== undefined) ||
+      (replace !== undefined && (replace !== true || !writing))
     )
       return c.json({ error: { code: "validation_failed" } }, 400);
-    const result = await reader.session?.(actor, context, selection, revision);
+    const result = await reader.session?.(actor, context, selection, revision, replace === true);
     if (!result) return c.json({ error: { code: "pick_sources_unavailable" } }, 503);
     if ("error" in result) {
       if (result.error === "invalid_counts")
@@ -112,8 +112,13 @@ export function createChannelPickRoutes(
             message:
               result.error === "progress_changed"
                 ? t("fulfillment.features.channelFulfillment.picks.changed")
-                : t("fulfillment.features.channelFulfillment.picks.stale"),
-            nextAction: t("fulfillment.features.channelFulfillment.picks.refresh"),
+                : result.error === "selection_in_use"
+                  ? t("fulfillment.features.channelFulfillment.picks.inUse")
+                  : t("fulfillment.features.channelFulfillment.picks.stale"),
+            nextAction:
+              result.error === "selection_in_use"
+                ? t("fulfillment.features.channelFulfillment.picks.resumeSaved")
+                : t("fulfillment.features.channelFulfillment.picks.refresh"),
           },
         },
         409,
