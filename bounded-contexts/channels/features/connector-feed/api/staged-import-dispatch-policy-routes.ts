@@ -21,11 +21,18 @@ export function createStagedImportDispatchPolicyRoutes(
       if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization))
         throw new ConnectorPairingError("invalid-credential");
       const search = new URL(c.req.url).searchParams;
-      if ([...search.keys()].length !== 2) throw new ConnectorPairingError("invalid-request");
+      const basis = search.get("basis") === "current";
+      if ([...search.keys()].length !== (basis ? 3 : 2)) throw new ConnectorPairingError("invalid-request");
+      if (basis) search.delete("basis");
       response = Response.json(
-        await read(authorization.slice(7), Object.fromEntries(search), (value) => {
-          identity = value;
-        }),
+        await read(
+          authorization.slice(7),
+          Object.fromEntries(search),
+          (value) => {
+            identity = value;
+          },
+          basis,
+        ),
       );
       reason = "accepted";
     } catch (error) {

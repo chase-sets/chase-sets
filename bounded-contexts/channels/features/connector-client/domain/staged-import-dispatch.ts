@@ -140,6 +140,7 @@ export async function prepareStagedImportDispatch(
   ports: Readonly<{
     unit: OperationUnit;
     preparation: StagedImportPreparation | undefined;
+    freshBasis?: boolean;
     dispatchDeadlineMs: number;
     epoch: string;
     platformOrigin: string;
@@ -286,7 +287,7 @@ export async function prepareStagedImportDispatch(
       clock() >= row.lastCompletion &&
       clock() - row.lastStart <= row.dispatchDeadlineMs,
   );
-  const uncredited = previous.some((row) => row.lastStart !== null && !qualified.includes(row));
+  const uncredited = ports.freshBasis || previous.some((row) => row.lastStart !== null && !qualified.includes(row));
   let eligible =
     qualified.length && !uncredited
       ? Math.max(

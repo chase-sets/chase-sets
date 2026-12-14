@@ -9,6 +9,7 @@ export type ConnectorStatus = Readonly<{
   pauseReason: ExtensionPauseReason | null;
   pollWindowSeconds: number | null;
   pollWindowClamped: boolean;
+  stagedHold?: CoordinatorResult["stagedHold"];
 }>;
 type Sender = Readonly<{ id?: string; origin?: string }>;
 type Result = Readonly<{ ok: true; status: ConnectorStatus }> | Readonly<{ ok: false; error: "message-refused" }>;
