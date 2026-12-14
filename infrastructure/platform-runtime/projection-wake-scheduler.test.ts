@@ -10,6 +10,8 @@ import {
   createProjectionDispatch,
   IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
+  ProjectionDispatchRecoveryRequiredError,
+  createProjectionDispatchRecovery,
   startProjectionDispatchPump,
   type ProjectionPort,
   type ProjectionDispatch,
@@ -60,7 +62,18 @@ function selectedProjection(
 ) {
   const projection = checkoutProjection({ position: 9n, headPosition: 20n });
   const { group: original } = projection;
-  const state = { position: 9n, head: 20n, token: 1n, marker: 9n, owner: "old", generation: "1", revision: 1 };
+  const state = {
+    position: 9n,
+    head: 20n,
+    token: 1n,
+    marker: 9n,
+    owner: "old",
+    generation: "1",
+    revision: 1,
+    recovery: false,
+    /** A rebuild in progress toward this revision, or none. */
+    rebuilding: undefined as number | undefined,
+  };
   const eventTypes = ["checkout.started"];
   const sub = {
     ...original.subscriptionRunners[0],
@@ -95,7 +108,13 @@ function selectedProjection(
     refreshStatus: async () => ({
       ...original.getStatus(),
       storedProjectionRevision: state.revision,
-      revisionSyncToken: { activeGeneration: state.generation },
+      ...(state.rebuilding === undefined
+        ? { revisionSyncToken: { activeGeneration: state.generation } }
+        : {
+            revisionSyncToken: { generation: state.generation, startedAt: "2026-06-10 12:00:00+00" },
+            rebuildingProjectionRevision: state.rebuilding,
+          }),
+      ...(state.recovery ? { recoveryRequired: true } : {}),
     }),
   };
   const binding = {
@@ -301,6 +320,124 @@ describe("delegated projection wakes", () => {
       expect(f.port.run).toHaveBeenCalledTimes(1);
       // Counted as failures, these polls would back off to 1, 2, 4 and 8 s.
       expect(f.port.attest.mock.calls.length).toBeGreaterThanOrEqual(10);
+      expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("asks for recovery without calling the host while the group needs a reset", async () => {
+    const f = selectedProjection();
+    f.state.recovery = true;
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    expect(f.port.run).not.toHaveBeenCalled();
+    expect(f.publish).not.toHaveBeenCalled();
+    // A wake defers without an attempt charge until the pump has recovered the group.
+    await f.runner.runOnce();
+    expect(f.store.deferrals[0].error?.reason).toBe("projection-group-recovering");
+    expect(f.store.completions).toEqual([]);
+    f.state.recovery = false;
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+  });
+  it("recovers only its own revision: a newer stored or rebuilding revision refuses instead", async () => {
+    const f = selectedProjection();
+    f.state.rebuilding = 1;
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    // A rebuild an older build left unfinished is this build's to restart.
+    f.state.rebuilding = 0;
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    f.state.rebuilding = 2;
+    const refused = f.dispatch.pass();
+    await expect(refused).rejects.toThrow("handback required");
+    await expect(refused).rejects.not.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    f.state.rebuilding = undefined;
+    f.state.revision = 2;
+    f.state.recovery = true;
+    const newer = f.dispatch.pass();
+    await expect(newer).rejects.toThrow("handback required");
+    await expect(newer).rejects.not.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    expect(f.port.run).not.toHaveBeenCalled();
+    const recover = createProjectionDispatchRecovery(f.dispatch, {
+      controlPlane: f.leases.controlPlane,
+      workerId: "worker-a",
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+    });
+    // Even with the lease, a build never resets a revision newer than its own.
+    await expect(recover(new AbortController().signal)).rejects.toThrow("belongs to another revision");
+    expect(f.leases.released).toBe(1);
+    expect(f.projection.resetCount()).toBe(0);
+  });
+  it("waits for the group lease and holds this worker's passes off while it recovers", async () => {
+    const f = selectedProjection();
+    const busy = recordingControlPlane({ acquireLease: () => null });
+    const contended = createProjectionDispatchRecovery(f.dispatch, {
+      controlPlane: busy.controlPlane,
+      workerId: "worker-a",
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+    });
+    expect(await contended(new AbortController().signal)).toBe(false);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const held = f.dispatch.exclusive(() => gate);
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+    await expect(f.dispatch.exclusive(async () => {})).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+    const runs = f.runner.runOnce();
+    release();
+    await held;
+    await runs;
+    expect(f.store.deferrals[0].error?.reason).toBe("projection-group-lease-busy");
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+  });
+  it("adopts a newer generation only when a pass opens; a regression or a mid-pass change refuses", async () => {
+    const f = selectedProjection();
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    // A leased recovery restarted the cursor in a newer generation.
+    f.state.generation = "2";
+    f.state.position = f.state.marker = 3n;
+    f.projection.setPosition(3n);
+    f.port.run.mockImplementationOnce(async () => f.applied(4n));
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied", after: { position: 4n } });
+    f.state.generation = "1";
+    await expect(f.dispatch.pass()).rejects.toThrow("handback required");
+    f.state.generation = "2";
+    f.port.run.mockImplementationOnce(async () => {
+      f.state.generation = "3";
+      return f.applied(5n);
+    });
+    await expect(f.dispatch.pass()).rejects.toThrow("handback required");
+    expect(f.publish).toHaveBeenCalledTimes(2);
+  });
+  it("hands a group that needs recovery to recover, then polls again at once", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      f.state.recovery = true;
+      const onFailure = vi.fn();
+      const outcomes: string[] = [];
+      const recover = vi
+        .fn<(signal: AbortSignal) => Promise<boolean>>()
+        .mockResolvedValueOnce(false)
+        .mockRejectedValueOnce(new Error("blocked"))
+        .mockImplementationOnce(async () => {
+          f.state.recovery = false;
+          return true;
+        });
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure,
+        recover,
+        onRecovery: (outcome) => outcomes.push(outcome),
+      });
+      // Contended and failed attempts back off (1 s, then 2 s); a recovery polls at once.
+      await vi.advanceTimersByTimeAsync(3_100);
+      await pump.stop();
+      expect(outcomes).toEqual(["contended", "failed", "recovered"]);
+      expect(f.port.run).toHaveBeenCalledTimes(1);
       expect(onFailure).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
