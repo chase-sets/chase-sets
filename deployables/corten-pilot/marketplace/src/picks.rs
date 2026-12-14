@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    api::{ApiError, Method, segment},
+    api::{ApiError, Caller, Method, segment},
     app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed},
     auth::{Shipper, Viewer},
     text::Pilot,
@@ -79,6 +79,9 @@ pub struct List {
     pub revision: String,
     #[serde(skip)]
     pub can_update: bool,
+    /// Why the latest counts replaced the ones this browser sent.
+    #[serde(skip)]
+    pub notice: Option<String>,
     pub remaining_quantity: u64,
     pub status: String,
     pub blocked_count: u64,
@@ -290,6 +293,14 @@ pub(crate) async fn preview(
     if matches!(status.as_u16(), 400 | 409 | 422) {
         let body: serde_json::Value = response.json().await.unwrap_or_default();
         let error = &body["error"];
+        // Another device saved first: show its counts, so the next change starts from them.
+        if error["code"] == "progress_changed" {
+            if let Some(mut list) = latest(&caller, &input).await {
+                list.can_update = can_update;
+                list.notice = Some(t.picks_changed_elsewhere().to_owned());
+                return show(&req, &viewer, &input, &Screen::List(list));
+            }
+        }
         let message = match (error["message"].as_str(), error["nextAction"].as_str()) {
             (Some(reason), Some(action)) => t.picks_recovery(crate::text::pilot::PicksRecovery { reason, action }).to_string(),
             (Some(text), _) | (_, Some(text)) => text.to_owned(),
@@ -302,4 +313,17 @@ pub(crate) async fn preview(
         return refused(t.picks_temporarily_unavailable());
     }
     read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None)
+}
+
+/// The saved counts for the selected orders, read without writing.
+async fn latest(caller: &Caller<'_>, input: &PickInput) -> Option<List> {
+    let mut body = json!({"recordIds":input.order});
+    if !input.detail.is_empty() {
+        body["detail"] = json!(input.detail);
+    }
+    let response = caller.request(Method::POST, &format!("{ROOT}/session"), "fulfillment").json(&body).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.json().await.ok()
 }

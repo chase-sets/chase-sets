@@ -174,6 +174,8 @@ async function exerciseSellerPicks(page: Page) {
     await order.check();
     await page.getByRole("button", { name: "Start picking" }).click();
     await expect(page.getByText("2 left to pick")).toBeVisible();
+    // Counts save as they change, so only the search and view button stays.
+    await expect(page.getByRole("button", { name: "Update list" })).toHaveCount(1);
     const picked = page.getByRole("spinbutton", { name: /Picked for Monkey/ });
     const missing = page.getByRole("spinbutton", { name: /Missing for Monkey/ });
     await picked.fill("3");

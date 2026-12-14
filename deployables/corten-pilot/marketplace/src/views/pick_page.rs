@@ -24,7 +24,11 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
         <section id={PickListId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.picks_back()}</a></div>
             <h1 class={Title}>{t.picks_title()}</h1>
-            <PickNotice message={if let Screen::Refused(message) = screen { message.as_str() } else { "" }} />
+            <PickNotice message={match screen {
+                Screen::Refused(message) => message.as_str(),
+                Screen::List(list) => list.notice.as_deref().unwrap_or_default(),
+                _ => "",
+            }} />
             match screen {
                 Screen::Preparing{delay,attempt} => {
                     <p role="status">{t.picks_preparing()}</p>
@@ -352,9 +356,20 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                 </Table>
             }
             <div class={Tools}>
-                <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
-                    {t.picks_update()}
-                </button>
+                if list.can_update {
+                    <button
+                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        type="submit"
+                        on:connect={js::conceal(target)}
+                    >
+                        {t.picks_update()}
+                    </button>
+                    <span class={Saving} aria-hidden="true">{t.picks_saving()}</span>
+                } else {
+                    <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                        {t.picks_update()}
+                    </button>
+                }
                 <a href={url::PickList}>{t.picks_change()}</a>
             </div>
         </form>
@@ -414,6 +429,7 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                     {t.picks_picked()}
                     <input
                         ref={picked}
+                        id={&format!("picked-{}", row.row_id)}
                         readonly={!can_update}
                         class={Input {}}
                         type="number"
@@ -430,6 +446,7 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                     {t.picks_missing()}
                     <input
                         ref={missing}
+                        id={&format!("missing-{}", row.row_id)}
                         readonly={!can_update}
                         class={Input {}}
                         type="number"

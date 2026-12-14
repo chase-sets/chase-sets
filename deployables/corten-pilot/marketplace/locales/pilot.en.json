@@ -61,6 +61,8 @@
     "handoff": "Check packages before packing",
     "read_only": "You can review picks and shortages. Ask a fulfillment manager to update counts.",
     "changed": "Open the latest pick list before changing counts.",
+    "changed_elsewhere": "Someone else saved this list first. These are the latest counts. Enter your change again if it is still needed.",
+    "saving": "Saving…",
     "change": "Choose different orders",
     "fix": "Needs attention",
     "hint": "Choose the orders to pick together. Up to 100 orders fit on a list."

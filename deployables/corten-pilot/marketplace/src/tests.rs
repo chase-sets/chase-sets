@@ -745,8 +745,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if uri.path() == "/api/marketplace/account/sales/channel-picks/session" && method == Method::POST {
         let sent: Value = serde_json::from_str(&body).unwrap();
         if sent.get("counts").is_some() {
-            assert_eq!(sent["revision"], "version1");
             assert_eq!(session, "shipper");
+            if sent["revision"] != "version1" {
+                return refusal(StatusCode::CONFLICT, "progress_changed", "Someone else updated this list.");
+            }
         }
         if sent["detail"] == "stale" {
             return (StatusCode::CONFLICT,Json(json!({"error":{"code":"selection_unavailable","message":"This order changed.","nextAction":"Check the order."}}))).into_response();
@@ -9280,6 +9282,13 @@ async fn pick_list_keeps_counts_through_search_pictures_and_disclosing_the_packa
     assert!(html.contains("<table") && html.contains("Show packages") && !html.contains("SHOP-31"), "{html}");
     assert!(text(&html).contains("One copy is missing."));
     assert!(html.contains(r#"name="revision" value="version1""#));
+    assert!(html.contains(r#"id="picked-luffy""#) && html.contains(r#"id="missing-luffy""#), "{html}");
+    assert!(html.contains("Saving…") && !view.contains("Saving…"), "only editors save as they go");
+    let behind = format!("{selected}&row=luffy&picked=2&missing=1&revision=version0");
+    let (status, _, replaced) = pilot.send(post(uri, "shipper", &behind, true)).await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    assert!(replaced.contains("Someone else saved this list first") && replaced.contains("2 left to pick"), "{replaced}");
+    assert!(replaced.contains(r#"name="revision" value="version1""#), "{replaced}");
     let counted = format!("{selected}&row=luffy&picked=2&missing=1&revision=version1");
     let (_, _, filtered) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here"), false)).await;
     assert!(filtered.contains("No items match") && filtered.contains(r#"name="picked" value="2""#), "{filtered}");

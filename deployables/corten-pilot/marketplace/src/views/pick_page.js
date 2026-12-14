@@ -46,6 +46,11 @@ export function reveal(button) {
   button.hidden = false;
 }
 
+/** Counts save as they change, so the fallback submit button is not needed. @param {HTMLButtonElement} button */
+export function conceal(button) {
+  button.hidden = true;
+}
+
 /** @param {HTMLInputElement} picked @param {HTMLInputElement} missing @param {HTMLDivElement} warning */
 export function complete(picked, missing, warning) {
   if (!missing.reportValidity()) return;

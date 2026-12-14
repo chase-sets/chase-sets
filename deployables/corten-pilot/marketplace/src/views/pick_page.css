@@ -91,6 +91,13 @@
   gap: var(--space-2);
   grid-template-columns: repeat(2, minmax(5rem, 6rem));
 }
+.saving {
+  display: none;
+  color: var(--color-text-secondary);
+}
+.page[aria-busy="true"] .saving {
+  display: inline;
+}
 .print {
   min-height: 2.75rem;
   padding: var(--space-2) var(--space-4);
