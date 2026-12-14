@@ -59,6 +59,7 @@ describe("Channel Fulfillment Record committed authority", () => {
     } = fulfillment.createServices(pool, {
       ...resolvers,
       channelPickSaleResolver: async () => [{ sku: "101", refusedQuantity: 1 }],
+      channelPickReadyResolver: async () => [accepted],
       channelPickProductResolver: async (products) =>
         products.map((product) => ({ ...product, condition: "Near Mint", printing: "Foil", language: "English" })),
     });
@@ -71,13 +72,13 @@ describe("Channel Fulfillment Record committed authority", () => {
     await observationHandlers[type]!(buildTransportEvent(type, accepted, authority));
     const recordId = channelFulfillmentRecordId(accepted);
     const selection = { recordIds: [recordId] };
-    expect(await picks.listReady(actor, 0)).toMatchObject({ items: [{ recordId }] });
+    expect(await picks.listReady(actor)).toMatchObject({ items: [{ recordId }] });
     expect(await picks.select(actor, selection)).toMatchObject({ quantity: 2, shortageQuantity: 1 });
     expect(await picks.select({ accountId: "other" }, selection)).toEqual({ error: "selection_unavailable" });
-    expect(await picks.listReady({ ...actor, locationScope: ["other"] }, 0)).toMatchObject({
+    expect(await picks.listReady({ ...actor, locationScope: ["other"] })).toMatchObject({
       items: [],
       blocked: [],
-      nextOffset: null,
+      nextCursor: null,
     });
     const statusType = "channels.order-fulfillment-observation.status-changed";
     await observationHandlers[statusType]!(

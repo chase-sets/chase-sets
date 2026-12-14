@@ -82,6 +82,17 @@ export function consolidatePicks(
       return null;
     rows.push({
       ...product,
+      blocker:
+        product.printing && product.language
+          ? null
+          : {
+              reason: product.printing
+                ? t("fulfillment.features.channelFulfillment.picks.unknownLanguage")
+                : product.language
+                  ? t("fulfillment.features.channelFulfillment.picks.unknownPrinting")
+                  : t("fulfillment.features.channelFulfillment.picks.unknownBoth"),
+              nextAction: t("fulfillment.features.channelFulfillment.picks.verify"),
+            },
       rowId,
       ...(detail === "all" || detail === rowId ? { allocations } : {}),
       shortage: short
@@ -104,23 +115,29 @@ export function consolidatePicks(
     shortageQuantity += short;
   }
   if (remaining.size || !quantity) return null;
-  const status = shortageQuantity
-    ? "short"
-    : pickedQuantity === quantity
-      ? "picked"
-      : pickedQuantity
-        ? "picking"
-        : "ready";
+  const blockedCount = rows.filter((row) => row.blocker).length;
+  const status = blockedCount
+    ? "blocked"
+    : shortageQuantity
+      ? "short"
+      : pickedQuantity === quantity
+        ? "picked"
+        : pickedQuantity
+          ? "picking"
+          : "ready";
   return {
     status,
+    blockedCount,
     nextAction:
-      status === "short"
-        ? t("fulfillment.features.channelFulfillment.picks.review")
-        : status === "picked"
-          ? t("fulfillment.features.channelFulfillment.picks.pack")
-          : status === "picking"
-            ? t("fulfillment.features.channelFulfillment.picks.continue")
-            : t("fulfillment.features.channelFulfillment.picks.start"),
+      status === "blocked"
+        ? t("fulfillment.features.channelFulfillment.picks.verify")
+        : status === "short"
+          ? t("fulfillment.features.channelFulfillment.picks.review")
+          : status === "picked"
+            ? t("fulfillment.features.channelFulfillment.picks.pack")
+            : status === "picking"
+              ? t("fulfillment.features.channelFulfillment.picks.continue")
+              : t("fulfillment.features.channelFulfillment.picks.start"),
     orderCount: orders.length,
     packageCount: orders.length,
     rowCount: rows.length,
@@ -128,7 +145,7 @@ export function consolidatePicks(
     quantity,
     pickedQuantity,
     shortageQuantity,
-    readyToPack: pickedQuantity === quantity && shortageQuantity === 0,
+    readyToPack: status === "picked",
     rows: rows.sort(compare),
   };
 }

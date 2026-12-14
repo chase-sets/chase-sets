@@ -326,6 +326,11 @@
   ],
   "hostPorts": [
     {
+      "portName": "channelPickReadyResolver",
+      "providedBy": "platform-api",
+      "purpose": "Limit seller pick candidates to currently accepted orders that are ready to ship."
+    },
+    {
       "portName": "channelPickSaleResolver",
       "providedBy": "platform-api",
       "purpose": "Verify accepted readiness, SKU and committed sale shortages for a seller's selected records."

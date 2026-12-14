@@ -49,15 +49,15 @@ function setup() {
   );
   const receive = buildChannelObservationHandlers(store, store.appendToStream, resolvers);
   const ids: string[] = [];
+  const candidates: ChannelOrderFulfillmentAcceptedPayload[] = [];
   const query = vi.fn(async (_sql: string, values: readonly unknown[]) => {
-    const [seller, requested, limit, offset] = values as [string, string[] | null, number, number];
+    const [seller, requested] = values as [string, string[]];
     return {
       rows:
         seller !== actor.accountId
           ? []
           : ids
-              .filter((id) => !requested || requested.includes(id))
-              .slice(offset, offset + limit)
+              .filter((id) => requested.includes(id))
               .map((id) => ({ channel_fulfillment_record_id: id, tenant_id: tenant })),
     };
   });
@@ -78,12 +78,14 @@ function setup() {
   const reader = createChannelPickReader({ query: query as PgQueryable["query"] }, store, {
     ...resolvers,
     channelPickSaleResolver: sales,
+    channelPickReadyResolver: async () => candidates,
     channelPickProductResolver: products,
   });
   const accept = async (data: ChannelOrderFulfillmentAcceptedPayload = accepted) => {
     await receive[type]!(buildTransportEvent(type, data, { tenantId: tenant, audit }));
     const id = channelFulfillmentRecordId(data);
     ids.push(id);
+    candidates.push(data);
     return id;
   };
   type Actor = (typeof actor & { locationScope?: string[] }) | null;
@@ -223,7 +225,7 @@ describe("seller channel picks", () => {
       expect(await (await app(current).request(base + "/ready?locationScope=loc_2")).json()).toMatchObject({
         blocked: [],
         items: [],
-        nextOffset: null,
+        nextCursor: null,
       });
       expect((await preview({ recordIds: [id] }, current)).status).toBe(409);
     }
@@ -271,7 +273,7 @@ describe("seller channel picks", () => {
     resolvers.storageLocationShipFromResolver.mockResolvedValueOnce(null);
     const noOrigin = await accept({ ...accepted, externalOrderReference: "no-origin" });
     for (const id of [noOrigin, noPlan]) expect((await preview({ recordIds: [id] })).status).toBe(409);
-    expect(await reader.listReady(actor, 0)).toMatchObject({
+    expect(await reader.listReady(actor)).toMatchObject({
       blockedCount: 2,
       blocked: [
         {
@@ -286,15 +288,67 @@ describe("seller channel picks", () => {
     });
   });
 
-  it("reads multipart records beyond a filtered first page", async () => {
-    const { accept, reader, ids } = setup();
-    ids.push(...Array.from({ length: 50 }, (_, i) => "missing-" + i));
+  it("keeps an exact SKU and condition visible without accepting an unverified printing for packing", async () => {
+    const { accept, preview, products } = setup();
+    products.mockImplementation(async (inputs) =>
+      inputs.map((product) => ({ ...product, condition: "Near Mint", printing: null, language: "English" })),
+    );
+    const recordIds = [await accept()];
+    const { rows } = (await (await preview({ recordIds })).json()) as ChannelPickList;
+    const result = await (
+      await preview({ recordIds, counts: [{ rowId: rows[0]!.rowId, pickedQuantity: 2, shortageQuantity: 0 }] })
+    ).json();
+    expect(result).toMatchObject({
+      blockedCount: 1,
+      status: "blocked",
+      readyToPack: false,
+      rows: [{ sku: "101", condition: "Near Mint", blocker: { reason: "The printing is not confirmed." } }],
+    });
+  });
+
+  it("counts and pages only eligible work across more than one batch without revealing hidden counts", async () => {
+    const { accept, reader } = setup();
+    for (let i = 0; i < 51; i++) await accept({ ...accepted, externalOrderReference: "batch-" + i });
+    const page = await reader.listReady(actor);
+    if (!page || "error" in page || !page.nextCursor) throw new Error("Missing next page");
+    expect(page.items).toHaveLength(50);
+    expect(page.orderCount).toBe(51);
+    expect(page.quantity).toBe(102);
+    expect(await reader.listReady(actor, page.nextCursor)).toMatchObject({
+      orderCount: 51,
+      items: [{ externalOrderReference: "batch-50" }],
+      nextCursor: null,
+    });
+    for (const locationScope of [[], ["elsewhere"]])
+      expect(await reader.listReady({ ...actor, locationScope })).toEqual({
+        items: [],
+        blocked: [],
+        quantity: 0,
+        orderCount: 0,
+        blockedCount: 0,
+        nextCursor: null,
+      });
+  });
+
+  it("puts an eligible multipart record on the first visible page after fifty dispatched orders", async () => {
+    const { accept, reader, store } = setup();
+    for (let i = 0; i < 50; i++) {
+      await accept({ ...accepted, externalOrderReference: "shipped-" + i });
+      const event = (await store.readAll()).at(-1)!;
+      await store.appendToStream({
+        streamId: event.streamId,
+        expectedVersion: "any",
+        context: {
+          tenantId: event.tenantId,
+          audit: { forAccountId: event.forAccountId, performedByUserId: event.performedByUserId },
+        },
+        events: [{ eventType: "fulfillment.channel-fulfillment-record.dispatched", payload: {} }],
+      });
+    }
     const id = await accept(largeObservation(500));
-    const page = await reader.listReady(actor, 0);
-    expect(page).toMatchObject({ items: [], nextOffset: 50 });
-    expect(await reader.listReady(actor, page!.nextOffset!)).toMatchObject({
+    expect(await reader.listReady(actor)).toMatchObject({
       items: [{ recordId: id, quantity: 1000 }],
-      nextOffset: null,
+      nextCursor: null,
     });
     const list = await reader.select(actor, { recordIds: [id] });
     expect(list).toMatchObject({ quantity: 1000 });

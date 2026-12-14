@@ -1,4 +1,8 @@
 export const channelFulfillmentEnglishTranslations = {
+  "fulfillment.features.channelFulfillment.picks.unknownPrinting": "The printing is not confirmed.",
+  "fulfillment.features.channelFulfillment.picks.unknownLanguage": "The language is not confirmed.",
+  "fulfillment.features.channelFulfillment.picks.unknownBoth": "The printing and language are not confirmed.",
+  "fulfillment.features.channelFulfillment.picks.verify": "Verify the item match in Inventory before packing.",
   "fulfillment.features.channelFulfillment.picks.start": "Start with the first bin.",
   "fulfillment.features.channelFulfillment.picks.continue": "Continue with the next unfinished item.",
   "fulfillment.features.channelFulfillment.picks.pack": "Check the package allocations before packing.",

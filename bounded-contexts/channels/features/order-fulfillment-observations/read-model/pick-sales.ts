@@ -12,6 +12,21 @@ export const acceptedReadyToShipSql = `accepted_at IS NOT NULL
   AND provider_order_status IN ('{"surface":"list","value":"Ready to Ship"}'::jsonb,
     '{"surface":"detail","value":"Ready to Ship"}'::jsonb)`;
 
+// Start from the seller's current work, not years of historical fulfillment records.
+export async function listReadyChannelPickOrders(db: PgQueryable, seller: string) {
+  const result = await db.query<{ connectionId: string; externalOrderReference: string; providerKey: string }>(
+    `SELECT orders.connection_id AS "connectionId", orders.order_reference AS "externalOrderReference",
+       connection.provider_key AS "providerKey"
+     FROM channel_fulfillment_orders orders
+     JOIN channels_connection_facts connection ON connection.connection_id=orders.connection_id
+       AND connection.account_id=orders.account_id
+     WHERE orders.account_id=$1 AND orders.status='active' AND ${acceptedReadyToShipSql}
+     ORDER BY orders.accepted_at,orders.connection_id,orders.order_reference`,
+    [seller],
+  );
+  return result.rows;
+}
+
 // The provider's SKU belongs to the versioned sale key, not the listing's current mapping.
 function acceptedSku(seller: string, line: PickSale) {
   let identity: unknown;

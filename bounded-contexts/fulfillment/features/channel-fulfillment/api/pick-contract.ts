@@ -7,9 +7,14 @@ type SaleLine = Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "e
   >;
 export type PickProduct = Readonly<{ providerKey: string; sku: string; catalogItemId: string; productId: string }>;
 export type PickVariant = PickProduct &
-  Readonly<{ condition: string; printing: string; language: string; imageUrl?: string | null }>;
+  Readonly<{ condition: string; printing: string | null; language: string | null; imageUrl?: string | null }>;
 
 export type ChannelPickPorts = Readonly<{
+  channelPickReadyResolver: (
+    sellerAccountId: string,
+  ) => Promise<
+    readonly Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "externalOrderReference" | "providerKey">[]
+  >;
   channelPickSaleResolver: (
     sellerAccountId: string,
     lines: readonly SaleLine[],
@@ -32,6 +37,7 @@ export type ReadyPickOrder = Readonly<{
   externalOrderReference: string;
   orderedAt: string;
   packageId: string;
+  packageNumber: number;
   quantity: number;
 }>;
 export type PickAllocation = ReadyPickOrder &
@@ -49,10 +55,12 @@ export type ChannelPickRow = PickVariant &
     quantity: number;
     refusedQuantity: number;
     shortage: Readonly<{ reason: string; nextAction: string }> | null;
+    blocker: Readonly<{ reason: string; nextAction: string }> | null;
     allocations?: readonly PickAllocation[];
   }>;
 export type ChannelPickList = Readonly<{
-  status: "ready" | "picking" | "short" | "picked";
+  status: "ready" | "picking" | "short" | "picked" | "blocked";
+  blockedCount: number;
   nextAction: string;
   orderCount: number;
   packageCount: number;

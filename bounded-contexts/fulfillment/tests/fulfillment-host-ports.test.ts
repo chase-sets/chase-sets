@@ -20,6 +20,7 @@ describe("fulfillment host ports", () => {
 
     expect(Object.fromEntries(hostPorts)).toEqual({
       channelPickSaleResolver: "platform-api",
+      channelPickReadyResolver: "platform-api",
       channelPickProductResolver: "platform-api",
       postagePolicyResolver: "platform-api",
       productMeasureResolver: "platform-api",

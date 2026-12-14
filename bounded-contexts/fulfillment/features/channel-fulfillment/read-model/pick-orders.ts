@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
@@ -126,6 +127,7 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
       connectionId: record.connectionId,
       externalOrderReference: record.externalOrderReference,
       packageId: record.packagePlan.packages[0]!.packageId,
+      packageNumber: 1,
       orderedAt: record.orderedAt,
       quantity: record.lines.reduce((total, line) => total + line.quantity, 0),
     };
@@ -171,38 +173,60 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
 }
 
 export function createChannelPickReader(db: PgQueryable, store: Store, ports: Ports) {
-  async function read(access: Access, recordIds: readonly string[] | null, offset: number) {
+  async function read(access: Access, recordIds: readonly string[]) {
     const { rows } = await db.query<Authority>(
       `SELECT channel_fulfillment_record_id,tenant_id FROM fulfillment_channel_fulfillment_record_tenant_resolutions
        WHERE seller_account_id=$1 AND status='resolved' AND tenant_id IS NOT NULL
-         AND ($2::text[] IS NULL OR channel_fulfillment_record_id=ANY($2::text[]))
-       ORDER BY resolved_at, channel_fulfillment_record_id LIMIT $3 OFFSET $4`,
-      [access.accountId, recordIds, recordIds?.length ?? pageSize + 1, offset],
+         AND channel_fulfillment_record_id=ANY($2::text[])
+         AND NOT EXISTS (
+           SELECT 1 FROM event_store_events e
+            WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || channel_fulfillment_record_id
+              AND (e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
+                'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached')
+                OR ($3::text[] IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(e.payload->'lines') line
+                  WHERE NOT coalesce((line->>'storageLocationId')=ANY($3::text[]),false)))))
+       ORDER BY resolved_at,channel_fulfillment_record_id`,
+      [access.accountId, recordIds, access.locationScope ?? null],
     );
     const records: ChannelFulfillmentRecordSnapshot[] = [];
-    for (const row of rows.slice(0, recordIds?.length ?? pageSize)) {
+    for (const row of rows) {
+      // Recheck scope on the assembled record too: large snapshots are stored as parts.
       const record = await readRecord(store, access, row);
       if (record) records.push(record);
     }
-    const resolved = await resolveOrders(records, access.accountId, ports);
-    return { resolved, nextOffset: rows.length > pageSize ? offset + pageSize : null };
+    return resolveOrders(records, access.accountId, ports);
   }
   return {
-    async listReady(access: Access, offset: number) {
-      const { resolved, nextOffset } = await read(access, null, offset);
-      if (!resolved) return null;
-      const { orders, blocked } = resolved;
+    async listReady(access: Access, cursor?: string) {
+      if (!ports.channelPickReadyResolver) return null;
+      const ready = access.locationScope?.length === 0 ? [] : await ports.channelPickReadyResolver(access.accountId);
+      const ids = ready.map((identity) => channelFulfillmentRecordId({ ...identity, accountId: access.accountId }));
+      const orders: ReadyPickOrder[] = [];
+      const blocked: PickBlock[] = [];
+      // Only current Ready to Ship identities enter this fold; bound snapshots and product
+      // lookups per batch, then paginate visible work, never the seller's history.
+      for (let start = 0; start < ids.length; start += pageSize) {
+        const result = await read(access, ids.slice(start, start + pageSize));
+        if (!result) return null;
+        orders.push(...result.orders.map((entry) => entry.order));
+        blocked.push(...result.blocked);
+      }
+      const token = (order: ReadyPickOrder) => createHash("sha256").update(order.recordId).digest("hex");
+      const offset = cursor ? orders.findIndex((order) => token(order) === cursor) + 1 : 0;
+      if (cursor && !offset) return { error: "selection_unavailable" } as const;
+      const items = orders.slice(offset, offset + pageSize);
       return {
         orderCount: orders.length,
         blockedCount: blocked.length,
-        quantity: orders.reduce((total, entry) => total + entry.order.quantity, 0),
-        items: orders.map(({ order }) => order),
+        quantity: orders.reduce((total, order) => total + order.quantity, 0),
+        items,
         blocked,
-        nextOffset,
+        nextCursor: offset + pageSize < orders.length ? token(items[items.length - 1]!) : null,
       };
     },
     async select(access: Access, input: PickSelection) {
-      const { resolved } = await read(access, input.recordIds, 0);
+      const resolved = await read(access, input.recordIds);
       if (!resolved) return null;
       const { orders } = resolved;
       if (orders.length !== input.recordIds.length) return { error: "selection_unavailable" } as const;

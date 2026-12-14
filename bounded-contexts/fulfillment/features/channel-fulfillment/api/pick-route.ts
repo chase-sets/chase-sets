@@ -49,11 +49,16 @@ export function createChannelPickRoutes(reader: ReturnType<typeof createChannelP
     return next();
   });
   app.get("/ready", async (c) => {
-    const offset = Number(c.req.query("offset") ?? 0);
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > Number.MAX_SAFE_INTEGER - 50)
+    const cursor = c.req.query("cursor");
+    if (cursor !== undefined && !/^[a-f0-9]{64}$/.test(cursor))
       return c.json({ error: { code: "validation_failed" } }, 400);
-    const result = await reader.listReady(c.get("actor")!, offset);
+    const result = await reader.listReady(c.get("actor")!, cursor);
     if (!result) return c.json({ error: { code: "pick_sources_unavailable" } }, 503);
+    if ("error" in result)
+      return c.json(
+        { error: { code: result.error, message: t("fulfillment.features.channelFulfillment.picks.refresh") } },
+        409,
+      );
     return c.json(result);
   });
   app.post("/preview", async (c) => {

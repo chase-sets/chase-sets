@@ -417,7 +417,7 @@ const tcgplayerYugiohSingleCardProofDetail: TcgplayerAutomationProductDetail = {
   listings: 25,
 };
 
-const tcgplayerOnePieceSingleCardProofDetail: TcgplayerAutomationProductDetail = {
+export const tcgplayerOnePieceSingleCardProofDetail: TcgplayerAutomationProductDetail = {
   productTypeName: "Cards",
   rarityName: "Leader",
   sealed: false,

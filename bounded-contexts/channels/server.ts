@@ -3,7 +3,10 @@ export {
   parseEbayOAuthConfiguration,
   type EbayOAuthConfiguration,
 } from "./features/ebay-connection/domain/configuration";
-export { readReadyChannelPickSales } from "./features/order-fulfillment-observations/read-model/pick-sales";
+export {
+  listReadyChannelPickOrders,
+  readReadyChannelPickSales,
+} from "./features/order-fulfillment-observations/read-model/pick-sales";
 export { readAcceptedReadyToShipMembership } from "./features/order-fulfillment-observations/api/runtime";
 export {
   acceptedReadyToShipReferenceLimit,
