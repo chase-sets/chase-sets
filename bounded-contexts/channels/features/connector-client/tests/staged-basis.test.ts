@@ -11,9 +11,10 @@ const records = ["101,Near Mint,private-sentinel,3,0,1.15", "102,Near Mint,uncha
 let url: string;
 let body: string;
 let calls: string[];
+let status: number;
 const server = createServer((req, res) => {
   calls.push([req.method, req.url, req.headers.authorization, req.headers.cookie].join("|"));
-  res.writeHead(200, { "Content-Type": "text/csv" });
+  res.writeHead(status, { "Content-Type": "text/csv" });
   res.write(body);
   res.end();
 });
@@ -29,6 +30,7 @@ afterAll(async () => {
 
 async function fixture(rows = records) {
   calls = [];
+  status = 200;
   body = [header.join(","), ...rows].join("\r\n");
   const f = await floorFixture([1], ["read"]);
   const first = f.claim.operations[0]!;
@@ -94,15 +96,18 @@ async function fixture(rows = records) {
 describe("automatic Staged reservation preparation", () => {
   it("displays a scoped hold until the next successful poll, without pausing unrelated work", async () => {
     const f = backgroundFixture("paired-idle");
+    const stagedHold = {
+      heldListings: 1,
+      summary: "1 listing on hold. A listing isn't linked to TCGplayer yet.",
+      nextAction: null,
+    };
     vi.mocked(f.ports.transport.coordinate!).mockResolvedValueOnce({
       outcome: "ok",
-      stagedHold: "Staged SKU is not linked",
+      stagedHold,
     });
     await f.alarm("connector-work");
-    expect(await f.background.status()).toMatchObject({ state: "paired-idle", stagedHold: "Staged SKU is not linked" });
-    expect(f.ports.action.setTitle).toHaveBeenLastCalledWith(
-      expect.objectContaining({ stagedHold: "Staged SKU is not linked" }),
-    );
+    expect(await f.background.status()).toMatchObject({ state: "paired-idle", stagedHold });
+    expect(f.ports.action.setTitle).toHaveBeenLastCalledWith(expect.objectContaining({ stagedHold }));
     await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toBeUndefined();
   });
@@ -136,6 +141,17 @@ describe("automatic Staged reservation preparation", () => {
     expect(f.prepare).not.toHaveBeenCalled();
     expect(f.request).toHaveBeenCalledOnce();
   });
+  it("shows one recovery action on sign-in loss and makes no second request", async () => {
+    const f = await fixture();
+    status = 401;
+    expect((await f.run()).stagedHold).toEqual({
+      heldListings: 2,
+      summary: "2 listings on hold. TCGplayer needs you to sign in.",
+      nextAction: "Sign in to TCGplayer to resume syncing.",
+    });
+    expect(calls).toHaveLength(1);
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
   it("does not generate submissions for a matching basis", async () => {
     const f = await fixture(["101,Near Mint,ok,1,0,1", records[1]!]);
     await f.run();
@@ -164,24 +180,20 @@ describe("automatic Staged reservation preparation", () => {
     },
   );
   it.each([
-    ["absent", records.slice(0, 1), "Staged SKU is absent or ambiguous"],
-    ["pending", [records[0]!, "102,Near Mint,b,1,-1,1.00"], "Staged quantity changes are pending"],
-    ["nonmember pending", [...records, "103,Near Mint,c,1,1,1.00"], "Staged quantity changes are pending"],
-    [
-      "oversize",
-      [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"],
-      "Staged export exceeds the readback limit",
-    ],
+    ["absent", records.slice(0, 1), "couldn't match a listing"],
+    ["pending", [records[0]!, "102,Near Mint,b,1,-1,1.00"], "pending quantity changes"],
+    ["nonmember pending", [...records, "103,Near Mint,c,1,1,1.00"], "pending quantity changes"],
+    ["oversize", [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"], "too many inventory details"],
     [
       "too many rows",
       Array.from({ length: 513 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
-      "Staged export exceeds the readback limit",
+      "too many inventory details",
     ],
-    ["incomplete", records, "Staged export is incomplete or changed"],
-    ["schema", records, "Staged export is incomplete or changed"],
-    ["no proof", records, "Staged export is incomplete or changed"],
-    ["seller mismatch", records, "Staged listing or seller changed"],
-    ["desired changed", records, "Staged listing or seller changed"],
+    ["incomplete", records, "couldn't verify all"],
+    ["schema", records, "couldn't verify all"],
+    ["no proof", records, "couldn't verify all"],
+    ["seller mismatch", records, "seller or listing details changed"],
+    ["desired changed", records, "seller or listing details changed"],
   ] as const)("returns no partial run: %s", async (reason, rows, expected) => {
     const f = await fixture([...rows]);
     if (reason === "incomplete") f.proof.expectedRows++;
@@ -189,7 +201,7 @@ describe("automatic Staged reservation preparation", () => {
     if (reason === "no proof") f.settings.proof = null;
     if (reason === "seller mismatch") f.proof.pairingId = "other";
     if (reason === "desired changed") f.settings.staleAfterRead = true;
-    expect((await f.run()).stagedHold).toBe(expected);
+    expect((await f.run()).stagedHold).toMatchObject({ heldListings: 2, summary: expect.stringContaining(expected) });
     expect(calls).toEqual(["GET|/basis||"]);
     expect(f.prepare).not.toHaveBeenCalled();
     expect(f.dispatchOnce).not.toHaveBeenCalled();

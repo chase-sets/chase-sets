@@ -15,12 +15,14 @@ describe("extension-popup-less-contract", () => {
       pauseReason: null,
       pollWindowSeconds: 60,
       pollWindowClamped: false,
-      stagedHold: "Staged SKU is not linked",
+      stagedHold: { heldListings: 2, summary: "2 listings on hold.", nextAction: "Check your listings on TCGplayer." },
     } as const;
     await chromeAction().setBadge(status);
     await chromeAction().setTitle(status);
     expect(fixture.chrome.action.setBadgeText).toHaveBeenCalledExactlyOnceWith({ text: "!" });
-    expect(fixture.chrome.action.setTitle).toHaveBeenCalledExactlyOnceWith({ title: status.stagedHold });
+    expect(fixture.chrome.action.setTitle).toHaveBeenCalledExactlyOnceWith({
+      title: "2 listings on hold. Check your listings on TCGplayer.",
+    });
   });
   it.each([
     ["unpaired", ""],

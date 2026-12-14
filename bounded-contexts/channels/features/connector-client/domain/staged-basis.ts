@@ -23,16 +23,23 @@ export type StagedBasisReader = Readonly<{
   }> | null;
 }>;
 
-export type StagedHold =
-  | "Staged read unavailable"
-  | "Staged export exceeds the readback limit"
-  | "Staged export is incomplete or changed"
-  | "Staged batch exceeds the submission limit"
-  | "Staged SKU is not linked"
-  | "Staged SKU is absent or ambiguous"
-  | "Staged quantity changes are pending"
-  | "Staged price or quantity is invalid"
-  | "Staged listing or seller changed";
+const holds = {
+  unavailable: ["Chase Sets couldn't check TCGplayer inventory.", null],
+  signIn: ["TCGplayer needs you to sign in.", "Sign in to TCGplayer to resume syncing."],
+  overflow: ["There are too many inventory details to check safely.", null],
+  incomplete: ["Chase Sets couldn't verify all TCGplayer listings.", null],
+  batch: ["There are too many changes to send together safely.", null],
+  unlinked: ["A listing isn't linked to TCGplayer yet.", null],
+  absent: ["Chase Sets couldn't match a listing on TCGplayer.", "Check your listings on TCGplayer."],
+  pending: ["TCGplayer has pending quantity changes.", "Review pending changes on TCGplayer."],
+  invalid: ["A listing has an invalid price or quantity.", "Check your listing price and quantity."],
+  changed: ["The connected seller or listing details changed.", null],
+} as const;
+export type StagedHold = Readonly<{
+  heldListings: number;
+  summary: string;
+  nextAction: string | null;
+}>;
 
 type Target = Readonly<{
   operationId: string;
@@ -60,11 +67,17 @@ export type StagedBasisRun = Readonly<{
   composedRows: readonly Readonly<Record<string, string>>[];
 }>;
 
-type Held = Readonly<{ kind: "held"; reason: StagedHold }>;
-const held = (reason: StagedHold): Held => ({ kind: "held", reason });
-const changed = () => held("Staged listing or seller changed");
-const incomplete = () => held("Staged export is incomplete or changed");
-const overflow = () => held("Staged export exceeds the readback limit");
+type Held = Readonly<{ kind: "held"; reason: keyof typeof holds }>;
+const held = (reason: Held["reason"]): Held => ({ kind: "held", reason });
+const changed = () => held("changed");
+const incomplete = () => held("incomplete");
+const overflow = () => held("overflow");
+
+export function stagedHold(reason: Held["reason"], heldListings: number): StagedHold {
+  const [explanation, nextAction] = holds[reason];
+  const count = heldListings === 1 ? "1 listing" : `${heldListings} listings`;
+  return { heldListings, summary: `${count} on hold. ${explanation}`, nextAction };
+}
 
 type Ports = Readonly<{
   unit: OperationUnit;
@@ -104,7 +117,7 @@ async function current(ports: Ports) {
     body.maxRows > 500
   )
     return changed();
-  if (members.length > body.maxRows) return held("Staged batch exceeds the submission limit");
+  if (members.length > body.maxRows) return held("batch");
   if (!Array.isArray(body.members) || body.members.length !== members.length) return changed();
   const targets: Target[] = [];
   const links = new Set<string>();
@@ -134,8 +147,8 @@ async function current(ports: Ports) {
       row.desiredStateSequence !== String(member.desiredStateSequence)
     )
       return changed();
-    if (typeof row.externalListingId !== "string" || !row.externalListingId) return held("Staged SKU is not linked");
-    if (links.has(row.externalListingId)) return held("Staged SKU is absent or ambiguous");
+    if (typeof row.externalListingId !== "string" || !row.externalListingId) return held("unlinked");
+    if (links.has(row.externalListingId)) return held("absent");
     links.add(row.externalListingId);
     const listing =
       member.payload.kind === "draft" ? member.payload.draft : (member.payload.delist as ChannelListingDelistDirective);
@@ -151,7 +164,7 @@ async function current(ports: Ports) {
       quantity < 0 ||
       quantity > 1_000_000
     )
-      return held("Staged price or quantity is invalid");
+      return held("invalid");
     targets.push({
       operationId: member.operationId,
       attemptId: member.attemptId,
@@ -188,12 +201,16 @@ async function read(ports: Ports) {
     url.password ||
     url.hash
   )
-    return held("Staged read unavailable");
+    return held("unavailable");
   const response = await ports.request(
     new Request(url, { method: "GET", redirect: "error", cache: "no-store", signal: ports.signal }),
   );
   const { reservation } = ports.unit;
   const reader = response.body?.getReader();
+  if (response.status === 401) {
+    await reader?.cancel().catch(() => {});
+    return held("signIn");
+  }
   if (!reader) return incomplete();
   try {
     const proof = ports.reader.inspect(response.headers);
@@ -236,7 +253,7 @@ async function compose(
     return incomplete();
   const pre = parseTcgplayerStagedImportReadback(csv);
   if (pre.rows.length !== proof.expectedRows) return incomplete();
-  if (parsed.rows.some((row) => row.pendingQuantityDelta !== 0)) return held("Staged quantity changes are pending");
+  if (parsed.rows.some((row) => row.pendingQuantityDelta !== 0)) return held("pending");
   const links = new Map(
     parsed.rows.map((row) => [tcgplayerExternalListingId(row.externalKey, row.conditionText), row]),
   );
@@ -244,8 +261,8 @@ async function compose(
   const projections = [];
   for (const target of targets) {
     const row = links.get(target.externalListingId);
-    if (!row) return held("Staged SKU is absent or ambiguous");
-    if (row.priceAmountMinor === null) return held("Staged price or quantity is invalid");
+    if (!row) return held("absent");
+    if (row.priceAmountMinor === null) return held("invalid");
     const csvRow = {
       ...row.referenceColumns,
       "Add to Quantity": String(target.targetQuantity - row.totalQuantity),
@@ -297,6 +314,6 @@ export async function prepareStagedBasis(ports: Ports) {
     if (!same(first, await current(ports)) || !(await ports.fence()) || ports.signal.aborted) return changed();
     return result;
   } catch {
-    return held("Staged read unavailable");
+    return held("unavailable");
   }
 }

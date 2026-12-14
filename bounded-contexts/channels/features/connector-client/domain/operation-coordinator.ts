@@ -15,7 +15,7 @@ import {
   type StagedImportTiming,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
-import { prepareStagedBasis, type StagedHold, type StagedBasisRun } from "./staged-basis";
+import { prepareStagedBasis, stagedHold, type StagedHold, type StagedBasisRun } from "./staged-basis";
 import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
 import { createOperationJournal, type OperationJournal } from "../integrations/connector-indexeddb";
@@ -818,7 +818,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           state,
           state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
         );
-        return { ...reported, stagedHold: basis.reason };
+        return { ...reported, stagedHold: stagedHold(basis.reason, preparedMembers.length) };
       }
       run = basis.run;
     }

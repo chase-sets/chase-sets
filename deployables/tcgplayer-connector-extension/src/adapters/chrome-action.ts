@@ -19,7 +19,10 @@ export function chromeAction(): ConnectorBackgroundPorts["action"] {
       chrome.action.onClicked.addListener(chromeListener(listener));
     },
     setBadge: ({ state, stagedHold }) => chrome.action.setBadgeText({ text: stagedHold ? "!" : badges[state] }),
-    setTitle: ({ state, stagedHold }) => chrome.action.setTitle({ title: stagedHold ?? state }),
+    setTitle: ({ state, stagedHold }) =>
+      chrome.action.setTitle({
+        title: stagedHold ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ") : state,
+      }),
     openPage: async (url) => {
       await chrome.tabs.create({ url });
     },
