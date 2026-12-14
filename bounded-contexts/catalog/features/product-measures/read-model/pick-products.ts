@@ -1,4 +1,15 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { tcgplayerAutomationClientProviderProfile } from "../../source-observations/api/providers/tcgplayer/profiles";
+
+const conditionCodes = Object.fromEntries(
+  tcgplayerAutomationClientProviderProfile.selectedOptionMapping.dimensions
+    .filter((rule) => rule.dimensionKey === "condition")
+    .flatMap((rule) =>
+      rule.valueSynonyms.flatMap((group) =>
+        group.providerValues.map((value) => [value.toLowerCase(), group.optionKey]),
+      ),
+    ),
+);
 
 type PickProduct = Readonly<{ providerKey: string; sku: string; catalogItemId: string; productId: string }>;
 
@@ -7,9 +18,16 @@ type PickProduct = Readonly<{ providerKey: string; sku: string; catalogItemId: s
 export async function readChannelPickProducts(db: PgQueryable, products: readonly PickProduct[]) {
   if (!products.length) return [];
   const result = await db.query<
-    PickProduct & { condition: string; printing: string | null; language: string | null; imageUrl: string | null }
+    PickProduct & {
+      condition: string;
+      printing: string | null;
+      language: string | null;
+      imageUrl: string | null;
+      evidenceVersion: string | null;
+    }
   >(
     `SELECT requested.*, item.image_urls->>0 AS "imageUrl", opt.label AS condition,
+       CASE WHEN evidence.matches=1 THEN evidence.version END AS "evidenceVersion",
        CASE WHEN evidence.matches=1 THEN evidence.printing END AS printing,
        CASE WHEN evidence.matches=1 THEN evidence.language END AS language
      FROM jsonb_to_recordset($1::jsonb) AS requested("providerKey" text, sku text, "catalogItemId" text, "productId" text)
@@ -24,6 +42,8 @@ export async function readChannelPickProducts(db: PgQueryable, products: readonl
      JOIN catalog_dimension_options opt ON opt.dimension_id=dim.dimension_id AND opt.option_id=selection->>'optionId'
      LEFT JOIN LATERAL (
        SELECT count(*) AS matches,
+         max(jsonb_build_array(observation.observation_id, observation.source_record_hash,
+           observation.source_mapping_fingerprint)::text) AS version,
          max(nullif(btrim(facts.sku->>'variant'),'')) FILTER (WHERE jsonb_typeof(facts.sku->'variant')='string') AS printing,
          max(nullif(btrim(facts.sku->>'language'),'')) FILTER (WHERE jsonb_typeof(facts.sku->'language')='string') AS language
        FROM catalog_external_catalog_item_references source
@@ -34,10 +54,11 @@ export async function readChannelPickProducts(db: PgQueryable, products: readonl
        WHERE source.catalog_item_id=product.catalog_item_id AND source.provider_key=ref.provider_key
          AND source.external_key='product:' || (observation.source_payload->>'productId')
          AND observation.status='promoted' AND facts.sku->>'sku'=requested.sku
-         AND lower(btrim(facts.sku->>'condition'))=lower(btrim(opt.label))
+         AND source.provider_key='tcgplayer'
+         AND ($2::jsonb->>lower(btrim(facts.sku->>'condition')))=opt.code
      ) AS evidence ON true
      WHERE dim.key='condition' AND btrim(opt.label)<>''`,
-    [JSON.stringify(products)],
+    [JSON.stringify(products), JSON.stringify(conditionCodes)],
   );
   return result.rows.map((row) => ({
     ...row,

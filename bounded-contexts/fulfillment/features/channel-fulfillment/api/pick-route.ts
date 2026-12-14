@@ -50,7 +50,7 @@ export function createChannelPickRoutes(reader: ReturnType<typeof createChannelP
   });
   app.get("/ready", async (c) => {
     const cursor = c.req.query("cursor");
-    if (cursor !== undefined && !/^[a-f0-9]{64}$/.test(cursor))
+    if (cursor !== undefined && !/^[a-f0-9]{128}$/.test(cursor))
       return c.json({ error: { code: "validation_failed" } }, 400);
     const result = await reader.listReady(c.get("actor")!, cursor);
     if (!result) return c.json({ error: { code: "pick_sources_unavailable" } }, 503);

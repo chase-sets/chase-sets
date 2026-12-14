@@ -7,7 +7,13 @@ type SaleLine = Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "e
   >;
 export type PickProduct = Readonly<{ providerKey: string; sku: string; catalogItemId: string; productId: string }>;
 export type PickVariant = PickProduct &
-  Readonly<{ condition: string; printing: string | null; language: string | null; imageUrl?: string | null }>;
+  Readonly<{
+    condition: string;
+    printing: string | null;
+    language: string | null;
+    imageUrl?: string | null;
+    evidenceVersion?: string | null;
+  }>;
 
 export type ChannelPickPorts = Readonly<{
   channelPickReadyResolver: (
@@ -45,7 +51,7 @@ export type PickAllocation = ReadyPickOrder &
     inventoryItemId: string;
     refusedQuantity: number;
   }>;
-export type ChannelPickRow = PickVariant &
+export type ChannelPickRow = Omit<PickVariant, "evidenceVersion"> &
   PickCount &
   Readonly<{
     storageLocationId: string;

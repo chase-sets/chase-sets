@@ -1,4 +1,5 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import { projectPickSummary } from "../../channel-fulfillment/read-model/pick-projection";
 
 const fulfillmentShipmentLinePackingConfirmedQuantityBackfillSql = `UPDATE fulfillment_shipment_line_pages
 SET packing_confirmed_quantity = quantity
@@ -667,5 +668,13 @@ export const fulfillmentShipmentSchemaMigrations: readonly BcSchemaMigration[] =
     migrationId: "20260906_fulfillment_shipment_cancellation_conflicts",
     description: "Create the keyed Shipment conflict set used by cancellation-race attention and resolution.",
     statements: [fulfillmentShipmentConflictPagesTableSql],
+  },
+  {
+    migrationId: "20261214_fulfillment_channel_pick_summary",
+    description: "Project only address-free order and line facts for the location-scoped pick queue.",
+    statements: [
+      "ALTER TABLE fulfillment_channel_fulfillment_record_tenant_resolutions ADD COLUMN IF NOT EXISTS pick_summary jsonb",
+      projectPickSummary(false),
+    ],
   },
 ];

@@ -8,6 +8,7 @@ import type { ChannelPickList, ChannelPickPorts } from "../api/pick-contract";
 import { createChannelPickRoutes } from "../api/pick-route";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers } from "../integrations/observations";
+import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import { createChannelPickReader } from "../read-model/pick-orders";
 import { accepted, largeObservation, ports } from "./fixtures";
 
@@ -52,6 +53,39 @@ function setup() {
   const candidates: ChannelOrderFulfillmentAcceptedPayload[] = [];
   const query = vi.fn(async (_sql: string, values: readonly unknown[]) => {
     const [seller, requested] = values as [string, string[]];
+    if (_sql.includes("pick_summary AS summary")) {
+      const events = await store.readAll();
+      const scope = values[2] as string[] | null;
+      return {
+        rows:
+          seller !== actor.accountId
+            ? []
+            : ids.flatMap((id) => {
+                const history = events.filter(
+                  (event) => event.streamId === "fulfillment.channel-fulfillment-record-" + id,
+                );
+                if (!requested.includes(id) || history.some((event) => event.eventType.endsWith(".dispatched")))
+                  return [];
+                const record = readChannelRecordSnapshot(
+                  history,
+                ) as import("@chase-sets/event-core/public-event-payloads").ChannelFulfillmentRecordSnapshot;
+                if (scope && record.lines.some((line) => !scope.includes(line.storageLocationId))) return [];
+                return [
+                  {
+                    summary: {
+                      recordId: id,
+                      connectionId: record.connectionId,
+                      providerKey: record.providerKey,
+                      externalOrderReference: record.externalOrderReference,
+                      orderedAt: record.orderedAt,
+                      lines: record.lines,
+                      packageId: record.exceptions.length ? null : record.packagePlan.packages[0]?.packageId,
+                    },
+                  },
+                ];
+              }),
+      };
+    }
     return {
       rows:
         seller !== actor.accountId
@@ -306,6 +340,35 @@ describe("seller channel picks", () => {
     });
   });
 
+  it("requires a fresh count after missing, corrected, or re-promoted SKU evidence", async () => {
+    const { accept, products, preview } = setup();
+    const recordIds = [await accept()];
+    const read = async (printing: string | null, evidenceVersion: string, old?: string) => {
+      products.mockImplementationOnce(async (inputs) =>
+        inputs.map((product) => ({
+          ...product,
+          condition: "Near Mint",
+          printing,
+          language: "English",
+          evidenceVersion,
+        })),
+      );
+      const counts = old ? [{ rowId: old, pickedQuantity: 2, shortageQuantity: 0 }] : [];
+      const response = await preview({ recordIds, counts });
+      expect(response.status).toBe(200);
+      return (await response.json()) as ChannelPickList;
+    };
+    const unknown = await read(null, "unknown");
+    const normal = await read("Normal", "v1", unknown.rows[0]!.rowId);
+    const foil = await read("Foil", "v1", normal.rows[0]!.rowId);
+    const refreshed = await read("Foil", "v2", foil.rows[0]!.rowId);
+    for (const list of [normal, foil, refreshed]) {
+      expect(list).toMatchObject({ pickedQuantity: 0, readyToPack: false });
+      expect(list.rows[0]).not.toHaveProperty("evidenceVersion");
+    }
+    expect(await read("Foil", "v2", refreshed.rows[0]!.rowId)).toMatchObject({ pickedQuantity: 2, readyToPack: true });
+  });
+
   it("counts and pages only eligible work across more than one batch without revealing hidden counts", async () => {
     const { accept, reader } = setup();
     for (let i = 0; i < 51; i++) await accept({ ...accepted, externalOrderReference: "batch-" + i });
@@ -328,6 +391,35 @@ describe("seller channel picks", () => {
         blockedCount: 0,
         nextCursor: null,
       });
+  });
+
+  it("binds the cursor to the seller and scope, caps blocker detail and never replays streams for totals", async () => {
+    const { accept, reader, store, query, products } = setup();
+    const scoped = { ...actor, locationScope: ["loc_1"] };
+    for (let i = 0; i < 101; i++)
+      await accept({
+        ...accepted,
+        externalOrderReference: "zone-" + i,
+        lines: [{ ...accepted.lines[0]!, storageLocationId: i < 10 ? "loc_2" : "loc_1" }],
+      });
+    products.mockImplementation(async (inputs) =>
+      inputs.map((product) => ({ ...product, condition: "Near Mint", printing: null, language: null })),
+    );
+    const replay = vi.spyOn(store, "readStream");
+    const page = await reader.listReady(scoped);
+    if (!page || "error" in page || !page.nextCursor) throw new Error("Missing page boundary");
+    expect(page).toMatchObject({ orderCount: 91, blockedCount: 91, quantity: 182 });
+    expect(page.items).toHaveLength(50);
+    expect(page.blocked).toHaveLength(50);
+    expect(query).toHaveBeenCalledTimes(1);
+    for (const other of [
+      { ...scoped, locationScope: ["loc_1", "loc_2"] },
+      { ...scoped, accountId: "other" },
+    ])
+      expect(await reader.listReady(other, page.nextCursor)).toEqual({ error: "selection_unavailable" });
+    expect(await reader.listReady(scoped, "a".repeat(128))).toEqual({ error: "selection_unavailable" });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(replay).not.toHaveBeenCalled();
   });
 
   it("puts an eligible multipart record on the first visible page after fifty dispatched orders", async () => {

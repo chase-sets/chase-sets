@@ -104,6 +104,34 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     ]);
     await pool.query("UPDATE catalog_source_observations SET status='changed' WHERE observation_id='pick-proof'");
     expect(await read()).toMatchObject([{ ...product, printing: null, language: null }]);
+    const playedOptions = [
+      {
+        dimensionId: catalogSeedIds.dimensions.form.dimensionId,
+        optionId: catalogSeedIds.dimensions.form.optionIds.raw,
+      },
+      {
+        dimensionId: catalogSeedIds.dimensions.condition.dimensionId,
+        optionId: catalogSeedIds.dimensions.condition.optionIds.excellent,
+      },
+    ];
+    const played = await pool.query<{ product_id: string }>(
+      `SELECT product_id FROM catalog_resolved_product_measures
+       WHERE catalog_item_id=$1 AND selected_options @> $2::jsonb AND $2::jsonb @> selected_options`,
+      [catalogItemId, JSON.stringify(playedOptions)],
+    );
+    expect(played.rows).toHaveLength(1);
+    await pool.query(
+      `INSERT INTO catalog_external_product_references (provider_key, external_key, catalog_item_id, selected_options)
+       VALUES ('tcgplayer','sku:900987651',$1,$2::jsonb)`,
+      [catalogItemId, JSON.stringify(playedOptions)],
+    );
+    await pool.query(
+      `UPDATE catalog_source_observations SET status='promoted',source_payload=$1::jsonb WHERE observation_id='pick-proof'`,
+      [JSON.stringify({ ...fixture, skus: [{ ...fixture.skus[0], sku: 900987651, condition: "Lightly Played" }] })],
+    );
+    expect(
+      await readChannelPickProducts(pool, [{ ...product, productId: played.rows[0]!.product_id, sku: "900987651" }]),
+    ).toMatchObject([{ condition: "Excellent", printing: "Normal", language: "English" }]);
   });
 
   async function historicalMigrationFixture() {

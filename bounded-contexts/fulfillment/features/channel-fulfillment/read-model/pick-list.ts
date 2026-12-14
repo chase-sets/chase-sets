@@ -38,12 +38,25 @@ function compare(left: ChannelPickRow, right: ChannelPickRow) {
   );
 }
 
+export function variantBlock(product: PickVariant) {
+  return product.printing && product.language
+    ? null
+    : {
+        reason: product.printing
+          ? t("fulfillment.features.channelFulfillment.picks.unknownLanguage")
+          : product.language
+            ? t("fulfillment.features.channelFulfillment.picks.unknownPrinting")
+            : t("fulfillment.features.channelFulfillment.picks.unknownBoth"),
+        nextAction: t("fulfillment.features.channelFulfillment.picks.verify"),
+      };
+}
+
 export function consolidatePicks(
   orders: readonly PickOrder[],
   counts: readonly PickCount[],
   detail?: string,
 ): ChannelPickList | null {
-  const remaining = new Map(counts.map((count) => [count.rowId, count]));
+  const remaining = new Map(counts.map((count) => [count.rowId.slice(0, 32), count]));
   if (!orders.length || remaining.size !== counts.length) return null;
   const groups = new Map<string, PickLine[]>();
   for (const { lines } of orders) {
@@ -59,16 +72,24 @@ export function consolidatePicks(
     pickedQuantity = 0,
     shortageQuantity = 0;
   for (const [key, group] of groups) {
-    const { allocation: first, ...product } = group[0]!;
+    const { allocation: first, evidenceVersion, ...product } = group[0]!;
     const allocations = [first, ...group.slice(1).map((line) => line.allocation)];
     const required = allocations.reduce((sum, entry) => sum + entry.quantity, 0);
     const refused = allocations.reduce((sum, entry) => sum + entry.refusedQuantity, 0);
     // Counts belong to this exact work, not to a SKU that may be picked again tomorrow.
-    const rowId = createHash("sha256")
+    const work = createHash("sha256")
       .update(JSON.stringify([key, allocations]))
-      .digest("hex");
-    const count = remaining.get(rowId);
-    remaining.delete(rowId);
+      .digest("hex")
+      .slice(0, 32);
+    const version = createHash("sha256")
+      .update(JSON.stringify([product.condition, product.printing, product.language, evidenceVersion]))
+      .digest("hex")
+      .slice(0, 32);
+    const rowId = work + version;
+    // Preserve unchanged rows, but require a fresh count for a corrected or newly verified SKU.
+    const previous = remaining.get(work);
+    const count = previous?.rowId === rowId ? previous : undefined;
+    remaining.delete(work);
     const picked = count?.pickedQuantity ?? 0;
     const short = count?.shortageQuantity ?? refused;
     if (
@@ -82,17 +103,7 @@ export function consolidatePicks(
       return null;
     rows.push({
       ...product,
-      blocker:
-        product.printing && product.language
-          ? null
-          : {
-              reason: product.printing
-                ? t("fulfillment.features.channelFulfillment.picks.unknownLanguage")
-                : product.language
-                  ? t("fulfillment.features.channelFulfillment.picks.unknownPrinting")
-                  : t("fulfillment.features.channelFulfillment.picks.unknownBoth"),
-              nextAction: t("fulfillment.features.channelFulfillment.picks.verify"),
-            },
+      blocker: variantBlock(product),
       rowId,
       ...(detail === "all" || detail === rowId ? { allocations } : {}),
       shortage: short

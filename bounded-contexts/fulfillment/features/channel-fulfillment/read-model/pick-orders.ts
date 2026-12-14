@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { readyQueue, type PickAccess as Access } from "./pick-queue";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
@@ -10,11 +10,9 @@ import { channelFulfillmentRecordId } from "../domain/record";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import { consolidatePicks, productKey, type PickLine, type PickOrder } from "./pick-list";
 
-type Access = Readonly<{ accountId: string; locationScope?: readonly string[] }>;
 type Authority = Readonly<{ channel_fulfillment_record_id: string; tenant_id: string }>;
 type Ports = Partial<ChannelPickPorts & ChannelPackagePlanPorts>;
 type Store = Pick<EventStore, "readStream">;
-const pageSize = 50;
 
 async function readRecord(store: Store, access: Access, authority: Authority) {
   const id = authority.channel_fulfillment_record_id;
@@ -198,33 +196,7 @@ export function createChannelPickReader(db: PgQueryable, store: Store, ports: Po
     return resolveOrders(records, access.accountId, ports);
   }
   return {
-    async listReady(access: Access, cursor?: string) {
-      if (!ports.channelPickReadyResolver) return null;
-      const ready = access.locationScope?.length === 0 ? [] : await ports.channelPickReadyResolver(access.accountId);
-      const ids = ready.map((identity) => channelFulfillmentRecordId({ ...identity, accountId: access.accountId }));
-      const orders: ReadyPickOrder[] = [];
-      const blocked: PickBlock[] = [];
-      // Only current Ready to Ship identities enter this fold; bound snapshots and product
-      // lookups per batch, then paginate visible work, never the seller's history.
-      for (let start = 0; start < ids.length; start += pageSize) {
-        const result = await read(access, ids.slice(start, start + pageSize));
-        if (!result) return null;
-        orders.push(...result.orders.map((entry) => entry.order));
-        blocked.push(...result.blocked);
-      }
-      const token = (order: ReadyPickOrder) => createHash("sha256").update(order.recordId).digest("hex");
-      const offset = cursor ? orders.findIndex((order) => token(order) === cursor) + 1 : 0;
-      if (cursor && !offset) return { error: "selection_unavailable" } as const;
-      const items = orders.slice(offset, offset + pageSize);
-      return {
-        orderCount: orders.length,
-        blockedCount: blocked.length,
-        quantity: orders.reduce((total, order) => total + order.quantity, 0),
-        items,
-        blocked,
-        nextCursor: offset + pageSize < orders.length ? token(items[items.length - 1]!) : null,
-      };
-    },
+    listReady: (access: Access, cursor?: string) => readyQueue(db, ports, access, cursor),
     async select(access: Access, input: PickSelection) {
       const resolved = await read(access, input.recordIds);
       if (!resolved) return null;
