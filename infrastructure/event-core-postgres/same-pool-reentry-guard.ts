@@ -144,20 +144,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
     issue: reentryIssue,
   },
   {
-    sites: [{ path: "bounded-contexts/inventory/features/import-batches/tests/issue-9503-c51b-atomic-row.db.test.ts" }],
-    reason:
-      "Test harness: the fixture injects the Inventory pool as the import runtime's db, where production uses " +
-      "mutations.db, which routes to the held client.",
-    issue: reentryIssue,
-  },
-  {
-    sites: [{ path: "bounded-contexts/ordering/features/orders/api/order-capacity.db.test.ts" }],
-    reason:
-      "Test harness: the test's seller reconcile callback drops the compensation transaction's client, which " +
-      "production passes through reconcileAndSignalSellerCapacity.",
-    issue: reentryIssue,
-  },
-  {
     sites: [
       { path: "bounded-contexts/discovery/tests/acceptance/marketplace-search.test.ts" },
       {
