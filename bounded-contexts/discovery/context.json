@@ -860,7 +860,7 @@
         "readModelTables": ["discovery_saved_list_picker"],
         "transientRecovery": {
           "kinds": ["pending-projection", "refreshable-catching-up"],
-          "behavior": "The Saved List commit retains an opaque platform token in the picker component state; the next picker preparation resolves it and forwards only the Collections receipt to Discovery's exact picker dependency."
+          "behavior": "The Saved List commit returns an opaque platform token; the next recent-lists read that carries it resolves the token and forwards only the Collections receipt to Discovery's exact picker dependency."
         }
       },
       "proof": {

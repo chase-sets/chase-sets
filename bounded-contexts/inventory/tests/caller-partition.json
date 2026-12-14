@@ -39,6 +39,14 @@
     "consumer": "not Inventory",
     "status": "unrelated"
   },
+  "bounded-contexts/discovery/features/search/ui/header-search.tsx": {
+    "families": ["item-read"],
+    "authority": "not Inventory: browser storage",
+    "attempt": "not applicable",
+    "read": "browser storage.getItem",
+    "consumer": "not Inventory",
+    "status": "unrelated"
+  },
   "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts": {
     "families": ["item-read"],
     "authority": "not Inventory: browser storage",
