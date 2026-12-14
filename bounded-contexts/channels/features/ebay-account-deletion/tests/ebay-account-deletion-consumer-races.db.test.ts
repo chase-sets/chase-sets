@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { consumerFixture, owner, context, signal } from "./consumer-db-support";
-import { withConfigurationEpochTransaction } from "@chase-sets/event-core-postgres";
+import { withConfigurationEpochTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
 import { hashOAuthState } from "../../ebay-connection/domain/oauth";
+import { createEbayAccountDeletionConsumer } from "../api/consumer";
 import { createEbayReceiptExpiryRunner } from "../api/expiry-runner";
 import { createEbayReceiptExpiryStore } from "../read-model/expiry";
 
@@ -187,7 +188,82 @@ describe("ebay-account-deletion-consumer-races", () => {
     expect(await f.consumer(f.runtime()).consume("synthetic-notice")).toBe(0);
     expect(await f.completions()).toHaveLength(1);
     expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+    expect(await leases()).toEqual([]);
   });
+  // Channels' PgBouncer pool has one server backend, where a session advisory lock is reentrant for every caller.
+  it("excludes a concurrent consumer on one shared backend without holding it through remote work", async () => {
+    const r = f.runtime();
+    await f.connect(r);
+    await f.record();
+    const client = await f.db().connect();
+    try {
+      const shared: PgTransactionalPool = {
+        query: ((sql: string, values?: readonly unknown[]) =>
+          client.query(sql, values)) as PgTransactionalPool["query"],
+        connect: async () => {
+          throw new Error("The consumer checked out a dedicated session.");
+        },
+      };
+      const consumer = () =>
+        createEbayAccountDeletionConsumer({
+          db: shared,
+          connectionEpochs: createConnectionEpochs(f.db()),
+          ebayConnection: r.service,
+          connectorFeed: r.feed,
+          context,
+        });
+      const entered = signal(),
+        release = signal();
+      vi.mocked(r.provider.revoke).mockImplementation(async () => {
+        entered.resolve();
+        await release.promise;
+        return 200;
+      });
+      const first = consumer().consume("synthetic-notice");
+      await entered.promise;
+      try {
+        expect(await leases()).toEqual([{ lease_key: "synthetic-notice" }]);
+        expect(await consumer().consume("synthetic-notice")).toBe(0);
+      } finally {
+        release.resolve();
+      }
+      expect(await first).toBe(1);
+      expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+      expect(await f.completions()).toHaveLength(1);
+      expect(await leases()).toEqual([]);
+    } finally {
+      client.release();
+    }
+  });
+  it("waits out the lease of a crashed consumer, then acts once", async () => {
+    const r = f.runtime();
+    await f.connect(r);
+    await f.record();
+    await f.db().query(
+      `INSERT INTO channels_ebay_account_deletion_leases (lease_key,holder_id,expires_at)
+        VALUES ('synthetic-notice','crashed-consumer',clock_timestamp()+interval '1 hour')`,
+    );
+    try {
+      expect(await f.consumer(r).consume("synthetic-notice")).toBe(0);
+      expect(r.provider.revoke).not.toHaveBeenCalled();
+      expect(await f.completions()).toEqual([]);
+      await f
+        .db()
+        .query("UPDATE channels_ebay_account_deletion_leases SET expires_at=clock_timestamp()-interval '1 second'");
+      expect(await f.consumer(r).consume("synthetic-notice")).toBe(1);
+      expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+      expect(await leases()).toEqual([]);
+    } finally {
+      await f.db().query("DELETE FROM channels_ebay_account_deletion_leases");
+    }
+  });
+  async function leases() {
+    return (
+      await f
+        .db()
+        .query<{ lease_key: string }>("SELECT lease_key FROM channels_ebay_account_deletion_leases ORDER BY lease_key")
+    ).rows;
+  }
   it("rechecks unmatched receipts and catches a later seller before expiry", async () => {
     const r = f.runtime();
     await f.record();
