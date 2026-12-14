@@ -144,6 +144,18 @@ While the host is native, the worker refuses rebuild, context rebuild and blocke
 
 Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
 
+### Native Discovery Search On Staging
+
+Staging also hands the Discovery search-item projection (`discovery-search-item-projection`) to the same host with `WORKER_DISCOVERY_SEARCH_HOST=native` (rendered from `doksStagingWorkerSearchHostEnv`). The selector requires `WORKER_DISCOVERY_CATEGORY_HOST=native`. Search passes run on the host's second socket under the category host's admission, so they add no database sessions. Production keeps search on the TypeScript runner until the staging soak is recorded on the cutover issue.
+
+After each staging deploy that changes it, check by hand:
+
+1. Logs carry no `discovery-search-host.boot_refused`, `pass_unconfirmed` or `drain_unconfirmed`. A `boot_refused` means the TypeScript runner kept search while category stays native; treat it as a failed smoke.
+2. In the control database the `discovery-search-item-projection` status snapshot is owned by a `native-search-…` owner, and the search checkpoint keeps advancing with the category checkpoint.
+3. Pass durations stay well inside the host's 75 s pass limit, including pages that start a large cascade.
+
+Hand search back with `WORKER_DISCOVERY_SEARCH_HOST=off` (the category host stays native), as for the category host above. While search is native the worker refuses search rebuilds; hand back before rebuilding.
+
 ## Ledger Maintenance
 
 Workers run `projection-ledger-compaction` as a separate maintenance runner. It removes applied ledger rows older than the durable checkpoint safety window and should not be run inline with event application.
