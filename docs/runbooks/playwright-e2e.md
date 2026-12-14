@@ -8,12 +8,11 @@ The Playwright e2e layer exists to catch composition and wiring failures that on
 
 ## Suite coverage
 
-The lane runs by tag (`scripts/e2e-suites.mjs` maps each suite id to a `@tag`; `scripts/run-e2e-suite.mjs` invokes `playwright test --grep`). Playwright auto-discovers any spec under `deployables/corten-pilot/e2e/admin/**/*.spec.ts` via the `admin-web-chromium` project `testMatch` glob (the project name predates the Corten admin), so a new admin spec joins the PR lane purely by carrying an existing suite tag -- no config change. That auto-discovery does not extend to `deployables/corten-pilot/e2e/public/**` (see Public specs below). Change-scope selection (`e2eSuiteIdsForChangedFile`) decides _whether_ e2e runs and _which_ suites, keyed off route-file globs.
+The named suites in `scripts/e2e-suites.mjs` are command suites (agent apps, the MCP SDK journey and the TCGplayer extensions) that `scripts/run-e2e-suite.mjs` runs. Change-scope selection (`e2eSuiteIdsForChangedFile`) decides _whether_ e2e runs and _which_ suites, keyed off path globs.
 
 The marketplace host is served by the Corten marketplace, so the marketplace has no named suite. Its browser coverage is the required `Corten Marketplace Browser Tests` job in `platform-pr.yml`, which runs the kept specs under `deployables/corten-pilot/e2e/` by path. Change scope selects it (`corten_marketplace_browser_required`) for the pilot's marketplace paths and for the Bounded Context, route and spec ownership that used to select a marketplace suite (`cortenMarketplaceBrowserOwnership()` in `scripts/e2e-suites.mjs`). The `@marketplace-*` tags left in those specs are labels only; nothing greps for them.
 
-- `catalog_admin_integrations` (`@catalog-admin-integrations`): the Corten admin's catalog integration workbench.
-- `catalog_admin_modeling` (`@catalog-admin-modeling`): the Corten admin's catalog model authoring surfaces, including Dimensions list/detail navigation and create-dialog affordances.
+The admin host is served by the Corten admin, so the admin has no named suite either. Its browser coverage is the required `Corten Admin Browser Tests` job in `platform-pr.yml`, which runs the kept specs under `deployables/corten-pilot/e2e/admin/` by path (`CHASE_SETS_BROWSER_E2E_SYSTEM=corten-admin`) through the `admin-web-chromium` Playwright project (the name predates the Corten admin). Change scope selects it (`corten_admin_browser_required`) for the pilot's admin paths, the Bounded Context and route ownership that used to select an admin suite, and seed changes in the contexts those specs read. A new admin spec joins the job by being added to its path list. The `@catalog-admin-*` and `@admin-*` tags left in those specs are labels only.
 
 ### Public specs
 
@@ -35,18 +34,18 @@ pnpm run test:e2e:install
 pnpm run test:e2e
 ```
 
-The Playwright config starts `pnpm run dev:browser-e2e` when the sandbox server is not already running. That command boots platform API, platform worker, admin web, and marketplace web for the current worktree. It does not boot public-web: the local browser E2E system has no public-web host, so public-web specs cannot run in this mode -- use a deployed target instead.
+The Playwright config starts `pnpm run dev:browser-e2e` when the sandbox server is not already running. That command boots platform API, platform worker and the Corten admin (`browser-e2e-corten-admin`) for the current worktree; build the admin binary first with `cargo build -p corten-pilot-admin` in `deployables/corten-pilot`. It does not boot the Corten public app, so public specs cannot run in this mode -- use a deployed target instead.
 
 Run one or more named suites with a comma-separated list:
 
 ```powershell
-pnpm run test:e2e:suite marketplace_browse,marketplace_account
+pnpm run test:e2e:suite agent_apps
 ```
 
-Admin suites are selected the same way:
+Run kept admin specs by path against the Corten admin:
 
 ```powershell
-pnpm run test:e2e:suite catalog_admin_integrations
+pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts
 ```
 
 Reports and failure artifacts are written under ignored `artifacts/playwright/` folders for local diagnosis. Raw

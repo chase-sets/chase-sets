@@ -1157,7 +1157,7 @@
         "description": "The admin API-key detail rotate action returns the replacement plaintext secret as same-page action data exactly once, with API-key id and prefix, instead of redirecting or re-fetching the secret."
       },
       "proof": {
-        "authoritativeResponse": "bounded-contexts/identity/features/api-keys/api/route.ts rotates and hashes the secret in one request, stores only the hash, and returns the plaintext only in the rotate response; bounded-contexts/identity/routes/admin/api-keys-detail.tsx passes that response through as transient action data.",
+        "authoritativeResponse": "bounded-contexts/identity/features/api-keys/api/route.ts rotates and hashes the secret in one request, stores only the hash, and returns the plaintext only in the rotate response; the Corten admin's rotate-api-key intent (deployables/corten-pilot/admin/src/access/account.rs) renders that response once on the account page (deployables/corten-pilot/admin/src/access/views/account_page.rs) without storing it.",
         "tests": [
           "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts",
           "bounded-contexts/identity/tests/admin-detail-page.test.tsx"

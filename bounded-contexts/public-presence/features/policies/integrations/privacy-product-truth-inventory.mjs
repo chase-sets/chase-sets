@@ -246,7 +246,7 @@ function createModuleResolver(trackedPaths, workspacePackages) {
       if (!subpath.startsWith(prefix) || !subpath.endsWith(suffix)) continue;
       const star = subpath.slice(prefix.length, subpath.length - suffix.length);
       const target = pickExportTarget(value);
-      if (target !== null) return target.replace("*", star);
+      if (target !== null) return target.replaceAll("*", star);
     }
     return null;
   };

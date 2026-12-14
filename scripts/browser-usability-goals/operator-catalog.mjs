@@ -175,7 +175,7 @@ export default {
         "active-profile":
           "The tcgdex entry of catalogProviderIntegrationProfileVersions in bounded-contexts/catalog/features/source-observations/api/providers/registry.ts (profileVersion 2026.06.03, active), seeded by seedCatalogProviderIntegrationProfileVersions.",
         readiness:
-          "Provider readiness in the provider-detail read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/provider-detail-loader.ts).",
+          "Provider readiness in the provider-detail read model the Corten admin renders (deployables/corten-pilot/admin/src/catalog/provider.rs).",
       },
       routes: {},
       paths: ["bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/provider-detail/"],
@@ -190,12 +190,12 @@ export default {
       checks: ["kill-switches", "rollout-mode", "current-location", "job-status"],
       oracle: {
         "kill-switches":
-          "importKillSwitchActive and promotionKillSwitchActive in the governance controls read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/governance-loader.ts).",
+          "importKillSwitchActive and promotionKillSwitchActive in the governance controls read model the Corten admin renders (deployables/corten-pilot/admin/src/catalog/integrations.rs).",
         "rollout-mode": "rolloutMode.state in the same governance controls read model.",
         "current-location":
-          "The canonical Settings child renders the identical governance surface; the governance path is a retained alias (bounded-contexts/catalog/routes/admin/integrations-settings.tsx). Confirm the participant ended on the Settings child, not only the alias.",
+          "The canonical Settings child renders the identical governance surface; the governance path is a retained alias (the /catalog/integrations/settings and /catalog/integrations/governance routes in deployables/corten-pilot/admin/src/catalog/integrations.rs). Confirm the participant ended on the Settings child, not only the alias.",
         "job-status":
-          "import-job-progress-summary in the health read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/health-loader.ts); the bootstrap seed runs no import job.",
+          "import-job-progress-summary in the health read model (the /catalog/integrations/health route in deployables/corten-pilot/admin/src/catalog/integrations.rs); the bootstrap seed runs no import job.",
       },
       routes: {},
       paths: [
@@ -215,7 +215,7 @@ export default {
       checks: ["sign-in-form", "no-credential-submitted"],
       oracle: {
         "sign-in-form":
-          "The catalog-admin sign-in route re-exports the shared access sign-in form (bounded-contexts/auth/routes/catalog-admin/sign-in.tsx); compare the reported fields and options against that form.",
+          "The Corten admin renders the sign-in form (deployables/corten-pilot/admin/src/sign_in.rs); compare the reported fields and options against that form.",
         "no-credential-submitted":
           "The action recorder shows no text typed into a password or code field and no form submit; a clean-route revisit confirms the session is still signed out.",
       },

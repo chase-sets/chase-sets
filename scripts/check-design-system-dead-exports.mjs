@@ -154,7 +154,8 @@ const retiredConsumerZeroConsumerExports = ["OrderProtectionBadge", "TrustBadge"
 }));
 
 // admin-web's pages were these exports' only consumers; the Corten admin draws its own
-// markup. They are queued for deletion with the other React code admin-web reached.
+// markup. They are queued for deletion with the other React code admin-web reached
+// (https://github.com/chase-sets/chase-sets/issues/12102).
 const retiredAdminWebZeroConsumerExports = [
   "AccountMenu",
   "ActionBar",

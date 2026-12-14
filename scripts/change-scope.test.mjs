@@ -3113,6 +3113,22 @@ describe("change-scope", () => {
     expect(scope.cortenAdminBrowserRequired).toBe(true);
   });
 
+  it("selects the Corten admin browser job for a seed change in a context its kept specs read", () => {
+    for (const changedFile of [
+      "bounded-contexts/settlement/support/runtime-support/seed.ts",
+      "bounded-contexts/catalog/support/authoring-support/seed.ts",
+      "bounded-contexts/inventory/support/runtime-support/seed.ts",
+    ]) {
+      const scope = classifyChanges({ changedFiles: [changedFile] });
+      expect(scope.e2eSuiteIds, changedFile).toEqual([]);
+      expect(scope.cortenAdminBrowserRequired, changedFile).toBe(true);
+    }
+    expect(
+      classifyChanges({ changedFiles: ["bounded-contexts/discovery/support/runtime-support/seed.ts"] })
+        .cortenAdminBrowserRequired,
+    ).toBe(false);
+  });
+
   it("keeps docs and ordinary single-slice changes on the fast lane", () => {
     const docsScope = classifyChanges({
       changedFiles: ["docs/runbooks/integration-risk.md"],

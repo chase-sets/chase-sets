@@ -661,7 +661,17 @@ function selectionsForChangedFile(filePath) {
     /^infrastructure\/platform-runtime\/(?:mcp-widget-resources|public-product-urls|ucp-contracts)\.ts$/.test(
       normalized,
     );
-  return [...suites, ...(agentApps ? ["agent_apps"] : [])];
+  // The Corten admin's kept browser specs run against the seeded catalog, wallets and accounts, so a seed change
+  // in any context those specs read selects the admin browser job.
+  const seedFamily =
+    /^bounded-contexts\/(?:auth|catalog|checkout|commercial-terms|fulfillment|identity|inventory|marketplace|ordering|payments|platform-operations|pricing|settlement)\/support\/(?:runtime-support|authoring-support)\/seed\.ts$/.test(
+      normalized,
+    );
+  return [
+    ...suites,
+    ...(agentApps ? ["agent_apps"] : []),
+    ...(seedFamily && !suites.includes(adminBrowser) ? [adminBrowser] : []),
+  ];
 }
 
 export function e2eSuiteIdsForChangedFile(filePath) {

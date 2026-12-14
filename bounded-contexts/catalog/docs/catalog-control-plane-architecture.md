@@ -105,8 +105,7 @@ The daily route is the default and renders only the primary import-to-promotion 
 ### Source of truth
 
 - The surfaces, their path segments, and their workspaces are declared in `features/source-observations/ui/admin-control-plane/information-architecture.ts` as `CATALOG_CONTROL_PLANE_ROUTE_SURFACES`. Each workspace also carries a `routeSurface` field, and the IA↔render parity test (`information-architecture.test.ts`) asserts that every workspace belongs to exactly one surface and that every surface workspace is renderable.
-- The routes are registered as thin composition roots in the catalog deployable contribution (`context.json`, `deployableContributions[].routes`) with route IDs `integrations`, `integrations-governance`, `integrations-health`, and `provider-detail` (the v2 page, `providers/:providerKey`). The admin-web deployable resolves them through the established `resolveWebHostRouteConfigRecords` → `toRouteConfigEntry` framework (React Router v7), the same path each sibling catalog admin route uses.
-- The route files (`routes/admin/integrations*.tsx`) are thin roots: they re-export the loader/action and render `CatalogIntegrationsSurfaceRouteView` with their surface key. The shared shell lives in `features/source-observations/ui/workbench-shell.tsx`; the surface body composition lives in `integrations-surface-page.tsx`; the render registry lives in `workbench-workspace-renderers.tsx`.
+- The Corten admin serves these surfaces. `deployables/corten-pilot/admin/src/catalog/integrations.rs` routes `/catalog/integrations`, its `health` and `settings` children and the retained `governance` alias; `deployables/corten-pilot/admin/src/catalog/provider.rs` serves the provider detail page; `views/integrations_page.rs` renders them. admin-web, its thin route roots and the React loaders named in the table above were deleted, so the loader column records where each read model used to be composed.
 
 ### Section state vs route path
 
