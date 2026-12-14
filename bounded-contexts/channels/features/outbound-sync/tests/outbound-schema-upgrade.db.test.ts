@@ -54,6 +54,7 @@ describeDb("outbound-sync schema upgrades", () => {
       channel_outbound_operations: retained.channel_outbound_operations.map((row) => ({
         ...row,
         operation_origin: "desired-state",
+        staged_hold_count: 0,
       })),
     });
     const upgradedLedger = await outboundLedger();
