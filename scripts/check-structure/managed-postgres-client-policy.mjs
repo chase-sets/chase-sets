@@ -286,11 +286,11 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "a92830253437950ffab63cc1dba3ea1e993019b54242ee168f54daf4fb760c53",
+  manifest: "7bb55b0d712115177d722722ab04997d50e2ca940694b591f27128ffd8b55929",
   consumers: {
-    "src/bin/discovery-projections.rs": "98cc326457856e0a6c963b88ef4c351a10332670df17fcd9dfc0badeb7add4a6",
-    "src/projections/config.rs": "7171c6d6902992699925d640c60daca066032aded3e4c9750121cb260c70cb60",
-    "src/projections/tests.rs": "ef3ec728ddb9187ae807990107d5e25b96fd1bc548d8727fbdf5596c8b98ab95",
+    "src/bin/discovery-projections.rs": "6732d7bca8b8ed6188b083f1bd65fd2d306aff53585c1ef027d9c3e7ffb9da62",
+    "src/projections/config.rs": "faf70cb469261e76f48f7b8bcca99d1b5d371896e10091970cda69e21b0562e6",
+    "src/projections/tests.rs": "f48a4f05bf21388d0516d3a8c870baa38e1f8027af1aa99bfbf07090bcb9c834",
   },
 };
 const searchWriter = {
@@ -332,7 +332,7 @@ const searchWriter = {
     "examples/search_projection_runner_parity.rs": "c7477c52e80ef8c5ccbbfc40eb98f0f20834d324ceec19d45413348d3fcb22ad",
     "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
-    "src/postgres.rs": "7a96f030a05aa3c92658f04478bf6d4ab07e397a686446d491bbb80cdcb5c648",
+    "src/postgres.rs": "993c5d7e79c98a23436273a8a00ad1f325624edf1de70b64b998c93324ad783f",
     "src/postgres/statements.rs": "74a0d92a465ee1ec59080aa0dd6be81eae6c4080e0c696c5e8076c5c86332985",
   },
 };
@@ -366,28 +366,40 @@ function markRustBindings(files) {
   const owner = owners[0];
   owner.source.rustClass = "rust-validated-seam-owner";
   owner.file.rustClass = "rust-bound-manifest";
-  function boundWriter(binding, dependencyPattern, dependencyDir) {
+  function boundWriter(binding, ...dependencies) {
     const manifest = files.get(binding.dir + "/Cargo.toml");
     if (rustDigest(manifest) !== binding.manifest) return false;
-    const dependency = dependencyPattern.exec(manifest.text)?.[1];
     return (
-      dependency &&
-      path.posix.join(binding.dir, dependency) === dependencyDir &&
+      dependencies.every(([dependencyPattern, dependencyDir]) => {
+        const dependency = dependencyPattern.exec(manifest.text)?.[1];
+        return dependency && path.posix.join(binding.dir, dependency) === dependencyDir;
+      }) &&
       Object.entries({ ...binding.statements, ...binding.consumers }).every(
         ([target, digest]) => rustDigest(files.get(path.posix.join(binding.dir, target))) === digest,
       )
     );
   }
   if (
-    boundWriter(projectionRunner, /^chase-sets-managed-postgres = \{ path = "([^"]+)"/mu, owner.dir) &&
-    boundWriter(categoryWriter, /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir)
+    boundWriter(projectionRunner, [/^chase-sets-managed-postgres = \{ path = "([^"]+)"/mu, owner.dir]) &&
+    boundWriter(categoryWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
   ) {
     const writers = [projectionRunner, categoryWriter];
-    if (boundWriter(categoryHost, /^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir))
+    const searchBound = boundWriter(searchWriter, [
+      /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+      projectionRunner.dir,
+    ]);
+    if (searchBound) writers.push(searchWriter);
+    // The host runs both writers, so it binds only when each resolves exactly to its bound writer.
+    if (
+      searchBound &&
+      boundWriter(
+        categoryHost,
+        [/^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir],
+        [/^chase-sets-discovery-search-runner = \{ path = "([^"]+)"/mu, searchWriter.dir],
+        [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
+      )
+    )
       writers.push(categoryHost);
-    if (boundWriter(searchWriter, /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir)) {
-      writers.push(searchWriter);
-    }
     for (const binding of writers) {
       files.get(binding.dir + "/Cargo.toml").rustClass = "rust-bound-writer-manifest";
       for (const target of Object.keys(binding.consumers))

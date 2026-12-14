@@ -611,13 +611,13 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   function hostFiles() {
-    const files = writerFiles();
+    const files = searchWriterFiles();
     for (const path of [hostManifest, hostMain, hostConfig, hostTests])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
 
-  it("binds the exact worker host through the category writer, not another executable", () => {
+  it("binds the exact worker host through both Discovery writers, not another executable", () => {
     const files = hostFiles();
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
@@ -630,30 +630,45 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(extra, other);
   });
 
-  it.each(["relocated connector", "second connector", "writer SQL", "wrong Cargo path", "main", "config", "tests"])(
-    "denies the worker host with %s drift",
-    (change) => {
-      const files = hostFiles();
-      if (change === "relocated connector" || change === "second connector") {
-        files["moved/Cargo.toml"] = files[ownerManifest];
-        files["moved/src/lib.rs"] = files[ownerSource];
-        if (change === "relocated connector") {
-          delete files[ownerManifest];
-          delete files[ownerSource];
-        }
-      } else if (change === "writer SQL") {
-        const sql = posix.join(writerDir, "../category-projection-backend/src/items.rs");
-        files[sql] = files[sql].replace("UPDATE ", "UPDATE /* drift */ ");
-      } else if (change === "wrong Cargo path") {
-        files[hostManifest] = files[hostManifest].replace('/category-projection-runner"', '/other-runner"');
-      } else {
-        files[{ main: hostMain, config: hostConfig, tests: hostTests }[change]] += "\n// drift";
+  it.each([
+    "relocated connector",
+    "second connector",
+    "writer SQL",
+    "search writer SQL",
+    "wrong Cargo path",
+    "wrong search Cargo path",
+    "wrong runner Cargo path",
+    "main",
+    "config",
+    "tests",
+  ])("denies the worker host with %s drift", (change) => {
+    const files = hostFiles();
+    if (change === "relocated connector" || change === "second connector") {
+      files["moved/Cargo.toml"] = files[ownerManifest];
+      files["moved/src/lib.rs"] = files[ownerSource];
+      if (change === "relocated connector") {
+        delete files[ownerManifest];
+        delete files[ownerSource];
       }
-      const bad = scanNativeFixture(files);
-      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
-      for (const path of [hostManifest, hostMain, hostConfig, hostTests]) expectUnrecognizedRust(bad, path);
-    },
-  );
+    } else if (change === "writer SQL") {
+      const sql = posix.join(writerDir, "../category-projection-backend/src/items.rs");
+      files[sql] = files[sql].replace("UPDATE ", "UPDATE /* drift */ ");
+    } else if (change === "search writer SQL") {
+      const sql = posix.join(searchWriterDir, "../search-projection-backend/src/apply/sql.rs");
+      files[sql] = files[sql].replace("UPDATE ", "UPDATE /* drift */ ");
+    } else if (change === "wrong Cargo path") {
+      files[hostManifest] = files[hostManifest].replace('/category-projection-runner"', '/other-runner"');
+    } else if (change === "wrong search Cargo path") {
+      files[hostManifest] = files[hostManifest].replace('/search-projection-runner"', '/other-runner"');
+    } else if (change === "wrong runner Cargo path") {
+      files[hostManifest] = files[hostManifest].replace('/native-projection-runner"', '/other-runner"');
+    } else {
+      files[{ main: hostMain, config: hostConfig, tests: hostTests }[change]] += "\n// drift";
+    }
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests]) expectUnrecognizedRust(bad, path);
+  });
 
   const searchWriterDir = "bounded-contexts/discovery/features/search/read-model/search-projection-runner";
   function searchWriterFiles() {

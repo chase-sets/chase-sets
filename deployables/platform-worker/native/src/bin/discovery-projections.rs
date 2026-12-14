@@ -1,6 +1,10 @@
-//! Private Unix socket. One exact ASCII line followed by EOF per connection.
-//! Readiness is local admission after startup verification, not projection freshness.
+//! Private Unix sockets, one per hosted projection: the category projection
+//! always, the search projection only when the worker configures its socket.
+//! One exact ASCII line followed by EOF per connection. Readiness is local
+//! admission after startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{self, Applied, Error};
+use chase_sets_discovery_search_runner::postgres as search;
+use chase_sets_projection_runner::Replay;
 use std::{
     fs::{self, Metadata, Permissions},
     future::Future,
@@ -14,6 +18,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
     signal::unix::{SignalKind, signal},
+    sync::watch,
     task::JoinSet,
     time::timeout,
 };
@@ -47,9 +52,10 @@ fn reply(result: Outcome) -> String {
 }
 
 /// What this host would run, against what: its build, the runner's replay
-/// contract and the three database bindings. The worker compares it with its
-/// own configuration before every pass; the generation is checked per pass.
-fn fingerprint(build: &str, binding: &str) -> Option<String> {
+/// contract, any setting that changes the projection's output, and the three
+/// database bindings. The worker compares it with its own configuration before
+/// every pass; the generation is checked per pass.
+fn fingerprint(build: &str, r: &Replay, setting: &str, binding: &str) -> Option<String> {
     if !(1..=64).contains(&build.len())
         || !build
             .bytes()
@@ -57,11 +63,10 @@ fn fingerprint(build: &str, binding: &str) -> Option<String> {
     {
         return None;
     }
-    let r = &chase_sets_discovery_category_runner::REPLAY;
     let mut events = r.event_types.to_vec();
     events.sort_unstable();
     let line = format!(
-        "fingerprint v1 build={build} source={} target={} subscription={}@{} projection={}@{} checkpoint={} lease={} events={} {binding}\n",
+        "fingerprint v1 build={build} source={} target={} subscription={}@{} projection={}@{} checkpoint={} lease={} events={} {setting}{binding}\n",
         r.source,
         r.target,
         r.subscription,
@@ -80,12 +85,25 @@ async fn write(mut stream: UnixStream, response: String) {
     let _ = timeout(IO_LIMIT, stream.write_all(response.as_bytes())).await;
 }
 
-async fn request(mut stream: UnixStream, fingerprint: Arc<str>) -> Option<UnixStream> {
+/// The alias setting the search host attests; it changes every search document.
+fn search_setting(aliases: bool) -> &'static str {
+    if aliases {
+        "aliases=on "
+    } else {
+        "aliases=off "
+    }
+}
+
+async fn request(
+    mut stream: UnixStream,
+    verb: &'static str,
+    fingerprint: Arc<str>,
+) -> Option<UnixStream> {
     let mut buf = Vec::new();
     // A pass runs only for a worker that expects exactly this host: the run frame
     // repeats the worker's expected fingerprint, so a host that replaced the one
     // the worker attested refuses instead of running.
-    let run = format!("category.run {fingerprint}");
+    let run = format!("{verb} {fingerprint}");
     // The extra byte rejects trailing input without waiting for an unbounded EOF.
     let mut frame = (&mut stream).take(run.len() as u64 + 1);
     let read = timeout(IO_LIMIT, frame.read_to_end(&mut buf)).await;
@@ -111,9 +129,11 @@ fn respond(clients: &mut JoinSet<Option<UnixStream>>, stream: UnixStream, respon
 
 async fn serve<F: Future<Output = Outcome>>(
     listener: UnixListener,
+    verb: &'static str,
     fingerprint: Arc<str>,
     run: impl Fn() -> F,
     shutdown: impl Future<Output = ()>,
+    on_stop: impl Fn(),
     #[cfg(test)] admitted: &tokio::sync::Notify,
 ) -> Result<(), ()> {
     let mut clients = JoinSet::new();
@@ -122,9 +142,15 @@ async fn serve<F: Future<Output = Outcome>>(
     let mut flight: Option<std::pin::Pin<Box<F>>> = None;
     let mut shutdown = std::pin::pin!(shutdown);
     let mut stopped = false;
+    let mut signalled = false;
     let mut status = Ok(());
     loop {
         if stopped {
+            // Tell the host the moment this service stops, before it drains.
+            if !signalled {
+                signalled = true;
+                on_stop();
+            }
             if flight.is_none() {
                 next.append(&mut waiters);
             }
@@ -173,7 +199,7 @@ async fn serve<F: Future<Output = Outcome>>(
             }
             accepted = listener.accept(), if !stopped && clients.len() + waiters.len() + next.len() < CLIENTS => {
                 match accepted {
-                    Ok((stream, _)) => { clients.spawn(request(stream, fingerprint.clone())); }
+                    Ok((stream, _)) => { clients.spawn(request(stream, verb, fingerprint.clone())); }
                     Err(_) => {
                         status = Err(());
                         stopped = true;
@@ -230,41 +256,195 @@ fn remove_bound(path: &Path, bound: &Metadata) -> Result<(), ()> {
     fs::remove_file(path).map_err(|_| ())
 }
 
+fn owner_id(projection: &str) -> Result<String, ()> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|_| ())?;
+    Ok(format!(
+        "native-{projection}-{:032x}",
+        u128::from_be_bytes(nonce)
+    ))
+}
+
+/// The outer deadline for one fenced pass. The runners' own connect, lease and
+/// pass deadlines fire first; reaching this one counts as an uncertain drain.
+const PASS_LIMIT: Duration = Duration::from_secs(75);
+
+type Bound = (UnixListener, Metadata);
+
+/// Binds the category socket and, when configured, the search socket. If the
+/// search bind fails, the category socket is removed again: the host serves
+/// both or neither.
+fn bind_both(category: &Path, search: Option<&Path>) -> Result<(Bound, Option<Bound>), ()> {
+    let (listener, bound) = bind_private(category)?;
+    let Some(search) = search else {
+        return Ok(((listener, bound), None));
+    };
+    match bind_private(search) {
+        Ok(search) => Ok(((listener, bound), Some(search))),
+        Err(()) => {
+            drop(listener);
+            let _ = remove_bound(category, &bound);
+            Err(())
+        }
+    }
+}
+
+async fn wait_stop(mut stopping: watch::Receiver<bool>) {
+    let _ = stopping.wait_for(|stopped| *stopped).await;
+}
+
+/// Runs the category service and, when configured, the search service until
+/// termination. Either service stopping (termination, or an uncertain drain or
+/// release) stops the other at once, so the worker restarts the whole host,
+/// never half of it. A pass already in flight still drains.
+async fn serve_both<C, S>(
+    terminated: impl Future<Output = ()>,
+    category: impl FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> C,
+    search: Option<impl FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> S>,
+) -> (Result<(), ()>, Result<(), ()>)
+where
+    C: Future<Output = Result<(), ()>>,
+    S: Future<Output = Result<(), ()>>,
+{
+    let (stop, stopping) = watch::channel(false);
+    let stop = Arc::new(stop);
+    let terminate = async {
+        tokio::select! {
+            () = terminated => {}
+            () = wait_stop(stopping.clone()) => {}
+        }
+        stop.send_replace(true);
+    };
+    let category = category(stopping.clone(), stop.clone());
+    let search = async {
+        match search {
+            Some(search) => search(stopping.clone(), stop.clone()).await,
+            None => Ok(()),
+        }
+    };
+    let ((), category, search) = tokio::join!(terminate, category, search);
+    (category, search)
+}
+
+/// The search service's socket, attested fingerprint, owner and alias setting.
+struct SearchHost<'a> {
+    path: &'a Path,
+    attested: Arc<str>,
+    owner: String,
+    aliases: bool,
+}
+
 async fn host() -> Result<(), ()> {
     let mut term = signal(SignalKind::terminate()).map_err(|_| ())?;
     let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let path = Path::new(&config.socket);
     private_directory(path, effective_uid())?;
-    let attested: Arc<str> = fingerprint(BUILD, &config.binding()).ok_or(())?.into();
-    let mut nonce = [0u8; 16];
-    getrandom::fill(&mut nonce).map_err(|_| ())?;
-    let owner = format!("native-category-{:032x}", u128::from_be_bytes(nonce));
+    let binding = config.binding();
+    let attested: Arc<str> = fingerprint(
+        BUILD,
+        &chase_sets_discovery_category_runner::REPLAY,
+        "",
+        &binding,
+    )
+    .ok_or(())?
+    .into();
+    let owner = owner_id("category")?;
+    let search_host = match &config.search {
+        None => None,
+        Some(s) => {
+            let path = Path::new(&s.socket);
+            private_directory(path, effective_uid())?;
+            Some(SearchHost {
+                path,
+                attested: fingerprint(
+                    BUILD,
+                    &chase_sets_discovery_search_runner::REPLAY,
+                    search_setting(s.aliases),
+                    &binding,
+                )
+                .ok_or(())?
+                .into(),
+                owner: owner_id("search")?,
+                aliases: s.aliases,
+            })
+        }
+    };
     tokio::select! {
         biased;
         _ = term.recv() => return Ok(()),
         result = config.verify() => result?,
     }
-    let (listener, bound) = bind_private(path)?;
-    let result = serve(
-        listener,
-        attested,
-        || async {
-            timeout(
-                Duration::from_secs(75),
-                postgres::run_fenced(config.endpoints(), &owner),
+    let config = &config;
+    let (category_socket, search_socket) =
+        bind_both(path, search_host.as_ref().map(|host| host.path))?;
+    let (listener, bound) = category_socket;
+    let search_service =
+        search_host
+            .as_ref()
+            .zip(search_socket)
+            .map(|(host, (listener, bound))| {
+                let service = move |stopping: watch::Receiver<bool>,
+                                    stop: Arc<watch::Sender<bool>>| async move {
+                    serve(
+                        listener,
+                        "search.run",
+                        host.attested.clone(),
+                        || async {
+                            timeout(
+                                PASS_LIMIT,
+                                search::run_fenced(
+                                    config.search_endpoints(),
+                                    &host.owner,
+                                    host.aliases,
+                                ),
+                            )
+                            .await
+                            .unwrap_or(Err(Error::Drain))
+                        },
+                        wait_stop(stopping),
+                        || {
+                            stop.send_replace(true);
+                        },
+                        #[cfg(test)]
+                        &tokio::sync::Notify::new(),
+                    )
+                    .await
+                };
+                (service, host.path, bound)
+            });
+    let (search_service, search_path) = match search_service {
+        None => (None, None),
+        Some((service, path, bound)) => (Some(service), Some((path, bound))),
+    };
+    let (category, searching) = serve_both(
+        async {
+            let _ = term.recv().await;
+        },
+        |stopping, stop| async move {
+            serve(
+                listener,
+                "category.run",
+                attested,
+                || async {
+                    timeout(PASS_LIMIT, postgres::run_fenced(config.endpoints(), &owner))
+                        .await
+                        .unwrap_or(Err(Error::Drain))
+                },
+                wait_stop(stopping),
+                || {
+                    stop.send_replace(true);
+                },
+                #[cfg(test)]
+                &tokio::sync::Notify::new(),
             )
             .await
-            .unwrap_or(Err(Error::Drain))
         },
-        async {
-            term.recv().await;
-        },
-        #[cfg(test)]
-        &tokio::sync::Notify::new(),
+        search_service,
     )
     .await;
-    remove_bound(path, &bound)?;
-    result
+    let removed = remove_bound(path, &bound);
+    let search_removed = search_path.map_or(Ok(()), |(path, bound)| remove_bound(path, &bound));
+    removed.and(search_removed).and(category).and(searching)
 }
 
 #[tokio::main(flavor = "current_thread")]
