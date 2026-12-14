@@ -94,8 +94,9 @@ Each job lists what runs unattended, what is always visible, what is disclosed, 
 | Seller sees | One action |
 | --- | --- |
 | `68 cards could not be matched to the catalog, so Chase Sets is not managing them yet.` | `Match cards` |
-| `12 cards are not supported yet. They stay as they are on TCGplayer.` | `See cards` (information only) |
 | `TCGplayer shows a different quantity for 2 cards.` | `Review quantities` |
+
+Information in Inventory, not an exception and never on Home: `12 cards are not supported yet. They stay as they are on TCGplayer.` The list behind the count is disclosed on request.
 
 ### 2.3 Receive Stock
 
@@ -199,10 +200,10 @@ Progress, with no action: `Checking whether 1 label was bought. You will not be 
 
 ### 2.10 Ship And Channel Updates
 
-- **Default:** `Mark 42 shipped` once at the end of the run. Only packed packages can be marked shipped. Each order's channel is then told by the extension, with no further click.
+- **Default:** `Mark 42 shipped` once at the end of the run. Only packed packages can be marked shipped. Each order's channel is then told with no further click, by the route that channel uses: TCGplayer orders through the seller's paired extension, eBay orders by Chase Sets through eBay's official access (inline, per [#7024 Decision: provider-port execution mode for connector-backed channels](https://github.com/chase-sets/chase-sets/issues/7024)), and native Chase Sets orders need no channel update. Only TCGplayer orders depend on the paired browser.
 - **What the channel is told** follows the label's service, not whether a code exists. A tracked package sends its carrier and tracking number. A letter marks the order shipped without tracking and sends nothing else.
 - **Buyer message.** Optional and per channel account; with no message written, none is sent. It goes out at most once per order, only after the channel update is confirmed, and only with the exact public tracking link stored when the label was bought. With no such link the message is not sent and the order reads `Buyer message not sent: no tracking link`; the update itself stands. Sending tracking again never sends a second message.
-- **Always visible per order:** the channel update as one of `Sending to TCGplayer`, `Tracking sent 9:42 AM`, `Marked shipped, no tracking, 9:42 AM`, `Confirming with TCGplayer`, `Not accepted by TCGplayer` or `Waiting for sign-in`, and the buyer message as `Sent`, `Not sent` with its reason, or `Off`.
+- **Always visible per order:** the channel update. For a TCGplayer order it is one of `Sending to TCGplayer`, `Tracking sent 9:42 AM`, `Marked shipped, no tracking, 9:42 AM`, `Confirming with TCGplayer`, `Not accepted by TCGplayer` or `Waiting for sign-in`; an eBay order shows the same states naming eBay, without `Waiting for sign-in`; a native order shows none. The buyer message shows as `Sent`, `Not sent` with its reason, or `Off`.
 - **Disclosed:** carrier events and each attempt.
 
 | Seller sees | One action |
