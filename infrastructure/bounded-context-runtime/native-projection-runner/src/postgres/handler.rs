@@ -47,8 +47,9 @@ impl Progress {
         if !self.pending {
             return Err(Error::State);
         }
-        self.remaining = self.remaining.checked_sub(count).ok_or(Error::State)?;
+        let remaining = self.remaining.checked_sub(count).ok_or(Error::State)?;
         self.allowance = self.allowance.checked_sub(count).ok_or(Error::State)?;
+        self.remaining = remaining;
         self.refreshed += count;
         self.pending = false;
         self.incomplete = !complete;
@@ -314,6 +315,7 @@ mod tests {
     fn tracks_sites_and_pins_an_incomplete_chunk_without_overrunning_the_budget() {
         let mut p = Progress {
             remaining: 500,
+            allowance: 500,
             ..Progress::default()
         };
         assert_eq!(p.record(1, true), Err(Error::State));
@@ -332,6 +334,16 @@ mod tests {
                 true
             )
         );
+        let mut short = Progress {
+            remaining: 500,
+            allowance: 10,
+            ..Progress::default()
+        };
+        assert_eq!(short.visit(), Ok(0));
+        assert_eq!(short.record(11, true), Err(Error::State));
+        assert_eq!((short.remaining, short.allowance, short.refreshed), (500, 10, 0));
+        assert_eq!(short.record(10, true), Ok(0));
+        assert_eq!((short.remaining, short.allowance), (490, 0));
         assert_eq!(
             Progress::default().result(),
             (
