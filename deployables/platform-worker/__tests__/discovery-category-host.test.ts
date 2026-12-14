@@ -21,6 +21,9 @@ import {
   createDiscoverySearchDispatch,
   DISCOVERY_SEARCH_PROJECTION_BINDING,
   HOST_TURN_WAIT_MS,
+  hostPassTimingObserver,
+  SLOW_HOST_PASS_MS,
+  timedHostPort,
   discoveryCategoryLeaseHeld,
   readDeployedCategoryHostBuild,
   admitDiscoveryCategoryStartup,
@@ -354,6 +357,92 @@ function hostDatabases() {
   };
 }
 
+describe("Discovery host pass timing", () => {
+  it("logs only slow, failed or thrown host requests, per projection, with their run time", () => {
+    const warn = vi.fn();
+    const observe = hostPassTimingObserver({ ...logger, warn }, "search")!;
+    observe({ outcome: "applied", runMs: SLOW_HOST_PASS_MS - 1, processed: 4 });
+    observe({ outcome: "contended", runMs: 2, processed: 0 });
+    expect(warn).not.toHaveBeenCalled();
+    observe({ outcome: "applied", runMs: 41_234.6, processed: 100 });
+    observe({ outcome: "failed", runMs: 3, processed: 0 });
+    observe({ outcome: "error", runMs: 160_000, processed: 0 });
+    expect(warn.mock.calls.map(([, fields]) => fields)).toEqual([
+      { type: "discovery-search-host.pass_timing", outcome: "applied", runMs: 41_235, processed: 100 },
+      { type: "discovery-search-host.pass_timing", outcome: "failed", runMs: 3, processed: 0 },
+      { type: "discovery-search-host.pass_timing", outcome: "error", runMs: 160_000, processed: 0 },
+    ]);
+    const category = vi.fn();
+    hostPassTimingObserver({ ...logger, warn: category }, "category")!({ outcome: "failed", runMs: 1, processed: 0 });
+    expect(category.mock.calls[0]?.[1]).toMatchObject({ type: "discovery-category-host.pass_timing" });
+    expect(hostPassTimingObserver(undefined, "category")).toBeUndefined();
+  });
+
+  it("times only the host's own work inside the admission, never a wait or a cancelled wait", async () => {
+    let now = 0;
+    const observe = vi.fn();
+    const reply = { kind: "applied", ownerId: "native-search-x", fencingToken: 2n, checkpoint: 9n, processed: 5 };
+    const host = {
+      probe: async () => {},
+      attest: async () => "fingerprint",
+      run: vi.fn(async () => {
+        now += 1_500;
+        return reply;
+      }),
+    };
+    let admitted = true;
+    const admission = {
+      pass: async <T>(_signal: AbortSignal, work: () => Promise<T>) => {
+        // A 75 s wait for another projection's turn is not host work.
+        now += 75_000;
+        return admitted ? { admitted: true as const, value: await work() } : { admitted: false as const };
+      },
+    };
+    const port = admittedHostPort(
+      timedHostPort(host as never, observe, () => now),
+      admission as never,
+    );
+    await expect(port.run("fingerprint", new AbortController().signal)).resolves.toBe(reply);
+    expect(observe).toHaveBeenCalledExactlyOnceWith({ outcome: "applied", runMs: 1_500, processed: 5 });
+    admitted = false;
+    await expect(port.run("fingerprint", new AbortController().signal)).resolves.toEqual({ kind: "contended" });
+    expect(observe).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a thrown host request and rethrows it, and ignores an observer that throws", async () => {
+    let now = 0;
+    const failure = new Error("socket closed");
+    const observe = vi.fn(() => {
+      throw new Error("observer broke");
+    });
+    const throwing = timedHostPort(
+      {
+        probe: async () => {},
+        attest: async () => "fingerprint",
+        run: async () => {
+          now += 7;
+          throw failure;
+        },
+      },
+      observe,
+      () => now,
+    );
+    await expect(throwing.run("fingerprint", new AbortController().signal)).rejects.toBe(failure);
+    expect(observe).toHaveBeenCalledExactlyOnceWith({ outcome: "error", runMs: 7, processed: 0 });
+    const failed = timedHostPort(
+      { probe: async () => {}, attest: async () => "fingerprint", run: async () => ({ kind: "failed" as const }) },
+      observe,
+      () => now,
+    );
+    await expect(failed.run("fingerprint", new AbortController().signal)).resolves.toEqual({ kind: "failed" });
+    const bare = {
+      probe: async () => {},
+      attest: async () => "fingerprint",
+      run: async () => ({ kind: "failed" as const }),
+    };
+    expect(timedHostPort(bare, undefined)).toBe(bare);
+  });
+});
 describe("Discovery category host admission", () => {
   function leases(options: { acquire?: () => boolean; renew?: () => Promise<boolean> } = {}) {
     const calls: string[] = [];
@@ -1482,15 +1571,17 @@ describe("platform-worker category host wiring", () => {
       " ",
     );
     expect(host).toContain(
-      "port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),",
+      "port: admittedHostPort(timedHostPort(createCategoryProjectionSocket(input.host.socket), observe), input.admission),",
     );
-    expect(host).toContain('port: admittedHostPort(createProjectionSocket(search.socket, "search"), input.admission),');
+    expect(host).toContain(
+      'port: admittedHostPort(timedHostPort(createProjectionSocket(search.socket, "search"), observe), input.admission),',
+    );
     expect(host).toContain("const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}) };");
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
     );
     // Both dispatchers take the startup admission, so category and search passes share it.
-    expect(host.split("control: input.control, admission, });")).toHaveLength(3);
+    expect(host.split("control: input.control, admission, logger: input.logger, });")).toHaveLength(3);
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

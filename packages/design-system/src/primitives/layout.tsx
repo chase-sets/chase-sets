@@ -521,86 +521,11 @@ export function Center({ children, inline = false, axis = "both", ...rest }: Cen
   );
 }
 
-export interface StickyBarProps extends PropsWithChildren, Omit<FrameProps, "children"> {
-  /** Edge the bar pins to. Defaults to `bottom`. */
-  position?: "top" | "bottom";
-  /** Hide the bar from this breakpoint up (e.g. a mobile-only action bar). */
-  hideFrom?: ShowBreakpoint;
-  /** Frosted translucent chrome with a blurred backdrop. Defaults to `true`. */
-  backdrop?: boolean;
-}
-
-const stickyBarPositionClasses: Record<NonNullable<StickyBarProps["position"]>, string> = {
-  // Bottom bars reserve safe-area inset padding so actions clear the home bar.
-  bottom: "bottom-0 border-t pb-[max(0.5rem,env(safe-area-inset-bottom))]",
-  top: "top-0 border-b pt-[max(0.5rem,env(safe-area-inset-top))]",
-};
-
-const stickyBarHideFromClasses: Record<ShowBreakpoint, string> = {
-  sm: "sm:hidden",
-  md: "md:hidden",
-  lg: "lg:hidden",
-  xl: "xl:hidden",
-};
-
-/**
- * Position-agnostic sticky action bar pinned to the top or bottom edge. Owns the
- * fixed positioning, safe-area inset, border, elevation, and optional frosted
- * backdrop so callers never reach for route-local `fixed`/`inset` utilities. Pass
- * `hideFrom` to scope it to a breakpoint range (a mobile-only bar uses
- * `hideFrom="md"`). Pass-through props let callers attach contract attributes
- * like `data-primary-action-count` without a raw host element.
- */
-export function StickyBar({ children, position = "bottom", hideFrom, backdrop = true, ...rest }: StickyBarProps) {
-  return (
-    <div
-      {...rest}
-      className={cx(
-        "fixed inset-x-0 z-sticky border-muted px-3 py-2 shadow-tokenLg",
-        stickyBarPositionClasses[position],
-        backdrop ? "bg-background/overlay backdrop-blur-xl" : "bg-background",
-        hideFrom && stickyBarHideFromClasses[hideFrom],
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
-export interface MobileStickyBarProps extends PropsWithChildren, Omit<FrameProps, "children"> {
-  visibleFrom?: "mobile" | "all";
-}
-
-/**
- * Mobile-only bottom sticky bar. Thin alias over {@link StickyBar} preserved for
- * existing call sites; new bars should use `StickyBar` directly.
- */
-export function MobileStickyBar({ children, visibleFrom = "mobile", ...rest }: MobileStickyBarProps) {
-  return (
-    <StickyBar position="bottom" hideFrom={visibleFrom === "mobile" ? "md" : undefined} {...rest}>
-      {children}
-    </StickyBar>
-  );
-}
-
-export interface MobileStickyInsetProps extends PropsWithChildren, Omit<FrameProps, "children"> {}
-
-export function MobileStickyInset({ children, ...rest }: MobileStickyInsetProps) {
-  return (
-    <div {...rest} className="pb-24 md:pb-0">
-      {children}
-    </div>
-  );
-}
-
 export interface DesktopActionBarProps extends PropsWithChildren, Omit<FrameProps, "children"> {}
 
 /**
- * Desktop-only inline action row. Distinct from {@link StickyBar}: this is an
- * in-flow, non-fixed flex row hidden on mobile (where a `StickyBar`/
- * `MobileStickyBar` carries the same actions) and shown from `md` up. The two
- * compose rather than overlap — `StickyBar` owns edge-pinned chrome, this owns
- * the inline desktop layout. Pass-through props let callers attach contract
+ * Desktop-only inline action row: an in-flow, non-fixed flex row hidden on
+ * mobile and shown from `md` up. Pass-through props let callers attach contract
  * attributes like `data-primary-action-count` without a raw host element.
  */
 export function DesktopActionBar({ children, ...rest }: DesktopActionBarProps) {
@@ -1143,20 +1068,4 @@ export const Slot = forwardRef(function Slot(props: SlotProps, ref: Ref<HTMLDivE
 
 export function renderOptionalNode(node?: ReactNode): ReactNode {
   return node ?? null;
-}
-
-export interface SkipLinkProps {
-  targetId?: string;
-  label?: string;
-}
-
-export function SkipLink({ targetId = "main-content", label = "Skip to main content" }: SkipLinkProps) {
-  return (
-    <a
-      href={`#${targetId}`}
-      className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-toast focus:rounded-tokenMd focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-accent-contrast focus:shadow-overlay"
-    >
-      {label}
-    </a>
-  );
 }

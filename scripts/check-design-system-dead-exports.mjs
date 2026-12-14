@@ -153,26 +153,9 @@ const retiredConsumerZeroConsumerExports = ["OrderProtectionBadge", "TrustBadge"
   reason: "only consumer was marketplace-web's item page, removed with that deployable; queued for deletion in #12102",
 }));
 
-const retiredPublicWebZeroConsumerExports = [
-  "HoneypotInput",
-  "MarketingImageHero",
-  "MobileStickyBar",
-  "MobileStickyInset",
-  "SkipLink",
-  "SplitPane",
-  "Stagger",
-  "StickyBar",
-  "ToneIcon",
-].map((symbol) => ({
-  symbol,
-  reason:
-    "only consumer was the public-presence feature UI public-web rendered, removed after that deployable; queued for deletion in #12141",
-}));
-
 const defaultAllowedZeroConsumerExports = [
   ...canonicalReserveZeroConsumerExports,
   ...retiredConsumerZeroConsumerExports,
-  ...retiredPublicWebZeroConsumerExports,
   {
     symbol: "Eyebrow",
     reason:

@@ -12,7 +12,6 @@ import {
   DatePicker,
   FileDropzone,
   HiddenInput,
-  HoneypotInput,
   NativeSelect,
   NumberField,
   PasswordInput,
@@ -58,7 +57,6 @@ describe("form control refs", () => {
     const datePickerRef = createRef<HTMLButtonElement>();
     const productSelectionFieldsRef = createRef<HTMLSelectElement>();
     const hiddenInputRef = createRef<HTMLInputElement>();
-    const honeypotInputRef = createRef<HTMLInputElement>();
 
     renderInRoot(
       <>
@@ -107,7 +105,6 @@ describe("form control refs", () => {
           onFieldChange={() => {}}
         />
         <HiddenInput id="ref-hidden" ref={hiddenInputRef} />
-        <HoneypotInput id="ref-honeypot" ref={honeypotInputRef} name="website" />
       </>,
     );
 
@@ -134,7 +131,6 @@ describe("form control refs", () => {
     expect(datePickerRef.current).toBe(screen.getByRole("button", { name: "Date picker" }));
     expect(productSelectionFieldsRef.current).toBeInstanceOf(HTMLSelectElement);
     expect(hiddenInputRef.current).toBe(document.getElementById("ref-hidden"));
-    expect(honeypotInputRef.current).toBe(document.getElementById("ref-honeypot"));
   });
 
   it("keeps the public component display names", () => {
@@ -161,6 +157,5 @@ describe("form control refs", () => {
     expect(DatePicker.displayName).toBe("DatePicker");
     expect(ProductSelectionFields.displayName).toBe("ProductSelectionFields");
     expect(HiddenInput.displayName).toBe("HiddenInput");
-    expect(HoneypotInput.displayName).toBe("HoneypotInput");
   });
 });

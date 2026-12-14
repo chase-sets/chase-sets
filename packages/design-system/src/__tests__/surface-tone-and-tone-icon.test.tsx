@@ -1,16 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { Surface, surfaceSemanticToneClasses, type SurfaceSemanticTone, type SurfaceTone } from "../index";
 import {
-  Surface,
   ToneIcon,
-  surfaceSemanticToneClasses,
-  type SurfaceSemanticTone,
-  type SurfaceTone,
+  toneIconSizeClasses,
+  toneIconToneClasses,
   type ToneIconSize,
   type ToneIconTone,
-} from "../index";
-import { toneIconSizeClasses, toneIconToneClasses } from "../primitives/tone-icon";
+} from "../primitives/tone-icon";
 
 const semanticTones: Record<SurfaceSemanticTone, { border: string; bg: string; text: string }> = {
   neutral: { border: "border-muted", bg: "bg-surface-2", text: "text-secondary" },

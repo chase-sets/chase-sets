@@ -2,10 +2,21 @@ import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { BottomNav, Breadcrumbs, Button, SideNav, TopNav, type NavigationItem } from "../../components/actions";
 import { NavigationDrawer } from "../../components/feedback";
-import { SkipLink, layoutWidthClasses, type LayoutWidth } from "../../primitives/layout";
+import { layoutWidthClasses, type LayoutWidth } from "../../primitives/layout";
 import { cx } from "../../utils/cx";
 import { Page } from "./page-layouts";
 import { useSearchRowPhase } from "./search-row-phase";
+
+function SkipLink() {
+  return (
+    <a
+      href="#main-content"
+      className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-toast focus:rounded-tokenMd focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-accent-contrast focus:shadow-overlay"
+    >
+      Skip to main content
+    </a>
+  );
+}
 
 function shellGeometryClasses(hasBottomNavigation: boolean, hasSearch = false, hasSectionBar = false): string {
   return cx(

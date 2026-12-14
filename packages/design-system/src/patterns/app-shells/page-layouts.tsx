@@ -1,6 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { ButtonGroup } from "../../components/actions";
-import { layoutWidthClasses, type LayoutWidth, type SidebarWidth } from "../../primitives/layout";
+import { layoutWidthClasses, type LayoutWidth } from "../../primitives/layout";
 import { Eyebrow } from "../../primitives/typography";
 import { cx } from "../../utils/cx";
 
@@ -82,35 +82,6 @@ export function PageSection({ title, description, actions, children, ...rest }: 
   );
 }
 
-export interface SplitPaneProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
-  primary: ReactNode;
-  secondary: ReactNode;
-  secondaryWidth?: SidebarWidth;
-  secondarySticky?: boolean;
-}
-
-const splitPaneWidthClasses: Record<SidebarWidth, string> = {
-  nav: "lg:grid-cols-[minmax(0,1fr)_16rem]",
-  filter: "lg:grid-cols-[minmax(0,1fr)_18rem]",
-  detail: "lg:grid-cols-[minmax(0,1fr)_22rem]",
-  summary: "lg:grid-cols-[minmax(0,1fr)_24rem]",
-};
-
-export function SplitPane({
-  primary,
-  secondary,
-  secondaryWidth = "detail",
-  secondarySticky = false,
-  ...rest
-}: SplitPaneProps) {
-  return (
-    <div {...rest} className={cx("grid gap-6", splitPaneWidthClasses[secondaryWidth])}>
-      <div>{primary}</div>
-      <div className={cx(secondarySticky && "lg:sticky lg:top-24 lg:self-start")}>{secondary}</div>
-    </div>
-  );
-}
-
 export interface RecordPageProps {
   header: ReactNode;
   summary: ReactNode;
@@ -122,7 +93,10 @@ export function RecordPage({ header, summary, details, width = "full" }: RecordP
   return (
     <Page width={width}>
       {header}
-      <SplitPane primary={summary} secondary={details} />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div>{summary}</div>
+        <div>{details}</div>
+      </div>
     </Page>
   );
 }
