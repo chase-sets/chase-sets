@@ -899,13 +899,8 @@ export async function startDiscoveryCategoryNative(
   // Log the stage, never an error message: some can echo a configured URL.
   let stage: "host" | "dispatcher" | "ready" = "host";
   try {
-    host = await startDiscoveryCategoryHost({
-      ...input.launch,
-      urls: input.urls,
-      logger: input.logger,
-      admission,
-      ...(input.search ? { search: input.search } : {}),
-    });
+    const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}) };
+    host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });
     stage = "dispatcher";
     const dispatch = createDiscoveryCategoryDispatch({
       projectionGroups: input.projectionGroups,
