@@ -2,7 +2,9 @@ import { expect, it, vi } from "vitest";
 import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { withOperatorSessionBackend } from "../api/operation";
 
-function failingBackend(options: { contended?: number; idleInTransactionSessionTimeoutMillis?: number } = {}) {
+function failingBackend(
+  options: { contended?: number; idleInTransactionSessionTimeoutMillis?: number; lostConnectionOn?: string } = {},
+) {
   const statements: string[] = [];
   const release = vi.fn();
   let contended = options.contended ?? 0;
@@ -11,6 +13,8 @@ function failingBackend(options: { contended?: number; idleInTransactionSessionT
       statements.push(sql);
       if (sql.includes("pg_try_advisory_xact_lock")) return { rows: [{ locked: contended-- <= 0 } as Row] };
       if (sql === "synthetic failure") throw new Error("synthetic driver failure");
+      if (sql === options.lostConnectionOn)
+        throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
       return { rows: [] as Row[] };
     },
     release,
@@ -145,22 +149,7 @@ it("refuses statements in a failed savepoint until it rolls back, and refuses to
 });
 
 it("discards the lock transaction when a statement inside a savepoint loses its connection", async () => {
-  const fake = failingBackend();
-  const connect = fake.pool.connect;
-  const lost = Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
-  fake.pool.connect = async () => {
-    const client = await connect();
-    return {
-      ...client,
-      query: async (sql: string, values?: readonly unknown[]) => {
-        if (sql === "SELECT lost connection") {
-          fake.statements.push(sql);
-          throw lost;
-        }
-        return client.query(sql, values);
-      },
-    } as typeof client;
-  };
+  const fake = failingBackend({ lostConnectionOn: "SELECT lost connection" });
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     await expect(
