@@ -16,7 +16,7 @@ import {
   runtimeValuesRelativePath,
   doksStagingApiOverrides,
   doksStagingWorkerAutoscaling,
-  doksStagingWorkerCategoryHostEnv,
+  doksWorkerCategoryHostEnv,
   doksStagingWorkerEnvOverrides,
   doksStagingWorkerScalerAutoscaling,
   platformHelmComponentName,
@@ -662,7 +662,7 @@ describe("render platform Helm values", () => {
     expect(scaledObjectTemplate).toContain("toYaml $trigger.metadata");
   });
 
-  it("renders the scaler connection value onto the staging worker only", () => {
+  it("renders the scaler connection value onto the staging worker only and the native category host onto both", () => {
     const baselineWorker = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
     const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
     const scalerEntry = {
@@ -673,8 +673,8 @@ describe("render platform Helm values", () => {
 
     // The overlay replaces the worker env list, so it keeps every base entry and adds the scaler value
     // and the native category host's selector and direct bindings.
-    expect(stagingWorker.env).toEqual([...baselineWorker.env, scalerEntry, ...doksStagingWorkerCategoryHostEnv]);
-    expect(doksStagingWorkerCategoryHostEnv).toEqual([
+    expect(stagingWorker.env).toEqual([...baselineWorker.env, scalerEntry, ...doksWorkerCategoryHostEnv]);
+    expect(doksWorkerCategoryHostEnv).toEqual([
       { name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" },
       { name: "BOOTSTRAP_DATABASE_URL_CATALOG", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_CATALOG" },
       { name: "BOOTSTRAP_DATABASE_URL_DISCOVERY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_DISCOVERY" },
@@ -685,7 +685,8 @@ describe("render platform Helm values", () => {
       },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST")).toBe(false);
-    expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain("WORKER_DISCOVERY_CATEGORY_HOST");
+    const productionWorker = buildPlatformHelmProductionValues().components["platform-worker"];
+    expect(productionWorker.env).toEqual([...baselineWorker.env, ...doksWorkerCategoryHostEnv]);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);

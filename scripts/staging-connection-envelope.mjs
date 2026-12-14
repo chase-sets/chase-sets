@@ -8,7 +8,11 @@ import {
   buildPushWakeCapacityEvidence,
   loadPushWakeCapacityInputs,
 } from "./push-wake-capacity-evidence.mjs";
-import { buildPlatformHelmStagingValues, buildPlatformHelmValues } from "./render-platform-helm-values.mjs";
+import {
+  buildPlatformHelmProductionValues,
+  buildPlatformHelmStagingValues,
+  buildPlatformHelmValues,
+} from "./render-platform-helm-values.mjs";
 import { buildScenarioSeedJobManifest } from "./platform-kubernetes-deployment.mjs";
 
 const stagingGroup = "platform-deploy-staging";
@@ -27,6 +31,7 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
   const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
   const stagingWorkerAutoscaling = stagingWorker.autoscaling;
   const productionWorkerReplicas = values.components["platform-worker"].replicas;
+  const productionWorker = buildPlatformHelmProductionValues({ repoRoot }).components["platform-worker"];
   const bootstrap = values.components["platform-bootstrap"];
   const bootstrapSource = readFileSync(resolve(repoRoot, "deployables/platform-api/src/bootstrap.ts"), "utf8");
   const seedPoolsSource = readFileSync(resolve(repoRoot, "deployables/platform-api/src/database-pools.ts"), "utf8");
@@ -127,6 +132,9 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
     nativeCategoryHost: stagingWorker.env.some(
       (entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST" && entry.value === "native",
     ),
+    productionNativeCategoryHost: (productionWorker.env ?? []).some(
+      (entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST" && entry.value === "native",
+    ),
     nativeCategoryHostAdmitted:
       categoryHostSource.includes(
         'export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"',
@@ -158,7 +166,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
       ),
     // Kubernetes' default when a component sets none.
     workerTerminationGraceSeconds: stagingWorker.terminationGracePeriodSeconds ?? 30,
-    productionWorkerTerminationGraceSeconds: values.components["platform-worker"].terminationGracePeriodSeconds ?? 30,
+    productionWorkerTerminationGraceSeconds:
+      productionWorker.terminationGracePeriodSeconds ??
+      values.components["platform-worker"].terminationGracePeriodSeconds ??
+      30,
     bootstrapQuiesceTimeoutSeconds: Number(bootstrap.job?.quiesce?.timeoutSeconds),
     scenarioQuiesceTimeoutSeconds: Number(
       seedEnv.find((entry) => entry.name === "CHASE_SETS_QUIESCE_TIMEOUT_SECONDS")?.value,
@@ -288,7 +299,7 @@ export function enforceStagingConnectionEnvelope(input) {
     }
   }
   const bootstrap = input.directUrls * input.bootstrapPoolMax + 1; // Dedicated seed schema-lock pool.
-  if (input.nativeCategoryHost && !input.nativeCategoryHostAdmitted) {
+  if ((input.nativeCategoryHost || input.productionNativeCategoryHost) && !input.nativeCategoryHostAdmitted) {
     throw new Error(
       "The native Discovery category host needs one fleet-wide admission for its direct sessions, held by each starting worker across its Settlement bootstrap pool and the host's first verification.",
     );
@@ -301,12 +312,15 @@ export function enforceStagingConnectionEnvelope(input) {
       input.scenarioQuiesceTimeoutSeconds,
     ].every((seconds) => Number.isInteger(seconds) && seconds > 0)
   ) {
-    throw new Error("Staging worker termination grace and quiesce timeouts must be positive whole seconds.");
+    throw new Error("Worker termination graces and quiesce timeouts must be positive whole seconds.");
   }
   // One admitted holder across the fleet: a host pass (three sessions) or a starting
   // worker's direct Settlement bootstrap pool. Workers are quiesced in bootstrap
   // and advisory phases.
   const categoryHost = input.nativeCategoryHost ? Math.max(3, input.workerSettlementBootstrapPoolMax) : 0;
+  const productionCategoryHost = input.productionNativeCategoryHost
+    ? Math.max(3, input.workerSettlementBootstrapPoolMax)
+    : 0;
   // A quiesce stops waiting for pods at its timeout and starts its Job anyway. If
   // that can come before a draining worker's grace ends, the Job can run beside the
   // old generation's listener relays and its admitted host pass.
@@ -328,12 +342,16 @@ export function enforceStagingConnectionEnvelope(input) {
     bootstrap: drainOverlap(
       input.bootstrapQuiesceTimeoutSeconds,
       input.productionWorkerTerminationGraceSeconds,
-      input.productionRelays,
+      input.productionRelays + productionCategoryHost,
     ),
   };
   const workerStarts = input.nativeCategoryHost
     ? 0
     : input.workerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax;
+  // With the host native, starting workers hold the same admission as host passes.
+  const productionWorkerStarts = input.productionNativeCategoryHost
+    ? 0
+    : input.productionWorkerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax;
   const baseline = input.pooled + input.relays + input.waiters + categoryHost;
   const seed = 26; // The seed regression pins 25 query URLs and a separate direct lock pool at max 1.
   // Each API process holds up to the lock pool cap; a rolling deploy runs two API generations.
@@ -364,12 +382,13 @@ export function enforceStagingConnectionEnvelope(input) {
     ]),
   );
   const nonLockProductionPhases = {
-    steady: input.productionPooled + input.productionRelays + input.productionWaiters,
+    steady: input.productionPooled + input.productionRelays + input.productionWaiters + productionCategoryHost,
     rolling:
       input.productionPooled +
       2 * input.productionRelays +
       2 * input.productionWaiters +
-      input.productionWorkerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax,
+      productionCategoryHost +
+      productionWorkerStarts,
     bootstrap: input.productionPooled + input.productionWaiters + bootstrap + productionDrains.bootstrap,
   };
   const productionPhases = Object.fromEntries(
