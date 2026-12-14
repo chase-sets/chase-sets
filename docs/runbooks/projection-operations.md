@@ -136,7 +136,7 @@ No deploy step reads these checks, so neither a fallback nor failing native pass
 
 Hand back to TypeScript, at any time and in either environment:
 
-1. Set the worker to `WORKER_DISCOVERY_CATEGORY_HOST=off`. For an immediate handback run `kubectl set env deployment/<worker> WORKER_DISCOVERY_CATEGORY_HOST=off` in `chase-sets-platform`; the next Helm deploy restores the rendered value, so land a values change too if the handback must last. Where the worker also has `WORKER_DISCOVERY_SEARCH_HOST=native` (staging), set it to `off` in the same command and the same values change: a worker with search native and category off refuses to start.
+1. Set the worker to `WORKER_DISCOVERY_CATEGORY_HOST=off`. For an immediate handback run `kubectl set env deployment/<worker> WORKER_DISCOVERY_CATEGORY_HOST=off` in `chase-sets-platform`; the next Helm deploy restores the rendered value, so land a values change too if the handback must last. Where the worker also has `WORKER_DISCOVERY_SEARCH_HOST=native` (both environments now), set it to `off` in the same command and the same values change: a worker with search native and category off refuses to start.
 2. Wait for the new worker to become ready and the old pod to finish its 180 s grace. The host's fenced lease and receipts keep a pass that is still draining from writing after the TypeScript runner takes over.
 3. Confirm the status snapshot owner becomes a `platform-worker-…` owner and the category checkpoint keeps advancing.
 
@@ -144,11 +144,11 @@ While the host is native, the worker refuses rebuild, context rebuild and blocke
 
 Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
 
-### Native Discovery Search On Staging
+### Native Discovery Search
 
-Staging also hands the Discovery search-item projection (`discovery-search-item-projection`) to the same host with `WORKER_DISCOVERY_SEARCH_HOST=native` (rendered from `doksStagingWorkerSearchHostEnv`). The selector requires `WORKER_DISCOVERY_CATEGORY_HOST=native`. Search passes run on the host's second socket under the category host's admission, so they add no database sessions. Production keeps search on the TypeScript runner until the staging soak is recorded on the cutover issue.
+Staging and production also hand the Discovery search-item projection (`discovery-search-item-projection`) to the same host with `WORKER_DISCOVERY_SEARCH_HOST=native` (rendered from `doksWorkerSearchHostEnv`). The selector requires `WORKER_DISCOVERY_CATEGORY_HOST=native`. Search passes run on the host's second socket under the category host's admission, so they add no database sessions. The TypeScript runner stays in the image as the handback path through one verified release after the production canary.
 
-After each staging deploy that changes it, check by hand:
+After each deploy that changes it, in either environment, check by hand and record the result on the cutover issue:
 
 1. The category host checks above still pass: the host is shared, so a search failure that stops it also stops category passes on that worker.
 2. Logs carry no `discovery-search-host.boot_refused`, `pass_unconfirmed` or `drain_unconfirmed`. A `boot_refused` means the TypeScript runner kept search while category stays native; treat it as a failed smoke.
