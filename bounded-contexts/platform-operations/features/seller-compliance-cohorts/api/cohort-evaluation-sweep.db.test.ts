@@ -16,6 +16,8 @@ import { createCohortEvaluationRuntime } from "./cohort-evaluation-runtime";
 const url = process.env.TEST_DATABASE_URL;
 if (!url && process.env.CI) throw new Error("TEST_DATABASE_URL is required for cohort sweep tests.");
 const describeDb = url ? describe : describe.skip;
+const closePool = async (pool: PgTransactionalPool | undefined) =>
+  (pool as unknown as { end(): Promise<void> } | undefined)?.end();
 
 // A one-connection client pool stands in for a size-1 PgBouncer transaction pool: a second checkout while the first
 // connection is held can only wait, so a tick that nests checkouts fails on the acquisition timeout instead.
@@ -30,13 +32,13 @@ describeDb("seller compliance cohort sweep on a single-connection pool", () => {
     singleUrl = urls["platform-operations"];
   });
   beforeEach(async () => {
-    await single?.end();
+    await closePool(single);
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(platformOperationsModule, pools["platform-operations"]);
     single = createPgPool(singleUrl, { max: 1, connectionTimeoutMillis: 3_000 });
   });
   afterAll(async () => {
-    await single?.end();
+    await closePool(single);
     await closeMultiContextTestPools(pools);
   });
 
