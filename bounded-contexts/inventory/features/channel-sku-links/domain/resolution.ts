@@ -18,6 +18,8 @@ export type ChannelSkuCatalogTarget = Readonly<{
   productSchema: InventoryProductSchema | null;
   /** Options from an exact Catalog Product reference for this SKU; null when only the item is linked. */
   exactSelection: readonly InventorySelectedOptionEntry[] | null;
+  /** The Catalog Item the SKU's provider product maps to, when Catalog maps it; must agree with an exact reference. */
+  productReferenceCatalogItemId: string | null;
 }>;
 
 /** Seller-facing question kinds. Each one has exactly one recovery action: pick an option. */
@@ -28,6 +30,7 @@ export type ChannelSkuExclusion =
   | "language-not-in-catalog"
   | "printing-not-in-catalog"
   | "condition-not-in-catalog"
+  | "catalog-reference-conflict"
   | "not-found-on-channel";
 
 export type ChannelSkuResolution =
@@ -95,14 +98,19 @@ function optionKeys(option: InventoryProductOption): Set<string> {
   return new Set([option.code, option.label].filter((value) => typeof value === "string" && value).map(key));
 }
 
-/** One option whose code or label equals a candidate, in candidate order; two matches are no match. */
-function matchOption(dimension: InventoryProductDimension, candidates: readonly string[]): string | null {
+type OptionMatch =
+  | Readonly<{ kind: "one"; optionId: string }>
+  | Readonly<{ kind: "none" }>
+  | Readonly<{ kind: "ambiguous" }>;
+
+/** One option whose code or label equals a candidate, in candidate order; two matches are ambiguous. */
+function matchOption(dimension: InventoryProductDimension, candidates: readonly string[]): OptionMatch {
   for (const candidate of candidates.map(key).filter(Boolean)) {
     const matches = dimension.allowedOptions.filter((option) => optionKeys(option).has(candidate));
-    if (matches.length === 1) return matches[0]!.optionId;
-    if (matches.length > 1) return null;
+    if (matches.length === 1) return { kind: "one", optionId: matches[0]!.optionId };
+    if (matches.length > 1) return { kind: "ambiguous" };
   }
-  return null;
+  return { kind: "none" };
 }
 
 function candidatesFor(kind: FactDimension, facts: TcgplayerSkuFacts, languageCode: string | null): string[] {
@@ -122,11 +130,27 @@ const exclusionFor: Readonly<Record<FactDimension, ChannelSkuExclusion>> = {
   language: "language-not-in-catalog",
 };
 
+function allowed(
+  schema: InventoryProductSchema | null,
+  entry: InventorySelectedOptionEntry | undefined,
+): entry is InventorySelectedOptionEntry {
+  return Boolean(
+    entry &&
+    schema?.dimensions.some(
+      (dimension) =>
+        dimension.dimensionId === entry.dimensionId &&
+        dimension.allowedOptions.some((option) => option.optionId === entry.optionId),
+    ),
+  );
+}
+
 /**
- * Resolves observed SKU facts to one exact Catalog Product. Only structured identities link:
- * the SKU's exact Product reference, else its provider product's Catalog Item plus options mapped
- * from TCGplayer's condition, printing and language. A seller's earlier choice answers only the
- * dimension it names. Nothing is matched by title and no language is assumed.
+ * Resolves observed SKU facts to one exact Catalog Product. Only structured identities link: the
+ * SKU's provider product's Catalog Item (or the SKU's exact Product reference) plus options mapped
+ * from TCGplayer's condition, printing and language. An exact reference is never trusted on its
+ * own: every observed fact must agree with it, or the SKU is held out. A seller's earlier choice
+ * answers only a dimension the facts could not settle. Nothing is matched by title and no language
+ * is assumed.
  */
 export function resolveChannelSku(
   facts: TcgplayerSkuFacts,
@@ -135,39 +159,14 @@ export function resolveChannelSku(
 ): ChannelSkuResolution {
   if (!target || target.status !== "active") return { kind: "excluded", reason: "not-in-catalog" };
   const schema = target.productSchema;
-  const matched = (selection: readonly InventorySelectedOptionEntry[]): ChannelSkuResolution | null => {
-    try {
-      const descriptor = createInventoryProductDescriptor({
-        catalogItemId: target.catalogItemId,
-        productSchema: schema,
-        selection,
-      });
-      return {
-        kind: "matched",
-        catalogItemId: target.catalogItemId,
-        productId: descriptor.productId,
-        selectedOptions: descriptor.selection,
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  if (target.exactSelection) {
-    const exact = target.exactSelection;
-    const answered = sellerSelection.filter(
-      (entry) =>
-        !exact.some((option) => option.dimensionId === entry.dimensionId) &&
-        schema?.dimensions.some(
-          (dimension) =>
-            dimension.dimensionId === entry.dimensionId &&
-            dimension.allowedOptions.some((option) => option.optionId === entry.optionId),
-        ),
-    );
-    const selection = [...exact, ...answered];
-    return matched(selection) ?? needsDetails(target, selection);
+  const exact = target.exactSelection;
+  if (
+    exact !== null &&
+    target.productReferenceCatalogItemId !== null &&
+    target.productReferenceCatalogItemId !== target.catalogItemId
+  ) {
+    return { kind: "excluded", reason: "catalog-reference-conflict" };
   }
-
   const languageCode = tcgplayerLanguageCode(facts.language);
   const selection: InventorySelectedOptionEntry[] = [];
   for (const kind of ["condition", "printing", "language"] as const) {
@@ -185,32 +184,59 @@ export function resolveChannelSku(
       }
       continue;
     }
+    const referenced = exact?.find((entry) => entry.dimensionId === dimension.dimensionId)?.optionId ?? null;
+    const observed = matchOption(dimension, candidatesFor(kind, facts, languageCode));
+    if (observed.kind === "one") {
+      if (referenced !== null && referenced !== observed.optionId) {
+        return { kind: "excluded", reason: "catalog-reference-conflict" };
+      }
+      selection.push({ dimensionId: dimension.dimensionId, optionId: observed.optionId });
+      continue;
+    }
+    // A known language the item has no option for is a language the Catalog does not carry.
+    if (kind === "language" && languageCode !== null && observed.kind === "none") {
+      return { kind: "excluded", reason: "language-not-in-catalog" };
+    }
     const chosen = sellerSelection.find((entry) => entry.dimensionId === dimension.dimensionId);
-    if (chosen && dimension.allowedOptions.some((option) => option.optionId === chosen.optionId)) {
+    if (allowed(schema, chosen)) {
+      if (referenced !== null && referenced !== chosen.optionId) {
+        return { kind: "excluded", reason: "catalog-reference-conflict" };
+      }
       selection.push({ dimensionId: dimension.dimensionId, optionId: chosen.optionId });
       continue;
     }
-    const optionId = matchOption(dimension, candidatesFor(kind, facts, languageCode));
-    if (!optionId) {
-      return {
-        kind: "needs-you",
-        question: questionFor[kind],
-        catalogItemId: target.catalogItemId,
-        dimensionId: dimension.dimensionId,
-        selectedOptions: selection,
-      };
-    }
-    selection.push({ dimensionId: dimension.dimensionId, optionId });
+    return {
+      kind: "needs-you",
+      question: questionFor[kind],
+      catalogItemId: target.catalogItemId,
+      dimensionId: dimension.dimensionId,
+      selectedOptions: selection,
+    };
   }
 
-  // Other required dimensions (for example a finish only the Catalog models) are the seller's to confirm.
+  // Dimensions TCGplayer does not report (for example an edition) come from the exact reference,
+  // else from the seller's answer.
   const answered = new Set(selection.map((entry) => entry.dimensionId));
-  for (const entry of sellerSelection) {
-    if (answered.has(entry.dimensionId)) continue;
-    const dimension = schema?.dimensions.find((candidate) => candidate.dimensionId === entry.dimensionId);
-    if (dimension?.allowedOptions.some((option) => option.optionId === entry.optionId)) selection.push(entry);
+  for (const entry of [...(exact ?? []), ...sellerSelection]) {
+    if (answered.has(entry.dimensionId) || !allowed(schema, entry)) continue;
+    selection.push({ dimensionId: entry.dimensionId, optionId: entry.optionId });
+    answered.add(entry.dimensionId);
   }
-  return matched(selection) ?? needsDetails(target, selection);
+  try {
+    const descriptor = createInventoryProductDescriptor({
+      catalogItemId: target.catalogItemId,
+      productSchema: schema,
+      selection,
+    });
+    return {
+      kind: "matched",
+      catalogItemId: target.catalogItemId,
+      productId: descriptor.productId,
+      selectedOptions: descriptor.selection,
+    };
+  } catch {
+    return needsDetails(target, selection);
+  }
 }
 
 function needsDetails(

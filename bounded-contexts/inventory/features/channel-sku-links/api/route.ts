@@ -8,7 +8,8 @@ function body(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-const refused = { error: { code: "channel_sku_refused", message: "That change could not be applied." } } as const;
+/** The review screen renders its own localized copy from the code and reason; the API carries no text. */
+const refused = { error: { code: "channel_sku_refused" } } as const;
 
 /** Seller review of channel SKUs: a summary, then the items on demand, each with one action. */
 export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkServices) {

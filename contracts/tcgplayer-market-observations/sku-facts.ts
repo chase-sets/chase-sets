@@ -51,8 +51,9 @@ export function readTcgplayerSkuFacts(value: unknown): TcgplayerSkuFacts | null 
 
 /**
  * Reads one SKU out of a TCGplayer product-detail answer (`skus: [{ sku, condition, variant,
- * language }]`). A product that does not list the SKU is `sku-absent`; an answer whose product or
- * SKU entry is malformed, or lists the SKU twice, is `unreadable` rather than a guess.
+ * language }]`). Only a fully readable SKU list that does not name the SKU is `sku-absent`; an
+ * entry whose SKU is null, missing or malformed could be the one asked about, so that answer is
+ * `unreadable`, as is a malformed product or matching entry, or a SKU listed twice. Never a guess.
  */
 export function tcgplayerSkuFactsFromProductDetail(detail: unknown, skuId: string): TcgplayerSkuObservation {
   if (!ID.test(skuId) || detail === null || typeof detail !== "object" || Array.isArray(detail)) {
@@ -61,10 +62,14 @@ export function tcgplayerSkuFactsFromProductDetail(detail: unknown, skuId: strin
   const record = detail as Record<string, unknown>;
   const productId = providerId(record.productId);
   if (!productId || !Array.isArray(record.skus)) return { kind: "unreadable" };
-  const matches = record.skus.filter(
-    (entry): entry is Record<string, unknown> =>
-      entry !== null && typeof entry === "object" && providerId((entry as Record<string, unknown>).sku) === skuId,
-  );
+  const entries: Record<string, unknown>[] = [];
+  for (const entry of record.skus as unknown[]) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return { kind: "unreadable" };
+    const entryRecord = entry as Record<string, unknown>;
+    if (providerId(entryRecord.sku) === null) return { kind: "unreadable" };
+    entries.push(entryRecord);
+  }
+  const matches = entries.filter((entry) => providerId(entry.sku) === skuId);
   if (matches.length === 0) return { kind: "sku-absent" };
   if (matches.length > 1) return { kind: "unreadable" };
   const [entry] = matches;

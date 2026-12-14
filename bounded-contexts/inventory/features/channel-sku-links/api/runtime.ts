@@ -7,11 +7,12 @@ import {
 } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import type { InventoryCatalogItemServices } from "../../inventory-items/integrations/catalog/runtime";
-import {
-  getOptionLabel,
-  type InventorySelectedOptionEntry,
+import type {
+  InventoryProductOption,
+  InventorySelectedOptionEntry,
 } from "../../inventory-items/integrations/catalog/versioning";
 import { resolveChannelSku, type ChannelSkuCatalogTarget, type ChannelSkuResolution } from "../domain/resolution";
+import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
 import {
   claimDueChannelSkuLinks,
   countChannelSkuLinks,
@@ -38,14 +39,17 @@ export type InventoryChannelSkuLinkDeps = Readonly<{ db: PgQueryable; catalogIte
 
 /** What the connector reports for one claimed SKU; `incomplete` covers throttles, lost sessions and timeouts. */
 export type ChannelSkuEnrichmentOutcome = TcgplayerSkuObservation | Readonly<{ kind: "incomplete" }>;
+/** `claim` is echoed from the work item; a result for an older claim of the SKU is stale. */
 export type ChannelSkuEnrichmentResult = Readonly<{
   skuId: string;
   evidenceDigest: string;
+  claim: number;
   outcome: ChannelSkuEnrichmentOutcome;
 }>;
 export type ChannelSkuEnrichmentWork = Readonly<{
   skuId: string;
   evidenceDigest: string;
+  claim: number;
   productLine: string;
   setName: string;
 }>;
@@ -63,7 +67,7 @@ export type ChannelSkuReviewItem = Readonly<{
   skuId: string;
   revision: number;
   listing: ChannelSkuListing;
-  reason: string;
+  reason: ChannelSkuHeldReason;
   action: ChannelSkuReviewAction;
 }>;
 /** `all-set` means nothing needs the seller; excluded SKUs may still be counted. */
@@ -105,6 +109,14 @@ export function channelSkuRetryDelaySeconds(attempts: number): number {
   return Math.min(RETRY_BASE_SECONDS * 2 ** exponent, RETRY_CEILING_SECONDS);
 }
 
+/** Only a Catalog label is shown to a seller; an option without one cannot be offered as a choice. */
+function sellerOptions(options: readonly InventoryProductOption[]) {
+  return options.flatMap((option) => {
+    const label = typeof option.label === "string" ? option.label.trim() : "";
+    return label ? [{ optionId: option.optionId, label }] : [];
+  });
+}
+
 function writeFor(facts: TcgplayerSkuFacts, resolution: ChannelSkuResolution): ChannelSkuLinkWrite {
   if (resolution.kind === "matched") {
     return {
@@ -133,10 +145,8 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
 
   async function catalogTarget(facts: TcgplayerSkuFacts): Promise<ChannelSkuCatalogTarget | null> {
     const exact = await deps.catalogItems.getExternalProductReference("tcgplayer", `sku:${facts.skuId}`);
-    const catalogItemId =
-      exact?.catalog_item_id ??
-      (await deps.catalogItems.getExternalCatalogItemReference("tcgplayer", `product:${facts.productId}`))
-        ?.catalog_item_id;
+    const product = await deps.catalogItems.getExternalCatalogItemReference("tcgplayer", `product:${facts.productId}`);
+    const catalogItemId = exact?.catalog_item_id ?? product?.catalog_item_id;
     if (!catalogItemId) return null;
     const item = await deps.catalogItems.getCatalogItem(catalogItemId);
     if (!item) return null;
@@ -146,22 +156,23 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       languageCode: item.language_code,
       productSchema: item.product_schema,
       exactSelection: exact ? exact.selected_options : null,
+      productReferenceCatalogItemId: product?.catalog_item_id ?? null,
     };
   }
 
   async function resolveAndWrite(
     row: ChannelSkuLinkRow,
     facts: TcgplayerSkuFacts,
-    sellerSelection: readonly InventorySelectedOptionEntry[],
-    recordSelection: boolean,
+    fence: Readonly<{ sellerSelection: readonly InventorySelectedOptionEntry[] } | { claimGeneration: number }>,
   ) {
+    const sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : [];
     const resolution = resolveChannelSku(facts, await catalogTarget(facts), sellerSelection);
     const written = await writeChannelSkuResolution(deps.db, {
       accountId: row.accountId,
       skuId: row.skuId,
       revision: row.revision,
       write: writeFor(facts, resolution),
-      ...(recordSelection ? { sellerSelection } : {}),
+      ...fence,
       now: now(),
     });
     return written ? resolution : null;
@@ -173,24 +184,22 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     if (row.state === "needs-you" && row.catalogItemId && row.dimensionId) {
       const item = await deps.catalogItems.getCatalogItem(row.catalogItemId);
       const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
-      if (dimension && dimension.allowedOptions.length > 0) {
+      const options = dimension ? sellerOptions(dimension.allowedOptions) : [];
+      if (dimension && dimension.dimensionName.trim() && options.length > 0) {
         return {
           ...base,
-          reason: row.reason ?? "choose-details",
+          reason: channelSkuHeldReason(row.reason, "choose-details"),
           action: {
             kind: "choose-option",
             dimensionId: dimension.dimensionId,
-            dimensionName: dimension.dimensionName,
-            options: dimension.allowedOptions.map((option) => ({
-              optionId: option.optionId,
-              label: getOptionLabel(option),
-            })),
+            dimensionName: dimension.dimensionName.trim(),
+            options,
           },
         };
       }
       return { ...base, reason: "not-in-catalog", action: { kind: "ignore" } };
     }
-    return { ...base, reason: row.reason ?? "not-in-catalog", action: { kind: "ignore" } };
+    return { ...base, reason: channelSkuHeldReason(row.reason, "not-in-catalog"), action: { kind: "ignore" } };
   }
 
   async function readReviewItems(
@@ -262,28 +271,40 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       return rows.map((row) => ({
         skuId: row.skuId,
         evidenceDigest: row.evidenceDigest,
+        claim: row.claimGeneration,
         productLine: row.listing.productLine,
         setName: row.listing.setName,
       }));
     },
 
     /**
-     * Applies connector outcomes. A result for evidence that has since changed, or for a SKU that
-     * is no longer matching, is stale and changes nothing; an incomplete or unreadable answer is
-     * retried with backoff instead of guessing.
+     * Applies connector outcomes. A result for evidence that has since changed, for a SKU that is no
+     * longer matching, or for a claim that has since been handed out again is stale and changes
+     * nothing; an incomplete or unreadable answer is retried with backoff instead of guessing.
      */
     async recordEnrichment(input: Readonly<{ accountId: string; results: readonly ChannelSkuEnrichmentResult[] }>) {
       const counts = { matched: 0, needsYou: 0, excluded: 0, retrying: 0, stale: 0 };
       for (const result of input.results) {
-        if (!SKU_ID.test(result.skuId) || !DIGEST.test(result.evidenceDigest)) {
+        if (
+          !SKU_ID.test(result.skuId) ||
+          !DIGEST.test(result.evidenceDigest) ||
+          !Number.isSafeInteger(result.claim) ||
+          result.claim < 1
+        ) {
           counts.stale++;
           continue;
         }
         const row = await readChannelSkuLink(deps.db, { accountId: input.accountId, skuId: result.skuId });
-        if (!row || row.state !== "matching" || row.evidenceDigest !== result.evidenceDigest) {
+        if (
+          !row ||
+          row.state !== "matching" ||
+          row.evidenceDigest !== result.evidenceDigest ||
+          row.claimGeneration !== result.claim
+        ) {
           counts.stale++;
           continue;
         }
+        const claimGeneration = result.claim;
         const outcome = result.outcome;
         const facts = outcome.kind === "observed" ? readTcgplayerSkuFacts(outcome.facts) : null;
         if (outcome.kind === "sku-absent") {
@@ -292,6 +313,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
             skuId: row.skuId,
             revision: row.revision,
             write: { state: "excluded", facts: null, reason: "not-found-on-channel" },
+            claimGeneration,
             now: now(),
           });
           counts[written ? "excluded" : "stale"]++;
@@ -303,13 +325,14 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
             accountId: row.accountId,
             skuId: row.skuId,
             revision: row.revision,
+            claimGeneration,
             retryAt: new Date(Date.parse(at) + channelSkuRetryDelaySeconds(row.attempts) * 1000).toISOString(),
             now: at,
           });
           counts[deferred ? "retrying" : "stale"]++;
           continue;
         }
-        const resolution = await resolveAndWrite(row, facts, [], false);
+        const resolution = await resolveAndWrite(row, facts, { claimGeneration });
         if (!resolution) counts.stale++;
         else if (resolution.kind === "matched") counts.matched++;
         else if (resolution.kind === "needs-you") counts.needsYou++;
@@ -332,7 +355,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         ...row.sellerSelection.filter((entry) => entry.dimensionId !== row.dimensionId),
         { dimensionId: row.dimensionId, optionId: input.optionId },
       ];
-      const resolution = await resolveAndWrite(row, row.facts, selection, true);
+      const resolution = await resolveAndWrite(row, row.facts, { sellerSelection: selection });
       if (!resolution) return { kind: "refused", reason: "changed" } as const;
       return { kind: "answered", state: resolution.kind, revision: row.revision + 1 } as const;
     },

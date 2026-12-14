@@ -1,20 +1,45 @@
+import type { ChannelSkuExclusion, ChannelSkuQuestion } from "./resolution";
+
 /**
- * Plain-language reasons a channel SKU is held out of stock, for surfaces that show text rather
- * than a localized review item (for example an import row's review message). Never internal states.
+ * Why a channel SKU is not stocked right now. The review API carries only these codes and each
+ * screen renders its own localized words; never an internal state or id.
  */
-const heldReasons: Readonly<Record<string, string>> = {
-  "choose-condition": "Confirm this item's condition to stock it.",
-  "choose-printing": "Confirm which printing this is to stock it.",
-  "choose-language": "Confirm this item's language to stock it.",
-  "choose-details": "Confirm this item's details to stock it.",
+export type ChannelSkuHeldReason =
+  | ChannelSkuQuestion
+  | ChannelSkuExclusion
+  | "ignored"
+  | "matching"
+  | "linked-elsewhere";
+
+/**
+ * Plain-language reasons for surfaces that show server text rather than a localized review item
+ * (an import row's review message). Every reason has a sentence; none names an internal state.
+ */
+const heldReasons: Readonly<Record<ChannelSkuHeldReason, string>> = {
+  "choose-condition": "Confirm this item's condition in your TCGplayer listing review to stock it.",
+  "choose-printing": "Confirm which printing this is in your TCGplayer listing review to stock it.",
+  "choose-language": "Confirm this item's language in your TCGplayer listing review to stock it.",
+  "choose-details": "Confirm this item's details in your TCGplayer listing review to stock it.",
   "not-in-catalog": "This item isn't in the Chase Sets catalog yet, so it isn't stocked.",
   "language-not-in-catalog": "This language isn't in the Chase Sets catalog yet, so it isn't stocked.",
   "printing-not-in-catalog": "This printing isn't in the Chase Sets catalog yet, so it isn't stocked.",
   "condition-not-in-catalog": "This condition isn't in the Chase Sets catalog for this item, so it isn't stocked.",
+  "catalog-reference-conflict":
+    "TCGplayer's details for this listing don't match the Chase Sets catalog, so it isn't stocked.",
   "not-found-on-channel": "TCGplayer no longer lists this item, so it isn't stocked.",
   ignored: "You chose to ignore this item, so it isn't stocked.",
+  matching: "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
+  "linked-elsewhere":
+    "This TCGplayer listing is matched to a different product. Change it in your TCGplayer listing review.",
 };
 
-export function channelSkuHeldMessage(reason: string): string {
-  return heldReasons[reason] ?? heldReasons["not-in-catalog"]!;
+const knownReasons = new Set<string>(Object.keys(heldReasons));
+
+/** Reads a stored reason; anything unrecognized is held with the given fallback, never shown raw. */
+export function channelSkuHeldReason(value: string | null, fallback: ChannelSkuHeldReason): ChannelSkuHeldReason {
+  return value !== null && knownReasons.has(value) ? (value as ChannelSkuHeldReason) : fallback;
+}
+
+export function channelSkuHeldMessage(reason: ChannelSkuHeldReason): string {
+  return heldReasons[reason];
 }

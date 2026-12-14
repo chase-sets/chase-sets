@@ -81,7 +81,7 @@ import {
 } from "./saved-list-import";
 import { validateImportProduct } from "../domain/product-validation";
 import { channelSkuHeldMessage } from "../../channel-sku-links/domain/seller-copy";
-import { readChannelSkuLink } from "../../channel-sku-links/read-model/store";
+import { channelSkuImportRefusal, readChannelSkuImportGate } from "../../channel-sku-links/api/import-gate";
 import {
   prepareInventoryImportSnapshot,
   stageInventoryImportSnapshot,
@@ -909,7 +909,18 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
     let resolutionStatus: InventoryImportResolutionStatus = catalogItemId ? "native" : "unresolved";
     let resolutionError: string | null = null;
 
-    if (!catalogItemId && externalReferences.length > 0) {
+    // The seller's own SKU link is exact and account scoped, so it decides before any looser
+    // reference, and also gates a native or manually chosen product: a held link stops the row,
+    // and a matched link admits only its own Product.
+    const channelSkuGate = await readChannelSkuImportGate(deps.db, accountId, externalReferences);
+    if (channelSkuGate.kind === "held") {
+      externalReference = channelSkuGate.reference;
+    } else if (channelSkuGate.kind === "linked" && !catalogItemId) {
+      externalReference = channelSkuGate.reference;
+      catalogItemId = channelSkuGate.catalogItemId;
+      selectedOptions = channelSkuGate.selectedOptions;
+      resolutionStatus = "resolved";
+    } else if (!catalogItemId && externalReferences.length > 0) {
       // GTIN candidates resolve first: a scanned/imported barcode is a global,
       // check-digit-validated identifier, so it should win over an account's own
       // SKU mapping (and provider SKU/product-id mappings) before falling back to
@@ -958,25 +969,6 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
             break;
           }
           continue;
-        }
-
-        // The seller's own SKU link is exact and account scoped; a held SKU stops here rather than
-        // falling through to a looser reference that could stock the wrong printing or language.
-        const channelSkuId =
-          candidate.providerKey === "tcgplayer" && /^sku:[1-9]\d{0,15}$/.test(candidate.externalKey)
-            ? candidate.externalKey.slice("sku:".length)
-            : null;
-        const channelSku = channelSkuId ? await readChannelSkuLink(deps.db, { accountId, skuId: channelSkuId }) : null;
-        if (channelSku && (channelSku.state !== "matching" || channelSku.ignored)) {
-          externalReference = candidate;
-          if (channelSku.state === "matched" && !channelSku.ignored && channelSku.catalogItemId) {
-            catalogItemId = channelSku.catalogItemId;
-            selectedOptions = channelSku.selectedOptions;
-            resolutionStatus = "resolved";
-          } else {
-            resolutionError = channelSkuHeldMessage(channelSku.ignored ? "ignored" : (channelSku.reason ?? ""));
-          }
-          break;
         }
 
         if (candidate.targetIntent !== "catalog-item-reference") {
@@ -1038,7 +1030,9 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
     productId = product.productId;
     resolutionStatus = product.resolutionStatus;
     selectedOptions = product.selectedOptions;
-    errors.push(...product.errors);
+    const channelSkuRefusal = channelSkuImportRefusal(channelSkuGate, { catalogItemId, productId });
+    // The seller's reason leads; the generic product messages follow it.
+    errors.push(...(channelSkuRefusal ? [channelSkuHeldMessage(channelSkuRefusal)] : []), ...product.errors);
 
     const storageLocationLabel = storageLocationLabelForRow(row);
     if (!storageLocationId && storageLocationLabel) {
@@ -1455,8 +1449,52 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     };
   }
 
+  /** The row's references, read again from its source row so a SKU that resolved nothing is still seen. */
+  function commitRowReferences(
+    sourceKey: InventoryImportSourceKey,
+    row: InventoryImportCommitInputRow,
+  ): readonly InventoryImportExternalReference[] {
+    const stored = normalizeExternalReference(row.external_reference);
+    let normalized: NormalizedInventoryImportRow | undefined;
+    try {
+      [normalized] = getInventoryImportSourceAdapter(sourceKey).normalize({
+        parsedRows: [{ rowNumber: row.row_number, values: row.raw_row }],
+        quantityMode: row.quantity_mode,
+      });
+    } catch {
+      normalized = undefined;
+    }
+    if (!normalized) throw new InventoryDomainError("Import row could not be checked again before commit.");
+    return [...(stored ? [stored] : []), ...normalizeExternalReferences(normalized)];
+  }
+
+  /**
+   * Stock commits only while the seller's own SKU links still admit the row's Product. A link
+   * reopened, ignored or answered differently since validation refuses the commit rather than
+   * stocking a Product the seller's evidence no longer supports.
+   */
+  async function requireChannelSkuLinksAdmit(
+    accountId: AccountId,
+    sourceKey: InventoryImportSourceKey,
+    row: InventoryImportCommitInputRow,
+  ) {
+    const gate = await readChannelSkuImportGate(deps.db, accountId, commitRowReferences(sourceKey, row));
+    const refusal = channelSkuImportRefusal(gate, { catalogItemId: row.catalog_item_id, productId: row.product_id });
+    if (refusal) throw new InventoryDomainError(channelSkuHeldMessage(refusal));
+  }
+
+  async function importBatchSourceKey(batchId: string, accountId: AccountId): Promise<InventoryImportSourceKey> {
+    const result = await deps.db.query<{ source_key: InventoryImportSourceKey }>(
+      `SELECT source_key FROM inventory_import_batches WHERE batch_id = $1 AND account_id = $2`,
+      [batchId, accountId],
+    );
+    const sourceKey = result.rows[0]?.source_key;
+    if (!sourceKey) throw new InventoryDomainError("Import batch not found.");
+    return sourceKey;
+  }
+
   async function commitSingleRow(
-    params: Readonly<{ batchId: string; accountId: AccountId }>,
+    params: Readonly<{ batchId: string; accountId: AccountId; sourceKey: InventoryImportSourceKey }>,
     row: InventoryImportCommitInputRow,
     context: EventStoreContext,
     claim?: Readonly<{ unitId: string; claimToken: string; claimTtlMs: number }>,
@@ -1496,6 +1534,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       if (!row.catalog_item_id || !row.storage_location_id || !row.product_id) {
         throw new InventoryDomainError("Import row is incomplete and cannot be committed.");
       }
+      await requireChannelSkuLinksAdmit(params.accountId, params.sourceKey, row);
 
       const existingItem = await findExistingImportTargetItem(deps.db, {
         accountId: params.accountId,
@@ -1700,6 +1739,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         );
         continue;
       }
+      await requireChannelSkuLinksAdmit(params.accountId, detail.source_key, row);
 
       const existingItem = await findExistingImportTargetItem(deps.db, {
         accountId: params.accountId,
@@ -2891,7 +2931,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         commitInput.rows.map(({ row_id, batch_id, row_number, status }) => ({ row_id, batch_id, row_number, status }));
       const row = commitRowsById.get(claim.unit.unitId);
       if (!row) throw new InventoryDomainError("Import commit row is unavailable; reconciliation is required.");
-      await commitSingleRow({ batchId, accountId }, row, context, {
+      const sourceKey = await importBatchSourceKey(batchId, accountId);
+      await commitSingleRow({ batchId, accountId, sourceKey }, row, context, {
         unitId: claim.unit.unitId,
         claimToken: claim.claimToken,
         claimTtlMs: input.claimTtlMs,

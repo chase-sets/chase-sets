@@ -49,6 +49,7 @@ function target(overrides: Partial<ChannelSkuCatalogTarget> = {}): ChannelSkuCat
     languageCode: "en",
     productSchema: schema(condition, printing),
     exactSelection: null,
+    productReferenceCatalogItemId: "cat_eevee",
     ...overrides,
   };
 }
@@ -82,13 +83,84 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
     });
   });
 
-  it("prefers an exact Catalog Product reference for the SKU", () => {
-    const exactSelection = [
-      { dimensionId: "dim_condition", optionId: "opt_good" },
-      { dimensionId: "dim_printing", optionId: "opt_normal" },
+  it("links through an exact Catalog Product reference only when the SKU's own facts agree with it", () => {
+    const agreeing = [
+      { dimensionId: "dim_condition", optionId: "opt_near-mint" },
+      { dimensionId: "dim_printing", optionId: "opt_holofoil" },
     ];
-    const resolution = resolveChannelSku(facts, target({ exactSelection }));
-    expect(resolution).toMatchObject({ kind: "matched", selectedOptions: exactSelection });
+    expect(resolveChannelSku(facts, target({ exactSelection: agreeing }))).toMatchObject({
+      kind: "matched",
+      selectedOptions: agreeing,
+    });
+    // A reference naming another condition or printing than TCGplayer reports is never trusted.
+    for (const exactSelection of [
+      [
+        { dimensionId: "dim_condition", optionId: "opt_good" },
+        { dimensionId: "dim_printing", optionId: "opt_holofoil" },
+      ],
+      [
+        { dimensionId: "dim_condition", optionId: "opt_near-mint" },
+        { dimensionId: "dim_printing", optionId: "opt_normal" },
+      ],
+    ]) {
+      expect(resolveChannelSku(facts, target({ exactSelection }))).toEqual({
+        kind: "excluded",
+        reason: "catalog-reference-conflict",
+      });
+    }
+    const withLanguage = target({
+      productSchema: schema(condition, printing, language),
+      exactSelection: [...agreeing, { dimensionId: "dim_language", optionId: "opt_en" }],
+    });
+    expect(resolveChannelSku({ ...facts, language: "Japanese" }, withLanguage)).toEqual({
+      kind: "excluded",
+      reason: "catalog-reference-conflict",
+    });
+    // The reference cannot stand in for a language the item does not carry, either.
+    expect(resolveChannelSku({ ...facts, language: "Japanese" }, target({ exactSelection: agreeing }))).toEqual({
+      kind: "excluded",
+      reason: "language-not-in-catalog",
+    });
+  });
+
+  it("holds out an exact reference on a different Catalog Item than the SKU's provider product", () => {
+    const exactSelection = [
+      { dimensionId: "dim_condition", optionId: "opt_near-mint" },
+      { dimensionId: "dim_printing", optionId: "opt_holofoil" },
+    ];
+    expect(resolveChannelSku(facts, target({ exactSelection, productReferenceCatalogItemId: "cat_flareon" }))).toEqual({
+      kind: "excluded",
+      reason: "catalog-reference-conflict",
+    });
+    // Without a provider product mapping, the reference's item stands but its options still need proof.
+    expect(resolveChannelSku(facts, target({ exactSelection, productReferenceCatalogItemId: null }))).toMatchObject({
+      kind: "matched",
+    });
+  });
+
+  it("asks rather than trusting an exact reference when the facts cannot settle a dimension", () => {
+    const exactSelection = [
+      { dimensionId: "dim_condition", optionId: "opt_near-mint" },
+      { dimensionId: "dim_printing", optionId: "opt_holofoil" },
+    ];
+    const surge = { ...facts, printing: "Surge Foil" };
+    expect(resolveChannelSku(surge, target({ exactSelection }))).toMatchObject({
+      kind: "needs-you",
+      question: "choose-printing",
+    });
+    // The seller's answer must agree with the reference too.
+    expect(
+      resolveChannelSku(surge, target({ exactSelection }), [{ dimensionId: "dim_printing", optionId: "opt_normal" }]),
+    ).toEqual({ kind: "excluded", reason: "catalog-reference-conflict" });
+    expect(
+      resolveChannelSku(surge, target({ exactSelection }), [{ dimensionId: "dim_printing", optionId: "opt_holofoil" }]),
+    ).toMatchObject({ kind: "matched" });
+  });
+
+  it("never lets a seller answer override a fact TCGplayer reports", () => {
+    expect(resolveChannelSku(facts, target(), [{ dimensionId: "dim_printing", optionId: "opt_normal" }])).toMatchObject(
+      { kind: "matched", productId: expect.stringContaining("opt_holofoil") },
+    );
   });
 
   it("asks the seller which printing when TCGplayer's printing has no Catalog option", () => {
@@ -131,7 +203,12 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
       kind: "matched",
       selectedOptions: expect.arrayContaining([{ dimensionId: "dim_language", optionId: "opt_ja" }]),
     });
-    expect(resolveChannelSku({ ...facts, language: "Korean" }, withLanguage)).toMatchObject({
+    // A known language the item has no option for is not carried; the seller is not asked to relabel it.
+    expect(resolveChannelSku({ ...facts, language: "Korean" }, withLanguage)).toEqual({
+      kind: "excluded",
+      reason: "language-not-in-catalog",
+    });
+    expect(resolveChannelSku({ ...facts, language: "Phyrexian" }, withLanguage)).toMatchObject({
       kind: "needs-you",
       question: "choose-language",
       dimensionId: "dim_language",

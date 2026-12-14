@@ -28,6 +28,19 @@ describe("TCGplayer SKU facts from product detail", () => {
 
   it("reports a SKU the product does not list as absent", () => {
     expect(tcgplayerSkuFactsFromProductDetail(detail, "7001003")).toEqual({ kind: "sku-absent" });
+    expect(tcgplayerSkuFactsFromProductDetail({ ...detail, skus: [] }, "7001003")).toEqual({ kind: "sku-absent" });
+  });
+
+  it("keeps a null or unreadable SKU entry distinct from an absent SKU", () => {
+    for (const unreadableEntry of [
+      { sku: null, condition: "Near Mint", variant: "Holofoil", language: "English" },
+      { condition: "Near Mint", variant: "Holofoil", language: "English" },
+      { sku: "7001-003", condition: "Near Mint", variant: "Holofoil", language: "English" },
+      null,
+    ]) {
+      const withUnreadable = { ...detail, skus: [...detail.skus, unreadableEntry] };
+      expect(tcgplayerSkuFactsFromProductDetail(withUnreadable, "7001003")).toEqual({ kind: "unreadable" });
+    }
   });
 
   it("refuses duplicated, partial or malformed answers instead of guessing", () => {

@@ -28,6 +28,7 @@ export type ChannelSkuLinkRow = Readonly<{
   sellerSelection: readonly InventorySelectedOptionEntry[];
   ignored: boolean;
   attempts: number;
+  claimGeneration: number;
   revision: number;
 }>;
 
@@ -48,11 +49,12 @@ type RawRow = Readonly<{
   seller_selection: InventorySelectedOptionEntry[] | null;
   ignored: boolean;
   attempts: number;
+  claim_generation: string | number;
   revision: string | number;
 }>;
 
 const columns = `account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, reason, facts,
-  catalog_item_id, dimension_id, selected_options, product_id, seller_selection, ignored, attempts, revision`;
+  catalog_item_id, dimension_id, selected_options, product_id, seller_selection, ignored, attempts, claim_generation, revision`;
 
 function toRow(row: RawRow): ChannelSkuLinkRow {
   return {
@@ -72,6 +74,7 @@ function toRow(row: RawRow): ChannelSkuLinkRow {
     sellerSelection: row.seller_selection ?? [],
     ignored: row.ignored,
     attempts: Number(row.attempts),
+    claimGeneration: Number(row.claim_generation),
     revision: Number(row.revision),
   };
 }
@@ -121,7 +124,9 @@ export async function openChannelSkuLinks(
 
 /**
  * Hands out due matching work and pushes each SKU's next attempt past the lease, so a lost
- * connector response is retried after the lease instead of being dispatched twice at once. Work is
+ * connector response is retried after the lease instead of being dispatched twice at once. Each
+ * claim moves the SKU's claim generation, which fences the result: once a lapsed lease is claimed
+ * again, the earlier claimant's late answer can no longer be applied. Work is
  * account scoped, not connection scoped: SKU facts are the same through any of the seller's paired
  * connections, so a re-paired extension picks up SKUs a previous connection left unfinished.
  */
@@ -131,7 +136,8 @@ export async function claimDueChannelSkuLinks(
 ): Promise<readonly ChannelSkuLinkRow[]> {
   const result = await db.query<RawRow>(
     `UPDATE inventory_channel_sku_links AS link
-     SET attempts = link.attempts + 1, next_attempt_at = $3, updated_at = $4
+     SET attempts = link.attempts + 1, claim_generation = link.claim_generation + 1,
+       next_attempt_at = $3, updated_at = $4
      FROM (
        SELECT account_id, provider_key, sku_id FROM inventory_channel_sku_links
        WHERE account_id = $1 AND provider_key = 'tcgplayer'
@@ -180,6 +186,7 @@ export type ChannelSkuLinkWrite =
 /**
  * Writes a resolution only over the exact revision it was computed from, so a concurrent changed
  * export or seller answer wins and this result is dropped rather than applied to stale evidence.
+ * A connector result also names its claim, and lands only while that claim is the newest one.
  */
 export async function writeChannelSkuResolution(
   db: PgQueryable,
@@ -189,6 +196,7 @@ export async function writeChannelSkuResolution(
     revision: number;
     write: ChannelSkuLinkWrite;
     sellerSelection?: readonly InventorySelectedOptionEntry[];
+    claimGeneration?: number;
     now: string;
   }>,
 ): Promise<boolean> {
@@ -199,7 +207,8 @@ export async function writeChannelSkuResolution(
        selected_options = $9::jsonb, product_id = $10,
        seller_selection = COALESCE($11::jsonb, seller_selection),
        revision = revision + 1, updated_at = $12
-     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3`,
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3
+       AND ($13::bigint IS NULL OR (state = 'matching' AND claim_generation = $13::bigint))`,
     [
       input.accountId,
       input.skuId,
@@ -213,6 +222,7 @@ export async function writeChannelSkuResolution(
       write.state === "matched" ? write.productId : null,
       input.sellerSelection ? JSON.stringify(input.sellerSelection) : null,
       input.now,
+      input.claimGeneration ?? null,
     ],
   );
   return (result.rowCount ?? 0) === 1;
@@ -221,12 +231,20 @@ export async function writeChannelSkuResolution(
 /** An incomplete attempt stays matching and becomes due again after `retryAt`. */
 export async function deferChannelSkuLink(
   db: PgQueryable,
-  input: Readonly<{ accountId: string; skuId: string; revision: number; retryAt: string; now: string }>,
+  input: Readonly<{
+    accountId: string;
+    skuId: string;
+    revision: number;
+    claimGeneration: number;
+    retryAt: string;
+    now: string;
+  }>,
 ): Promise<boolean> {
   const result = await db.query(
     `UPDATE inventory_channel_sku_links SET next_attempt_at = $4, revision = revision + 1, updated_at = $5
-     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3 AND state = 'matching'`,
-    [input.accountId, input.skuId, input.revision, input.retryAt, input.now],
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3 AND state = 'matching'
+       AND claim_generation = $6`,
+    [input.accountId, input.skuId, input.revision, input.retryAt, input.now, input.claimGeneration],
   );
   return (result.rowCount ?? 0) === 1;
 }

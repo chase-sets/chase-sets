@@ -132,6 +132,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect(work[0]).toEqual({
       skuId: "7001001",
       evidenceDigest: channelSkuEvidenceDigest(listing("Eevee ex")),
+      claim: 1,
       productLine: "Pokemon",
       setName: "Prismatic Evolutions",
     });
@@ -143,6 +144,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       results: work.map((entry) => ({
         skuId: entry.skuId,
         evidenceDigest: entry.evidenceDigest,
+        claim: entry.claim,
         outcome: { kind: "observed", facts: facts(entry.skuId) },
       })),
     });
@@ -155,6 +157,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           {
             skuId: "7001001",
             evidenceDigest: work[0]!.evidenceDigest,
+            claim: work[0]!.claim,
             outcome: { kind: "observed", facts: facts("7001001") },
           },
         ],
@@ -192,7 +195,14 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect(
       await service.recordEnrichment({
         accountId: "acc_seller",
-        results: [{ skuId: "7001001", evidenceDigest: first!.evidenceDigest, outcome: { kind: "incomplete" } }],
+        results: [
+          {
+            skuId: "7001001",
+            evidenceDigest: first!.evidenceDigest,
+            claim: first!.claim,
+            outcome: { kind: "incomplete" },
+          },
+        ],
       }),
     ).toMatchObject({ retrying: 1 });
     clock += 59_000;
@@ -210,6 +220,37 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     });
   });
 
+  it("applies only the newest claim's result once a lapsed lease is claimed again", async () => {
+    const service = links();
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: [{ skuId: "7001001", listing: listing("Eevee ex") }],
+    });
+    const [first] = await claimAll();
+    clock += 601_000;
+    const [second] = await claimAll();
+    expect(second!.claim).toBe(first!.claim + 1);
+    const late = (
+      claim: number,
+      outcome: Parameters<typeof service.recordEnrichment>[0]["results"][number]["outcome"],
+    ) =>
+      service.recordEnrichment({
+        accountId: "acc_seller",
+        results: [{ skuId: "7001001", evidenceDigest: first!.evidenceDigest, claim, outcome }],
+      });
+    // The first claimant answers late, with facts that would link a different printing: dropped.
+    expect(
+      await late(first!.claim, { kind: "observed", facts: facts("7001001", { printing: "Normal" }) }),
+    ).toMatchObject({ matched: 0, stale: 1 });
+    expect(await late(first!.claim, { kind: "incomplete" })).toMatchObject({ retrying: 0, stale: 1 });
+    expect(await late(first!.claim, { kind: "sku-absent" })).toMatchObject({ excluded: 0, stale: 1 });
+    expect(await late(second!.claim, { kind: "observed", facts: facts("7001001") })).toMatchObject({ matched: 1 });
+    expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: ["7001001"] })).toMatchObject([
+      { productId: "cat_eevee::dim_condition:opt_nm|dim_printing:opt_holo" },
+    ]);
+  });
+
   it("asks the seller one question, holds out what cannot be stocked, and reads summary first", async () => {
     const service = links();
     const skus = ["7001001", "7001002", "7001003", "7001004"];
@@ -219,22 +260,17 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       listings: skus.map((skuId) => ({ skuId, listing: listing(`Card ${skuId}`) })),
     });
     const work = await claimAll();
-    const digest = (skuId: string) => work.find((entry) => entry.skuId === skuId)!.evidenceDigest;
+    const claimed = (skuId: string) => {
+      const entry = work.find((candidate) => candidate.skuId === skuId)!;
+      return { skuId, evidenceDigest: entry.evidenceDigest, claim: entry.claim };
+    };
     await service.recordEnrichment({
       accountId: "acc_seller",
       results: [
-        { skuId: "7001001", evidenceDigest: digest("7001001"), outcome: { kind: "observed", facts: facts("7001001") } },
-        {
-          skuId: "7001002",
-          evidenceDigest: digest("7001002"),
-          outcome: { kind: "observed", facts: facts("7001002", { printing: "Surge Foil" }) },
-        },
-        {
-          skuId: "7001003",
-          evidenceDigest: digest("7001003"),
-          outcome: { kind: "observed", facts: facts("7001003", { productId: "999999" }) },
-        },
-        { skuId: "7001004", evidenceDigest: digest("7001004"), outcome: { kind: "sku-absent" } },
+        { ...claimed("7001001"), outcome: { kind: "observed", facts: facts("7001001") } },
+        { ...claimed("7001002"), outcome: { kind: "observed", facts: facts("7001002", { printing: "Surge Foil" }) } },
+        { ...claimed("7001003"), outcome: { kind: "observed", facts: facts("7001003", { productId: "999999" }) } },
+        { ...claimed("7001004"), outcome: { kind: "sku-absent" } },
       ],
     });
 
@@ -324,10 +360,16 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       await service.recordEnrichment({
         accountId: "acc_seller",
         results: [
-          { skuId: "7001001", evidenceDigest: "f".repeat(64), outcome: { kind: "observed", facts: facts("7001001") } },
+          {
+            skuId: "7001001",
+            evidenceDigest: "f".repeat(64),
+            claim: work!.claim,
+            outcome: { kind: "observed", facts: facts("7001001") },
+          },
           {
             skuId: "7001001",
             evidenceDigest: work!.evidenceDigest,
+            claim: work!.claim,
             outcome: { kind: "observed", facts: facts("7001009") },
           },
         ],
