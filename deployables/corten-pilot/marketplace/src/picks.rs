@@ -313,15 +313,20 @@ pub(crate) async fn preview(
     if matches!(status.as_u16(), 400 | 409 | 422) {
         let body: serde_json::Value = response.json().await.unwrap_or_default();
         let error = &body["error"];
-        // Another device saved first, or these orders joined another saved list: show the latest
-        // counts, so the next change starts from them.
-        let changed = error["code"] == "progress_changed";
-        if (changed || error["code"] == "selection_in_use")
+        // Another device saved first, an item changed, or these orders joined another saved list:
+        // show the latest counts, so the next change starts from them.
+        let notice = match error["code"].as_str() {
+            Some("progress_changed") => Some(Some(t.picks_changed_elsewhere())),
+            Some("rows_changed") => Some(Some(t.picks_rows_changed())),
+            Some("selection_in_use") => Some(None),
+            _ => None,
+        };
+        if let Some(notice) = notice
             && let Some(mut list) = latest(&caller, &input).await
         {
             list.can_update = can_update;
             list.conflict = true;
-            list.notice = changed.then(|| t.picks_changed_elsewhere().to_owned());
+            list.notice = notice.map(str::to_owned);
             return show(&req, &viewer, &input, &Screen::List(list));
         }
         let message = match (error["message"].as_str(), error["nextAction"].as_str()) {

@@ -33,7 +33,16 @@ const items = [
 // revision it was made against, changes only the rows it sends, and is refused once another
 // device saved first. `hold` keeps the next save's answer until the test releases it.
 function pickApi({ rows = 1, catchingUp = true } = {}) {
-  const listed = items.slice(0, rows);
+  // Past the named cards, plain one-copy cards fill a list longer than one page of rows.
+  const filler = Array.from({ length: Math.max(0, rows - items.length) }, (_, i) => ({
+    rowId: "card" + i,
+    bin: "B-" + String(i).padStart(3, "0"),
+    itemTitle: "Filler card " + i,
+    sku: String(900990000 + i),
+    quantity: 1,
+    refusedQuantity: 0,
+  }));
+  const listed = [...items, ...filler].slice(0, rows);
   let reads = catchingUp ? 0 : 1;
   let version = 0;
   const saved = new Map<string, Count>();
@@ -280,7 +289,9 @@ async function exerciseSellerPicks(page: Page) {
 
 // A count typed while an earlier save is still on its way is saved too, whether that save's answer
 // comes before the new count's pause ends or after; a save refused because another device saved
-// first drops the save queued behind it. Each is checked again from a fresh load.
+// first drops the save queued behind it and puts every count back to the latest, so moving to the
+// next items afterwards sends nothing typed before the picker saw them. Counts cannot change while
+// the next items are on their way. Each is checked again from a fresh load.
 async function exerciseSavesOnTheirWay(page: Page) {
   await withSeller(
     page,
@@ -328,16 +339,26 @@ async function exerciseSavesOnTheirWay(page: Page) {
       await zoro.fill("0");
       await page.waitForTimeout(900);
       release();
-      await expect(page.getByText(/Someone else saved this list first/)).toBeVisible();
+      await expect(page.getByText(/Counts changed on another device/)).toBeVisible();
       await expect(luffy).toHaveValue("0");
+      await expect(zoro).toHaveValue("2");
       await page.waitForTimeout(1500);
       expect(api.writes.length).toBe(before);
+      release = api.hold();
+      await page.getByRole("button", { name: "Next items" }).click();
+      await sent();
+      await expect(luffy).not.toBeEditable();
+      await expect(zoro).not.toBeEditable();
+      release();
+      await expect(page.getByText("Items 101–102 of 102")).toBeVisible();
+      expect(api.writes.slice(before)).toEqual([[]]);
+      expect(savedAs("luffy")).toBe(0);
       expect(savedAs("zoro")).toBe(2);
       await open();
       await expect(luffy).toHaveValue("0");
       await expect(zoro).toHaveValue("2");
     },
-    { rows: 2, catchingUp: false },
+    { rows: 102, catchingUp: false },
   );
 }
 

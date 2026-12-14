@@ -112,9 +112,11 @@ export function createChannelPickRoutes(
             message:
               result.error === "progress_changed"
                 ? t("fulfillment.features.channelFulfillment.picks.changed")
-                : result.error === "selection_in_use"
-                  ? t("fulfillment.features.channelFulfillment.picks.inUse")
-                  : t("fulfillment.features.channelFulfillment.picks.stale"),
+                : result.error === "rows_changed"
+                  ? t("fulfillment.features.channelFulfillment.picks.rowsChanged")
+                  : result.error === "selection_in_use"
+                    ? t("fulfillment.features.channelFulfillment.picks.inUse")
+                    : t("fulfillment.features.channelFulfillment.picks.stale"),
             nextAction:
               result.error === "selection_in_use"
                 ? t("fulfillment.features.channelFulfillment.picks.resumeSaved")

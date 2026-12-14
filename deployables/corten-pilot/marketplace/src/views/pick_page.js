@@ -6,8 +6,11 @@ const changed = (field) => field !== undefined && field.value !== field.defaultV
 /**
  * Saves counts as they change. A save sends only the rows changed since the page was drawn; the
  * server keeps every other saved count. A count typed while an earlier save was on its way stays
- * in the redrawn form unsaved, so it is saved once the form is in, unless the server refused the
- * earlier save because the counts changed elsewhere (`hold`): the picker sees the latest first.
+ * in the redrawn form unsaved, so it is saved once the form is in. When the server refused the
+ * earlier save because the counts changed elsewhere (`hold`), every count goes back to the latest
+ * the page shows, so nothing typed before the picker saw them is sent later. While a post that
+ * changes the page (search, view, print, previous or next) is on its way, the counts cannot be
+ * edited: the rows they belong to may not be on the page that comes back.
  * @param {HTMLFormElement} form @param {AbortSignal} signal @param {string} hold
  * @param {HTMLInputElement[]} rows @param {HTMLInputElement[]} labels
  * @param {HTMLInputElement[]} picked @param {HTMLInputElement[]} missing
@@ -49,7 +52,31 @@ export function autosave(form, signal, hold, rows, labels, picked, missing) {
   );
   form.addEventListener("submit", cancel, { signal });
   signal.addEventListener("abort", cancel, { once: true });
-  if (hold !== "hold" && [...picked, ...missing].some(changed)) save();
+  const counts = [...picked, ...missing];
+  /** @type {Set<HTMLInputElement>} */
+  const locked = new Set();
+  // The runtime marks the button whose post is on its way or queued, and the form until it ends.
+  const moving = () =>
+    Array.from(form.elements).some(
+      (el) => el instanceof HTMLButtonElement && el.type === "submit" && el.getAttribute("aria-busy") === "true",
+    );
+  const watch = new MutationObserver(() => {
+    if (moving()) {
+      for (const field of counts) {
+        if (field.readOnly) continue;
+        field.readOnly = true;
+        locked.add(field);
+      }
+    } else if (form.getAttribute("aria-busy") !== "true") {
+      for (const field of locked) field.readOnly = false;
+      locked.clear();
+    }
+  });
+  watch.observe(form, { subtree: true, attributes: true, attributeFilter: ["aria-busy"] });
+  signal.addEventListener("abort", () => watch.disconnect(), { once: true });
+  if (hold === "hold") {
+    for (const field of counts) field.value = field.defaultValue;
+  } else if (counts.some(changed)) save();
 }
 
 /** @param {HTMLFormElement} form @param {AbortSignal} signal @param {string} seconds */
@@ -84,7 +111,7 @@ export function conceal(button) {
 
 /** @param {HTMLInputElement} picked @param {HTMLInputElement} missing @param {HTMLDivElement} warning */
 export function complete(picked, missing, warning) {
-  if (!missing.reportValidity()) return;
+  if (picked.readOnly || !missing.reportValidity()) return;
   const left = Number(picked.max) - missing.valueAsNumber;
   if (!Number.isFinite(left) || left < 0) return;
   picked.value = String(left);

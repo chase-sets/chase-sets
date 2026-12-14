@@ -6579,6 +6579,7 @@ export const englishTranslations = {
   "fulfillment.features.channelFulfillment.picks.refused": "There was not enough stock when this order was recorded.",
   "fulfillment.features.channelFulfillment.picks.resumeSaved": "Resume that list, or start this one over to replace it.",
   "fulfillment.features.channelFulfillment.picks.review": "Review missing items before packing.",
+  "fulfillment.features.channelFulfillment.picks.rowsChanged": "An item on this list changed since the page was drawn. Your change wasn't saved.",
   "fulfillment.features.channelFulfillment.picks.short": "Some units could not be found in this bin.",
   "fulfillment.features.channelFulfillment.picks.stale": "One or more selected orders are no longer available to pick.",
   "fulfillment.features.channelFulfillment.picks.start": "Start with the first bin.",

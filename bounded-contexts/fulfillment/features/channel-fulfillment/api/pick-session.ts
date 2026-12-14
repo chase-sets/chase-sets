@@ -120,22 +120,43 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
       const missing = [...new Set(wanted)].filter((id) => !known.has(id)).sort();
       for (const head of await read(missing, access, context)) known.set(head.id, head);
     };
-    const owners = same ? [] : [...new Set(heads.flatMap((h) => (h.payload ? [h.payload.first ?? h.id] : [])))];
-    await add(owners);
-    await add(owners.flatMap((id) => known.get(id)?.payload?.records?.slice(0, 100) ?? []));
+    await add(same ? [] : heads.flatMap((h) => (h.payload?.first ? [h.payload.first] : [])));
+    // A list counts only while its current batch still holds the selected order: an order left
+    // behind when its list was replaced without it belongs to no saved list.
+    const owners = same
+      ? []
+      : [
+          ...new Set(
+            heads.flatMap((head) => {
+              const id = head.payload?.first ?? head.id;
+              const owner = known.get(id)?.payload;
+              return owner?.records &&
+                owner.first === undefined &&
+                owner.batch === head.payload?.batch &&
+                owner.records.includes(head.id)
+                ? [id]
+                : [];
+            }),
+          ),
+        ];
+    const members = [...new Set(owners.flatMap((id) => known.get(id)?.payload?.records?.slice(0, 100) ?? []))];
+    await add(members);
     const replaces = owners.some((id) => {
-      const owner = known.get(id)?.payload;
+      const owner = known.get(id)!.payload!;
       return (
-        !!owner?.records &&
-        owner.first === undefined &&
-        owner.records.length === owner.size &&
-        owner.records.every((member) => known.get(member)?.payload?.batch === owner.batch)
+        owner.records!.length === owner.size &&
+        owner.records!.every((member) => known.get(member)?.payload?.batch === owner.batch)
       );
     });
-    const involved = [...known.values()];
+    const involved = [...new Set([...ids, ...owners, ...members])].flatMap((id) => known.get(id) ?? []);
     const current = revision(involved);
     const writing = expected !== undefined;
-    const list = await reader.select(access, { recordIds: ids, counts: writing ? (input.counts ?? []) : [] }, saved);
+    const list = await reader.select(
+      access,
+      { recordIds: ids, counts: writing ? (input.counts ?? []) : [] },
+      saved,
+      writing,
+    );
     if (!list || "error" in list) return list;
     const result = (token: string, replacing = replaces) => ({
       ...list,

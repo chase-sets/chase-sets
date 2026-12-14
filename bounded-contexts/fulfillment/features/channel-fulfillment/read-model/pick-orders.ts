@@ -204,12 +204,12 @@ export function createChannelPickReader(db: PgQueryable, store: Store, ports: Po
   }
   return {
     listReady: (access: Access, cursor?: string) => readyQueue(db, ports, access, cursor),
-    async select(access: Access, input: PickSelection, saved: readonly PickCount[] = []) {
+    async select(access: Access, input: PickSelection, saved: readonly PickCount[] = [], exact = false) {
       const resolved = await read(access, input.recordIds);
       if (!resolved) return null;
       const { orders } = resolved;
       if (orders.length !== input.recordIds.length) return { error: "selection_unavailable" } as const;
-      return consolidatePicks(orders, input.counts ?? [], saved) ?? ({ error: "invalid_counts" } as const);
+      return consolidatePicks(orders, input.counts ?? [], saved, exact) ?? ({ error: "invalid_counts" } as const);
     },
   };
 }

@@ -1,5 +1,7 @@
 export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.picks.changed": "Someone else updated this list. Your change wasn't saved.",
+  "fulfillment.features.channelFulfillment.picks.rowsChanged":
+    "An item on this list changed since the page was drawn. Your change wasn't saved.",
   "fulfillment.features.channelFulfillment.picks.inUse": "Some of these orders are in another saved pick list.",
   "fulfillment.features.channelFulfillment.picks.resumeSaved":
     "Resume that list, or start this one over to replace it.",

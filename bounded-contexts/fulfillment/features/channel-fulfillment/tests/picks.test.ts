@@ -335,6 +335,47 @@ describe("seller channel picks", () => {
     expect(await read(both)).toMatchObject({ pickedQuantity: 0, replacesSaved: true });
     expect(await read([b])).toMatchObject({ pickedQuantity: 1 });
   });
+  it("leaves an order out of every saved list once the list it was on is replaced without it", async () => {
+    const { accept, session } = setup();
+    type Saved = ChannelPickList & { revision: string; replacesSaved?: boolean };
+    const read = async (recordIds: string[]) => (await (await session({ recordIds })).json()) as Saved;
+    const save = (recordIds: string[], list: Saved, replace?: true) =>
+      session({
+        recordIds,
+        counts: list.rows.map((row) => ({ rowId: row.rowId, pickedQuantity: 1, shortageQuantity: 0 })),
+        revision: list.revision,
+        ...(replace ? { replace } : {}),
+      });
+    const a = await accept();
+    const b = await accept({ ...accepted, externalOrderReference: "second" });
+    expect((await save([a, b], await read([a, b]))).status).toBe(200);
+    const alone = await read([a]);
+    expect(alone).toMatchObject({ replacesSaved: true });
+    expect((await save([a], alone, true)).status).toBe(200);
+    const left = await read([b]);
+    expect(left).not.toHaveProperty("replacesSaved");
+    expect(left).toMatchObject({ pickedQuantity: 0 });
+    expect((await save([b], left)).status).toBe(200);
+    expect(await read([a])).toMatchObject({ pickedQuantity: 1 });
+  });
+  it("refuses a count made before its item changed rather than erasing the saved count", async () => {
+    const { accept, session } = setup();
+    type Saved = ChannelPickList & { revision: string };
+    const recordIds = [await accept()];
+    const initial = (await (await session({ recordIds })).json()) as Saved;
+    const rowId = initial.rows[0]!.rowId;
+    const count = (id: string, pickedQuantity: number) => [{ rowId: id, pickedQuantity, shortageQuantity: 0 }];
+    const saved = (await (
+      await session({ recordIds, counts: count(rowId, 2), revision: initial.revision })
+    ).json()) as Saved;
+    expect(saved).toMatchObject({ pickedQuantity: 2 });
+    // The same work under other evidence: a page drawn before the item was corrected.
+    const before = rowId.slice(0, 32) + "0".repeat(32);
+    const refused = await session({ recordIds, counts: count(before, 0), revision: saved.revision });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "rows_changed" } });
+    expect(await (await session({ recordIds })).json()).toMatchObject({ revision: saved.revision, pickedQuantity: 2 });
+  });
   it("never restores a partially visible group and resets progress after changed evidence or selection", async () => {
     const { accept, app, session, products } = setup();
     const recordIds = [

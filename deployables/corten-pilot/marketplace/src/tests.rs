@@ -753,6 +753,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
         if sent.get("counts").is_some() {
             assert_eq!(session, "shipper");
+            if sent["revision"] == "moved" {
+                return refusal(StatusCode::CONFLICT, "rows_changed", "An item changed.");
+            }
             if sent["revision"] != "version1" {
                 return refusal(StatusCode::CONFLICT, "progress_changed", "Someone else updated this list.");
             }
@@ -9330,12 +9333,18 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (status, _, replaced) = pilot.send(post(uri, "shipper", &behind, true)).await;
     // A real 409: the runtime drops a save queued behind the refused one.
     assert_eq!(status, StatusCode::CONFLICT, "{replaced}");
-    assert!(replaced.contains("Someone else saved this list first") && replaced.contains("2 left to pick"), "{replaced}");
+    assert!(replaced.contains("Counts changed on another device") && replaced.contains("2 left to pick"), "{replaced}");
     assert!(replaced.contains(r#"name="revision" value="version1""#), "{replaced}");
-    assert!(replaced.contains("hold"), "the page waits for the picker's next change: {replaced}");
+    assert!(replaced.contains("hold"), "every count goes back to the latest: {replaced}");
     let (status, _, page) = pilot.send(post(uri, "shipper", &behind, false)).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("Someone else saved this list first"), "{page}");
+    assert!(page.contains("Counts changed on another device"), "{page}");
+    // A count made before its item changed is refused as a conflict too, with the latest counts.
+    let moved = format!("{selected}&row=luffy&picked=2&missing=1&revision=moved");
+    let (status, _, page) = pilot.send(post(uri, "shipper", &moved, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("An item on this list changed") && page.contains(r#"value="version1""#), "{page}");
+    assert!(page.contains("hold"), "{page}");
     let counted = format!("{selected}&row=luffy&picked=2&missing=1&revision=version1");
     let (_, _, filtered) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here"), false)).await;
     assert!(filtered.contains("No items match") && !filtered.contains(r#"name="picked""#), "{filtered}");
