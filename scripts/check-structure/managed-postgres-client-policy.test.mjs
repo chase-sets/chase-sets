@@ -611,13 +611,13 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   function hostFiles() {
-    const files = writerFiles();
+    const files = searchWriterFiles();
     for (const path of [hostManifest, hostMain, hostConfig, hostTests])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
 
-  it("binds the exact worker host through the category writer, not another executable", () => {
+  it("binds the exact worker host through both Discovery writers, not another executable", () => {
     const files = hostFiles();
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
@@ -630,7 +630,18 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(extra, other);
   });
 
-  it.each(["relocated connector", "second connector", "writer SQL", "wrong Cargo path", "main", "config", "tests"])(
+  it.each([
+    "relocated connector",
+    "second connector",
+    "writer SQL",
+    "search writer SQL",
+    "wrong Cargo path",
+    "wrong search Cargo path",
+    "wrong runner Cargo path",
+    "main",
+    "config",
+    "tests",
+  ])(
     "denies the worker host with %s drift",
     (change) => {
       const files = hostFiles();
@@ -644,8 +655,15 @@ describe("managed Postgres Rust client recognition", () => {
       } else if (change === "writer SQL") {
         const sql = posix.join(writerDir, "../category-projection-backend/src/items.rs");
         files[sql] = files[sql].replace("UPDATE ", "UPDATE /* drift */ ");
+      } else if (change === "search writer SQL") {
+        const sql = posix.join(searchWriterDir, "../search-projection-backend/src/apply/sql.rs");
+        files[sql] = files[sql].replace("UPDATE ", "UPDATE /* drift */ ");
       } else if (change === "wrong Cargo path") {
         files[hostManifest] = files[hostManifest].replace('/category-projection-runner"', '/other-runner"');
+      } else if (change === "wrong search Cargo path") {
+        files[hostManifest] = files[hostManifest].replace('/search-projection-runner"', '/other-runner"');
+      } else if (change === "wrong runner Cargo path") {
+        files[hostManifest] = files[hostManifest].replace('/native-projection-runner"', '/other-runner"');
       } else {
         files[{ main: hostMain, config: hostConfig, tests: hostTests }[change]] += "\n// drift";
       }
