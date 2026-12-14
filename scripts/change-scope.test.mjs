@@ -3556,6 +3556,25 @@ describe("change-scope", () => {
     expect(scope.e2eTestsRequired).toBe(false);
   });
 
+  it("runs browser verification for Playwright configuration changes without releasing the app", () => {
+    const scope = classifyChanges({ changedFiles: ["playwright.config.ts"] });
+
+    expect(scope).toMatchObject({
+      localChecksRequired: true,
+      unitTestsRequired: true,
+      e2eTestsRequired: true,
+      catalogUatSyntheticRequired: true,
+      cortenMarketplaceBrowserRequired: true,
+      runtimeAffectedWorkspaces: [],
+      buildRequired: false,
+      dockerImageRequired: false,
+      deployRequired: false,
+      clusterPreviewRequired: false,
+      composeSmokeRequired: false,
+    });
+    expect(classifyChanges({ changedFiles: ["playwright.config.ts", "Dockerfile"] }).deployRequired).toBe(true);
+  });
+
   it.each(schedulerOwnedArtifacts)(
     "re-runs every workspace's unit tests for scheduler artifact %s without unrelated gate fanout",
     (schedulerOwnedArtifact) => {
