@@ -23,17 +23,19 @@ describeDb("row leases on one shared connection", { timeout: 30_000 }, () => {
   let schema: IsolatedPostgresTestSchema;
   let single: EndablePool;
   const table = "row_lease_proof_leases";
+  const writes = "row_lease_proof_writes";
   const options = { table, key: "synthetic-key", ttlMs: 30_000 } as const;
 
   beforeAll(async () => {
     schema = await createIsolatedPostgresTestSchema(adminUrl!, "row_lease");
     await schema.pool.query(rowLeaseTableSql(table));
+    await schema.pool.query(`CREATE TABLE ${writes} (writer text NOT NULL)`);
     const url = new URL(adminUrl!);
     url.searchParams.set("options", `-c search_path=${schema.schemaName}`);
     single = createPgPool(url.toString(), { max: 1, connectionTimeoutMillis: 3_000 }) as EndablePool;
   });
   beforeEach(async () => {
-    await schema.pool.query(`TRUNCATE ${table}`);
+    await schema.pool.query(`TRUNCATE ${table}, ${writes}`);
   });
   afterAll(async () => {
     await single?.end();
@@ -42,6 +44,10 @@ describeDb("row leases on one shared connection", { timeout: 30_000 }, () => {
 
   const rows = async () =>
     (await schema.pool.query<{ lease_key: string }>(`SELECT lease_key FROM ${table} ORDER BY lease_key`)).rows;
+  const writers = async () =>
+    (await schema.pool.query<{ writer: string }>(`SELECT writer FROM ${writes} ORDER BY writer`)).rows.map(
+      ({ writer }) => writer,
+    );
 
   it("shows a session advisory lock is reentrant on a shared backend, which is why leases replace it", async () => {
     const take = async () =>
@@ -134,6 +140,58 @@ describeDb("row leases on one shared connection", { timeout: 30_000 }, () => {
     finish.open();
     await Promise.all([first, second]);
     expect(order).toEqual(["first:start", "first:end", "second"]);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("refuses the fenced write and the external-effect check of a holder that resumes after a takeover", async () => {
+    const paused = gate();
+    const resume = gate();
+    const stale = tryWithRowLease(single, options, async (lease) => {
+      await lease.fencedPool(single).query(`INSERT INTO ${writes} VALUES ('stale-before')`);
+      paused.open();
+      await resume.opened;
+      await expect(lease.fencedPool(single).query(`INSERT INTO ${writes} VALUES ('stale-after')`)).rejects.toThrow(
+        RowLeaseLostError,
+      );
+      await expect(lease.confirm()).rejects.toThrow(RowLeaseLostError);
+      return "stale";
+    });
+    await paused.opened;
+    await schema.pool.query(`UPDATE ${table} SET expires_at = clock_timestamp() - interval '1 second'`);
+    const takeover = tryWithRowLease(single, options, async (lease) => {
+      await lease.fencedPool(single).query(`INSERT INTO ${writes} VALUES ('takeover')`);
+      resume.open();
+      await stale;
+      await lease.confirm();
+      return "takeover";
+    });
+    expect(await takeover).toEqual({ acquired: true, value: "takeover" });
+    expect(await stale).toEqual({ acquired: true, value: "stale" });
+    expect(await writers()).toEqual(["stale-before", "takeover"]);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("refuses fenced writes while a session lock holder of the previous release has the legacy key", async () => {
+    const legacy = await schema.pool.connect();
+    const legacyOptions = { ...options, legacySessionLockKey: "row-lease-proof-legacy" };
+    try {
+      await legacy.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [legacyOptions.legacySessionLockKey]);
+      expect(
+        await tryWithRowLease(single, legacyOptions, async (lease) => {
+          await expect(lease.fencedPool(single).query(`INSERT INTO ${writes} VALUES ('refused')`)).rejects.toThrow(
+            "session advisory lock holder",
+          );
+          return "observed";
+        }),
+      ).toEqual({ acquired: true, value: "observed" });
+      await legacy.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [legacyOptions.legacySessionLockKey]);
+    } finally {
+      legacy.release();
+    }
+    await tryWithRowLease(single, legacyOptions, (lease) =>
+      lease.fencedPool(single).query(`INSERT INTO ${writes} VALUES ('admitted')`),
+    );
+    expect(await writers()).toEqual(["admitted"]);
     expect(await rows()).toEqual([]);
   });
 

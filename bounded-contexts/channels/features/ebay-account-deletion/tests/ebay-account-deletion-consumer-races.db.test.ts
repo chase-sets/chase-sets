@@ -257,6 +257,88 @@ describe("ebay-account-deletion-consumer-races", () => {
       await f.db().query("DELETE FROM channels_ebay_account_deletion_leases");
     }
   });
+  it("refuses a paused consumer at its pre-revocation check once another consumer took over", async () => {
+    const r = f.runtime();
+    await f.connect(r);
+    await f.record();
+    const paused = signal(),
+      resume = signal();
+    let held = false;
+    const pausing: PgTransactionalPool = {
+      query: (async (sql: string, values?: readonly unknown[]) => {
+        if (!held && sql.trimStart().startsWith("UPDATE channels_ebay_account_deletion_leases")) {
+          held = true;
+          paused.resolve();
+          await resume.promise;
+        }
+        return f.db().query(sql, values);
+      }) as PgTransactionalPool["query"],
+      connect: () => f.db().connect(),
+    };
+    const stale = createEbayAccountDeletionConsumer({
+      db: pausing,
+      connectionEpochs: createConnectionEpochs(f.db()),
+      ebayConnection: r.service,
+      connectorFeed: r.feed,
+      context,
+    }).consume("synthetic-notice");
+    await paused.promise;
+    try {
+      await f
+        .db()
+        .query("UPDATE channels_ebay_account_deletion_leases SET expires_at=clock_timestamp()-interval '1 second'");
+      expect(await f.consumer(r).consume("synthetic-notice")).toBe(1);
+    } finally {
+      resume.resolve();
+    }
+    expect(await stale).toBe(0);
+    expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+    expect(await f.completions()).toHaveLength(1);
+    expect(await leases()).toEqual([]);
+  });
+  it("fences out the local completion of a consumer whose lease was taken over during remote work", async () => {
+    const r = f.runtime();
+    await f.connect(r);
+    await f.record();
+    const entered = signal(),
+      release = signal();
+    vi.mocked(r.provider.revoke).mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return 200;
+    });
+    const stale = f.consumer(r).consume("synthetic-notice");
+    await entered.promise;
+    try {
+      await f
+        .db()
+        .query("UPDATE channels_ebay_account_deletion_leases SET expires_at=clock_timestamp()-interval '1 second'");
+      expect(await f.consumer(r).consume("synthetic-notice")).toBe(1);
+    } finally {
+      release.resolve();
+    }
+    expect(await stale).toBe(0);
+    expect(await f.completions()).toHaveLength(1);
+    expect(await leases()).toEqual([]);
+  });
+  it("refuses local completion while a consumer of the previous release holds its session lock", async () => {
+    const r = f.runtime();
+    await f.connect(r);
+    await f.record();
+    const legacy = await f.db().connect();
+    const lockSql = (fn: string) => `SELECT ${fn}(hashtextextended('ebay-deletion:' || $1::text,0))`;
+    try {
+      await legacy.query(lockSql("pg_advisory_lock"), ["synthetic-notice"]);
+      expect(await f.consumer(r).consume("synthetic-notice")).toBe(0);
+      expect(await f.completions()).toEqual([]);
+      expect(await leases()).toEqual([]);
+      await legacy.query(lockSql("pg_advisory_unlock"), ["synthetic-notice"]);
+    } finally {
+      legacy.release();
+    }
+    expect(await f.consumer(r).consume("synthetic-notice")).toBe(1);
+    expect(await f.completions()).toHaveLength(1);
+  });
   async function leases() {
     return (
       await f

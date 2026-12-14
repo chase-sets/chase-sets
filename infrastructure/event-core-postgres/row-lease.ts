@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { assertSqlIdentifier } from "./sql-identifier";
-import type { PgQueryable } from "./types";
+import { withPgTransaction, type PgPoolClient, type PgQueryable, type PgTransactionalPool } from "./types";
 
 // Row leases exclude concurrent holders across processes for work that cannot run inside one transaction (it
 // commits intermediate writes or waits on remote calls). Each lease statement is a single autocommit statement,
@@ -14,18 +14,41 @@ export type RowLeaseOptions = Readonly<{
   ttlMs: number;
   /** How often the holder extends the lease; defaults to a third of `ttlMs`. */
   renewIntervalMs?: number;
+  /**
+   * The key an earlier release passed to `hashtextextended(key, 0)` for a session advisory lock on the same work.
+   * Fenced transactions also try it transaction-scoped and refuse while a worker of that release holds it during a
+   * rolling deploy or rollback.
+   */
+  legacySessionLockKey?: string;
 }>;
 
 export type RowLease = Readonly<{
   /** Throws `RowLeaseLostError` once another holder may own the key: renewal was refused or its expiry passed. */
   throwIfLost: () => void;
+  /**
+   * Renews the lease on the server now and throws `RowLeaseLostError` unless this holder still owns it. Call it
+   * immediately before each effect outside the database, such as a provider or Marketplace call.
+   */
+  confirm: () => Promise<void>;
+  /**
+   * Inside an open transaction, locks this holder's live lease row FOR SHARE, so no other holder can take the lease
+   * over until the transaction ends, and throws `RowLeaseLostError` when this holder no longer owns it or a legacy
+   * session lock holder has the work. The caller must then roll the transaction back.
+   */
+  fenceInTransaction: (client: PgQueryable) => Promise<void>;
+  /**
+   * A pool whose transactions are fenced immediately before COMMIT, after their writes and isolation settings, and
+   * whose single statements, other than plain reads, each run as one fenced transaction. A refused fence rolls the
+   * transaction back.
+   */
+  fencedPool: (pool: PgTransactionalPool) => PgTransactionalPool;
 }>;
 
 export type RowLeaseAttempt<T> = Readonly<{ acquired: true; value: T }> | Readonly<{ acquired: false }>;
 
 export class RowLeaseLostError extends Error {
-  constructor(table: string) {
-    super(`Row lease in ${table} was lost before its work finished.`);
+  constructor(table: string, reason = "was lost before its work finished") {
+    super(`Row lease in ${table} ${reason}.`);
     this.name = "RowLeaseLostError";
   }
 }
@@ -65,7 +88,13 @@ export async function withRowLease<T>(
   }
 }
 
-type LeaseSettings = Readonly<{ table: string; key: string; ttlMs: number; renewIntervalMs: number }>;
+type LeaseSettings = Readonly<{
+  table: string;
+  key: string;
+  ttlMs: number;
+  renewIntervalMs: number;
+  legacySessionLockKey: string | undefined;
+}>;
 type HeldLease = Readonly<{ holderId: string; confirmedUntil: number }>;
 
 function leaseSettings(options: RowLeaseOptions): LeaseSettings {
@@ -74,7 +103,15 @@ function leaseSettings(options: RowLeaseOptions): LeaseSettings {
   assertPositiveInteger(renewIntervalMs, "renewIntervalMs");
   if (renewIntervalMs >= options.ttlMs) throw new Error("Row lease renewIntervalMs must be shorter than ttlMs.");
   if (options.key.length === 0) throw new Error("Row lease key must not be empty.");
-  return { table: assertSqlIdentifier(options.table), key: options.key, ttlMs: options.ttlMs, renewIntervalMs };
+  if (options.legacySessionLockKey !== undefined && options.legacySessionLockKey.length === 0)
+    throw new Error("Row lease legacySessionLockKey must not be empty.");
+  return {
+    table: assertSqlIdentifier(options.table),
+    key: options.key,
+    ttlMs: options.ttlMs,
+    renewIntervalMs,
+    legacySessionLockKey: options.legacySessionLockKey,
+  };
 }
 
 function assertPositiveInteger(value: number, name: string): void {
@@ -98,8 +135,23 @@ async function acquire(db: PgQueryable, settings: LeaseSettings): Promise<HeldLe
      RETURNING holder_id`,
     [settings.key, holderId, settings.ttlMs],
   );
-  return result.rows[0]?.holder_id === holderId ? { holderId, confirmedUntil: startedAt + settings.ttlMs } : null;
+  if (result.rows[0]?.holder_id !== holderId) return null;
+  const confirmedUntil = startedAt + settings.ttlMs;
+  if (performance.now() >= confirmedUntil) {
+    // Acquisition outlasted the lease itself, so another holder may already have taken it over; never run the work.
+    await release(db, settings, holderId).catch(() => undefined);
+    return null;
+  }
+  return { holderId, confirmedUntil };
 }
+
+function release(db: PgQueryable, settings: LeaseSettings, holderId: string) {
+  return db.query(`DELETE FROM ${settings.table} WHERE lease_key = $1 AND holder_id = $2`, [settings.key, holderId]);
+}
+
+const transactionCommit = /^\s*(?:commit|end)\s*(?:work|transaction)?\s*;?\s*$/i;
+const plainRead = /^\s*select\b/i;
+const rowLocking = /\bfor\s+(?:update|no\s+key\s+update|share|key\s+share)\b/i;
 
 async function hold<T>(
   db: PgQueryable,
@@ -112,21 +164,74 @@ async function hold<T>(
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let renewal: Promise<void> | undefined;
-  const renew = async () => {
+  const lostError = () => {
+    lost = true;
+    return new RowLeaseLostError(settings.table);
+  };
+  const extend = async () => {
     const startedAt = performance.now();
+    const result = await db.query(
+      `UPDATE ${settings.table}
+       SET expires_at = clock_timestamp() + $3::double precision * interval '1 millisecond'
+       WHERE lease_key = $1 AND holder_id = $2 AND expires_at > clock_timestamp()
+       RETURNING holder_id`,
+      [settings.key, held.holderId, settings.ttlMs],
+    );
+    if (result.rows.length !== 1) throw lostError();
+    confirmedUntil = Math.max(confirmedUntil, startedAt + settings.ttlMs);
+  };
+  const renew = async () => {
     try {
-      const result = await db.query(
-        `UPDATE ${settings.table}
-         SET expires_at = clock_timestamp() + $3::double precision * interval '1 millisecond'
-         WHERE lease_key = $1 AND holder_id = $2 AND expires_at > clock_timestamp()
-         RETURNING holder_id`,
-        [settings.key, held.holderId, settings.ttlMs],
-      );
-      if (result.rows.length === 1) confirmedUntil = startedAt + settings.ttlMs;
-      else lost = true;
+      await extend();
     } catch {
-      // A failed renewal keeps the last confirmed expiry; throwIfLost reports the loss once that passes.
+      // A refused renewal marks the lease lost. A failed one keeps the last confirmed expiry, and throwIfLost
+      // reports the loss once that passes.
     }
+  };
+  const throwIfLost = () => {
+    if (lost || performance.now() >= confirmedUntil) throw lostError();
+  };
+  const fence = async (client: PgQueryable) => {
+    throwIfLost();
+    const owned = await client.query(
+      `SELECT 1 FROM ${settings.table}
+       WHERE lease_key = $1 AND holder_id = $2 AND expires_at > clock_timestamp()
+       FOR SHARE`,
+      [settings.key, held.holderId],
+    );
+    if (owned.rows.length !== 1) throw lostError();
+    if (settings.legacySessionLockKey === undefined) return;
+    // Never waits: a wait here could hold this transaction's row locks against the legacy holder's own work.
+    const legacyLock = await client.query<{ free: boolean }>(
+      "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS free",
+      [settings.legacySessionLockKey],
+    );
+    if (legacyLock.rows[0]?.free !== true)
+      throw new RowLeaseLostError(settings.table, "is contended by a session advisory lock holder");
+  };
+  const fencedPool = (pool: PgTransactionalPool): PgTransactionalPool => {
+    const fenced: PgTransactionalPool = {
+      query: (async (sql: string, values?: readonly unknown[]) => {
+        if (plainRead.test(sql) && !rowLocking.test(sql)) return pool.query(sql, values);
+        return withPgTransaction(fenced, (client) => client.query(sql, values));
+      }) as PgQueryable["query"],
+      async connect(): Promise<PgPoolClient> {
+        const client = await pool.connect();
+        return {
+          release: (error?: unknown) => client.release(error),
+          query: (async (sql: string, values?: readonly unknown[]) => {
+            // Fencing just before COMMIT keeps BEGIN's isolation settings first and leaves no window between the
+            // ownership check and the commit for a takeover.
+            if (transactionCommit.test(sql)) await fence(client);
+            return client.query(sql, values);
+          }) as PgQueryable["query"],
+        };
+      },
+      ...(pool.idleInTransactionSessionTimeoutMillis === undefined
+        ? {}
+        : { idleInTransactionSessionTimeoutMillis: pool.idleInTransactionSessionTimeoutMillis }),
+    };
+    return fenced;
   };
   const schedule = () => {
     timer = setTimeout(() => {
@@ -142,15 +247,14 @@ async function hold<T>(
     clearTimeout(timer);
     await renewal;
   };
-  const release = () =>
-    db.query(`DELETE FROM ${settings.table} WHERE lease_key = $1 AND holder_id = $2`, [settings.key, held.holderId]);
   const lease: RowLease = {
-    throwIfLost: () => {
-      if (lost || performance.now() >= confirmedUntil) {
-        lost = true;
-        throw new RowLeaseLostError(settings.table);
-      }
+    throwIfLost,
+    confirm: async () => {
+      throwIfLost();
+      await extend();
     },
+    fenceInTransaction: fence,
+    fencedPool,
   };
 
   schedule();
@@ -160,10 +264,10 @@ async function hold<T>(
   } catch (error) {
     await stop();
     // An unreleased lease expires after ttlMs; the work's error stays the reported failure.
-    await release().catch(() => undefined);
+    await release(db, settings, held.holderId).catch(() => undefined);
     throw error;
   }
   await stop();
-  await release();
+  await release(db, settings, held.holderId);
   return value;
 }
