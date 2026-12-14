@@ -20,15 +20,16 @@ pub struct PickListId;
 
 #[component(css, js)]
 pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl Patch {
+    let notice = match screen {
+        Screen::Refused(message) => message.as_str(),
+        Screen::List(list) => list.notice.as_deref().unwrap_or_default(),
+        _ => "",
+    };
     html! {
         <section id={PickListId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.picks_back()}</a></div>
             <h1 class={Title}>{t.picks_title()}</h1>
-            <PickNotice message={match screen {
-                Screen::Refused(message) => message.as_str(),
-                Screen::List(list) => list.notice.as_deref().unwrap_or_default(),
-                _ => "",
-            }} />
+            <PickNotice message={notice} />
             match screen {
                 Screen::Preparing{delay,attempt} => {
                     <p role="status">{t.picks_preparing()}</p>
@@ -80,7 +81,7 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                 <input type="hidden" name={f.query} value={&input.query}>
                 <input type="hidden" name={f.view} value={&input.view}>
                 <input type="hidden" name={f.detail} value={&input.detail}>
-                if let Some(revision)=&input.revision {<input type="hidden" name={f.revision} value={revision}>}
+                if let Some(revision) = &input.revision { <input type="hidden" name={f.revision} value={revision}> }
                 if !input.row.is_empty() { <h2>{t.picks_draft()}</h2> }
                 for (index,id) in input.row.iter().enumerate() {
                     <input type="hidden" name={f.row} value={id}>
@@ -141,19 +142,30 @@ fn support_draft(t: Pilot, reference: &str) -> Option<String> {
 fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool) -> impl Render {
     let f = PickInput::FIELDS;
     html! {
-        if input.order.is_empty() && !page.resume.is_empty(){
-          <section class={Panel}>
-            <h2>{t.picks_saved()}</h2>
-            for saved in &page.resume {
-              <form method="post" action={url::PickList} data-patch class={Tools}>
-                for id in &saved.record_ids { <input type="hidden" name={f.order} value={id}> }
-                <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_orders(),value:saved.record_ids.len()})}</strong>
-                if let Some(reference)=saved.references.first(){ <span>{t.picks_order(reference)}</span> }
-                <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>{t.picks_resume()}</button>
-                <button name={f.detail} value="all" type="submit" class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}>{t.picks_handoff()}</button>
-              </form>
-            }
-          </section>
+        if input.order.is_empty() && !page.resume.is_empty() {
+            <section class={Panel}>
+                <h2>{t.picks_saved()}</h2>
+                for saved in &page.resume {
+                    <form method="post" action={url::PickList} data-patch class={Tools}>
+                        for id in &saved.record_ids { <input type="hidden" name={f.order} value={id}> }
+                        <strong>
+                            {t.picks_summary(pilot::PicksSummary{label:t.picks_orders(),value:saved.record_ids.len()})}
+                        </strong>
+                        if let Some(reference) = saved.references.first() { <span>{t.picks_order(reference)}</span> }
+                        <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
+                            {t.picks_resume()}
+                        </button>
+                        <button
+                            name={f.detail}
+                            value="all"
+                            type="submit"
+                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                        >
+                            {t.picks_handoff()}
+                        </button>
+                    </form>
+                }
+            </section>
         }
         <form method="post" action={url::PickList} data-patch class={Panel}>
             <h2>{t.picks_ready_summary(pilot::PicksReadySummary{orders:page.order_count,units:page.quantity})}</h2>
@@ -461,15 +473,17 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                 </label>
             </div>
             <div class={Warning} ref={warning} role="alert" hidden>{t.picks_over()}</div>
-            if can_update {<button
-                type="button"
-                hidden
-                class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
-                on:connect={js::reveal(target)}
-                on:click={js::complete(picked,missing,warning)}
-            >
-                {t.picks_all()}
-            </button>}
+            if can_update {
+                <button
+                    type="button"
+                    hidden
+                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                    on:connect={js::reveal(target)}
+                    on:click={js::complete(picked,missing,warning)}
+                >
+                    {t.picks_all()}
+                </button>
+            }
             if let Some(shortage) = &row.shortage {
                 <div class={Warning}>
                     <strong>{&shortage.reason}</strong>
