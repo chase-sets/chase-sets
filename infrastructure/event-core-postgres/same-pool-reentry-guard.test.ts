@@ -4,6 +4,7 @@ import {
   adoptSamePoolClient,
   guardSamePoolReentry,
   runInGuardedTransaction,
+  runOutsideSamePoolGuard,
   samePoolReentryGuardEnabled,
 } from "./same-pool-reentry-guard";
 
@@ -73,6 +74,19 @@ describe("same-pool reentry guard", () => {
     await runInGuardedTransaction({}, async () => {
       await pool.connect();
     });
+
+    expect(takeViolations()).toEqual([]);
+  });
+
+  it("leaves projection transaction work unguarded", async () => {
+    const pool = fakePool();
+    const client = (await pool.connect()) as object;
+
+    await runOutsideSamePoolGuard(() =>
+      runInGuardedTransaction(client, async () => {
+        await pool.connect();
+      }),
+    );
 
     expect(takeViolations()).toEqual([]);
   });

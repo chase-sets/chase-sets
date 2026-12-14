@@ -12,7 +12,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
-import { runInGuardedTransaction } from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
+import { runOutsideSamePoolGuard } from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 
 const projectionDbContext = new AsyncLocalStorage<PgQueryable>();
 type BackendReleaseWork = (retrying: boolean) => Promise<void>;
@@ -181,7 +181,7 @@ async function runProjectionTransaction<T>(
     }
 
     context?.throwIfLeaseLost?.();
-    const result = await abortGate.run(() => runInGuardedTransaction(client, () => work(client)));
+    const result = await abortGate.run(() => runOutsideSamePoolGuard(() => work(client)));
     context?.throwIfLeaseLost?.();
     timeoutGuard();
     mutableClient.query = originalQuery;

@@ -37,7 +37,7 @@ type GuardedPool = object;
 type OpenTransaction = { readonly pool: GuardedPool; open: boolean };
 
 const clientPools = new WeakMap<object, GuardedPool>();
-const openTransactions = new AsyncLocalStorage<readonly OpenTransaction[]>();
+const openTransactions = new AsyncLocalStorage<readonly OpenTransaction[] | "unguarded">();
 
 export function samePoolReentryGuardEnabled(env: Readonly<Record<string, string | undefined>> = process.env) {
   return env[SAME_POOL_REENTRY_GUARD_ENV] === "1";
@@ -73,18 +73,31 @@ export function adoptSamePoolClient(adapter: object, client: object): void {
 /** Runs `work` as the body of a transaction on `client`. Untracked clients (savepoint adapters, mocks) run as is. */
 export async function runInGuardedTransaction<T>(client: object, work: () => Promise<T>): Promise<T> {
   const pool = clientPools.get(client);
-  if (!pool) return work();
+  const open = openTransactions.getStore();
+  if (!pool || open === "unguarded") return work();
   const transaction: OpenTransaction = { pool, open: true };
   try {
-    return await openTransactions.run([...(openTransactions.getStore() ?? []), transaction], work);
+    return await openTransactions.run([...(open ?? []), transaction], work);
   } finally {
     // Work started inside the transaction may outlive it; later checkouts from it are not reentries.
     transaction.open = false;
   }
 }
 
+/**
+ * Runs projection transaction work unguarded. Production builds projection handlers over a projection-aware pool that
+ * routes their queries and nested transactions to the projection's client, but many tests build them over the raw
+ * pool, where the same code would read as a reentry. Escapes from a projection transaction to its own pool go
+ * through `deferUntilBackendReleased` instead.
+ */
+export function runOutsideSamePoolGuard<T>(work: () => Promise<T>): Promise<T> {
+  return openTransactions.run("unguarded", work);
+}
+
 function recordSamePoolReentry(pool: GuardedPool): void {
-  if (!openTransactions.getStore()?.some((transaction) => transaction.open && transaction.pool === pool)) return;
+  const open = openTransactions.getStore();
+  if (open === undefined || open === "unguarded") return;
+  if (!open.some((transaction) => transaction.open && transaction.pool === pool)) return;
   const stack = captureStack();
   if (samePoolReentryAllowances.some((allowance) => stack.includes(allowance.path))) return;
   const store = globalThis as typeof globalThis & { [SAME_POOL_REENTRY_VIOLATIONS_KEY]?: string[] };
