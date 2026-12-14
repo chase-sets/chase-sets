@@ -150,10 +150,11 @@ function release(db: PgQueryable, settings: LeaseSettings, holderId: string) {
 }
 
 const transactionCommit = /^\s*(?:commit|end)\s*(?:work|transaction)?\s*;?\s*$/i;
-// A plain read starts with SELECT or WITH and names no data change, row lock or side-effecting function.
+// A plain read starts with SELECT or WITH and names no data change, row lock, sequence or setting change, and calls
+// no server pg_ function, which covers notifications and advisory locks.
 const readStart = /^\s*(?:select|with)\b/i;
 const writeMarker =
-  /\b(?:insert|update|delete|merge|truncate|nextval|setval|set_config|pg_notify|pg_(?:try_)?advisory\w*)\b|\bfor\s+(?:no\s+key\s+|key\s+)?share\b/i;
+  /\b(?:insert|update|delete|merge|truncate|nextval|setval|set_config)\b|\bpg_\w+\s*\(|\bfor\s+(?:no\s+key\s+|key\s+)?share\b/i;
 const isPlainRead = (sql: string) => readStart.test(sql) && !writeMarker.test(sql);
 
 async function hold<T>(
