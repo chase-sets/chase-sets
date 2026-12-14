@@ -136,7 +136,6 @@ COPY --chown=node:node infrastructure ./infrastructure
 COPY --chown=node:node packages ./packages
 COPY --chown=node:node bounded-contexts ./bounded-contexts
 COPY --chown=node:node deployables ./deployables
-
 COPY --chown=node:node --from=build /app/deployables/agent-apps/build ./deployables/agent-apps/build
 COPY --chown=node:node --from=build /app/deployables/platform-api/dist ./deployables/platform-api/dist
 COPY --chown=node:node --from=build /app/deployables/platform-worker/dist ./deployables/platform-worker/dist
