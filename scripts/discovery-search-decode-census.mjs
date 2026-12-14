@@ -63,13 +63,14 @@ export const SEARCH_EVENT_TYPES = Object.freeze([
  * Field-value classes the decoder reports. It builds each accepted value into
  * a search document with the native builder under every field definition it
  * could meet. `any-definition` refusals happen whatever the field is;
- * `filterable`, `localized-text` and `unresolved-reference` refusals depend
+ * `filterable`, `localized-text`, `card-number` and `unresolved-reference`
+ * refusals depend
  * on the field's definition or reference when the item is refreshed, which an
  * event census cannot see. The supplementary string is the incumbent's UTF-16
  * split, matched only for parity and awaiting a decision.
  */
 const DOCUMENT_REFUSAL =
-  /^document-refused:[A-Za-z][A-Za-z0-9._]{0,39}:(any-definition|filterable|localized-text|unresolved-reference)$/u;
+  /^document-refused:[A-Za-z][A-Za-z0-9._]{0,39}:(any-definition|filterable|localized-text|card-number|unresolved-reference)$/u;
 export function valueShapeClass(shape) {
   if (shape === "values-text-supplementary") return "parity-matched-defect";
   const match = DOCUMENT_REFUSAL.exec(shape);
@@ -256,7 +257,7 @@ export function buildDiscoverySearchDecodeCensus({ environment, checkedAt, decod
       unreadablePayload:
         "refused:unreadable-payload is pass-blocking, not a quarantine: the runner cannot read the page, so the projection stalls at that event",
       valueShapes:
-        "accepted field-value events the native document builder refuses whatever the field's definition (native-refuses), refuses only as a filterable or localized text field or an unresolved reference (native-may-refuse), or matches only for parity (parity-matched-defect)",
+        "accepted field-value events the native document builder refuses whatever the field's definition (native-refuses), refuses only as a filterable, localized text or card-number field or an unresolved reference (native-may-refuse), or matches only for parity (parity-matched-defect)",
       scope:
         "clean covers the event decoder and field values only; other document inputs (mirror rows, references, aliases, contents) are not built here",
     },

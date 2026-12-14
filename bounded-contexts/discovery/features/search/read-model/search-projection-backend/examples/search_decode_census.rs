@@ -111,14 +111,27 @@ fn outcome(data: &Value, result: Result<(), DecodeError>) -> String {
 
 /// Field definitions a stored value may meet when its item is refreshed. The
 /// census cannot know which applied, so it builds the value under each:
-/// without a definition, as a filterable text field (facet label selection)
-/// and as a localized text field, plain and filterable.
-const DEFINITIONS: [(&str, Option<(&str, bool)>); 4] = [
+/// without a definition, as a filterable text field (facet label selection),
+/// as a localized text field, plain and filterable, and as the filterable
+/// `card-number` field, whose natural key stringifies the whole value.
+const DEFINITIONS: [(&str, Option<(&str, bool, &str)>); 5] = [
     ("any-definition", None),
-    ("filterable", Some(("text", true))),
-    ("localized-text", Some(("localized_text", false))),
-    ("localized-text", Some(("localized_text", true))),
+    ("filterable", Some(("text", true, "census"))),
+    ("localized-text", Some(("localized_text", false, "census"))),
+    ("localized-text", Some(("localized_text", true, "census"))),
+    ("card-number", Some(("text", true, "card-number"))),
 ];
+
+/// The builder's reference selector (references.rs `reference_id`): the first
+/// nonempty string of `referenceId` and `reference_record_id`.
+fn names_reference(value: Option<&Value>) -> bool {
+    value.is_some_and(|v| {
+        ["referenceId", "reference_record_id"]
+            .into_iter()
+            .filter_map(|key| v[key].as_str())
+            .any(|s| !s.is_empty())
+    })
+}
 
 fn refused_field(error: DecodeError) -> &'static str {
     match error {
@@ -160,12 +173,12 @@ fn document_refusal(value: Option<&Value>) -> Option<String> {
         "resolved_aliases": null,
         "updated_at": "2025-01-01T00:00:00.000Z",
     }))
-    .ok()?;
+    .expect("census item row");
     for (condition, definition) in DEFINITIONS {
-        let fields = definition.map_or_else(Vec::new, |(value_type, filterable)| {
+        let fields = definition.map_or_else(Vec::new, |(value_type, filterable, key)| {
             vec![json!({
                 "field_id": "census-field",
-                "key": "census",
+                "key": key,
                 "name": "Census",
                 "value_type": value_type,
                 "filterable": filterable,
@@ -174,12 +187,9 @@ fn document_refusal(value: Option<&Value>) -> Option<String> {
         let mirrors: Mirrors = serde_json::from_value(json!({
             "blueprints": [], "categories": [], "fields": fields, "references": [], "dimensions": [],
         }))
-        .ok()?;
+        .expect("census mirrors");
         if let Err(error) = mirrors.document(Some(&item), &[], false) {
-            let reference = value
-                .and_then(|v| v.get("referenceId"))
-                .is_some_and(Value::is_string);
-            let condition = if condition == "any-definition" && reference {
+            let condition = if condition == "any-definition" && names_reference(value) {
                 "unresolved-reference"
             } else {
                 condition
@@ -463,9 +473,26 @@ mod tests {
         );
         // A reference that does not resolve is reported apart: it would not be
         // built as text if it resolved on an unfiltered field.
+        for value in [
+            json!({"referenceId": "r", "values": [{"toString": "y"}]}),
+            json!({"reference_record_id": "r", "values": [{"toString": "y"}]}),
+            json!({"referenceId": "", "reference_record_id": "r", "values": [{"toString": "y"}]}),
+        ] {
+            assert_eq!(
+                shape(value.clone()).as_deref(),
+                Some("document-refused:toString:unresolved-reference"),
+                "{value}"
+            );
+        }
+        // An empty selector can never resolve.
         assert_eq!(
-            shape(json!({"referenceId": "r", "values": [{"toString": "y"}]})).as_deref(),
-            Some("document-refused:toString:unresolved-reference")
+            shape(json!({"referenceId": "", "values": [{"toString": "y"}]})).as_deref(),
+            Some("document-refused:toString:any-definition")
+        );
+        // Only the card-number natural key stringifies the whole value here.
+        assert_eq!(
+            shape(json!({"values": ["a"], "toString": "x"})).as_deref(),
+            Some("document-refused:toString:card-number")
         );
         assert!(supplementary(Some(&json!({"values": "\u{1F600}"}))));
         assert!(!supplementary(Some(&json!({"values": ["\u{1F600}"]}))));
