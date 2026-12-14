@@ -184,6 +184,7 @@ describe("Discovery category host configuration", () => {
     );
     const host = {
       build,
+      search: undefined,
       databases: {
         catalog: categoryHostTarget(urls.catalog).database,
         discovery: categoryHostTarget(urls.discovery).database,
