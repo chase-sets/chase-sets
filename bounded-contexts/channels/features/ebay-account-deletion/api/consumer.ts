@@ -1,5 +1,6 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { tryWithRowLease, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { tryWithRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import type { ConnectionEpochs } from "../../connections/api/owner-epochs";
 import type { ConnectorFeedServices } from "../../connector-feed/api/runtime";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";

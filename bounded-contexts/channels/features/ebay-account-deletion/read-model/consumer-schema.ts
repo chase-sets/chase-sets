@@ -1,5 +1,5 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-import { rowLeaseTableSql } from "@chase-sets/event-core-postgres";
+import { rowLeaseTableSql } from "@chase-sets/event-core-postgres/row-lease";
 
 /** One row lease per notification admits a single consumer through its remote revocation work. */
 export const ebayDeletionConsumerLeaseTable = "channels_ebay_account_deletion_leases";
