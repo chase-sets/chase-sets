@@ -60,6 +60,7 @@ import {
   createProjectionGroupRunnerName,
   createWorkerHost,
   createWorkerRunnerLoop,
+  createProjectionDispatchRecovery,
   startProjectionDispatchPump,
   type WorkerHostRuntime,
   type WorkerRunner,
@@ -555,6 +556,24 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
       }),
     })
   : [];
+// A group that needs crash recovery, a revision change or an unfinished rebuild
+// gets the TypeScript reset and replay under its group lease; native passes resume
+// once it is caught up.
+const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => ({
+  recover: createProjectionDispatchRecovery(dispatch, {
+    controlPlane,
+    workerId: config.workerId,
+    leaseTtlMs: config.leaseTtlMs,
+    leaseRenewIntervalMs: config.leaseRenewIntervalMs,
+    workSignalStore,
+  }),
+  onRecovery: (outcome: "recovered" | "contended" | "failed") => {
+    const fields = { type: `${host}.recovery_${outcome}` };
+    if (outcome === "failed") logger.error("Native projection group recovery failed; handback required.", fields);
+    else if (outcome === "recovered") logger.warn("Native projection group recovered in TypeScript.", fields);
+    else logger.info("Native projection group recovery is held by another owner.", fields);
+  },
+});
 // Replaces the polling runner for the dispatched group; the host owns its lease.
 const discoveryCategoryPump = discoveryCategoryDispatch
   ? startProjectionDispatchPump({
@@ -566,6 +585,7 @@ const discoveryCategoryPump = discoveryCategoryDispatch
           type: "discovery-category-host.pass_unconfirmed",
         });
       },
+      ...dispatchRecovery(discoveryCategoryDispatch, "discovery-category-host"),
     })
   : null;
 const discoverySearchPump = discoverySearchDispatch
@@ -578,6 +598,7 @@ const discoverySearchPump = discoverySearchDispatch
           type: "discovery-search-host.pass_unconfirmed",
         });
       },
+      ...dispatchRecovery(discoverySearchDispatch, "discovery-search-host"),
     })
   : null;
 const runnerGroups = [

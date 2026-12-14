@@ -59,6 +59,17 @@ export function raceAbort<T>(work: Promise<T>, signal: AbortSignal, reason: () =
   });
 }
 
+// The group needs the TypeScript reset and replay (a crash-truncated recovery
+// marker, a stale revision or an unfinished rebuild). The dispatcher calls no host
+// for it; the caller runs that recovery under the group lease, after which the
+// next pass adopts the new generation.
+export class ProjectionDispatchRecoveryRequiredError extends Error {
+  constructor() {
+    super("Projection dispatch needs group recovery; handback required.");
+    this.name = "ProjectionDispatchRecoveryRequiredError";
+  }
+}
+
 // Local admission pressure, not a host outcome: callers defer without charging.
 export class ProjectionDispatchBusyError extends Error {
   constructor() {
@@ -204,7 +215,10 @@ export function createProjectionDispatch(
       admission.check?.();
       assertBound(input.projectionGroups);
     }
-    async function read() {
+    // `adopt` is set only for the read that opens a pass: it may take up a newer
+    // active generation that a completed, leased recovery left behind. The read
+    // after the host replies must see the generation the pass started in.
+    async function read(adopt = false) {
       check();
       const status = await bounded(subscription.refreshStatus(), signal);
       check();
@@ -213,19 +227,30 @@ export function createProjectionDispatch(
       const revision = await bounded(group.refreshStatus({ captureRevisionSyncToken: true }), signal);
       check();
       const token = revision.revisionSyncToken;
+      if (!token) refuse();
       if (
-        !token ||
         !("activeGeneration" in token) ||
         revision.revisionStale ||
         revision.recoveryRequired ||
+        status.recoveryRequired
+      )
+        throw new ProjectionDispatchRecoveryRequiredError();
+      if (
         revision.storedProjectionRevision !== binding.projectionRevision ||
         !status.initialized ||
-        status.recoveryRequired ||
         !writer ||
         writer.position !== writer.marker ||
         writer.position !== status.lastGlobalPosition
       )
         refuse();
+      if (adopt && generation !== undefined && token.activeGeneration !== generation) {
+        // Generations only move forward, through a reset and replay under the
+        // group lease that ends healthy (checked above). The cursor restarted
+        // with it, so the position floor restarts too.
+        if (BigInt(token.activeGeneration) <= BigInt(generation)) refuse();
+        generation = token.activeGeneration;
+        lastPosition = 0n;
+      }
       generation ??= token.activeGeneration;
       const position = BigInt(writer.position);
       if (token.activeGeneration !== generation || position < lastPosition) refuse();
@@ -244,7 +269,7 @@ export function createProjectionDispatch(
     // these databases; a restarted or misconfigured host is refused before any read.
     if ((await port.attest(signal)) !== fingerprint) refuse();
     check();
-    const before = await read();
+    const before = await read(true);
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
       return { kind: "satisfied" as const, before, after: before, processed: 0 };
