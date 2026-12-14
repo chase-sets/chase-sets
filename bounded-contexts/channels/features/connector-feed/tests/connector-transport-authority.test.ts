@@ -86,6 +86,7 @@ function harness(
   });
   return {
     services,
+    db,
     reserve,
     report,
     calls,
@@ -327,10 +328,14 @@ describe("connector authority and producer boundary", () => {
     };
     await h.services.report(h.input, value, h.identify);
     expect(h.calls).toEqual(["authority", "report", "commit"]);
-    expect(h.report).toHaveBeenCalledWith({
-      ...value,
-      claimant: { claimantKind: "connector", claimantId: "pair_test" },
-    });
+    // Settlement joins the authority transaction rather than opening its own.
+    expect(h.report).toHaveBeenCalledWith(
+      {
+        ...value,
+        claimant: { claimantKind: "connector", claimantId: "pair_test" },
+      },
+      h.db,
+    );
   });
 });
 
@@ -354,11 +359,14 @@ describe("connector-settlement-authority", () => {
     await h.services.report(h.input, value, h.identify);
     expect(h.calls).toEqual(["authority", "report", "commit"]);
     expect(h.report).toHaveBeenCalledTimes(1);
-    expect(h.report).toHaveBeenCalledWith({
-      ...value,
-      runSettlement: { ...runSettlement, context: null },
-      claimant: { claimantKind: "connector", claimantId: "pair_test" },
-    });
+    expect(h.report).toHaveBeenCalledWith(
+      {
+        ...value,
+        runSettlement: { ...runSettlement, context: null },
+        claimant: { claimantKind: "connector", claimantId: "pair_test" },
+      },
+      h.db,
+    );
     expect(JSON.stringify(value)).toBe(before);
   });
   it("refuses lost membership before any producer effect", async () => {

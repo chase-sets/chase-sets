@@ -207,20 +207,21 @@ async function scheduleConnectionPull(
 ): Promise<boolean> {
   const connection = await readConnection(db, input.connectionId);
   if (!connection || connection.status !== "active" || connection.providerKey !== orderPullProviderKey) return false;
+  const admission = resolveConnectionExecutionAdmission(input.registry, connection);
+  if (admission.kind !== "claimed") return false;
+  // The hold locks the connection stream; take it before the pairing row, in the connector authority's order.
+  const hold = await dependencies.readAdditionalOutboundHold(
+    { connectionId: connection.connectionId, providerIdentity: admission.providerIdentity },
+    db,
+  );
+  assertAdditionalOutboundHold(hold);
+  if (hold.held) return false;
   const paired = await db.query(
     `SELECT pairing_id FROM channel_connector_pairings
      WHERE connection_id = $1 AND state = 'paired' FOR SHARE`,
     [input.connectionId],
   );
   if (paired.rows.length !== 1) return false;
-  const admission = resolveConnectionExecutionAdmission(input.registry, connection);
-  if (admission.kind !== "claimed") return false;
-  const hold = await dependencies.readAdditionalOutboundHold({
-    connectionId: connection.connectionId,
-    providerIdentity: admission.providerIdentity,
-  });
-  assertAdditionalOutboundHold(hold);
-  if (hold.held) return false;
   const schedule = await db.query<ScheduleRow>(
     `SELECT generation, next_due_at, last_scheduled_at, revision, checkpoint, checkpoint_digest FROM channel_order_pull_schedules
      WHERE connection_id = $1 FOR UPDATE`,
@@ -600,7 +601,7 @@ export async function settleOrderPullMember(
       !sameSelector(budget.authority.selector, checkpoint.selector)
     )
       throw new OutboundSyncError("stale-fence");
-    const cadence = decodeCadence(await dependencies.orderPull!.resolveConnectorPolicy());
+    const cadence = decodeCadence(await dependencies.orderPull!.resolveConnectorPolicy(db));
     if (budget.bounds.budgetMs + ORDER_PULL_LEASE_MARGIN_MS >= cadence.leaseMs)
       throw new OutboundSyncError("invalid-input", "Continuation cannot fit fresh lease.");
     generation++;

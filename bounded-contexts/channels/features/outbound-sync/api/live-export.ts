@@ -132,20 +132,21 @@ async function scheduleConnection(
     environment: row.environment,
     status: row.status,
   };
+  const admission = resolveConnectionExecutionAdmission(input.registry, connection);
+  if (admission.kind !== "claimed") return false;
+  // The hold locks the connection stream; take it before the pairing row, in the connector authority's order.
+  const hold = await dependencies.readAdditionalOutboundHold(
+    { connectionId: input.connectionId, providerIdentity: admission.providerIdentity },
+    db,
+  );
+  assertAdditionalOutboundHold(hold);
+  if (hold.held) return false;
   const paired = await db.query(
     `SELECT pairing_id FROM channel_connector_pairings
     WHERE connection_id = $1 AND state = 'paired' FOR SHARE`,
     [input.connectionId],
   );
   if (paired.rows.length !== 1) return false;
-  const admission = resolveConnectionExecutionAdmission(input.registry, connection);
-  if (admission.kind !== "claimed") return false;
-  const hold = await dependencies.readAdditionalOutboundHold({
-    connectionId: input.connectionId,
-    providerIdentity: admission.providerIdentity,
-  });
-  assertAdditionalOutboundHold(hold);
-  if (hold.held) return false;
   const schedules = await db.query<ScheduleRow>(
     `SELECT generation, next_due_at, last_scheduled_at, revision
     FROM channel_live_export_schedules WHERE connection_id = $1 FOR UPDATE`,

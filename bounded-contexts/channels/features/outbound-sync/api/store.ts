@@ -465,10 +465,10 @@ async function reserveClaimedOutboundOperations(
   if (connection.status !== "active") throw new OutboundSyncError("connection-not-active");
   const admission = resolveConnectionExecutionAdmission(input.registry, connection);
   if (admission.kind !== "claimed") throw new OutboundSyncError("execution-mode-mismatch");
-  const additionalHold = await dependencies.readAdditionalOutboundHold({
-    connectionId: connection.connectionId,
-    providerIdentity: admission.providerIdentity,
-  });
+  const additionalHold = await dependencies.readAdditionalOutboundHold(
+    { connectionId: connection.connectionId, providerIdentity: admission.providerIdentity },
+    db,
+  );
   assertAdditionalOutboundHold(additionalHold);
   if (additionalHold.held) return null;
   const reservationId = `cor_${randomUUID()}`;

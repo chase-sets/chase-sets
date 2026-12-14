@@ -220,10 +220,17 @@ describe("authoritative-stream-read-diagnostics-transport-control", () => {
     expect(detachment.totals.detachmentEscapeSites).toBe(detachment.diagnostics.length);
   });
 
-  it("derives fifty green grammar instances across forty-four live locations without a registry", () => {
+  it("derives fifty-one green grammar instances across forty-five live locations without a registry", () => {
     const green = productionGrammar;
-    expect(green).toHaveLength(50);
-    expect(new Set(green.map((entry) => `${entry.file}:${entry.line}`))).toHaveLength(44);
+    expect(green).toHaveLength(51);
+    expect(new Set(green.map((entry) => `${entry.file}:${entry.line}`))).toHaveLength(45);
+    expect(
+      green
+        .filter((entry) => entry.file === "bounded-contexts/channels/features/listing-composition/api/runtime.ts")
+        .map(({ category, symbol }) => `${category}:${symbol}`),
+    ).toEqual([
+      "member-declaration:createChannelListingCompositionRuntime.services.recordChannelListingPublicationOutcomeInTransaction.linkEvents.readStream",
+    ]);
     expect(
       green.filter((entry) => entry.file === "bounded-contexts/catalog/support/authoring-support/services.ts"),
     ).toEqual([
