@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { createConnectionEpochs } from "../../connections/api/owner-epochs";
 import { describeDb, seller, target, transportContext, transportDatabase } from "./transport-test-support";
 
 describeDb("connector-liveness-authority-write", () => {
@@ -106,6 +107,27 @@ describeDb("connector-liveness-authority-write", () => {
     ]);
     expect((await read())?.heartbeatRevision).toBe(0);
   });
+  it("checks ownership and disconnects on the caller's single connection, including replay", async () => {
+    const { pool, services } = h.singleConnectionServices();
+    const epochs = createConnectionEpochs(pool);
+    const disconnect = (accountId: string) =>
+      epochs.transaction([`connection/${target.connectionId}`], (client) =>
+        services.connectorFeed.disconnectChannelConnectionInTransaction(
+          client,
+          { ...target, accountId },
+          transportContext,
+          "unconfirmed",
+        ),
+      );
+    await expect(disconnect("acc_other")).rejects.toMatchObject({ code: "connection-not-found" });
+    expect((await read())?.livePairingId).toBe(h.pairingId);
+    const first = await disconnect(target.accountId);
+    expect(first.state.status).toBe("disconnected");
+    expect(first.newEvents).toHaveLength(1);
+    expect((await disconnect(target.accountId)).newEvents).toEqual([]);
+    expect((await read())?.livePairingId).toBeNull();
+  });
+
   it("disconnect clears heartbeat once and retained disconnected state never reopens", async () => {
     await h.request("claim");
     await h.services.connections.disconnectChannelConnection(target, transportContext);
