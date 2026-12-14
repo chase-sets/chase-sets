@@ -714,6 +714,39 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return answer;
     }
     // Before Ordering's, whose sales path is a prefix of the seller's shipments.
+    if uri.path() == "/api/marketplace/account/sales/channel-picks/ready" && method == Method::GET {
+        return Json(json!({
+            "orderCount":2, "quantity":3, "blockedCount":0, "blocked":[], "nextCursor":null,
+            "items":[
+                {"recordId":"first","externalOrderReference":"SHOP-31","quantity":2},
+                {"recordId":"second","externalOrderReference":"SHOP-32","quantity":1}
+            ]
+        }))
+        .into_response();
+    }
+    if uri.path() == "/api/marketplace/account/sales/channel-picks/preview" && method == Method::POST {
+        let sent: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(sent["recordIds"], json!(["first", "second"]));
+        let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
+        let mut row = json!({
+            "rowId":"luffy","locationCode":"Main","bin":"A-02","itemTitle":"Monkey D. Luffy",
+            "sku":"900987650","condition":"Near Mint","printing":"Normal","language":"English",
+            "quantity":3, "pickedQuantity":picked, "shortageQuantity":1,"refusedQuantity":1,
+            "shortage":{"reason":"One copy is missing.","nextAction":"Review stock before packing."}
+        });
+        if matches!(sent["detail"].as_str(), Some("all" | "luffy")) {
+            row["allocations"] = json!([
+                {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
+                {"externalOrderReference":"SHOP-32","packageNumber":1,"quantity":1}
+            ]);
+        }
+        return Json(json!({
+            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,
+            "pickedQuantity":picked,"shortageQuantity":1, "nextAction":"Review the missing copy before packing.",
+            "rows":[row]
+        }))
+        .into_response();
+    }
     if let Some(answer) = command_center(session, &method, uri.path(), &headers, &body) {
         return answer;
     }
@@ -9125,6 +9158,35 @@ fn center_writes(pilot: &Pilot) -> Vec<(String, String, String)> {
             (c.path.trim_start_matches(SELLER_SHIPMENTS).to_owned(), attempt, c.body)
         })
         .collect()
+}
+
+#[tokio::test]
+async fn pick_list_keeps_counts_through_search_pictures_and_disclosing_the_package_split() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/pick-list";
+    let (status, _, html) = pilot.send(get(uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("SHOP-31") && html.contains("Start picking"), "{html}");
+    let selected = "order=first&order=second";
+    let (status, _, _) = pilot.send(post(uri, "tracker", selected, false)).await;
+    assert_eq!(status, StatusCode::OK, "read-only fulfillment users can preview picks");
+    let (status, _, _) = pilot.send(post(uri, "seller", selected, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<table") && html.contains("Show packages") && !html.contains("SHOP-31"), "{html}");
+    assert!(text(&html).contains("One copy is missing."));
+    let counted = format!("{selected}&row=luffy&picked=2&missing=1");
+    let (_, _, filtered) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here"), false)).await;
+    assert!(filtered.contains("No items match") && filtered.contains(r#"name="picked" value="2""#), "{filtered}");
+    let (_, _, pictures) =
+        pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650&detail=luffy"), false)).await;
+    assert!(
+        pictures.contains(r#"alt="Monkey D. Luffy""#) && pictures.contains("SHOP-31") && pictures.contains("SHOP-32"),
+        "{pictures}"
+    );
+    let (_, _, print) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here&detail=all"), true)).await;
+    assert!(print.contains("Print pick list") && print.contains("SHOP-32") && print.contains("English"), "{print}");
 }
 
 #[tokio::test]
