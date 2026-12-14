@@ -21,7 +21,7 @@ const capabilityOmitted: Plugin = {
   enforce: "pre",
   transform(source, id) {
     if (!id.replaceAll("\\", "/").endsWith("/connector-client/domain/operation-coordinator.ts")) return null;
-    const anchor = "...(capabilities.length ? { capabilities } : {}),";
+    const anchor = "...(available && capabilities.length ? { capabilities } : {}),";
     if (source.split(anchor).length !== 2) throw new Error("capability-mutant-anchor-moved");
     return source.replace(anchor, "");
   },

@@ -111,10 +111,17 @@ describeDb("TCGplayer connector sale interpretation", () => {
       const exact = { ...handoff, sealDigest: canarySealDigest(handoff) };
       const routes = createConnectorTransportRoutes(services.connectorFeed, pools.channels);
       const prefix = "/channel-connector/oauth/connections/connection-1";
-      const transport = (action: string, value: unknown, token = first.token) =>
+      const transport = (action: string, value: unknown, authority: string | Headers = first.token) =>
         routes.request(`/connections/connection-1/${action}`, {
           method: "POST",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          headers:
+            typeof authority === "string"
+              ? {
+                  authorization: `Bearer ${authority}`,
+                  "content-type": "application/json",
+                  ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
+                }
+              : authority,
           body: JSON.stringify(value),
         });
       expect(await (await transport("claim", { readyToShipCanary: true })).json()).toMatchObject({ reservation: null });
@@ -149,6 +156,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       let reservationId: string | undefined;
       let postCount = 0;
       let reportCount = 0;
+      const claimBodies: unknown[] = [];
       const request = async (request: Request) => {
         const url = new URL(request.url);
         expect(url.origin).toBe("https://canary-loopback.invalid");
@@ -168,9 +176,10 @@ describeDb("TCGplayer connector sale interpretation", () => {
             expect((await transport("ingest", value, "synthetic-foreign-token")).status).toBe(403);
           }
         }
-        const response = await transport(action, value);
+        const response = await transport(action, value, request.headers);
         if (action === "claim") {
-          expect(value).toEqual({ readyToShipCanary: true });
+          expect(request.headers.get("X-Channel-Dispatch-Protocol")).toBe("1");
+          claimBodies.push(value);
           const body = await response.clone().json();
           if (body.reservation) {
             expect(body.reservation.operations).toHaveLength(1);
@@ -219,6 +228,12 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await coordinate()).toMatchObject({ outcome: "unknown" });
       expect(await coordinate()).toMatchObject({ outcome: "ok" });
       expect({ postCount, reportCount }).toEqual({ postCount: 2, reportCount: 2 });
+      // The one retained sale still occupies a slot during both recovery polls.
+      expect(claimBodies).toEqual([
+        { readyToShipCanary: true },
+        { readyToShipCanary: true, maxOperations: 4095 },
+        { readyToShipCanary: true, maxOperations: 4095 },
+      ]);
       expect(await services.tcgplayerOrders.interpretConnection("connection-1")).toBe(0);
       expect(await observations()).toEqual([{ state: "completed" }]);
       expect(await pulls()).toEqual([]);

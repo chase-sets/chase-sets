@@ -2,6 +2,12 @@
 
 This glossary defines the canonical terminology for the Fulfillment bounded context.
 
+## Channel Fulfillment Record
+
+A **Channel Fulfillment Record** is a seller-private packing obligation for a sale already recorded by Inventory. Its identity is the connection, provider and external order reference. It commits the accepted line and destination facts, each sale location's ship-from snapshot and the package plan once. A missing origin or measurement requires attention, not a guessed value.
+
+It is neither a Shipment nor a buyer Order. It grants no payment, inventory, settlement or review effect. A conflicting tenant or seller permanently quarantines its postage authority.
+
 ## Shipment
 
 A **Shipment** is the physical delivery workflow that fulfills an order.

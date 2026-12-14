@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { buildFulfillmentShipmentProjectionHandlers } from "./projection";
+import { buildChannelRecordProjectionHandlers } from "../../channel-fulfillment/read-model/projection";
 
 describe("Fulfillment postage subject tenant projection", () => {
   it("records Channel Fulfillment Record identity and quarantines a mismatched replay", async () => {
     const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [], rowCount: 1 }));
     const db = { query };
-    const handlers = buildFulfillmentShipmentProjectionHandlers(db as never);
+    const handlers = buildChannelRecordProjectionHandlers(db);
+    expect(
+      buildFulfillmentShipmentProjectionHandlers(db)["fulfillment.channel-fulfillment-record.created"],
+    ).toBeUndefined();
 
     await handlers["fulfillment.channel-fulfillment-record.created"]!({
       type: "fulfillment.channel-fulfillment-record.created",

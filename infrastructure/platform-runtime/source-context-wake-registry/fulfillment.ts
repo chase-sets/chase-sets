@@ -13,6 +13,7 @@ export const fulfillmentWakeRegistryEntry = registryEntry({
     "customer-feedback:customer-feedback-csat-outcome-fact-projection",
     "auth:auth-agent-order-webhook-projection",
     "fulfillment:fulfillment-shipment-projection",
+    "fulfillment:fulfillment-channel-record-projection",
     "fulfillment:fulfillment-return-shipment-projection",
     "inventory:inventory-fulfillment-recovered-item-workflow",
     "inventory:inventory-fulfillment-restock-workflow",

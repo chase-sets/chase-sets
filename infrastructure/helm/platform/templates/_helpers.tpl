@@ -249,6 +249,13 @@ serviceAccountName: {{ include "chase-sets-platform.serviceAccountName" $root }}
 {{- end }}
 automountServiceAccountToken: {{ $component.automountServiceAccountToken }}
 {{- end }}
+{{- if hasKey $component "terminationGracePeriodSeconds" }}
+{{- $grace := $component.terminationGracePeriodSeconds }}
+{{- if or (not (or (kindIs "float64" $grace) (kindIs "int64" $grace) (kindIs "int" $grace))) (lt (int $grace) 1) }}
+{{- fail "terminationGracePeriodSeconds must be a positive number of seconds" }}
+{{- end }}
+terminationGracePeriodSeconds: {{ int $grace }}
+{{- end }}
 {{ include "chase-sets-platform.imagePullSecrets" $root }}
 {{- with $root.Values.global.nodeSelector }}
 nodeSelector:

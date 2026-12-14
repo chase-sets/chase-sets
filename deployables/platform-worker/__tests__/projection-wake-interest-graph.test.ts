@@ -116,6 +116,50 @@ const NOTIFICATIONS_FULFILLMENT_TARGET = {
 } as const;
 
 describe("platform worker projection wake interest graph", () => {
+  it("isolates channel records from every manifest-declared shipment consumer", () => {
+    const runtime = createPlatformWorkerHost();
+    const index = buildPlatformWorkerProjectionWakeRelayInterestIndex();
+    const shipmentConsumers = workerContextRegistry.flatMap(({ contextName, module }) =>
+      [...(module.eventSubscriptions ?? []), ...(module.eventReactions ?? [])]
+        .filter(
+          (subscription) =>
+            subscription.sourceContextName === "fulfillment" &&
+            subscription.eventTypes?.some((type) => type.startsWith("fulfillment.shipment.")),
+        )
+        .map((subscription) => ({
+          contextName,
+          projectionName: "reactionName" in subscription ? subscription.reactionName : subscription.projectionName,
+        })),
+    );
+    expect(shipmentConsumers.length).toBeGreaterThan(0);
+    for (const suffix of [
+      "created",
+      "cancelled",
+      "provider-change-flagged",
+      "quarantined",
+      "label-attached",
+      "dispatched",
+      "delivered",
+    ]) {
+      const eventType = `fulfillment.channel-fulfillment-record.${suffix}`;
+      const interests = lookupProjectionInterests(index, { sourceContextName: "fulfillment", eventType });
+      const handlers = runtime.subscriptionRunners.filter((runner) => runner.handlers?.[eventType]);
+      const owner = suffix === "created" || suffix === "quarantined" ? ["fulfillment-channel-record-projection"] : [];
+      expect(
+        handlers.map((runner) => runner.projectionName),
+        eventType,
+      ).toEqual(owner);
+      for (const consumer of shipmentConsumers) {
+        expect(interests).not.toContainEqual(
+          expect.objectContaining({
+            targetContextName: consumer.contextName,
+            projectionName: consumer.projectionName,
+          }),
+        );
+      }
+    }
+  });
+
   it("routes private account appeal lifecycle events to their same-context owner", () => {
     const runtime = createPlatformWorkerHost();
     const projectionName = "account-appeal-projection";

@@ -153,8 +153,11 @@ function report(
 }
 describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connector-feed-claim-interleavings", () => {
   const h = transportDatabase("connector_producer_7994");
-  async function claim(capabilities = ["publish", "update", "delist"]): Promise<ClaimedOperationReservation | null> {
-    const response = await h.request("claim", { capabilities });
+  async function claim(
+    capabilities = ["publish", "update", "delist"],
+    token = h.token,
+  ): Promise<ClaimedOperationReservation | null> {
+    const response = await h.request("claim", { capabilities }, { token });
     expect(response.status).toBe(200);
     const value: Awaited<ReturnType<ConnectorTransportServices["claim"]>> = await response.json();
     if (!value.reservation) return null;
@@ -176,6 +179,68 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
     expect((await claim(["update"]))?.operations.map((op) => op.operationKind)).toEqual(["update"]);
     const remaining = [await claim(), await claim()];
     expect(remaining.map((r) => r?.operations.map((op) => op.operationKind)).sort()).toEqual([["delist"], ["publish"]]);
+  });
+  it("serializes two profiles, fences stale completions and retains the seller cooldown across pairing replacement", async () => {
+    await h.enqueue("dispatch_window");
+    const reservation = await claim();
+    if (!reservation) throw new Error("missing-window-reservation");
+    const before = Date.now();
+    const control = (
+      phase: "begin" | "complete",
+      nonce: string,
+      token = h.token,
+      reservationId = reservation.reservationId,
+    ) => h.request("claim", { providerWindow: { phase, nonce, reservationId } }, { token });
+    const nonce = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    const granted = (response: Response) => response.headers.get("X-Channel-Provider-Window");
+    expect(granted(await control("begin", nonce, h.token, "stale-reservation"))).toBeNull();
+    const attempts = await Promise.all([control("begin", nonce), control("begin", other)]);
+    expect(attempts.map((response) => response.status)).toEqual([200, 200]);
+    const winners = attempts.map(granted).filter((value) => value !== null);
+    expect(winners).toHaveLength(1);
+    const winner = winners[0]!;
+    const loser = winner === nonce ? other : nonce;
+    h.restart();
+    expect(granted(await control("complete", loser))).toBeNull();
+    expect(granted(await control("begin", loser))).toBeNull();
+    const window = async () =>
+      (
+        await h.db.query<{ not_before: Date; completed: boolean }>(
+          "SELECT not_before, completed FROM channel_connector_dispatch_windows WHERE connection_id = $1",
+          [target.connectionId],
+        )
+      ).rows[0]!;
+    const held = await window();
+    expect(held.completed).toBe(false);
+    expect(new Date(held.not_before).getTime()).toBeGreaterThanOrEqual(Date.parse(reservation.leaseExpiresAt) + 60_000);
+    expect(granted(await control("complete", winner))).toBe(winner);
+    const cooled = await window();
+    expect(cooled.completed).toBe(true);
+    expect(new Date(cooled.not_before).getTime()).toBeGreaterThanOrEqual(before + 10_000);
+    expect(granted(await control("complete", winner))).toBeNull();
+    expect(granted(await control("begin", loser))).toBeNull();
+    vi.setSystemTime(before + 9_999);
+    expect(granted(await control("begin", loser))).toBeNull();
+    vi.setSystemTime(before + 10_000);
+    expect(granted(await control("begin", loser))).toBe(loser);
+    expect(granted(await control("complete", winner))).toBeNull();
+    const interrupted = await window();
+    expect(interrupted.completed).toBe(false);
+    vi.setSystemTime(new Date(interrupted.not_before).getTime() - 1);
+    const replacement = await h.pair();
+    expect((await control("begin", loser)).status).toBe(401);
+    await h.enqueue("replacement_window");
+    const fresh = await claim(undefined, replacement.token);
+    if (!fresh) throw new Error("missing-replacement-reservation");
+    expect(fresh.claimant.claimantId).toBe(replacement.pairingId);
+    expect(fresh.reservationId).not.toBe(reservation.reservationId);
+    const freshNonce = crypto.randomUUID();
+    const replacementBegin = () => control("begin", freshNonce, replacement.token, fresh.reservationId);
+    expect(granted(await replacementBegin())).toBeNull();
+    expect(await window()).toEqual(interrupted);
+    vi.setSystemTime(Date.now() + 1);
+    expect(granted(await replacementBegin())).toBe(freshNonce);
   });
   async function stagedBasis() {
     await h.db.query(

@@ -114,10 +114,10 @@ function http() {
   return {
     services,
     query,
-    request: (operation: string, value: unknown = {}, connectionId = "connection_test") =>
+    request: (operation: string, value: unknown = {}, connectionId = "connection_test", headers = {}) =>
       app.request(`/connections/${connectionId}/${operation}`, {
         method: "POST",
-        headers: { authorization: "Bearer sentinel-token", "content-type": "application/json" },
+        headers: { authorization: "Bearer sentinel-token", "content-type": "application/json", ...headers },
         body: JSON.stringify(value),
       }),
   };
@@ -497,10 +497,18 @@ describe("connector-feed-audit-completeness", () => {
       expect(await first.text()).toBe("{}");
       expect(await repeat.text()).toBe("{}");
       expect([...first.headers]).toEqual([...repeat.headers]);
+      expect(first.headers.get("X-Channel-Server-Time")).toBeNull();
       expect(h.query).toHaveBeenCalledTimes(2);
       expect(JSON.stringify(h.query.mock.calls)).not.toContain("sentinel-token");
     },
   );
+  it("acknowledges a timed report without changing its body or exposing a replay discriminator", async () => {
+    const h = http();
+    const response = await h.request("report", {}, "connection_test", { "X-Channel-Server-Time": "requested" });
+    const time = response.headers.get("X-Channel-Server-Time")!;
+    expect(new Date(time).toISOString()).toBe(time);
+    expect(await response.text()).toBe("{}");
+  });
   it.each([
     "reservation-expired",
     "reservation-membership-mismatch",
@@ -521,6 +529,8 @@ describe("connector-feed-audit-completeness", () => {
     h.services.claim.mockResolvedValue({ reservation: null, pollWindowSeconds: 60, requiredLeaseMs: 2_700_000 });
     const response = await h.request("claim");
     expect(response.headers.get("X-Channel-Required-Lease-Ms")).toBe("2700000");
+    const serverTime = response.headers.get("X-Channel-Server-Time")!;
+    expect(new Date(serverTime).toISOString()).toBe(serverTime);
     expect(await response.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
   });
   it("returns a value-free 401 when the stored claim credential is invalidated by Unpair", async () => {

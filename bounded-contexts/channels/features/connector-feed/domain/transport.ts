@@ -24,7 +24,18 @@ export type ConnectorInbound = Readonly<{ externalReference: string; canaryReser
       }>
     | Readonly<{ inboundKind: "export"; payload: DerivedTcgplayerSnapshot }>
   );
-export type ConnectorClaim = Readonly<{ capabilities?: readonly ConnectorClaimCapability[]; readyToShipCanary?: true }>;
+export type ProviderWindow = Readonly<{
+  reservationId: string;
+  nonce: string;
+  phase: "begin" | "complete";
+  cooldownMs?: number;
+}>;
+export type ConnectorClaim = Readonly<{
+  capabilities?: readonly ConnectorClaimCapability[];
+  readyToShipCanary?: true;
+  providerWindow?: ProviderWindow;
+  maxOperations?: number;
+}>;
 export type ConnectorReport = Readonly<{
   reservationId: string;
   outcomes: readonly ClaimedSubjectOutcome[];
@@ -79,7 +90,34 @@ export function assertConnectorInbound(value: unknown, policy: ConnectorPolicy):
 
 /** An empty claim is a heartbeat, not permission to reserve work. */
 export function assertConnectorClaim(value: unknown): asserts value is ConnectorClaim {
-  assertClosedRecord(value, ["capabilities", "readyToShipCanary"], "connector claim");
+  if (value && typeof value === "object" && Object.hasOwn(value, "providerWindow")) {
+    assertClosedRecord(value, ["providerWindow"], "provider control");
+    const window = value.providerWindow;
+    assertClosedRecord(window, ["reservationId", "nonce", "phase", "cooldownMs"], "provider window");
+    text(window.reservationId);
+    text(window.nonce);
+    if (
+      window.reservationId.startsWith(canaryReservationPrefix) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(window.nonce) ||
+      (window.phase !== "begin" && window.phase !== "complete") ||
+      (Object.hasOwn(window, "cooldownMs") &&
+        (typeof window.cooldownMs !== "number" ||
+          !Number.isSafeInteger(window.cooldownMs) ||
+          window.cooldownMs < 10_000 ||
+          window.cooldownMs > 600_000))
+    )
+      invalid();
+    return;
+  }
+  assertClosedRecord(value, ["capabilities", "readyToShipCanary", "maxOperations"], "connector claim");
+  if (
+    Object.hasOwn(value, "maxOperations") &&
+    (typeof value.maxOperations !== "number" ||
+      !Number.isSafeInteger(value.maxOperations) ||
+      value.maxOperations < 0 ||
+      value.maxOperations > connectorMaxOperations)
+  )
+    invalid();
   if (Object.hasOwn(value, "readyToShipCanary") && value.readyToShipCanary !== true) invalid();
   if (!Object.hasOwn(value, "capabilities")) return;
   const capabilities = value.capabilities;

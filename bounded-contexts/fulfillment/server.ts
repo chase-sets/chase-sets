@@ -1,3 +1,4 @@
+export type { ChannelPackagePlanPorts } from "./features/channel-fulfillment/api/package-plan-ports";
 export {
   createSellerShippingSetupServices,
   createSellerCheckoutReadinessReader,

@@ -2,7 +2,12 @@ import type { SettlementServices } from "@chase-sets/settlement/server";
 
 import "./uncaught-exception";
 import "./observability-prelude";
-import { createCatalogAssetStorage, createSourceObservationTelemetry } from "@chase-sets/catalog/server";
+import {
+  createCatalogAssetStorage,
+  createSourceObservationTelemetry,
+  listResolvedProductMeasuresByProductIds,
+} from "@chase-sets/catalog/server";
+import type { ChannelPackagePlanPorts } from "@chase-sets/fulfillment/server";
 import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
@@ -30,6 +35,7 @@ import {
   createInventoryItemGradedCardAuthority,
   createInventoryStockAuthorityForPool,
   createStorageLocationAuthorityBinding,
+  getStorageLocation,
 } from "@chase-sets/inventory/server";
 import {
   createCommittedManualPayoutReviewBadgeReader,
@@ -126,11 +132,12 @@ import {
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
-import { resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
+import { getActivePolicy, resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
 import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
 import {
   DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS,
   hostsDiscoveryCategoryGroup,
+  admitDiscoveryCategoryStartup,
   startDiscoveryCategoryNative,
 } from "./discovery-category-host";
 import { workerContextRegistry } from "./context-registry";
@@ -316,6 +323,11 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       moneyMovementGateway,
       operationsRecorder: settlementOperationsRecorder,
       postageLabelProvider,
+      ...({
+        postagePolicyResolver: () => getActivePolicy(pools.ordering),
+        productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(pools.catalog, ids),
+        storageLocationShipFromResolver: (id, seller) => getStorageLocation(pools.inventory, id, seller),
+      } satisfies ChannelPackagePlanPorts),
       addressVerificationProvider: postageLabelProvider,
       catalogAssetStorage,
       ...(pricingHostPorts ?? {}),
@@ -359,28 +371,43 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
     },
   });
 
-if (config.runtimeProfile === "landing") {
-  runtime = constructWorkerRuntime();
-} else {
-  const settlementBootstrapPool = createSettlementBootstrapPool(config);
-  try {
-    await runWorkerStartupDatabaseStep("bootstrap Settlement database", () =>
-      bootstrapContextDatabase(settlementModule, settlementBootstrapPool),
-    );
-  } finally {
-    await closeContextPools({ settlementBootstrapPool });
-  }
-  const marketplaceLabelPostageActivation = await runWorkerStartupDatabaseStep(
-    "activate marketplace label postage",
-    () => activateMarketplaceLabelPostage(pools.settlement),
-  ).catch((error) => {
-    logger.error("Marketplace label postage runner activation refused.", {
-      type: "settlement.marketplace_label_postage.activation_refused",
-      error,
+// This worker's direct startup sessions (its Settlement bootstrap pool, then a
+// native category host's first verification) wait for the fleet-wide host
+// admission, whichever host mode is selected.
+const discoveryCategoryStartup = await admitDiscoveryCategoryStartup({
+  mode: config.discoveryCategoryHost,
+  control: pools.control,
+  ownerId: config.workerId,
+  logger,
+});
+try {
+  if (config.runtimeProfile === "landing") {
+    runtime = constructWorkerRuntime();
+  } else {
+    const settlementBootstrapPool = createSettlementBootstrapPool(config);
+    try {
+      await runWorkerStartupDatabaseStep("bootstrap Settlement database", () =>
+        bootstrapContextDatabase(settlementModule, settlementBootstrapPool),
+      );
+    } finally {
+      await closeContextPools({ settlementBootstrapPool });
+    }
+    const marketplaceLabelPostageActivation = await runWorkerStartupDatabaseStep(
+      "activate marketplace label postage",
+      () => activateMarketplaceLabelPostage(pools.settlement),
+    ).catch((error) => {
+      logger.error("Marketplace label postage runner activation refused.", {
+        type: "settlement.marketplace_label_postage.activation_refused",
+        error,
+      });
+      throw error;
     });
-    throw error;
-  });
-  runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
+    runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
+  }
+} catch (error) {
+  // A failed startup frees the admission now rather than at its expiry.
+  await discoveryCategoryStartup.end();
+  throw error;
 }
 
 const discoveryCategory = await startDiscoveryCategoryNative({
@@ -388,11 +415,10 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // projection on a private socket, and every TypeScript path to that group
   // (polling, operations and wakes) goes through one fenced dispatcher. A host
   // that cannot start falls back to the TypeScript runner instead of failing boot.
-  mode: config.discoveryCategoryHost,
+  startup: discoveryCategoryStartup,
   projectionGroups: runtime.projectionGroups,
   urls: config.discoveryCategoryHostUrls,
   control: pools.control,
-  ownerId: config.workerId,
   logger,
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;

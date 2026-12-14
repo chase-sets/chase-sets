@@ -20,8 +20,8 @@ failures still schedule the existing retention retry, even when an expired alarm
 is present. No alarm persistence is assumed.
 The coordinator is inert unless supplied. `createConnectorOperationCoordinator`
 owns the operation journal and executor registry. It uses the same
-`connector-raw-exports` database, additively upgraded to v3 with
-`operation-attempts` and `reservations`. Both stores are enumerated in one
+`connector-raw-exports` database, additively upgraded to v5 with
+`operation-attempts`, `reservations` and `replay-receipts`. Both active stores are enumerated in one
 transaction against independent counts before work; every mutation uses the
 same transaction and retained revisions. Reservation executors commit all
 members' dispatch intent together and return a context-free bound-run settlement;
@@ -29,7 +29,18 @@ operation executors commit each member separately. An interrupted dispatch is
 never repeated. Reconciliation can supply proof, otherwise unbound operations
 report unknown and bound operations retain unknown until settlement can be proven.
 The canonical total report is committed before HTTP and retained unchanged on
-refusal or response loss. Acknowledged rows are inert until 24-hour compaction.
+refusal or response loss. Acknowledged rows are inert. At 64 active members,
+the next claim cycle atomically replaces acknowledged batches with short receipts
+indexed by connection, reservation, operation and expiry. Replay protection lasts
+at least 24 hours from server acknowledgement. Only the platform's successful
+claim and report timestamps advance retention, not the browser clock. Without a
+trusted acknowledgement time, the first timed heartbeat starts a full window.
+The 4,096 active-member limit is separate from
+the per-connection budget of 160,000 active and indexed operation identities.
+One 100-listing batch and one pull per minute plus four daily exports would use
+145,444 identities in 24 hours. A reduced claim limit keeps work within available
+room; at zero capacity the connector sends only a heartbeat. The server always
+retains its own lower policy limit.
 The optional order-pull handoff retains allocated work and closed admission
 bundles inside that journal. Sale admissions retain exact non-PII bytes;
 fulfillment admissions retain only identity, status, variant and digest for a
@@ -38,6 +49,16 @@ an acceptance claim. Producer-owned accepted references and v2 progress keep
 unread continuation, posted-but-unaccepted pending work and terminal outcomes
 distinct. The existing executor registry exposes this custody boundary without
 activating a provider executor or advancing a local successor.
+Before dispatch, the paired connector asks the claim route for a nonce-bound
+window on its in-flight reservation. Polls without the dispatch protocol header
+are heartbeat-only. Window controls cannot reserve work; a blocked attempt
+renews the heartbeat. One durable row per connection serializes executors
+across profiles and pairing replacement. A missing grant leaves the operation
+prepared. A confirmed receipt starts at least ten seconds of cooldown, or one
+minute for uncertain outcomes. If the worker crashes before completion, the
+window holds through lease expiry plus at least a minute. Order rereads during
+recovery need a new window. The stricter staged and per-pull request pacing
+still applies within a dispatch. The provider-free canary needs no window.
 The background runs retention first on boot, update, work and unpair, then calls
 the supplied coordinator with current revision-qualified authority. Unpair
 permits reports only and leaves both journal stores intact. Malformed claims

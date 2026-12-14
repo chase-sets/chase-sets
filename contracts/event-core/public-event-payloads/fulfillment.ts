@@ -3,6 +3,29 @@ import type { AddressSnapshot } from "../../primitives/address-snapshot";
 import type { ProductKey } from "../../primitives/catalog-identity";
 import type { AccountId, CatalogItemId, OrderId, ShipmentId, TypedUlid } from "../../primitives/typed-ids";
 import type { PackagePlan } from "../../product-measures";
+import type { ChannelOrderFulfillmentAcceptedPayload } from "./channels";
+
+export type ChannelFulfillmentRecordSnapshot = Omit<ChannelOrderFulfillmentAcceptedPayload, "accountId"> &
+  Readonly<{
+    channelFulfillmentRecordId: string;
+    sellerAccountId: string;
+    createdAt: string;
+    origins: readonly Readonly<{ storageLocationId: string; shipFrom: AddressSnapshot | null }>[];
+    packagePlan: PackagePlan;
+    exceptions: readonly ("ship-from-unresolved" | "missing-product-measures")[];
+  }>;
+
+export type ChannelFulfillmentRecordCreatedPayload =
+  | ChannelFulfillmentRecordSnapshot
+  | (Pick<ChannelFulfillmentRecordSnapshot, "channelFulfillmentRecordId" | "sellerAccountId" | "createdAt"> &
+      Readonly<{ partCount: number; snapshotSha256: string }>);
+
+export type ChannelFulfillmentChangePayload = Readonly<{
+  channelFulfillmentRecordId: string;
+  sellerAccountId: string;
+  providerStatus: "cancelled" | "refunded";
+  changedAt: string;
+}>;
 
 export type FulfillmentShipmentLinePayload = Readonly<{
   lineId: TypedUlid<"spl">;
@@ -148,6 +171,14 @@ export type {
 import type { OrderGroupEventPayloads } from "../../order-groups/index";
 
 export type FulfillmentEventPayloads = Readonly<{
+  "fulfillment.channel-fulfillment-record.created": ChannelFulfillmentRecordCreatedPayload;
+  "fulfillment.channel-fulfillment-record.cancelled": ChannelFulfillmentChangePayload;
+  "fulfillment.channel-fulfillment-record.provider-change-flagged": ChannelFulfillmentChangePayload;
+  "fulfillment.channel-fulfillment-record.quarantined": Readonly<{
+    channelFulfillmentRecordId: string;
+    quarantinedAt: string;
+    reason: "projection-identity-mismatch";
+  }>;
   "fulfillment.shipment-group.admission-reserved": OrderGroupEventPayloads["fulfillment.shipment-group.admission-reserved"];
   "fulfillment.shipment-group.admission-rejected": OrderGroupEventPayloads["fulfillment.shipment-group.admission-rejected"];
   "fulfillment.shipment-group.admission-committed": OrderGroupEventPayloads["fulfillment.shipment-group.admission-committed"];

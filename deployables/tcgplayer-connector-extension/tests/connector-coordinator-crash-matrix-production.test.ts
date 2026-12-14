@@ -52,7 +52,7 @@ describe("connector-coordinator-crash-matrix-production", () => {
           expect(after.members).toHaveLength(1);
           if (after.members[0]?.state === "outcome-unknown") expect(unit).toBe("reservation");
           for (const row of boundary.observations)
-            expect(row.stores.sort()).toEqual(["operation-attempts", "reservations"]);
+            expect(row.stores.sort()).toEqual(["operation-attempts", "replay-receipts", "reservations"]);
           boundary.restore();
         });
       }

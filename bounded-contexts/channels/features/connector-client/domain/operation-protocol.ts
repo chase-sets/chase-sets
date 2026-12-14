@@ -1,4 +1,5 @@
 import {
+  connectorJournalMemberLimit,
   outboundOperationKinds,
   type ClaimedSubjectOutcome,
   type ClaimedSubjectOperation,
@@ -56,7 +57,7 @@ export const operationStates = [
   "acked",
 ] as const;
 export type OperationState = (typeof operationStates)[number];
-export const journalLimit = 4096;
+export const journalLimit = connectorJournalMemberLimit;
 export type ExecutorResult = Readonly<{
   outcomes: readonly ClaimedSubjectOutcome[];
   runSettlement?: ConnectorRunSettlement;
@@ -112,6 +113,7 @@ export type OperationReservation = Readonly<{
   reportEnvelope?: ConnectorReport;
   reportedAt?: string;
   ackedAt?: string;
+  serverAckedAt?: string;
   lastRefusal?: "transport" | "authorization" | "stale-fence" | "invalid-result";
 }>;
 export type OperationUnit = Readonly<{ reservation: OperationReservation; members: readonly OperationAttempt[] }>;
@@ -155,6 +157,20 @@ export function refreshedPullMembership(prior: OperationAttempt, next: Operation
   return canonicalJson({ ...prior.payload, work }) === canonicalJson(next.payload);
 }
 
+export function unstartedStagedAdmission(row: OperationReservation, members: readonly OperationAttempt[]) {
+  return (
+    row.phase === "prepared" &&
+    row.stagedImport?.state === "admitted" &&
+    row.stagedImport.lastStart === null &&
+    row.stagedImport.requestIndex === 0 &&
+    row.memberOperationIds.every((id) =>
+      members.some(
+        (member) =>
+          member.operationId === id && member.reservationId === row.reservationId && member.state === "prepared",
+      ),
+    )
+  );
+}
 /** Composition ports a registered executor may close over; per-claim custody arrives through dispatch. */
 export type ConnectorExecutorPorts = Readonly<{
   retentionStore: Pick<ReturnType<typeof createConnectorRetentionStore>, "write" | "read" | "accept">;
@@ -346,7 +362,7 @@ export function parseOperationReservation(value: unknown): OperationReservation 
       "memberOperationIds",
       "phase",
     ],
-    ["reportEnvelope", "reportedAt", "ackedAt", "lastRefusal", "pairingId", "stagedImport"],
+    ["reportEnvelope", "reportedAt", "ackedAt", "serverAckedAt", "lastRefusal", "pairingId", "stagedImport"],
   );
   if (row.schemaVersion !== 1) throw new OperationProtocolError("upgrade-required");
   if (!safeRevision(row.revision)) refuse();
@@ -374,6 +390,11 @@ export function parseOperationReservation(value: unknown): OperationReservation 
   }
   if (Object.hasOwn(row, "reportedAt")) instant(row.reportedAt);
   if (Object.hasOwn(row, "ackedAt")) instant(row.ackedAt);
+  if (Object.hasOwn(row, "serverAckedAt")) {
+    if (row.phase !== "acked") refuse();
+    instant(row.serverAckedAt);
+    if (Date.parse(String(row.serverAckedAt)) < Date.parse(String(row.reservedAt))) refuse();
+  }
   if (
     Object.hasOwn(row, "lastRefusal") &&
     !["transport", "authorization", "stale-fence", "invalid-result"].includes(String(row.lastRefusal))

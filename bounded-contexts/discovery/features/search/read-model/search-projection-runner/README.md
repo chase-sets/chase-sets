@@ -22,8 +22,9 @@ They do not establish database parity. The opt-in
 [`search-native-runner-parity.db.test.ts`](../search-native-runner-parity.db.test.ts)
 compares stored facts, search rows, claims and durable progress with the real
 TypeScript subscription. It exercises both handbacks, contention and takeover,
-a 501-item cascade, two quarantine classes, idle settlement and rebuilding
-refusal. A skipped test is not a handback receipt.
+a 501-item cascade, a handback part-way through a 501-item cascade in each
+direction, two quarantine classes, idle settlement and rebuilding refusal. A
+skipped test is not a handback receipt.
 
 Use only a fresh disposable PG18 cluster with `vector` and `pg_trgm` in
 `public`. Set `DISCOVERY_SEARCH_RUNNER_URL` to a literal 127.0.0.1 nondefault

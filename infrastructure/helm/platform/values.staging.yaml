@@ -561,6 +561,7 @@ components:
             query: "SELECT COUNT(*)::integer FROM platform_projection_wake_intents WHERE state IN ('queued', 'failed') AND next_eligible_at <= now() AND expires_at > now()"
             targetQueryValue: "1"
             activationTargetQueryValue: "0"
+    terminationGracePeriodSeconds: 180
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
         value: ""
@@ -886,6 +887,17 @@ components:
       - name: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"
         secret: true
         secretKey: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"
+      - name: "WORKER_DISCOVERY_CATEGORY_HOST"
+        value: "native"
+      - name: "BOOTSTRAP_DATABASE_URL_CATALOG"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_CATALOG"
+      - name: "BOOTSTRAP_DATABASE_URL_DISCOVERY"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_DISCOVERY"
+      - name: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
+        secret: true
+        secretKey: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
     envOverrides:
       DATABASE_POOL_MAX: "12"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"

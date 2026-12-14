@@ -1711,6 +1711,7 @@ describe("channels-wake-registry-derivation", () => {
         "channels:ebay-seller-setup-reconciliation",
         "channels:platform-policy-document-projection",
         "channels:tcgplayer-csv-projection",
+        "fulfillment:fulfillment-channel-observation-subscription",
       ],
       routeDependencyIds: [
         "channels.activation-to-manual-sync",
@@ -1739,6 +1740,7 @@ describe("channels-wake-registry-derivation", () => {
       "channels:ebay-seller-setup-reconciliation",
       "channels:platform-policy-document-projection",
       "channels:tcgplayer-csv-projection",
+      "fulfillment:fulfillment-channel-observation-subscription",
       "neutral-consumer:connection-view",
     ]);
     expect(projectionMutant.affectedProjectionNames).not.toEqual(entry.affectedProjectionNames);

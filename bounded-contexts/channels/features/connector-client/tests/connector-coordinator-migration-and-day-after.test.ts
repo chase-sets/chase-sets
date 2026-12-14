@@ -25,7 +25,12 @@ describe("connector-coordinator-migration-and-day-after", () => {
     for (let boot = 0; boot < 2; boot++) {
       const db = await openConnectorDatabase(indexedDB);
       expect(db.version).toBe(connectorDatabaseVersion);
-      expect([...db.objectStoreNames]).toEqual(["operation-attempts", "raw-exports", "reservations"]);
+      expect([...db.objectStoreNames]).toEqual([
+        "operation-attempts",
+        "raw-exports",
+        "replay-receipts",
+        "reservations",
+      ]);
       db.close();
       expect(await createOperationJournal(indexedDB, IDBKeyRange).read("connection-1")).toEqual({
         members: [],

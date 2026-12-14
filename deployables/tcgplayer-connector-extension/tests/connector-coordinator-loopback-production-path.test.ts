@@ -74,6 +74,24 @@ async function reservations(indexedDB: IDBFactory): Promise<OperationUnit["reser
 }
 
 describe("connector-coordinator-loopback-production-path", () => {
+  it("expires acknowledgements after a full day of trusted platform time", async () => {
+    server = await startLoopback();
+    const f = await compose([syntheticExecutor("operation")]);
+    server.claims.push(syntheticClaim());
+    await f.fixture.alarm("connector-work");
+    const [ack] = await reservations(f.indexedDB);
+    expect(ack.phase).toBe("acked");
+    expect(ack.serverAckedAt).toBeDefined();
+    const acknowledged = Date.parse(ack.serverAckedAt!);
+    vi.spyOn(Date, "now").mockReturnValue(acknowledged + 86_400_001);
+    server.setServerTime(acknowledged + 86_399_999);
+    await f.fixture.alarm("connector-work");
+    expect(await reservations(f.indexedDB)).toEqual([ack]);
+    server.setServerTime(acknowledged + 86_400_001);
+    await f.fixture.alarm("connector-work");
+    expect(await reservations(f.indexedDB)).toEqual([]);
+    expect(server.portalCalls).toHaveLength(1);
+  });
   it.each([1_800_001, 86_400_001])(
     "renews the loopback grant after a %i ms clock jump before the next claim",
     async (jump) => {

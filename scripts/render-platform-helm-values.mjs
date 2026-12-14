@@ -191,6 +191,27 @@ export const doksStagingWorkerScalerEnv = [
   },
 ];
 
+// Staging runs the Discovery category projection on the native Rust host. The
+// host reaches its three databases on direct app-role sessions, never the pooled
+// query URLs. One fleet-wide admission bounds them, and each starting worker's
+// direct Settlement bootstrap session, to one holder at a time.
+export const doksStagingWorkerCategoryHostEnv = [
+  { name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" },
+  ...[
+    "BOOTSTRAP_DATABASE_URL_CATALOG",
+    "BOOTSTRAP_DATABASE_URL_DISCOVERY",
+    "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+  ].map((name) => ({ name, secret: true, secretKey: name })),
+];
+
+// The worker drains its relay, push dispatcher, runner loops and dispatch pump
+// before the native host gets its own 85 s drain. The grace covers that sequence
+// in practice rather than Kubernetes' 30 s default; a worst case of every step
+// timing out runs longer and ends in SIGKILL, which the host's lease and receipt
+// fences make safe. Quiesces that stop waiting sooner start their Jobs beside the
+// draining pod, and the connection envelope counts that overlap.
+export const doksStagingWorkerTerminationGracePeriodSeconds = 180;
+
 export const doksStagingWorkerScalerAutoscaling = {
   ...doksStagingWorkerAutoscaling,
   enabled: true,
@@ -405,9 +426,13 @@ export function buildPlatformHelmValues(options = {}) {
       ...components["platform-worker"],
       env: [
         ...(components["platform-worker"].env ?? []).filter(
-          (entry) => !doksStagingWorkerScalerEnv.some((scalerEntry) => scalerEntry.name === entry.name),
+          (entry) =>
+            ![...doksStagingWorkerScalerEnv, ...doksStagingWorkerCategoryHostEnv].some(
+              (stagingEntry) => stagingEntry.name === entry.name,
+            ),
         ),
         ...doksStagingWorkerScalerEnv,
+        ...doksStagingWorkerCategoryHostEnv,
       ],
     };
   }
@@ -503,6 +528,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
       },
       "platform-worker": {
         autoscaling: doksStagingWorkerScalerAutoscaling,
+        terminationGracePeriodSeconds: doksStagingWorkerTerminationGracePeriodSeconds,
         // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
         env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,
