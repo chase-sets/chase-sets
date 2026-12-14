@@ -133,10 +133,16 @@ async fn probes_and_refusals_never_dispatch() {
             .await
             .is_some()
     );
-    // The search socket runs only its own verb.
-    for (frame, runs) in [
-        ("search.run fingerprint fixture\n", true),
-        ("category.run fingerprint fixture\n", false),
+    // Each socket runs only its own verb. A shorter foreign frame reads to EOF and is
+    // refused; a longer one stops at the frame limit and never dispatches either.
+    for (verb, frame, outcome) in [
+        ("search.run", "search.run fingerprint fixture\n", None),
+        (
+            "category.run",
+            "search.run fingerprint fixture\n",
+            Some("refused\n"),
+        ),
+        ("search.run", "category.run fingerprint fixture\n", Some("")),
     ] {
         let (a, b) = UnixStream::pair().unwrap();
         let (response, dispatch) = tokio::join!(
@@ -144,17 +150,20 @@ async fn probes_and_refusals_never_dispatch() {
                 let mut a = a;
                 a.write_all(frame.as_bytes()).await.unwrap();
                 a.shutdown().await.unwrap();
-                if runs {
-                    return String::new();
-                }
                 let mut response = String::new();
-                a.read_to_string(&mut response).await.unwrap();
+                if outcome.is_some() {
+                    // Unread input makes the host's close a reset; that is still a refusal.
+                    let _ = a.read_to_string(&mut response).await;
+                }
                 response
             },
-            request(b, "search.run", Arc::from("fingerprint fixture\n"))
+            request(b, verb, Arc::from("fingerprint fixture\n"))
         );
-        assert_eq!(dispatch.is_some(), runs, "{frame}");
-        assert_eq!(response, if runs { "" } else { "refused\n" });
+        assert_eq!(dispatch.is_some(), outcome.is_none(), "{verb} {frame}");
+        if let Some(expected) = outcome.filter(|expected| !expected.is_empty()) {
+            assert_eq!(response, expected);
+        }
+        assert!(response.is_empty() || response == "refused\n");
     }
 }
 
@@ -221,7 +230,7 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
          events=catalog.blueprint.created,"
     ));
     assert!(on.ends_with(
-        ",catalog.product-contents.resolved aliases=on \
+        ",catalog.reference-record.revised aliases=on \
          catalog=catalog_db.catalog.catalog_role@localhost:5433 \
          discovery=discovery_db.discovery.discovery_role@localhost:5433 \
          control=control_db.control.control_role@localhost:5433\n"
