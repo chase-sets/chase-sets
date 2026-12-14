@@ -124,6 +124,24 @@ The artifact uses `projection-rebuild-benchmark/v1` and records total wall time,
 
 Commit or attach the benchmark artifact with the runbook note that cites the measured total and slowest context. Rerun after material projection-handler changes, projection-group topology changes, or event-volume milestones; no calendar schedule is required.
 
+## Native Discovery Category Host
+
+Staging and production run the Discovery category projection (`discovery-category-projection`) on the native Rust host when the worker has `WORKER_DISCOVERY_CATEGORY_HOST=native` (rendered from `doksWorkerCategoryHostEnv` in `scripts/render-platform-helm-values.mjs`). The host reaches Catalog, Discovery and the control plane on the direct `BOOTSTRAP_*` app-role URLs, and one fleet-wide admission lease bounds those sessions; the [connection budget](../architecture/push-wake-connection-budget.md) counts them. The TypeScript runner stays in the image as the handback path.
+
+Verify a worker after a rollout:
+
+1. Logs carry `discovery-category-host.startup_admitted` and `discovery-category-host.started`, and no `boot_refused`, `respawn_failed`, `pass_unconfirmed`, `drain_unconfirmed` or `stop_unconfirmed`.
+2. `/internal/workers/status` on the pod's `http` port reports `discoveryCategoryHost` as `{ "mode": "native", "running": true }` with `restarts` steady. `"fallback": true` means the host could not start and the TypeScript runner took the group; treat that as a failed canary.
+3. In the control database the `discovery-category-projection` status snapshot is owned by a `native-category-…` owner, and in the Discovery database the category subscription checkpoint keeps advancing with the search checkpoint.
+
+Hand back to TypeScript, at any time and in either environment:
+
+1. Set the worker to `WORKER_DISCOVERY_CATEGORY_HOST=off`. For an immediate handback run `kubectl set env deployment/<worker> WORKER_DISCOVERY_CATEGORY_HOST=off` in `chase-sets-platform`; the next Helm deploy restores the rendered value, so land a values change too if the handback must last.
+2. Wait for the new worker to become ready and the old pod to finish its 180 s grace. The host's fenced lease and receipts keep a pass that is still draining from writing after the TypeScript runner takes over.
+3. Confirm the status snapshot owner becomes a `platform-worker-…` owner and the category checkpoint keeps advancing.
+
+Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
+
 ## Ledger Maintenance
 
 Workers run `projection-ledger-compaction` as a separate maintenance runner. It removes applied ledger rows older than the durable checkpoint safety window and should not be run inline with event application.
