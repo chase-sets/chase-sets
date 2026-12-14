@@ -130,7 +130,6 @@ import { resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/order
 import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
 import {
   DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS,
-  hostsDiscoveryCategoryGroup,
   admitDiscoveryCategoryStartup,
   startDiscoveryCategoryNative,
 } from "./discovery-category-host";
@@ -412,15 +411,17 @@ const discoveryCategory = await startDiscoveryCategoryNative({
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
+// Each native dispatcher takes every TypeScript path to its own group.
+const nativeDispatches = discoveryCategoryDispatch ? [discoveryCategoryDispatch] : [];
 const projectionRunners = collectWorkerRunners(runtime, {
-  ...(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {}),
+  dispatches: nativeDispatches,
   workSignalStore,
 });
 // Projection operations get their own runner group (and loop) so queued
 // recovery operations are never starved by projection-group backlog priority,
 // and a hung operation cannot pin projection replay capacity.
 const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
-  ...(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {}),
+  dispatches: nativeDispatches,
   controlPlane,
   runnerCount: config.projectionOperations.runnerCount,
   claimTtlMs: config.leaseTtlMs * 4,
@@ -502,13 +503,13 @@ if (projectionWakeDisabledProjectionKeys.size > 0) {
     ),
   });
 }
-// A wake-disabled category group has no wake runner to hand over.
-const discoveryCategoryWakeDispatch = hostsDiscoveryCategoryGroup(projectionWakeSchedulerProjectionGroups)
-  ? discoveryCategoryDispatch
-  : undefined;
+// A wake-disabled group has no wake runner to hand over.
+const nativeWakeDispatches = nativeDispatches.filter((dispatch) =>
+  projectionWakeSchedulerProjectionGroups.includes(dispatch.group),
+);
 const projectionWakeRunners = config.projectionWakeScheduler.enabled
   ? createProjectionWakeSchedulerRunners({
-      ...(discoveryCategoryWakeDispatch ? { dispatch: discoveryCategoryWakeDispatch } : {}),
+      dispatches: nativeWakeDispatches,
       workerId: config.workerId,
       controlPlane,
       workSignalStore,

@@ -28,7 +28,13 @@ import {
   type ProjectionOperationRecord,
 } from "./control-plane";
 import { randomUUID } from "node:crypto";
-import { ProjectionDispatchBusyError, raceAbort, type ProjectionDispatch } from "./projection-dispatch";
+import {
+  assertDispatchesBound,
+  dispatchFor,
+  ProjectionDispatchBusyError,
+  raceAbort,
+  type ProjectionDispatch,
+} from "./projection-dispatch";
 export {
   createProjectionDispatch,
   IDLE_HOST_PASS_INTERVAL_MS,
@@ -418,7 +424,8 @@ function isPgTransactionalPool(value: unknown): value is PgTransactionalPool {
 export function collectWorkerRunners(
   runtime: WorkerHostRuntime,
   options: Readonly<{
-    dispatch?: ProjectionDispatch;
+    /** Native dispatchers; each replaces the polling runner for its own group. */
+    dispatches?: readonly ProjectionDispatch[];
     projectionTransactionIdleTimeoutMs?: number;
     workSignalStore?: Pick<PostgresWorkSignalStore, "recordCheckpointReady" | "clearCheckpointReadiness">;
   }> = {},
@@ -432,11 +439,8 @@ export function collectWorkerRunners(
       }
     : undefined;
 
-  const dispatch = options.dispatch;
-  dispatch?.assertBound(runtime.projectionGroups);
-  const scheduled = dispatch
-    ? runtime.projectionGroups.filter((group) => group !== dispatch.group)
-    : runtime.projectionGroups;
+  assertDispatchesBound(options.dispatches, runtime.projectionGroups);
+  const scheduled = runtime.projectionGroups.filter((group) => !dispatchFor(options.dispatches, group));
   return [
     ...scheduled.map((group) =>
       createProjectionGroupWorkerRunner(group, {
@@ -521,7 +525,7 @@ export function startProjectionDispatchPump(
 export function collectProjectionOperationRunners(
   runtime: WorkerHostRuntime,
   options: Readonly<{
-    dispatch?: ProjectionDispatch;
+    dispatches?: readonly ProjectionDispatch[];
     controlPlane: PlatformControlPlane;
     runnerCount?: number;
     claimTtlMs?: number;
@@ -546,9 +550,9 @@ export function collectProjectionOperationRunners(
         await options.workSignalStore?.clearCheckpointReadiness({ checkpointKeys });
       }
     : undefined;
-  options.dispatch?.assertBound(runtime.projectionGroups);
+  assertDispatchesBound(options.dispatches, runtime.projectionGroups);
   const runnerOptions: ProjectionOperationRunnerOptions = {
-    ...(options.dispatch ? { dispatch: options.dispatch } : {}),
+    ...(options.dispatches?.length ? { dispatches: options.dispatches } : {}),
     controlPlane: options.controlPlane,
     claimTtlMs: options.claimTtlMs ?? DEFAULT_PROJECTION_OPERATION_CLAIM_TTL_MS,
     leaseTtlMs: options.leaseTtlMs ?? DEFAULT_PROJECTION_OPERATION_LEASE_TTL_MS,
@@ -1694,7 +1698,7 @@ export function createProjectionGroupWorkerRunner(
 }
 
 type ProjectionOperationRunnerOptions = Readonly<{
-  dispatch?: ProjectionDispatch;
+  dispatches?: readonly ProjectionDispatch[];
   controlPlane: PlatformControlPlane;
   claimTtlMs: number;
   leaseTtlMs: number;
@@ -1748,19 +1752,23 @@ function createProjectionOperationWorkerRunner(
         options.observer?.projectionOperationStarted?.(
           projectionOperationEvent(operation, ownerId, operation.claimFencingToken),
         );
-        const selected = options.dispatch;
-        if (selected) {
-          selected.assertBound(runtime.projectionGroups);
+        if (options.dispatches?.length) {
+          assertDispatchesBound(options.dispatches, runtime.projectionGroups);
           // Preflight the whole context, before even the first sibling reset.
-          const touchesSelected =
+          const retried =
             operation.operationKind === "retry-blocked-stream"
               ? findProjectionGroupForProjectionKey(
                   runtime,
                   requireProjectionOperationField(operation, "projectionKey"),
-                ) === selected.group
+                )
+              : undefined;
+          const touchesSelected = options.dispatches.some((selected) =>
+            operation.operationKind === "retry-blocked-stream"
+              ? retried === selected.group
               : operation.contextName === selected.binding.targetContextName &&
                 (operation.operationKind === "rebuild-context" ||
-                  operation.projectionName === selected.binding.projectionName);
+                  operation.projectionName === selected.binding.projectionName),
+          );
           if (touchesSelected) throw new Error("Native projection selected: handback required.");
         }
         const runningProgress = {

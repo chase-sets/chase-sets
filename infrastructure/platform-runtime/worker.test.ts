@@ -273,7 +273,7 @@ describe("projection dispatch selection", () => {
       const sibling = { ...createProjectionGroup({ reset }), projectionName: "sibling" };
       const runtime = { projectionGroups: [sibling, group], subscriptionRunners: [subscription] };
       const dispatch = { group, binding: group, assertBound: vi.fn() } as unknown as ProjectionDispatch;
-      expect(collectWorkerRunners(runtime as never, { dispatch }).map((r) => r.name)).toEqual([
+      expect(collectWorkerRunners(runtime as never, { dispatches: [dispatch] }).map((r) => r.name)).toEqual([
         "inventory.sibling",
         "projection-ledger-compaction",
         "projection-generation-retention",
@@ -288,7 +288,7 @@ describe("projection dispatch selection", () => {
         failProjectionOperation,
       });
       const [runner] = collectProjectionOperationRunners(runtime as never, {
-        dispatch,
+        dispatches: [dispatch],
         controlPlane,
         workSignalStore: { clearCheckpointReadiness },
       });
@@ -298,11 +298,66 @@ describe("projection dispatch selection", () => {
     },
   );
 
+  it("schedules neither of two dispatched groups and refuses an operation on either", async () => {
+    const subscription = (projectionName: string) => ({
+      checkpointKey: `${projectionName}:catalog:v1`,
+      projectionName,
+      targetContextName: "inventory",
+    });
+    const [first, second, third] = ["first", "second", "third"].map((name) => ({
+      ...createProjectionGroup({ subscriptionRunners: [subscription(name)] }),
+      projectionName: name,
+    }));
+    const runtime = {
+      projectionGroups: [first!, second!, third!],
+      subscriptionRunners: [first!, second!, third!].flatMap((group) => group.subscriptionRunners),
+    };
+    const dispatchOf = (group: typeof first) =>
+      ({ group, binding: group, assertBound: vi.fn() }) as unknown as ProjectionDispatch;
+    const dispatches = [dispatchOf(first), dispatchOf(second)];
+    expect(collectWorkerRunners(runtime as never, { dispatches }).map((r) => r.name)).toEqual([
+      "inventory.third",
+      "projection-ledger-compaction",
+      "projection-generation-retention",
+    ]);
+    for (const dispatch of dispatches) expect(dispatch.assertBound).toHaveBeenCalledWith(runtime.projectionGroups);
+    // One group never goes to two dispatchers.
+    expect(() => collectWorkerRunners(runtime as never, { dispatches: [dispatches[1]!, dispatchOf(second)] })).toThrow(
+      "handback required",
+    );
+    for (const [projectionName, refused] of [
+      ["second", true],
+      ["third", false],
+    ] as const) {
+      const operation = createClaimedOperationRecord({
+        operationKind: "rebuild-projection-group",
+        projectionKey: `${projectionName}:catalog:v1`,
+        streamId: "item-1",
+      });
+      const failProjectionOperation = vi.fn(async () => true);
+      const recordProjectionOperationProgress = vi.fn(async () => true);
+      const controlPlane = createAlwaysLeasedControlPlane({
+        claimProjectionOperation: async () => ({ ...operation, contextName: "inventory", projectionName }),
+        recordProjectionOperationProgress,
+        failProjectionOperation,
+      });
+      const [runner] = collectProjectionOperationRunners(runtime as never, { dispatches, controlPlane });
+      const error = await runner.runOnce().then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      // A dispatched group is refused before the operation records progress; an
+      // undispatched one passes the guard as before.
+      expect(error instanceof Error && error.message.includes("handback required"), projectionName).toBe(refused);
+      expect(recordProjectionOperationProgress.mock.calls.length, projectionName).toBe(refused ? 0 : 1);
+    }
+  });
+
   it("keeps the unselected runner, timer, heartbeat, readiness and status trace byte-identical", async () => {
     vi.useFakeTimers();
     const socket = vi.spyOn(net, "createConnection");
     try {
-      async function trace(options: { dispatch?: ProjectionDispatch }) {
+      async function trace(options: { dispatches?: readonly ProjectionDispatch[] }) {
         vi.clearAllTimers();
         vi.setSystemTime(0);
         const calls: unknown[] = [];
@@ -396,7 +451,8 @@ describe("projection dispatch selection", () => {
         return JSON.stringify(calls);
       }
       const ordinary = await trace({});
-      expect(await trace({ dispatch: undefined })).toBe(ordinary);
+      expect(await trace({ dispatches: undefined })).toBe(ordinary);
+      expect(await trace({ dispatches: [] })).toBe(ordinary);
       // Serialized by this fixture against the unmodified 7db2ead3 worker.
       expect(createHash("sha256").update(ordinary).digest("hex")).toBe(
         "41b5ba5d1d3977ab3132e55c729e2ef639d9a1f727a8cdb1cafdf843f95338b6",

@@ -320,3 +320,20 @@ export function createProjectionDispatch(
   });
 }
 export type ProjectionDispatch = ReturnType<typeof createProjectionDispatch>;
+
+/**
+ * Holds each native dispatcher to the live groups and to a group of its own, so
+ * no group is ever both scheduled and dispatched, or dispatched twice.
+ */
+export function assertDispatchesBound(
+  dispatches: readonly ProjectionDispatch[] | undefined,
+  groups: readonly ContextProjectionGroup[],
+) {
+  if (new Set(dispatches?.map((dispatch) => dispatch.group)).size !== (dispatches?.length ?? 0)) refuse();
+  for (const dispatch of dispatches ?? []) dispatch.assertBound(groups);
+}
+
+/** The native dispatcher that owns this group, if any. */
+export function dispatchFor(dispatches: readonly ProjectionDispatch[] | undefined, group: ContextProjectionGroup) {
+  return dispatches?.find((dispatch) => dispatch.group === group);
+}

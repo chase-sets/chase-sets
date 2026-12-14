@@ -57,15 +57,6 @@ export const DISCOVERY_CATEGORY_PROJECTION_BINDING: ProjectionBinding = Object.f
   ]),
 });
 
-/** Whether these groups include the category group the host replaces. */
-export function hostsDiscoveryCategoryGroup(groups: readonly ContextProjectionGroup[]) {
-  return groups.some(
-    (group) =>
-      group.targetContextName === DISCOVERY_CATEGORY_PROJECTION_BINDING.targetContextName &&
-      group.projectionName === DISCOVERY_CATEGORY_PROJECTION_BINDING.projectionName,
-  );
-}
-
 const DEPLOYED_BUILD = /^src-[0-9a-f]{40}$/u;
 // What the host's fingerprint admits for a database or role name. A DigitalOcean
 // transaction pool URL names its pool ("catalog-runtime"), never the database.

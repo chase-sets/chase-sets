@@ -5,7 +5,14 @@ import type { ProjectionRunContext, ProjectorRunResult } from "@chase-sets/event
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PlatformControlPlane } from "./control-plane";
-import { deadlineSignal, ProjectionDispatchBusyError, raceAbort, type ProjectionDispatch } from "./projection-dispatch";
+import {
+  assertDispatchesBound,
+  deadlineSignal,
+  dispatchFor,
+  ProjectionDispatchBusyError,
+  raceAbort,
+  type ProjectionDispatch,
+} from "./projection-dispatch";
 import {
   createPostgresWorkSignalWaiter,
   type PostgresWorkSignalNotification,
@@ -135,7 +142,8 @@ export type PostgresProjectionWakePushDispatcherInput = Omit<ProjectionWakePushD
   }>;
 
 export type ProjectionWakeSchedulerOptions = Readonly<{
-  dispatch?: ProjectionDispatch;
+  /** Native dispatchers for groups among projectionGroups; each takes its group's wakes. */
+  dispatches?: readonly ProjectionDispatch[];
   workerId: string;
   controlPlane: PlatformControlPlane;
   workSignalStore: ProjectionWakeSchedulerStore;
@@ -215,8 +223,8 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
   );
   const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? DEFAULT_PROJECTION_WAKE_MAX_ATTEMPTS));
   const lanes = (options.lanes ?? DEFAULT_LANES).filter((lane) => lane.runnerCount > 0);
-  options.dispatch?.assertBound(options.projectionGroups);
-  const groupIndex = buildProjectionGroupIndex(options.projectionGroups, options.dispatch);
+  assertDispatchesBound(options.dispatches, options.projectionGroups);
+  const groupIndex = buildProjectionGroupIndex(options.projectionGroups, options.dispatches);
   const hostedTargetContextNames = [
     ...new Set(options.projectionGroups.map((group) => group.targetContextName)),
   ].sort();
@@ -362,7 +370,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     }
 
     const requiredPosition = intent.claimedRequiredPosition ?? intent.requiredPosition;
-    const dispatch = options.dispatch?.group === entry.group ? options.dispatch : undefined;
+    const dispatch = dispatchFor(options.dispatches, entry.group);
     const statusBefore = dispatch ? undefined : await subscription.refreshStatus();
     const positionBefore = BigInt(statusBefore?.lastGlobalPosition ?? 0);
     if (statusBefore && positionBefore >= requiredPosition) {
@@ -910,16 +918,15 @@ function notificationMatchesProjectionWakeIntent(
 
 function buildProjectionGroupIndex(
   projectionGroups: readonly ContextProjectionGroup[],
-  dispatch?: ProjectionDispatch,
+  dispatches?: readonly ProjectionDispatch[],
 ): ReadonlyMap<string, ProjectionGroupIndexEntry> {
   const index = new Map<string, ProjectionGroupIndexEntry>();
   for (const group of projectionGroups) {
     index.set(createProjectionGroupKey(group.targetContextName, group.projectionName), {
       group,
-      runner:
-        dispatch?.group === group
-          ? undefined
-          : createProjectionGroupWorkerRunner(group, { revisionStaleBehavior: "reject" }),
+      runner: dispatchFor(dispatches, group)
+        ? undefined
+        : createProjectionGroupWorkerRunner(group, { revisionStaleBehavior: "reject" }),
       subscriptionsByCheckpointKey: new Map(group.subscriptionRunners.map((runner) => [runner.checkpointKey, runner])),
     });
   }
