@@ -142,6 +142,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
       categoryHostSource.includes(
         "port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),",
       ) &&
+      // The search projection, when the host serves it, holds the same admission.
+      categoryHostSource.includes(
+        'port: admittedHostPort(createProjectionSocket(search.socket, "search"), input.admission),',
+      ) &&
       categoryHostSource.includes("logger: input.logger, admission });") &&
       categoryHostSource.includes("const end = await admission.start(() => uptimeMs() >= deadlineMs);") &&
       // Every mode waits, so a rollout that turns the host off stays inside the bound.

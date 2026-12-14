@@ -30,6 +30,7 @@ export { queryVocabularyPolicy } from "./features/search/domain/query-vocabulary
 
 export { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
 export { createDiscoverySearchHostPorts } from "./support/runtime-support/search-host-ports";
+export { aliasSearchContributionEnabled } from "./features/search/domain/alias-rollout";
 export {
   createGoogleShoppingJobRunners,
   createGoogleShoppingScheduledRunners,

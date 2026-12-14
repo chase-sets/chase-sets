@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { categoryHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { categoryHostFingerprint, HOST_CASCADE_BUDGET } from "@chase-sets/platform-runtime/worker";
 import { loadDiscoveryCategoryHostMode, loadDiscoveryCategoryHostUrls } from "../src/config";
 import {
   DISCOVERY_CATEGORY_PROJECTION_BINDING,
@@ -18,12 +18,16 @@ import {
   createHostAdmissionWaitProbe,
   admittedHostPort,
   createDiscoveryCategoryDispatch,
+  createDiscoverySearchDispatch,
+  DISCOVERY_SEARCH_PROJECTION_BINDING,
+  HOST_TURN_WAIT_MS,
   discoveryCategoryLeaseHeld,
   readDeployedCategoryHostBuild,
   admitDiscoveryCategoryStartup,
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
+import { loadDiscoverySearchHostMode } from "../src/config";
 
 const url = (role: string, db: string, host = "private-db.example.ondigitalocean.com:25060") =>
   `postgresql://${role}:s3cret-value@${host}/${db}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
@@ -138,6 +142,84 @@ describe("Discovery category host configuration", () => {
       categoryHostTargets({ ...urls, control: url("cs_production_control", "chase_sets_production_catalog") }),
     ).toThrow("refused");
     expect(() => categoryHostTargets({ ...urls, discovery: undefined })).toThrow("refused");
+  });
+
+  it("adds the search socket and its alias setting only when search is selected", () => {
+    const targets = categoryHostTargets(urls);
+    const off = categoryHostEnvironment("/tmp/x/host.sock", targets, {});
+    for (const aliases of [true, false]) {
+      const env = categoryHostEnvironment("/tmp/x/host.sock", targets, {}, { socket: "/tmp/x/search.sock", aliases });
+      expect(env).toEqual({
+        ...off,
+        DISCOVERY_SEARCH_SOCKET: "/tmp/x/search.sock",
+        DISCOVERY_SEARCH_ALIASES: aliases ? "on" : "off",
+      });
+    }
+  });
+
+  it("binds the search dispatcher to the search group the Discovery manifest declares", async () => {
+    const manifest = JSON.parse(
+      readFileSync(new URL("../../../bounded-contexts/discovery/context.json", import.meta.url), "utf8"),
+    ) as {
+      eventSubscriptions: Array<Record<string, unknown> & { projectionName: string; eventTypes: string[] }>;
+      projectionGroups: Array<{ projectionName: string; projectionRevision: number }>;
+    };
+    const b = DISCOVERY_SEARCH_PROJECTION_BINDING;
+    const subscription = manifest.eventSubscriptions.find((s) => s.projectionName === b.projectionName)!;
+    expect({
+      subscriptionName: subscription.subscriptionName,
+      subscriptionVersion: subscription.subscriptionVersion,
+      sourceContextName: subscription.sourceContextName,
+      order: subscription.order,
+      eventTypes: [...subscription.eventTypes].sort(),
+    }).toEqual({
+      subscriptionName: b.subscriptionName,
+      subscriptionVersion: b.subscriptionVersion,
+      sourceContextName: b.sourceContextName,
+      order: b.order,
+      eventTypes: [...b.eventTypes].sort(),
+    });
+    expect(b.checkpointKey).toBe(`${b.projectionName}:${b.sourceContextName}:v${b.subscriptionVersion}`);
+    expect(manifest.projectionGroups.find((g) => g.projectionName === b.projectionName)?.projectionRevision).toBe(
+      b.projectionRevision,
+    );
+    // A pass may stop partway through a cascade; the dispatcher, the socket and the
+    // runner all allow the chunk the manifest declares, and category none.
+    expect(b.cascadeBudget).toBe(subscription.projectionCascadeChunkSize);
+    expect(HOST_CASCADE_BUDGET.search).toBe(b.cascadeBudget);
+    const category = manifest.eventSubscriptions.find(
+      (s) => s.projectionName === DISCOVERY_CATEGORY_PROJECTION_BINDING.projectionName,
+    )!;
+    expect([category.projectionCascadeChunkSize, DISCOVERY_CATEGORY_PROJECTION_BINDING.cascadeBudget]).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(HOST_CASCADE_BUDGET.category).toBe(0);
+    const host = {
+      build,
+      search: undefined,
+      databases: {
+        catalog: categoryHostTarget(urls.catalog).database,
+        discovery: categoryHostTarget(urls.discovery).database,
+        control: categoryHostTarget(urls.control).database,
+      },
+    };
+    const admission = { pass: async () => ({ admitted: false as const }) };
+    const control = { query: async () => ({ rows: [] }) } as never;
+    expect(() =>
+      createDiscoverySearchDispatch({ projectionGroups: [projectionGroup(b)], host, control, admission }),
+    ).toThrow("not configured");
+    for (const setting of ["aliases=on", "aliases=off"] as const) {
+      const dispatch = createDiscoverySearchDispatch({
+        projectionGroups: [categoryGroup(), projectionGroup(b)],
+        host: { ...host, search: { socket: "/tmp/x/search.sock", setting } },
+        control,
+        admission,
+      });
+      expect(dispatch.group.projectionName).toBe(b.projectionName);
+      expect(dispatch.fingerprint).toContain(` events=`);
+      expect(dispatch.fingerprint).toContain(` ${setting} catalog=`);
+    }
   });
 
   it("gives the host only its socket, three bindings and the CA selectors", () => {
@@ -322,6 +404,131 @@ describe("Discovery category host admission", () => {
     expect(calls).toEqual([acquire]);
   });
 
+  it("gives a waiting pass for the host's other projection the next turn instead of contention", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
+    const order: string[] = [];
+    let finish!: () => void;
+    const search = admittedHostPort(
+      socket(async () => {
+        order.push("search");
+        if (order.length === 1)
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        return "search ran";
+      }),
+      admission,
+    );
+    const category = admittedHostPort(
+      socket(async () => {
+        order.push("category");
+        return "category ran";
+      }),
+      admission,
+    );
+    const first = search.run("fp", live());
+    await vi.waitFor(() => expect(order).toEqual(["search"]));
+    const waiting = category.run("fp", live());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).toEqual(["search"]);
+    finish();
+    // The search pump asks again as soon as its pass returns; category goes first,
+    // then search takes its own next turn.
+    const again = first.then(() => search.run("fp", live()));
+    await expect(first).resolves.toBe("search ran");
+    await expect(waiting).resolves.toBe("category ran");
+    await expect(again).resolves.toBe("search ran");
+    expect(order).toEqual(["search", "category", "search"]);
+    expect(calls).toEqual([acquire, "release 1", acquire, "release 2", acquire, "release 3"]);
+  });
+
+  it("stops waiting for the other projection's turn when cancelled, without calling the host", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
+    let finish!: () => void;
+    const search = admittedHostPort(
+      socket(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      admission,
+    );
+    let ran = 0;
+    const category = admittedHostPort(
+      socket(async () => ran++),
+      admission,
+    );
+    const first = search.run("fp", live());
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    const cancel = new AbortController();
+    const waiting = category.run("fp", cancel.signal);
+    cancel.abort();
+    await expect(waiting).rejects.toThrow("cancelled");
+    finish();
+    await first;
+    expect(ran).toBe(0);
+    expect(calls).toEqual([acquire, "release 1"]);
+  });
+
+  it("stops waiting for the other projection's turn at its bound and reports contention", async () => {
+    expect(HOST_TURN_WAIT_MS).toBe(75_000);
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a", { turnWaitMs: 50 });
+    let finish!: () => void;
+    const search = admittedHostPort(
+      socket(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      admission,
+    );
+    let ran = 0;
+    const category = admittedHostPort(
+      socket(async () => ran++),
+      admission,
+    );
+    const first = search.run("fp", live());
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await expect(category.run("fp", live())).resolves.toEqual({ kind: "contended" });
+    expect(ran).toBe(0);
+    finish();
+    await first;
+    expect(calls).toEqual([acquire, "release 1"]);
+  });
+  it("reports contention to a waiting pass once the other projection's pass goes unanswered", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a", { unansweredMs: 60_000 });
+    let fail!: (error: Error) => void;
+    const search = admittedHostPort(
+      socket(
+        () =>
+          new Promise<void>((_, reject) => {
+            fail = reject;
+          }),
+      ),
+      admission,
+    );
+    let ran = 0;
+    const category = admittedHostPort(
+      socket(async () => ran++),
+      admission,
+    );
+    const first = search.run("fp", live());
+    await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+    const waiting = category.run("fp", live());
+    fail(new Error("no reply"));
+    await expect(first).rejects.toThrow("no reply");
+    await expect(waiting).resolves.toEqual({ kind: "contended" });
+    expect(ran).toBe(0);
+    expect(calls).toEqual([acquire]);
+    await admission.exited();
+    expect(calls).toEqual([acquire, "release 1"]);
+  });
   it("renews while the host runs, retries a failed renewal and releases only after its reply", async () => {
     vi.useFakeTimers();
     try {
@@ -1027,6 +1234,88 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
+  it("serves the search socket beside category: its environment, readiness on both sockets and cleanup", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger,
+      spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+      search: { aliases: false },
+    });
+    const searchSocket = host.socket.replace(/host\.sock$/u, "search.sock");
+    expect(host.search).toEqual({ socket: searchSocket, setting: "aliases=off" });
+    expect(children[0]!.env).toMatchObject({
+      DISCOVERY_CATEGORY_SOCKET: host.socket,
+      DISCOVERY_SEARCH_SOCKET: searchSocket,
+      DISCOVERY_SEARCH_ALIASES: "off",
+    });
+    if (process.platform !== "win32") {
+      const { createServer } = await import("node:net");
+      const listen = async (path: string) => {
+        const server = createServer();
+        await new Promise<void>((resolve) => server.listen(path, resolve));
+        return server;
+      };
+      const servers = [await listen(host.socket)];
+      // The category socket alone is not a ready host.
+      await expect(host.waitForSocket(300)).resolves.toBe(false);
+      servers.push(await listen(searchSocket));
+      await expect(host.waitForSocket(1_000)).resolves.toBe(true);
+      // An exited host's sockets are both removed before it restarts.
+      children[0]!.exit(1);
+      await waitFor(() => children.length === 2, 5_000);
+      for (const path of [host.socket, searchSocket])
+        await expect(promisify(stat)(path)).rejects.toMatchObject({ code: "ENOENT" });
+      for (const server of servers) await new Promise((resolve) => server.close(resolve));
+    }
+    const stopping = host.stop();
+    children.at(-1)!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
+
+  it("keeps category native when only the search dispatcher is refused at boot", async () => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { createServer } = await import("node:net");
+    const servers: import("node:net").Server[] = [];
+    const { startup } = await nativeStartup();
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      // The search group is not mounted, so its dispatcher refuses.
+      projectionGroups: [categoryGroup()],
+      urls,
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      search: { aliases: true },
+      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    for (const name of ["DISCOVERY_CATEGORY_SOCKET", "DISCOVERY_SEARCH_SOCKET"]) {
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
+      servers.push(server);
+    }
+    const native = await starting;
+    expect(native).toMatchObject({ state: "native" });
+    expect(native).not.toHaveProperty("searchDispatch");
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({ type: "discovery-search-host.boot_refused", stage: "dispatcher" }),
+      ],
+    ]);
+    for (const server of servers) await new Promise((resolve) => server.close(resolve));
+    if (native.state !== "native") throw new Error("expected native");
+    const stopping = native.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
   it("refuses to start without a deployed build or with unusable bindings", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -1050,7 +1339,10 @@ describe("Discovery category host supervisor", () => {
 
 /** A live group that satisfies the dispatcher's binding check, built from the binding itself. */
 function categoryGroup() {
-  const b = DISCOVERY_CATEGORY_PROJECTION_BINDING;
+  return projectionGroup(DISCOVERY_CATEGORY_PROJECTION_BINDING);
+}
+
+function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
   const subscription = {
     handlerKind: "projection",
     targetContextName: b.targetContextName,
@@ -1061,6 +1353,7 @@ function categoryGroup() {
     checkpointKey: b.checkpointKey,
     order: b.order,
     eventTypes: [...b.eventTypes],
+    ...(b.cascadeBudget === undefined ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
     handlers: Object.fromEntries(b.eventTypes.map((type) => [type, async () => {}])),
   };
   return {
@@ -1112,7 +1405,9 @@ describe("platform-worker category host wiring", () => {
   const flat = mainSource.replace(/\s+/gu, " ");
 
   it("hands every native dispatcher to polling, operations and wakes", () => {
-    expect(flat).toContain("const nativeDispatches = discoveryCategoryDispatch ? [discoveryCategoryDispatch] : [];");
+    expect(mainSource.replace(/\s+/gu, "")).toContain(
+      "constnativeDispatches=[discoveryCategoryDispatch,discoverySearchDispatch].filter(",
+    );
     for (const name of ["collectWorkerRunners", "collectProjectionOperationRunners"]) {
       expect(calls.get(name)?.length, name).toBe(1);
       expect(passesDispatches(calls.get(name)![0]!, "nativeDispatches"), name).toBe(true);
@@ -1126,17 +1421,39 @@ describe("platform-worker category host wiring", () => {
     expect(mainSource.replace(/\s+/gu, "")).toContain(
       "constnativeWakeDispatches=nativeDispatches.filter((dispatch)=>projectionWakeSchedulerProjectionGroups.some((group)=>group.targetContextName===dispatch.binding.targetContextName&&group.projectionName===dispatch.binding.projectionName",
     );
-    expect(calls.get("startProjectionDispatchPump")).toHaveLength(1);
+    // Every dispatcher has its own pump: dropping its polling runner leaves it nothing else.
+    const pumps = calls.get("startProjectionDispatchPump") ?? [];
+    const pumped = pumps.map((call) => {
+      const options = call.arguments[0] as ts.ObjectLiteralExpression;
+      const dispatch = options.properties.find(
+        (property) => ts.isPropertyAssignment(property) && property.name.getText(source) === "dispatch",
+      ) as ts.PropertyAssignment;
+      return dispatch.initializer.getText(source);
+    });
+    expect(pumped.sort()).toEqual(["discoveryCategoryDispatch", "discoverySearchDispatch"]);
   });
 
-  it("stops the dispatcher after the runner loops and before the host", () => {
+  it("stops both dispatchers after the runner loops and before the host", () => {
     const drain = mainSource.slice(mainSource.indexOf("onDrainStart:"), mainSource.indexOf("onShutdown:"));
     const loops = drain.indexOf("stopRunnerLoops(");
-    const pump = drain.indexOf("discoveryCategoryPump.stop()");
     const host = drain.indexOf("discoveryCategoryHost.stop()");
     expect(loops).toBeGreaterThan(0);
-    expect(pump).toBeGreaterThan(loops);
-    expect(host).toBeGreaterThan(pump);
+    for (const pump of ["discoveryCategoryPump.stop()", "discoverySearchPump.stop()"]) {
+      expect(drain.indexOf(pump), pump).toBeGreaterThan(loops);
+      expect(host, pump).toBeGreaterThan(drain.indexOf(pump));
+    }
+  });
+
+  it("selects the search host only beside a native category host, with the TypeScript alias setting", () => {
+    expect(loadDiscoverySearchHostMode(undefined, "off")).toBe("off");
+    expect(loadDiscoverySearchHostMode(" native ", "native")).toBe("native");
+    expect(() => loadDiscoverySearchHostMode("native", "off")).toThrow(
+      "requires WORKER_DISCOVERY_CATEGORY_HOST=native",
+    );
+    expect(() => loadDiscoverySearchHostMode("on", "native")).toThrow("must be off or native");
+    expect(mainSource.replace(/\s+/gu, "")).toContain(
+      '...(config.discoverySearchHost==="native"?{search:{aliases:aliasSearchContributionEnabled()}}:{}),',
+    );
   });
 
   it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {
@@ -1167,8 +1484,13 @@ describe("platform-worker category host wiring", () => {
     expect(host).toContain(
       "port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),",
     );
-    expect(host).toContain("logger: input.logger, admission });");
-    expect(host).toContain("control: input.control, admission, });");
+    expect(host).toContain('port: admittedHostPort(createProjectionSocket(search.socket, "search"), input.admission),');
+    expect(host).toContain("const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}) };");
+    expect(host).toContain(
+      "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
+    );
+    // Both dispatchers take the startup admission, so category and search passes share it.
+    expect(host.split("control: input.control, admission, });")).toHaveLength(3);
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

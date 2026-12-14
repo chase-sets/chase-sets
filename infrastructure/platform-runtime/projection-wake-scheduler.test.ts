@@ -54,6 +54,8 @@ function selectedProjection(
     renew?: boolean;
     maxRuns?: number;
     dispatch?: Pick<Parameters<typeof createProjectionDispatch>[0], "leaseHeld" | "now">;
+    /** The group's cascade chunk size, which the binding repeats. */
+    cascade?: number;
   } = {},
 ) {
   const projection = checkoutProjection({ position: 9n, headPosition: 20n });
@@ -65,6 +67,7 @@ function selectedProjection(
     eventTypes,
     handlers: { "checkout.started": async () => {} },
     handlerKind: "projection" as const,
+    ...(input.cascade === undefined ? {} : { projectionCascadeChunkSize: input.cascade }),
     refreshStatus: async () => ({
       ...(await original.subscriptionRunners[0].refreshStatus()),
       sourceHeadGlobalPosition: String(state.head > state.position ? state.head : state.position) as never,
@@ -95,7 +98,11 @@ function selectedProjection(
       revisionSyncToken: { activeGeneration: state.generation },
     }),
   };
-  const binding = { ...sub, projectionRevision: 1 };
+  const binding = {
+    ...sub,
+    projectionRevision: 1,
+    ...(input.cascade === undefined ? {} : { cascadeBudget: input.cascade }),
+  };
   const database = (name: string) => ({ database: name, schema: name, role: name, server: "db.internal:5432" });
   const host = {
     build: "test",
@@ -654,6 +661,46 @@ describe("delegated projection wakes", () => {
       expect(f.projection.subscriptionRefreshCount()).toBe(0);
     } else if (!["missing revision", "source"].includes(fault))
       expect(f.port.run).toHaveBeenCalledWith(f.fingerprint, expect.any(AbortSignal));
+  });
+  it("accepts a pass that stops partway through a cascade only within the bound group's budget", async () => {
+    const f = selectedProjection({ cascade: 500 });
+    // The event at 10 cascades: four refreshes commit, the checkpoint stays at 9.
+    f.port.run.mockImplementation(async () => ({ ...f.applied(9n), processed: 4 }));
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied", processed: 4 });
+    f.port.run.mockImplementation(async () => ({ ...f.applied(9n), processed: 500 }));
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied", processed: 500 });
+    // One event before the cascading one, plus a full chunk.
+    f.port.run.mockImplementation(async () => ({ ...f.applied(10n), processed: 501 }));
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied", processed: 501 });
+    expect(f.publish).toHaveBeenCalledTimes(3);
+    f.port.run.mockImplementation(async () => ({ ...f.applied(10n), processed: 501 }));
+    await expect(f.dispatch.pass({ requiredPosition: 11n })).rejects.toThrow("handback");
+    expect(f.publish).toHaveBeenCalledTimes(3);
+    // A group without a budget accepts no refreshes beyond its events.
+    const flat = selectedProjection();
+    flat.port.run.mockImplementation(async () => ({ ...flat.applied(9n), processed: 1 }));
+    await expect(flat.dispatch.pass()).rejects.toThrow("handback");
+    expect(flat.publish).not.toHaveBeenCalled();
+  });
+  it("binds the cascade budget to the live group's chunk size", () => {
+    const cascading = selectedProjection({ cascade: 500 });
+    const flat = selectedProjection();
+    for (const [f, budget] of [
+      [cascading, undefined],
+      [cascading, 499],
+      [flat, 500],
+      [cascading, 0],
+      [cascading, 1.5],
+    ] as const)
+      expect(() =>
+        createProjectionDispatch({
+          binding: { ...f.binding, cascadeBudget: budget },
+          projectionGroups: [f.group],
+          port: f.port,
+          publish: f.publish,
+          host: f.host,
+        }),
+      ).toThrow("handback");
   });
   it("refuses a poll pass against a host attesting another binding before any read", async () => {
     const f = selectedProjection();
