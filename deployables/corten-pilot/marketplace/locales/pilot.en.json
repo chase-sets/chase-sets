@@ -29,7 +29,7 @@
     "for_item": "{field} for {item}",
     "summary": "{label}: {value}",
     "ready_summary": "Ready orders: {orders} · Units: {units}",
-    "progress_summary": "Picked: {picked} / {total}",
+    "progress_summary": "{picked} of {total} picked",
     "shelf": "{location} · {bin}",
     "variant": "{first} · {second}",
     "allocation": "Order {order} · Package {package} · Quantity: {quantity}",

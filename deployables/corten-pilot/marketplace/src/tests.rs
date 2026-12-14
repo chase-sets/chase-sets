@@ -9344,7 +9344,8 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
         pictures.contains(r#"alt="""#)
             && pictures.contains("SHOP-31")
             && pictures.contains("SHOP-32")
-            && pictures.contains("Done, 1 missing"),
+            && pictures.contains("Done, 1 missing")
+            && text(&pictures).contains("2 of 3 picked"),
         "{pictures}"
     );
     // The paper list: every row by shelf with a box to tick, and no fields however long it is.
