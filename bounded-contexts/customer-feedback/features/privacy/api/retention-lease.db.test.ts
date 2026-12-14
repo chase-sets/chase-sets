@@ -159,9 +159,9 @@ describeDb("customer feedback response retention lease", { timeout: 30_000 }, ()
     const lockSql = (fn: string) => `SELECT ${fn}(hashtextextended('customer-feedback:response-retention', 0))`;
     try {
       await legacy.query(lockSql("pg_advisory_lock"));
-      await expect(
-        runtime().runRetentionBatch({ runId: "run-legacy", mode: "execute", now }, context),
-      ).rejects.toThrow("session advisory lock holder");
+      await expect(runtime().runRetentionBatch({ runId: "run-legacy", mode: "execute", now }, context)).rejects.toThrow(
+        "session advisory lock holder",
+      );
       expect(
         (await pools["customer-feedback"].query("SELECT run_id FROM customer_feedback_retention_runs")).rows,
       ).toEqual([]);
