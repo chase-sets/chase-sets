@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createProjectionAwarePool, runInProjectionDbContext } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -167,6 +168,14 @@ describeDb("ordering seller order capacity db", () => {
         quote: () => ({ shippingOption: "standard", baseAmount: "4.99", discountAmount: "0.00", chargeAmount: "4.99" }),
       },
     });
+  }
+
+  // The public signal command opens a transaction. Bind it to the compensation
+  // client as a savepoint, just as the internal checkout path reuses that client.
+  function reconcileCompensatedSeller(seller: string, client: PgQueryable) {
+    const db = createProjectionAwarePool(pools.ordering);
+    const orders = runtime(createPostgresEventStore({ pool: db }), db);
+    return runInProjectionDbContext(client, () => orders.reconcileSellerOrderCapacitySignal(seller, context));
   }
 
   async function snapshot() {
@@ -484,10 +493,9 @@ describeDb("ordering seller order capacity db", () => {
     ]);
     await expect(runtime(failing).createOrdersFromCheckout(checkout(), context)).rejects.toThrow("signal failed");
     expect(await snapshot()).toEqual(beforeRetry);
-    const reconcile = (seller: string) => runtime().reconcileSellerOrderCapacitySignal(seller, context);
     await Promise.all([
-      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcile),
-      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcile),
+      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcileCompensatedSeller),
+      compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcileCompensatedSeller),
       runtime().createOrdersFromCheckout(
         { ...checkout("chk_other"), buyerAccountId: "acc_other" as AccountId },
         context,
@@ -503,7 +511,13 @@ describeDb("ordering seller order capacity db", () => {
       { source_reference_id: "chk_other", buyer_account_id: "acc_other", status: "claimed" },
     ]);
     expect((await signalTypes(store)).at(-1)).toBe("ordering.seller-capacity.reached");
-    await compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, false, reconcile);
+    await compensatePendingOrderSourceClaim(
+      pools.ordering,
+      claim,
+      async () => false,
+      false,
+      reconcileCompensatedSeller,
+    );
     expect(await snapshot()).toEqual(after);
   });
 
@@ -652,7 +666,7 @@ describeDb("ordering seller order capacity db", () => {
       claim,
       async () => false,
       false,
-      (seller) => runtime().reconcileSellerOrderCapacitySignal(seller, context),
+      reconcileCompensatedSeller,
     );
     expect(await openClaimCount(pools.ordering, "acc_lst_a")).toBe(0);
     expect((await snapshot()).sources).toEqual([]);
