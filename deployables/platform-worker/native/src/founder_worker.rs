@@ -307,11 +307,11 @@ mod tests {
 
     #[test]
     fn first_heartbeat_must_commit_and_report_the_exact_subscription() {
-        // The category backend enables serde_json/preserve_order across this
+        // The Discovery backends enable serde_json/preserve_order across this
         // feature build. Pin the exact JSONB bind in both configurations.
-        #[cfg(feature = "discovery-category")]
+        #[cfg(feature = "discovery-projections")]
         const METADATA: &str = r#"{"runnerCount":1,"consumedEventTypes":["identity.founders-cohort.founder-number-claimed"]}"#;
-        #[cfg(not(feature = "discovery-category"))]
+        #[cfg(not(feature = "discovery-projections"))]
         const METADATA: &str = r#"{"consumedEventTypes":["identity.founders-cohort.founder-number-claimed"],"runnerCount":1}"#;
         let attempts = Cell::new(0);
         let elapsed = Cell::new(0);
