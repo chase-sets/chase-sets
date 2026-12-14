@@ -35,7 +35,7 @@ describeDb("staged-import-floor-policy-production", () => {
   }
   async function reserve() {
     await h.enqueue("staged-floor-synthetic");
-    const response = await h.request("claim");
+    const response = await h.request("claim", { capabilities: ["publish"] });
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.reservation).not.toBeNull();

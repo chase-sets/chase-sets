@@ -153,18 +153,30 @@ function report(
 }
 describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connector-feed-claim-interleavings", () => {
   const h = transportDatabase("connector_producer_7994");
-  async function claim(): Promise<ClaimedOperationReservation | null> {
-    const response = await h.request("claim");
+  async function claim(capabilities = ["publish", "update", "delist"]): Promise<ClaimedOperationReservation | null> {
+    const response = await h.request("claim", { capabilities });
     expect(response.status).toBe(200);
     const value: Awaited<ReturnType<ConnectorTransportServices["claim"]>> = await response.json();
     if (!value.reservation) return null;
-    // An incapable claim never receives a connection-subject order-pull member.
+    // Publication capabilities do not grant connection-subject work.
     const operations = value.reservation.operations.filter(
-      (operation): operation is ClaimedOutboundOperation => operation.operationKind !== "tcgplayer-order-pull",
+      (operation): operation is ClaimedOutboundOperation => "listingId" in operation,
     );
     expect(operations).toHaveLength(value.reservation.operations.length);
     return { ...value.reservation, operations };
   }
+  it("leaves unsupported listings pending and batches only one supported operation kind", async () => {
+    await h.enqueue("oldest");
+    await h.enqueue("other", 1, "update");
+    await h.enqueue("third", 1, "delist");
+    const before = await h.effects();
+    expect(await claim([])).toBeNull();
+    expect(await claim(["tcgplayer-order-pull"])).toBeNull();
+    expect((await h.effects()).e1).toEqual(before.e1);
+    expect((await claim(["update"]))?.operations.map((op) => op.operationKind)).toEqual(["update"]);
+    const remaining = [await claim(), await claim()];
+    expect(remaining.map((r) => r?.operations.map((op) => op.operationKind)).sort()).toEqual([["delist"], ["publish"]]);
+  });
   async function stagedBasis() {
     await h.db.query(
       `INSERT INTO channels_listing_publication_facts

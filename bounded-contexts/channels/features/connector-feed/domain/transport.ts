@@ -77,7 +77,7 @@ export function assertConnectorInbound(value: unknown, policy: ConnectorPolicy):
   if (new TextEncoder().encode(JSON.stringify(value)).byteLength > policy.maxIngestBytes) invalid();
 }
 
-/** An empty claim is incapable; only a declared capability admits connection-subject pull members. */
+/** An empty claim is a heartbeat, not permission to reserve work. */
 export function assertConnectorClaim(value: unknown): asserts value is ConnectorClaim {
   assertClosedRecord(value, ["capabilities", "readyToShipCanary"], "connector claim");
   if (Object.hasOwn(value, "readyToShipCanary") && value.readyToShipCanary !== true) invalid();

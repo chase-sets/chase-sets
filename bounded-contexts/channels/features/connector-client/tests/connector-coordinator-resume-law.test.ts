@@ -4,6 +4,44 @@ import { coordinatorFixture } from "./coordinator-test-support";
 
 afterEach(() => vi.restoreAllMocks());
 describe("connector-coordinator-resume-law", () => {
+  it("an upgrade can take newer generations of a previously unsupported mixed listing claim, one kind at a time", async () => {
+    const f = await coordinatorFixture();
+    const publish = f.claim.operations[0];
+    const update = { ...publish, operationId: "operation-2", operationKind: "update" as const };
+    f.claims[0] = { ...f.claim, operations: [publish, update] };
+    expect(await f.coordinator().coordinate(f.input)).toEqual({ outcome: "unsupported-operation" });
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+    const abandoned = await f.journal.read(f.input.connectionId);
+    expect(abandoned.reservations[0].reportEnvelope?.outcomes.map((o) => o.outcome.kind)).toEqual([
+      "abandoned",
+      "abandoned",
+    ]);
+    f.ports.executors.push({ ...f.executor, key: "update", accepts: [["update", "draft"]] });
+    for (const member of [publish, update]) {
+      const next = { ...f.claim, reservationId: `new-${member.operationId}` };
+      f.claims.push({ ...next, operations: [member] });
+      expect((await f.coordinator().coordinate(f.input)).outcome).toBe("protocol-violation");
+      f.claims.push({ ...next, operations: [{ ...member, attemptId: "new-attempt", claimGeneration: 2 }] });
+      expect((await f.coordinator().coordinate(f.input)).outcome).toBe("ok");
+    }
+    expect(f.dispatchOnce).toHaveBeenCalledTimes(2);
+    expect(f.reports).toHaveLength(3);
+    expect((await f.journal.read(f.input.connectionId)).reservations.map((r) => r.phase)).toEqual(["acked", "acked"]);
+  });
+  it.each(["applied", "unknown"])("a new generation cannot repeat an acknowledged %s mutation", async (outcome) => {
+    const f = await coordinatorFixture();
+    if (outcome === "unknown") f.dispatchOnce.mockRejectedValueOnce(new Error("lost-response"));
+    await f.coordinator().coordinate(f.input);
+    await f.coordinator().coordinate(f.input);
+    expect((await f.journal.read(f.input.connectionId)).members[0].state).toBe("acked");
+    f.claims.push({
+      ...f.claim,
+      reservationId: "new-reservation",
+      operations: [{ ...f.claim.operations[0], attemptId: "new-attempt", claimGeneration: 2 }],
+    });
+    expect((await f.coordinator().coordinate(f.input)).outcome).toBe("protocol-violation");
+    expect(f.dispatchOnce).toHaveBeenCalledTimes(1);
+  });
   it("atomically splits a prepared predecessor and retires it only at zero references", async () => {
     const f = await coordinatorFixture();
     const second = { ...f.claim.operations[0], operationId: "operation-2" };

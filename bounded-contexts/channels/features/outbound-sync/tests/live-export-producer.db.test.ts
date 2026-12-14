@@ -176,11 +176,10 @@ describeDb("live-export-producer", () => {
     await h.enqueue("live_export_mix");
     const { reservation } = await claimed();
     expect(reservation.operations.map((member) => member.operationKind)).toEqual(["tcgplayer-live-export"]);
-    const existing = await claim();
-    expect(existing?.operations.map((member) => member.operationKind).sort()).toEqual([
-      "publish",
-      "tcgplayer-order-pull",
-    ]);
+    const all = { capabilities: [...capable.capabilities, "publish"] };
+    expect((await claim(all))?.operations.map((member) => member.operationKind)).toEqual(["tcgplayer-order-pull"]);
+    expect(await claim()).toBeNull();
+    expect((await claim(all))?.operations.map((member) => member.operationKind)).toEqual(["publish"]);
   });
 
   it("live-export-claim-capability: expired lease recovers exactly once and rejects the stale report, then the next boundary is new", async () => {

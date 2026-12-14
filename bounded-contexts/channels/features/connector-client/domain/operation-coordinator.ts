@@ -105,11 +105,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     }
     executors.set(executor.key, executor);
   }
-  // A connection-subject capability is advertised exactly when a registered executor accepts its pair.
-  const capabilities = (["tcgplayer-order-pull", "tcgplayer-live-export"] as const).filter((kind) =>
-    [...executors.values()].some(
-      (executor) => !executor.readyToShipCanary && executor.accepts.some(([accepted]) => accepted === kind),
-    ),
+  // Each supported kind has exactly one valid payload pair. Canary grants stay separate.
+  const capabilities = [...executors.values()].flatMap((executor) =>
+    executor.readyToShipCanary ? [] : executor.accepts.map(([kind]) => kind),
   );
   const readyToShipCanary = [...executors.values()].some((executor) => executor.readyToShipCanary);
   const origin = new URL(ports.platformOrigin);
@@ -270,14 +268,32 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     const executor = select(claim);
     const incomingIds = new Set(operations.map((operation) => operation.operationId));
     const previous = new Map(state.members.map((member) => [member.operationId, member]));
+    const released = new Set<string>();
     // Inspect the entire claim before producing either store's replacement.
     for (const operation of operations) {
       const old = previous.get(operation.operationId);
+      if (old?.state === "acked") {
+        const prior = state.reservations.find((row) => row.reservationId === old.reservationId);
+        const outcome = prior?.reportEnvelope?.outcomes.find((row) => row.operationId === operation.operationId);
+        if (
+          !executor ||
+          old.dispatchedAt ||
+          old.receipt ||
+          old.unknownReason ||
+          ("handoff" in old && old.handoff) ||
+          prior?.stagedImport ||
+          prior?.reportEnvelope?.runSettlement ||
+          outcome?.outcome.kind !== "abandoned" ||
+          operation.claimGeneration <= old.claimGeneration ||
+          operation.attemptId === old.attemptId
+        )
+          refuse();
+        released.add(old.operationId);
+      }
       if (
         old &&
         ((operation.operationKind === "tcgplayer-order-pull" && operation.payload.canary) ||
           old.payloadDigest !== operation.payloadDigest ||
-          old.state === "acked" ||
           old.operationKind !== operation.operationKind ||
           ("desiredStateSequence" in old &&
             "desiredStateSequence" in operation &&
@@ -325,8 +341,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 desiredStateSequence: operation.desiredStateSequence,
               }),
         payloadDigest: operation.payloadDigest,
-        state: old?.state === "dispatched" ? "outcome-unknown" : (old?.state ?? "prepared"),
-        preparedAt: old?.preparedAt ?? instant(),
+        state: released.has(operation.operationId)
+          ? "prepared"
+          : old?.state === "dispatched"
+            ? "outcome-unknown"
+            : (old?.state ?? "prepared"),
+        preparedAt: released.has(operation.operationId) ? instant() : (old?.preparedAt ?? instant()),
         ...(old?.dispatchedAt ? { dispatchedAt: old.dispatchedAt } : {}),
         ...(old?.state === "dispatched" || old?.state === "outcome-unknown"
           ? { unknownReason: "incomplete-rebind" }
@@ -355,7 +375,20 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     for (const old of state.reservations) {
       const retained = old.memberOperationIds.filter((id) => !incomingIds.has(id));
       if (retained.length === old.memberOperationIds.length) reservations.push(old);
-      else if (retained.length) reservations.push(revise(old, { memberOperationIds: retained }));
+      else if (retained.length)
+        reservations.push(
+          revise(old, {
+            memberOperationIds: retained,
+            ...(old.phase === "acked" && old.reportEnvelope
+              ? {
+                  reportEnvelope: {
+                    ...old.reportEnvelope,
+                    outcomes: old.reportEnvelope.outcomes.filter((row) => !incomingIds.has(row.operationId)),
+                  },
+                }
+              : {}),
+          }),
+        );
     }
     reservations.push({
       schemaVersion: 1,

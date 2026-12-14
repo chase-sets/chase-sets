@@ -488,6 +488,46 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
     expect(await pullState()).toEqual(committed);
   });
 
+  it("an eligible listing outranks the next continuation even when every pull produces another", async () => {
+    await tick();
+    const both = { capabilities: ["tcgplayer-order-pull", "publish"] };
+    for (let round = 0; round < 3; round++) {
+      const reservation = await claim(both);
+      const member = pullMember(reservation);
+      at(round * 20_000 + 1);
+      await h.enqueue(`fair-${round}`);
+      at(round * 20_000 + 2);
+      const result = await h.request("report", {
+        reservationId: reservation!.reservationId,
+        outcomes: [
+          pullReport(member, {
+            ...complete(member),
+            kind: "continuation-required",
+            progress: syntheticProgress(member.payload, {
+              pages: [
+                syntheticPage([`ORDER-${round}`], {
+                  cursor: round === 0 ? null : `page-${round}`,
+                  nextCursor: `page-${round + 1}`,
+                  totalOrders: 4,
+                }),
+              ],
+            }),
+          }),
+        ],
+      });
+      expect(result.status).toBe(200);
+      at((round + 1) * 20_000);
+      const publication = await claim(both);
+      expect(publication?.operations.map((op) => op.operationKind)).toEqual(["publish"]);
+      const listing = publication!.operations[0];
+      if (!("listingId" in listing)) throw new Error("missing-listing");
+      expect(
+        (await h.request("report", { reservationId: publication!.reservationId, outcomes: [listingReport(listing)] }))
+          .status,
+      ).toBe(200);
+    }
+  });
+
   it("AC4 due follow-up tail uses the same atomic successor seam even with certified empty intake", async () => {
     await tick();
     const reservation = await claim();
@@ -788,15 +828,21 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
     expect(Date.parse(schedule!.row.next_due_at)).toBe(startedAt + 180_000);
   });
 
-  it("AC2 mixed reservation: partial, stale and subject-bypass reports refuse atomically; unknown settles without Link writes", async () => {
+  it("AC2 legacy mixed reservation: partial, stale and subject-bypass reports refuse atomically; unknown settles without Link writes", async () => {
     await h.enqueue("pull_mix");
     expect(await tick()).toBe(1);
     const reservation = await claim();
-    expect(reservation?.operations).toHaveLength(2);
+    expect(reservation?.operations).toHaveLength(1);
     const member = pullMember(reservation);
-    const listing = reservation!.operations.find(
-      (operation): operation is ClaimedOutboundOperation => operation.operationKind !== "tcgplayer-order-pull",
+    const publication = await claim({ capabilities: ["publish"] });
+    const listing = publication!.operations.find(
+      (operation): operation is ClaimedOutboundOperation => "listingId" in operation,
     )!;
+    // Simulate pre-upgrade membership while keeping the original atomic report checks.
+    await h.db.query("UPDATE channel_outbound_operations SET reservation_id = $1 WHERE operation_id = $2", [
+      reservation!.reservationId,
+      listing.operationId,
+    ]);
     const unknown = pullReport(member, { kind: "order-pull-unknown", reason: "completeness-unproven" });
     const before = { pulls: await pullState(), listing: await listingEffects() };
     for (const refused of [
