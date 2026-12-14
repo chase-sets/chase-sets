@@ -22,8 +22,9 @@ describe("Fulfillment postage subject tenant projection", () => {
       },
     } as never);
 
-    expect(db.query).toHaveBeenCalledOnce();
-    expect(db.query).toHaveBeenCalledWith(
+    expect(db.query).toHaveBeenCalledTimes(2);
+    expect(db.query).toHaveBeenNthCalledWith(
+      1,
       expect.stringContaining("fulfillment_channel_fulfillment_record_tenant_resolutions"),
       ["cfr_1", "tnt_1", "acc_seller", "2026-09-10T00:00:00.000Z"],
     );
@@ -32,6 +33,13 @@ describe("Fulfillment postage subject tenant projection", () => {
     expect(sql).not.toMatch(/SET\s+(?:tenant_id|seller_account_id)\s*=/);
     expect(sql).toContain("THEN 'resolved' ELSE 'quarantined' END");
     expect(sql).toContain("THEN 'authoritative-history' ELSE 'projection-identity-mismatch' END");
+    expect(db.query).toHaveBeenNthCalledWith(2, expect.stringContaining("SET pick_summary=jsonb_build_object"), [
+      "cfr_1",
+    ]);
+    const summary = String(query.mock.calls[1]?.[0]);
+    expect(summary).toContain("authority.channel_fulfillment_record_id=$1");
+    expect(summary).toContain("authority.status='resolved' AND authority.pick_summary IS NULL");
+    expect(summary).not.toMatch(/shipTo|shipFrom/);
   });
 });
 

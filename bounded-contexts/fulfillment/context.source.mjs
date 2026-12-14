@@ -9,6 +9,7 @@ export const contextManifest = {
   contextName: "fulfillment",
   packageName: "@chase-sets/fulfillment",
   localeCatalogs: [
+    ...channelFulfillment.localeCatalogs,
     ...shipments.localeCatalogs,
     ...returnShipments.localeCatalogs,
     ...sellerCheckoutReadiness.localeCatalogs,
@@ -57,6 +58,7 @@ export const contextManifest = {
   readAfterWriteRouteInventory: shipments.readAfterWriteRouteInventory,
   rawFetchCensus: "complete",
   mutationConsistencyInventory: [
+    ...channelFulfillment.mutationConsistencyInventory,
     ...sellerCheckoutReadiness.mutationConsistencyInventory,
     ...shipments.mutationConsistencyInventory,
     ...returnShipments.mutationConsistencyInventory,
