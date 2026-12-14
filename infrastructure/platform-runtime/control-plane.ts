@@ -907,6 +907,18 @@ export function createProjectionLeaseProbe(db: PgQueryable) {
   };
 }
 
+/** Whether an owner other than this one holds a lease, by the database clock. */
+export function createLeaseHeldByOtherProbe(db: PgQueryable) {
+  return async (leaseName: string, ownerId: string) => {
+    const result = await db.query(
+      `SELECT 1 FROM platform_control_leases
+       WHERE lease_name = $1 AND owner_id <> $2 AND expires_at > now()`,
+      [leaseName, ownerId],
+    );
+    return result.rows.length > 0;
+  };
+}
+
 export function createPostgresPlatformControlPlane(
   db: PgTransactionalPool,
   options: Readonly<{ lifecycle?: RuntimeLifecycleRegistry }> = {},

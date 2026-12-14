@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
+  createLeaseHeldByOtherProbe,
   createProjectionLeaseProbe,
   createProjectionReceiptPublisher,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -420,14 +421,8 @@ export const HOST_ADMISSION_WAIT_TTL_MS = 10_000;
 
 /** Whether another owner's start is waiting for the admission, by the database clock. */
 export function createHostAdmissionWaitProbe(control: PgQueryable, ownerId: string) {
-  return async () => {
-    const result = await control.query(
-      `SELECT 1 FROM platform_control_leases
-       WHERE lease_name = $1 AND owner_id <> $2 AND expires_at > now()`,
-      [DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE, ownerId],
-    );
-    return result.rows.length > 0;
-  };
+  const heldByOther = createLeaseHeldByOtherProbe(control);
+  return () => heldByOther(DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE, ownerId);
 }
 
 export type HostAdmission = Readonly<{
