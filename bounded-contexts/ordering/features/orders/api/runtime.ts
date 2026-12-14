@@ -1538,13 +1538,15 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
   const taxQuoteResolver = deps.taxQuoteResolver ?? zeroTaxQuoteResolver;
   const postagePolicyResolver = deps.postagePolicyResolver ?? defaultPostagePolicyResolver;
   const notificationOutbox = deps.notificationOutbox ?? createNoopNotificationOutbox();
-  const { commandHandler, repository } = createAggregateCommandHandler({
-    eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<OrderingOrderEvent>(),
-    initialState: () => initialOrderingOrderState,
-    evolve: evolveOrderingOrder,
-    decide: decideOrderingOrder,
-  });
+  const orderAggregate = (eventStore: EventStore) =>
+    createAggregateCommandHandler({
+      eventStore,
+      codec: createPassthroughDomainEventCodec<OrderingOrderEvent>(),
+      initialState: () => initialOrderingOrderState,
+      evolve: evolveOrderingOrder,
+      decide: decideOrderingOrder,
+    });
+  const { commandHandler, repository } = orderAggregate(deps.eventStore);
   const eventStoreInTransaction = (client: PgQueryable): EventStore => {
     const append = deps.eventStore.appendToStreamInTransaction;
     const read = deps.eventStore.readStreamInTransaction;
@@ -1556,13 +1558,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     };
   };
   const orderHandlerInTransaction = (client: PgQueryable) =>
-    createAggregateCommandHandler({
-      eventStore: eventStoreInTransaction(client),
-      codec: createPassthroughDomainEventCodec<OrderingOrderEvent>(),
-      initialState: () => initialOrderingOrderState,
-      evolve: evolveOrderingOrder,
-      decide: decideOrderingOrder,
-    }).commandHandler;
+    orderAggregate(eventStoreInTransaction(client)).commandHandler;
   // A direct CreateOrder carries no per-call admission context, so it always
   // honors a bound source's creator fence; production creation goes through
   // `createOrdersFromPlan` and never reaches this read.
@@ -1578,14 +1574,16 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       ? withOpenEvidenceWindowSource(deps.db, identity, (client) => orderHandlerInTransaction(client)(input))
       : commandHandler(input);
   };
-  const { commandHandler: sellerCapacitySignalCommandHandler, repository: sellerCapacitySignalRepository } =
+  const sellerCapacityAggregate = (eventStore: EventStore) =>
     createAggregateCommandHandler({
-      eventStore: deps.eventStore,
+      eventStore,
       codec: createPassthroughDomainEventCodec<SellerCapacitySignalEvent>(),
       initialState: () => initialSellerCapacitySignalState,
       evolve: evolveSellerCapacitySignal,
       decide: decideSellerCapacitySignal,
     });
+  const { commandHandler: sellerCapacitySignalCommandHandler, repository: sellerCapacitySignalRepository } =
+    sellerCapacityAggregate(deps.eventStore);
 
   /**
    * Order Capacity enforcement (m127): recomputes the seller's
@@ -1607,13 +1605,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         sellerAccountId,
         undefined,
         async ({ atCapacity }, client) => {
-          const handler = createAggregateCommandHandler({
-            eventStore: eventStoreInTransaction(client),
-            codec: createPassthroughDomainEventCodec<SellerCapacitySignalEvent>(),
-            initialState: () => initialSellerCapacitySignalState,
-            evolve: evolveSellerCapacitySignal,
-            decide: decideSellerCapacitySignal,
-          }).commandHandler;
+          const handler = sellerCapacityAggregate(eventStoreInTransaction(client)).commandHandler;
           await handler({
             streamId: `ordering.seller-capacity-${sellerAccountId}`,
             command: atCapacity
@@ -1636,13 +1628,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     } satisfies Parameters<typeof sellerCapacitySignalCommandHandler>[0];
     if (governedSource) {
       await withOpenEvidenceWindowSource(deps.db, governedSource, async (client) => {
-        const handler = createAggregateCommandHandler({
-          eventStore: eventStoreInTransaction(client),
-          codec: createPassthroughDomainEventCodec<SellerCapacitySignalEvent>(),
-          initialState: () => initialSellerCapacitySignalState,
-          evolve: evolveSellerCapacitySignal,
-          decide: decideSellerCapacitySignal,
-        }).commandHandler;
+        const handler = sellerCapacityAggregate(eventStoreInTransaction(client)).commandHandler;
         await handler(signal);
       });
     } else await sellerCapacitySignalCommandHandler(signal);
@@ -1672,15 +1658,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       : { kind: "not-mounted" };
 
   const claimedOrderStreamStatus = async (claim: OrderSourceClaim, client?: PgQueryable) => {
-    const sourceRepository = client
-      ? createAggregateCommandHandler({
-          eventStore: eventStoreInTransaction(client),
-          codec: createPassthroughDomainEventCodec<OrderingOrderEvent>(),
-          initialState: () => initialOrderingOrderState,
-          evolve: evolveOrderingOrder,
-          decide: decideOrderingOrder,
-        }).repository
-      : repository;
+    const sourceRepository = client ? orderAggregate(eventStoreInTransaction(client)).repository : repository;
     const loadedOrders = await Promise.all(
       claim.orderIds.map((orderId) => sourceRepository.load(`ordering.order-${orderId}`)),
     );
@@ -1720,8 +1698,10 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
   });
 
   const sourceReaders = (identity: EvidenceWindowSourceIdentity): EvidenceWindowSourceReaders => ({
-    readOrder: async (orderId, source) => {
-      const loaded = await repository.load(`ordering.order-${orderId}`);
+    readOrder: async (orderId, source, db) => {
+      const eventStore = db === deps.db ? deps.eventStore : eventStoreInTransaction(db);
+      const orders = db === deps.db ? repository : orderAggregate(eventStore).repository;
+      const loaded = await orders.load(`ordering.order-${orderId}`);
       // Only a physically empty stream proves absence; a nonempty history
       // that folds to no Order identity is corrupt, never not-created.
       if (loaded.storedEvents.length === 0) return "missing";
@@ -1735,7 +1715,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       const first = loaded.storedEvents[0];
       if (deps.inventoryCleanupAuthority.kind === "available" && first) {
         const result = await observeEvidenceWindowSourceCleanupAuthority(
-          { eventStore: deps.eventStore, inventory: deps.inventoryCleanupAuthority.port },
+          { eventStore, inventory: deps.inventoryCleanupAuthority.port },
           {
             source: { sourceType: identity.sourceType, sourceReferenceId: identity.sourceReferenceId },
             buyerAccountId: identity.buyerAccountId,
@@ -1757,10 +1737,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           : "live";
     },
     readSellerSignal: async (sellerId, db) => {
+      const signals =
+        db === deps.db
+          ? sellerCapacitySignalRepository
+          : sellerCapacityAggregate(eventStoreInTransaction(db)).repository;
       const [cap, openCount, signal] = await Promise.all([
         loadSellerOrderCapacityCap(db, sellerId),
         loadSellerOpenOrderCount(db, sellerId),
-        sellerCapacitySignalRepository.load(`ordering.seller-capacity-${sellerId}`),
+        signals.load(`ordering.seller-capacity-${sellerId}`),
       ]);
       return signal.state.atCapacity === (cap !== null && openCount >= cap) ? "converged" : "owed";
     },

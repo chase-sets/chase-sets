@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import * as nodeCrypto from "node:crypto";
 import * as definition from "../domain/staged-import-policy";
+import * as batchPolicy from "../../tcgplayer-csv/domain/policy";
 import * as runtime from "@chase-sets/platform-policy/runtime";
 import * as validation from "../../outbound-sync/domain/validation";
 import * as policy from "../domain/staged-import-dispatch-policy";
@@ -76,6 +77,7 @@ describe("staged-import producer fresh transactional resolver controls", () => {
       const result = evaluate(source.replace(anchor, "selected.event_id,"), {
         "node:crypto": nodeCrypto,
         "../domain/staged-import-policy": definition,
+        "../../tcgplayer-csv/domain/policy": batchPolicy,
         "@chase-sets/platform-policy/runtime": runtime,
         "../../outbound-sync/domain/validation": validation,
         "../domain/staged-import-dispatch-policy": policy,

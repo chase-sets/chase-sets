@@ -38,6 +38,7 @@ import {
 } from "../../outbound-sync/domain/live-export-codec";
 import { assertLiveExportHandoffOutcome, parseLiveExportHandoff, type LiveExportHandoff } from "./live-export-handoff";
 import type { LiveExportExecution } from "./live-export-execution";
+import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
 import type { createConnectorRetentionStore } from "./connector-retention-store";
 import {
   parseStagedImportTiming,
@@ -187,8 +188,10 @@ export type ConnectorExecutor = Readonly<{
   dispatchDeadlineMs: number;
   readyToShipCanary?: true;
   providerRequests?: "tcgplayer-staged-import";
+  stagedBasis?: StagedBasisReader;
   prepare(
     unit: OperationUnit,
+    run?: StagedBasisRun,
   ): Promise<
     | Readonly<{ ready: true; stagedImport?: StagedImportPreparation }>
     | Readonly<{ ready: false; result: ExecutorResult }>

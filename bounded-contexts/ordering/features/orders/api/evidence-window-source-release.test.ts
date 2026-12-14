@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryResult, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgQueryResult, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import {
@@ -89,8 +89,16 @@ function syntheticLedger(options: Readonly<{ capacity: boolean; purchase: boolea
       ? { rows: [], rowCount: routed }
       : { rows: routed as Row[], rowCount: routed.length };
   }
-  const db: PgTransactionalPool = { query, connect: async () => ({ query, release: () => undefined }) };
-  return { db, source, state };
+  const clients: PgQueryable[] = [];
+  const db: PgTransactionalPool = {
+    query,
+    connect: async () => {
+      const client = { query, release: () => undefined };
+      clients.push(client);
+      return client;
+    },
+  };
+  return { db, source, state, clients };
 }
 
 const syntheticContext: EventStoreContext = {
@@ -100,16 +108,24 @@ const syntheticContext: EventStoreContext = {
 
 function runtimeFor(ledger: ReturnType<typeof syntheticLedger>, inventory?: StubInventoryAuthority) {
   const { eventStore } = createInMemoryEventStore();
+  const transactionReads: { client: PgQueryable; streamId: string }[] = [];
   const runtime = createOrderingOrderRuntimeForTest({
     db: ledger.db,
-    eventStore,
+    eventStore: {
+      ...eventStore,
+      readStreamInTransaction: async (client, input) => {
+        transactionReads.push({ client, streamId: input.streamId });
+        return eventStore.readStream(input);
+      },
+      appendToStreamInTransaction: (_client, input) => eventStore.appendToStream(input),
+    },
     checkpointStore: createCheckpointStore(),
     shippingQuotePolicy: {
       quote: () => ({ shippingOption: "standard", baseAmount: "0.00", discountAmount: "0.00", chargeAmount: "0.00" }),
     },
     ...(inventory ? { inventoryCleanupAuthority: { kind: "available" as const, port: inventory } } : {}),
   });
-  return { eventStore, runtime };
+  return { eventStore, runtime, transactionReads };
 }
 
 describe("Ordering evidence-window source release authority (synthetic)", () => {
@@ -239,8 +255,10 @@ describe("Ordering evidence-window source release authority (synthetic)", () => 
 
   it("F2 control: a genuinely absent Order is not-created and its report replays", async () => {
     const ledger = syntheticLedger({ capacity: false, purchase: false });
-    const { eventStore, runtime } = runtimeFor(ledger);
+    const { eventStore, runtime, transactionReads } = runtimeFor(ledger);
     const report = await runtime.evidenceWindowSources.release(input);
+    expect(transactionReads.map((read) => read.streamId)).toEqual([`ordering.order-${orderId}`]);
+    expect(transactionReads[0]?.client).toBe(ledger.clients.at(-1));
     expect(report?.outcome).toBe("discharged");
     expect(report?.surfaces.orderStreams).toBe("not-created");
     expect(ledger.state.rootPresent).toBe(false);
