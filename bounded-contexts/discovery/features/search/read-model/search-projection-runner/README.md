@@ -14,10 +14,10 @@ its own. Each fan-out uses the handler's site cursor and 500-item budget;
 a partial chunk commits without completing the claim or advancing past the
 event. A pass spends at most one budget across all its fan-outs: a chunk
 larger than what is left of it stays pending, unrefreshed, for the next pass,
-and a row applied on a shared batch page refreshes nothing, so a page that
-reaches a fan-out rolls back before refreshing and the runtime applies its
-events one at a time under the same pass budget. No item is refreshed twice
-for one event. The 5-second statement and 40-second pass
+and a row applied on a shared batch page refreshes no fan-out items, so a
+page that reaches a fan-out with items left rolls back before refreshing them
+and the runtime applies its events one at a time under the same pass budget.
+No fan-out item is refreshed twice for one event. The 5-second statement and 40-second pass
 limits match the category runner, not the incumbent's longer projection
 limits.
 
