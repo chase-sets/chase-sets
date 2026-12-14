@@ -5,7 +5,7 @@ import { afterAll, afterEach } from "vitest";
 // callers that swallow connection errors cannot hide a reentry.
 const violationsKey = Symbol.for("chase-sets.same-pool-reentry-violations");
 
-function assertNoSamePoolReentry() {
+export function assertNoSamePoolReentry() {
   const violations = globalThis[violationsKey];
   if (!violations?.length) return;
   globalThis[violationsKey] = [];

@@ -3,11 +3,30 @@ import { AsyncLocalStorage } from "node:async_hooks";
 /**
  * Test-time guard against a same-pool checkout inside an open transaction on that pool. A context's PgBouncer
  * transaction pool usually has one server connection, so such a checkout waits on the backend the transaction
- * holds until PgBouncer drops it. The shared Vitest config sets this variable; runtime code never does.
+ * holds until PgBouncer drops it.
+ *
+ * The shared Vitest config sets the variable below; runtime code never does. Its value is read once when this module
+ * loads, and every call site checks `samePoolReentryGuardActive` first, so with the variable unset nothing here runs.
+ *
+ * Guarded: pools built by `createPgPool`, transactions opened by `withPgTransaction` (including configuration epoch
+ * transactions) and projections whose pool has projection-aware wiring. Raw-pool projection fixtures do not model
+ * that wiring, so the projection itself is not tracked there; unrelated and nested transactions still are.
+ *
+ * Blind spots: a callback that runs in an unrelated async context (a timer or event emitter started outside the
+ * transaction) is not attributed to the transaction; transactions opened with a manual `BEGIN` are not tracked;
+ * pools not built by `createPgPool` are not instrumented; and two separate pools that reach the same backend (for
+ * example through one PgBouncer pool) count as different pools.
  */
 export const SAME_POOL_REENTRY_GUARD_ENV = "CHASE_SETS_PG_SAME_POOL_REENTRY_GUARD";
 /** Where recorded violations live, so the Vitest setup file can read them without sharing a module instance. */
 export const SAME_POOL_REENTRY_VIOLATIONS_KEY = Symbol.for("chase-sets.same-pool-reentry-violations");
+
+export function samePoolReentryGuardEnabled(env: Readonly<Record<string, string | undefined>> = process.env) {
+  return env[SAME_POOL_REENTRY_GUARD_ENV] === "1";
+}
+
+/** Fixed when this module loads. Call sites test it before touching the guard. */
+export const samePoolReentryGuardActive = samePoolReentryGuardEnabled();
 
 /** A stack frame: a repository-relative source path and, when given, the function running at that frame. */
 export type SamePoolReentrySite = Readonly<{ path: string; function?: string }>;
@@ -22,8 +41,12 @@ export type SamePoolReentryAllowance = Readonly<{
 
 const reentryIssue = "https://github.com/chase-sets/chase-sets/issues/12536";
 const knownProductionReentry = "Known production reentry, fix tracked in #12536.";
-const walletFundingRuntime = "bounded-contexts/payments/features/wallet-funding/api/runtime.ts";
-const paymentsWebhookTransaction = "bounded-contexts/payments/features/payments/api/webhook-transaction.ts";
+const fixLaneAssigned = "A fix lane is assigned and removes this entry with the fix.";
+const listingRuntime = "bounded-contexts/marketplace/features/listings/api/runtime.ts";
+const draftConsumer = "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer.ts";
+const catalogSync =
+  "bounded-contexts/catalog/features/source-observations/api/source-observation-catalog-sync-run-runtime.ts";
+const durableJobs = "infrastructure/platform-runtime/durable-job-store.ts";
 const evidenceWindowSourceRelease = "bounded-contexts/ordering/features/orders/api/evidence-window-source-release.ts";
 const orderingRuntime = "bounded-contexts/ordering/features/orders/api/runtime.ts";
 
@@ -33,29 +56,39 @@ const orderingRuntime = "bounded-contexts/ordering/features/orders/api/runtime.t
  * instead of joining this list.
  */
 export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
-  {
-    sites: [{ path: "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer.ts" }],
+  ...[
+    { path: "bounded-contexts/marketplace/features/listing-evidence-policy/api/runtime.ts", function: "evaluate" },
+    { path: listingRuntime, function: "discoverInventoryListingIds" },
+  ].map((site) => ({
+    sites: [
+      { path: draftConsumer },
+      { path: listingRuntime, function: "createBatchDraftListingFromInventorySnapshot" },
+      site,
+    ],
     reason:
-      "Inventory draft delivery reads the listing evidence policy and event store heads through the Marketplace pool " +
-      "inside its owner predicate transaction. Contention only at Marketplace's pool size; to be fixed or accepted.",
+      "Inventory draft delivery reads evidence policy and global listing history through the Marketplace pool (size 3).",
     issue: reentryIssue,
-  },
-  {
-    sites: [
-      { path: walletFundingRuntime, function: "stateFor" },
-      { path: paymentsWebhookTransaction, function: "runWebhookTransaction" },
-    ],
-    reason: `${knownProductionReentry} Wallet funding webhook state loads read the Payments pool's event store inside the webhook transaction.`,
+  })),
+  ...[
+    { path: catalogSync, function: "findReusableCatalogSyncRun" },
+    { path: durableJobs, function: "enqueue" },
+    { path: durableJobs, function: "get" },
+    { path: catalogSync, function: "resolveCatalogScopeSyncFastForwardJobId" },
+    {
+      path: "bounded-contexts/catalog/features/source-observations/api/source-observation-integration-job-runtime.ts",
+      function: "enqueueSetNames",
+    },
+    { path: catalogSync, function: "completeCatalogSyncRunFanout" },
+    {
+      path: "bounded-contexts/catalog/features/scope-sync-state/read-model/queries.ts",
+      function: "upsertCatalogScopeSyncUnitState",
+    },
+  ].map((site) => ({
+    sites: [{ path: catalogSync, function: "fanout" }, site],
+    reason:
+      "Browser sync holds the per-request Catalog advisory transaction across independently durable job and scope-state operations (production size 4, staging 6).",
     issue: reentryIssue,
-  },
-  {
-    sites: [
-      { path: walletFundingRuntime, function: "command" },
-      { path: paymentsWebhookTransaction, function: "runWebhookTransaction" },
-    ],
-    reason: `${knownProductionReentry} Wallet funding webhook commands load and append through the Payments pool's event store inside the webhook transaction.`,
-    issue: reentryIssue,
-  },
+  })),
   {
     sites: [{ path: "infrastructure/platform-runtime/agent-guardrails.ts", function: "resolveMandate" }],
     reason:
@@ -69,7 +102,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       { path: evidenceWindowSourceRelease, function: "observeEvidenceWindowSource" },
       { path: orderingRuntime, function: "readOrder" },
     ],
-    reason: `${knownProductionReentry} Evidence window source release reads Order streams through the Ordering pool's repository inside its release transaction.`,
+    reason: `${knownProductionReentry} Evidence window source release reads Order streams through the Ordering pool's repository inside its release transaction. ${fixLaneAssigned}`,
     issue: reentryIssue,
   },
   {
@@ -77,7 +110,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       { path: evidenceWindowSourceRelease, function: "observeEvidenceWindowSource" },
       { path: orderingRuntime, function: "readSellerSignal" },
     ],
-    reason: `${knownProductionReentry} Evidence window source release reads seller capacity signals through the Ordering pool's repository inside its release transaction.`,
+    reason: `${knownProductionReentry} Evidence window source release reads seller capacity signals through the Ordering pool's repository inside its release transaction. ${fixLaneAssigned}`,
     issue: reentryIssue,
   },
   {
@@ -116,7 +149,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
     ],
     reason:
       `${knownProductionReentry} An in-transaction connection disconnect (eBay account deletion) loads the owned ` +
-      "connection through the Channels pool's event store while the caller's transaction is open.",
+      `connection through the Channels pool's event store while the caller's transaction is open. ${fixLaneAssigned}`,
     issue: reentryIssue,
   },
   {
@@ -172,23 +205,39 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
     issue: reentryIssue,
   },
   {
-    sites: [{ path: "bounded-contexts/marketplace/features/reviews/tests/review-opportunity-publication.db.test.ts" }],
+    sites: [
+      {
+        path: "bounded-contexts/marketplace/features/reviews/tests/review-opportunity-publication.db.test.ts",
+        function: "racePublicationWithHeldRefresh",
+      },
+      {
+        path: "bounded-contexts/marketplace/features/reviews/integrations/opportunity-publication/publication.ts",
+        function: "run",
+      },
+    ],
     reason:
-      "Deliberate contention: the test holds an eligibility page update open while publication runs, to prove a " +
-      "racing refresh is retained.",
+      "Deliberate contention: one test holds an eligibility page update open and runs publication inside it, to " +
+      "prove a racing refresh is retained. Only a publication run nested in that transaction matches.",
     issue: reentryIssue,
   },
 ];
 
-/** Whether `stack` contains every site of some allowance. */
+/** The first allowance whose every site appears in `stack`. */
+export function findSamePoolReentryAllowance(
+  stack: string,
+  allowances: readonly SamePoolReentryAllowance[] = samePoolReentryAllowances,
+): SamePoolReentryAllowance | undefined {
+  const frames = stack.split("\n");
+  return allowances.find((allowance) =>
+    allowance.sites.every((site) => frames.some((frame) => frameMatches(frame, site))),
+  );
+}
+
 export function samePoolReentryAllowed(
   stack: string,
   allowances: readonly SamePoolReentryAllowance[] = samePoolReentryAllowances,
 ): boolean {
-  const frames = stack.split("\n");
-  return allowances.some((allowance) =>
-    allowance.sites.every((site) => frames.some((frame) => frameMatches(frame, site))),
-  );
+  return findSamePoolReentryAllowance(stack, allowances) !== undefined;
 }
 
 function frameMatches(frame: string, site: SamePoolReentrySite): boolean {
@@ -201,18 +250,15 @@ function frameMatches(frame: string, site: SamePoolReentrySite): boolean {
 type GuardedPool = object;
 type OpenTransaction = { readonly pool: GuardedPool; open: boolean };
 
-const clientPools = new WeakMap<object, GuardedPool>();
-const openTransactions = new AsyncLocalStorage<readonly OpenTransaction[] | "unguarded">();
-
-export function samePoolReentryGuardEnabled(env: Readonly<Record<string, string | undefined>> = process.env) {
-  return env[SAME_POOL_REENTRY_GUARD_ENV] === "1";
-}
+const clientPools = samePoolReentryGuardActive ? new WeakMap<object, GuardedPool>() : undefined;
+const openTransactions = samePoolReentryGuardActive ? new AsyncLocalStorage<readonly OpenTransaction[]>() : undefined;
 
 type ConnectCallback = (error: Error | undefined, client?: object, done?: unknown) => void;
 type GuardablePool = { connect: (callback?: ConnectCallback) => Promise<object> | void };
 
 /** Makes `pool` record a checkout made while a guarded transaction on the same pool is open in this async context. */
 export function guardSamePoolReentry(pool: GuardablePool): void {
+  if (!clientPools) return;
   const connect = pool.connect.bind(pool);
   // pg-pool's query() checks out through this.connect, so this covers both entry points.
   pool.connect = (callback?: ConnectCallback) => {
@@ -231,38 +277,29 @@ export function guardSamePoolReentry(pool: GuardablePool): void {
 
 /** For an adapter that wraps a checked-out client, so transactions opened through the adapter stay guarded. */
 export function adoptSamePoolClient(adapter: object, client: object): void {
-  const pool = clientPools.get(client);
-  if (pool) clientPools.set(adapter, pool);
+  const pool = clientPools?.get(client);
+  if (pool) clientPools?.set(adapter, pool);
 }
 
-/** Runs `work` as the body of a transaction on `client`. Untracked clients (savepoint adapters, mocks) run as is. */
+/**
+ * Runs `work` as the body of a transaction on `client`. Clients that no guarded pool handed out (savepoint adapters,
+ * projection-aware nested clients, mocks) open no new backend, so their work runs under the enclosing transactions.
+ */
 export async function runInGuardedTransaction<T>(client: object, work: () => Promise<T>): Promise<T> {
-  const pool = clientPools.get(client);
-  const open = openTransactions.getStore();
-  if (!pool || open === "unguarded") return work();
+  const pool = clientPools?.get(client);
+  if (!pool || !openTransactions) return work();
   const transaction: OpenTransaction = { pool, open: true };
   try {
-    return await openTransactions.run([...(open ?? []), transaction], work);
+    return await openTransactions.run([...(openTransactions.getStore() ?? []), transaction], work);
   } finally {
     // Work started inside the transaction may outlive it; later checkouts from it are not reentries.
     transaction.open = false;
   }
 }
 
-/**
- * Runs projection transaction work unguarded. Production builds projection handlers over a projection-aware pool that
- * routes their queries and nested transactions to the projection's client, but many tests build them over the raw
- * pool, where the same code would read as a reentry. Escapes from a projection transaction to its own pool go
- * through `deferUntilBackendReleased` instead.
- */
-export function runOutsideSamePoolGuard<T>(work: () => Promise<T>): Promise<T> {
-  return openTransactions.run("unguarded", work);
-}
-
 function recordSamePoolReentry(pool: GuardedPool): void {
-  const open = openTransactions.getStore();
-  if (open === undefined || open === "unguarded") return;
-  if (!open.some((transaction) => transaction.open && transaction.pool === pool)) return;
+  const open = openTransactions?.getStore();
+  if (!open?.some((transaction) => transaction.open && transaction.pool === pool)) return;
   const stack = captureStack();
   if (samePoolReentryAllowed(stack)) return;
   const store = globalThis as typeof globalThis & { [SAME_POOL_REENTRY_VIOLATIONS_KEY]?: string[] };

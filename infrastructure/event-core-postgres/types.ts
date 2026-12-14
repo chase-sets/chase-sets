@@ -1,4 +1,4 @@
-import { runInGuardedTransaction } from "./same-pool-reentry-guard";
+import { runInGuardedTransaction, samePoolReentryGuardActive } from "./same-pool-reentry-guard";
 
 export type PgQueryResult<Row> = Readonly<{
   rows: Row[];
@@ -66,7 +66,9 @@ export async function withPgTransaction<T>(
         await client.query("SELECT set_config('idle_in_transaction_session_timeout', $1, true)", [timeout]);
       }
     }
-    const result = await runInGuardedTransaction(client, () => work(client));
+    const result = samePoolReentryGuardActive
+      ? await runInGuardedTransaction(client, () => work(client))
+      : await work(client);
     await client.query("COMMIT");
     committed = true;
     await options.afterCommit?.(client, result);

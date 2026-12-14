@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { adoptSamePoolClient } from "./same-pool-reentry-guard";
+import { adoptSamePoolClient, samePoolReentryGuardActive } from "./same-pool-reentry-guard";
 import {
   ConfigurationEpochError,
   assertConfigurationText,
@@ -80,7 +80,7 @@ export async function withConfigurationEpochTransaction<T>(
           });
         },
       };
-      adoptSamePoolClient(adapter, client);
+      if (samePoolReentryGuardActive) adoptSamePoolClient(adapter, client);
       return adapter;
     },
   };

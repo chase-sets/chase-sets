@@ -88,7 +88,7 @@ function positiveInteger(value) {
 }
 
 const samePoolReentryGuardStub = {
-  samePoolReentryGuardEnabled: () => false,
+  samePoolReentryGuardActive: false,
   guardSamePoolReentry: () => undefined,
 };
 

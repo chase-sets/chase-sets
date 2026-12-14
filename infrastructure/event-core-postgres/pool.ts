@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { isAbsolute, join } from "node:path";
 import pg from "pg";
-import { guardSamePoolReentry, samePoolReentryGuardEnabled } from "./same-pool-reentry-guard";
+import { guardSamePoolReentry, samePoolReentryGuardActive } from "./same-pool-reentry-guard";
 import type { PgTransactionalPool } from "./types";
 
 export type PgPoolOptions = Readonly<{
@@ -314,7 +314,7 @@ export function createPgPool(connectionString: string, options: PgPoolOptions = 
     }
   });
 
-  if (samePoolReentryGuardEnabled()) guardSamePoolReentry(pool as never);
+  if (samePoolReentryGuardActive) guardSamePoolReentry(pool as never);
 
   return Object.assign(pool, {
     idleInTransactionSessionTimeoutMillis: options.idleInTransactionSessionTimeoutMillis,

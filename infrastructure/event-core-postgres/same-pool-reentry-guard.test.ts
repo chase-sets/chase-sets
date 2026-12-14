@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  SAME_POOL_REENTRY_GUARD_ENV,
   SAME_POOL_REENTRY_VIOLATIONS_KEY,
   adoptSamePoolClient,
   guardSamePoolReentry,
   runInGuardedTransaction,
-  runOutsideSamePoolGuard,
   samePoolReentryAllowed,
   samePoolReentryAllowances,
+  samePoolReentryGuardActive,
   samePoolReentryGuardEnabled,
 } from "./same-pool-reentry-guard";
 
@@ -38,6 +39,7 @@ describe("same-pool reentry guard", () => {
 
   it("is enabled for the shared test configuration", () => {
     expect(samePoolReentryGuardEnabled()).toBe(true);
+    expect(samePoolReentryGuardActive).toBe(true);
     expect(samePoolReentryGuardEnabled({})).toBe(false);
   });
 
@@ -80,17 +82,25 @@ describe("same-pool reentry guard", () => {
     expect(takeViolations()).toEqual([]);
   });
 
-  it("leaves projection transaction work unguarded", async () => {
+  it("records a reentry from a nested transaction on another pool", async () => {
     const pool = fakePool();
+    const other = fakePool();
     const client = (await pool.connect()) as object;
+    const otherClient = (await other.connect()) as object;
 
-    await runOutsideSamePoolGuard(() =>
-      runInGuardedTransaction(client, async () => {
+    await runInGuardedTransaction(client, () =>
+      runInGuardedTransaction(otherClient, async () => {
+        await other.connect();
         await pool.connect();
       }),
     );
 
-    expect(takeViolations()).toEqual([]);
+    expect(takeViolations()).toHaveLength(2);
+  });
+
+  it("requires an explicit opt-in", () => {
+    expect(samePoolReentryGuardEnabled({ [SAME_POOL_REENTRY_GUARD_ENV]: "1" })).toBe(true);
+    expect(samePoolReentryGuardEnabled({ [SAME_POOL_REENTRY_GUARD_ENV]: "0" })).toBe(false);
   });
 
   it("follows an adapter that wraps a checked-out client", async () => {
@@ -132,6 +142,25 @@ describe("same-pool reentry guard", () => {
     expect(samePoolReentryAllowed(stack("loadMore (/repo/bounded-contexts/a/runtime.ts:4:1)"), allowances)).toBe(false);
     expect(samePoolReentryAllowed(stack("load (/repo/bounded-contexts/b/runtime.ts:4:1)"), allowances)).toBe(false);
     expect(samePoolReentryAllowed("    at Object.load (/repo/bounded-contexts/a/runtime.ts:4:1)", allowances)).toBe(
+      false,
+    );
+  });
+
+  it("limits draft and review exceptions to their known operations", () => {
+    const drafts = "bounded-contexts/marketplace/features/listings/api";
+    const reviews = "bounded-contexts/marketplace/features/reviews";
+    const draft = [
+      `    at /repo/${drafts}/inventory-draft-consumer.ts:282:5`,
+      `    at async Object.createBatchDraftListingFromInventorySnapshot (/repo/${drafts}/runtime.ts:2326:7)`,
+    ].join("\n");
+    expect(samePoolReentryAllowed(draft)).toBe(false);
+    expect(
+      samePoolReentryAllowed(`${draft}\n    at discoverInventoryListingIds (/repo/${drafts}/runtime.ts:1036:7)`),
+    ).toBe(true);
+    const review = `    at Object.run (/repo/${reviews}/integrations/opportunity-publication/publication.ts:97:5)`;
+    const race = `    at async racePublicationWithHeldRefresh (/repo/${reviews}/tests/review-opportunity-publication.db.test.ts:384:7)`;
+    expect(samePoolReentryAllowed(`${review}\n${race}`)).toBe(true);
+    expect(samePoolReentryAllowed(`${review}\n${race.replace("racePublicationWithHeldRefresh", "anotherTest")}`)).toBe(
       false,
     );
   });
