@@ -21,6 +21,8 @@ import {
   createDiscoverySearchDispatch,
   DISCOVERY_SEARCH_PROJECTION_BINDING,
   HOST_TURN_WAIT_MS,
+  hostPassTimingObserver,
+  SLOW_HOST_PASS_MS,
   discoveryCategoryLeaseHeld,
   readDeployedCategoryHostBuild,
   admitDiscoveryCategoryStartup,
@@ -353,6 +355,32 @@ function hostDatabases() {
     control: targets.control.database,
   };
 }
+
+describe("Discovery host pass timing", () => {
+  it("logs only slow, failed or thrown host runs, per projection, with their duration", () => {
+    const warn = vi.fn();
+    const observe = hostPassTimingObserver({ ...logger, warn }, "search")!;
+    observe({ outcome: "applied", durationMs: SLOW_HOST_PASS_MS - 1, processed: 4 });
+    observe({ outcome: "contended", durationMs: 2, processed: 0 });
+    expect(warn).not.toHaveBeenCalled();
+    observe({ outcome: "applied", durationMs: 41_234.6, processed: 100 });
+    observe({ outcome: "failed", durationMs: 3, processed: 0 });
+    observe({ outcome: "error", durationMs: 160_000, processed: 0 });
+    expect(warn.mock.calls.map(([, fields]) => fields)).toEqual([
+      { type: "discovery-search-host.pass_timing", outcome: "applied", durationMs: 41_235, processed: 100 },
+      { type: "discovery-search-host.pass_timing", outcome: "failed", durationMs: 3, processed: 0 },
+      { type: "discovery-search-host.pass_timing", outcome: "error", durationMs: 160_000, processed: 0 },
+    ]);
+    const category = vi.fn();
+    hostPassTimingObserver({ ...logger, warn: category }, "category")!({
+      outcome: "failed",
+      durationMs: 1,
+      processed: 0,
+    });
+    expect(category.mock.calls[0]?.[1]).toMatchObject({ type: "discovery-category-host.pass_timing" });
+    expect(hostPassTimingObserver(undefined, "category")).toBeUndefined();
+  });
+});
 
 describe("Discovery category host admission", () => {
   function leases(options: { acquire?: () => boolean; renew?: () => Promise<boolean> } = {}) {
@@ -1490,7 +1518,7 @@ describe("platform-worker category host wiring", () => {
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
     );
     // Both dispatchers take the startup admission, so category and search passes share it.
-    expect(host.split("control: input.control, admission, });")).toHaveLength(3);
+    expect(host.split("control: input.control, admission, logger: input.logger, });")).toHaveLength(3);
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

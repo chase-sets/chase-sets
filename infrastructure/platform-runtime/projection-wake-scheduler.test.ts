@@ -53,7 +53,7 @@ function selectedProjection(
     intent?: ProjectionWakeIntentRecord;
     renew?: boolean;
     maxRuns?: number;
-    dispatch?: Pick<Parameters<typeof createProjectionDispatch>[0], "leaseHeld" | "now">;
+    dispatch?: Pick<Parameters<typeof createProjectionDispatch>[0], "leaseHeld" | "now" | "observeRun">;
     /** The group's cascade chunk size, which the binding repeats. */
     cascade?: number;
   } = {},
@@ -305,6 +305,39 @@ describe("delegated projection wakes", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("observes each host run call with its outcome, duration and applied events, and ignores a throwing observer", async () => {
+    let now = 1_000;
+    const observeRun = vi.fn();
+    const f = selectedProjection({ dispatch: { now: () => now, observeRun } });
+    f.port.run.mockImplementationOnce(async () => {
+      now += 12_345;
+      return f.applied(10n, 1);
+    });
+    expect(await f.dispatch.pass({ requiredPosition: 10n })).toMatchObject({ kind: "applied", processed: 1 });
+    expect(observeRun).toHaveBeenLastCalledWith({ outcome: "applied", durationMs: 12_345, processed: 1 });
+
+    f.state.head = 30n;
+    f.port.run.mockImplementationOnce(async () => {
+      now += 40_000;
+      return { kind: "failed" };
+    });
+    await expect(f.dispatch.pass({ requiredPosition: 20n })).rejects.toThrow();
+    expect(observeRun).toHaveBeenLastCalledWith({ outcome: "failed", durationMs: 40_000, processed: 0 });
+
+    f.port.run.mockImplementationOnce(async () => {
+      now += 7;
+      throw new Error("socket closed");
+    });
+    await expect(f.dispatch.pass({ requiredPosition: 20n })).rejects.toThrow("socket closed");
+    expect(observeRun).toHaveBeenLastCalledWith({ outcome: "error", durationMs: 7, processed: 0 });
+    expect(observeRun).toHaveBeenCalledTimes(3);
+
+    observeRun.mockImplementation(() => {
+      throw new Error("observer broke");
+    });
+    f.port.run.mockImplementationOnce(async () => f.applied(20n, 1));
+    expect(await f.dispatch.pass({ requiredPosition: 20n })).toMatchObject({ kind: "applied", processed: 1 });
   });
   it("reports contention without calling the host while another owner holds the lease", async () => {
     const leaseHeld = vi.fn(async () => true);

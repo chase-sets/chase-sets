@@ -438,6 +438,27 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
 
 export type DiscoveryCategoryHost = Awaited<ReturnType<typeof startDiscoveryCategoryHost>>;
 
+/** A host run call at least this long is logged with its duration. */
+export const SLOW_HOST_PASS_MS = 10_000;
+
+/**
+ * Logs host run calls that failed, threw or took at least SLOW_HOST_PASS_MS, so
+ * pass latency on the deployed topology is visible without logging every pass.
+ */
+export function hostPassTimingObserver(logger: HostLogger | undefined, projection: "category" | "search") {
+  if (!logger) return undefined;
+  return (run: Readonly<{ outcome: string; durationMs: number; processed: number }>) => {
+    if (run.outcome !== "failed" && run.outcome !== "error" && run.durationMs < SLOW_HOST_PASS_MS) return;
+    logger.warn(`Discovery ${projection} host pass was slow or did not apply.`, {
+      type: `discovery-${projection}-host.pass_timing`,
+      outcome: run.outcome,
+      // Includes any wait for the fleet-wide host admission.
+      durationMs: Math.round(run.durationMs),
+      processed: run.processed,
+    });
+  };
+}
+
 /** The dispatcher that hands the category group to the native host. */
 export function createDiscoveryCategoryDispatch(
   input: Readonly<{
@@ -445,8 +466,10 @@ export function createDiscoveryCategoryDispatch(
     host: Pick<DiscoveryCategoryHost, "build" | "socket" | "databases">;
     control: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
+    logger?: HostLogger;
   }>,
 ): ProjectionDispatch {
+  const observeRun = hostPassTimingObserver(input.logger, "category");
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_CATEGORY_PROJECTION_BINDING,
@@ -454,6 +477,7 @@ export function createDiscoveryCategoryDispatch(
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases },
     leaseHeld: discoveryCategoryLeaseHeld(input.control),
+    ...(observeRun ? { observeRun } : {}),
   });
 }
 
@@ -468,10 +492,12 @@ export function createDiscoverySearchDispatch(
     host: Pick<DiscoveryCategoryHost, "build" | "search" | "databases">;
     control: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
+    logger?: HostLogger;
   }>,
 ): ProjectionDispatch {
   const search = input.host.search;
   if (!search) throw new Error("Discovery search host not configured.");
+  const observeRun = hostPassTimingObserver(input.logger, "search");
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_SEARCH_PROJECTION_BINDING,
@@ -479,6 +505,7 @@ export function createDiscoverySearchDispatch(
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases, setting: search.setting },
     leaseHeld: projectionLeaseHeld(input.control, DISCOVERY_SEARCH_PROJECTION_BINDING),
+    ...(observeRun ? { observeRun } : {}),
   });
 }
 
@@ -921,6 +948,7 @@ export async function startDiscoveryCategoryNative(
       host,
       control: input.control,
       admission,
+      logger: input.logger,
     });
     // Decide at boot, not on every later pass, whether the host can verify its
     // bindings (wrong URLs, missing CA, a privileged role).
@@ -934,6 +962,7 @@ export async function startDiscoveryCategoryNative(
         host,
         control: input.control,
         admission,
+        logger: input.logger,
       });
       return { state: "native", host, dispatch, searchDispatch };
     } catch {

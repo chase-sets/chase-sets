@@ -152,7 +152,7 @@ After each staging deploy that changes it, check by hand:
 
 1. Logs carry no `discovery-search-host.boot_refused`, `pass_unconfirmed` or `drain_unconfirmed`. A `boot_refused` means the TypeScript runner kept search while category stays native; treat it as a failed smoke.
 2. In the control database the `discovery-search-item-projection` status snapshot is owned by a `native-search-…` owner, and the search checkpoint keeps advancing with the category checkpoint.
-3. Pass durations stay well inside the host's 75 s pass limit, including pages that start a large cascade.
+3. Pass durations stay well inside the runner's 40 s pass deadline, including pages that start a large cascade. The worker logs `discovery-search-host.pass_timing` (and `discovery-category-host.pass_timing`) with `durationMs`, `outcome` and `processed` for every host run that takes 10 s or more, fails or throws; the duration includes any wait for the host admission. A `failed` outcome near 40 s means a page exceeded the deadline: hand search back and size the deadline or cascade split before re-enabling.
 
 Hand search back with `WORKER_DISCOVERY_SEARCH_HOST=off` (the category host stays native), as for the category host above. While search is native the worker refuses search rebuilds; hand back before rebuilding.
 
