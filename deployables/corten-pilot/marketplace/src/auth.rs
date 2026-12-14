@@ -569,7 +569,7 @@ pub struct Shipper(pub Viewer);
 
 impl Identify<Shared> for Shipper {
     async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
-        // Read-only pick selection and package review also post. The handler and API
+        // Choosing orders, searching and paging a pick list also post. The handler and API
         // require fulfillment.manage separately before accepting count updates.
         let permission = if parts.method.is_safe() || parts.uri.path() == crate::app::url::PickList::PATH {
             FULFILLMENT_VIEW

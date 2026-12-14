@@ -31,8 +31,7 @@ it("keeps hostile headers and raw exceptions out of recorder inputs, responses a
           ],
         };
       if (sql.includes("SET last_used_at")) return { rows: [{ id: provenance.grantId } as Row] };
-      if (sql.startsWith("SELECT pg_try_advisory_lock")) return { rows: [{ locked: true } as Row] };
-      if (sql.startsWith("SELECT pg_advisory_unlock")) return { rows: [{ unlocked: true } as Row] };
+      if (sql.startsWith("SELECT pg_try_advisory_xact_lock")) return { rows: [{ locked: true } as Row] };
       return { rows: [] };
     },
     release() {},

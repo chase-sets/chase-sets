@@ -229,6 +229,9 @@ export function createInMemoryObservationStore() {
       commands.push(input);
       return { state: {} as never, version: 1, newEvents: [{} as never], storedEvents: [] };
     },
+    // Posts write mappings on their transaction. The store has one, so this reads the current
+    // port at call time and tests that replace the handler still apply.
+    providerScopeMappingCommandHandlerInTransaction: () => (input) => ports.providerScopeMappingCommandHandler(input),
     referenceRecordCommandHandler: async () => {
       throw new Error("operator-extension posts never accept a Reference Record proposal");
     },

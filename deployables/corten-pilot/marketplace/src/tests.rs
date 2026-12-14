@@ -17926,6 +17926,38 @@ async fn a_password_starts_the_session_and_goes_back_to_the_pilot_or_marketplace
     }
 }
 
+/// An agent's OAuth authorize sends a signed-out user here with its path
+/// ([chase-sets/chase-sets#12556](https://github.com/chase-sets/chase-sets/issues/12556)): Google and
+/// a password both go back to it, so the user reaches the consent page. An absolute address is not a
+/// path on this site, so it goes to the account page instead.
+#[tokio::test]
+async fn sign_in_goes_back_to_an_agents_authorize() {
+    let pilot = Pilot::new().await;
+    let authorize = "/ucp/oauth/authorize?response_type=code&client_id=cli_1&redirect_uri=https%3A%2F%2Fagent.example%2Fcb\
+        &scope=catalog%3Aread&state=st_1&code_challenge=abc&code_challenge_method=S256";
+    let encode = |text: &str| percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let google_return = |html: &str| {
+        let start = r#"href="/api/auth/social/google/start?journey=sign-in&amp;returnTo="#;
+        let tail = &html[html.find(start).unwrap_or_else(|| panic!("a Google link: {html}")) + start.len()..];
+        percent_encoding::percent_decode_str(&tail[..tail.find('"').unwrap()]).decode_utf8().unwrap().into_owned()
+    };
+    let sign_in = format!("/sign-in?returnTo={}", encode(authorize));
+
+    let (status, _, html) = pilot.send(get(&sign_in, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(google_return(&html), authorize, "Google comes back to it");
+    assert!(html.contains(&format!(r#"name="returnTo" value="{}""#, authorize.replace('&', "&amp;"))), "{html}");
+
+    let body = "intent=password&email=collector%40example.test&password=right";
+    let (status, headers, _) = pilot.send(sign_in_post(&sign_in, None, body)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], authorize, "a password comes back to it");
+
+    let absolute = format!("https://marketplace.example{authorize}");
+    let (_, _, html) = pilot.send(get(&format!("/sign-in?returnTo={}", encode(&absolute)), None)).await;
+    assert_eq!(google_return(&html), "/account");
+}
+
 #[tokio::test]
 async fn a_token_a_cookie_cannot_carry_is_the_apis_mistake_not_a_panic() {
     let pilot = Pilot::new().await;
