@@ -140,10 +140,10 @@ async function scheduleConnection(
   if (paired.rows.length !== 1) return false;
   const admission = resolveConnectionExecutionAdmission(input.registry, connection);
   if (admission.kind !== "claimed") return false;
-  const hold = await dependencies.readAdditionalOutboundHold({
-    connectionId: input.connectionId,
-    providerIdentity: admission.providerIdentity,
-  });
+  const hold = await dependencies.readAdditionalOutboundHold(
+    { connectionId: input.connectionId, providerIdentity: admission.providerIdentity },
+    db,
+  );
   assertAdditionalOutboundHold(hold);
   if (hold.held) return false;
   const schedules = await db.query<ScheduleRow>(

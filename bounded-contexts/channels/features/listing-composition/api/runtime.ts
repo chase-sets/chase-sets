@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -73,11 +74,12 @@ import {
 
 export type ChannelListingCompositionRuntimeDeps = Readonly<{
   eventStore: EventStore;
-  transactionalEventStore?: Pick<PostgresEventStore, "appendToStreamInTransaction">;
+  transactionalEventStore?: Pick<PostgresEventStore, "appendToStreamInTransaction" | "readStreamInTransaction">;
   db: PgQueryable;
   profiles: ChannelCompositionProfileRegistry;
   listingIdDigest?: ChannelListingIdDigest;
-  resolveChannelStockAllocationBufferPolicy?: () => Promise<ChannelStockAllocationBufferPolicyValue>;
+  /** Reads through `db`, which is the caller's transaction when one is open. */
+  resolveChannelStockAllocationBufferPolicy?: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
 }>;
 
 export interface ChannelListingCompositionServices {
@@ -434,7 +436,18 @@ export function createChannelListingCompositionRuntime(
       }
       const transactionalEventStore = deps.transactionalEventStore;
       if (!transactionalEventStore) throw new Error("The transaction-bound event store is not installed.");
-      const loaded = await linkRepository.load(linkStreamId(input.channelListingId));
+      // Read the Link through the caller's transaction: a pool read would wait on Channels' size-1 pool.
+      const linkEvents = await readCompleteStream(
+        { readStream: (read) => transactionalEventStore.readStreamInTransaction(db, read) },
+        { streamId: linkStreamId(input.channelListingId) },
+      );
+      const loaded = {
+        state: linkEvents.reduce(
+          (state, event) => evolveChannelListing(state, channelListingEventCodec.decode(event)),
+          initialChannelListingAggregateState,
+        ),
+        version: linkEvents.at(-1)?.streamVersion ?? 0,
+      };
       const decision = decideChannelListingPublicationOutcome(loaded.state, input);
       if (decision.kind === "refused") return decision;
       if (!(await reservePublicationOperation(db, input))) {
@@ -550,7 +563,7 @@ export function createChannelListingCompositionRuntime(
         buffer: await (
           deps.resolveChannelStockAllocationBufferPolicy ??
           (async () => CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK)
-        )(),
+        )(deps.db),
       }),
     readChannelListingProviderProductReferences: (input) => readChannelListingProviderProductReferences(deps.db, input),
     readChannelMappingReviewQueue: (input) => readChannelMappingReviewQueue(deps.db, input),

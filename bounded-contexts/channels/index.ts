@@ -101,7 +101,12 @@ import {
   defineBoundedContextModule,
   type BcContextManifest,
 } from "@chase-sets/bounded-context-module";
-import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
@@ -162,6 +167,9 @@ import {
 import { buildChannelListingStateProjectionHandlers } from "./features/listing-composition/read-model/state-projection";
 import { buildTcgplayerCsvProjectionHandlers } from "./features/tcgplayer-csv/read-model/projection";
 import { channelProviderRegistry } from "./features/publication-port/api/registry";
+import { createPolicyCache } from "@chase-sets/platform-policy/cache";
+import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
+import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { createOutboundSyncRuntime } from "./features/outbound-sync/api/runtime";
 import { outboundOperationBudgetPolicy } from "./features/outbound-sync/domain/policy";
@@ -360,7 +368,13 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       beforeConnectionLock: ebayConnection.beforeConnectionLock,
       disconnectEffect: ebayConnection.disconnectEffect,
     });
-    const policies = createPolicyRuntime({ eventStore, db: pool });
+    const policyCache = createPolicyCache();
+    const policies = createPolicyRuntime({ eventStore, db: pool, cache: policyCache });
+    // A caller holding a Channels transaction resolves through it: a cache miss on the pool would wait on a size-1 pool.
+    const resolveChannelPolicy = <Value>(definition: PolicyDefinition<Value>, transaction?: PgQueryable) =>
+      (transaction ? createPolicyResolver({ db: transaction, cache: policyCache }) : policies).resolvePolicy(
+        definition,
+      );
     const storageLocationAuthority: ChannelStorageLocationAuthorityResolver = {
       resolve: async (input) => {
         try {
@@ -392,22 +406,24 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       },
     );
     const compositionProfiles = createChannelCompositionProfileRegistry(tcgplayerCompositionProfiles);
-    const readChannelHealthHold =
+    // A caller holding a Channels transaction passes it: a second checkout would wait on a size-1 pool.
+    const readChannelHealthHold: (connectionId: string, transaction?: PgQueryable) => Promise<boolean> =
       ports.readChannelHealthHold ??
-      (async (connectionId: string) => {
-        const connection = await readReconciliationConnection(pool, connectionId);
+      (async (connectionId, transaction) => {
+        const connection = await readReconciliationConnection(transaction ?? pool, connectionId);
         if (!connection) return true;
-        return (await connectionHealth.readConnectionHealth({ connectionId, accountId: connection.accountId }))
-          .systemPaused;
+        return (
+          await connectionHealth.readConnectionHealth({ connectionId, accountId: connection.accountId }, transaction)
+        ).systemPaused;
       });
     const listingComposition = createChannelListingCompositionRuntime({
       eventStore,
       transactionalEventStore: eventStore,
       db: pool,
       profiles: compositionProfiles,
-      resolveChannelStockAllocationBufferPolicy: () =>
+      resolveChannelStockAllocationBufferPolicy: (db) =>
         resolveChannelStockAllocationBufferPolicy(
-          async () => (await policies.resolvePolicy(channelStockAllocationBufferPolicy)).value,
+          async () => (await resolveChannelPolicy(channelStockAllocationBufferPolicy, db)).value,
         ),
     });
     const outboundSync = createOutboundSyncRuntime(
@@ -418,22 +434,22 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         claimedReservationRunSettlement: createTcgplayerClaimedReservationRunSettlementPort(eventStore),
         orderPull: {
           resolveAuthority: ports.resolveTcgplayerOrderPullAuthority ?? (async () => null),
-          resolveConnectorPolicy: async () =>
-            decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
+          resolveConnectorPolicy: async (transaction) =>
+            decodeConnectorPolicy((await resolveChannelPolicy(connectorTransportPolicy, transaction)).value),
         },
         liveExport: {
           resolveConnectorPolicy: async () =>
             decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
         },
-        readAdditionalOutboundHold: async ({ connectionId, providerIdentity }) => {
+        readAdditionalOutboundHold: async ({ connectionId, providerIdentity }, db) => {
           let killSwitch = null;
           try {
-            killSwitch = (await policies.resolvePolicy(channelOutboundKillSwitchPolicy)).value;
+            killSwitch = (await resolveChannelPolicy(channelOutboundKillSwitchPolicy, db)).value;
           } catch {
             // A policy this process never loaded and cannot read fails closed as an operator hold.
           }
           const sources: ("health" | "operator-kill")[] = [];
-          if (await readChannelHealthHold(connectionId)) sources.push("health");
+          if (await readChannelHealthHold(connectionId, db)) sources.push("health");
           if (
             killSwitch === null ||
             killSwitch.heldConnectionIds.includes(connectionId) ||

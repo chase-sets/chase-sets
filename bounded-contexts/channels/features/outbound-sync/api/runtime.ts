@@ -139,12 +139,15 @@ export function createOutboundSyncRuntime(
       return batch.configurationBlocked + batch.claims.length;
     },
 
-    reportClaimedOperationOutcomes: async (input: {
-      reservationId: string;
-      claimant: ClaimedOperationClaimant;
-      outcomes: readonly ClaimedSubjectOutcome[];
-      runSettlement?: ClaimedReservationRunSettlement;
-    }): Promise<void> => {
+    reportClaimedOperationOutcomes: async (
+      input: {
+        reservationId: string;
+        claimant: ClaimedOperationClaimant;
+        outcomes: readonly ClaimedSubjectOutcome[];
+        runSettlement?: ClaimedReservationRunSettlement;
+      },
+      transaction?: PgQueryable,
+    ): Promise<void> => {
       if (!dependencies.recordOutcome) {
         throw new OutboundSyncError("invalid-input", "The canonical publication outcome writer is not bound.");
       }
@@ -159,7 +162,7 @@ export function createOutboundSyncRuntime(
       if (input.runSettlement && listingOutcomes.length !== input.outcomes.length) {
         throw new OutboundSyncError("invalid-input", "Order-pull outcomes never bind a run settlement.");
       }
-      await withPgTransaction(dependencies.db, async (db) => {
+      const settle = async (db: PgQueryable): Promise<void> => {
         const receipt = await db.query<{
           claimant: unknown;
           outcomes: unknown;
@@ -337,7 +340,8 @@ export function createOutboundSyncRuntime(
           input.runSettlement,
           currentInstant,
         );
-      });
+      };
+      await (transaction ? settle(transaction) : withPgTransaction(dependencies.db, settle));
     },
 
     recoverExpiredClaimedOperations: async (): Promise<number> => {
@@ -693,10 +697,10 @@ async function claimNextInlineBatch(
         continue;
       }
       if (admission.kind !== "inline") continue;
-      const additionalHold = await dependencies.readAdditionalOutboundHold({
-        connectionId: connection.connectionId,
-        providerIdentity: admission.providerIdentity,
-      });
+      const additionalHold = await dependencies.readAdditionalOutboundHold(
+        { connectionId: connection.connectionId, providerIdentity: admission.providerIdentity },
+        db,
+      );
       assertAdditionalOutboundHold(additionalHold);
       if (additionalHold.held) continue;
       const resolved = resolveOutboundOperationBudget(

@@ -215,10 +215,10 @@ async function scheduleConnectionPull(
   if (paired.rows.length !== 1) return false;
   const admission = resolveConnectionExecutionAdmission(input.registry, connection);
   if (admission.kind !== "claimed") return false;
-  const hold = await dependencies.readAdditionalOutboundHold({
-    connectionId: connection.connectionId,
-    providerIdentity: admission.providerIdentity,
-  });
+  const hold = await dependencies.readAdditionalOutboundHold(
+    { connectionId: connection.connectionId, providerIdentity: admission.providerIdentity },
+    db,
+  );
   assertAdditionalOutboundHold(hold);
   if (hold.held) return false;
   const schedule = await db.query<ScheduleRow>(
@@ -600,7 +600,7 @@ export async function settleOrderPullMember(
       !sameSelector(budget.authority.selector, checkpoint.selector)
     )
       throw new OutboundSyncError("stale-fence");
-    const cadence = decodeCadence(await dependencies.orderPull!.resolveConnectorPolicy());
+    const cadence = decodeCadence(await dependencies.orderPull!.resolveConnectorPolicy(db));
     if (budget.bounds.budgetMs + ORDER_PULL_LEASE_MARGIN_MS >= cadence.leaseMs)
       throw new OutboundSyncError("invalid-input", "Continuation cannot fit fresh lease.");
     generation++;
