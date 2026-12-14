@@ -90,6 +90,13 @@ describe("fulfillment shipment schema", () => {
           expect.stringContaining("CREATE UNLOGGED TABLE IF NOT EXISTS fulfillment_shipment_conflict_pages"),
         ],
       }),
+      expect.objectContaining({
+        migrationId: "20261214_fulfillment_channel_pick_summary",
+        statements: [
+          expect.stringContaining("ADD COLUMN IF NOT EXISTS pick_summary jsonb"),
+          expect.stringContaining("SET pick_summary=jsonb_build_object"),
+        ],
+      }),
     ]);
   });
 
