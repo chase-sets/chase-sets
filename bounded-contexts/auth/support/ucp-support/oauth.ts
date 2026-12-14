@@ -325,9 +325,11 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       ? marketplaceUrl.origin
       : undefined;
 
+  // The continuation stays a path: sign-in only returns to paths on its own site, and the
+  // marketplace ingress sends its /ucp/oauth/authorize to this API.
   function signInLocation(request: Request, authorizeUrl: URL) {
     const origin = marketplaceOrigin && marketplaceOrigin !== requestOrigin(request) ? marketplaceOrigin : "";
-    const returnTo = `${origin}${authorizeUrl.pathname}${authorizeUrl.search}`;
+    const returnTo = `${authorizeUrl.pathname}${authorizeUrl.search}`;
     return `${origin}/sign-in?${new URLSearchParams({ returnTo })}`;
   }
 
