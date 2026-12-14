@@ -71,6 +71,20 @@ function leaseDb(
 
 const options = { table: "synthetic_leases", key: "synthetic-key", ttlMs: 30_000 } as const;
 
+// Runs each statement through a fenced pool and returns those that ran in a fenced transaction.
+async function fencedStatements(lease: ReturnType<typeof leaseDb>, statements: readonly string[]) {
+  const fenced: string[] = [];
+  await tryWithRowLease(lease.db, options, async (held) => {
+    const pool = held.fencedPool(lease.pool);
+    for (const sql of statements) {
+      const before = lease.statements.length;
+      await pool.query(sql);
+      if (lease.kinds().slice(before).includes("BEGIN")) fenced.push(sql);
+    }
+  });
+  return fenced;
+}
+
 describe("row leases", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
@@ -276,7 +290,7 @@ describe("row leases", () => {
       "ROLLBACK",
       "DELETE",
     ]);
-    expect(lease.statements[5]!.sql).toContain("pg_try_advisory_xact_lock(");
+    expect(lease.statements[5]!.sql).toContain("pg_try_advisory_xact_lock_shared(");
     expect(lease.release).toHaveBeenCalledTimes(2);
   });
 
@@ -305,12 +319,37 @@ describe("row leases", () => {
       "UPDATE t SET a = 1",
       "CALL synthetic_write()",
     ];
-    await tryWithRowLease(lease.db, options, async (held) => {
-      const fenced = held.fencedPool(lease.pool);
-      for (const sql of [...reads, ...writes]) await fenced.query(sql);
-    });
-    expect(lease.kinds().filter((kind) => kind === "BEGIN")).toHaveLength(writes.length);
+    expect(await fencedStatements(lease, [...reads, ...writes])).toEqual(writes);
     expect(lease.kinds().filter((kind) => kind === "COMMIT")).toHaveLength(writes.length);
+  });
+
+  it("fences a function call that a comment, qualifier, quote or non-ASCII name separates from its parenthesis", async () => {
+    const lease = leaseDb();
+    const reads = [
+      "SELECT a FROM t JOIN (SELECT b FROM u) v ON (true)",
+      "WITH x AS MATERIALIZED (VALUES (1)) SELECT * FROM x",
+      "SELECT a FROM t WHERE b = -($1) OR b >= ($2)",
+    ];
+    const writes = [
+      "SELECT pg_advisory_lock /* x */ (1)",
+      "SELECT pg_advisory_lock/**/(1)",
+      "SELECT pg_advisory_lock /* outer /* nested */ still outer */ (1)",
+      "SELECT pg_advisory_lock -- x\n(1)",
+      "SELECT pg_advisory_lock--x\r\n(1)",
+      "WITH x AS (SELECT pg_advisory_lock /* x */ (1)) SELECT * FROM x",
+      "SELECT a FROM t WHERE b = synthetic_writer/* x */($1)",
+      "SELECT /* harmless */ a FROM t",
+      "SELECT a FROM t -- trailing",
+      "SELECT pg_advisory_lock\n\t(1)",
+      "SELECT pg_catalog.pg_advisory_lock(1)",
+      'SELECT "pg_advisory_lock" (1)',
+      'SELECT U&"pg_advisory_lock"(1)',
+      "SELECT synthetic_writé(1)",
+      "SELECT a FROM t WHERE b = join($1)",
+      "SELECT a FROM t WHERE b = materialized ($1)",
+      "SELECT a FROM t WHERE b = 1+synthetic_writer($1)",
+    ];
+    expect(await fencedStatements(lease, [...reads, ...writes])).toEqual(writes);
   });
 
   it("waits for a held lease and runs once the holder releases it", async () => {
