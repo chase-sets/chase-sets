@@ -11,10 +11,13 @@ function leaseDb(
     release?: "ok" | "fail";
     acquireMs?: number;
     legacyFree?: boolean;
+    // The next UPDATE succeeds on the server, but its response arrives this much later.
+    delayNextUpdateMs?: number;
   }> = {},
 ) {
   const statements: Statement[] = [];
   let holder: string | null = null;
+  let delayNextUpdateMs = options.delayNextUpdateMs;
   const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
     statements.push({ sql, values });
     if (sql.includes("INSERT INTO")) {
@@ -25,6 +28,12 @@ function leaseDb(
     }
     if (sql.includes("FOR SHARE")) return { rows: holder === values[1] ? [{ owned: 1 }] : [] };
     if (sql.includes("pg_try_advisory_xact_lock")) return { rows: [{ free: options.legacyFree ?? true }] };
+    if (sql.includes("UPDATE") && delayNextUpdateMs !== undefined && holder === values[1]) {
+      const delayMs = delayNextUpdateMs;
+      delayNextUpdateMs = undefined;
+      vi.advanceTimersByTime(delayMs);
+      return { rows: [{ holder_id: values[1] }] };
+    }
     if (sql.includes("UPDATE")) {
       if (options.renew === "fail") throw new Error("synthetic renewal failure");
       if (options.renew === "refuse" || holder !== values[1]) return { rows: [] };
@@ -201,6 +210,29 @@ describe("row leases", () => {
     expect(lease.holder()).toBe("other-holder");
   });
 
+  it("refuses a confirmation whose successful response arrived after the expiry it set", async () => {
+    // Renewals fail during the delay, so only the confirmation's own deadline can report the loss.
+    const lease = leaseDb({ renew: "fail", delayNextUpdateMs: 30_000 });
+    const remoteEffect = vi.fn();
+    const attempt = tryWithRowLease(lease.db, options, async (held) => {
+      await held.confirm();
+      remoteEffect();
+    });
+    await expect(attempt).rejects.toThrow(RowLeaseLostError);
+    expect(remoteEffect).not.toHaveBeenCalled();
+    expect(lease.kinds()).toEqual(["INSERT", "UPDATE", "UPDATE", "DELETE"]);
+  });
+
+  it("accepts a confirmation whose response arrived before the expiry it set", async () => {
+    const lease = leaseDb({ renew: "fail", delayNextUpdateMs: 29_000 });
+    const remoteEffect = vi.fn();
+    await tryWithRowLease(lease.db, options, async (held) => {
+      await held.confirm();
+      remoteEffect();
+    });
+    expect(remoteEffect).toHaveBeenCalledOnce();
+  });
+
   it("fences a transaction on the held lease row and refuses it after a takeover", async () => {
     const lease = leaseDb();
     await tryWithRowLease(lease.db, options, async (held) => {
@@ -248,17 +280,30 @@ describe("row leases", () => {
     expect(lease.release).toHaveBeenCalledTimes(2);
   });
 
-  it("passes only plain reads through a fenced pool unfenced", async () => {
+  it("fences every statement through a fenced pool except a narrow set of plain SELECTs", async () => {
     const lease = leaseDb();
-    const reads = ["SELECT updated_at FROM t", "  with x AS (SELECT 1) SELECT * FROM x"];
+    const reads = [
+      "SELECT updated_at FROM t",
+      "  with x AS (SELECT 1) SELECT * FROM x",
+      "WITH x AS MATERIALIZED (SELECT a FROM t) SELECT a FROM x WHERE a IN ($1, $2) AND NOT EXISTS (SELECT 1 FROM u)",
+      "SELECT a FROM t JOIN LATERAL (SELECT b FROM u) v ON (true) WHERE (a = $1 OR a = ANY ($2))",
+    ];
     const writes = [
       "WITH x AS (DELETE FROM t RETURNING 1) SELECT * FROM x",
       "SELECT * FROM t FOR UPDATE",
       "SELECT * FROM t FOR NO KEY UPDATE",
       "SELECT * FROM t FOR SHARE",
-      "SELECT pg_notify('c', 'p')",
+      "SELECT * FROM t FOR KEY SHARE",
+      "SELECT a INTO archived FROM t",
+      "SELECT synthetic_writer($1)",
+      'SELECT "SyntheticWriter"($1)',
+      "SELECT a FROM t WHERE b = synthetic_schema.synthetic_writer($1)",
+      "SELECT count(*) FROM t",
+      "SELECT 1; DELETE FROM t",
+      "SELECT pg_try_advisory_lock(1)",
       "SELECT nextval('s')",
       "UPDATE t SET a = 1",
+      "CALL synthetic_write()",
     ];
     await tryWithRowLease(lease.db, options, async (held) => {
       const fenced = held.fencedPool(lease.pool);

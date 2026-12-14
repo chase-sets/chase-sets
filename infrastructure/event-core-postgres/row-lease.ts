@@ -16,8 +16,10 @@ export type RowLeaseOptions = Readonly<{
   renewIntervalMs?: number;
   /**
    * The key an earlier release passed to `hashtextextended(key, 0)` for a session advisory lock on the same work.
-   * Fenced transactions also try it transaction-scoped and refuse while a worker of that release holds it during a
-   * rolling deploy or rollback.
+   * Fenced transactions also try it transaction-scoped and refuse when it is visibly held. This is best effort, not
+   * exclusion: on a PgBouncer transaction pool the try runs on whichever backend the transaction gets, so it cannot
+   * see a session lock taken on the same backend, and an old worker can take the session lock between two fenced
+   * commits. Callers must keep the guarded effects idempotent for the overlap of one rollout or rollback.
    */
   legacySessionLockKey?: string;
 }>;
@@ -26,20 +28,21 @@ export type RowLease = Readonly<{
   /** Throws `RowLeaseLostError` once another holder may own the key: renewal was refused or its expiry passed. */
   throwIfLost: () => void;
   /**
-   * Renews the lease on the server now and throws `RowLeaseLostError` unless this holder still owns it. Call it
+   * Renews the lease on the server now and throws `RowLeaseLostError` unless this holder still owns it and the
+   * renewal's response arrived before the expiry it set, measured from when the renewal was sent. Call it
    * immediately before each effect outside the database, such as a provider or Marketplace call.
    */
   confirm: () => Promise<void>;
   /**
    * Inside an open transaction, locks this holder's live lease row FOR SHARE, so no other holder can take the lease
-   * over until the transaction ends, and throws `RowLeaseLostError` when this holder no longer owns it or a legacy
-   * session lock holder has the work. The caller must then roll the transaction back.
+   * over until the transaction ends, and throws `RowLeaseLostError` when this holder no longer owns it or the legacy
+   * session lock key is visibly held (see `legacySessionLockKey`). The caller must then roll the transaction back.
    */
   fenceInTransaction: (client: PgQueryable) => Promise<void>;
   /**
    * A pool whose transactions are fenced immediately before COMMIT, after their writes and isolation settings, and
-   * whose single statements, other than plain reads, each run as one fenced transaction. A refused fence rolls the
-   * transaction back.
+   * whose single statements each run as one fenced transaction, except a narrow set of plain SELECTs. A refused
+   * fence rolls the transaction back.
    */
   fencedPool: (pool: PgTransactionalPool) => PgTransactionalPool;
 }>;
@@ -150,12 +153,38 @@ function release(db: PgQueryable, settings: LeaseSettings, holderId: string) {
 }
 
 const transactionCommit = /^\s*(?:commit|end)\s*(?:work|transaction)?\s*;?\s*$/i;
-// A plain read starts with SELECT or WITH and names no data change, row lock, sequence or setting change, and calls
-// no server pg_ function, which covers notifications and advisory locks.
+// Only a narrow allowlist of plain SELECTs skips the fence, so a misclassification can only add a fence. A plain
+// SELECT starts with SELECT or WITH, is one statement, names no data change, INTO or row lock, and calls no function:
+// every word followed by a parenthesis must be a SQL keyword, so even a harmless function call, a function that
+// writes, nextval or a pg_ server function is fenced.
 const readStart = /^\s*(?:select|with)\b/i;
-const writeMarker =
-  /\b(?:insert|update|delete|merge|truncate|nextval|setval|set_config)\b|\bpg_\w+\s*\(|\bfor\s+(?:no\s+key\s+|key\s+)?share\b/i;
-const isPlainRead = (sql: string) => readStart.test(sql) && !writeMarker.test(sql);
+const notPlainRead = /;|\b(?:insert|update|delete|merge|truncate|into|share)\b/i;
+const wordBeforeParenthesis = /(?:([A-Za-z_][\w$]*)|")\s*\(/g;
+const keywordsBeforeParenthesis = new Set([
+  "all",
+  "and",
+  "any",
+  "as",
+  "exists",
+  "from",
+  "in",
+  "join",
+  "lateral",
+  "materialized",
+  "not",
+  "on",
+  "or",
+  "select",
+  "using",
+  "values",
+  "where",
+]);
+const isPlainRead = (sql: string) =>
+  readStart.test(sql) &&
+  !notPlainRead.test(sql) &&
+  [...sql.matchAll(wordBeforeParenthesis)].every(
+    ([, word]) => word !== undefined && keywordsBeforeParenthesis.has(word.toLowerCase()),
+  );
 
 async function hold<T>(
   db: PgQueryable,
@@ -256,6 +285,9 @@ async function hold<T>(
     confirm: async () => {
       throwIfLost();
       await extend();
+      // extend() dates the expiry from before the UPDATE was sent, so a response or resume delayed past it fails here
+      // instead of letting a stale holder start a remote effect after another holder took the lease over.
+      throwIfLost();
     },
     fenceInTransaction: fence,
     fencedPool,
