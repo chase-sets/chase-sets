@@ -28,12 +28,19 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-async function fixture(rows = records) {
+async function fixture(rows = records, invalidTargets = false) {
   calls = [];
   status = 200;
   body = [header.join(","), ...rows].join("\r\n");
   const f = await floorFixture([1], ["read"]);
-  const first = f.claim.operations[0]!;
+  let first = f.claim.operations[0]!;
+  if (invalidTargets && first.payload.kind === "draft") {
+    const payload = {
+      ...first.payload,
+      draft: { ...first.payload.draft, price: { amountMinor: 100, currency: "CAD" } },
+    };
+    first = { ...first, payload, payloadDigest: await browserPayloadDigest(payload) };
+  }
   if (first.payload.kind !== "draft") throw new Error("missing-draft");
   const second = {
     ...first,
@@ -67,6 +74,7 @@ async function fixture(rows = records) {
     earlyWake: false,
     authorityStatus: 200,
     oversizedAuthority: false,
+    reportFailure: false,
     inventoryHold: null as string | null,
     signedIn: false,
   };
@@ -102,10 +110,11 @@ async function fixture(rows = records) {
   };
   const request = vi.fn(async (req: Request) => {
     if (req.url === url) return fetch(req);
+    if (settings.reportFailure && req.url.endsWith("/report")) return new Response(null, { status: 503 });
     if (req.url.endsWith("/claim")) {
       const entry = (await req.clone().json()).providerWindow;
       if (entry) windows.push(entry);
-      else if (settings.inventoryHold)
+      else if (settings.inventoryHold !== null)
         return Response.json(
           { reservation: null, pollWindowSeconds: 120 },
           { headers: { "X-Channel-Inventory-Hold": settings.inventoryHold } },
@@ -170,7 +179,7 @@ describe("automatic Staged reservation preparation", () => {
     f.settings.inventoryHold = "signIn:3";
     expect((await f.run()).stagedHold).toMatchObject({
       heldListings: 3,
-      nextAction: "Sign in to TCGplayer to resume syncing.",
+      nextAction: "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
     });
     f.settings.inventoryHold = "none";
     f.settings.signedIn = true;
@@ -182,6 +191,31 @@ describe("automatic Staged reservation preparation", () => {
       null,
     ]);
     expect(calls).toEqual([]);
+  });
+  it.each(["", "signIn", "signIn:0", "signIn:01", "unknown:1", "signIn:1:extra", "signIn:2147483648", "signIn:1.5"])(
+    "refuses malformed inventory status %j",
+    async (inventory) => {
+      const f = await fixture();
+      f.settings.inventoryHold = inventory;
+      expect((await f.run()).outcome).toBe("protocol-violation");
+      expect(calls).toEqual([]);
+    },
+  );
+  it("reports every invalid target without reading inventory", async () => {
+    const f = await fixture(records, true);
+    expect((await f.run()).stagedHold?.heldListings).toBe(2);
+    expect(
+      JSON.parse(f.reports[0]!).outcomes.map((item: { outcome: { reason: string } }) => item.outcome.reason),
+    ).toEqual(["staged-invalid", "staged-invalid"]);
+    expect(calls).toEqual([]);
+  });
+  it("does not let a restored hold hide an unacknowledged report", async () => {
+    const f = await fixture();
+    f.settings.reportFailure = true;
+    f.members[1]!.externalListingId = null;
+    expect((await f.run()).outcome).toBe("unknown");
+    f.settings.inventoryHold = "signIn:1";
+    expect(await f.run()).toMatchObject({ outcome: "unknown", stagedHold: { heldListings: 1 } });
   });
   it("returns every missing listing after just one export", async () => {
     const f = await fixture(["103,Near Mint,c,1,0,1.00"]);
@@ -251,7 +285,7 @@ describe("automatic Staged reservation preparation", () => {
     expect((await f.run()).stagedHold).toEqual({
       heldListings: 2,
       summary: "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.",
-      nextAction: "Sign in to TCGplayer to resume syncing.",
+      nextAction: "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
     });
     expect(calls).toHaveLength(1);
     expect(f.prepare).not.toHaveBeenCalled();

@@ -690,7 +690,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if uri.path() == "/api/channels/connections/sync/holds" && method == Method::GET {
         return match session {
             "sync_hold" | "orders_down" => Json(json!({ "items": [
-                { "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer to resume syncing." },
+                { "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running." },
                 { "heldListings": 2, "summary": "2 listings on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reviewListings": true },
                 { "heldListings": 1, "summary": "1 listing on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_active" },
                 { "heldListings": 4, "summary": "4 listings on hold. Chase Sets can't create new listings on TCGplayer yet.", "nextAction": "We'll check again for a matching listing. Other listings can sync." }
@@ -8477,7 +8477,7 @@ async fn sales_shows_only_current_inventory_holds_to_channel_viewers_without_hid
     let (_, _, html) = pilot.send(get("/account/sales", Some("sync_hold"))).await;
     let visible = text(&html);
     assert!(visible.contains("TCGplayer inventory All automatic TCGplayer inventory changes are paused."), "{visible}");
-    assert!(visible.contains("Sign in to TCGplayer to resume syncing."), "{visible}");
+    assert!(visible.contains("Sign in to TCGplayer. Automatic retries can take up to 6 hours"), "{visible}");
     let (_, details) = html.split_once("<details").unwrap();
     assert!(text(details).contains("3 more holds 2 listings on hold."), "{details}");
     assert!(details.contains(r#"href="/account/listings""#), "{details}");

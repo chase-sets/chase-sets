@@ -2,7 +2,10 @@ import { connectionWideStagedHolds, type StagedHoldReason } from "./contracts";
 
 const holds = {
   unavailable: ["Chase Sets couldn't check TCGplayer inventory.", "We'll retry automatically."],
-  signIn: ["TCGplayer needs you to sign in.", "Sign in to TCGplayer to resume syncing."],
+  signIn: [
+    "TCGplayer needs you to sign in.",
+    "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
+  ],
   overflow: [
     "Your TCGplayer inventory is larger than Chase Sets can sync automatically yet.",
     "We'll leave your prices and quantities as they are. No action is needed.",

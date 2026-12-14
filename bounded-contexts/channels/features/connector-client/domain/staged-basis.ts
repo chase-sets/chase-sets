@@ -17,7 +17,8 @@ import {
 // schema and independent completeness discriminator, never a count inferred from CSV.
 export type StagedBasisReader = Readonly<{
   url: string;
-  // Only a new, seller-local sign-in event, never a poll of the provider or its credentials.
+  // Fixture only: the released extension has no live sign-in event. A future
+  // qualified adapter may consume a seller-local event, never credentials.
   takeSignInRecovery?(): boolean;
   inspect(headers: Headers): Readonly<{
     connectionId: string;

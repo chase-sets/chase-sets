@@ -227,6 +227,28 @@ describeDb("staged-import-floor-policy-production", () => {
     ]);
     const log = await h.services.outboundSync.readOutboundOperationLog(target);
     expect(log.items.find((item) => item.listingId === "missing")?.rejectionCode).toBeNull();
+    await h.enqueue("again");
+    await h.db.query(
+      `UPDATE channel_outbound_operations SET staged_hold_count=3, last_rejection_code='staged-signIn', next_attempt_at=$1
+       WHERE listing_id='again'`,
+      [new Date(Date.now() + 3600000).toISOString()],
+    );
+    const hint = () =>
+      h.services.connectorFeed.claim(
+        { connectionId: target.connectionId, token: h.token },
+        { capabilities: ["publish"], maxOperations: 0 },
+        () => {},
+        true,
+        true,
+      );
+    await hint();
+    expect((await read())[0]).toMatchObject({ listing_id: "again", staged_hold_count: 3, ready: false });
+    await h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=$1 WHERE pairing_id=$2", [
+      new Date().toISOString(),
+      h.pairingId,
+    ]);
+    await hint();
+    expect((await read())[0]).toMatchObject({ listing_id: "again", staged_hold_count: 0, ready: true });
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();
