@@ -28,6 +28,7 @@ fn require_three_distinct_complete_identities() {
         ("CATALOG_ROLE", "wrong"),
         ("DISCOVERY_SCHEMA", "pg_catalog"),
         ("SOCKET", "relative.sock"),
+        ("SOCKET", "/private/./test.sock"),
         ("MARKER", ""),
     ] {
         assert!(
@@ -75,6 +76,11 @@ fn require_three_distinct_complete_identities() {
         (Some("/private/search.sock"), Some("")),
         (Some("relative.sock"), Some("on")),
         (Some("/private/test.sock"), Some("on")),
+        // Another spelling of the category socket, or any path not in normal form.
+        (Some("/private//test.sock"), Some("on")),
+        (Some("/private/./test.sock"), Some("on")),
+        (Some("/private/x/../test.sock"), Some("on")),
+        (Some("/private/search.sock/"), Some("on")),
     ] {
         assert!(
             with(socket, aliases, false).is_none(),
@@ -320,6 +326,7 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
             stop.notified().await;
             stopping.notify_one();
         },
+        || {},
         &admitted,
     );
     let client = async {
@@ -432,6 +439,7 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
             stop.notified().await;
             stopping.notify_one();
         },
+        || {},
         &admitted,
     );
     let client = async {
@@ -462,4 +470,192 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
         response,
         "applied native-category-test 9223372036854775807 42 1\n"
     );
+}
+
+fn applied(owner: &str, token: i64) -> Outcome {
+    Ok(Some(Applied {
+        owner_id: owner.into(),
+        fencing_token: token,
+        checkpoint: token * 10,
+        processed: 1,
+    }))
+}
+
+/// Serves one socket under the pair's shared stop, as the host does.
+async fn pair_service<F: Future<Output = Outcome>>(
+    listener: UnixListener,
+    verb: &'static str,
+    run: impl Fn() -> F,
+    stopping: watch::Receiver<bool>,
+    stop: Arc<watch::Sender<bool>>,
+    stopped: &Notify,
+) -> Result<(), ()> {
+    serve(
+        listener,
+        verb,
+        Arc::from("fingerprint fixture\n"),
+        run,
+        wait_stop(stopping),
+        || {
+            stop.send_replace(true);
+            stopped.notify_one();
+        },
+        &Notify::new(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
+    let dir = std::env::temp_dir().join(format!("pair-drain-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let (category_path, search_path) = (dir.join("category.sock"), dir.join("search.sock"));
+    let category_listener = UnixListener::bind(&category_path).unwrap();
+    let search_listener = UnixListener::bind(&search_path).unwrap();
+    let (started, release) = (Notify::new(), Notify::new());
+    let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
+    let category_starts = Cell::new(0);
+    let served = serve_both(
+        std::future::pending(),
+        |stopping, stop| {
+            pair_service(
+                category_listener,
+                "category.run",
+                || {
+                    category_starts.set(category_starts.get() + 1);
+                    async {
+                        started.notify_one();
+                        release.notified().await;
+                        applied("category", 1)
+                    }
+                },
+                stopping,
+                stop,
+                &category_stopped,
+            )
+        },
+        Some(|stopping, stop| {
+            pair_service(
+                search_listener,
+                "search.run",
+                || async { Err(Error::Drain) },
+                stopping,
+                stop,
+                &search_stopped,
+            )
+        }),
+    );
+    let client = async {
+        let category = tokio::spawn(send(
+            UnixStream::connect(&category_path).await.unwrap(),
+            "category.run fingerprint fixture\n",
+        ));
+        started.notified().await;
+        let search = send(
+            UnixStream::connect(&search_path).await.unwrap(),
+            "search.run fingerprint fixture\n",
+        )
+        .await;
+        // Category stops admitting at once, while its pass is still in flight.
+        search_stopped.notified().await;
+        category_stopped.notified().await;
+        release.notify_one();
+        (search, category.await.unwrap())
+    };
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(served, client)
+    })
+    .await;
+    fs::remove_dir_all(&dir).unwrap();
+    let ((category, search), (search_reply, category_reply)) = result.unwrap();
+    assert_eq!((category, search), (Ok(()), Err(())));
+    assert_eq!(search_reply, "failed\n");
+    assert_eq!(category_reply, "applied category 1 10 1\n");
+    assert_eq!(category_starts.get(), 1);
+}
+
+#[tokio::test]
+async fn termination_stops_both_services_and_category_alone_serves_without_search() {
+    let dir = std::env::temp_dir().join(format!("pair-term-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let category_listener = UnixListener::bind(dir.join("category.sock")).unwrap();
+    let search_listener = UnixListener::bind(dir.join("search.sock")).unwrap();
+    let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
+    let both = serve_both(
+        async {},
+        |stopping, stop| {
+            pair_service(
+                category_listener,
+                "category.run",
+                || async { applied("category", 1) },
+                stopping,
+                stop,
+                &category_stopped,
+            )
+        },
+        Some(|stopping, stop| {
+            pair_service(
+                search_listener,
+                "search.run",
+                || async { applied("search", 1) },
+                stopping,
+                stop,
+                &search_stopped,
+            )
+        }),
+    );
+    assert_eq!(
+        timeout(Duration::from_secs(5), both).await.unwrap(),
+        (Ok(()), Ok(()))
+    );
+    let alone = UnixListener::bind(dir.join("alone.sock")).unwrap();
+    let alone_stopped = Notify::new();
+    let none = None::<
+        fn(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> std::future::Ready<Result<(), ()>>,
+    >;
+    let single = serve_both(
+        async {},
+        |stopping, stop| {
+            pair_service(
+                alone,
+                "category.run",
+                || async { applied("category", 1) },
+                stopping,
+                stop,
+                &alone_stopped,
+            )
+        },
+        none,
+    );
+    assert_eq!(
+        timeout(Duration::from_secs(5), single).await.unwrap(),
+        (Ok(()), Ok(()))
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_search_bind_removes_the_category_socket() {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = std::env::temp_dir().join(format!("pair-bind-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let (category, search) = (dir.join("category.sock"), dir.join("search.sock"));
+    // Another process still holds the search name.
+    let (_held, held) = bind_private(&search).unwrap();
+    assert!(bind_both(&category, Some(&search)).is_err());
+    assert!(!category.exists());
+    assert!(search.exists());
+    remove_bound(&search, &held).unwrap();
+    let ((_listener, bound), Some((_search_listener, search_bound))) =
+        bind_both(&category, Some(&search)).unwrap()
+    else {
+        panic!("both sockets bind");
+    };
+    remove_bound(&category, &bound).unwrap();
+    remove_bound(&search, &search_bound).unwrap();
+    let ((_listener, bound), None) = bind_both(&category, None).unwrap() else {
+        panic!("category binds alone");
+    };
+    remove_bound(&category, &bound).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

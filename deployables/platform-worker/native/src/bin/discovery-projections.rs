@@ -133,6 +133,7 @@ async fn serve<F: Future<Output = Outcome>>(
     fingerprint: Arc<str>,
     run: impl Fn() -> F,
     shutdown: impl Future<Output = ()>,
+    on_stop: impl Fn(),
     #[cfg(test)] admitted: &tokio::sync::Notify,
 ) -> Result<(), ()> {
     let mut clients = JoinSet::new();
@@ -141,9 +142,15 @@ async fn serve<F: Future<Output = Outcome>>(
     let mut flight: Option<std::pin::Pin<Box<F>>> = None;
     let mut shutdown = std::pin::pin!(shutdown);
     let mut stopped = false;
+    let mut signalled = false;
     let mut status = Ok(());
     loop {
         if stopped {
+            // Tell the host the moment this service stops, before it drains.
+            if !signalled {
+                signalled = true;
+                on_stop();
+            }
             if flight.is_none() {
                 next.append(&mut waiters);
             }
@@ -258,6 +265,67 @@ fn owner_id(projection: &str) -> Result<String, ()> {
     ))
 }
 
+/// The outer deadline for one fenced pass. The runners' own connect, lease and
+/// pass deadlines fire first; reaching this one counts as an uncertain drain.
+const PASS_LIMIT: Duration = Duration::from_secs(75);
+
+type Bound = (UnixListener, Metadata);
+
+/// Binds the category socket and, when configured, the search socket. If the
+/// search bind fails, the category socket is removed again: the host serves
+/// both or neither.
+fn bind_both(category: &Path, search: Option<&Path>) -> Result<(Bound, Option<Bound>), ()> {
+    let (listener, bound) = bind_private(category)?;
+    let Some(search) = search else {
+        return Ok(((listener, bound), None));
+    };
+    match bind_private(search) {
+        Ok(search) => Ok(((listener, bound), Some(search))),
+        Err(()) => {
+            drop(listener);
+            let _ = remove_bound(category, &bound);
+            Err(())
+        }
+    }
+}
+
+async fn wait_stop(mut stopping: watch::Receiver<bool>) {
+    let _ = stopping.wait_for(|stopped| *stopped).await;
+}
+
+/// Runs the category service and, when configured, the search service until
+/// termination. Either service stopping (termination, or an uncertain drain or
+/// release) stops the other at once, so the worker restarts the whole host,
+/// never half of it. A pass already in flight still drains.
+async fn serve_both<C, S>(
+    terminated: impl Future<Output = ()>,
+    category: impl FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> C,
+    search: Option<impl FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> S>,
+) -> (Result<(), ()>, Result<(), ()>)
+where
+    C: Future<Output = Result<(), ()>>,
+    S: Future<Output = Result<(), ()>>,
+{
+    let (stop, stopping) = watch::channel(false);
+    let stop = Arc::new(stop);
+    let terminate = async {
+        tokio::select! {
+            () = terminated => {}
+            () = wait_stop(stopping.clone()) => {}
+        }
+        stop.send_replace(true);
+    };
+    let category = category(stopping.clone(), stop.clone());
+    let search = async {
+        match search {
+            Some(search) => search(stopping.clone(), stop.clone()).await,
+            None => Ok(()),
+        }
+    };
+    let ((), category, search) = tokio::join!(terminate, category, search);
+    (category, search)
+}
+
 /// The search service's socket, attested fingerprint, owner and alias setting.
 struct SearchHost<'a> {
     path: &'a Path,
@@ -306,81 +374,76 @@ async fn host() -> Result<(), ()> {
         _ = term.recv() => return Ok(()),
         result = config.verify() => result?,
     }
-    let (listener, bound) = bind_private(path)?;
-    let (search_listener, search_bound) = match &search_host {
+    let config = &config;
+    let (category_socket, search_socket) =
+        bind_both(path, search_host.as_ref().map(|host| host.path))?;
+    let (listener, bound) = category_socket;
+    let search_service =
+        search_host
+            .as_ref()
+            .zip(search_socket)
+            .map(|(host, (listener, bound))| {
+                let service = move |stopping: watch::Receiver<bool>,
+                                    stop: Arc<watch::Sender<bool>>| async move {
+                    serve(
+                        listener,
+                        "search.run",
+                        host.attested.clone(),
+                        || async {
+                            timeout(
+                                PASS_LIMIT,
+                                search::run_fenced(
+                                    config.search_endpoints(),
+                                    &host.owner,
+                                    host.aliases,
+                                ),
+                            )
+                            .await
+                            .unwrap_or(Err(Error::Drain))
+                        },
+                        wait_stop(stopping),
+                        || {
+                            stop.send_replace(true);
+                        },
+                        #[cfg(test)]
+                        &tokio::sync::Notify::new(),
+                    )
+                    .await
+                };
+                (service, host.path, bound)
+            });
+    let (search_service, search_path) = match search_service {
         None => (None, None),
-        Some(host) => match bind_private(host.path) {
-            Ok((listener, bound)) => (Some(listener), Some(bound)),
-            Err(()) => {
-                let _ = remove_bound(path, &bound);
-                return Err(());
-            }
+        Some((service, path, bound)) => (Some(service), Some((path, bound))),
+    };
+    let (category, searching) = serve_both(
+        async {
+            let _ = term.recv().await;
         },
-    };
-    // Either service stopping (termination, or an uncertain drain or release)
-    // stops the other, so the worker restarts the whole host, never half of it.
-    let (stop, stopped) = watch::channel(false);
-    let stopping = |mut rx: watch::Receiver<bool>| async move {
-        let _ = rx.wait_for(|stopped| *stopped).await;
-    };
-    let terminate = async {
-        tokio::select! {
-            _ = term.recv() => {}
-            () = stopping(stopped.clone()) => {}
-        }
-        stop.send_replace(true);
-    };
-    let category = async {
-        let result = serve(
-            listener,
-            "category.run",
-            attested,
-            || async {
-                timeout(
-                    Duration::from_secs(75),
-                    postgres::run_fenced(config.endpoints(), &owner),
-                )
-                .await
-                .unwrap_or(Err(Error::Drain))
-            },
-            stopping(stopped.clone()),
-            #[cfg(test)]
-            &tokio::sync::Notify::new(),
-        )
-        .await;
-        stop.send_replace(true);
-        result
-    };
-    let searching = async {
-        let (Some(host), Some(listener)) = (&search_host, search_listener) else {
-            return Ok(());
-        };
-        let result = serve(
-            listener,
-            "search.run",
-            host.attested.clone(),
-            || async {
-                timeout(
-                    Duration::from_secs(75),
-                    search::run_fenced(config.search_endpoints(), &host.owner, host.aliases),
-                )
-                .await
-                .unwrap_or(Err(Error::Drain))
-            },
-            stopping(stopped.clone()),
-            #[cfg(test)]
-            &tokio::sync::Notify::new(),
-        )
-        .await;
-        stop.send_replace(true);
-        result
-    };
-    let ((), category, searching) = tokio::join!(terminate, category, searching);
+        |stopping, stop| async move {
+            serve(
+                listener,
+                "category.run",
+                attested,
+                || async {
+                    timeout(PASS_LIMIT, postgres::run_fenced(config.endpoints(), &owner))
+                        .await
+                        .unwrap_or(Err(Error::Drain))
+                },
+                wait_stop(stopping),
+                || {
+                    stop.send_replace(true);
+                },
+                #[cfg(test)]
+                &tokio::sync::Notify::new(),
+            )
+            .await
+        },
+        search_service,
+    )
+    .await;
     let removed = remove_bound(path, &bound);
-    let search_removed = match (&search_host, &search_bound) {
-        (Some(host), Some(bound)) => remove_bound(host.path, bound),
-        _ => Ok(()),
-    };
+    let search_removed = search_path.map_or(Ok(()), |(path, bound)| remove_bound(path, &bound));
     removed.and(search_removed).and(category).and(searching)
 }
 

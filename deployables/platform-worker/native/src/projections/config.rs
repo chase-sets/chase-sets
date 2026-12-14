@@ -1,6 +1,9 @@
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Component, Path, PathBuf},
+    time::Duration,
+};
 use tokio::time::{sleep, timeout};
 use url::Url;
 
@@ -39,8 +42,16 @@ pub struct Config {
     comment: Option<String>,
 }
 
+/// An absolute socket path in normal form (no `.`, `..`, repeated or trailing
+/// separators), so two distinct strings never name the same socket.
 fn socket_path(socket: &str) -> bool {
-    Path::new(socket).is_absolute() && socket.len() <= 107
+    let path = Path::new(socket);
+    path.is_absolute()
+        && socket.len() <= 107
+        && path
+            .components()
+            .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+        && path.components().collect::<PathBuf>().as_os_str() == socket
 }
 
 fn identifier(s: &str) -> bool {
