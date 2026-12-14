@@ -1,4 +1,8 @@
-import { tcgplayerLanguageCode, type TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
+import {
+  tcgplayerLanguageCode,
+  tcgplayerLanguageVocabulary,
+  type TcgplayerSkuFacts,
+} from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import {
   createInventoryProductDescriptor,
   getOrderedDimensions,
@@ -45,6 +49,8 @@ export type ChannelSkuResolution =
       question: ChannelSkuQuestion;
       catalogItemId: string;
       dimensionId: string;
+      /** The only options the seller may pick, in Catalog order: each one is still consistent with the facts. */
+      optionIds: readonly string[];
       selectedOptions: readonly InventorySelectedOptionEntry[];
     }>
   | Readonly<{ kind: "excluded"; reason: ChannelSkuExclusion }>;
@@ -70,6 +76,19 @@ const printingSynonyms: Readonly<Record<string, readonly string[]>> = {
   holofoil: ["holofoil", "holo", "foil"],
   foil: ["foil", "holofoil"],
   reverseholofoil: ["reverse-holofoil", "reverse-holo"],
+};
+function vocabulary(synonyms: Readonly<Record<string, readonly string[]>>): ReadonlySet<string> {
+  return new Set([...Object.keys(synonyms), ...Object.values(synonyms).flat()].map(key));
+}
+/**
+ * Values whose meaning is known. A known fact that matches no option of the Catalog Item is a
+ * value the item does not carry, so the SKU is held out; a seller cannot relabel it. An option
+ * named by a known value is never a plausible answer for some other, unknown fact.
+ */
+const knownValues: Readonly<Record<FactDimension, ReadonlySet<string>>> = {
+  condition: vocabulary(conditionSynonyms),
+  printing: vocabulary(printingSynonyms),
+  language: new Set(tcgplayerLanguageVocabulary.map(key)),
 };
 /** Values that carry no distinction when the Catalog Item has no dimension for them. */
 const neutralValues: Readonly<Record<FactDimension, readonly string[]>> = {
@@ -101,16 +120,36 @@ function optionKeys(option: InventoryProductOption): Set<string> {
 type OptionMatch =
   | Readonly<{ kind: "one"; optionId: string }>
   | Readonly<{ kind: "none" }>
-  | Readonly<{ kind: "ambiguous" }>;
+  | Readonly<{ kind: "ambiguous"; optionIds: readonly string[] }>;
 
 /** One option whose code or label equals a candidate, in candidate order; two matches are ambiguous. */
 function matchOption(dimension: InventoryProductDimension, candidates: readonly string[]): OptionMatch {
   for (const candidate of candidates.map(key).filter(Boolean)) {
     const matches = dimension.allowedOptions.filter((option) => optionKeys(option).has(candidate));
     if (matches.length === 1) return { kind: "one", optionId: matches[0]!.optionId };
-    if (matches.length > 1) return { kind: "ambiguous" };
+    if (matches.length > 1) return { kind: "ambiguous", optionIds: matches.map((option) => option.optionId) };
   }
   return { kind: "none" };
+}
+
+/**
+ * The options a fact that settled nothing may still be. An ambiguous fact may be only the options
+ * it names. A known fact naming no option is not carried, so nothing is plausible. An unknown fact
+ * may be only an option whose own name is not some other known value.
+ */
+function plausibleOptions(
+  kind: FactDimension,
+  dimension: InventoryProductDimension,
+  observed: Exclude<OptionMatch, { kind: "one" }>,
+  facts: TcgplayerSkuFacts,
+): readonly string[] {
+  if (observed.kind === "ambiguous") return observed.optionIds;
+  const fact = key(kind === "condition" ? facts.condition : kind === "printing" ? facts.printing : facts.language);
+  const known = knownValues[kind];
+  if (known.has(fact)) return [];
+  return dimension.allowedOptions
+    .filter((option) => ![...optionKeys(option)].some((value) => known.has(value)))
+    .map((option) => option.optionId);
 }
 
 function candidatesFor(kind: FactDimension, facts: TcgplayerSkuFacts, languageCode: string | null): string[] {
@@ -149,8 +188,8 @@ function allowed(
  * SKU's provider product's Catalog Item (or the SKU's exact Product reference) plus options mapped
  * from TCGplayer's condition, printing and language. An exact reference is never trusted on its
  * own: every observed fact must agree with it, or the SKU is held out. A seller's earlier choice
- * answers only a dimension the facts could not settle. Nothing is matched by title and no language
- * is assumed.
+ * answers only a dimension the facts could not settle, and only with an option the facts still
+ * allow. Nothing is matched by title and no language is assumed.
  */
 export function resolveChannelSku(
   facts: TcgplayerSkuFacts,
@@ -193,12 +232,15 @@ export function resolveChannelSku(
       selection.push({ dimensionId: dimension.dimensionId, optionId: observed.optionId });
       continue;
     }
-    // A known language the item has no option for is a language the Catalog does not carry.
-    if (kind === "language" && languageCode !== null && observed.kind === "none") {
-      return { kind: "excluded", reason: "language-not-in-catalog" };
+    // Only a fact that is ambiguous, or unknown with a Catalog option it could still be, is a
+    // question; a fact that contradicts every option is held out without a seller override.
+    const optionIds = plausibleOptions(kind, dimension, observed, facts);
+    if (optionIds.length === 0) return { kind: "excluded", reason: exclusionFor[kind] };
+    if (referenced !== null && !optionIds.includes(referenced)) {
+      return { kind: "excluded", reason: "catalog-reference-conflict" };
     }
     const chosen = sellerSelection.find((entry) => entry.dimensionId === dimension.dimensionId);
-    if (allowed(schema, chosen)) {
+    if (chosen && optionIds.includes(chosen.optionId)) {
       if (referenced !== null && referenced !== chosen.optionId) {
         return { kind: "excluded", reason: "catalog-reference-conflict" };
       }
@@ -210,6 +252,7 @@ export function resolveChannelSku(
       question: questionFor[kind],
       catalogItemId: target.catalogItemId,
       dimensionId: dimension.dimensionId,
+      optionIds,
       selectedOptions: selection,
     };
   }
@@ -256,6 +299,7 @@ function needsDetails(
     question: "choose-details",
     catalogItemId: target.catalogItemId,
     dimensionId: missing.dimensionId,
+    optionIds: missing.allowedOptions.map((option) => option.optionId),
     selectedOptions: selection.filter((entry) => record[entry.dimensionId] === entry.optionId),
   };
 }

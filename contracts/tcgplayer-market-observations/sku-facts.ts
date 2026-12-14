@@ -101,3 +101,12 @@ const tcgplayerLanguageCodes: Readonly<Record<string, string>> = Object.freeze({
 export function tcgplayerLanguageCode(language: string): string | null {
   return tcgplayerLanguageCodes[language.trim().toLowerCase()] ?? null;
 }
+
+/**
+ * Every TCGplayer language name and code above. A value outside it is a language TCGplayer names
+ * that Chase Sets does not know, which is different evidence from a known language.
+ */
+export const tcgplayerLanguageVocabulary: readonly string[] = Object.freeze([
+  ...Object.keys(tcgplayerLanguageCodes),
+  ...Object.values(tcgplayerLanguageCodes),
+]);

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   readTcgplayerSkuFacts,
   type TcgplayerSkuFacts,
@@ -35,7 +35,11 @@ type CatalogReads = Pick<
   InventoryCatalogItemServices,
   "getCatalogItem" | "getExternalProductReference" | "getExternalCatalogItemReference"
 >;
-export type InventoryChannelSkuLinkDeps = Readonly<{ db: PgQueryable; catalogItems: CatalogReads; now?: () => string }>;
+export type InventoryChannelSkuLinkDeps = Readonly<{
+  db: PgTransactionalPool;
+  catalogItems: CatalogReads;
+  now?: () => string;
+}>;
 
 /** What the connector reports for one claimed SKU; `incomplete` covers throttles, lost sessions and timeouts. */
 export type ChannelSkuEnrichmentOutcome = TcgplayerSkuObservation | Readonly<{ kind: "incomplete" }>;
@@ -134,6 +138,7 @@ function writeFor(facts: TcgplayerSkuFacts, resolution: ChannelSkuResolution): C
       reason: resolution.question,
       catalogItemId: resolution.catalogItemId,
       dimensionId: resolution.dimensionId,
+      questionOptions: resolution.optionIds,
       selectedOptions: resolution.selectedOptions,
     };
   }
@@ -184,7 +189,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     if (row.state === "needs-you" && row.catalogItemId && row.dimensionId) {
       const item = await deps.catalogItems.getCatalogItem(row.catalogItemId);
       const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
-      const options = dimension ? sellerOptions(dimension.allowedOptions) : [];
+      // Only the options the facts still allow are offered, in Catalog order.
+      const options = dimension
+        ? sellerOptions(dimension.allowedOptions.filter((option) => row.questionOptions.includes(option.optionId)))
+        : [];
       if (dimension && dimension.dimensionName.trim() && options.length > 0) {
         return {
           ...base,
@@ -349,7 +357,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         return { kind: "refused", reason: "not-asked" } as const;
       const item = row.catalogItemId ? await deps.catalogItems.getCatalogItem(row.catalogItemId) : null;
       const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
-      if (!dimension?.allowedOptions.some((option) => option.optionId === input.optionId))
+      if (
+        !row.questionOptions.includes(input.optionId) ||
+        !dimension?.allowedOptions.some((option) => option.optionId === input.optionId)
+      )
         return { kind: "refused", reason: "option-not-allowed" } as const;
       const selection = [
         ...row.sellerSelection.filter((entry) => entry.dimensionId !== row.dimensionId),

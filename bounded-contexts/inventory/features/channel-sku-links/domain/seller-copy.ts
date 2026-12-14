@@ -29,8 +29,9 @@ const heldReasons: Readonly<Record<ChannelSkuHeldReason, string>> = {
   "not-found-on-channel": "TCGplayer no longer lists this item, so it isn't stocked.",
   ignored: "You chose to ignore this item, so it isn't stocked.",
   matching: "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
+  // Only an import row reaches this reason; the listing review never lists matched SKUs.
   "linked-elsewhere":
-    "This TCGplayer listing is matched to a different product. Change it in your TCGplayer listing review.",
+    "This TCGplayer listing is matched to a different product. Correct this import row's product to stock it.",
 };
 
 const knownReasons = new Set<string>(Object.keys(heldReasons));

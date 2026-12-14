@@ -81,7 +81,12 @@ import {
 } from "./saved-list-import";
 import { validateImportProduct } from "../domain/product-validation";
 import { channelSkuHeldMessage } from "../../channel-sku-links/domain/seller-copy";
-import { channelSkuImportRefusal, readChannelSkuImportGate } from "../../channel-sku-links/api/import-gate";
+import {
+  channelSkuIdsOf,
+  channelSkuImportRefusal,
+  fenceChannelSkuImportGate,
+  readChannelSkuImportGate,
+} from "../../channel-sku-links/api/import-gate";
 import {
   prepareInventoryImportSnapshot,
   stageInventoryImportSnapshot,
@@ -243,6 +248,13 @@ type InventoryImportBatchRuntimeDeps = Readonly<{
     context: EventStoreContext,
     work: () => Promise<T>,
   ) => Promise<T>;
+  /**
+   * One Inventory transaction for work that has no mutation receipt; the stock writes inside it
+   * share its client. A batch commit of a row the seller's SKU links govern runs in one, so the
+   * links' fence holds until the row's stock is written. Without it (unit runtimes with no
+   * Inventory transaction) the row commits as before.
+   */
+  runInTransaction?: <T>(context: EventStoreContext, work: () => Promise<T>) => Promise<T>;
 }>;
 
 type ValidatedImportRow = Readonly<{
@@ -1471,14 +1483,16 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
   /**
    * Stock commits only while the seller's own SKU links still admit the row's Product. A link
    * reopened, ignored or answered differently since validation refuses the commit rather than
-   * stocking a Product the seller's evidence no longer supports.
+   * stocking a Product the seller's evidence no longer supports. The gate locks the SKUs' fences
+   * and links, so it must run in the transaction that writes the row's stock: no link can be
+   * created or changed between this check and that write.
    */
   async function requireChannelSkuLinksAdmit(
     accountId: AccountId,
-    sourceKey: InventoryImportSourceKey,
+    references: readonly InventoryImportExternalReference[],
     row: InventoryImportCommitInputRow,
   ) {
-    const gate = await readChannelSkuImportGate(deps.db, accountId, commitRowReferences(sourceKey, row));
+    const gate = await fenceChannelSkuImportGate(deps.db, accountId, references);
     const refusal = channelSkuImportRefusal(gate, { catalogItemId: row.catalog_item_id, productId: row.product_id });
     if (refusal) throw new InventoryDomainError(channelSkuHeldMessage(refusal));
   }
@@ -1534,7 +1548,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       if (!row.catalog_item_id || !row.storage_location_id || !row.product_id) {
         throw new InventoryDomainError("Import row is incomplete and cannot be committed.");
       }
-      await requireChannelSkuLinksAdmit(params.accountId, params.sourceKey, row);
+      // Inside the row's owner transaction when it holds a claim, so the fence lasts until its stock is written.
+      await requireChannelSkuLinksAdmit(params.accountId, commitRowReferences(params.sourceKey, row), row);
 
       const existingItem = await findExistingImportTargetItem(deps.db, {
         accountId: params.accountId,
@@ -1739,122 +1754,134 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         );
         continue;
       }
-      await requireChannelSkuLinksAdmit(params.accountId, detail.source_key, row);
+      const references = commitRowReferences(detail.source_key, row);
+      const commitRow = async () => {
+        if (!row.catalog_item_id || !row.storage_location_id || !row.product_id) {
+          throw new InventoryDomainError("Import row is incomplete and cannot be committed.");
+        }
+        await requireChannelSkuLinksAdmit(params.accountId, references, row);
 
-      const existingItem = await findExistingImportTargetItem(deps.db, {
-        accountId: params.accountId,
-        catalogItemId: row.catalog_item_id,
-        productId: row.product_id,
-        selectedOptions: row.selected_options,
-        storageLocationId: row.storage_location_id,
-      });
-      const quantityDelta =
-        row.quantity_mode === "replace"
-          ? (row.set_quantity ?? 0) - (existingItem?.total_quantity ?? 0)
-          : (row.quantity_delta ?? 0);
+        const existingItem = await findExistingImportTargetItem(deps.db, {
+          accountId: params.accountId,
+          catalogItemId: row.catalog_item_id,
+          productId: row.product_id,
+          selectedOptions: row.selected_options,
+          storageLocationId: row.storage_location_id,
+        });
+        const quantityDelta =
+          row.quantity_mode === "replace"
+            ? (row.set_quantity ?? 0) - (existingItem?.total_quantity ?? 0)
+            : (row.quantity_delta ?? 0);
 
-      if (existingItem && existingItem.total_quantity + quantityDelta < existingItem.held_quantity) {
-        throw new InventoryDomainError("Import cannot reduce total quantity below active held quantity.");
-      }
-
-      let inventoryItemId: string | null = existingItem?.item_id ?? null;
-      if (!existingItem && quantityDelta > 0) {
-        const itemResult = await deps.items.createItem(
-          importRowCreateItemParams(params.accountId, row, {
-            catalogItemId: row.catalog_item_id,
-            storageLocationId: row.storage_location_id,
-            totalQuantity: quantityDelta,
-          }),
-          context,
-        );
-        inventoryItemId = itemResult.itemId;
-      } else if (existingItem && quantityDelta !== 0) {
-        await deps.items.adjustItem(
-          {
-            accountId: params.accountId,
-            itemId: existingItem.item_id,
-            quantityDelta,
-            reason: row.quantity_mode === "replace" ? "Import exact quantity" : "Import quantity adjustment",
-            reasonCode: row.quantity_mode === "replace" || quantityDelta < 0 ? "correction" : "intake",
-            idempotencyKey: importRowInventoryAdjustmentKey(row.row_id),
-            ...(quantityDelta > 0
-              ? {
-                  ...importReceiptCost(row),
-                  acquisitionOccurrence: row.acquisition_occurred_at
-                    ? {
-                        kind: "occurred" as const,
-                        occurredAt: row.acquisition_occurred_at,
-                        source: "import-supplied" as const,
-                      }
-                    : { kind: "unknown" as const },
-                }
-              : {}),
-          },
-          context,
-        );
-        inventoryItemId = existingItem.item_id;
-      } else if (!existingItem && quantityDelta < 0) {
-        throw new InventoryDomainError("Import cannot reduce stock that does not exist in inventory.");
-      }
-
-      const listingQuantity =
-        row.quantity_mode === "replace" ? (row.set_quantity ?? row.total_quantity ?? 0) : Math.max(quantityDelta, 0);
-      const committedAt = row.committed_at ?? new Date().toISOString();
-
-      let listingId: string | null = row.committed_listing_id;
-      if (
-        inventoryItemId &&
-        row.listing_price_amount &&
-        row.listing_price_currency_code &&
-        row.listing_quantity_cap &&
-        listingQuantity > 0
-      ) {
-        listingId = listingIdForRow(row.row_id);
-        const location = await getStorageLocation(deps.db, row.storage_location_id, params.accountId);
-        if (!location) {
-          throw new InventoryDomainError("Storage location not found.");
+        if (existingItem && existingItem.total_quantity + quantityDelta < existingItem.held_quantity) {
+          throw new InventoryDomainError("Import cannot reduce total quantity below active held quantity.");
         }
 
-        const draftListingMessage = inventoryDraftListingMessageSchema.parse({
-          schemaVersion: "inventory-draft-listing/v1",
-          messageId: row.row_id,
-          authority: {
-            tenantId: context.tenantId,
-            accountId: params.accountId,
-            performedByUserId: context.audit.performedByUserId,
-          },
-          snapshot: {
-            importBatchId: params.batchId,
-            importRowId: row.row_id,
-            committedAt,
-            inventoryItemId,
-            catalogItemId: row.catalog_item_id,
-            productId: row.product_id,
-            selectedOptions: [...row.selected_options],
-            storageLocationId: row.storage_location_id,
-            storageLocationName: location.name,
-            shipFromCode: location.ship_from_code,
-            shipFromAddress: JSON.parse(JSON.stringify(location.ship_from_address)),
-            totalQuantity: listingQuantity,
-            acquisitionCostAmount: row.acquisition_cost_amount,
-            priceAmount: row.listing_price_amount,
-            priceCurrencyCode: row.listing_price_currency_code,
-            quantityCap: row.listing_quantity_cap,
-          },
-        });
-        await enqueueInventoryDraftListingMessage(deps.db, draftListingMessage);
-      }
+        let inventoryItemId: string | null = existingItem?.item_id ?? null;
+        if (!existingItem && quantityDelta > 0) {
+          const itemResult = await deps.items.createItem(
+            importRowCreateItemParams(params.accountId, row, {
+              catalogItemId: row.catalog_item_id,
+              storageLocationId: row.storage_location_id,
+              totalQuantity: quantityDelta,
+            }),
+            context,
+          );
+          inventoryItemId = itemResult.itemId;
+        } else if (existingItem && quantityDelta !== 0) {
+          await deps.items.adjustItem(
+            {
+              accountId: params.accountId,
+              itemId: existingItem.item_id,
+              quantityDelta,
+              reason: row.quantity_mode === "replace" ? "Import exact quantity" : "Import quantity adjustment",
+              reasonCode: row.quantity_mode === "replace" || quantityDelta < 0 ? "correction" : "intake",
+              idempotencyKey: importRowInventoryAdjustmentKey(row.row_id),
+              ...(quantityDelta > 0
+                ? {
+                    ...importReceiptCost(row),
+                    acquisitionOccurrence: row.acquisition_occurred_at
+                      ? {
+                          kind: "occurred" as const,
+                          occurredAt: row.acquisition_occurred_at,
+                          source: "import-supplied" as const,
+                        }
+                      : { kind: "unknown" as const },
+                  }
+                : {}),
+            },
+            context,
+          );
+          inventoryItemId = existingItem.item_id;
+        } else if (!existingItem && quantityDelta < 0) {
+          throw new InventoryDomainError("Import cannot reduce stock that does not exist in inventory.");
+        }
 
-      await deps.db.query(
-        `UPDATE inventory_import_batch_rows
+        const listingQuantity =
+          row.quantity_mode === "replace" ? (row.set_quantity ?? row.total_quantity ?? 0) : Math.max(quantityDelta, 0);
+        const committedAt = row.committed_at ?? new Date().toISOString();
+
+        let listingId: string | null = row.committed_listing_id;
+        if (
+          inventoryItemId &&
+          row.listing_price_amount &&
+          row.listing_price_currency_code &&
+          row.listing_quantity_cap &&
+          listingQuantity > 0
+        ) {
+          listingId = listingIdForRow(row.row_id);
+          const location = await getStorageLocation(deps.db, row.storage_location_id, params.accountId);
+          if (!location) {
+            throw new InventoryDomainError("Storage location not found.");
+          }
+
+          const draftListingMessage = inventoryDraftListingMessageSchema.parse({
+            schemaVersion: "inventory-draft-listing/v1",
+            messageId: row.row_id,
+            authority: {
+              tenantId: context.tenantId,
+              accountId: params.accountId,
+              performedByUserId: context.audit.performedByUserId,
+            },
+            snapshot: {
+              importBatchId: params.batchId,
+              importRowId: row.row_id,
+              committedAt,
+              inventoryItemId,
+              catalogItemId: row.catalog_item_id,
+              productId: row.product_id,
+              selectedOptions: [...row.selected_options],
+              storageLocationId: row.storage_location_id,
+              storageLocationName: location.name,
+              shipFromCode: location.ship_from_code,
+              shipFromAddress: JSON.parse(JSON.stringify(location.ship_from_address)),
+              totalQuantity: listingQuantity,
+              acquisitionCostAmount: row.acquisition_cost_amount,
+              priceAmount: row.listing_price_amount,
+              priceCurrencyCode: row.listing_price_currency_code,
+              quantityCap: row.listing_quantity_cap,
+            },
+          });
+          await enqueueInventoryDraftListingMessage(deps.db, draftListingMessage);
+        }
+
+        await deps.db.query(
+          `UPDATE inventory_import_batch_rows
          SET status = 'committed',
              committed_inventory_item_id = $2,
              committed_listing_id = $3,
              committed_at = COALESCE(committed_at, $4::timestamptz),
              updated_at = now()
          WHERE row_id = $1`,
-        [row.row_id, inventoryItemId, listingId, committedAt],
-      );
+          [row.row_id, inventoryItemId, listingId, committedAt],
+        );
+      };
+      // A row the seller's SKU links govern commits in one transaction holding their fence.
+      if (channelSkuIdsOf(references).length > 0 && deps.runInTransaction) {
+        await deps.runInTransaction(context, commitRow);
+      } else {
+        await commitRow();
+      }
 
       completed += 1;
       await onProgress?.(

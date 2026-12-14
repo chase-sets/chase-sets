@@ -181,6 +181,7 @@ export function createInventoryServices(
       draftListingDelivery: ports.draftListingDelivery,
       importProductRollout: ports.importProductRollout,
       executeMutation: mutations.execute,
+      runInTransaction: mutations.transaction,
     }),
     mutations,
   );
@@ -191,7 +192,7 @@ export function createInventoryServices(
   const holdCollisions = recoverInventoryReductions(rawHoldCollisions, mutations);
   const channelSales = createInventoryExternalChannelSaleRuntime(deps, rawHoldCollisions);
   const channelStockAllocations = createInventoryChannelStockAllocationRuntime(deps);
-  const channelSkuLinks = createInventoryChannelSkuLinkRuntime({ db, catalogItems });
+  const channelSkuLinks = createInventoryChannelSkuLinkRuntime({ db: mutations.db, catalogItems });
   const restockDecisions = recoverRestockDecisions(createRestockDecisionRuntime(deps, pendingItems), mutations);
   const recoveredItems = createRecoveredItemRuntime(deps);
 

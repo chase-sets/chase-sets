@@ -1,7 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
 import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
-import { readChannelSkuLink } from "../read-model/store";
+import { lockChannelSkuLinks, readChannelSkuLinks, type ChannelSkuLinkRow } from "../read-model/store";
 
 export type ChannelSkuImportReference = Readonly<{ providerKey: string; externalKey: string }>;
 
@@ -28,18 +28,46 @@ export function channelSkuIdOf(reference: ChannelSkuImportReference): string | n
   return TCGPLAYER_SKU.exec(reference.externalKey)?.[1] ?? null;
 }
 
+export function channelSkuIdsOf(references: readonly ChannelSkuImportReference[]): readonly string[] {
+  return [...new Set(references.flatMap((reference) => channelSkuIdOf(reference) ?? []))];
+}
+
+/** What the row's links say, for validation and review. It locks nothing and never admits stock by itself. */
 export async function readChannelSkuImportGate<Reference extends ChannelSkuImportReference>(
   db: PgQueryable,
   accountId: string,
   references: readonly Reference[],
 ): Promise<ChannelSkuImportGate<Reference>> {
+  const links = await readChannelSkuLinks(db, { accountId, skuIds: channelSkuIdsOf(references) });
+  return channelSkuImportGateOf(references, links);
+}
+
+/**
+ * The gate a stock commit acts on. It locks each SKU's fence and link until `db`'s transaction ends,
+ * so `db` must be the transaction that writes the stock: link creation, reopening, answers and
+ * ignores for these SKUs wait for that write, and the write never acts on a link that has changed.
+ */
+export async function fenceChannelSkuImportGate<Reference extends ChannelSkuImportReference>(
+  db: PgQueryable,
+  accountId: string,
+  references: readonly Reference[],
+): Promise<ChannelSkuImportGate<Reference>> {
+  const links = await lockChannelSkuLinks(db, { accountId, skuIds: channelSkuIdsOf(references) });
+  return channelSkuImportGateOf(references, links);
+}
+
+function channelSkuImportGateOf<Reference extends ChannelSkuImportReference>(
+  references: readonly Reference[],
+  rows: readonly ChannelSkuLinkRow[],
+): ChannelSkuImportGate<Reference> {
+  const bySku = new Map(rows.map((row) => [row.skuId, row]));
   let linked: Extract<ChannelSkuImportGate<Reference>, { kind: "linked" }> | null = null;
   const seen = new Set<string>();
   for (const reference of references) {
     const skuId = channelSkuIdOf(reference);
     if (!skuId || seen.has(skuId)) continue;
     seen.add(skuId);
-    const link = await readChannelSkuLink(db, { accountId, skuId });
+    const link = bySku.get(skuId);
     if (!link) continue;
     if (link.ignored) return { kind: "held", reference, reason: "ignored" };
     if (link.state !== "matched" || !link.catalogItemId || !link.productId) {

@@ -41,6 +41,13 @@ const language = dimension("dim_language", "Language", [
   ["en", "English"],
   ["ja", "Japanese"],
 ]);
+/** A printing dimension with options no TCGplayer printing name maps to, so an unknown printing could be either. */
+const specialtyPrinting = dimension("dim_printing", "Printing", [
+  ["normal", "Normal"],
+  ["holofoil", "Holofoil"],
+  ["cosmos-holo", "Cosmos Holo"],
+  ["cracked-ice", "Cracked Ice Holo"],
+]);
 
 function target(overrides: Partial<ChannelSkuCatalogTarget> = {}): ChannelSkuCatalogTarget {
   return {
@@ -141,20 +148,29 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
   it("asks rather than trusting an exact reference when the facts cannot settle a dimension", () => {
     const exactSelection = [
       { dimensionId: "dim_condition", optionId: "opt_near-mint" },
-      { dimensionId: "dim_printing", optionId: "opt_holofoil" },
+      { dimensionId: "dim_printing", optionId: "opt_cosmos-holo" },
     ];
-    const surge = { ...facts, printing: "Surge Foil" };
-    expect(resolveChannelSku(surge, target({ exactSelection }))).toMatchObject({
+    const specialty = target({ productSchema: schema(condition, specialtyPrinting), exactSelection });
+    const galaxy = { ...facts, printing: "Galaxy Foil" };
+    expect(resolveChannelSku(galaxy, specialty)).toMatchObject({
       kind: "needs-you",
       question: "choose-printing",
+      optionIds: ["opt_cosmos-holo", "opt_cracked-ice"],
     });
     // The seller's answer must agree with the reference too.
     expect(
-      resolveChannelSku(surge, target({ exactSelection }), [{ dimensionId: "dim_printing", optionId: "opt_normal" }]),
+      resolveChannelSku(galaxy, specialty, [{ dimensionId: "dim_printing", optionId: "opt_cracked-ice" }]),
     ).toEqual({ kind: "excluded", reason: "catalog-reference-conflict" });
     expect(
-      resolveChannelSku(surge, target({ exactSelection }), [{ dimensionId: "dim_printing", optionId: "opt_holofoil" }]),
-    ).toMatchObject({ kind: "matched" });
+      resolveChannelSku(galaxy, specialty, [{ dimensionId: "dim_printing", optionId: "opt_cosmos-holo" }]),
+    ).toMatchObject({ kind: "matched", productId: expect.stringContaining("opt_cosmos-holo") });
+    // A reference naming an option the facts rule out is a conflict, not a question.
+    expect(
+      resolveChannelSku(galaxy, {
+        ...specialty,
+        exactSelection: [exactSelection[0]!, { dimensionId: "dim_printing", optionId: "opt_holofoil" }],
+      }),
+    ).toEqual({ kind: "excluded", reason: "catalog-reference-conflict" });
   });
 
   it("never lets a seller answer override a fact TCGplayer reports", () => {
@@ -163,23 +179,59 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
     );
   });
 
-  it("asks the seller which printing when TCGplayer's printing has no Catalog option", () => {
-    const surge = { ...facts, printing: "Surge Foil" };
-    expect(resolveChannelSku(surge, target())).toEqual({
+  it("asks which printing only among the options an unknown TCGplayer printing could still be", () => {
+    const galaxy = { ...facts, printing: "Galaxy Foil" };
+    const specialty = target({ productSchema: schema(condition, specialtyPrinting) });
+    expect(resolveChannelSku(galaxy, specialty)).toEqual({
       kind: "needs-you",
       question: "choose-printing",
       catalogItemId: "cat_eevee",
       dimensionId: "dim_printing",
+      optionIds: ["opt_cosmos-holo", "opt_cracked-ice"],
       selectedOptions: [{ dimensionId: "dim_condition", optionId: "opt_near-mint" }],
     });
-    const answered = resolveChannelSku(surge, target(), [{ dimensionId: "dim_printing", optionId: "opt_holofoil" }]);
-    expect(answered).toMatchObject({ kind: "matched", productId: expect.stringContaining("opt_holofoil") });
+    // Normal and Holofoil are printings TCGplayer names itself; a Galaxy Foil SKU is neither.
+    for (const optionId of ["opt_normal", "opt_holofoil"]) {
+      expect(resolveChannelSku(galaxy, specialty, [{ dimensionId: "dim_printing", optionId }])).toMatchObject({
+        kind: "needs-you",
+        optionIds: ["opt_cosmos-holo", "opt_cracked-ice"],
+      });
+    }
+    const answered = resolveChannelSku(galaxy, specialty, [
+      { dimensionId: "dim_printing", optionId: "opt_cracked-ice" },
+    ]);
+    expect(answered).toMatchObject({ kind: "matched", productId: expect.stringContaining("opt_cracked-ice") });
+  });
+
+  it("holds out a known fact that contradicts every Catalog option, whatever the seller picks", () => {
+    const nearMintOnly = dimension("dim_condition", "Condition", [["near-mint", "Near Mint"]]);
+    const normalOnly = dimension("dim_printing", "Printing", [["normal", "Normal"]]);
+    const narrow = target({ productSchema: schema(nearMintOnly, normalOnly) });
+    const damaged = { ...facts, condition: "Damaged", printing: "Normal" };
+    expect(resolveChannelSku(damaged, narrow)).toEqual({ kind: "excluded", reason: "condition-not-in-catalog" });
+    expect(resolveChannelSku(damaged, narrow, [{ dimensionId: "dim_condition", optionId: "opt_near-mint" }])).toEqual({
+      kind: "excluded",
+      reason: "condition-not-in-catalog",
+    });
+    expect(resolveChannelSku(facts, narrow)).toEqual({ kind: "excluded", reason: "printing-not-in-catalog" });
+    expect(resolveChannelSku(facts, narrow, [{ dimensionId: "dim_printing", optionId: "opt_normal" }])).toEqual({
+      kind: "excluded",
+      reason: "printing-not-in-catalog",
+    });
+    // An unknown printing is held out too when every option is a printing TCGplayer names otherwise.
+    expect(
+      resolveChannelSku({ ...facts, printing: "Surge Foil" }, target(), [
+        { dimensionId: "dim_printing", optionId: "opt_holofoil" },
+      ]),
+    ).toEqual({ kind: "excluded", reason: "printing-not-in-catalog" });
   });
 
   it("ignores a seller answer for an option the Catalog no longer allows", () => {
-    const resolution = resolveChannelSku({ ...facts, printing: "Surge Foil" }, target(), [
-      { dimensionId: "dim_printing", optionId: "opt_retired" },
-    ]);
+    const resolution = resolveChannelSku(
+      { ...facts, printing: "Galaxy Foil" },
+      target({ productSchema: schema(condition, specialtyPrinting) }),
+      [{ dimensionId: "dim_printing", optionId: "opt_retired" }],
+    );
     expect(resolution).toMatchObject({ kind: "needs-you", question: "choose-printing" });
   });
 
@@ -208,10 +260,27 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
       kind: "excluded",
       reason: "language-not-in-catalog",
     });
-    expect(resolveChannelSku({ ...facts, language: "Phyrexian" }, withLanguage)).toMatchObject({
+    // An unknown language cannot be English or Japanese either; it is asked only among other options.
+    expect(resolveChannelSku({ ...facts, language: "Phyrexian" }, withLanguage)).toEqual({
+      kind: "excluded",
+      reason: "language-not-in-catalog",
+    });
+    const withOther = target({
+      productSchema: schema(
+        condition,
+        printing,
+        dimension("dim_language", "Language", [
+          ["en", "English"],
+          ["ja", "Japanese"],
+          ["other", "Other"],
+        ]),
+      ),
+    });
+    expect(resolveChannelSku({ ...facts, language: "Phyrexian" }, withOther)).toMatchObject({
       kind: "needs-you",
       question: "choose-language",
       dimensionId: "dim_language",
+      optionIds: ["opt_other"],
     });
   });
 
@@ -239,6 +308,7 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
       kind: "needs-you",
       question: "choose-details",
       dimensionId: "dim_edition",
+      optionIds: ["opt_first", "opt_unlimited"],
     });
     expect(
       resolveChannelSku(facts, withEdition, [{ dimensionId: "dim_edition", optionId: "opt_first" }]),
@@ -258,9 +328,14 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
       ["holofoil", "Foil"],
       ["foil", "Holofoil"],
     ]);
-    expect(resolveChannelSku(facts, target({ productSchema: schema(condition, ambiguous) }))).toMatchObject({
+    const ambiguousTarget = target({ productSchema: schema(condition, ambiguous) });
+    expect(resolveChannelSku(facts, ambiguousTarget)).toMatchObject({
       kind: "needs-you",
       question: "choose-printing",
+      optionIds: ["opt_holofoil", "opt_foil"],
     });
+    expect(
+      resolveChannelSku(facts, ambiguousTarget, [{ dimensionId: "dim_printing", optionId: "opt_foil" }]),
+    ).toMatchObject({ kind: "matched", productId: expect.stringContaining("opt_foil") });
   });
 });

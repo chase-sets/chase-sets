@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -10,6 +10,7 @@ import {
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import { module as inventoryModule } from "../../..";
 import { createInventoryCatalogItemRuntime } from "../../inventory-items/integrations/catalog/runtime";
+import { fenceChannelSkuImportGate } from "../api/import-gate";
 import { channelSkuEvidenceDigest, createInventoryChannelSkuLinkRuntime, type ChannelSkuListing } from "../api/runtime";
 
 // phantom-SQL rule: exercised against a real Postgres sandbox, never mocked.
@@ -41,6 +42,7 @@ const schema = {
       allowedOptions: [
         { optionId: "opt_normal", code: "normal", label: "Normal" },
         { optionId: "opt_holo", code: "holofoil", label: "Holofoil" },
+        { optionId: "opt_cosmos", code: "cosmos-holo", label: "Cosmos Holo" },
       ],
     },
   ],
@@ -253,7 +255,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
 
   it("asks the seller one question, holds out what cannot be stocked, and reads summary first", async () => {
     const service = links();
-    const skus = ["7001001", "7001002", "7001003", "7001004"];
+    const skus = ["7001001", "7001002", "7001003", "7001004", "7001005"];
     await service.noteListedSkus({
       accountId: "acc_seller",
       connectionId: "conn_1",
@@ -268,15 +270,21 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       accountId: "acc_seller",
       results: [
         { ...claimed("7001001"), outcome: { kind: "observed", facts: facts("7001001") } },
-        { ...claimed("7001002"), outcome: { kind: "observed", facts: facts("7001002", { printing: "Surge Foil" }) } },
+        // A printing TCGplayer names that Chase Sets does not know: it can only be the item's own specialty printing.
+        {
+          ...claimed("7001002"),
+          outcome: { kind: "observed", facts: facts("7001002", { printing: "Cosmos Holofoil" }) },
+        },
         { ...claimed("7001003"), outcome: { kind: "observed", facts: facts("7001003", { productId: "999999" }) } },
         { ...claimed("7001004"), outcome: { kind: "sku-absent" } },
+        // A known condition the item does not carry is held out, not asked about.
+        { ...claimed("7001005"), outcome: { kind: "observed", facts: facts("7001005", { condition: "Damaged" }) } },
       ],
     });
 
     const review = await service.readReview({ accountId: "acc_seller" });
     expect(review.status).toBe("needs-you");
-    expect(review.counts).toEqual({ matched: 1, needsYou: 1, excluded: 2, matching: 0 });
+    expect(review.counts).toEqual({ matched: 1, needsYou: 1, excluded: 3, matching: 0 });
     expect(review.needsYou.items).toEqual([
       {
         skuId: "7001002",
@@ -287,10 +295,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           kind: "choose-option",
           dimensionId: "dim_printing",
           dimensionName: "Printing",
-          options: [
-            { optionId: "opt_normal", label: "Normal" },
-            { optionId: "opt_holo", label: "Holofoil" },
-          ],
+          options: [{ optionId: "opt_cosmos", label: "Cosmos Holo" }],
         },
       },
     ]);
@@ -298,23 +303,22 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect(excluded.items.map((item) => [item.skuId, item.reason, item.action.kind])).toEqual([
       ["7001003", "not-in-catalog", "ignore"],
       ["7001004", "not-found-on-channel", "ignore"],
+      ["7001005", "condition-not-in-catalog", "ignore"],
     ]);
 
     const question = review.needsYou.items[0]!;
+    // An unknown option, or a Catalog option the facts rule out, is not an answer.
+    for (const optionId of ["opt_x", "opt_holo"]) {
+      expect(
+        await service.answer({ accountId: "acc_seller", skuId: "7001002", revision: question.revision, optionId }),
+      ).toEqual({ kind: "refused", reason: "option-not-allowed" });
+    }
     expect(
       await service.answer({
         accountId: "acc_seller",
         skuId: "7001002",
         revision: question.revision,
-        optionId: "opt_x",
-      }),
-    ).toEqual({ kind: "refused", reason: "option-not-allowed" });
-    expect(
-      await service.answer({
-        accountId: "acc_seller",
-        skuId: "7001002",
-        revision: question.revision,
-        optionId: "opt_holo",
+        optionId: "opt_cosmos",
       }),
     ).toEqual({ kind: "answered", state: "matched", revision: question.revision + 1 });
     // The same answer against the old revision is refused instead of overwriting newer state.
@@ -339,7 +343,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     const after = await service.readReview({ accountId: "acc_seller" });
     expect(after).toMatchObject({
       status: "all-set",
-      counts: { matched: 2, needsYou: 0, excluded: 2, matching: 0 },
+      counts: { matched: 2, needsYou: 0, excluded: 3, matching: 0 },
     });
     expect(
       (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).map((row) => row.skuId).sort(),
@@ -381,5 +385,152 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       counts: { matched: 0, needsYou: 0, excluded: 0, matching: 0 },
       needsYou: { items: [], nextCursor: null },
     });
+  });
+
+  it("retires an outstanding claim when evidence reopens, even if it changes back", async () => {
+    const service = links();
+    const note = (productName: string) =>
+      service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: [{ skuId: "7001001", listing: listing(productName) }],
+      });
+    await note("Eevee ex");
+    const [first] = await claimAll();
+    // A -> B -> A: the digest matches the first claim's again, but that claim is retired.
+    await note("Eevee ex (Reprint)");
+    await note("Eevee ex");
+    const replay = await service.recordEnrichment({
+      accountId: "acc_seller",
+      results: [
+        {
+          skuId: "7001001",
+          evidenceDigest: first!.evidenceDigest,
+          claim: first!.claim,
+          outcome: { kind: "observed", facts: facts("7001001", { printing: "Normal" }) },
+        },
+      ],
+    });
+    expect(replay).toMatchObject({ matched: 0, stale: 1 });
+    const [fresh] = await claimAll();
+    expect(fresh).toMatchObject({ evidenceDigest: first!.evidenceDigest });
+    expect(fresh!.claim).toBeGreaterThan(first!.claim + 1);
+  });
+
+  it("retires a claim on deferral, so replaying an incomplete result cannot push the retry out", async () => {
+    const service = links();
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: [{ skuId: "7001001", listing: listing("Eevee ex") }],
+    });
+    const [work] = await claimAll();
+    const incomplete = () =>
+      service.recordEnrichment({
+        accountId: "acc_seller",
+        results: [
+          {
+            skuId: "7001001",
+            evidenceDigest: work!.evidenceDigest,
+            claim: work!.claim,
+            outcome: { kind: "incomplete" },
+          },
+        ],
+      });
+    expect(await incomplete()).toMatchObject({ retrying: 1, stale: 0 });
+    clock += 30_000;
+    expect(await incomplete()).toMatchObject({ retrying: 0, stale: 1 });
+    // Still due one backoff after the first deferral, not after the replay.
+    clock += 31_000;
+    expect((await claimAll()).map((entry) => entry.skuId)).toEqual(["7001001"]);
+  });
+
+  it("holds link creation and changes behind a stock commit's SKU fence, and the commit behind them", async () => {
+    const service = links();
+    const reference = { providerKey: "tcgplayer", externalKey: "sku:7001001" };
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 300));
+    function watch<T>(promise: Promise<T>) {
+      let settled = false;
+      void promise.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      return () => settled;
+    }
+    async function inTransaction(work: (client: PgQueryable) => Promise<void>) {
+      const client = await pools.inventory.connect();
+      try {
+        await client.query("BEGIN");
+        await work(client);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+
+    // A commit gated the SKU while it had no link: the first link waits for the commit's stock write.
+    let opening: Promise<Readonly<{ opened: number }>> | null = null;
+    await inTransaction(async (commit) => {
+      expect(await fenceChannelSkuImportGate(commit, "acc_seller", [reference])).toEqual({ kind: "unlinked" });
+      opening = service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: [{ skuId: "7001001", listing: listing("Eevee ex") }],
+      });
+      const opened = watch(opening);
+      await pause();
+      expect(opened()).toBe(false);
+    });
+    expect(await opening!).toEqual({ opened: 1 });
+
+    const [work] = await claimAll();
+    await service.recordEnrichment({
+      accountId: "acc_seller",
+      results: [
+        {
+          skuId: "7001001",
+          evidenceDigest: work!.evidenceDigest,
+          claim: work!.claim,
+          outcome: { kind: "observed", facts: facts("7001001") },
+        },
+      ],
+    });
+    const revision = Number(
+      (
+        await pools.inventory.query<{ revision: string }>(
+          "SELECT revision FROM inventory_channel_sku_links WHERE account_id = 'acc_seller' AND sku_id = '7001001'",
+        )
+      ).rows[0]!.revision,
+    );
+
+    // A seller's change to a link the commit admitted waits for that commit too.
+    let ignoring: Promise<unknown> | null = null;
+    await inTransaction(async (commit) => {
+      expect(await fenceChannelSkuImportGate(commit, "acc_seller", [reference])).toMatchObject({ kind: "linked" });
+      ignoring = service.setIgnored({ accountId: "acc_seller", skuId: "7001001", revision, ignored: true });
+      const ignored = watch(ignoring);
+      await pause();
+      expect(ignored()).toBe(false);
+    });
+    expect(await ignoring!).toMatchObject({ kind: "saved", ignored: true });
+
+    // A commit that gates while a link change is in flight waits for it and acts on the changed link.
+    let gating: Promise<unknown> | null = null;
+    await inTransaction(async (writer) => {
+      await writer.query(
+        `UPDATE inventory_channel_sku_links SET ignored = false, revision = revision + 1
+         WHERE account_id = 'acc_seller' AND sku_id = '7001001'`,
+      );
+      gating = withPgTransaction(pools.inventory, (client) =>
+        fenceChannelSkuImportGate(client, "acc_seller", [reference]),
+      );
+      const gated = watch(gating);
+      await pause();
+      expect(gated()).toBe(false);
+    });
+    expect(await gating!).toMatchObject({ kind: "linked", productId: expect.stringContaining("opt_holo") });
   });
 });

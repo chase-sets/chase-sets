@@ -199,9 +199,14 @@ class ImportBatchDb implements PgQueryable {
   ): Promise<PgQueryResult<Row>> {
     this.queries.push({ sql, values });
 
+    if (sql.includes("inventory_channel_sku_fences")) {
+      return this.result([]);
+    }
+
     if (sql.includes("FROM inventory_channel_sku_links")) {
+      const skuIds = values[1] as readonly string[];
       const rows = this.channelSkuLinks.filter(
-        (link) => link.account_id === String(values[0]) && link.sku_id === String(values[1]),
+        (link) => link.account_id === String(values[0]) && skuIds.includes(link.sku_id),
       );
       return this.result(rows as Row[]);
     }
@@ -2419,7 +2424,23 @@ describe("inventory import batch runtime", () => {
       selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
     };
     db.channelSkuLinks = [link("12345", matched), link("54321", { state: "excluded", reason: "not-in-catalog" })];
-    const services = runtime(db);
+    // Each gated row commits inside one transaction; record what ran inside it.
+    const transactions: Array<Readonly<{ sql: readonly string[]; created: number }>> = [];
+    const creations: Array<Parameters<InventoryItemServices["createItem"]>[0]> = [];
+    const services = runtime(db, [], [], creations, catalogServices(), undefined, {
+      runInTransaction: async <T>(_context: EventStoreContext, work: () => Promise<T>) => {
+        const start = db.queries.length;
+        const created = creations.length;
+        try {
+          return await work();
+        } finally {
+          transactions.push({
+            sql: db.queries.slice(start).map((query) => query.sql),
+            created: creations.length - created,
+          });
+        }
+      },
+    });
     const header = "TCGplayer Id,Product Line,Set Name,Product Name,Title,Number,Rarity,Condition,Total Quantity";
     const batch = await services.createBatch(
       {
@@ -2468,6 +2489,20 @@ describe("inventory import batch runtime", () => {
     db.channelSkuLinks = [link("12345", matched)];
     const committed = await services.commitBatch({ accountId: "acc_1" as AccountId, batchId: batch.batch_id }, context);
     expect(committed.rows[0]).toMatchObject({ status: "committed" });
+
+    // Every commit attempt locked the SKU's fence and link first, in the transaction that writes its stock.
+    expect(transactions.map((transaction) => transaction.created)).toEqual([0, 0, 1]);
+    for (const transaction of transactions) {
+      const fence = transaction.sql.findIndex(
+        (sql) => sql.includes("FROM inventory_channel_sku_fences") && sql.includes("FOR UPDATE"),
+      );
+      const link = transaction.sql.findIndex(
+        (sql) => sql.includes("FROM inventory_channel_sku_links") && sql.includes("FOR UPDATE"),
+      );
+      expect(fence).toBeGreaterThanOrEqual(0);
+      expect(link).toBeGreaterThan(fence);
+    }
+    expect(transactions[2]!.sql.at(-1)).toContain("SET status = 'committed'");
   });
 
   it("does not apply a Live balance or its pending delta as an additive import", () => {
