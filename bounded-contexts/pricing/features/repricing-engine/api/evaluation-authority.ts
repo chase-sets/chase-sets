@@ -136,7 +136,7 @@ export function createPricingEvaluationAuthority(
     pool: PgTransactionalPool;
     owners: PricingEvaluationOwners;
     eventStore: PostgresEventStore;
-    economy: Pick<EconomicsServices, "resolve">;
+    economy: Pick<EconomicsServices, "resolveInTransaction">;
     configuration: RepricingConfigurationWriter;
     standing: RepricingStanding;
     hasConsumerRoute: (consumer: ConfigurationConsumer) => boolean;
@@ -319,7 +319,14 @@ export function createPricingEvaluationAuthority(
         capturedAt: challengeTime,
         ownAuthority: own,
         policy: platform.value,
-        economics: deps.economy,
+        // Economics reads Pricing through this capture transaction, never through a second pool client.
+        economics: {
+          resolve: (request) =>
+            deps.economy.resolveInTransaction(
+              { db, readStream: (input) => deps.eventStore.readStreamInTransaction(db, input) },
+              request,
+            ),
+        },
         economicsScope: binding.target,
         capturedAsks: competitors.parts.flatMap((part) => part.asks),
       });

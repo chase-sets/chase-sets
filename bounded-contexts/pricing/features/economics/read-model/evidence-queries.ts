@@ -56,9 +56,9 @@ export function createPostgresEconomicsEvidenceReader(db: PgQueryable): Economic
   return {
     resolve: async (rawRequest: ResolveEconomicsRequest): Promise<EconomicsEvidenceSnapshot> => {
       const request = parseResolveEconomicsRequest(rawRequest);
-      const [acquisitionResult, saleResult, costResult, checkpointResult] = await Promise.all([
-        db.query<AcquisitionRow>(
-          `SELECT
+      // One read at a time: inside a caller's transaction these share its single client.
+      const acquisitionResult = await db.query<AcquisitionRow>(
+        `SELECT
              acquisition.account_id,
              acquisition.inventory_item_id,
              acquisition.event_stream_version,
@@ -74,10 +74,10 @@ export function createPostgresEconomicsEvidenceReader(db: PgQueryable): Economic
            ORDER BY acquisition.acquired_at ASC NULLS LAST,
                     acquisition.inventory_item_id ASC,
                     acquisition.event_stream_version ASC`,
-          [request.accountId, request.effectiveAt],
-        ),
-        db.query<SaleRow>(
-          `SELECT
+        [request.accountId, request.effectiveAt],
+      );
+      const saleResult = await db.query<SaleRow>(
+        `SELECT
              trade.order_id,
              trade.line_id,
              trade.seller_account_id,
@@ -90,10 +90,10 @@ export function createPostgresEconomicsEvidenceReader(db: PgQueryable): Economic
              AND trade.sold_at IS NOT NULL
              AND trade.sold_at <= $2::timestamptz
            ORDER BY trade.sold_at ASC, trade.order_id ASC, trade.line_id ASC`,
-          [request.accountId, request.effectiveAt],
-        ),
-        db.query<CostRow>(
-          `SELECT
+        [request.accountId, request.effectiveAt],
+      );
+      const costResult = await db.query<CostRow>(
+        `SELECT
              inventory_item.item_id,
              inventory_item.seller_account_id,
              inventory_item.total_quantity,
@@ -107,10 +107,10 @@ export function createPostgresEconomicsEvidenceReader(db: PgQueryable): Economic
              AND inventory_item.catalog_catalog_item_id = $3
              AND inventory_item.total_quantity > 0
              AND inventory_item.updated_at <= $4::timestamptz`,
-          [request.accountId, request.inventoryItemId, request.catalogItemId, request.effectiveAt],
-        ),
-        db.query<CheckpointRow>(
-          `SELECT
+        [request.accountId, request.inventoryItemId, request.catalogItemId, request.effectiveAt],
+      );
+      const checkpointResult = await db.query<CheckpointRow>(
+        `SELECT
              checkpoint.checkpoint_key,
              checkpoint.last_global_position,
              checkpoint.updated_at::text
@@ -118,9 +118,8 @@ export function createPostgresEconomicsEvidenceReader(db: PgQueryable): Economic
            WHERE checkpoint.checkpoint_key = ANY($1::text[])
              AND checkpoint.updated_at <= $2::timestamptz
            ORDER BY checkpoint.checkpoint_key ASC`,
-          [[economicsInventoryCheckpointKey, economicsSalesCheckpointKey], request.effectiveAt],
-        ),
-      ]);
+        [[economicsInventoryCheckpointKey, economicsSalesCheckpointKey], request.effectiveAt],
+      );
 
       const checkpoints = parseCheckpoints(checkpointResult.rows, request.effectiveAt);
       return {
