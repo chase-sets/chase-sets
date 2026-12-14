@@ -3,7 +3,9 @@ import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event
 import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import { buildChannelObservationHandlers } from "../integrations/observations";
 import { channelFulfillmentRecordId, statusDecision } from "../domain/record";
-import { accepted, ports } from "./fixtures";
+import { accepted, largeObservation, ports } from "./fixtures";
+import { EVENT_STORE_MAX_PAYLOAD_BYTES } from "@chase-sets/event-core-postgres";
+import { readChannelRecordSnapshot } from "../integrations/snapshot";
 
 const eventType = "channels.order-fulfillment-observation.accepted";
 const statusType = "channels.order-fulfillment-observation.status-changed";
@@ -33,6 +35,35 @@ function setup() {
 }
 
 describe("accepted channel orders", () => {
+  it.each([112, 500])("bounds a %i-line enriched record by UTF-8 bytes and replays it once", async (count) => {
+    const { accept, store, resolvers } = setup();
+    const observation = largeObservation(count);
+    const size = Buffer.byteLength(JSON.stringify(observation));
+    if (count === 112) expect(size).toBeLessThanOrEqual(EVENT_STORE_MAX_PAYLOAD_BYTES);
+    await accept(observation);
+    await accept(observation);
+    const events = await store.readAll();
+    expect(Math.max(...events.map((e) => Buffer.byteLength(JSON.stringify(e.payload))))).toBeLessThanOrEqual(
+      EVENT_STORE_MAX_PAYLOAD_BYTES,
+    );
+    expect(events.filter((e) => e.eventType === "fulfillment.channel-fulfillment-record.created")).toHaveLength(1);
+    expect(events.at(-1)?.eventType).toBe("fulfillment.channel-fulfillment-record.created");
+    expect(readChannelRecordSnapshot(events)).toMatchObject({
+      shipTo: observation.shipTo,
+      lines: observation.lines,
+      origins: [{ storageLocationId: "loc_1" }],
+      packagePlan: { missingProductIds: observation.lines.map((line) => line.productId) },
+    });
+    expect(readChannelRecordSnapshot(events.slice(1))).toBeUndefined();
+    expect(
+      readChannelRecordSnapshot([
+        { ...events[0]!, tenantId: buildTransportEvent("test", {}).tenantId },
+        ...events.slice(1),
+      ]),
+    ).toBeUndefined();
+    expect(resolvers.postagePolicyResolver).toHaveBeenCalledOnce();
+  });
+
   it("keeps the measured line's physical signature requirement when another product lacks measures", async () => {
     const { accept, resolvers, store } = setup();
     resolvers.postagePolicyResolver.mockResolvedValue({

@@ -13,7 +13,8 @@ import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { module as fulfillment } from "../../../index";
 import { reservePostageOperation } from "../../shipments/read-model/postage-operation-authority";
 import { channelFulfillmentRecordId } from "../domain/record";
-import { accepted, ports } from "./fixtures";
+import { accepted, largeObservation, ports } from "./fixtures";
+import { readChannelRecordSnapshot } from "../integrations/snapshot";
 
 describe("Channel Fulfillment Record committed authority", () => {
   let pool: PgTransactionalPool;
@@ -30,6 +31,29 @@ describe("Channel Fulfillment Record committed authority", () => {
   });
   afterAll(async () => {
     if (pool) await closeMultiContextTestPools({ fulfillment: pool });
+  });
+
+  it("atomically commits and replays a multipart snapshot with one postage identity", async () => {
+    const { channelFulfillment } = fulfillment.createServices(pool, ports());
+    const type = "channels.order-fulfillment-observation.accepted";
+    const data = largeObservation(500);
+    const event = buildTransportEvent(type, data, {
+      tenantId: "tnt_channels_worker",
+      audit: { performedByUserId: "usr_worker", forAccountId: data.accountId },
+    });
+    const handler = channelFulfillment.observationHandlers[type]!;
+    await handler(event);
+    await handler(event);
+    const events = await createPostgresEventStore({ pool }).readAll();
+    expect(events.filter((e) => e.eventType === "fulfillment.channel-fulfillment-record.created")).toHaveLength(1);
+    expect(readChannelRecordSnapshot(events)).toMatchObject({ lines: data.lines, shipTo: data.shipTo });
+    expect(
+      (
+        await pool.query(
+          "SELECT channel_fulfillment_record_id,status FROM fulfillment_channel_fulfillment_record_tenant_resolutions",
+        )
+      ).rows,
+    ).toEqual([{ channel_fulfillment_record_id: channelFulfillmentRecordId(data), status: "resolved" }]);
   });
 
   it("commits one record on competing accepts, survives replay and refuses postage on identity drift", async () => {

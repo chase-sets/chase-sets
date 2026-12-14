@@ -5,7 +5,7 @@ import type { AccountId, CatalogItemId, OrderId, ShipmentId, TypedUlid } from ".
 import type { PackagePlan } from "../../product-measures";
 import type { ChannelOrderFulfillmentAcceptedPayload } from "./channels";
 
-export type ChannelFulfillmentRecordCreatedPayload = Omit<ChannelOrderFulfillmentAcceptedPayload, "accountId"> &
+export type ChannelFulfillmentRecordSnapshot = Omit<ChannelOrderFulfillmentAcceptedPayload, "accountId"> &
   Readonly<{
     channelFulfillmentRecordId: string;
     sellerAccountId: string;
@@ -14,6 +14,11 @@ export type ChannelFulfillmentRecordCreatedPayload = Omit<ChannelOrderFulfillmen
     packagePlan: PackagePlan;
     exceptions: readonly ("ship-from-unresolved" | "missing-product-measures")[];
   }>;
+
+export type ChannelFulfillmentRecordCreatedPayload =
+  | ChannelFulfillmentRecordSnapshot
+  | (Pick<ChannelFulfillmentRecordSnapshot, "channelFulfillmentRecordId" | "sellerAccountId" | "createdAt"> &
+      Readonly<{ partCount: number; snapshotSha256: string }>);
 
 export type ChannelFulfillmentChangePayload = Readonly<{
   channelFulfillmentRecordId: string;

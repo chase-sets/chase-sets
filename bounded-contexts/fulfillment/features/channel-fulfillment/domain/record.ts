@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
-  ChannelFulfillmentRecordCreatedPayload,
+  ChannelFulfillmentRecordSnapshot,
   ChannelOrderFulfillmentAcceptedPayload,
   ChannelOrderFulfillmentIdentity,
   ChannelOrderFulfillmentStatus,
@@ -24,8 +24,8 @@ export function createChannelRecord(
   data: ChannelOrderFulfillmentAcceptedPayload,
   policy: PostagePolicy,
   lines: readonly PackagePlanLine[],
-  origins: ChannelFulfillmentRecordCreatedPayload["origins"],
-): ChannelFulfillmentRecordCreatedPayload {
+  origins: ChannelFulfillmentRecordSnapshot["origins"],
+): ChannelFulfillmentRecordSnapshot {
   const { name, line1, line2, city, state, postalCode, country, phone } = data.shipTo;
   const input = {
     shippingOption: data.shippingOption,
@@ -43,7 +43,7 @@ export function createChannelRecord(
       ? buildPackagePlan({ ...input, lines: measured }).postagePolicySnapshot
       : null;
   const snapshot = packagePlan.postagePolicySnapshot;
-  const exceptions: Array<ChannelFulfillmentRecordCreatedPayload["exceptions"][number]> = [];
+  const exceptions: Array<ChannelFulfillmentRecordSnapshot["exceptions"][number]> = [];
   if (origins.some((origin) => !origin.shipFrom)) exceptions.push("ship-from-unresolved");
   if (packagePlan.missingProductIds.length) exceptions.push("missing-product-measures");
   return {

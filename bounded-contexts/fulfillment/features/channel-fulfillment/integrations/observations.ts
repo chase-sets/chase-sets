@@ -8,7 +8,8 @@ import type {
   ChannelsEventPayloads,
   FulfillmentEventPayloads,
 } from "@chase-sets/event-core/public-event-payloads";
-import type { StoredEvent } from "@chase-sets/event-core/storage";
+import type { EventRecordToStore, StoredEvent } from "@chase-sets/event-core/storage";
+import { creationEvents, readChannelRecordSnapshot } from "./snapshot";
 import type { TypedTransportEvent } from "@chase-sets/event-core/transport";
 import type { ChannelPackagePlanPorts } from "../api/package-plan-ports";
 import {
@@ -50,8 +51,8 @@ async function plan(data: ChannelOrderFulfillmentAcceptedPayload, ports: Partial
   }
 }
 
-function recordState(history: readonly StoredEvent[]): ChannelRecordState {
-  if (history[0]?.payload.status === "cancelled" || history[0]?.payload.status === "refunded") return "cancelled";
+function recordState(history: readonly StoredEvent[], initialStatus: unknown): ChannelRecordState {
+  if (initialStatus === "cancelled" || initialStatus === "refunded") return "cancelled";
   let state: ChannelRecordState = "awaiting-packing";
   for (const event of history) {
     if (state === "delivered" || state === "cancelled") break;
@@ -89,16 +90,13 @@ export function buildChannelObservationHandlers(
     });
     if (history.some((entry) => entry.eventType === `${prefix}.quarantined`)) return;
     const first = history[0];
-    const created = first?.payload;
-    async function commit<T extends keyof FulfillmentEventPayloads>(
-      eventType: T,
-      payload: FulfillmentEventPayloads[T],
-    ) {
+    const created = readChannelRecordSnapshot(history);
+    async function commit(events: readonly EventRecordToStore[]) {
       try {
         await append({
           streamId,
           expectedVersion: history.at(-1)?.streamVersion ?? "no_stream",
-          events: [{ eventType, payload }],
+          events,
           wakeSourceContextName: "fulfillment",
           context: {
             tenantId: first?.tenantId ?? tenantId,
@@ -126,18 +124,23 @@ export function buildChannelObservationHandlers(
           ("lines" in data && !isDeepStrictEqual(created.lines, data.lines)))) ||
       ("lines" in data && data.lines.some((line) => line.saleKey.providerKey !== data.providerKey))
     ) {
-      return commit("fulfillment.channel-fulfillment-record.quarantined", {
-        channelFulfillmentRecordId: recordId,
-        quarantinedAt: event.timing.recordedAt,
-        reason: "projection-identity-mismatch",
-      });
+      return commit([
+        {
+          eventType: "fulfillment.channel-fulfillment-record.quarantined",
+          payload: {
+            channelFulfillmentRecordId: recordId,
+            quarantinedAt: event.timing.recordedAt,
+            reason: "projection-identity-mismatch",
+          } satisfies FulfillmentEventPayloads["fulfillment.channel-fulfillment-record.quarantined"],
+        },
+      ]);
     }
     if (!first) {
       if (!("lines" in data)) throw createTransientProjectionError("Channel record acceptance has not committed.");
-      return commit("fulfillment.channel-fulfillment-record.created", await plan(data, ports));
+      return commit(creationEvents(await plan(data, ports)));
     }
     if (data.status === "active") return;
-    const decision = statusDecision(recordState(history), data.status);
+    const decision = statusDecision(recordState(history, created?.status), data.status);
     if (
       !decision ||
       history.some(
@@ -145,12 +148,17 @@ export function buildChannelObservationHandlers(
       )
     )
       return;
-    await commit(`${prefix}.${decision}`, {
-      channelFulfillmentRecordId: recordId,
-      sellerAccountId: data.accountId,
-      providerStatus: data.status,
-      changedAt: event.timing.recordedAt,
-    });
+    await commit([
+      {
+        eventType: `${prefix}.${decision}`,
+        payload: {
+          channelFulfillmentRecordId: recordId,
+          sellerAccountId: data.accountId,
+          providerStatus: data.status,
+          changedAt: event.timing.recordedAt,
+        } satisfies FulfillmentEventPayloads["fulfillment.channel-fulfillment-record.cancelled"],
+      },
+    ]);
   }
   return defineProjectorHandlers<ChannelsEventPayloads>({
     "channels.order-fulfillment-observation.accepted": observe,

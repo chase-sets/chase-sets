@@ -42,6 +42,18 @@ export const accepted: ChannelOrderFulfillmentAcceptedPayload = {
   currencyCode: "USD",
 };
 
+export function largeObservation(count: number): ChannelOrderFulfillmentAcceptedPayload {
+  const line = accepted.lines[0]!;
+  const lines = Array.from({ length: count }, (_, index) => ({
+    ...line,
+    productId: `prod_${String(index).padStart(40, "0")}`,
+    inventoryItemId: `inv_${index}`,
+    saleKey: { ...line.saleKey, orderLineIdentity: `line-${index}` },
+    itemTitle: "雪".repeat(74),
+  }));
+  return { ...accepted, lines, productAmount: (500 * count).toFixed(2) };
+}
+
 export function ports() {
   return {
     postagePolicyResolver: vi.fn<ChannelPackagePlanPorts["postagePolicyResolver"]>(async () => defaultPostagePolicy),
