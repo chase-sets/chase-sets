@@ -42,6 +42,14 @@ describe("Channel Fulfillment Record committed authority", () => {
       audit: { performedByUserId: "usr_worker", forAccountId: data.accountId },
     });
     const handler = channelFulfillment.observationHandlers[type]!;
+    await pool.query(
+      "ALTER TABLE fulfillment_channel_fulfillment_record_tenant_resolutions ADD CONSTRAINT simulate_authority_failure CHECK (false)",
+    );
+    await expect(handler(event)).rejects.toThrow("simulate_authority_failure");
+    expect(await createPostgresEventStore({ pool }).readAll()).toEqual([]);
+    await pool.query(
+      "ALTER TABLE fulfillment_channel_fulfillment_record_tenant_resolutions DROP CONSTRAINT simulate_authority_failure",
+    );
     await handler(event);
     await handler(event);
     const events = await createPostgresEventStore({ pool }).readAll();

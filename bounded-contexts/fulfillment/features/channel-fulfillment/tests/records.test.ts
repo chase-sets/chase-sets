@@ -12,7 +12,7 @@ const statusType = "channels.order-fulfillment-observation.status-changed";
 const audit = { performedByUserId: "usr_worker", forAccountId: accepted.accountId };
 
 function setup() {
-  const { eventStore: store } = createInMemoryEventStore();
+  const { eventStore: store, streams } = createInMemoryEventStore();
   const resolvers = ports();
   const handlers = buildChannelObservationHandlers(store, store.appendToStream, resolvers);
   const accept = (data = accepted, tenantId = "tnt_1") =>
@@ -31,10 +31,42 @@ function setup() {
         { tenantId: "tnt_1", audit },
       ),
     );
-  return { store, resolvers, accept, status };
+  return { store, streams, resolvers, accept, status };
 }
 
 describe("accepted channel orders", () => {
+  it.each(["duplicate part", "foreign-tenant part", "duplicate marker", "wrong account"] as const)(
+    "quarantines a multipart record with a %s on replay",
+    async (fault) => {
+      const { accept, store, streams, resolvers } = setup();
+      const data = largeObservation(112);
+      await accept(data);
+      const events = await store.readAll();
+      const created = events.at(-1)!;
+      const other = buildTransportEvent("test", {});
+      const extra = fault === "duplicate marker" ? created : events[0]!;
+      const malformed =
+        fault === "wrong account"
+          ? events.map((event) => ({ ...event, forAccountId: other.audit.forAccountId }))
+          : [
+              ...events,
+              {
+                ...extra,
+                streamVersion: events.length + 1,
+                tenantId: fault === "foreign-tenant part" ? other.tenantId : created.tenantId,
+              },
+            ];
+      streams.set(created.streamId, malformed);
+      await accept(data);
+      await accept(data);
+      expect((await store.readAll()).slice(events.length).map((event) => event.eventType)).toEqual([
+        "fulfillment.channel-fulfillment-record.quarantined",
+      ]);
+      expect(readChannelRecordSnapshot(malformed)).toBeUndefined();
+      expect(resolvers.postagePolicyResolver).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each([112, 500])("bounds a %i-line enriched record by UTF-8 bytes and replays it once", async (count) => {
     const { accept, store, resolvers } = setup();
     const observation = largeObservation(count);

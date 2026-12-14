@@ -118,6 +118,7 @@ export function buildChannelObservationHandlers(
       (first &&
         (first.tenantId !== tenantId ||
           created?.sellerAccountId !== data.accountId ||
+          created.channelFulfillmentRecordId !== recordId ||
           created.connectionId !== data.connectionId ||
           created.providerKey !== data.providerKey ||
           created.externalOrderReference !== data.externalOrderReference ||

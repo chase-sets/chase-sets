@@ -42,15 +42,24 @@ export function readChannelRecordSnapshot(history: readonly StoredEvent[]): Stor
   const created = history.find((event) => event.eventType === createdType);
   if (!created) return undefined;
   const header = created.payload;
+  if (
+    history.some(
+      (event, index) =>
+        event.streamVersion !== index + 1 ||
+        event.streamId !== created.streamId ||
+        event.tenantId !== created.tenantId ||
+        event.forAccountId !== header.sellerAccountId ||
+        (event.streamVersion > created.streamVersion &&
+          (event.eventType === partType || event.eventType === createdType)),
+    )
+  )
+    return undefined;
   if (header.partCount === undefined) return created.streamVersion === 1 ? header : undefined;
   if (header.partCount !== created.streamVersion - 1 || header.partCount < 1) return undefined;
   const chunks: Buffer[] = [];
   for (const part of history.slice(0, header.partCount)) {
     if (
       part.eventType !== partType ||
-      part.streamId !== created.streamId ||
-      part.tenantId !== created.tenantId ||
-      part.forAccountId !== created.forAccountId ||
       part.payload.channelFulfillmentRecordId !== header.channelFulfillmentRecordId ||
       part.payload.partIndex !== chunks.length ||
       typeof part.payload.bytes !== "string"
