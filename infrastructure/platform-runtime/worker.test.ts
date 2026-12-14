@@ -11,6 +11,7 @@ import {
   collectProjectionOperationRunners,
   collectWorkerRunners,
   createCategoryProjectionSocket,
+  createProjectionSocket,
   type ProjectionDispatch,
   createDurableJobLaneRunners,
   createWorkerRunnerLeaseName,
@@ -201,6 +202,117 @@ describe("native projection transport", () => {
         databases: { catalog: long, discovery: long, control: long },
       }),
     ).toThrow("unavailable");
+  });
+  it("attests the search host's alias setting where the native host puts it", () => {
+    const binding = {
+      sourceContextName: "catalog",
+      targetContextName: "discovery",
+      projectionName: "discovery-search-item-projection",
+      checkpointKey: "discovery-search-item-projection:catalog:v9",
+      subscriptionName: "discovery.catalog-search-projection",
+      subscriptionVersion: 9,
+      projectionRevision: 2,
+      order: 10,
+      eventTypes: [
+        "catalog.category.created",
+        "catalog.category.revised",
+        "catalog.category.published",
+        "catalog.category.deprecated",
+        "catalog.category.archived",
+        "catalog.catalog-item.created",
+        "catalog.catalog-item.blueprint-assigned",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared",
+        "catalog.catalog-item.category-assigned",
+        "catalog.catalog-item.category-removed",
+        "catalog.catalog-item.published",
+        "catalog.catalog-item.metadata-revised",
+        "catalog.catalog-item.display-identity-resolved",
+        "catalog.catalog-item.aliases-resolved",
+        "catalog.catalog-item.tags-set",
+        "catalog.catalog-item.image-urls-set",
+        "catalog.catalog-item.product-asset-sets-set",
+        "catalog.catalog-item.image-fallback-set",
+        "catalog.catalog-item.image-fallback-cleared",
+        "catalog.catalog-item.retired",
+        "catalog.catalog-item.archived",
+        "catalog.blueprint.created",
+        "catalog.blueprint.revised",
+        "catalog.blueprint.dimensions-set",
+        "catalog.field.created",
+        "catalog.field.configured",
+        "catalog.reference-record.created",
+        "catalog.reference-record.revised",
+        "catalog.reference-record.published",
+        "catalog.reference-record.deprecated",
+        "catalog.reference-record.archived",
+        "catalog.dimension.created",
+        "catalog.dimension.revised",
+        "catalog.dimension.option-added",
+        "catalog.dimension.option-revised",
+        "catalog.dimension.options-reordered",
+        "catalog.product-contents.resolved",
+      ],
+    };
+    const named = (name: string) => ({
+      database: name + "_db",
+      schema: name,
+      role: name + "_role",
+      server: "localhost:5433",
+    });
+    const databases = { catalog: named("catalog"), discovery: named("discovery"), control: named("control") };
+    const on = categoryHostFingerprint({ build: "0123abc", binding, databases, setting: "aliases=on" });
+    // The prefix and suffix the native host's own fingerprint test pins for search.
+    expect(on.startsWith(
+      "fingerprint v1 build=0123abc source=catalog target=discovery " +
+        "subscription=discovery.catalog-search-projection@9 " +
+        "projection=discovery-search-item-projection@2 " +
+        "checkpoint=discovery-search-item-projection:catalog:v9 " +
+        "lease=projection-group:discovery.discovery-search-item-projection " +
+        "events=catalog.blueprint.created,",
+    )).toBe(true);
+    expect(on.endsWith(
+      ",catalog.reference-record.revised aliases=on " +
+        "catalog=catalog_db.catalog.catalog_role@localhost:5433 " +
+        "discovery=discovery_db.discovery.discovery_role@localhost:5433 " +
+        "control=control_db.control.control_role@localhost:5433\n",
+    )).toBe(true);
+    expect(categoryHostFingerprint({ build: "0123abc", binding, databases, setting: "aliases=off" })).toBe(
+      on.replace(" aliases=on ", " aliases=off "),
+    );
+    // Without a setting the line has no setting segment at all.
+    expect(categoryHostFingerprint({ build: "0123abc", binding, databases })).toBe(on.replace(" aliases=on", ""));
+    for (const setting of ["aliases=yes", "", "aliases=on catalog=x"])
+      expect(() =>
+        categoryHostFingerprint({ build: "0123abc", binding, databases, setting: setting as "aliases=on" }),
+      ).toThrow("unavailable");
+  });
+  it("sends each socket only its own run verb and accepts only its own projection's receipt", async () => {
+    const search = "native-search-" + "b".repeat(32);
+    for (const [projection, ownerId, foreign] of [
+      ["search", search, owner],
+      ["category", owner, search],
+    ] as const) {
+      for (const [receipt, accepted] of [
+        [ownerId, true],
+        [foreign, false],
+      ] as const) {
+        const { connect, peer, writes } = socket();
+        try {
+          const pass = createProjectionSocket("/private/fixture.sock", projection).run(
+            hostLine,
+            new AbortController().signal,
+          );
+          expect(writes).toEqual([`${projection}.run ` + hostLine]);
+          peer.push(`applied ${receipt} 2 3 1\n`);
+          peer.push(null);
+          if (accepted) await expect(pass).resolves.toMatchObject({ kind: "applied", ownerId });
+          else await expect(pass).rejects.toThrow("unavailable");
+        } finally {
+          connect.mockRestore();
+        }
+      }
+    }
   });
   it("refuses to send a run frame that is not one fingerprint line", async () => {
     const { connect, writes, port } = socket();

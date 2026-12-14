@@ -13,8 +13,10 @@ import {
 import {
   createCategoryProjectionSocket,
   createProjectionDispatch,
+  createProjectionSocket,
   createProjectionGroupRunnerName,
   type CategoryHostDatabase,
+  type HostSetting,
   type ProjectionBinding,
   type ProjectionDispatch,
   type ProjectionPort,
@@ -54,6 +56,61 @@ export const DISCOVERY_CATEGORY_PROJECTION_BINDING: ProjectionBinding = Object.f
     "catalog.catalog-item.published",
     "catalog.catalog-item.retired",
     "catalog.catalog-item.archived",
+  ]),
+});
+
+/**
+ * The search-item group the same host serves on its second socket when selected.
+ * Its documents depend on the alias setting, which the host attests.
+ */
+export const DISCOVERY_SEARCH_PROJECTION_BINDING: ProjectionBinding = Object.freeze({
+  targetContextName: "discovery",
+  projectionName: "discovery-search-item-projection",
+  projectionRevision: 2,
+  subscriptionName: "discovery.catalog-search-projection",
+  sourceContextName: "catalog",
+  subscriptionVersion: 9,
+  checkpointKey: "discovery-search-item-projection:catalog:v9",
+  order: 10,
+  eventTypes: Object.freeze([
+    "catalog.category.created",
+    "catalog.category.revised",
+    "catalog.category.published",
+    "catalog.category.deprecated",
+    "catalog.category.archived",
+    "catalog.catalog-item.created",
+    "catalog.catalog-item.blueprint-assigned",
+    "catalog.catalog-item.field-value-set",
+    "catalog.catalog-item.field-value-cleared",
+    "catalog.catalog-item.category-assigned",
+    "catalog.catalog-item.category-removed",
+    "catalog.catalog-item.published",
+    "catalog.catalog-item.metadata-revised",
+    "catalog.catalog-item.display-identity-resolved",
+    "catalog.catalog-item.aliases-resolved",
+    "catalog.catalog-item.tags-set",
+    "catalog.catalog-item.image-urls-set",
+    "catalog.catalog-item.product-asset-sets-set",
+    "catalog.catalog-item.image-fallback-set",
+    "catalog.catalog-item.image-fallback-cleared",
+    "catalog.catalog-item.retired",
+    "catalog.catalog-item.archived",
+    "catalog.blueprint.created",
+    "catalog.blueprint.revised",
+    "catalog.blueprint.dimensions-set",
+    "catalog.field.created",
+    "catalog.field.configured",
+    "catalog.reference-record.created",
+    "catalog.reference-record.revised",
+    "catalog.reference-record.published",
+    "catalog.reference-record.deprecated",
+    "catalog.reference-record.archived",
+    "catalog.dimension.created",
+    "catalog.dimension.revised",
+    "catalog.dimension.option-added",
+    "catalog.dimension.option-revised",
+    "catalog.dimension.options-reordered",
+    "catalog.product-contents.resolved",
   ]),
 });
 
@@ -142,13 +199,21 @@ export function categoryHostTargets(urls: DiscoveryCategoryHostUrls) {
   return targets;
 }
 
-/** The host's whole environment: its socket, three bindings and the CA selectors, nothing else. */
+/**
+ * The host's whole environment: its socket (and the search socket with its alias
+ * setting, when selected), three bindings and the CA selectors, nothing else.
+ */
 export function categoryHostEnvironment(
   socket: string,
   targets: ReturnType<typeof categoryHostTargets>,
   inherited: Readonly<Record<string, string | undefined>> = process.env,
+  search?: Readonly<{ socket: string; aliases: boolean }>,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
+  if (search) {
+    env.DISCOVERY_SEARCH_SOCKET = search.socket;
+    env.DISCOVERY_SEARCH_ALIASES = search.aliases ? "on" : "off";
+  }
   for (const name of TRUST_ENVIRONMENT) {
     const value = inherited[name];
     if (value !== undefined) env[name] = value;
@@ -186,6 +251,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   /** Holds fleet-wide admission while a restarted host verifies its bindings. */
   admission?: Pick<HostAdmission, "start" | "exited">;
   readyTimeoutMs?: number;
+  /** Also serve the search-item projection, with this alias setting. */
+  search?: Readonly<{ aliases: boolean }>;
 }>;
 
 /**
@@ -201,7 +268,14 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   // mkdtemp creates the directory 0700 for this uid, which the host requires.
   const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
   const socket = join(directory, "host.sock");
-  const env = categoryHostEnvironment(socket, targets, options.environment);
+  const search = options.search && { socket: join(directory, "search.sock"), aliases: options.search.aliases };
+  const env = categoryHostEnvironment(socket, targets, options.environment, search);
+  // The host binds both sockets or neither, so it is ready only once every one exists.
+  const sockets = search ? [socket, search.socket] : [socket];
+  const bound = async () => {
+    for (const path of sockets) if (!(await stat(path).catch(() => undefined))?.isSocket()) return false;
+    return true;
+  };
   let child: ChildProcess | undefined;
   let exited: Promise<number | null> = Promise.resolve(null);
   let stopping = false;
@@ -237,7 +311,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       failures += 1;
       restarts += 1;
       // Only this child could have bound here, and it has exited.
-      await unlink(socket).catch(() => {});
+      for (const path of sockets) await unlink(path).catch(() => {});
       const delay = restartDelay();
       options.logger.error("Discovery category host exited; restarting.", {
         type: "discovery-category-host.exited",
@@ -307,12 +381,17 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   return {
     build,
     socket,
+    /** The search socket and the setting its passes attest, when selected. */
+    search: search && {
+      socket: search.socket,
+      setting: (search.aliases ? "aliases=on" : "aliases=off") as HostSetting,
+    },
     databases: {
       catalog: targets.catalog.database,
       discovery: targets.discovery.database,
       control: targets.control.database,
     },
-    /** Resolves once the host has bound its socket, or false at the deadline. */
+    /** Resolves once the host has bound its sockets, or false at the deadline. */
     async waitForSocket(timeoutMs: number) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline && !stopping) {
@@ -376,9 +455,40 @@ export function createDiscoveryCategoryDispatch(
   });
 }
 
+/**
+ * The dispatcher that hands the search-item group to the same host's search
+ * socket. Passes share the host's fleet-wide admission with category passes, so
+ * the connection budget still counts one admitted pass.
+ */
+export function createDiscoverySearchDispatch(
+  input: Readonly<{
+    projectionGroups: readonly ContextProjectionGroup[];
+    host: Pick<DiscoveryCategoryHost, "build" | "search" | "databases">;
+    control: PgQueryable;
+    admission: Pick<HostAdmission, "pass">;
+  }>,
+): ProjectionDispatch {
+  const search = input.host.search;
+  if (!search) throw new Error("Discovery search host not configured.");
+  return createProjectionDispatch({
+    projectionGroups: input.projectionGroups,
+    binding: DISCOVERY_SEARCH_PROJECTION_BINDING,
+    port: admittedHostPort(createProjectionSocket(search.socket, "search"), input.admission),
+    publish: createProjectionReceiptPublisher(input.control),
+    host: { build: input.host.build, databases: input.host.databases, setting: search.setting },
+    leaseHeld: projectionLeaseHeld(input.control, DISCOVERY_SEARCH_PROJECTION_BINDING),
+  });
+}
+
 export type DiscoveryCategoryNative =
   | Readonly<{ state: "off" }>
-  | Readonly<{ state: "native"; host: DiscoveryCategoryHost; dispatch: ProjectionDispatch }>
+  | Readonly<{
+      state: "native";
+      host: DiscoveryCategoryHost;
+      dispatch: ProjectionDispatch;
+      /** The search-item dispatcher: absent when not selected, or when it refused at boot. */
+      searchDispatch?: ProjectionDispatch;
+    }>
   /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
   | Readonly<{ state: "fallback" }>;
 
@@ -629,14 +739,18 @@ export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmis
 }
 
 /**
- * Whether another owner holds the category group's lease, so a pass can skip the
+ * Whether another owner holds a hosted group's lease, so a pass can skip the
  * host and its three direct sessions. The dispatcher holds the live group to the
  * binding's names, so they name the same lease.
  */
-export function discoveryCategoryLeaseHeld(control: PgQueryable) {
+function projectionLeaseHeld(control: PgQueryable, binding: ProjectionBinding) {
   const probe = createProjectionLeaseProbe(control);
-  const runnerName = createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
+  const runnerName = createProjectionGroupRunnerName(binding);
   return () => probe(runnerName);
+}
+
+export function discoveryCategoryLeaseHeld(control: PgQueryable) {
+  return projectionLeaseHeld(control, DISCOVERY_CATEGORY_PROJECTION_BINDING);
 }
 
 /**
@@ -728,6 +842,11 @@ export async function startDiscoveryCategoryNative(
     urls: DiscoveryCategoryHostUrls;
     control: PgQueryable;
     logger: HostLogger;
+    /**
+     * Also hand the search-item group to the host, with the alias setting the
+     * TypeScript projection would apply. Category must be native for this.
+     */
+    search?: Readonly<{ aliases: boolean }>;
     /** Test seams only; deployed wiring uses the image paths. */
     launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
       Readonly<{ readyTimeoutMs?: number }>;
@@ -744,7 +863,13 @@ export async function startDiscoveryCategoryNative(
   // Log the stage, never an error message: some can echo a configured URL.
   let stage: "host" | "dispatcher" | "ready" = "host";
   try {
-    host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger, admission });
+    host = await startDiscoveryCategoryHost({
+      ...input.launch,
+      urls: input.urls,
+      logger: input.logger,
+      admission,
+      ...(input.search ? { search: input.search } : {}),
+    });
     stage = "dispatcher";
     const dispatch = createDiscoveryCategoryDispatch({
       projectionGroups: input.projectionGroups,
@@ -757,7 +882,23 @@ export async function startDiscoveryCategoryNative(
     stage = "ready";
     if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
       throw new Error("Discovery category host did not become ready.");
-    return { state: "native", host, dispatch };
+    if (!input.search) return { state: "native", host, dispatch };
+    try {
+      const searchDispatch = createDiscoverySearchDispatch({
+        projectionGroups: input.projectionGroups,
+        host,
+        control: input.control,
+        admission,
+      });
+      return { state: "native", host, dispatch, searchDispatch };
+    } catch {
+      // The category group stays native; nothing ever reaches the search socket.
+      input.logger.error("Discovery search dispatcher refused at boot; the TypeScript runner keeps the group.", {
+        type: "discovery-search-host.boot_refused",
+        stage: "dispatcher",
+      });
+      return { state: "native", host, dispatch };
+    }
   } catch {
     const clean = host ? await host.stop() : true;
     input.logger.error("Discovery category host refused at boot; the TypeScript runner keeps the group.", {

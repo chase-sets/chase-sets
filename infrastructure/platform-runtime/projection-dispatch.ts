@@ -1,6 +1,11 @@
 import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { createProjectionReceiptPublisher } from "./control-plane";
-import { categoryHostFingerprint, type CategoryHostDatabase, type ProjectionPort } from "./projection-socket";
+import {
+  categoryHostFingerprint,
+  type CategoryHostDatabase,
+  type HostSetting,
+  type ProjectionPort,
+} from "./projection-socket";
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
 export type ProjectionBinding = Readonly<{
@@ -78,6 +83,8 @@ export function createProjectionDispatch(
     host: Readonly<{
       build: string;
       allowUnversioned?: boolean;
+      /** The setting the host attests for this projection, if it has one. */
+      setting?: HostSetting;
       databases: Readonly<{
         catalog: CategoryHostDatabase;
         discovery: CategoryHostDatabase;
@@ -93,7 +100,12 @@ export function createProjectionDispatch(
   // replay contract of the TypeScript group it replaces.
   let fingerprint: string;
   try {
-    fingerprint = categoryHostFingerprint({ build: input.host.build, binding, databases: input.host.databases });
+    fingerprint = categoryHostFingerprint({
+      build: input.host.build,
+      binding,
+      databases: input.host.databases,
+      ...(input.host.setting === undefined ? {} : { setting: input.host.setting }),
+    });
   } catch {
     refuse();
   }

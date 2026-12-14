@@ -26,7 +26,7 @@ import {
 } from "@chase-sets/notifications/server";
 import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
-import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { aliasSearchContributionEnabled, createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
@@ -419,11 +419,18 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   urls: config.discoveryCategoryHostUrls,
   control: pools.control,
   logger,
+  // Default off. When native, the same host also serves the search-item group on
+  // its own socket, with the alias setting this worker's TypeScript projection
+  // would apply. A dispatcher that refuses at boot leaves search on TypeScript.
+  ...(config.discoverySearchHost === "native" ? { search: { aliases: aliasSearchContributionEnabled() } } : {}),
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
+const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
 // Each native dispatcher takes every TypeScript path to its own group.
-const nativeDispatches = discoveryCategoryDispatch ? [discoveryCategoryDispatch] : [];
+const nativeDispatches = [discoveryCategoryDispatch, discoverySearchDispatch].filter(
+  (dispatch): dispatch is NonNullable<typeof dispatch> => dispatch !== undefined,
+);
 const projectionRunners = collectWorkerRunners(runtime, {
   dispatches: nativeDispatches,
   workSignalStore,
@@ -557,6 +564,18 @@ const discoveryCategoryPump = discoveryCategoryDispatch
       onFailure: () => {
         logger.warn("Discovery category host pass was not confirmed.", {
           type: "discovery-category-host.pass_unconfirmed",
+        });
+      },
+    })
+  : null;
+const discoverySearchPump = discoverySearchDispatch
+  ? startProjectionDispatchPump({
+      dispatch: discoverySearchDispatch,
+      pollIntervalMs: config.pollIntervalMs,
+      workSignalStore,
+      onFailure: () => {
+        logger.warn("Discovery search host pass was not confirmed.", {
+          type: "discovery-search-host.pass_unconfirmed",
         });
       },
     })
@@ -863,6 +882,10 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     discoveryCategoryHost: discoveryCategoryHost
       ? { mode: "native", ...discoveryCategoryHost.status() }
       : { mode: config.discoveryCategoryHost, ...(discoveryCategory.state === "fallback" ? { fallback: true } : {}) },
+    // Selected but not dispatched (host or dispatcher refused): TypeScript keeps the group.
+    discoverySearchHost: discoverySearchDispatch
+      ? { mode: "native" }
+      : { mode: config.discoverySearchHost, ...(config.discoverySearchHost === "native" ? { fallback: true } : {}) },
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
       pushDispatchEnabled: config.projectionWakeScheduler.pushDispatchEnabled,
@@ -966,20 +989,37 @@ startGracefulHttpServer({
       clearInterval(heartbeatTimer);
       await stopRunnerLoops(runnerLoops.map((runnerLoop) => runnerLoop.loop));
     },
-    // After the wake loops stop admitting: drain the dispatcher, then the host.
+    // After the wake loops stop admitting: drain the dispatchers, then the host.
+    // They drain together: the shared admission lets at most one pass run.
     async () => {
-      if (discoveryCategoryPump) {
-        const stopped = await runWithRuntimeLifecycleTimeout(
-          "platform-worker.discovery-category-dispatch-stop",
-          () => discoveryCategoryPump.stop(),
-          { logger },
-        );
-        if (stopped.value !== true) {
-          logger.warn("Discovery category dispatcher did not confirm a quiescent drain.", {
-            type: "discovery-category-host.drain_unconfirmed",
-          });
-        }
-      }
+      await Promise.all([
+        (async () => {
+          if (!discoveryCategoryPump) return;
+          const stopped = await runWithRuntimeLifecycleTimeout(
+            "platform-worker.discovery-category-dispatch-stop",
+            () => discoveryCategoryPump.stop(),
+            { logger },
+          );
+          if (stopped.value !== true) {
+            logger.warn("Discovery category dispatcher did not confirm a quiescent drain.", {
+              type: "discovery-category-host.drain_unconfirmed",
+            });
+          }
+        })(),
+        (async () => {
+          if (!discoverySearchPump) return;
+          const stopped = await runWithRuntimeLifecycleTimeout(
+            "platform-worker.discovery-search-dispatch-stop",
+            () => discoverySearchPump.stop(),
+            { logger },
+          );
+          if (stopped.value !== true) {
+            logger.warn("Discovery search dispatcher did not confirm a quiescent drain.", {
+              type: "discovery-search-host.drain_unconfirmed",
+            });
+          }
+        })(),
+      ]);
       if (discoveryCategoryHost) {
         // Covers the host's own drain; the pod's termination grace must cover the whole drain sequence.
         const stopped = await runWithRuntimeLifecycleTimeout(

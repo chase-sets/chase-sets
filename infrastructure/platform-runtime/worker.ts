@@ -45,7 +45,10 @@ export {
 export {
   categoryHostFingerprint,
   createCategoryProjectionSocket,
+  createProjectionSocket,
   type CategoryHostDatabase,
+  type HostProjection,
+  type HostSetting,
   type ProjectionPort,
 } from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";

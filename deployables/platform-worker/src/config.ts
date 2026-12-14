@@ -109,6 +109,11 @@ export type PlatformWorkerConfig = Readonly<{
    */
   discoveryCategoryHost: "off" | "native";
   /**
+   * Which runtime serves the Discovery search-item projection. `native` hands
+   * it to the same Rust host as the category projection, which must be native.
+   */
+  discoverySearchHost: "off" | "native";
+  /**
    * Direct (session) URLs for the app roles the native host binds. The query
    * URLs go through transaction pools, which the host cannot verify or use.
    */
@@ -491,6 +496,10 @@ export function loadConfig(): PlatformWorkerConfig {
     },
     projectionWakeDisabledProjections: getProjectionKeyListEnv("WORKER_WAKE_DISABLED_PROJECTIONS"),
     discoveryCategoryHost: loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST),
+    discoverySearchHost: loadDiscoverySearchHostMode(
+      process.env.WORKER_DISCOVERY_SEARCH_HOST,
+      loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST),
+    ),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
     paymentDeadlineSweepIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_DEADLINE_SWEEP_INTERVAL_MS", 60_000),
@@ -750,6 +759,21 @@ export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" 
   const mode = value?.trim() || "off";
   if (mode !== "off" && mode !== "native") {
     throw new Error("WORKER_DISCOVERY_CATEGORY_HOST must be off or native.");
+  }
+  return mode;
+}
+
+/** The search projection rides the category host's process, so it needs that host. */
+export function loadDiscoverySearchHostMode(
+  value: string | undefined,
+  categoryHost: "off" | "native",
+): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_DISCOVERY_SEARCH_HOST must be off or native.");
+  }
+  if (mode === "native" && categoryHost !== "native") {
+    throw new Error("WORKER_DISCOVERY_SEARCH_HOST=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
   }
   return mode;
 }

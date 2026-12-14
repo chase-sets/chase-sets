@@ -34,14 +34,21 @@ const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
 const FINGERPRINT_LIMIT = 4096;
 const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
 
+/** The projections the native Discovery host serves, each on its own socket. */
+export type HostProjection = "category" | "search";
+/** A setting the host attests because it changes what a projection writes. */
+export type HostSetting = "aliases=on" | "aliases=off";
+
 /**
- * The exact fingerprint line a category host must attest for this worker: the
- * same build, replay contract and database names the worker configured it with.
+ * The exact fingerprint line a projection host must attest for this worker: the
+ * same build, replay contract, setting and database names the worker configured
+ * it with. The category projection has no setting.
  */
 export function categoryHostFingerprint(
   input: Readonly<{
     build: string;
     binding: ProjectionBinding;
+    setting?: HostSetting;
     databases: Readonly<{
       catalog: CategoryHostDatabase;
       discovery: CategoryHostDatabase;
@@ -49,7 +56,7 @@ export function categoryHostFingerprint(
     }>;
   }>,
 ) {
-  const { build, binding, databases } = input;
+  const { build, binding, databases, setting } = input;
   const named = (name: "catalog" | "discovery" | "control") => {
     const { database, schema, role, server } = databases[name];
     if (
@@ -60,7 +67,8 @@ export function categoryHostFingerprint(
       throw unavailable();
     return `${name}=${database}.${schema}.${role}@${server}`;
   };
-  if (!BUILD.test(build)) throw unavailable();
+  if (!BUILD.test(build) || (setting !== undefined && setting !== "aliases=on" && setting !== "aliases=off"))
+    throw unavailable();
   const events = [...binding.eventTypes].sort().join(",");
   const line =
     [
@@ -73,6 +81,7 @@ export function categoryHostFingerprint(
       `checkpoint=${binding.checkpointKey}`,
       `lease=${createProjectionGroupRunnerLeaseName(binding)}`,
       `events=${events}`,
+      ...(setting === undefined ? [] : [setting]),
       named("catalog"),
       named("discovery"),
       named("control"),
@@ -81,12 +90,16 @@ export function categoryHostFingerprint(
   return line;
 }
 
-function parseReply(frame: string): ProjectionReply {
+const APPLIED = {
+  category: /^applied (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
+  search: /^applied (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
+} as const;
+
+function parseReply(frame: string, projection: HostProjection): ProjectionReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
-  const match = /^applied (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u.exec(
-    frame,
-  );
+  // Each socket's owner names its projection; another projection's receipt is refused.
+  const match = APPLIED[projection].exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   const checkpoint = BigInt(match[3]!);
@@ -97,9 +110,15 @@ function parseReply(frame: string): ProjectionReply {
 }
 
 export function createCategoryProjectionSocket(path: string): ProjectionPort {
+  return createProjectionSocket(path, "category");
+}
+
+/** A client for one projection's socket on the native host; it sends only that projection's run verb. */
+export function createProjectionSocket(path: string, projection: HostProjection): ProjectionPort {
+  const run = `${projection}.run` as const;
   let busy = false;
   const request = async (
-    verb: "category.run" | "fingerprint" | "live" | "ready",
+    verb: `${HostProjection}.run` | "fingerprint" | "live" | "ready",
     signal: AbortSignal,
     argument?: string,
   ) => {
@@ -113,7 +132,7 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
           socket.destroy();
           reject(unavailable());
         };
-        const timer = setTimeout(fail, verb === "category.run" ? PASS_DEADLINE_MS : 5_000);
+        const timer = setTimeout(fail, verb === run ? PASS_DEADLINE_MS : 5_000);
         signal.addEventListener("abort", fail, { once: true });
         socket.once("error", fail);
         socket.once("close", () => {
@@ -149,7 +168,7 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
     },
     run: async (fingerprint, signal) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseReply(await request("category.run", signal, fingerprint));
+      return parseReply(await request(run, signal, fingerprint), projection);
     },
   };
 }
