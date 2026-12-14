@@ -342,6 +342,9 @@ describe("delegated projection wakes", () => {
     const f = selectedProjection();
     f.state.rebuilding = 1;
     await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    // A rebuild an older build left unfinished is this build's to restart.
+    f.state.rebuilding = 0;
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
     f.state.rebuilding = 2;
     const refused = f.dispatch.pass();
     await expect(refused).rejects.toThrow("handback required");

@@ -86,7 +86,9 @@ export function projectionRecoveryOwned(
   const rebuilding = revision.rebuildingProjectionRevision;
   return (
     (revision.storedProjectionRevision === null || revision.storedProjectionRevision <= projectionRevision) &&
-    (rebuilding === undefined || rebuilding === projectionRevision)
+    // An interrupted rebuild toward this or an older revision (say, an old pod's
+    // reset cut off by the rollout) is restarted toward this revision.
+    (rebuilding === undefined || (rebuilding !== null && rebuilding <= projectionRevision))
   );
 }
 
