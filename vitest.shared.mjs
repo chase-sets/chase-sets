@@ -53,7 +53,7 @@ export function defineWorkspaceTestConfig(overrides = {}) {
       ...testOverrides,
       globalSetup: [heavySlotVitestGlobalSetupPath, ...[testOverrides.globalSetup ?? []].flat()],
       setupFiles: [samePoolReentrySetupPath, ...[testOverrides.setupFiles ?? []].flat()],
-      env: { ...samePoolReentryGuardTestEnv, ...testOverrides.env },
+      env: { ...testOverrides.env, ...samePoolReentryGuardTestEnv },
       exclude: [...configDefaults.exclude, "**/dist/**", ...(testOverrides.exclude ?? [])],
     },
   });

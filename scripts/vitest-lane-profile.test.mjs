@@ -122,6 +122,13 @@ test("keeps the default and hosted workspace profile byte-semantically strict", 
   }
 });
 
+test("workspace env overrides cannot opt out of the shared reentry guard", () => {
+  const config = defineWorkspaceTestConfig({
+    test: { env: { CHASE_SETS_PG_SAME_POOL_REENTRY_GUARD: "0", LOCAL_FIXTURE: "1" } },
+  });
+  assert.deepEqual(config.test.env, { ...samePoolReentryGuardTestEnv, LOCAL_FIXTURE: "1" });
+});
+
 test("keeps the default and hosted scripts profile byte-semantically strict", () => {
   for (const env of [{}, { CI: "true" }, { CHASE_SETS_LANE_MODE: "0", CI: "true" }]) {
     assert.deepEqual(defineScriptsTestConfig(env).test, {

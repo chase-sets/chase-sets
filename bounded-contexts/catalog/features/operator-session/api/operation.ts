@@ -1,4 +1,8 @@
 import type { PgPoolClient, PgQueryResult, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  adoptSamePoolClient,
+  samePoolReentryGuardActive,
+} from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 import { OperatorSessionRequestError } from "./request";
 
 const grantLockId = "84518450";
@@ -64,6 +68,7 @@ export async function withOperatorSessionBackend<T>(
         if (error !== undefined) poisoned = true;
       },
     };
+    if (samePoolReentryGuardActive && client) adoptSamePoolClient(boundClient, client);
     const bound: PgTransactionalPool = {
       query: boundClient.query,
       async connect() {

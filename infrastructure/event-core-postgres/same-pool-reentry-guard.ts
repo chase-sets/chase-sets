@@ -15,7 +15,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * Blind spots: a callback that runs in an unrelated async context (a timer or event emitter started outside the
  * transaction) is not attributed to the transaction; transactions opened with a manual `BEGIN` are not tracked;
  * pools not built by `createPgPool` are not instrumented; and two separate pools that reach the same backend (for
- * example through one PgBouncer pool) count as different pools.
+ * example through one PgBouncer pool) count as different pools. An adapter returning a new object for a checked-out
+ * client must call `adoptSamePoolClient`. Spawned processes may inherit the flag but not the Vitest assertion hook;
+ * their violations are not visible to the parent. The global violation list is test instrumentation, not tamper-proof:
+ * draining it before the hook runs is reserved for tests of the guard itself.
  */
 export const SAME_POOL_REENTRY_GUARD_ENV = "CHASE_SETS_PG_SAME_POOL_REENTRY_GUARD";
 /** Where recorded violations live, so the Vitest setup file can read them without sharing a module instance. */
@@ -66,7 +69,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       site,
     ],
     reason:
-      "Inventory draft delivery reads evidence policy and global listing history through the Marketplace pool (size 3).",
+      "Known production reentry: inventory draft delivery reads evidence policy and global listing history through the Marketplace pool (size 3).",
     issue: reentryIssue,
   })),
   ...[
@@ -86,7 +89,8 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   ].map((site) => ({
     sites: [{ path: catalogSync, function: "fanout" }, site],
     reason:
-      "Browser sync holds the per-request Catalog advisory transaction across independently durable job and scope-state operations (production size 4, staging 6).",
+      "Known production reentry: browser sync holds the per-request Catalog advisory transaction across sequential " +
+      "job and scope-state checkouts. Four concurrent requests can exhaust production's four backends (staging: six).",
     issue: reentryIssue,
   })),
   {
