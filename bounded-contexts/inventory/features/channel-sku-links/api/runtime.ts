@@ -244,9 +244,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       return { opened };
     },
 
-    /** Due matching work for one connector; the connector paces its own provider reads. */
+    /** Due matching work for the account's paired connector; the connector paces its own provider reads. */
     async claimEnrichmentWork(
-      input: Readonly<{ accountId: string; connectionId: string; limit: number; leaseSeconds: number }>,
+      input: Readonly<{ accountId: string; limit: number; leaseSeconds: number }>,
     ): Promise<readonly ChannelSkuEnrichmentWork[]> {
       if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > MAX_CLAIM)
         invalid("Channel SKU work limit is invalid.");
@@ -255,7 +255,6 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       const at = now();
       const rows = await claimDueChannelSkuLinks(deps.db, {
         accountId: input.accountId,
-        connectionId: input.connectionId,
         limit: input.limit,
         leaseUntil: new Date(Date.parse(at) + input.leaseSeconds * 1000).toISOString(),
         now: at,

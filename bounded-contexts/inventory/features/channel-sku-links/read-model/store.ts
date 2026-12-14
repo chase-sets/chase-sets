@@ -121,26 +121,28 @@ export async function openChannelSkuLinks(
 
 /**
  * Hands out due matching work and pushes each SKU's next attempt past the lease, so a lost
- * connector response is retried after the lease instead of being dispatched twice at once.
+ * connector response is retried after the lease instead of being dispatched twice at once. Work is
+ * account scoped, not connection scoped: SKU facts are the same through any of the seller's paired
+ * connections, so a re-paired extension picks up SKUs a previous connection left unfinished.
  */
 export async function claimDueChannelSkuLinks(
   db: PgQueryable,
-  input: Readonly<{ accountId: string; connectionId: string; limit: number; leaseUntil: string; now: string }>,
+  input: Readonly<{ accountId: string; limit: number; leaseUntil: string; now: string }>,
 ): Promise<readonly ChannelSkuLinkRow[]> {
   const result = await db.query<RawRow>(
     `UPDATE inventory_channel_sku_links AS link
-     SET attempts = link.attempts + 1, next_attempt_at = $4, updated_at = $5
+     SET attempts = link.attempts + 1, next_attempt_at = $3, updated_at = $4
      FROM (
        SELECT account_id, provider_key, sku_id FROM inventory_channel_sku_links
-       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND connection_id = $2
-         AND state = 'matching' AND NOT ignored AND next_attempt_at <= $5
+       WHERE account_id = $1 AND provider_key = 'tcgplayer'
+         AND state = 'matching' AND NOT ignored AND next_attempt_at <= $4
        ORDER BY next_attempt_at, length(sku_id), sku_id
-       LIMIT $3
+       LIMIT $2
        FOR UPDATE SKIP LOCKED
      ) AS due
      WHERE link.account_id = due.account_id AND link.provider_key = due.provider_key AND link.sku_id = due.sku_id
      RETURNING link.*`,
-    [input.accountId, input.connectionId, input.limit, input.leaseUntil, input.now],
+    [input.accountId, input.limit, input.leaseUntil, input.now],
   );
   return result.rows.map(toRow).sort((left, right) => compareSku(left.skuId, right.skuId));
 }

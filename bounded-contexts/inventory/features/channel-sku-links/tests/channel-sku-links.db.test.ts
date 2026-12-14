@@ -107,7 +107,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
   }
 
   async function claimAll(accountId = "acc_seller") {
-    return links().claimEnrichmentWork({ accountId, connectionId: "conn_1", limit: 50, leaseSeconds: 600 });
+    return links().claimEnrichmentWork({ accountId, limit: 50, leaseSeconds: 600 });
   }
 
   it("enriches each listed SKU once and again only when its row evidence changes", async () => {
