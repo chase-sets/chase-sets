@@ -1,8 +1,9 @@
+import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observations/live-export";
 import { decodeStagedImportDispatchPolicyResponse } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
-import { formatTcgplayerMinorUnits, parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
+import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
 import { closedRecord } from "./extension-records";
 import type { OperationUnit } from "./operation-protocol";
 import {
@@ -247,16 +248,37 @@ async function compose(
   basis: Extract<Awaited<ReturnType<typeof read>>, { kind: "read" }>,
 ) {
   const { csv, proof } = basis;
-  const parsed = parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: limits.maxRows });
-  if (parsed.kind === "refused") return parsed.reason === "record-limit-exceeded" ? overflow() : incomplete();
-  if (parsed.rows.length !== proof.expectedRows || canonicalJson(parsed.header) !== canonicalJson(proof.header))
+  let pre;
+  try {
+    pre = parseTcgplayerStagedImportReadback(csv, { expectedHeader: proof.header });
+  } catch {
     return incomplete();
-  const pre = parseTcgplayerStagedImportReadback(csv);
+  }
+  if (pre.completeness?.kind === "overflow") return overflow();
   if (pre.rows.length !== proof.expectedRows) return incomplete();
-  if (parsed.rows.some((row) => row.pendingQuantityDelta !== 0)) return held("pending");
-  const links = new Map(
-    parsed.rows.map((row) => [tcgplayerExternalListingId(row.externalKey, row.conditionText), row]),
-  );
+  const links = new Map<
+    string,
+    {
+      externalKey: string;
+      totalQuantity: number;
+      priceAmountMinor: number | null;
+      referenceColumns: Readonly<Record<string, string>>;
+    }
+  >();
+  for (const record of pre.rows) {
+    const referenceColumns = { ...record.sellerColumns, ...record.marketColumns };
+    const stock = normalizeTcgplayerExportRow(referenceColumns);
+    if (stock.kind !== "observed") return incomplete();
+    if (stock.pendingQuantityDelta !== 0) return held("pending");
+    const externalKey = `product:${stock.sku.id}`;
+    const key = tcgplayerExternalListingId(externalKey, referenceColumns.Condition || null);
+    links.set(key, {
+      externalKey,
+      totalQuantity: stock.totalQuantity,
+      priceAmountMinor: stock.askingPriceMinor,
+      referenceColumns,
+    });
+  }
   const members: StagedBasisRun["members"][number][] = [];
   const projections = [];
   for (const target of targets) {
