@@ -105,6 +105,7 @@ function seededCardSchema(): InventoryProductSchema {
     required: true,
     appliesWhen: graded,
     allowedOptions: [
+      option(seeded.grade.optionIds.gemMint10, "gem-mint-10", "Gem Mint 10"),
       option(seeded.grade.optionIds.nm7, "nm-7", "NM 7"),
       option(seeded.grade.optionIds.mint9, "mint-9", "Mint 9"),
     ],
@@ -441,12 +442,24 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
 describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => {
   const seededTarget = () => target({ productSchema: seededCardSchema() });
   const allConditionIds = Object.values(seededConditionId);
+  const raw = [{ dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.raw }];
+  const askForm = (selectedOptions: readonly unknown[] = []) => ({
+    kind: "needs-you",
+    question: "choose-form",
+    catalogItemId: "cat_eevee",
+    dimensionId: seeded.form.dimensionId,
+    optionIds: [seeded.form.optionIds.raw, seeded.form.optionIds.graded],
+    selectedOptions,
+  });
 
-  it("maps every TCGplayer condition name and abbreviation to its seeded Catalog condition, as a raw card", () => {
+  it("maps every TCGplayer condition name and abbreviation to its seeded Catalog condition once the seller confirms a raw card", () => {
     for (const { optionKey, providerValues } of tcgplayerConditionSynonyms) {
       for (const providerValue of providerValues) {
         for (const spelling of [providerValue, providerValue.toUpperCase(), ` ${providerValue.toLowerCase()} `]) {
-          expect(resolveChannelSku({ ...facts, condition: spelling, printing: "Normal" }, seededTarget())).toEqual({
+          const sku = { ...facts, condition: spelling, printing: "Normal" };
+          // The condition alone never proves a raw card: the seller confirms it with one answer.
+          expect(resolveChannelSku(sku, seededTarget())).toEqual(askForm());
+          expect(resolveChannelSku(sku, seededTarget(), raw)).toEqual({
             kind: "matched",
             catalogItemId: "cat_eevee",
             productId: `cat_eevee::${seeded.form.dimensionId}:${seeded.form.optionIds.raw}|${seeded.condition.dimensionId}:${seededConditionId[optionKey]}|${seeded.gradingCompany.dimensionId}:-|${seeded.grade.dimensionId}:-`,
@@ -474,7 +487,7 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
     };
     for (const [providerValue, optionKey] of Object.entries(expected)) {
       expect(
-        resolveChannelSku({ ...facts, condition: providerValue, printing: "Normal" }, seededTarget()),
+        resolveChannelSku({ ...facts, condition: providerValue, printing: "Normal" }, seededTarget(), raw),
       ).toMatchObject({
         kind: "matched",
         selectedOptions: expect.arrayContaining([
@@ -499,24 +512,72 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
     }
   });
 
-  it("never lets a seller answer turn a TCGplayer SKU into a graded card", () => {
-    const answers = [
-      { dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.graded },
-      { dimensionId: seeded.gradingCompany.dimensionId, optionId: seeded.gradingCompany.optionIds.psa },
-      { dimensionId: seeded.grade.dimensionId, optionId: seeded.grade.optionIds.nm7 },
-    ];
-    expect(resolveChannelSku({ ...facts, condition: "NM", printing: "Normal" }, seededTarget(), answers)).toEqual({
-      kind: "matched",
-      catalogItemId: "cat_eevee",
-      productId: expect.stringContaining(seeded.form.optionIds.raw),
-      selectedOptions: [
-        { dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.raw },
-        { dimensionId: seeded.condition.dimensionId, optionId: seeded.condition.optionIds.nearMint },
-      ],
+  it("never infers a raw card from the condition: slabs a seller lists under a condition stay the seller's call", () => {
+    // Graded slabs are listed on TCGplayer under a condition by the seller's own slab mapping:
+    // a PSA 10 under Lightly Played, or under Near Mint.
+    for (const [condition, conditionId] of [
+      ["Lightly Played", seeded.condition.optionIds.excellent],
+      ["Near Mint", seeded.condition.optionIds.nearMint],
+    ] as const) {
+      const slab = { ...facts, condition, printing: "Normal" };
+      expect(resolveChannelSku(slab, seededTarget())).toEqual(askForm());
+      // Catalog's SKU reference describes the provider product, not the seller's item, so it proves no form.
+      expect(resolveChannelSku(slab, target({ productSchema: seededCardSchema(), exactSelection: [...raw] }))).toEqual(
+        askForm(),
+      );
+      // Graded: the TCGplayer condition is the seller's mapping, not the card's condition, so it is
+      // never filled; the slab's grading details are asked one at a time.
+      const graded = [{ dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.graded }];
+      expect(resolveChannelSku(slab, seededTarget(), graded)).toEqual({
+        kind: "needs-you",
+        question: "choose-details",
+        catalogItemId: "cat_eevee",
+        dimensionId: seeded.gradingCompany.dimensionId,
+        optionIds: [seeded.gradingCompany.optionIds.psa],
+        selectedOptions: graded,
+      });
+      const psa10 = [
+        ...graded,
+        { dimensionId: seeded.gradingCompany.dimensionId, optionId: seeded.gradingCompany.optionIds.psa },
+        { dimensionId: seeded.grade.dimensionId, optionId: seeded.grade.optionIds.gemMint10 },
+      ];
+      expect(resolveChannelSku(slab, seededTarget(), psa10)).toEqual({
+        kind: "matched",
+        catalogItemId: "cat_eevee",
+        productId: `cat_eevee::${seeded.form.dimensionId}:${seeded.form.optionIds.graded}|${seeded.condition.dimensionId}:-|${seeded.gradingCompany.dimensionId}:${seeded.gradingCompany.optionIds.psa}|${seeded.grade.dimensionId}:${seeded.grade.optionIds.gemMint10}`,
+        selectedOptions: psa10,
+      });
+      // One tap confirms a raw card instead, and only then is the condition read from TCGplayer.
+      expect(resolveChannelSku(slab, seededTarget(), raw)).toMatchObject({
+        kind: "matched",
+        selectedOptions: [raw[0], { dimensionId: seeded.condition.dimensionId, optionId: conditionId }],
+      });
+    }
+  });
+
+  it("asks to confirm the form even when the item offers only one, and holds out a sealed SKU on a card", () => {
+    const rawOnly = seededCardSchema();
+    const narrowed = {
+      ...rawOnly,
+      dimensions: rawOnly.dimensions.map((entry) =>
+        entry.dimensionId === seeded.form.dimensionId
+          ? { ...entry, allowedOptions: entry.allowedOptions.filter((option) => option.code === "raw") }
+          : entry,
+      ),
+    };
+    expect(
+      resolveChannelSku({ ...facts, condition: "NM", printing: "Normal" }, target({ productSchema: narrowed })),
+    ).toEqual({
+      ...askForm(),
+      optionIds: [seeded.form.optionIds.raw],
+    });
+    expect(resolveChannelSku({ ...facts, condition: "Sealed", printing: "Normal" }, seededTarget(), raw)).toEqual({
+      kind: "excluded",
+      reason: "condition-not-in-catalog",
     });
   });
 
-  it("holds out a printing on a seeded card, which models no printing", () => {
+  it("holds out a printing on a seeded card, which models no printing, before asking anything", () => {
     expect(resolveChannelSku({ ...facts, condition: "NM", printing: "Holofoil" }, seededTarget())).toEqual({
       kind: "excluded",
       reason: "printing-not-in-catalog",

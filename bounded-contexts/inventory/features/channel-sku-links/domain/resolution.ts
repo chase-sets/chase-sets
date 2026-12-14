@@ -29,7 +29,12 @@ export type ChannelSkuCatalogTarget = Readonly<{
 }>;
 
 /** Seller-facing question kinds. Each one has exactly one recovery action: pick an option. */
-export type ChannelSkuQuestion = "choose-condition" | "choose-printing" | "choose-language" | "choose-details";
+export type ChannelSkuQuestion =
+  | "choose-form"
+  | "choose-condition"
+  | "choose-printing"
+  | "choose-language"
+  | "choose-details";
 /** Seller-facing reasons a SKU stays out of managed supply. */
 export type ChannelSkuExclusion =
   | "not-in-catalog"
@@ -88,13 +93,13 @@ function findDimension(schema: InventoryProductSchema | null, kind: FactDimensio
  * The Catalog option keys a SKU fact may mean, read through Catalog's own TCGplayer vocabulary.
  * Empty means the fact is not positive evidence for any option. A printing may mean any product
  * line's key for that name (Holofoil is `holofoil` for Pokemon and `foil` for Magic). Form is
- * not reported; it follows from the condition, as in Catalog's profile: a graded condition is a
- * raw single, a sealed one is unopened.
+ * not reported: a graded condition fits a raw card or a slab a seller lists under that condition,
+ * and a sealed one fits an unopened product. These keys only bound the seller's answer.
  */
 function optionKeysFor(kind: FactDimension, facts: TcgplayerSkuFacts, languageCode: string | null): readonly string[] {
   switch (kind) {
     case "form":
-      if (tcgplayerOptionKeysFor(facts.condition, tcgplayerConditionSynonyms).length > 0) return ["raw"];
+      if (tcgplayerOptionKeysFor(facts.condition, tcgplayerConditionSynonyms).length > 0) return ["raw", "graded"];
       return neutralValues.condition.some((value) => key(value) === key(facts.condition)) ? ["unopened"] : [];
     case "condition":
       return tcgplayerOptionKeysFor(facts.condition, tcgplayerConditionSynonyms);
@@ -115,7 +120,7 @@ function namedOptions(dimension: InventoryProductDimension, optionKeys: readonly
 }
 
 const questionFor: Readonly<Record<FactDimension, ChannelSkuQuestion>> = {
-  form: "choose-details",
+  form: "choose-form",
   condition: "choose-condition",
   printing: "choose-printing",
   language: "choose-language",
@@ -166,6 +171,9 @@ export function resolveChannelSku(
     return { kind: "excluded", reason: "catalog-reference-conflict" };
   }
   const languageCode = languageCodeOf(facts.language);
+  // Every fact is checked before anything is asked, so a seller never answers for a SKU that is held out.
+  const unsupported = unsupportedFact(schema, facts, languageCode, target.languageCode);
+  if (unsupported) return { kind: "excluded", reason: unsupported };
   const selection: InventorySelectedOptionEntry[] = [];
   for (const kind of ["form", "condition", "printing", "language"] as const) {
     const dimension = findDimension(schema, kind);
@@ -183,9 +191,32 @@ export function resolveChannelSku(
       }
       continue;
     }
+    // A dimension an earlier answer switched off (a slab's raw condition) is not asked or filled.
+    if (!isDimensionActive(dimension, selectionEntriesToRecord(selection))) continue;
     const referenced = exact?.find((entry) => entry.dimensionId === dimension.dimensionId)?.optionId ?? null;
     const optionIds = namedOptions(dimension, optionKeysFor(kind, facts, languageCode));
     if (optionIds.length === 0) return { kind: "excluded", reason: exclusionFor[kind] };
+    if (kind === "form") {
+      // One TCGplayer SKU carries raw cards and graded slabs a seller lists under its condition,
+      // so neither the condition nor Catalog's SKU reference proves the seller's item. Only the
+      // seller's answer does, among the forms the condition allows, even when only one fits.
+      if (referenced !== null && !optionIds.includes(referenced)) {
+        return { kind: "excluded", reason: "catalog-reference-conflict" };
+      }
+      const chosen = sellerSelection.find((entry) => entry.dimensionId === dimension.dimensionId);
+      if (chosen && optionIds.includes(chosen.optionId)) {
+        selection.push({ dimensionId: dimension.dimensionId, optionId: chosen.optionId });
+        continue;
+      }
+      return {
+        kind: "needs-you",
+        question: questionFor[kind],
+        catalogItemId: target.catalogItemId,
+        dimensionId: dimension.dimensionId,
+        optionIds,
+        selectedOptions: selection,
+      };
+    }
     if (optionIds.length === 1) {
       if (referenced !== null && referenced !== optionIds[0]) {
         return { kind: "excluded", reason: "catalog-reference-conflict" };
@@ -238,6 +269,27 @@ export function resolveChannelSku(
   } catch {
     return needsDetails(target, selection);
   }
+}
+
+/** The first fact the item cannot carry at all, whatever is answered; null when every fact fits. */
+function unsupportedFact(
+  schema: InventoryProductSchema | null,
+  facts: TcgplayerSkuFacts,
+  languageCode: string | null,
+  itemLanguageCode: string,
+): ChannelSkuExclusion | null {
+  for (const kind of ["form", "condition", "printing", "language"] as const) {
+    const dimension = findDimension(schema, kind);
+    if (dimension) {
+      if (namedOptions(dimension, optionKeysFor(kind, facts, languageCode)).length === 0) return exclusionFor[kind];
+    } else if (kind === "language") {
+      if (languageCode === null || languageCode !== itemLanguageCode.trim().toLowerCase()) return exclusionFor[kind];
+    } else if (kind !== "form") {
+      const value = key(kind === "condition" ? facts.condition : facts.printing);
+      if (!neutralValues[kind].some((neutral) => key(neutral) === value)) return exclusionFor[kind];
+    }
+  }
+  return null;
 }
 
 /** The language code a TCGplayer language name or abbreviation (`EN`) means, or null when unknown. */
