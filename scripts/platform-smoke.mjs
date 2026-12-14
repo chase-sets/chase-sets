@@ -49,7 +49,10 @@ const writeWaitlist = (getSmokeEnv("SMOKE_WRITE_WAITLIST") || "true").toLowerCas
 const requireLanding = readBooleanEnv("SMOKE_REQUIRE_LANDING", true);
 // Previews and Compose Boot Smoke route only the platform API on the landing host, so their workflows say there is
 // no landing web app with SMOKE_LANDING_WEB=absent. That skips only the landing home page and the public route walk.
-const landingWebPresent = readLandingWebPresence();
+const landingWebPresent = readWebPresence("SMOKE_LANDING_WEB");
+// They route only the platform API on the admin host too, and say so with SMOKE_ADMIN_WEB=absent. That skips only
+// the admin home and admin HTML pages; the platform API checks through the admin origin still run.
+const adminWebPresent = readWebPresence("SMOKE_ADMIN_WEB");
 const requireAdmin = readBooleanEnv("SMOKE_REQUIRE_ADMIN", false);
 // The admin home and the platform API through it are checked unless a caller that smokes only another origin
 // turns them off, so an admin outage does not fail that smoke.
@@ -89,12 +92,12 @@ function readBooleanEnv(name, defaultValue) {
   return ["1", "true", "yes", "on"].includes(value);
 }
 
-// Any set value other than "absent" is refused, so a typo can never skip the landing page or the route walk.
-function readLandingWebPresence() {
-  const value = getSmokeEnv("SMOKE_LANDING_WEB");
+// Any set value other than "absent" is refused, so a typo can never skip a web app's pages.
+function readWebPresence(name) {
+  const value = getSmokeEnv(name);
   if (!value) return true;
   if (value === "absent") return false;
-  throw new Error(`SMOKE_LANDING_WEB must be "absent" or unset, got ${JSON.stringify(value)}.`);
+  throw new Error(`${name} must be "absent" or unset, got ${JSON.stringify(value)}.`);
 }
 
 function readPositiveIntegerEnv(name, defaultValue) {
@@ -654,7 +657,11 @@ async function main() {
     console.warn("Skipping native MCP smoke; SMOKE_REQUIRE_NATIVE_MCP is not true.");
   }
   if (checkAdminSurface) {
-    await expectOk("admin home", `${adminUrl}/`);
+    if (adminWebPresent) {
+      await expectOk("admin home", `${adminUrl}/`);
+    } else {
+      console.warn("Skipping the admin home and admin pages; SMOKE_ADMIN_WEB is absent.");
+    }
     await expectOk("platform API health through admin", `${adminUrl}/api/health/ready`);
   } else {
     console.warn("Skipping the admin home and API health; SMOKE_CHECK_ADMIN_SURFACE is false.");
@@ -780,8 +787,10 @@ async function main() {
       );
     }
 
-    await expectAdminCommercialTermsPages(adminUrl, authBody.sessionToken);
-    await expectAdminDeployedPageMatrix(adminUrl, authBody.sessionToken);
+    if (adminWebPresent) {
+      await expectAdminCommercialTermsPages(adminUrl, authBody.sessionToken);
+      await expectAdminDeployedPageMatrix(adminUrl, authBody.sessionToken);
+    }
     await expectAdminDeployedApiProbes(adminUrl, authBody.sessionToken);
   } else {
     console.warn("Skipping authenticated admin smoke; admin credentials were not provided.");

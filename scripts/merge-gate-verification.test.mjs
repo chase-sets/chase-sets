@@ -122,12 +122,12 @@ describe("capacity headroom preflight", () => {
     }));
     const input = {
       config: validConfig(),
-      nodes: { items: [previewNode("preview-a", "7900m", "14000Mi")] },
+      nodes: { items: [previewNode("preview-a", "7900m", "13040Mi")] },
       nodePools: [{ name: "preview", max_nodes: 1 }],
     };
     expect(evaluateMergeGateCapacity({ ...input, pods: { items: [] } }).passed).toBe(true);
     const result = evaluateMergeGateCapacity({ ...input, pods: { items: previewPods } });
-    expect(result.measurement.committed).toEqual({ cpuMillicores: 400, memoryMib: 3840, pods: 4 });
+    expect(result.measurement.committed).toEqual({ cpuMillicores: 300, memoryMib: 2880, pods: 3 });
     expect(result.passed).toBe(false);
     expect(result.errors).toEqual([expect.stringContaining("insufficient preview-pool headroom (memory:")]);
   });

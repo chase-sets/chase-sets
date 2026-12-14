@@ -176,8 +176,6 @@ components:
         memory: "512Mi"
     podAnnotations: {}
     podLabels: {}
-  admin-web:
-    enabled: false
   platform-api:
     replicas: 2
     envOverrides:

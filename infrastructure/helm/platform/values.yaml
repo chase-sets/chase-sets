@@ -88,41 +88,6 @@ previewPostgres:
     reserved_connections: 0
     superuser_reserved_connections: 3
 components:
-  admin-web:
-    enabled: true
-    kind: "service"
-    replicas: 1
-    source:
-      digitalOceanKind: "service"
-      instanceCountExpression: "local.admin_web_instances"
-    command: "pnpm --filter @chase-sets/app-admin-web run start"
-    env:
-      - name: "CHASE_SETS_INTERNAL_API_ORIGIN"
-        value: "http://chase-sets-platform-chase-sets-platform-platform-api:8080"
-      - name: "CHASE_SETS_MARKETPLACE_ORIGIN"
-        value: ""
-      - name: "CHASE_SETS_TRUST_FORWARDED_HEADERS"
-        value: "true"
-      - name: "NODE_ENV"
-        value: "production"
-      - name: "PORT"
-        value: "8080"
-    resources: {}
-    podAnnotations: {}
-    podLabels: {}
-    port: 8080
-    service:
-      type: "ClusterIP"
-      port: 8080
-    healthPath: "/health/ready"
-    livenessPath: "/health/live"
-    livenessProbe:
-      periodSeconds: 10
-      timeoutSeconds: 5
-      failureThreshold: 6
-    managedPostgresCa: false
-    # Optional pod spread; each entry renders with this component's selectorLabels as its labelSelector.
-    topologySpreadConstraints: []
   platform-api:
     enabled: true
     kind: "service"

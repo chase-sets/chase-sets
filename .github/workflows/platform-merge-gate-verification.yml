@@ -646,6 +646,7 @@ jobs:
           SMOKE_REQUIRE_ADMIN: "true"
           SMOKE_REQUIRE_LANDING: "true"
           SMOKE_LANDING_WEB: absent
+          SMOKE_ADMIN_WEB: absent
           SMOKE_WAITLIST_EMAIL: ops+gate-${{ github.run_id }}-${{ github.run_attempt }}@chasesets.com
           SMOKE_SOURCE: merge-gate-verification
           SMOKE_UTM_CAMPAIGN: gate-${{ steps.candidate.outputs.candidate_sha }}

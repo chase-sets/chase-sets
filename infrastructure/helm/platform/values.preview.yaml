@@ -2,13 +2,6 @@
 global:
   previewStackIsolation: true
 components:
-  admin-web:
-    resources:
-      requests:
-        cpu: "100m"
-        memory: "960Mi"
-      limits:
-        memory: "960Mi"
   platform-api:
     resources:
       requests:

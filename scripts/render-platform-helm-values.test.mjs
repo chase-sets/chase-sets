@@ -330,24 +330,23 @@ describe("render platform Helm values", () => {
     });
   });
 
-  // public-web left the preview with its retirement; the Corten public app serves the public site.
-  it("reserves the D5-R measured peaks with equal memory limits for all five preview workloads", () => {
+  // public-web and admin-web left the preview with their retirement; the Corten apps serve those hosts.
+  it("reserves the D5-R measured peaks with equal memory limits for all four preview workloads", () => {
     const values = buildPlatformHelmPreviewValues();
     const rendered = readFileSync(path.join(repoRoot, chartPreviewValuesRelativePath), "utf8");
     expect(values.global).toEqual({ previewStackIsolation: true });
     expect(parseYaml(rendered)).toEqual(values);
     expect(rendered).toContain("43338035023");
     const measuredBytes = {
-      "admin-web": 871866368,
       "platform-api": 1248432128,
       "platform-worker": 840187904,
       "platform-bootstrap": 793718784,
       previewPostgres: 407904256,
     };
-    const expectedMi = [960, 1408, 960, 896, 512];
+    const expectedMi = [1408, 960, 896, 512];
     for (const [index, [name, bytes]] of Object.entries(measuredBytes).entries()) {
       const resources = (values.components[name] ?? values[name]).resources;
-      const floor = name === "admin-web" ? 256 : 512;
+      const floor = 512;
       const memoryMi = Math.max(floor, Math.ceil((1.15 * bytes) / (1024 * 1024 * 64)) * 64);
       expect(memoryMi).toBe(expectedMi[index]);
       expect(resources).toEqual({
@@ -357,12 +356,12 @@ describe("render platform Helm values", () => {
       expect(memoryMi % 64).toBe(0);
       expect(memoryMi).toBeGreaterThanOrEqual(floor);
     }
-    expect(Object.keys(values.components)).toEqual(Object.keys(measuredBytes).slice(0, 4));
+    expect(Object.keys(values.components)).toEqual(Object.keys(measuredBytes).slice(0, 3));
     const runtimeRequest = Object.entries(values.components)
       .filter(([name]) => name !== "platform-bootstrap")
       .reduce((sum, [, component]) => sum + mebibytes(component.resources.requests.memory), 512);
-    // Was 5056 with public-web's 1216Mi.
-    expect(runtimeRequest).toBe(3840);
+    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi.
+    expect(runtimeRequest).toBe(2880);
     expect(512 + mebibytes(values.components["platform-bootstrap"].resources.requests.memory)).toBe(1408);
   });
 
@@ -478,13 +477,13 @@ describe("render platform Helm values", () => {
     }
   });
 
-  it("scaffolds the four current DOKS runtime components", () => {
+  it("scaffolds the three current DOKS runtime components", () => {
     const values = buildPlatformHelmValues({ repoRoot });
-    // The Corten apps are environment components; public-web is retired.
-    const expectedNames = ["admin-web", "platform-api", "platform-bootstrap", "platform-worker"];
+    // The Corten apps are environment components; public-web and admin-web are retired.
+    const expectedNames = ["platform-api", "platform-bootstrap", "platform-worker"];
 
     expect(Object.keys(values.components).sort()).toEqual(expectedNames);
-    expect(Object.values(values.components).filter((component) => component.kind === "service")).toHaveLength(2);
+    expect(Object.values(values.components).filter((component) => component.kind === "service")).toHaveLength(1);
     expect(Object.values(values.components).filter((component) => component.kind === "worker")).toHaveLength(1);
     expect(Object.values(values.components).filter((component) => component.kind === "job")).toHaveLength(1);
     expect(values.doksIngress).toMatchObject({
@@ -539,7 +538,6 @@ describe("render platform Helm values", () => {
   it("pins commands, ports, and source count expressions in the DOKS runtime values", () => {
     const values = buildPlatformHelmValues({ repoRoot });
 
-    expect(values.components["admin-web"].command).toBe("pnpm --filter @chase-sets/app-admin-web run start");
     expect(values.components["platform-api"].command).toBe(
       "pnpm --filter @chase-sets/app-platform-api run start:production",
     );
@@ -553,14 +551,9 @@ describe("render platform Helm values", () => {
     );
   });
 
-  it("derives the in-cluster platform-api origin from the Helm service name", () => {
-    const values = buildPlatformHelmValues({ repoRoot });
-
+  it("derives the in-cluster platform-api service name from the Helm fullname", () => {
     expect(platformHelmFullname()).toBe("chase-sets-platform-chase-sets-platform");
     expect(platformHelmComponentName("platform-api")).toBe("chase-sets-platform-chase-sets-platform-platform-api");
-    expect(componentEnvValue(values.components["admin-web"], "CHASE_SETS_INTERNAL_API_ORIGIN")).toBe(
-      "http://chase-sets-platform-chase-sets-platform-platform-api:8080",
-    );
   });
 
   it("keeps the baseline worker small and fits every runner group in its pool budget", () => {
@@ -879,40 +872,6 @@ spec:
     expect(previewAndProductionApi.resources).toEqual({});
   });
 
-  it("gives the web deployables tolerant liveness now that each serves /health/live", () => {
-    // #4767: admin-web, marketplace, and public-web each register a
-    // `health/live` route (deployables/<name>/app/routes.ts ->
-    // routes/health-live.ts using createWebLiveLoader) that returns
-    // { status: "ok" } with no database or upstream call, alongside their
-    // existing `health/ready` route (-> routes/health-ready.ts using
-    // createWebReadyLoader). They now opt into the same tolerant
-    // livenessPath/livenessProbe as platform-api (createHealthRoutes in
-    // infrastructure/platform-runtime/health.ts, mounted at /health) and
-    // platform-worker (deployables/platform-worker/src/main.ts) got in #4765.
-    const values = buildPlatformHelmValues({ repoRoot });
-    const tolerantLivenessProbe = {
-      periodSeconds: 10,
-      timeoutSeconds: 5,
-      failureThreshold: 6,
-    };
-
-    for (const name of ["admin-web"]) {
-      const component = values.components[name];
-      expect(component.livenessPath, `${name} should get the tolerant /health/live livenessPath`).toBe("/health/live");
-      expect(component.livenessProbe, `${name} should get the tolerant livenessProbe timings`).toEqual(
-        tolerantLivenessProbe,
-      );
-      // startupPath stays scoped to platform-api/platform-worker's heavier
-      // boot sequence; the web deployables never get a startup grace probe.
-      expect(component.startupPath, `${name} should not get a startupPath`).toBeUndefined();
-    }
-
-    // Readiness stays strict and unchanged: traffic gating and rollout
-    // behavior are not touched by the liveness fix (admin-web uses its own
-    // `health/ready` route).
-    expect(values.components["admin-web"].healthPath).toBe("/health/ready");
-  });
-
   it("gives the staging DOKS worker relay ownership now that the retired worker is omitted", () => {
     // Invariant for issue #4743: #4739 removes the retired worker
     // component when DOKS owns the estate, and that worker was the only
@@ -1206,7 +1165,8 @@ spec:
       // No public web app runs in a preview: the public host is an API origin, like the marketplace host.
       "pr-123.preview.chasesets.com": { path: "/", service: "platform-api" },
       "pr-123-marketplace.preview.chasesets.com": { path: "/", service: "platform-api" },
-      "pr-123-admin.preview.chasesets.com": { path: "/", service: "admin-web" },
+      // No admin app runs in a preview either: the admin host is an API origin too.
+      "pr-123-admin.preview.chasesets.com": { path: "/", service: "platform-api" },
     });
   });
 
@@ -1339,7 +1299,7 @@ spec:
     // Scoped to platform-api: the worker's readiness only gates its rollout,
     // and other components keep the Kubernetes default readiness timing.
     const values = buildPlatformHelmValues({ repoRoot });
-    for (const name of ["platform-worker", "admin-web", "platform-bootstrap"]) {
+    for (const name of ["platform-worker", "platform-bootstrap"]) {
       expect(
         values.components[name].readinessProbe,
         `${name} should not get a readinessProbe override`,
@@ -1376,7 +1336,6 @@ spec:
       analysis: { enabled: false, path: "/health/ready", count: 5, failureLimit: 2 },
     });
 
-    expect(values.components["admin-web"].rollout).toBeUndefined();
     expect(values.components["platform-worker"].rollout).toBeUndefined();
     expect(values.components["platform-bootstrap"].rollout).toBeUndefined();
   });
@@ -1387,7 +1346,6 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "admin-web": 5,
       "platform-api": 133,
       "platform-bootstrap": 59,
       "platform-worker": 133,
@@ -1471,7 +1429,6 @@ spec:
 
     expect(values.global.imagePullSecrets).toEqual([{ name: "chase-sets" }]);
     expect(privateComponents).toEqual([
-      { name: "admin-web", kind: "service" },
       { name: "platform-api", kind: "service" },
       { name: "platform-worker", kind: "worker" },
       { name: "platform-bootstrap", kind: "job" },
@@ -1576,11 +1533,11 @@ spec:
     // land on.
     // The Corten admin, marketplace and public apps are the only other running components, each with its own
     // Burstable 100m / 128Mi request. They always serve admin.chasesets.com, marketplace.chasesets.com and the apex
-    // and www, so admin-web is rendered disabled; the base values carry no public-web.
+    // and www; the base values carry no admin-web or public-web.
     expect(Object.keys(production.components).sort()).toEqual(
-      [...Object.keys(expectedRequests), "admin-corten", "admin-web", "marketplace-corten", "public-corten"].sort(),
+      [...Object.keys(expectedRequests), "admin-corten", "marketplace-corten", "public-corten"].sort(),
     );
-    expect(production.components["admin-web"]).toEqual({ enabled: false });
+    expect(production.components).not.toHaveProperty("admin-web");
     expect(production.components).not.toHaveProperty("public-web");
     for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {
       expect(production.components[pilot].resources).toEqual({
@@ -1698,7 +1655,7 @@ spec:
     );
 
     const [generated] = readChartFiles(["values.production.yaml"]);
-    // admin-web is disabled in production, and marketplace-web and public-web are gone, so they carry no spread.
+    // admin-web, marketplace-web and public-web are gone, so they carry no spread.
     expect(generated.split("\n").filter((line) => line.trim() === "topologySpreadConstraints:")).toHaveLength(2);
     expect(generated).toContain(
       [

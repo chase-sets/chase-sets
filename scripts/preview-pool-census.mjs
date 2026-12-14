@@ -17,11 +17,12 @@ export const PREVIEW_NAMESPACE_PREFIXES = Object.freeze({
   gate: "chase-sets-gate-",
   verify: "chase-sets-verify-",
 });
-const previewDeployments = ["admin-web", "platform-api", "platform-worker"];
+const previewDeployments = ["platform-api", "platform-worker"];
 export const PREVIEW_COMPONENTS = Object.freeze([
-  // Keep recognizing historical pods even though these two apps no longer run in new previews.
+  // Keep recognizing historical pods even though these apps no longer run in new previews.
   "public-web",
   "marketplace",
+  "admin-web",
   ...previewDeployments,
   "preview-postgres",
   "platform-bootstrap",

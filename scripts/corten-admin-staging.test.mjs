@@ -71,12 +71,14 @@ describe("Corten admin staging deployment", () => {
       // Moved for retiring marketplace-web: the base values no longer carry the marketplace component,
       // and production no longer disables it.
       // Then for retiring public-web: the base values no longer carry the public-web component.
-      "values.yaml": "a89b9bf980f0f88d66a328159214ffe66e674b390eb6f978d5afdb2afbb8851d",
+      // Then for retiring admin-web: the base values no longer carry the admin-web component.
+      "values.yaml": "9d0f0f1a2579aeda129e01a2018e2eed52380f6184e0de70437ed91d92d8ca22",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
       // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
-      "values.production.yaml": "4e8a5bc05c3c349f76bab1de3fcb652e20a8b61c81dc5d9da571266afa4a9f2a",
+      // Then for removing admin-web from the base values: production no longer needs to disable it.
+      "values.production.yaml": "c498913008a31dbe334529187c4958569ab5c0e49f1d066cdd199e3df266e9f3",
     })) {
       expect(
         createHash("sha256")
@@ -702,7 +704,7 @@ describe("admin-corten serves admin.staging", () => {
       expect(services.at(-1).split("=")[1]).toBe("admin-corten");
       expect(args.join(" ")).not.toContain(".service=admin-web");
     }
-    expect(buildPlatformHelmStagingValues().components["admin-web"]).toEqual({ enabled: false });
+    expect(buildPlatformHelmStagingValues().components).not.toHaveProperty("admin-web");
   });
 
   it("keeps no admin app in the deploy record", () => {

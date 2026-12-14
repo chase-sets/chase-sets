@@ -32,7 +32,6 @@ const previewPostgresPort = 5432;
 const previewPostgresSecretName = "chase-sets-preview-postgres";
 // D5-R max(N, H, L), https://github.com/chase-sets/chase-sets/issues/9963 (sizing table).
 const previewMeasuredMemoryBytes = {
-  "admin-web": 871866368,
   "platform-api": 1248432128,
   "platform-worker": 840187904,
   "platform-bootstrap": 793718784,
@@ -40,8 +39,7 @@ const previewMeasuredMemoryBytes = {
 };
 
 function previewResources(name) {
-  const floorMi = name === "admin-web" ? 256 : 512;
-  const memoryMi = Math.max(floorMi, Math.ceil((1.15 * previewMeasuredMemoryBytes[name]) / (1024 * 1024 * 64)) * 64);
+  const memoryMi = Math.max(512, Math.ceil((1.15 * previewMeasuredMemoryBytes[name]) / (1024 * 1024 * 64)) * 64);
   const memory = `${memoryMi}Mi`;
   return { requests: { cpu: name === "platform-bootstrap" ? "250m" : "100m", memory }, limits: { memory } };
 }
@@ -78,7 +76,7 @@ export const platformApiIngressPrefixes = [
   "/api",
 ];
 
-const componentOrder = ["admin-web", "platform-api", "platform-worker", "platform-bootstrap"];
+const componentOrder = ["platform-api", "platform-worker", "platform-bootstrap"];
 
 const deploymentKindByTerraformKind = {
   service: "service",
@@ -341,19 +339,8 @@ const doksHealthProbeByComponent = {
 // in infrastructure/platform-runtime/health.ts, mounted at /health) and
 // platform-worker (deployables/platform-worker/src/main.ts).
 //
-// The React Router web deployables (admin-web,
-// marketplace) are also probed on the DB-free-in-name-only
-// `health/ready` route with Kubernetes' tight defaults; a live preview
-// run (chase-sets-pr-4736) showed the kubelet killing admin-web on the same
-// pattern. Each also registers a `health/live` route
-// (deployables/<name>/app/routes.ts + routes/health-live.ts, built on
-// createWebLiveLoader in infrastructure/platform-runtime/web-assets.ts) that
-// returns { status: "ok" } with no database or upstream call, so they opt
-// into the same tolerant livenessPath/livenessProbe as platform-api/worker.
-//
-// startupPath stays scoped to platform-api/platform-worker only: it exists to
-// hold liveness off during their heavier event-store-catch-up boot, a
-// concern the React Router web servers do not share, and (per the
+// startupPath stays scoped to platform-api/platform-worker: it exists to hold
+// liveness off during their heavier event-store-catch-up boot and (per the
 // decoupling in _helpers.tpl) is intentionally independent of which
 // components opt into tolerant liveness.
 const tolerantLivenessPath = "/health/live";
@@ -363,7 +350,7 @@ const tolerantLivenessProbe = {
   failureThreshold: 6,
 };
 const componentsWithStartupProbe = new Set(["platform-api", "platform-worker"]);
-const componentsWithTolerantLiveness = new Set(["platform-api", "platform-worker", "admin-web"]);
+const componentsWithTolerantLiveness = new Set(["platform-api", "platform-worker"]);
 
 // platform-api readiness probes the DB-aware /health/ready (SELECT 1 on
 // the control pool). Kubernetes' default 1s probe timeout is too tight for a
@@ -531,8 +518,6 @@ export function buildPlatformHelmStagingValues(options = {}) {
     doksIngress: buildDoksIngressValues({ env: options.env }),
     components: {
       ...readPlatformRuntimeValues(path.resolve(options.repoRoot ?? repoRoot)).stagingComponents,
-      // admin-corten serves admin.staging, so admin-web is not deployed.
-      "admin-web": { enabled: false },
       "platform-api": {
         ...doksStagingApiOverrides,
         env: stagingApiValues.components["platform-api"].env,
@@ -686,8 +671,6 @@ export function buildPlatformHelmProductionValues(options = {}) {
           },
         ]),
       ),
-      // admin-corten serves admin.chasesets.com, so admin-web is not deployed.
-      "admin-web": { enabled: false },
     },
   };
 }
@@ -732,9 +715,8 @@ export function renderPlatformHelmStagingValues() {
   );
 }
 
-// The Corten admin serves admin.staging and admin.chasesets.com. There is no variable to choose admin-web:
-// rolling back is reverting to an earlier release (docs/runbooks/staging-admin-app.md,
-// docs/runbooks/production-admin-app.md).
+// The Corten admin serves admin.staging and admin.chasesets.com. Rolling back is reverting to an earlier release
+// (docs/runbooks/staging-admin-app.md, docs/runbooks/production-admin-app.md).
 export const adminApp = "admin-corten";
 
 // The Corten marketplace serves marketplace.staging, the staging root and marketplace.chasesets.com. There is no
@@ -857,7 +839,7 @@ function buildDoksIngressHosts(environmentZone, hostMode, options = {}) {
   const apexService = options.apexService ?? publicApp;
   const wwwService = options.wwwService ?? publicApp;
   const marketplaceService = options.marketplaceService ?? marketplaceApp;
-  const adminService = options.adminService ?? "admin-web";
+  const adminService = options.adminService ?? adminApp;
   const hosts =
     hostMode === "live"
       ? {
@@ -919,6 +901,8 @@ function buildProductionDoksIngressHosts(options = {}) {
 // No public app runs in a preview either: the Corten public app is covered by its PR browser tests and staging's
 // smoke. `pr-<n>` stays as the preview's public origin (CHASE_SETS_PUBLIC_ORIGIN, its certificate and cleanup name
 // it), routed wholly to platform-api.
+// No admin app runs in a preview either: the Corten admin is covered by its PR browser tests and staging's smoke.
+// `pr-<n>-admin` stays as the preview's admin origin, routed wholly to platform-api.
 function buildPreviewDoksIngressHosts(previewIdentifier) {
   return [
     {
@@ -931,7 +915,7 @@ function buildPreviewDoksIngressHosts(previewIdentifier) {
     },
     {
       host: `${previewIdentifier}-admin.${previewEnvironmentZone}`,
-      paths: doksIngressPaths("admin-web"),
+      paths: doksIngressPaths("platform-api"),
     },
   ];
 }
