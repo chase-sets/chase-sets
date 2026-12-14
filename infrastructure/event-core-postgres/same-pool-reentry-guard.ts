@@ -25,21 +25,6 @@ const reentryIssue = "https://github.com/chase-sets/chase-sets/issues/12536";
  */
 export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   {
-    path: "bounded-contexts/channels/features/outbound-sync/api/runtime.ts",
-    reason:
-      "Connector reports settle claimed outcomes in a second Channels transaction while the connector authority " +
-      "transaction is open (item 1). Remove when the Channels fix lands.",
-    issue: reentryIssue,
-  },
-  {
-    path: "bounded-contexts/channels/index.ts",
-    reason:
-      "Outbound hold reads route through the original Channels pool into reconciliation health, connection health and " +
-      "the connector policy while a claim, CSV sync or live export transaction is open (item 2). Remove when the " +
-      "Channels fix lands.",
-    issue: reentryIssue,
-  },
-  {
     path: "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer.ts",
     reason:
       "Inventory draft delivery reads the listing evidence policy and event store heads through the Marketplace pool " +
