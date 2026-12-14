@@ -16,7 +16,7 @@ type Head = {
   record_version: number;
   payload: { batch: string; size: number; parts?: number; counts?: PickCount[] } | null;
 };
-type Store = Pick<EventStore, "readStream" | "appendToStreams">;
+type Store = EventStore;
 type Reader = ReturnType<typeof createChannelPickReader>;
 
 function revision(heads: readonly Head[]) {
