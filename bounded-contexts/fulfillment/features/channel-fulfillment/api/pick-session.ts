@@ -103,6 +103,8 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
     if (!writing) return result(current);
     const counts = progress(list);
     if (counts.length !== input.counts?.length) return { error: "invalid_counts" } as const;
+    // Searching or changing the view of an untouched list leaves nothing to resume.
+    if (!same && counts.every((c) => !c.pickedQuantity && !c.shortageQuantity)) return result(current);
     // A retry after an uncertain response is harmless. Never replace another device's edit.
     if (
       same &&

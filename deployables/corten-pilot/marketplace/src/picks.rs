@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    api::{ApiError, Caller, Method, segment},
+    api::{ApiError, Method, segment},
     app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed},
     auth::{Shipper, Viewer},
     text::Pilot,
@@ -316,7 +316,7 @@ pub(crate) async fn preview(
 }
 
 /// The saved counts for the selected orders, read without writing.
-async fn latest(caller: &Caller<'_>, input: &PickInput) -> Option<List> {
+async fn latest(caller: &crate::api::Caller<'_>, input: &PickInput) -> Option<List> {
     let mut body = json!({"recordIds":input.order});
     if !input.detail.is_empty() {
         body["detail"] = json!(input.detail);

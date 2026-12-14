@@ -232,6 +232,18 @@ describe("seller channel picks", () => {
     expect(history.slice(2).every((e) => e.performedByUserId === actor.userId)).toBe(true);
     expect(JSON.stringify(history.slice(2))).not.toMatch(/shipTo|shipFrom|Recipient|Address|postalCode|saleKey/);
   });
+  it("saves nothing for a list that has not been counted yet", async () => {
+    const { accept, app, session, store } = setup();
+    const recordIds = [await accept()];
+    const initial = (await (await session({ recordIds })).json()) as ChannelPickList & { revision: string };
+    const before = (await store.readAll()).length;
+    const counts = initial.rows.map((row) => ({ rowId: row.rowId, pickedQuantity: 0, shortageQuantity: 0 }));
+    const untouched = await session({ recordIds, counts, revision: initial.revision });
+    expect(untouched.status).toBe(200);
+    expect(await untouched.json()).toMatchObject({ revision: initial.revision, pickedQuantity: 0 });
+    expect((await store.readAll()).length).toBe(before);
+    expect(await (await app(actor).request(base + "/ready")).json()).toMatchObject({ resume: [] });
+  });
   it("never restores a partially visible group and resets progress after changed evidence or selection", async () => {
     const { accept, app, session, products } = setup();
     const recordIds = [
