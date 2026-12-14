@@ -43,7 +43,10 @@ export function createConnectorTransportRoutes(services: ConnectorTransportServi
           identity = verified;
           c.set("connectorIdentity", verified);
         };
-        if (operation === "claim") response = claimResponse(await services.claim(input, value, identify));
+        if (operation === "claim")
+          response = claimResponse(
+            await services.claim(input, value, identify, c.req.header("X-Channel-Dispatch-Protocol") === "1"),
+          );
         else {
           await services[operation](input, value, identify);
           response = new Response("{}", {
@@ -163,6 +166,8 @@ function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["cl
   const { reservation, pollWindowSeconds } = result;
   if (!reservation) {
     const response = Response.json({ reservation: null, pollWindowSeconds });
+    if ("providerWindow" in result && result.providerWindow)
+      response.headers.set("X-Channel-Provider-Window", result.providerWindow);
     if (result.requiredLeaseMs !== undefined)
       response.headers.set("X-Channel-Required-Lease-Ms", String(result.requiredLeaseMs));
     return response;

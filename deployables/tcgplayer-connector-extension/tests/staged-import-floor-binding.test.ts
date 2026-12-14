@@ -55,8 +55,15 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
           return new Response("synthetic-only");
         }
         expect(url.origin).toBe(platformOrigin);
-        if (url.pathname.endsWith("/claim"))
+        if (url.pathname.endsWith("/claim")) {
+          const window = (await request.json()).providerWindow;
+          if (window)
+            return Response.json(
+              { reservation: null, pollWindowSeconds: 60 },
+              { headers: { "X-Channel-Provider-Window": window.nonce } },
+            );
           return Response.json({ reservation: claims.shift() ?? null, pollWindowSeconds: 60 });
+        }
         if (url.pathname.endsWith("/report")) {
           reports.push(await request.json());
           return new Response("{}");

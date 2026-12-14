@@ -117,6 +117,21 @@ export type OperationReservation = Readonly<{
   lastRefusal?: "transport" | "authorization" | "stale-fence" | "invalid-result";
 }>;
 export type OperationUnit = Readonly<{ reservation: OperationReservation; members: readonly OperationAttempt[] }>;
+
+export function unstartedStagedAdmission(row: OperationReservation, members: readonly OperationAttempt[]) {
+  return (
+    row.phase === "prepared" &&
+    row.stagedImport?.state === "admitted" &&
+    row.stagedImport.lastStart === null &&
+    row.stagedImport.requestIndex === 0 &&
+    row.memberOperationIds.every((id) =>
+      members.some(
+        (member) =>
+          member.operationId === id && member.reservationId === row.reservationId && member.state === "prepared",
+      ),
+    )
+  );
+}
 /** Composition ports a registered executor may close over; per-claim custody arrives through dispatch. */
 export type ConnectorExecutorPorts = Readonly<{
   retentionStore: Pick<ReturnType<typeof createConnectorRetentionStore>, "write" | "read" | "accept">;

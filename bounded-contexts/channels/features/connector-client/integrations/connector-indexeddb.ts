@@ -10,6 +10,7 @@ import {
   parseOperationAttempt,
   parseOperationReservation,
   parseExecutorResult,
+  unstartedStagedAdmission,
   type OperationAttempt,
   type OperationReservation,
 } from "../domain/operation-protocol";
@@ -301,6 +302,7 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
                 if (
                   "executorKey" in row &&
                   row.stagedImport &&
+                  !unstartedStagedAdmission(row, result.members) &&
                   (row.phase !== "acked" || row.stagedImport.state !== "released")
                 )
                   throw new OperationProtocolError("stale-fence");

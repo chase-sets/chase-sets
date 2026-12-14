@@ -146,7 +146,12 @@ export async function liveExportFixture(options: Options = {}) {
     const body = await input.text();
     const headers = { "X-Channel-Server-Time": new Date(now).toISOString() };
     if (url.pathname.endsWith("/claim")) {
-      const parsed = JSON.parse(body) as { capabilities?: string[] };
+      const parsed = JSON.parse(body) as { capabilities?: string[]; providerWindow?: { nonce: string } };
+      if (parsed.providerWindow)
+        return Response.json(
+          { reservation: null, pollWindowSeconds: 60 },
+          { headers: { "X-Channel-Provider-Window": parsed.providerWindow.nonce } },
+        );
       platform.claimBodies.push(parsed);
       // Mirrors #9285: a connector that does not advertise the capability receives no export member.
       const capable = parsed.capabilities?.includes("tcgplayer-live-export") === true;

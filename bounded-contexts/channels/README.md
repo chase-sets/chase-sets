@@ -49,6 +49,16 @@ an acceptance claim. Producer-owned accepted references and v2 progress keep
 unread continuation, posted-but-unaccepted pending work and terminal outcomes
 distinct. The existing executor registry exposes this custody boundary without
 activating a provider executor or advancing a local successor.
+Before dispatch, the paired connector asks the claim route for a nonce-bound
+window on its in-flight reservation. Polls without the dispatch protocol header
+are heartbeat-only. Window controls cannot reserve work; a blocked attempt
+renews the heartbeat. One durable row per connection serializes executors
+across profiles and pairing replacement. A missing grant leaves the operation
+prepared. A confirmed receipt starts at least ten seconds of cooldown, or one
+minute for uncertain outcomes. If the worker crashes before completion, the
+window holds through lease expiry plus at least a minute. Order rereads during
+recovery need a new window. The stricter staged and per-pull request pacing
+still applies within a dispatch. The provider-free canary needs no window.
 The background runs retention first on boot, update, work and unpair, then calls
 the supplied coordinator with current revision-qualified authority. Unpair
 permits reports only and leaves both journal stores intact. Malformed claims

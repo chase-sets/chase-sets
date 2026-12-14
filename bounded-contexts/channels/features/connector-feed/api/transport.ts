@@ -6,6 +6,7 @@ import { ConnectorPairingError, type ConnectorIdentity } from "../domain/contrac
 import type { ConnectorPolicy } from "../domain/policy";
 import { decodeServedConnectorPolicy, deriveServedPolicyIdentity } from "../domain/served-policy-identity";
 import { recordConnectorHeartbeat } from "../read-model/liveness";
+import { changeDispatchWindow } from "../read-model/dispatch-window";
 import {
   assertConnectorClaim,
   assertConnectorInbound,
@@ -45,10 +46,38 @@ export function createConnectorTransport(
   return {
     resolveTransportPolicy: policy,
     readAdmittedConnectorInboundEvents: createConnectorInboundReader(deps.db),
-    async claim(input: RequestAuthority, value: unknown, identify: Identify) {
+    async claim(input: RequestAuthority, value: unknown, identify: Identify, dispatchWindows = false) {
       assertConnectorClaim(value);
       const admittedPolicy = await snapshot();
       const resolved = admittedPolicy.value;
+      const window = value.providerWindow;
+      if (window) {
+        const granted = await deps.authority.withAuthority(
+          { ...input, operation: "claim" },
+          async (authority, db) => {
+            if (!authority.pairingId || !authority.grant || authority.connectionState !== "active")
+              throw new ConnectorPairingError("authorization-refused");
+            const at = now();
+            const granted = await changeDispatchWindow(db, input.connectionId, authority.pairingId, window, at);
+            if (!granted && window.phase === "begin")
+              await recordConnectorHeartbeat(db, {
+                connectionId: input.connectionId,
+                pairingId: authority.pairingId,
+                at: at.toISOString(),
+                pollWindowSeconds: resolved.pollWindowSeconds,
+                policyIdentity: deriveServedPolicyIdentity(admittedPolicy),
+              });
+            return granted;
+          },
+          identify,
+        );
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          providerWindow: granted ? window.nonce : undefined,
+          requiredLeaseMs: undefined,
+        };
+      }
       const policyIdentity = deriveServedPolicyIdentity(admittedPolicy);
       const admission = await deps.authority.withAuthority(
         { ...input, operation: "claim" },
@@ -79,7 +108,7 @@ export function createConnectorTransport(
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
       const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
       const reservation =
-        admission.paused || value.maxOperations === 0 || insufficient()
+        !dispatchWindows || admission.paused || value.maxOperations === 0 || insufficient()
           ? null
           : await deps.outboundSync.reserveConnectorClaimedOperations({
               connectionId: input.connectionId,

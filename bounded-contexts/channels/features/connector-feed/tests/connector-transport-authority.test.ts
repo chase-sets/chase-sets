@@ -11,11 +11,18 @@ import { connectorPolicyDefaults, connectorTransportPolicy } from "../domain/pol
 import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import type { ConnectorRunSettlement } from "../domain/run-settlement";
 
-function harness(paused = false, member = true, remainingMs = 3_600_000, maxOperationsPerClaim = 100) {
+function harness(
+  paused = false,
+  member = true,
+  remainingMs = 3_600_000,
+  maxOperationsPerClaim = 100,
+  windowBusy = false,
+) {
   const calls: string[] = [];
   const db: PgTransactionalPool = {
     query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => {
       calls.push(sql.startsWith("UPDATE") ? "E2" : "pairing-fence");
+      if (windowBusy && sql.includes("channel_connector_dispatch_windows")) return { rows: [] };
       return { rows: [{ revision: 2, pairing_id: "pair_test" }] };
     }),
     connect: async (): Promise<never> => {
@@ -88,6 +95,43 @@ function harness(paused = false, member = true, remainingMs = 3_600_000, maxOper
 }
 
 describe("connector authority and producer boundary", () => {
+  it("keeps a legacy Live export build online without leasing any provider operation", async () => {
+    const h = harness();
+    const response = await h.services.claim(h.input, { capabilities: ["tcgplayer-live-export"] }, h.identify);
+    expect(response.reservation).toBeNull();
+    expect(h.calls).toEqual(["authority", "E2", "commit"]);
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+  it("a blocked dispatch renews liveness without reserving another operation", async () => {
+    const h = harness(false, true, 3_600_000, 100, true);
+    const result = await h.services.claim(
+      h.input,
+      {
+        providerWindow: { phase: "begin", reservationId: "busy", nonce: crypto.randomUUID() },
+      },
+      h.identify,
+    );
+    expect(result.reservation).toBeNull();
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.calls).toEqual(["authority", "pairing-fence", "E2", "commit"]);
+  });
+  it("authorizes a provider window without taking another reservation, and denies a paused profile", async () => {
+    const providerWindow = { phase: "begin", reservationId: "r1", nonce: crypto.randomUUID() };
+    const h = harness();
+    const response = await h.services.claim(h.input, { providerWindow }, h.identify);
+    expect(response.reservation).toBeNull();
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.calls).toEqual(["authority", "pairing-fence", "commit"]);
+    const paused = harness(true);
+    await expect(paused.services.claim(paused.input, { providerWindow }, paused.identify)).rejects.toMatchObject({
+      code: "authorization-refused",
+    });
+    expect(paused.reserve).not.toHaveBeenCalled();
+    await expect(h.services.claim(h.input, { providerWindow, capabilities: [] }, h.identify)).rejects.toThrow();
+    await expect(
+      h.services.claim(h.input, { providerWindow: { ...providerWindow, nonce: "not-a-nonce" } }, h.identify),
+    ).rejects.toThrow();
+  });
   it("uses the oldest eligible listing as the cutoff before a pull can reserve", async () => {
     const enqueuedAt = "2026-10-07T11:58:00.000Z";
     const row = {
@@ -192,7 +236,7 @@ describe("connector authority and producer boundary", () => {
   );
   it("keeps the heartbeat but refuses to reserve a lease that outlives access", async () => {
     const h = harness(false, true, connectorPolicyDefaults.leaseMs + 30_000);
-    expect(await h.services.claim(h.input, {}, h.identify)).toEqual({
+    expect(await h.services.claim(h.input, {}, h.identify, true)).toEqual({
       reservation: null,
       pollWindowSeconds: 60,
       requiredLeaseMs: connectorPolicyDefaults.leaseMs,
@@ -202,7 +246,7 @@ describe("connector authority and producer boundary", () => {
   });
   it("commits fenced E2 before the sole producer reservation call", async () => {
     const h = harness();
-    expect(await h.services.claim(h.input, {}, h.identify)).toEqual({ reservation: null, pollWindowSeconds: 60 });
+    expect(await h.services.claim(h.input, {}, h.identify, true)).toEqual({ reservation: null, pollWindowSeconds: 60 });
     expect(h.calls).toEqual(["authority", "E2", "commit", "reserve"]);
     expect(h.reserve).toHaveBeenCalledTimes(1);
     expect(h.reserve).toHaveBeenCalledWith(
@@ -218,7 +262,7 @@ describe("connector authority and producer boundary", () => {
   });
   it("passes only a declared order-pull capability to the producer and refuses unknown capabilities before authority", async () => {
     const h = harness();
-    await h.services.claim(h.input, { capabilities: ["tcgplayer-order-pull"] }, h.identify);
+    await h.services.claim(h.input, { capabilities: ["tcgplayer-order-pull"] }, h.identify, true);
     expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ capabilities: ["tcgplayer-order-pull"] }));
     for (const body of [
       { capabilities: ["listing-publish"] },
@@ -236,14 +280,14 @@ describe("connector authority and producer boundary", () => {
   it("accepts heartbeat-only backpressure and can only reduce the server claim limit", async () => {
     const large = harness(false, true, 3_600_000, 1_000_000);
     for (const body of [{}, { maxOperations: 1_000_000 }]) {
-      await large.services.claim(large.input, body, large.identify);
+      await large.services.claim(large.input, body, large.identify, true);
       expect(large.reserve).toHaveBeenLastCalledWith(expect.objectContaining({ maxOperations: 4096 }));
     }
     const h = harness();
-    await h.services.claim(h.input, { maxOperations: 0 }, h.identify);
+    await h.services.claim(h.input, { maxOperations: 0 }, h.identify, true);
     expect(h.calls).toEqual(["authority", "E2", "commit"]);
     for (const maxOperations of [1, 4096]) {
-      await h.services.claim(h.input, { maxOperations }, h.identify);
+      await h.services.claim(h.input, { maxOperations }, h.identify, true);
       expect(h.reserve).toHaveBeenLastCalledWith(
         expect.objectContaining({ maxOperations: Math.min(100, maxOperations) }),
       );
@@ -257,7 +301,7 @@ describe("connector authority and producer boundary", () => {
   it("does not even call reserve on paused polls, including a producer that would throw", async () => {
     const h = harness(true);
     h.reserve.mockRejectedValue(new Error("must-not-call-reserve"));
-    expect(await h.services.claim(h.input, {}, h.identify)).toEqual({ reservation: null, pollWindowSeconds: 60 });
+    expect(await h.services.claim(h.input, {}, h.identify, true)).toEqual({ reservation: null, pollWindowSeconds: 60 });
     expect(h.calls).toEqual(["authority", "E2", "commit"]);
     expect(h.reserve).not.toHaveBeenCalled();
   });
