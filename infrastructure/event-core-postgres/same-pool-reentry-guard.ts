@@ -50,8 +50,6 @@ const draftConsumer = "bounded-contexts/marketplace/features/listings/api/invent
 const catalogSync =
   "bounded-contexts/catalog/features/source-observations/api/source-observation-catalog-sync-run-runtime.ts";
 const durableJobs = "infrastructure/platform-runtime/durable-job-store.ts";
-const evidenceWindowSourceRelease = "bounded-contexts/ordering/features/orders/api/evidence-window-source-release.ts";
-const orderingRuntime = "bounded-contexts/ordering/features/orders/api/runtime.ts";
 
 /**
  * Accepted same-pool checkouts. Production entries name the exact call path; test entries name the test file and,
@@ -111,22 +109,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       `${knownProductionReentry} The agent spend policy transaction resolves the grant mandate through the ` +
       "Postgres directory on the same control pool (platform-api wires both to pools.control; control pool size 3 in " +
       "production, 4 in staging), so it contends rather than deadlocks until more than size checkouts overlap.",
-    issue: reentryIssue,
-  },
-  {
-    sites: [
-      { path: evidenceWindowSourceRelease, function: "observeEvidenceWindowSource" },
-      { path: orderingRuntime, function: "readOrder" },
-    ],
-    reason: `${knownProductionReentry} Evidence window source release reads Order streams through the Ordering pool's repository inside its release transaction. ${fixLaneAssigned}`,
-    issue: reentryIssue,
-  },
-  {
-    sites: [
-      { path: evidenceWindowSourceRelease, function: "observeEvidenceWindowSource" },
-      { path: orderingRuntime, function: "readSellerSignal" },
-    ],
-    reason: `${knownProductionReentry} Evidence window source release reads seller capacity signals through the Ordering pool's repository inside its release transaction. ${fixLaneAssigned}`,
     issue: reentryIssue,
   },
   {
