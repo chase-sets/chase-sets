@@ -1,0 +1,134 @@
+import { createHash } from "node:crypto";
+import { t } from "../ui/localization/translator";
+import type {
+  ChannelPickList,
+  ChannelPickRow,
+  PickAllocation,
+  PickCount,
+  PickProduct,
+  PickVariant,
+  ReadyPickOrder,
+} from "../api/pick-contract";
+
+export type PickLine = PickVariant &
+  Readonly<{
+    storageLocationId: string;
+    locationCode: string;
+    bin: string;
+    itemTitle: string;
+    allocation: PickAllocation;
+  }>;
+
+export type PickOrder = Readonly<{ order: ReadyPickOrder; lines: readonly PickLine[] }>;
+
+export function productKey(product: PickProduct) {
+  return JSON.stringify([product.providerKey, product.sku, product.catalogItemId, product.productId]);
+}
+
+const natural = new Intl.Collator("en", { numeric: true });
+
+function compare(left: ChannelPickRow, right: ChannelPickRow) {
+  return (
+    natural.compare(left.locationCode, right.locationCode) ||
+    natural.compare(left.bin, right.bin) ||
+    natural.compare(left.storageLocationId, right.storageLocationId) ||
+    natural.compare(left.itemTitle, right.itemTitle) ||
+    natural.compare(left.sku, right.sku) ||
+    left.rowId.localeCompare(right.rowId)
+  );
+}
+
+export function consolidatePicks(
+  orders: readonly PickOrder[],
+  counts: readonly PickCount[],
+  detail?: string,
+): ChannelPickList | null {
+  const remaining = new Map(counts.map((count) => [count.rowId, count]));
+  if (!orders.length || remaining.size !== counts.length) return null;
+  const groups = new Map<string, PickLine[]>();
+  for (const { lines } of orders) {
+    for (const line of lines) {
+      const key = JSON.stringify([line.storageLocationId, productKey(line)]);
+      const group = groups.get(key) ?? [];
+      group.push(line);
+      groups.set(key, group);
+    }
+  }
+  const rows: ChannelPickRow[] = [];
+  let quantity = 0,
+    pickedQuantity = 0,
+    shortageQuantity = 0;
+  for (const [key, group] of groups) {
+    const { allocation: first, ...product } = group[0]!;
+    const allocations = [first, ...group.slice(1).map((line) => line.allocation)];
+    const required = allocations.reduce((sum, entry) => sum + entry.quantity, 0);
+    const refused = allocations.reduce((sum, entry) => sum + entry.refusedQuantity, 0);
+    // Counts belong to this exact work, not to a SKU that may be picked again tomorrow.
+    const rowId = createHash("sha256")
+      .update(JSON.stringify([key, allocations]))
+      .digest("hex");
+    const count = remaining.get(rowId);
+    remaining.delete(rowId);
+    const picked = count?.pickedQuantity ?? 0;
+    const short = count?.shortageQuantity ?? refused;
+    if (
+      !Number.isSafeInteger(picked) ||
+      picked < 0 ||
+      !Number.isSafeInteger(short) ||
+      short < refused ||
+      picked + short > required ||
+      !Number.isSafeInteger(quantity + required)
+    )
+      return null;
+    rows.push({
+      ...product,
+      rowId,
+      ...(detail === "all" || detail === rowId ? { allocations } : {}),
+      shortage: short
+        ? {
+            reason: refused
+              ? t("fulfillment.features.channelFulfillment.picks.refused")
+              : t("fulfillment.features.channelFulfillment.picks.short"),
+            nextAction: refused
+              ? t("fulfillment.features.channelFulfillment.picks.inventory")
+              : t("fulfillment.features.channelFulfillment.picks.recount"),
+          }
+        : null,
+      quantity: required,
+      refusedQuantity: refused,
+      pickedQuantity: picked,
+      shortageQuantity: short,
+    });
+    quantity += required;
+    pickedQuantity += picked;
+    shortageQuantity += short;
+  }
+  if (remaining.size || !quantity) return null;
+  const status = shortageQuantity
+    ? "short"
+    : pickedQuantity === quantity
+      ? "picked"
+      : pickedQuantity
+        ? "picking"
+        : "ready";
+  return {
+    status,
+    nextAction:
+      status === "short"
+        ? t("fulfillment.features.channelFulfillment.picks.review")
+        : status === "picked"
+          ? t("fulfillment.features.channelFulfillment.picks.pack")
+          : status === "picking"
+            ? t("fulfillment.features.channelFulfillment.picks.continue")
+            : t("fulfillment.features.channelFulfillment.picks.start"),
+    orderCount: orders.length,
+    packageCount: orders.length,
+    rowCount: rows.length,
+    remainingQuantity: quantity - pickedQuantity - shortageQuantity,
+    quantity,
+    pickedQuantity,
+    shortageQuantity,
+    readyToPack: pickedQuantity === quantity && shortageQuantity === 0,
+    rows: rows.sort(compare),
+  };
+}

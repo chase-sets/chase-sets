@@ -14,5 +14,7 @@ export type ChannelPackagePlanPorts = Readonly<{
     sellerAccountId: string,
   ) => Promise<Readonly<{
     ship_from_address: AddressSnapshot;
+    name: string;
+    ship_from_code: string;
   }> | null>;
 }>;

@@ -21,6 +21,7 @@ import { seedManualSyncScenario } from "../../manual-sync/api/seed";
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { createFulfillmentObservationRuntime, readAcceptedReadyToShipMembership } from "../api/runtime";
+import { readReadyChannelPickSales } from "../read-model/pick-sales";
 import {
   composeChannelOrderFulfillmentInbound,
   acceptedReadyToShipReferenceLimit,
@@ -77,6 +78,34 @@ describeDb("accepted RTS owner", () => {
       expect(await events()).toHaveLength(1);
     },
   );
+
+  it("returns the exact accepted sale SKU and shortage only until ready membership ends", async () => {
+    await accept();
+    const line = fulfillmentFixture().lines[0]!;
+    const request = {
+      connectionId: "connection-1",
+      externalOrderReference: reference,
+      saleKey: tcgplayerSaleKey("account-1", "connection-1", reference, line),
+      inventoryItemId: "item-1",
+      storageLocationId: "location-1",
+      quantity: line.quantity,
+    };
+    const read = (seller = "account-1") =>
+      readReadyChannelPickSales(pools.channels, seller, [
+        request,
+        { ...request, inventoryItemId: "wrong" },
+        { ...request, quantity: 5 },
+        { ...request, storageLocationId: "other" },
+      ]);
+    expect(await read()).toEqual([null, null, null, null]);
+    await pools.channels.query(`UPDATE channel_order_lines SET committed_sale=committed_sale ||
+      '{"appliedQuantity":1,"refusedQuantity":1}'::jsonb WHERE connection_id='connection-1'`);
+    expect(await read()).toEqual([{ sku: "101", refusedQuantity: 1 }, null, null, null]);
+    expect(await read("other")).toEqual([null, null, null, null]);
+    await admit(status("Shipped - In Transit"));
+    await runtime().interpretConnection("connection-1");
+    expect(await read()).toEqual([null, null, null, null]);
+  });
 
   it("accepted-rts-acceptance: full and status-only changes retain qualified status while translated active stays unchanged", async () => {
     await accept();

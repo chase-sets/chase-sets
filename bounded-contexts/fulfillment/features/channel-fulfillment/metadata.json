@@ -1,4 +1,5 @@
 {
+  "localeCatalogs": ["bounded-contexts/fulfillment/features/channel-fulfillment/ui/localization/locales/en.ts"],
   "projectionGroups": [
     {
       "projectionName": "fulfillment-channel-observation-subscription",
@@ -17,6 +18,16 @@
     }
   ],
   "hostPorts": [
+    {
+      "portName": "channelPickSaleResolver",
+      "providedBy": "platform-api",
+      "purpose": "Verify accepted readiness, SKU and committed sale shortages for a seller's selected records."
+    },
+    {
+      "portName": "channelPickProductResolver",
+      "providedBy": "platform-api",
+      "purpose": "Match each accepted channel SKU to its exact Catalog product and option labels."
+    },
     {
       "portName": "postagePolicyResolver",
       "providedBy": "platform-api",
@@ -45,6 +56,24 @@
       ],
       "order": 50,
       "projectionHandlerSetNames": ["fulfillment-channel-observation-subscription"]
+    }
+  ],
+  "mutationConsistencyInventory": [
+    {
+      "id": "fulfillment.channel-pick-preview",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-route.ts:POST /preview"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the selected records' current pick list, allocations and shortage counts."
+      },
+      "proof": {
+        "authoritativeResponse": "This read-only preview verifies seller authority, committed streams and accepted sale evidence on each request. Progress is supplied by the picker and does not mutate packing or stock.",
+        "tests": ["bounded-contexts/fulfillment/features/channel-fulfillment/tests/picks.test.ts"]
+      }
     }
   ],
   "directoryIntent": {

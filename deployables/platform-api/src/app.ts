@@ -51,11 +51,12 @@ import {
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
   listResolvedProductMeasuresByProductIds,
+  readChannelPickProducts,
   readCatalogProviderReadiness,
   type CatalogOperatorAuthority,
 } from "@chase-sets/catalog/server";
 import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
-import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
+import { isChannelsServices, connectorAuditMiddleware, readReadyChannelPickSales } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import {
   createIdentityOperatorAuthority,
@@ -93,6 +94,7 @@ import {
   createSellerCheckoutReadinessReader,
   createFulfillmentShipmentGroupAdmissionAuthority,
   type ChannelPackagePlanPorts,
+  type ChannelPickPorts,
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
 } from "@chase-sets/fulfillment/server";
@@ -453,6 +455,12 @@ export function createPlatformApiHost(
       inventoryDraftListingConsumer,
       draftListingDelivery: inventoryDraftListingConsumer,
       ...options.hostPorts,
+      ...(catalogPool && channelsPool
+        ? ({
+            channelPickSaleResolver: (seller, lines) => readReadyChannelPickSales(channelsPool, seller, lines),
+            channelPickProductResolver: (products) => readChannelPickProducts(catalogPool, products),
+          } satisfies ChannelPickPorts)
+        : {}),
       ...(catalogPool && orderingPool && inventoryPool
         ? ({
             postagePolicyResolver: () => getActivePolicy(orderingPool),

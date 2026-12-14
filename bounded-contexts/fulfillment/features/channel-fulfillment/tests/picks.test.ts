@@ -1,0 +1,302 @@
+import { Hono } from "hono";
+import { describe, expect, it, vi } from "vitest";
+import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type { FulfillmentApiEnv } from "../../../api";
+import type { ChannelPickList, ChannelPickPorts } from "../api/pick-contract";
+import { createChannelPickRoutes } from "../api/pick-route";
+import { channelFulfillmentRecordId } from "../domain/record";
+import { buildChannelObservationHandlers } from "../integrations/observations";
+import { createChannelPickReader } from "../read-model/pick-orders";
+import { accepted, largeObservation, ports } from "./fixtures";
+
+const actor = {
+  accountId: accepted.accountId,
+  tenantId: "tnt_identity",
+  sessionId: "sess_1",
+  membershipId: "mem_1",
+  userId: "usr_1",
+  permissions: ["fulfillment.view"],
+  roleKey: "owner",
+};
+const type = "channels.order-fulfillment-observation.accepted";
+const tenant = "tnt_channels_worker";
+const audit = { performedByUserId: "usr_worker", forAccountId: accepted.accountId };
+const base = "/account/sales/channel-picks";
+
+function setup() {
+  const { eventStore: store } = createInMemoryEventStore();
+  const resolvers = ports();
+  resolvers.productMeasureResolver.mockImplementation(async (ids) =>
+    ids.map((productId) => ({
+      product_id: productId,
+      measure_snapshot: {
+        productId,
+        catalogItemId: "cat_1",
+        measureVersion: "v1",
+        selectedOptions: [],
+        unitLengthInches: 3,
+        unitWidthInches: 2,
+        unitHeightInches: 0.01,
+        unitWeightOunces: 0.1,
+        physicalFlags: [],
+        stackBehavior: "stackable-height",
+        source: "profile",
+        confidence: "measured",
+      },
+    })),
+  );
+  const receive = buildChannelObservationHandlers(store, store.appendToStream, resolvers);
+  const ids: string[] = [];
+  const query = vi.fn(async (_sql: string, values: readonly unknown[]) => {
+    const [seller, requested, limit, offset] = values as [string, string[] | null, number, number];
+    return {
+      rows:
+        seller !== actor.accountId
+          ? []
+          : ids
+              .filter((id) => !requested || requested.includes(id))
+              .slice(offset, offset + limit)
+              .map((id) => ({ channel_fulfillment_record_id: id, tenant_id: tenant })),
+    };
+  });
+  const sales = vi.fn<ChannelPickPorts["channelPickSaleResolver"]>(async (_, lines) =>
+    lines.map((line) => ({
+      sku: line.inventoryItemId === "inv_2" ? "102" : "101",
+      refusedQuantity: line.externalOrderReference === "short" ? 1 : 0,
+    })),
+  );
+  const products = vi.fn<ChannelPickPorts["channelPickProductResolver"]>(async (inputs) =>
+    inputs.map((product) => ({
+      ...product,
+      condition: "Near Mint",
+      printing: product.sku === "101" ? "Foil" : "Normal",
+      language: "English",
+    })),
+  );
+  const reader = createChannelPickReader({ query: query as PgQueryable["query"] }, store, {
+    ...resolvers,
+    channelPickSaleResolver: sales,
+    channelPickProductResolver: products,
+  });
+  const accept = async (data: ChannelOrderFulfillmentAcceptedPayload = accepted) => {
+    await receive[type]!(buildTransportEvent(type, data, { tenantId: tenant, audit }));
+    const id = channelFulfillmentRecordId(data);
+    ids.push(id);
+    return id;
+  };
+  type Actor = (typeof actor & { locationScope?: string[] }) | null;
+  const app = (current: Actor = actor) =>
+    new Hono<FulfillmentApiEnv>()
+      .use("*", async (c, next) => {
+        c.set("actor", current);
+        await next();
+      })
+      .route(base, createChannelPickRoutes(reader));
+  const preview = (body: unknown, current: Actor = actor) =>
+    app(current).request(base + "/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  return { app, accept, preview, reader, sales, products, query, store, resolvers, ids };
+}
+
+describe("seller channel picks", () => {
+  it("groups exact variants by shelf in natural order, with every order and package allocation and no buyer data", async () => {
+    const { accept, preview, resolvers, products } = setup();
+    const line = accepted.lines[0]!;
+    const recordIds = [
+      await accept(),
+      await accept({ ...accepted, externalOrderReference: "short" }),
+      await accept({
+        ...accepted,
+        externalOrderReference: "other",
+        lines: [
+          { ...line, storageLocationId: "loc_2" },
+          {
+            ...line,
+            inventoryItemId: "inv_2",
+            productId: "prod_2",
+            saleKey: { ...line.saleKey, orderLineIdentity: "other" },
+          },
+        ],
+      }),
+    ];
+    const location = await resolvers.storageLocationShipFromResolver("loc_1", actor.accountId);
+    resolvers.storageLocationShipFromResolver.mockImplementation(async (id) => ({
+      ...location!,
+      name: id === "loc_2" ? "Shelf 10" : "Shelf 2",
+    }));
+    const summary = (await (await preview({ recordIds })).json()) as ChannelPickList;
+    expect(summary).toMatchObject({
+      orderCount: 3,
+      packageCount: 3,
+      rowCount: 3,
+      status: "short",
+      remainingQuantity: 7,
+      nextAction: "Review missing items before packing.",
+    });
+    expect(summary.rows[0]).not.toHaveProperty("allocations");
+    expect(summary.rows[0]?.shortage).toMatchObject({
+      reason: "There was not enough stock when this order was recorded.",
+    });
+    const response = await preview({ recordIds, detail: summary.rows[0]?.rowId });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    const result = (await response.json()) as ChannelPickList;
+    expect(result.rows[1]).not.toHaveProperty("allocations");
+    expect(result).toMatchObject({ quantity: 8, shortageQuantity: 1, pickedQuantity: 0, readyToPack: false });
+    expect(result.rows.map((row) => [row.bin, row.sku, row.printing, row.quantity])).toEqual([
+      ["Shelf 2", "101", "Foil", 4],
+      ["Shelf 2", "102", "Normal", 2],
+      ["Shelf 10", "101", "Foil", 2],
+    ]);
+    expect(result.rows[0]).toMatchObject({
+      language: "English",
+      condition: "Near Mint",
+      refusedQuantity: 1,
+      allocations: [
+        { recordId: recordIds[0], packageId: expect.any(String), quantity: 2 },
+        { recordId: recordIds[1], externalOrderReference: "short", quantity: 2, refusedQuantity: 1 },
+      ],
+    });
+    expect(products.mock.calls[0]![0]).toHaveLength(2);
+    expect(JSON.stringify(result)).not.toMatch(/Recipient|shipTo|shipFrom|Address|postalCode|250.00|saleKey/);
+    expect(
+      (await preview({ recordIds, counts: [{ rowId: result.rows[0]!.rowId, pickedQuantity: 4, shortageQuantity: 0 }] }))
+        .status,
+    ).toBe(400);
+  });
+
+  it("reports picker shortages and progress only against this selection, never as a packing write", async () => {
+    const { accept, preview, store } = setup();
+    const recordIds = [await accept()];
+    const { rows } = (await (await preview({ recordIds })).json()) as ChannelPickList;
+    const count = { rowId: rows[0]!.rowId, pickedQuantity: 1, shortageQuantity: 1 };
+    const progress = async (counts: unknown[]) => preview({ recordIds, counts });
+    expect(await (await progress([count])).json()).toMatchObject({
+      pickedQuantity: 1,
+      shortageQuantity: 1,
+      readyToPack: false,
+    });
+    expect(await (await progress([{ ...count, pickedQuantity: 2, shortageQuantity: 0 }])).json()).toMatchObject({
+      readyToPack: true,
+    });
+    expect((await progress([{ ...count, pickedQuantity: 2 }])).status).toBe(400);
+    expect((await progress([count, count])).status).toBe(400);
+    expect(await store.readAll()).toHaveLength(1);
+    recordIds.push(await accept({ ...accepted, externalOrderReference: "added" }));
+    expect((await progress([count])).status).toBe(400);
+  });
+
+  it("requires the seller permission and rejects forged scope, duplicates and unbounded selections before reading", async () => {
+    const { preview, query } = setup();
+    const id = channelFulfillmentRecordId(accepted);
+    expect((await preview({}, null)).status).toBe(401);
+    expect((await preview({}, { ...actor, permissions: [] })).status).toBe(403);
+    for (const body of [
+      { recordIds: [] },
+      { recordIds: [id, id] },
+      { recordIds: ["bad"] },
+      { recordIds: [id], locationScope: ["loc_1"] },
+      { recordIds: Array.from({ length: 101 }, (_, i) => "cfr_" + String(i).padStart(64, "0")) },
+    ]) {
+      expect((await preview(body)).status).toBe(400);
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("never exposes any part of a mixed-location package or another seller's record through either read", async () => {
+    const { accept, preview, app, sales } = setup();
+    const line = accepted.lines[0]!;
+    const id = await accept({
+      ...accepted,
+      lines: [line, { ...line, storageLocationId: "loc_2", saleKey: { ...line.saleKey, orderLineIdentity: "line-2" } }],
+    });
+    for (const current of [
+      { ...actor, accountId: "other" },
+      { ...actor, locationScope: ["loc_1"] },
+      { ...actor, locationScope: [] },
+    ]) {
+      expect(await (await app(current).request(base + "/ready?locationScope=loc_2")).json()).toMatchObject({
+        blocked: [],
+        items: [],
+        nextOffset: null,
+      });
+      expect((await preview({ recordIds: [id] }, current)).status).toBe(409);
+    }
+    expect(sales).not.toHaveBeenCalled();
+    expect((await preview({ recordIds: [id] }, { ...actor, locationScope: ["loc_1", "loc_2"] })).status).toBe(200);
+  });
+
+  it.each(["cancelled", "dispatched", "delivered", "quarantined", "provider-change-flagged"])(
+    "excludes %s on the next read without returning partial picks",
+    async (suffix) => {
+      const { accept, preview, store } = setup();
+      const recordIds = [await accept(), await accept({ ...accepted, externalOrderReference: "second" })];
+      const first = (await store.readAll())[0]!;
+      const append = async (kind: string) =>
+        store.appendToStream({
+          streamId: first.streamId,
+          expectedVersion: "any",
+          context: {
+            tenantId: first.tenantId,
+            audit: { forAccountId: first.forAccountId, performedByUserId: first.performedByUserId },
+          },
+          events: [
+            {
+              eventType: "fulfillment.channel-fulfillment-record." + kind,
+              payload: { channelFulfillmentRecordId: recordIds[0]! },
+            },
+          ],
+        });
+      await append("label-attached");
+      expect((await preview({ recordIds })).status).toBe(200);
+      await append(suffix);
+      expect((await preview({ recordIds })).status).toBe(409);
+    },
+  );
+
+  it("excludes unresolved origins, missing measures, stale provider readiness and mismatched products", async () => {
+    const { accept, preview, sales, products, resolvers, reader } = setup();
+    const recordIds = [await accept()];
+    sales.mockResolvedValueOnce([null]);
+    expect((await preview({ recordIds })).status).toBe(409);
+    products.mockResolvedValueOnce([]);
+    expect((await preview({ recordIds })).status).toBe(409);
+    resolvers.productMeasureResolver.mockResolvedValueOnce([]);
+    const noPlan = await accept({ ...accepted, externalOrderReference: "no-plan" });
+    resolvers.storageLocationShipFromResolver.mockResolvedValueOnce(null);
+    const noOrigin = await accept({ ...accepted, externalOrderReference: "no-origin" });
+    for (const id of [noOrigin, noPlan]) expect((await preview({ recordIds: [id] })).status).toBe(409);
+    expect(await reader.listReady(actor, 0)).toMatchObject({
+      blockedCount: 2,
+      blocked: [
+        {
+          reason: "This order does not have a complete package plan.",
+          nextAction: "Review the order's shipping details.",
+        },
+        {
+          reason: "This order does not have a complete package plan.",
+          nextAction: "Review the order's shipping details.",
+        },
+      ],
+    });
+  });
+
+  it("reads multipart records beyond a filtered first page", async () => {
+    const { accept, reader, ids } = setup();
+    ids.push(...Array.from({ length: 50 }, (_, i) => "missing-" + i));
+    const id = await accept(largeObservation(500));
+    const page = await reader.listReady(actor, 0);
+    expect(page).toMatchObject({ items: [], nextOffset: 50 });
+    expect(await reader.listReady(actor, page!.nextOffset!)).toMatchObject({
+      items: [{ recordId: id, quantity: 1000 }],
+      nextOffset: null,
+    });
+    const list = await reader.select(actor, { recordIds: [id] });
+    expect(list).toMatchObject({ quantity: 1000 });
+  });
+});

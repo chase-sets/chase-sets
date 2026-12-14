@@ -17,6 +17,8 @@ import { catalogComponentSchemaSql } from "../../features/components/read-model/
 import { buildDimensionProjectionHandlers } from "../../features/dimensions/read-model/projection";
 import { catalogDimensionSchemaSql } from "../../features/dimensions/read-model/schema";
 import { catalogFieldSchemaSql } from "../../features/fields/read-model/schema";
+import { readChannelPickProducts } from "../../features/product-measures/read-model/pick-products";
+import { catalogProductMeasureSchemaSql } from "../../features/product-measures/read-model/schema";
 import { resolveCatalogProductSelection } from "./product-selection";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -81,6 +83,34 @@ describeDb("Catalog Product selection against domain Blueprints", () => {
 
   afterAll(async () => {
     if (pools) await closeMultiContextTestPools(pools);
+  });
+
+  it("resolves the exact SKU's printing, condition and language, never another variant or the item default", async () => {
+    const db = pools!.catalog;
+    await db.query(catalogProductMeasureSchemaSql);
+    await db.query(`INSERT INTO catalog_dimensions (dimension_id,key,name)
+      VALUES ('c','condition','Condition'),('p','printing','Printing'),('l','language','Language')`);
+    await db.query(`INSERT INTO catalog_dimension_options (dimension_id,option_id,code,label)
+      VALUES ('c','nm','nm','Near Mint'),('p','foil','foil','Foil'),('l','ja','ja','Japanese')`);
+    const selection = [
+      { dimensionId: "c", optionId: "nm" },
+      { dimensionId: "p", optionId: "foil" },
+      { dimensionId: "l", optionId: "ja" },
+    ];
+    await db.query(
+      `INSERT INTO catalog_resolved_product_measures (catalog_item_id,product_id,selected_options)
+      VALUES ('item','product',$1::jsonb)`,
+      [JSON.stringify(selection)],
+    );
+    await db.query(
+      `INSERT INTO catalog_external_product_references (catalog_item_id,provider_key,external_key,selected_options)
+      VALUES ('item','tcgplayer','sku:101',$1::jsonb),('item','tcgplayer','sku:102',$2::jsonb)`,
+      [JSON.stringify(selection.toReversed()), JSON.stringify(selection.slice(1))],
+    );
+    const product = { catalogItemId: "item", productId: "product", providerKey: "tcgplayer", sku: "101" };
+    expect(
+      await readChannelPickProducts(db, [product, { ...product, sku: "102" }, { ...product, productId: "other" }]),
+    ).toEqual([{ ...product, condition: "Near Mint", printing: "Foil", language: "Japanese", imageUrl: null }]);
   });
 
   async function resolve(selectedOptions: readonly { dimensionId: string; optionId: string }[] = [], itemId = "item") {
