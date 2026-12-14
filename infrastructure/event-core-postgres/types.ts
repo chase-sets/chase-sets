@@ -22,6 +22,14 @@ export type PgTransactionalPool = PgQueryable &
     connect: () => Promise<PgPoolClient>;
     /** The real pool behind a transaction-scoped adapter whose COMMIT only releases a savepoint. */
     independentConnectionPool?: PgTransactionalPool;
+    /**
+     * Offered by a transaction-scoped adapter. Work that needs its own backend from the pool whose backend the
+     * enclosing transaction already holds cannot run inside it on a size-1 transaction pool. Returns true when the
+     * enclosing transaction accepts the work: it runs the work after ending and releasing that backend, then retries
+     * once per distinct `key`. `retrying` tells the work whether that retry follows. Returns false when nothing can
+     * accept it.
+     */
+    deferUntilBackendReleased?: (key: string, work: (retrying: boolean) => Promise<void>) => boolean;
     idleInTransactionSessionTimeoutMillis?: number;
   }>;
 

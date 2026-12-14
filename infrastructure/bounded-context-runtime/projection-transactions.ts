@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   createProjectionTransactionBudgetExceededError,
+  createTransientProjectionError,
   type ProjectionRunContext,
 } from "@chase-sets/event-core/projector";
 import { recordEventStoreAppendAdvisoryLockHold } from "@chase-sets/observability";
@@ -14,6 +15,11 @@ import {
 } from "@chase-sets/event-core-postgres";
 
 const projectionDbContext = new AsyncLocalStorage<PgQueryable>();
+type BackendReleaseWork = Readonly<{ key: string; run: (retrying: boolean) => Promise<void> }>;
+const projectionBackendReleaseWork = new AsyncLocalStorage<BackendReleaseWork[]>();
+// Each distinct key gets one retry, so the bound grows with the distinct conflicts a projection meets. A key first
+// met after the budget is spent is still settled, then the projection fails as transient so its runner re-enters.
+export const MAX_PROJECTION_BACKEND_RELEASE_RETRIES = 64;
 
 const DEFAULT_PROJECTION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS = 15_000;
 const DEFAULT_PROJECTION_TRANSACTION_TIMEOUT_MS = 30_000;
@@ -36,6 +42,14 @@ export function createProjectionAwarePool<TPool extends PgTransactionalPool>(poo
   return new Proxy(pool, {
     get(target, property, receiver) {
       if (property === "independentConnectionPool") return target.independentConnectionPool ?? target;
+      if (property === "deferUntilBackendReleased") {
+        return (key: string, run: BackendReleaseWork["run"]) => {
+          const pending = projectionDbContext.getStore() && projectionBackendReleaseWork.getStore();
+          if (!pending) return false;
+          pending.push({ key, run });
+          return true;
+        };
+      }
       if (property === "query") {
         return <Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) => {
           const scopedDb = projectionDbContext.getStore();
@@ -59,12 +73,62 @@ export function runInProjectionDbContext<T>(db: PgQueryable, work: () => T): T {
   return projectionDbContext.run(db, work);
 }
 
+/**
+ * Work deferred through a projection-aware pool's `deferUntilBackendReleased` runs after this transaction ends and
+ * releases its backend. If the transaction rolled back, it runs again once for each deferred key it has not already
+ * retried, so a projection that writes several items can settle each item's conflict in turn. A key met again after
+ * its retry rethrows the original error; a new key met after the retry budget is spent is settled and then surfaces
+ * as a transient projection error, so the runner re-enters with the settled keys already durable.
+ */
 export async function withProjectionTransaction<T>(
   pool: PgTransactionalPool,
   context: ProjectionRunContext | undefined,
   work: (client: PgQueryable) => Promise<T>,
   telemetry: ProjectionTransactionTelemetry = {},
   control: ProjectionTransactionControl = {},
+): Promise<T> {
+  const retried = new Set<string>();
+  for (;;) {
+    const deferred: BackendReleaseWork[] = [];
+    let result: T;
+    try {
+      result = await projectionBackendReleaseWork.run(deferred, () =>
+        runProjectionTransaction(pool, context, work, telemetry, control),
+      );
+    } catch (error) {
+      if (!deferred.length || control.abortSignal?.aborted) throw error;
+      let retrying = false;
+      let unseenBeyondBudget = false;
+      for (const release of deferred) {
+        const unseen = !retried.has(release.key);
+        if (unseen && retried.size < MAX_PROJECTION_BACKEND_RELEASE_RETRIES) {
+          retried.add(release.key);
+          retrying = true;
+        } else if (unseen) {
+          unseenBeyondBudget = true;
+        }
+        await release.run(unseen);
+      }
+      if (retrying) continue;
+      if (unseenBeyondBudget) {
+        throw createTransientProjectionError(
+          `Projection met more than ${MAX_PROJECTION_BACKEND_RELEASE_RETRIES} distinct deferred settlements; retrying.`,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    for (const release of deferred) await release.run(false);
+    return result;
+  }
+}
+
+async function runProjectionTransaction<T>(
+  pool: PgTransactionalPool,
+  context: ProjectionRunContext | undefined,
+  work: (client: PgQueryable) => Promise<T>,
+  telemetry: ProjectionTransactionTelemetry,
+  control: ProjectionTransactionControl,
 ): Promise<T> {
   context?.throwIfLeaseLost?.();
   const client = await pool.connect();
