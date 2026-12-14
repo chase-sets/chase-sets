@@ -3,7 +3,8 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PaymentWebhookTransaction } from "../../payments/api/webhook-transaction";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { PaymentProcessorGateway, PaymentProcessorWebhookEvent } from "@chase-sets/payment-processing";
 import type { CheckoutProcessingFeePolicyResolver } from "../../payments/api/checkout-processing-fee-policy-resolver";
@@ -65,11 +66,9 @@ export type CreateWalletFundingInput = Readonly<{
   savedInstrumentId?: string | null;
 }>;
 
-export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
-  const now = () => (deps.now?.() ?? new Date()).toISOString();
-  const authority = deps.prepaidRefundAuthority ?? unavailablePrepaidRefundAuthority;
+function walletFundingAggregate(eventStore: EventStore) {
   const aggregate = createAggregateCommandHandler<WalletFundingState, WalletFundingCommand, WalletFundingEvent>({
-    eventStore: deps.eventStore,
+    eventStore,
     codec: createPassthroughDomainEventCodec<WalletFundingEvent>(),
     initialState: () => initialWalletFundingState,
     evolve: evolveWalletFunding,
@@ -96,6 +95,13 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
   async function stateFor(fundingId: WalletFundingId) {
     return (await aggregate.repository.load(stream(fundingId))).state;
   }
+  return { command, stateFor };
+}
+
+export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
+  const now = () => (deps.now?.() ?? new Date()).toISOString();
+  const authority = deps.prepaidRefundAuthority ?? unavailablePrepaidRefundAuthority;
+  const { command, stateFor } = walletFundingAggregate(deps.eventStore);
   async function eligible(input: CreateWalletFundingInput) {
     const limits = decodeWalletFundingLimits(
       await (deps.resolveLimits?.() ?? Promise.resolve(defaultWalletFundingLimits)),
@@ -410,12 +416,14 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     async processWebhook(
       event: PaymentProcessorWebhookEvent,
       context: EventStoreContext,
-      lookupDb: PgQueryable = deps.pool,
+      transaction?: Pick<PaymentWebhookTransaction, "db" | "eventStore" | "afterCommit">,
     ): Promise<boolean> {
+      const db = transaction?.db ?? deps.pool;
       const fundingId = event.internalPaymentId?.startsWith("wfp_")
         ? (event.internalPaymentId as WalletFundingId)
-        : await fundingIdForProcessorReference(lookupDb, event.processorPaymentReference);
+        : await fundingIdForProcessorReference(db, event.processorPaymentReference);
       if (!fundingId) return false;
+      const { command, stateFor } = walletFundingAggregate(transaction?.eventStore ?? deps.eventStore);
       let state = await stateFor(fundingId);
       fundingRule(state.quote, "funding_webhook_target_not_ready");
       if (!state.processorPaymentReference) {
@@ -476,8 +484,14 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         };
         const observed = await command(fundingId, { type: "ObserveRefund", observation }, context);
         const operation = observed.state.refunds[event.refundId];
-        if (operation && !refundObservationConflict(operation, observation))
-          await settle(fundingId, event.refundId, context);
+        if (operation && !refundObservationConflict(operation, observation)) {
+          // Settlement may change a reservation only after its terminal evidence is durable.
+          const finish = async () => {
+            await settle(fundingId, observation.refundId, context);
+          };
+          if (transaction) transaction.afterCommit(finish);
+          else await finish();
+        }
       } else if (event.kind === "payment-disputed") {
         fundingRule(
           event.providerObjectReference &&
@@ -533,8 +547,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           },
           context,
         );
-        if (!observed.state.capturedAt && outcome === "cancelled")
-          await releaseWalletFundingCreation(deps.pool, fundingId);
+        if (!observed.state.capturedAt && outcome === "cancelled") await releaseWalletFundingCreation(db, fundingId);
       }
       return true;
     },

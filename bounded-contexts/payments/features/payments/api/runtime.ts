@@ -3223,8 +3223,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             }
             return { received: true, ignored: !instrument };
           }
-          // The inbox holds the transaction's backend; a pool lookup can wait on that same backend.
-          if (deps.walletFunding && (await deps.walletFunding.processWebhook(webhookEvent, context, transaction.db))) {
+          if (deps.walletFunding && (await deps.walletFunding.processWebhook(webhookEvent, context, transaction))) {
             return { received: true, ignored: false };
           }
           if (webhookEvent.kind === "payment-refunded" && webhookEvent.processorStatus !== "succeeded") {
