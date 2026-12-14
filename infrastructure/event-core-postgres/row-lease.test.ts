@@ -1,20 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RowLeaseLostError, rowLeaseTableSql, tryWithRowLease, withRowLease } from "./row-lease";
-import type { PgQueryable } from "./types";
+import type { PgQueryable, PgTransactionalPool } from "./types";
 
 type Statement = Readonly<{ sql: string; values: readonly unknown[] }>;
 
 // A one-key lease table: acquisition succeeds while `holder` is null, renewal while the holder matches.
-function leaseDb(options: Readonly<{ renew?: "confirm" | "refuse" | "fail"; release?: "ok" | "fail" }> = {}) {
+function leaseDb(
+  options: Readonly<{
+    renew?: "confirm" | "refuse" | "fail";
+    release?: "ok" | "fail";
+    acquireMs?: number;
+    legacyFree?: boolean;
+  }> = {},
+) {
   const statements: Statement[] = [];
   let holder: string | null = null;
   const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
     statements.push({ sql, values });
     if (sql.includes("INSERT INTO")) {
+      if (options.acquireMs) vi.advanceTimersByTime(options.acquireMs);
       if (holder !== null) return { rows: [] };
       holder = values[1] as string;
       return { rows: [{ holder_id: holder }] };
     }
+    if (sql.includes("FOR SHARE")) return { rows: holder === values[1] ? [{ owned: 1 }] : [] };
+    if (sql.includes("pg_try_advisory_xact_lock")) return { rows: [{ free: options.legacyFree ?? true }] };
     if (sql.includes("UPDATE")) {
       if (options.renew === "fail") throw new Error("synthetic renewal failure");
       if (options.renew === "refuse" || holder !== values[1]) return { rows: [] };
@@ -27,14 +37,26 @@ function leaseDb(options: Readonly<{ renew?: "confirm" | "refuse" | "fail"; rele
     }
     return { rows: [] };
   });
+  const release = vi.fn();
   return {
     db: { query } as unknown as PgQueryable,
+    pool: { query, connect: async () => ({ query, release }) } as unknown as PgTransactionalPool,
+    release,
     statements,
     hold: (value: string | null) => {
       holder = value;
     },
     holder: () => holder,
-    kinds: () => statements.map(({ sql }) => (sql.includes("INSERT INTO") ? "INSERT" : sql.trim().split(/\s+/)[0])),
+    kinds: () =>
+      statements.map(({ sql }) =>
+        sql.includes("INSERT INTO")
+          ? "INSERT"
+          : sql.includes("FOR SHARE")
+            ? "FENCE"
+            : sql.includes("advisory_xact_lock")
+              ? "LEGACY"
+              : sql.trim().split(/\s+/)[0],
+      ),
   };
 }
 
@@ -154,6 +176,76 @@ describe("row leases", () => {
       return "observed";
     });
     await expect(attempt).resolves.toEqual({ acquired: true, value: "observed" });
+  });
+
+  it("refuses, releases and never runs the work when acquisition outlasted the lease", async () => {
+    const lease = leaseDb({ acquireMs: 30_000 });
+    const work = vi.fn(async () => "never");
+    expect(await tryWithRowLease(lease.db, options, work)).toEqual({ acquired: false });
+    expect(work).not.toHaveBeenCalled();
+    expect(lease.kinds()).toEqual(["INSERT", "DELETE"]);
+    expect(lease.holder()).toBeNull();
+  });
+
+  it("confirms ownership on the server and reports a takeover before an external effect", async () => {
+    const lease = leaseDb();
+    const attempt = tryWithRowLease(lease.db, options, async (held) => {
+      await held.confirm();
+      lease.hold("other-holder");
+      await expect(held.confirm()).rejects.toThrow(RowLeaseLostError);
+      expect(() => held.throwIfLost()).toThrow(RowLeaseLostError);
+      return "observed";
+    });
+    await expect(attempt).resolves.toEqual({ acquired: true, value: "observed" });
+    expect(lease.kinds()).toEqual(["INSERT", "UPDATE", "UPDATE", "DELETE"]);
+    expect(lease.holder()).toBe("other-holder");
+  });
+
+  it("fences a transaction on the held lease row and refuses it after a takeover", async () => {
+    const lease = leaseDb();
+    await tryWithRowLease(lease.db, options, async (held) => {
+      await held.fenceInTransaction(lease.db);
+      lease.hold("other-holder");
+      await expect(held.fenceInTransaction(lease.db)).rejects.toThrow(RowLeaseLostError);
+    });
+    expect(lease.kinds()).toEqual(["INSERT", "FENCE", "FENCE", "DELETE"]);
+    expect(lease.statements[1]!.sql).toMatch(/expires_at > clock_timestamp\(\)\s+FOR SHARE$/);
+  });
+
+  it("refuses a fenced transaction while a session lock holder of the previous release has the legacy key", async () => {
+    const lease = leaseDb({ legacyFree: false });
+    await tryWithRowLease(lease.db, { ...options, legacySessionLockKey: "legacy-key" }, async (held) => {
+      await expect(held.fenceInTransaction(lease.db)).rejects.toThrow("session advisory lock holder");
+    });
+    expect(lease.kinds()).toEqual(["INSERT", "FENCE", "LEGACY", "DELETE"]);
+    expect(lease.statements[2]!.values).toEqual(["legacy-key"]);
+  });
+
+  it("fences writes through a fenced pool just before COMMIT and leaves plain reads alone", async () => {
+    const lease = leaseDb();
+    await tryWithRowLease(lease.db, { ...options, legacySessionLockKey: "legacy-key" }, async (held) => {
+      const fenced = held.fencedPool(lease.pool);
+      await fenced.query("SELECT synthetic_read");
+      await fenced.query("CALL synthetic_write()");
+      lease.hold("other-holder");
+      await expect(fenced.query("CALL synthetic_write()")).rejects.toThrow(RowLeaseLostError);
+    });
+    expect(lease.kinds()).toEqual([
+      "INSERT",
+      "SELECT",
+      "BEGIN",
+      "CALL",
+      "FENCE",
+      "LEGACY",
+      "COMMIT",
+      "BEGIN",
+      "CALL",
+      "FENCE",
+      "ROLLBACK",
+      "DELETE",
+    ]);
+    expect(lease.statements[5]!.sql).toContain("pg_try_advisory_xact_lock(");
+    expect(lease.release).toHaveBeenCalledTimes(2);
   });
 
   it("waits for a held lease and runs once the holder releases it", async () => {

@@ -1,6 +1,6 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { tryWithRowLease } from "@chase-sets/event-core-postgres/row-lease";
+import { RowLeaseLostError, tryWithRowLease, type RowLease } from "@chase-sets/event-core-postgres/row-lease";
 import type { ConnectionEpochs } from "../../connections/api/owner-epochs";
 import type { ConnectorFeedServices } from "../../connector-feed/api/runtime";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
@@ -45,21 +45,25 @@ export function createEbayAccountDeletionConsumer(deps: {
       )
     ).rows.filter((row): row is Match & { current_connection_id: string } => row.current_connection_id !== null);
   }
-  async function consumeAdmitted(notificationId: string, throwIfLeaseLost: () => void) {
+  async function consumeAdmitted(notificationId: string, lease: RowLease) {
     const candidate = await receipt(deps.db, notificationId);
     if (!candidate) return 0;
     const targets = await matches(deps.db, candidate.subject_fingerprint);
     if (!targets.length) return 0;
-    for (const target of targets)
+    for (const target of targets) {
+      // Ownership is confirmed on the server immediately before each remote revocation.
+      await lease.confirm();
       await deps.ebayConnection.prepareAccountDeletionDisconnect({
         accountId: target.account_id,
         connectionId: target.current_connection_id,
       });
-    // A lease lost during remote work leaves the receipt for a later retry, never a second local completion.
-    throwIfLeaseLost();
+    }
     return await deps.connectionEpochs.transaction(
       targets.map((target) => `connection/${target.current_connection_id}`),
       async (db) => {
+        // The lease row stays locked until commit, so a holder that lost it during remote work writes nothing and a
+        // takeover waits for this completion; a consumer of the previous release holding the session lock refuses it.
+        await lease.fenceInTransaction(db);
         // Runner -> consumer -> transactional connector disconnect -> eBay custody removal.
         // After epoch admission: attempts table -> receipt -> attempts -> bindings.
         // No provider I/O is inside this boundary. Start/callback take the compatible
@@ -118,11 +122,18 @@ export function createEbayAccountDeletionConsumer(deps: {
         // pooled connection, so it also excludes callers that share one PgBouncer server backend.
         const admitted = await tryWithRowLease(
           deps.db,
-          { table: ebayDeletionConsumerLeaseTable, key: notificationId, ttlMs: consumeLeaseTtlMs },
-          (lease) => consumeAdmitted(notificationId, lease.throwIfLost),
+          {
+            table: ebayDeletionConsumerLeaseTable,
+            key: notificationId,
+            ttlMs: consumeLeaseTtlMs,
+            legacySessionLockKey: `ebay-deletion:${notificationId}`,
+          },
+          (lease) => consumeAdmitted(notificationId, lease),
         );
         return admitted.acquired ? admitted.value : 0;
       } catch (error) {
+        // Another consumer owns the notification now; the receipt stays for it or a later batch.
+        if (error instanceof RowLeaseLostError) return 0;
         if (error instanceof EbayReceiptError && error.code === "unavailable") throw error;
         throw new EbayReceiptError("storage-unavailable");
       }
