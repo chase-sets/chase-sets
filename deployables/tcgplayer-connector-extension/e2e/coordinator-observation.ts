@@ -183,11 +183,26 @@ export async function snapshot(worker: Worker) {
   return { ...state, identity };
 }
 
+/** Schedules an alarm-driven coordinator pass and returns the alarm-create cursor after that wake. */
 export async function wake(worker: Worker) {
-  await worker.evaluate(async () => {
+  return worker.evaluate(async () => {
     await chrome.alarms.create("connector-work", { when: new Date().getTime() + 50, periodInMinutes: 0.5 });
+    return globalThis.__connectorHarness.observation.snapshot().alarmCreates.length;
   });
 }
+
+// A pass that ends with a served poll window re-creates connector-work after its journal is already
+// acked, replacing any wake scheduled in between. Wait for that re-arm before scheduling the next wake.
+export async function rearmed(worker: Worker, cursor: number) {
+  await expect
+    .poll(async () =>
+      (await snapshot(worker)).observation.alarmCreates
+        .slice(cursor)
+        .some(({ name, when }) => name === "connector-work" && when === null),
+    )
+    .toBe(true);
+}
+
 export function retain(name: string, evidence: unknown) {
   mkdirSync(proofRoot, { recursive: true });
   const payload = Buffer.from(
