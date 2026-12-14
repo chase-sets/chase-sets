@@ -13,8 +13,9 @@ RUN mkdir /manifests \
 
 FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS category-host
 
-# The native Discovery category projection host the platform worker can delegate
-# to. It ships unused until the worker's selector enables it.
+# The native Discovery projection host (category, and search when configured) the
+# platform worker can delegate to. Each projection stays unused until the
+# worker's selector enables it.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential ca-certificates curl musl-tools pkg-config \
   && rm -rf /var/lib/apt/lists/*
@@ -29,6 +30,8 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-ini
 WORKDIR /src
 COPY bounded-contexts/discovery/features/categories/read-model/category-projection-backend/ bounded-contexts/discovery/features/categories/read-model/category-projection-backend/
 COPY bounded-contexts/discovery/features/categories/read-model/category-projection-runner/ bounded-contexts/discovery/features/categories/read-model/category-projection-runner/
+COPY bounded-contexts/discovery/features/search/read-model/search-projection-backend/ bounded-contexts/discovery/features/search/read-model/search-projection-backend/
+COPY bounded-contexts/discovery/features/search/read-model/search-projection-runner/ bounded-contexts/discovery/features/search/read-model/search-projection-runner/
 COPY bounded-contexts/discovery/support/runtime-support/slug-backend/ bounded-contexts/discovery/support/runtime-support/slug-backend/
 COPY bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/ bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/
 COPY infrastructure/bounded-context-runtime/native/ infrastructure/bounded-context-runtime/native/
@@ -53,7 +56,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"; \
     test -x "$linker"; \
     rustflags="-C linker-flavor=ld.lld -C link-self-contained=yes"; \
-    set -- --release --locked --target "$target" --features discovery-category --bin discovery-projections; \
+    set -- --release --locked --target "$target" --features discovery-projections --bin discovery-projections; \
     sources="$(cd /src && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)"; \
     toolchain="$(rustc -vV && cargo -V && musl-gcc -dumpfullversion)"; \
     cdeps="$(dpkg-query -W -f '${Package} ${Version}\n' build-essential musl-tools musl-dev gcc-12 libc6-dev)"; \

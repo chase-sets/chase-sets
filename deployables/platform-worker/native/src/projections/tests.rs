@@ -40,6 +40,52 @@ fn require_three_distinct_complete_identities() {
         );
     }
     assert!(config::Config::load(|s| input(&s.replace("CONTROL", "CATALOG"))).is_none());
+    assert!(config::Config::load(input).unwrap().search.is_none());
+
+    // The search socket and its alias setting come together, or not at all.
+    let with = |socket: Option<&str>, aliases: Option<&str>, marker: bool| {
+        config::Config::load(|s| match s {
+            "DISCOVERY_SEARCH_SOCKET" => socket.map(String::from),
+            "DISCOVERY_SEARCH_ALIASES" => aliases.map(String::from),
+            "DISCOVERY_CATEGORY_MARKER" => marker.then(|| "a".repeat(64)),
+            // The parity marker requires the fixture's database name.
+            _ if marker && (s.ends_with("_DATABASE") || s.ends_with("_URL")) => {
+                input(s).map(|v| v.replace("test", "category_runner_parity"))
+            }
+            _ => input(s),
+        })
+    };
+    let on = with(Some("/private/search.sock"), Some("on"), false).unwrap();
+    let search = on.search.unwrap();
+    assert_eq!(
+        (search.socket.as_str(), search.aliases),
+        ("/private/search.sock", true)
+    );
+    assert!(
+        !with(Some("/private/search.sock"), Some("off"), false)
+            .unwrap()
+            .search
+            .unwrap()
+            .aliases
+    );
+    for (socket, aliases) in [
+        (Some("/private/search.sock"), None),
+        (None, Some("on")),
+        (Some("/private/search.sock"), Some("ON")),
+        (Some("/private/search.sock"), Some("")),
+        (Some("relative.sock"), Some("on")),
+        (Some("/private/test.sock"), Some("on")),
+    ] {
+        assert!(
+            with(socket, aliases, false).is_none(),
+            "{socket:?} {aliases:?}"
+        );
+    }
+    let long = format!("/{}", "s".repeat(107));
+    assert!(with(Some(&long), Some("on"), false).is_none());
+    // The parity marker binds the category fixture's database only.
+    assert!(with(None, None, true).is_some());
+    assert!(with(Some("/private/search.sock"), Some("on"), true).is_none());
 }
 
 async fn send(mut stream: UnixStream, frame: &str) -> String {
@@ -72,7 +118,7 @@ async fn probes_and_refusals_never_dispatch() {
         let (a, b) = UnixStream::pair().unwrap();
         let (response, dispatch) = tokio::join!(
             send(a, frame),
-            request(b, Arc::from("fingerprint fixture\n"))
+            request(b, "category.run", Arc::from("fingerprint fixture\n"))
         );
         assert_eq!(response, expected);
         assert!(dispatch.is_none());
@@ -83,10 +129,33 @@ async fn probes_and_refusals_never_dispatch() {
         .unwrap();
     a.shutdown().await.unwrap();
     assert!(
-        request(b, Arc::from("fingerprint fixture\n"))
+        request(b, "category.run", Arc::from("fingerprint fixture\n"))
             .await
             .is_some()
     );
+    // The search socket runs only its own verb.
+    for (frame, runs) in [
+        ("search.run fingerprint fixture\n", true),
+        ("category.run fingerprint fixture\n", false),
+    ] {
+        let (a, b) = UnixStream::pair().unwrap();
+        let (response, dispatch) = tokio::join!(
+            async {
+                let mut a = a;
+                a.write_all(frame.as_bytes()).await.unwrap();
+                a.shutdown().await.unwrap();
+                if runs {
+                    return String::new();
+                }
+                let mut response = String::new();
+                a.read_to_string(&mut response).await.unwrap();
+                response
+            },
+            request(b, "search.run", Arc::from("fingerprint fixture\n"))
+        );
+        assert_eq!(dispatch.is_some(), runs, "{frame}");
+        assert_eq!(response, if runs { "" } else { "refused\n" });
+    }
 }
 
 #[test]
@@ -113,7 +182,13 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
          control=control_db.control.control_role@localhost:5433"
     );
     assert_eq!(
-        fingerprint("0123abc", &binding).unwrap(),
+        fingerprint(
+            "0123abc",
+            &chase_sets_discovery_category_runner::REPLAY,
+            "",
+            &binding
+        )
+        .unwrap(),
         "fingerprint v1 build=0123abc source=catalog target=discovery \
          subscription=discovery.catalog-category-projection@2 \
          projection=discovery-category-projection@1 \
@@ -129,11 +204,31 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
          control=control_db.control.control_role@localhost:5433\n"
     );
     // The worker's frame limit bounds the line; an oversized one never starts a host.
-    assert!(fingerprint("0123abc", &"x".repeat(FINGERPRINT_LIMIT)).is_none());
+    let category = &chase_sets_discovery_category_runner::REPLAY;
+    assert!(fingerprint("0123abc", category, "", &"x".repeat(FINGERPRINT_LIMIT)).is_none());
     for build in ["", "a b", "a\nb", "x".repeat(65).as_str()] {
-        assert!(fingerprint(build, &binding).is_none());
+        assert!(fingerprint(build, category, "", &binding).is_none());
     }
-    assert!(fingerprint(BUILD, &binding).is_some());
+    assert!(fingerprint(BUILD, category, "", &binding).is_some());
+    let search = &chase_sets_discovery_search_runner::REPLAY;
+    let on = fingerprint("0123abc", search, search_setting(true), &binding).unwrap();
+    assert!(on.starts_with(
+        "fingerprint v1 build=0123abc source=catalog target=discovery \
+         subscription=discovery.catalog-search-projection@9 \
+         projection=discovery-search-item-projection@2 \
+         checkpoint=discovery-search-item-projection:catalog:v9 \
+         lease=projection-group:discovery.discovery-search-item-projection \
+         events=catalog.blueprint.created,"
+    ));
+    assert!(on.ends_with(
+        ",catalog.product-contents.resolved aliases=on \
+         catalog=catalog_db.catalog.catalog_role@localhost:5433 \
+         discovery=discovery_db.discovery.discovery_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    ));
+    let off = fingerprint("0123abc", search, search_setting(false), &binding).unwrap();
+    assert_eq!(off, on.replace(" aliases=on ", " aliases=off "));
+    assert!(off.len() <= FINGERPRINT_LIMIT);
 }
 
 #[test]
@@ -209,6 +304,7 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
     };
     let server = serve(
         listener,
+        "category.run",
         Arc::from("fingerprint fixture\n"),
         run,
         async {
@@ -311,6 +407,7 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
     let stopping = Notify::new();
     let server = serve(
         listener,
+        "category.run",
         Arc::from("fingerprint fixture\n"),
         || async {
             started.notify_one();

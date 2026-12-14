@@ -5,14 +5,16 @@ edition = "2024"
 publish = false
 
 [features]
-discovery-category = ["dep:chase-sets-discovery-category-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url"]
+discovery-projections = ["dep:chase-sets-discovery-category-runner", "dep:chase-sets-discovery-search-runner", "dep:chase-sets-projection-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url"]
 
 [[bin]]
 name = "discovery-projections"
-required-features = ["discovery-category"]
+required-features = ["discovery-projections"]
 
 [dependencies]
 chase-sets-discovery-category-runner = { path = "../../../bounded-contexts/discovery/features/categories/read-model/category-projection-runner", features = ["native-postgres"], optional = true }
+chase-sets-discovery-search-runner = { path = "../../../bounded-contexts/discovery/features/search/read-model/search-projection-runner", features = ["native-postgres"], optional = true }
+chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
 getrandom = { version = "0.4", optional = true }
 libc = { version = "0.2", optional = true }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"], optional = true }

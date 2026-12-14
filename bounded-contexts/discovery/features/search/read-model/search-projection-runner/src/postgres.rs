@@ -1,6 +1,6 @@
 use crate::{REPLAY, envelope::plan};
 use chase_sets_discovery_search_projection::apply::{self, BUDGET, Cursor, Reply, Transaction};
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, Receipt};
+pub use chase_sets_projection_runner::postgres::{Applied, Endpoint, Error, Receipt};
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection},
@@ -18,21 +18,32 @@ pub struct Endpoints<'a> {
     pub control: Endpoint<'a>,
 }
 
+impl<'a> From<Endpoints<'a>> for postgres::Endpoints<'a> {
+    fn from(endpoints: Endpoints<'a>) -> Self {
+        Self {
+            source: endpoints.catalog,
+            target: endpoints.discovery,
+            control: endpoints.control,
+        }
+    }
+}
+
 pub async fn run_once(
     endpoints: Endpoints<'_>,
     owner: &str,
     aliases: bool,
 ) -> Result<Receipt, Error> {
-    postgres::run_once(
-        Search { aliases },
-        postgres::Endpoints {
-            source: endpoints.catalog,
-            target: endpoints.discovery,
-            control: endpoints.control,
-        },
-        owner,
-    )
-    .await
+    postgres::run_once(Search { aliases }, endpoints.into(), owner).await
+}
+
+/// None means contention. The receipt is returned only once the drain and the
+/// lease release are confirmed (see the shared runner's `run_fenced`).
+pub async fn run_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    aliases: bool,
+) -> Result<Option<Applied>, Error> {
+    postgres::run_fenced(Search { aliases }, endpoints.into(), owner).await
 }
 
 // The backend is synchronous and needs each result to choose its next statement.

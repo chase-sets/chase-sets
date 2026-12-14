@@ -5096,6 +5096,8 @@ describe("change-scope", () => {
 
   it.each([
     "bounded-contexts/discovery/features/categories/read-model/category-projection-runner/src/postgres.rs",
+    "bounded-contexts/discovery/features/search/read-model/search-projection-runner/src/postgres.rs",
+    "bounded-contexts/discovery/features/search/read-model/search-projection-backend/src/document.rs",
     "infrastructure/platform-runtime/native/src/worker_lease.rs",
     "infrastructure/event-core-postgres/native/Cargo.toml",
     "infrastructure/bounded-context-runtime/native-projection-runner/Cargo.lock",

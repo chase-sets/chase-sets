@@ -1,4 +1,5 @@
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
+use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
 use std::{path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 use url::Url;
@@ -24,10 +25,22 @@ impl Target {
     }
 }
 
+/// The search projection's private socket and the alias contribution setting
+/// the worker resolved for it. Both or neither are configured.
+pub struct Search {
+    pub socket: String,
+    pub aliases: bool,
+}
+
 pub struct Config {
     pub socket: String,
+    pub search: Option<Search>,
     targets: [Target; 3],
     comment: Option<String>,
+}
+
+fn socket_path(socket: &str) -> bool {
+    Path::new(socket).is_absolute() && socket.len() <= 107
 }
 
 fn identifier(s: &str) -> bool {
@@ -40,9 +53,24 @@ fn identifier(s: &str) -> bool {
 impl Config {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let socket = get("DISCOVERY_CATEGORY_SOCKET")?;
-        if !Path::new(&socket).is_absolute() || socket.len() > 107 {
+        if !socket_path(&socket) {
             return None;
         }
+        let search = match (
+            get("DISCOVERY_SEARCH_SOCKET"),
+            get("DISCOVERY_SEARCH_ALIASES"),
+        ) {
+            (None, None) => None,
+            (Some(path), Some(aliases)) if socket_path(&path) && path != socket => Some(Search {
+                socket: path,
+                aliases: match aliases.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return None,
+                },
+            }),
+            _ => return None,
+        };
         let comment = match get("DISCOVERY_CATEGORY_MARKER") {
             None => None,
             Some(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {
@@ -89,8 +117,13 @@ impl Config {
                 return None;
             }
         }
+        // The parity marker selects the category fixture's database only.
+        if comment.is_some() && search.is_some() {
+            return None;
+        }
         Some(Self {
             socket,
+            search,
             targets,
             comment,
         })
@@ -116,6 +149,21 @@ impl Config {
             catalog: catalog.endpoint(comment),
             discovery: discovery.endpoint(comment),
             control: control.endpoint(comment),
+        }
+    }
+
+    /// The same three bindings: the search projection reads Catalog and writes
+    /// Discovery under the same roles, with its own lease on the control plane.
+    pub fn search_endpoints(&self) -> SearchEndpoints<'_> {
+        let Endpoints {
+            catalog,
+            discovery,
+            control,
+        } = self.endpoints();
+        SearchEndpoints {
+            catalog,
+            discovery,
+            control,
         }
     }
 
