@@ -202,6 +202,12 @@ export const doksWorkerCategoryHostEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
+// Staging also hands the Discovery search-item projection to the native host. Its
+// passes run in the category host process under the same admission, so they open no
+// sessions beyond the category host's three. The worker refuses search rebuilds while
+// the host serves search.
+export const doksStagingWorkerSearchHostEnv = [{ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" }];
+
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
 // in practice rather than Kubernetes' 30 s default; a worst case of every step
@@ -425,12 +431,13 @@ export function buildPlatformHelmValues(options = {}) {
       env: [
         ...(components["platform-worker"].env ?? []).filter(
           (entry) =>
-            ![...doksStagingWorkerScalerEnv, ...doksWorkerCategoryHostEnv].some(
+            ![...doksStagingWorkerScalerEnv, ...doksWorkerCategoryHostEnv, ...doksStagingWorkerSearchHostEnv].some(
               (stagingEntry) => stagingEntry.name === entry.name,
             ),
         ),
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
+        ...doksStagingWorkerSearchHostEnv,
       ],
     };
   }

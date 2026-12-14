@@ -896,6 +896,8 @@ components:
       - name: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
         secret: true
         secretKey: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
+      - name: "WORKER_DISCOVERY_SEARCH_HOST"
+        value: "native"
     envOverrides:
       DATABASE_POOL_MAX: "12"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"
