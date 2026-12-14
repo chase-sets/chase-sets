@@ -24,7 +24,9 @@ import {
   type InventoryGradedClassification,
 } from "../integrations/catalog/graded-selection";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
-import { InventoryDomainError, normalizeOptionalText } from "../../../support/runtime-support/common";
+import { assert, InventoryDomainError, normalizeOptionalText } from "../../../support/runtime-support/common";
+import { parseReceiptCost, type ReceiptCost, type ReceiptEntry } from "../domain/receipt-cost";
+import { correctReceiptCost, readReceiptHistory } from "./receipt-history";
 import {
   claimInventoryAdjustmentIdempotency,
   completeInventoryAdjustmentIdempotency,
@@ -141,6 +143,7 @@ export type InventoryItemServices = Readonly<{
       totalQuantity: number;
       acquisitionCostAmount?: string | null;
       acquisitionCostCurrencyCode?: string | null;
+      receiptCost?: ReceiptCost;
       acquisitionOccurrence?: AcquisitionOccurrence;
       itemIdOverride?: InventoryItemId;
     }>,
@@ -157,11 +160,18 @@ export type InventoryItemServices = Readonly<{
       idempotencyKey?: string | null;
       sourceRef?: InventoryAdjustmentSourceRef;
       acquisitionOccurrence?: AcquisitionOccurrence;
+      receiptCost?: ReceiptCost;
+      correctsEntryId?: string;
     }>,
     context: EventStoreContext,
-  ) => Promise<{ itemId: string; version: number }>;
+  ) => Promise<{ itemId: string; version: number; receiptEntryId?: string }>;
   listItems: (params: Parameters<typeof listInventoryItems>[1]) => ReturnType<typeof listInventoryItems>;
-  getItem: (itemId: string, accountId: string) => ReturnType<typeof getInventoryItem>;
+  getItem: (
+    itemId: string,
+    accountId: string,
+  ) => Promise<
+    (NonNullable<Awaited<ReturnType<typeof getInventoryItem>>> & { receiptHistory?: readonly ReceiptEntry[] }) | null
+  >;
   ensureListingStock: (
     params: Readonly<{
       accountId: AccountId;
@@ -297,6 +307,7 @@ export function createInventoryItemRuntime(
           totalQuantity: params.totalQuantity,
           acquisitionCostAmount: params.acquisitionCostAmount ?? null,
           acquisitionCostCurrencyCode: params.acquisitionCostCurrencyCode ?? null,
+          receiptCost: params.receiptCost,
           acquisitionOccurrence: params.acquisitionOccurrence ?? { kind: "unknown" },
           commandOccurredAt,
         },
@@ -309,6 +320,28 @@ export function createInventoryItemRuntime(
       };
     },
     adjustItem: async (params, context) => {
+      if (params.correctsEntryId !== undefined) {
+        assert(
+          params.quantityDelta === 0 &&
+            params.reasonCode === "correction" &&
+            params.receiptCost &&
+            !params.idempotencyKey &&
+            !params.acquisitionOccurrence &&
+            params.reason.trim(),
+          "A receipt correction requires a cost, a reason and no quantity change.",
+        );
+        return correctReceiptCost(
+          deps.eventStore,
+          {
+            ...params,
+            correctsEntryId: params.correctsEntryId,
+            receiptCost: params.receiptCost,
+          },
+          context,
+        );
+      }
+      assert(params.quantityDelta > 0 || params.receiptCost === undefined, "Only receipts can carry a cost.");
+      const receiptCost = params.receiptCost === undefined ? undefined : parseReceiptCost(params.receiptCost);
       const commandOccurredAt = new Date().toISOString();
       const acquisitionOccurrence =
         params.quantityDelta > 0 ? (params.acquisitionOccurrence ?? { kind: "unknown" as const }) : undefined;
@@ -324,6 +357,7 @@ export function createInventoryItemRuntime(
         note: normalizedNote,
         sourceRef: params.sourceRef ?? null,
         acquisitionOccurrence,
+        receiptCost,
       });
       if (idempotencyKey) {
         const existing = await claimInventoryAdjustmentIdempotency(deps.db, {
@@ -394,6 +428,7 @@ export function createInventoryItemRuntime(
               ...(params.reasonCode !== undefined ? { reasonCode: params.reasonCode } : {}),
               ...(normalizedNote !== undefined ? { note: normalizedNote } : {}),
               sourceRef: params.sourceRef ?? null,
+              receiptCost,
               ...(params.quantityDelta > 0 ? { acquisitionOccurrence, commandOccurredAt } : {}),
             },
             context,
@@ -431,7 +466,12 @@ export function createInventoryItemRuntime(
       };
     },
     listItems: (params) => listInventoryItems(deps.db, params),
-    getItem: (itemId, accountId) => getInventoryItem(deps.db, itemId, accountId),
+    getItem: async (itemId, accountId) => {
+      const item = await getInventoryItem(deps.db, itemId, accountId);
+      if (!item) return null;
+      const history = await readReceiptHistory(deps.eventStore, itemId, accountId);
+      return { ...item, receiptHistory: history.entries };
+    },
     ensureListingStock: async (params, context) => {
       if (!Number.isInteger(params.quantity) || params.quantity <= 0) {
         throw new InventoryDomainError("Listing stock quantity must be a positive whole number.");

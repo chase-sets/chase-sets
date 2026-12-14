@@ -179,6 +179,22 @@ export type AcquisitionOccurrence =
     }>
   | Readonly<{ kind: "unknown" }>;
 
+/** A stock event's ID identifies its lot. Allocation runs are in unit order;
+ * signed integer cents are strings so even large unit-cost products stay exact. */
+export type InventoryReceiptFact = Readonly<{
+  quantity: number;
+  status: "actual" | "estimated" | "unknown";
+  currencyCode: string | null;
+  totalCents: string | null;
+  allocation: readonly Readonly<{ quantity: number; unitCents: string }>[];
+  estimate?: Readonly<{
+    preset: "market-rate-v2";
+    marketUnitAmount: string;
+    rateBps: number;
+    deductionCents: number;
+  }>;
+}>;
+
 export type InventoryItemCreatedPayload = Readonly<{
   itemId: string;
   accountId: AccountId;
@@ -188,6 +204,7 @@ export type InventoryItemCreatedPayload = Readonly<{
   acquisitionCostAmount: string | null;
   acquisitionCostCurrencyCode?: string | null;
   acquisitionOccurrence?: AcquisitionOccurrence;
+  receipt?: InventoryReceiptFact;
 }>;
 
 export type InventoryItemAdjustedPayload = Readonly<{
@@ -199,6 +216,7 @@ export type InventoryItemAdjustedPayload = Readonly<{
   note?: string | null;
   sourceRef?: InventoryAdjustmentSourceRef;
   acquisitionOccurrence?: AcquisitionOccurrence;
+  receipt?: InventoryReceiptFact;
 }>;
 
 export type InventoryItemStockAuthorityClaimedPayload = Readonly<{

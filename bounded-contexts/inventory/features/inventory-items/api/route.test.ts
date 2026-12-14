@@ -110,6 +110,39 @@ function createHoldServices(): InventoryHoldServices {
 }
 
 describe("inventory item routes", () => {
+  it("allows seller-selected market estimates and cost-only corrections, never costs on reductions", async () => {
+    const adjustItem = vi.fn<InventoryItemServices["adjustItem"]>(async () => ({ itemId: "itm_1", version: 2 }));
+    const app = buildApp(createItemServices({ adjustItem }));
+    const post = (input: object) =>
+      app.request("/items/itm_1/adjustments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+    const receiptCost = { kind: "market-rate-v2", marketUnitAmount: "1.00" };
+    expect((await post({ quantityDelta: 2, reason: "Delivery", receiptCost })).status).toBe(200);
+    expect(adjustItem.mock.calls[0]?.[0]).toMatchObject({
+      accountId: "acc_inventory",
+      receiptCost: { ...receiptCost, rateBps: 7500, deductionCents: 30 },
+    });
+    const correction = {
+      quantityDelta: 0,
+      reasonCode: "correction",
+      reason: "Invoice arrived",
+      correctsEntryId: "entry",
+      receiptCost: { kind: "actual", totalAmount: "1.03", currencyCode: "USD" },
+    };
+    adjustItem.mockResolvedValueOnce({ itemId: "itm_1", version: 2, receiptEntryId: "replacement" });
+    expect(await (await post(correction)).json()).toMatchObject({
+      status: "receipt-cost-corrected",
+      receiptEntryId: "replacement",
+    });
+    expect(adjustItem.mock.calls[1]?.[0]).toMatchObject(correction);
+    expect((await post({ ...correction, quantityDelta: 1 })).status).toBe(400);
+    expect((await post({ quantityDelta: -1, receiptCost })).status).toBe(400);
+    expect(adjustItem).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     ["string", { certificationNumber: "cert-123" }, { certificationNumber: "cert-123" }],
     ["null", { certificationNumber: null }, { certificationNumber: null }],

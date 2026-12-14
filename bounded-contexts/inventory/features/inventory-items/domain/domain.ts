@@ -5,6 +5,7 @@ import type {
   InventoryProducerAdjustmentReason,
   AcquisitionOccurrence,
   InventoryItemCreatedPayload,
+  InventoryReceiptFact,
   InventoryItemOfflineSaleRecordedPayload,
   InventoryItemStockAuthorityClaimedPayload,
   InventoryOfflineSaleChannel,
@@ -14,6 +15,7 @@ import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import type { AccountId, CatalogItemId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { receiptFact, type ReceiptCost } from "./receipt-cost";
 import type { InventorySelectedOptionEntry } from "../integrations/catalog/versioning";
 import {
   assert,
@@ -76,6 +78,7 @@ export type CreateInventoryItemCommand = Readonly<{
   totalQuantity: number;
   acquisitionCostAmount?: string | null;
   acquisitionCostCurrencyCode?: string | null;
+  receiptCost?: ReceiptCost;
   acquisitionOccurrence: AcquisitionOccurrence;
   commandOccurredAt: string;
 }>;
@@ -90,6 +93,7 @@ export type AdjustInventoryItemQuantityCommand = Readonly<{
   note?: string | null;
   sourceRef?: InventoryAdjustmentSourceRef;
   acquisitionOccurrence?: AcquisitionOccurrence;
+  receiptCost?: ReceiptCost;
   commandOccurredAt?: string;
 }>;
 
@@ -149,6 +153,7 @@ export type InventoryItemAdjustedEvent = DomainEvent<
     note?: string | null;
     sourceRef?: InventoryAdjustmentSourceRef;
     acquisitionOccurrence?: AcquisitionOccurrence;
+    receipt?: InventoryReceiptFact;
     csatOutcomeFact?: JsonObject;
     requestIdempotencyKey?: string;
   }>
@@ -186,6 +191,11 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
         command.acquisitionCostAmount,
         command.acquisitionCostCurrencyCode,
       );
+      assert(!command.receiptCost || acquisitionCost.amount === null, "Supply only one receipt cost.");
+      const cost =
+        acquisitionCost.amount !== null && acquisitionCost.currencyCode !== null
+          ? { kind: "actual" as const, unitAmount: acquisitionCost.amount, currencyCode: acquisitionCost.currencyCode }
+          : command.receiptCost;
       return [
         {
           type: "inventory.item.created",
@@ -204,6 +214,7 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
             acquisitionCostAmount: acquisitionCost.amount,
             acquisitionCostCurrencyCode: acquisitionCost.currencyCode,
             acquisitionOccurrence: createAcquisitionOccurrence,
+            receipt: receiptFact(command.totalQuantity, cost),
           },
         },
       ];
@@ -213,6 +224,7 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
       ensureInteger(command.heldQuantity, "Inventory adjustments require a whole-number held quantity.");
       assert(command.heldQuantity >= 0, "Inventory held quantity cannot be negative.");
       assert(command.quantityDelta !== 0, "Quantity adjustments must change inventory.");
+      assert(command.quantityDelta > 0 || command.receiptCost === undefined, "Only receipts can carry a cost.");
       assert(
         command.reasonCode !== "sold-external-channel",
         "External channel sale adjustments require the Inventory-owned external sale command.",
@@ -241,6 +253,7 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
             ...(command.note !== undefined ? { note: normalizeOptionalText(command.note) } : {}),
             sourceRef: command.sourceRef ?? null,
             ...(adjustmentAcquisitionOccurrence ? { acquisitionOccurrence: adjustmentAcquisitionOccurrence } : {}),
+            ...(command.quantityDelta > 0 ? { receipt: receiptFact(command.quantityDelta, command.receiptCost) } : {}),
             ...(command.requestIdempotencyKey !== undefined
               ? { requestIdempotencyKey: command.requestIdempotencyKey }
               : {}),

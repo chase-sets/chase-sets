@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import { InventoryDomainError, assert, normalizeOptionalText } from "./common";
+import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 
 export const inventoryMutationFamilies = [
   "item-create",
@@ -267,6 +268,7 @@ export function normalizeInventoryMutationIntent(
         "totalQuantity",
         "acquisitionCostAmount",
         "acquisitionCostCurrencyCode",
+        "receiptCost",
         "acquisitionOccurrence",
         "itemIdOverride",
       ]);
@@ -290,6 +292,7 @@ export function normalizeInventoryMutationIntent(
         acquisitionCostCurrencyCode:
           input.acquisitionCostCurrencyCode == null ? null : text(input.acquisitionCostCurrencyCode),
         acquisitionOccurrence: occurrence(input.acquisitionOccurrence),
+        ...(input.receiptCost !== undefined ? { receiptCost: parseReceiptCost(input.receiptCost) } : {}),
         itemIdOverride: input.itemIdOverride ?? null,
       };
     }
@@ -304,6 +307,8 @@ export function normalizeInventoryMutationIntent(
         "note",
         "sourceRef",
         "acquisitionOccurrence",
+        "receiptCost",
+        "correctsEntryId",
         "idempotencyKey",
         "mode",
         "actorRole",
@@ -338,6 +343,8 @@ export function normalizeInventoryMutationIntent(
         accountId: text(input.accountId),
         itemId: text(input.itemId),
         quantityDelta: delta,
+        ...(input.receiptCost !== undefined ? { receiptCost: parseReceiptCost(input.receiptCost) } : {}),
+        ...(input.correctsEntryId !== undefined ? { correctsEntryId: text(input.correctsEntryId) } : {}),
         reason: text(input.reason),
         ...(input.reasonCode !== undefined ? { reasonCode: input.reasonCode } : {}),
         ...(input.note !== undefined ? { note: optionalText(input.note) } : {}),

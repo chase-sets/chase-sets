@@ -116,6 +116,57 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
     for (const event of created) await itemHandlers[event.eventType]!(toTransportEvent(event));
   });
 
+  it("serializes independent receipts, replays each attempt once and fences competing cost corrections", async () => {
+    const itemId = "inv_c1_synthetic";
+    const accountId = context.audit.forAccountId;
+    const attempt = () => withInventoryMutationAttempt(context, randomUUID());
+    const first = attempt();
+    const receive = (totalAmount: string, request: EventStoreContext) =>
+      services.items.adjustItem(
+        {
+          accountId,
+          itemId,
+          quantityDelta: 3,
+          reason: "Intake",
+          receiptCost: { kind: "actual", totalAmount, currencyCode: "USD" },
+        },
+        request,
+      );
+    const [accepted, replayed] = await Promise.all([
+      receive("1.00", first),
+      receive("1.00", first),
+      receive("2.00", attempt()),
+    ]);
+    expect(replayed).toEqual(accepted);
+    await expect(receive("1.01", first)).rejects.toThrow("conflicts");
+    const history = (await services.items.getItem(itemId, accountId))!.receiptHistory!;
+    expect(history.map((entry) => entry.receipt.totalCents).sort()).toEqual(["100", "200"]);
+    const correctsEntryId = history[0]!.entryId;
+    const amend = (request: EventStoreContext) =>
+      services.items.adjustItem(
+        {
+          accountId,
+          itemId,
+          quantityDelta: 0,
+          reason: "Invoice",
+          reasonCode: "correction",
+          correctsEntryId,
+          receiptCost: { kind: "actual", totalAmount: "-0.01", currencyCode: "USD" },
+        },
+        request,
+      );
+    const amendment = attempt();
+    const [corrected, repeated] = await Promise.all([amend(amendment), amend(amendment)]);
+    expect(repeated).toEqual(corrected);
+    await expect(amend(attempt())).rejects.toThrow("current cost entry");
+    expect(await receive("1.00", first)).toEqual(accepted);
+    const revised = (await services.items.getItem(itemId, accountId))!.receiptHistory!;
+    expect(revised.slice(0, 2)).toEqual(history);
+    expect(revised).toHaveLength(3);
+    expect(revised[2]).toMatchObject({ correctsEntryId, receipt: { totalCents: "-1", quantity: 3 } });
+    expect(await eventStore.readStream({ streamId: `inventory.item-${itemId}` })).toHaveLength(3);
+  });
+
   const hold = () =>
     services.holds.createHold(
       {
