@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createIsolatedPostgresTestSchema, type IsolatedPostgresTestSchema } from "./postgres-db-test-support";
 import { createPgPool } from "./pool";
 import { RowLeaseLostError, rowLeaseTableSql, tryWithRowLease, withRowLease } from "./row-lease";
-import type { PgQueryable, PgTransactionalPool } from "./types";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "./types";
 
 const adminUrl = process.env.TEST_DATABASE_URL;
 if (!adminUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for row lease DB proof.");
@@ -192,6 +192,30 @@ describeDb("row leases on one shared connection", { timeout: 30_000 }, () => {
       lease.fencedPool(single).query(`INSERT INTO ${writes} VALUES ('admitted')`),
     );
     expect(await writers()).toEqual(["admitted"]);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("admits one holder's overlapping fenced transactions under a legacy key that no session holds", async () => {
+    const legacyOptions = { ...options, legacySessionLockKey: "row-lease-proof-overlap" };
+    const firstFenced = gate();
+    const secondCommitted = gate();
+    await tryWithRowLease(schema.pool, legacyOptions, async (lease) => {
+      const first = withPgTransaction(schema.pool, async (client) => {
+        await client.query(`INSERT INTO ${writes} VALUES ('first')`);
+        await lease.fenceInTransaction(client);
+        firstFenced.open();
+        // The first transaction keeps its fence's locks until the second has fenced and committed.
+        await secondCommitted.opened;
+      });
+      await firstFenced.opened;
+      await withPgTransaction(schema.pool, async (client) => {
+        await client.query(`INSERT INTO ${writes} VALUES ('second')`);
+        await lease.fenceInTransaction(client);
+      });
+      secondCommitted.open();
+      await first;
+    });
+    expect(await writers()).toEqual(["first", "second"]);
     expect(await rows()).toEqual([]);
   });
 
