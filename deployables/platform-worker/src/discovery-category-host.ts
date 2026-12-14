@@ -513,6 +513,12 @@ export const HOST_UNANSWERED_PASS_MS = 90_000;
 const HOST_ADMISSION_RENEW_MS = 10_000;
 const HOST_ADMISSION_RETRY_MS = 2_000;
 /**
+ * The longest a pass waits for this worker's pass of the host's other projection.
+ * That pass ends within the host's 75 s envelope; waiting no longer leaves the
+ * waiter's own reads and pass (envelope plus I/O) inside the dispatcher's 165 s limit.
+ */
+export const HOST_TURN_WAIT_MS = 75_000;
+/**
  * Held by one start (a starting worker or a host restart) while it waits for the
  * admission. Other owners' passes yield while it is held, so passes back to back
  * through a backlog cannot starve a start; with no start waiting they never pause.
@@ -560,6 +566,8 @@ export function createHostAdmission(
     renewIntervalMs?: number;
     unansweredMs?: number;
     retryMs?: number;
+    /** How long a pass waits for the host's other projection's pass to end. */
+    turnWaitMs?: number;
     /** Whether another owner's start is waiting; passes yield while it is. */
     startWaiting?: () => Promise<boolean>;
     logger?: HostLogger;
@@ -569,6 +577,7 @@ export function createHostAdmission(
   const renewIntervalMs = options.renewIntervalMs ?? HOST_ADMISSION_RENEW_MS;
   const unansweredMs = options.unansweredMs ?? HOST_UNANSWERED_PASS_MS;
   const retryMs = options.retryMs ?? HOST_ADMISSION_RETRY_MS;
+  const turnWaitMs = options.turnWaitMs ?? HOST_TURN_WAIT_MS;
   const startWaiting = options.startWaiting ?? (async () => false);
   let lease: PlatformLease | null = null;
   let busy: "idle" | "pass" | "unanswered" | "starting" = "idle";
@@ -646,9 +655,14 @@ export function createHostAdmission(
         const { after } = first;
         await new Promise<void>((resolve) => {
           const done = () => {
+            clearTimeout(timer);
             signal.removeEventListener("abort", done);
             resolve();
           };
+          // Past this a waiter's own pass could outrun its pass limit; it reports
+          // contention instead.
+          const timer = setTimeout(done, turnWaitMs);
+          timer.unref?.();
           signal.addEventListener("abort", done, { once: true });
           void after.then(done);
         });

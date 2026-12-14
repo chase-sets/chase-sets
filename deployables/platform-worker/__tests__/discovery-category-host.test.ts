@@ -20,6 +20,7 @@ import {
   createDiscoveryCategoryDispatch,
   createDiscoverySearchDispatch,
   DISCOVERY_SEARCH_PROJECTION_BINDING,
+  HOST_TURN_WAIT_MS,
   discoveryCategoryLeaseHeld,
   readDeployedCategoryHostBuild,
   admitDiscoveryCategoryStartup,
@@ -472,6 +473,33 @@ describe("Discovery category host admission", () => {
     expect(calls).toEqual([acquire, "release 1"]);
   });
 
+  it("stops waiting for the other projection's turn at its bound and reports contention", async () => {
+    expect(HOST_TURN_WAIT_MS).toBe(75_000);
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a", { turnWaitMs: 50 });
+    let finish!: () => void;
+    const search = admittedHostPort(
+      socket(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      admission,
+    );
+    let ran = 0;
+    const category = admittedHostPort(
+      socket(async () => ran++),
+      admission,
+    );
+    const first = search.run("fp", live());
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await expect(category.run("fp", live())).resolves.toEqual({ kind: "contended" });
+    expect(ran).toBe(0);
+    finish();
+    await first;
+    expect(calls).toEqual([acquire, "release 1"]);
+  });
   it("reports contention to a waiting pass once the other projection's pass goes unanswered", async () => {
     const { calls, port } = leases();
     const admission = createHostAdmission(port, "worker-a", { unansweredMs: 60_000 });
