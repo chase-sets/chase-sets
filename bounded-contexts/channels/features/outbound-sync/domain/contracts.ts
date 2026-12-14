@@ -238,6 +238,30 @@ export const connectorJournalMemberLimit = 4096;
 export type ReserveConnectorClaimedOperationsInput = ReserveClaimedOutboundOperationsInput &
   Readonly<{ capabilities: readonly ConnectorClaimCapability[]; canaryGrantId?: string }>;
 
+export const stagedHoldReasons = [
+  "unavailable",
+  "signIn",
+  "overflow",
+  "incomplete",
+  "batch",
+  "unlinked",
+  "absent",
+  "pending",
+  "invalid",
+  "changed",
+  "duplicate",
+  "session",
+  "lease",
+] as const;
+export type StagedHoldReason = (typeof stagedHoldReasons)[number];
+export const connectionWideStagedHolds: readonly StagedHoldReason[] = [
+  "overflow",
+  "pending",
+  "incomplete",
+  "signIn",
+  "unavailable",
+];
+
 export type ClaimedOperationOutcome = Readonly<{
   operationId: string;
   attemptId: string;
@@ -247,7 +271,10 @@ export type ClaimedOperationOutcome = Readonly<{
     | Readonly<{ kind: "applied"; result: ChannelPublicationSuccess }>
     | Readonly<{ kind: "rejected"; code: ChannelPublicationRejectionCode }>
     | Readonly<{ kind: "outcome-unknown" }>
-    | Readonly<{ kind: "abandoned"; reason: "released" | "superseded-basis" | "claimant-cancelled" }>;
+    | Readonly<{
+        kind: "abandoned";
+        reason: "released" | "superseded-basis" | "claimant-cancelled" | `staged-${StagedHoldReason}`;
+      }>;
 }>;
 
 /** One report member: a listing outcome, or a closed connection-subject order-pull outcome. */
