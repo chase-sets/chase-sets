@@ -308,9 +308,8 @@ mod tests {
         assert_eq!(class(PUBLISHED, "refused:wrong-stream")["streams"], 1);
         assert_eq!(class(TAGS_SET, "refused:unreadable-payload")["events"], 1);
         assert!(
-            classes
-                .iter()
-                .any(|c| c["eventType"] == CONTENTS && c["outcome"].as_str().unwrap().starts_with("refused:")),
+            classes.iter().any(|c| c["eventType"] == CONTENTS
+                && c["outcome"].as_str().unwrap().starts_with("refused:")),
             "{report}"
         );
         // c, d, f and g; a and b are accepted.
@@ -335,7 +334,8 @@ mod tests {
     fn plans_category_writes_with_the_stored_global_position() {
         let created = r#"{"categoryId": "c", "key": "k", "name": "n", "displayOrder": 1}"#;
         let report =
-            census(line_at(CATEGORY_CREATED, "catalog.category-c", "42", created).as_bytes()).unwrap();
+            census(line_at(CATEGORY_CREATED, "catalog.category-c", "42", created).as_bytes())
+                .unwrap();
         assert_eq!(report["classes"][0]["outcome"], "accepted", "{report}");
         assert_eq!(report["refusedStreams"], 0);
         assert_eq!(report["valueShapes"], json!([]));
@@ -362,7 +362,10 @@ mod tests {
     #[test]
     fn refuses_foreign_types_malformed_and_unterminated_input() {
         let refused = Err("census input refused");
-        assert_eq!(census(line("catalog.unrelated", "s", "{}").as_bytes()), refused);
+        assert_eq!(
+            census(line("catalog.unrelated", "s", "{}").as_bytes()),
+            refused
+        );
         let extra = format!(
             "{}\t{{}}\n",
             json!({"type": PUBLISHED, "streamId": "s", "globalPosition": "1", "eventId": "e"})
@@ -370,7 +373,10 @@ mod tests {
         assert_eq!(census(extra.as_bytes()), refused);
         let missing = format!("{}\t{{}}\n", json!({"type": PUBLISHED, "streamId": "s"}));
         assert_eq!(census(missing.as_bytes()), refused);
-        assert_eq!(census(line_at(PUBLISHED, "catalog.item-s", "1.5", "{}").as_bytes()), refused);
+        assert_eq!(
+            census(line_at(PUBLISHED, "catalog.item-s", "1.5", "{}").as_bytes()),
+            refused
+        );
         assert_eq!(census(&b"{}\n"[..]), refused);
         let unterminated = line(PUBLISHED, "catalog.item-s", "{}");
         assert_eq!(census(unterminated.trim_end().as_bytes()), refused);

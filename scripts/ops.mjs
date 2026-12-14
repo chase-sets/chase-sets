@@ -73,6 +73,11 @@ export const SUBCOMMANDS = {
     description:
       "Read-only census of stored Catalog events by whether the native Discovery category decoder accepts them.",
   },
+  "discovery:search-decode-census": {
+    script: "discovery-search-decode-census.mjs",
+    description:
+      "Read-only census of stored Catalog events by whether the native Discovery search decoder accepts them and their field-value shapes.",
+  },
   "emergency-recovery:guide": {
     script: "emergency-recovery-guide.mjs",
     description: "Emergency recovery guide record for platform incidents.",

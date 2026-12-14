@@ -1,8 +1,8 @@
-name: Discovery Category Decode Census
+name: Discovery Decode Census
 
-# Read-only census of the stored Catalog events the Discovery category
-# projection consumes, classified by the native decoder the Rust runner uses
-# (#12455). It reads the Catalog event store in one repeatable-read, read-only
+# Read-only census of the stored Catalog events a Discovery projection
+# consumes, classified by the native decoder its Rust runner uses: the category
+# projection (#12455) or the search-item projection (#12457). It reads the Catalog event store in one repeatable-read, read-only
 # transaction through the Catalog context URL, never writes and never calls a
 # provider. The artifact carries counts by event type and refusal class only;
 # payload values and stream, event, tenant and user ids never leave the run.
@@ -17,41 +17,52 @@ on:
         options:
           - staging
           - production
+      projection:
+        description: Discovery projection whose native decoder classifies the events.
+        required: true
+        default: category
+        type: choice
+        options:
+          - category
+          - search
       confirm:
-        description: Type "read Catalog events for the category census" to confirm read-only inspection.
+        description: Type "read Catalog events for the <projection> census" (for example "read Catalog events for the search census") to confirm read-only inspection.
         required: true
         type: string
 
 permissions: {}
 
 concurrency:
-  group: discovery-category-decode-census-${{ inputs.environment }}
+  group: discovery-decode-census-${{ inputs.projection }}-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
   refuse-unconfirmed:
     name: Refuse An Unconfirmed Census
     runs-on: ubuntu-latest
-    if: inputs.confirm != 'read Catalog events for the category census'
+    if: inputs.confirm != format('read Catalog events for the {0} census', inputs.projection)
     steps:
       - name: Refuse an unconfirmed census
+        env:
+          PROJECTION: ${{ inputs.projection }}
         run: |
-          echo 'Confirmation text did not match exactly; expected "read Catalog events for the category census".' >&2
+          echo "Confirmation text did not match exactly; expected \"read Catalog events for the ${PROJECTION} census\"." >&2
           exit 1
 
   census:
-    name: Census Catalog Events For The Native Category Decoder
+    name: Census Catalog Events For A Native Discovery Decoder
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # A mistyped dispatch never reaches the environment or its secrets.
     needs: refuse-unconfirmed
-    if: always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Catalog events for the category census'
+    if: always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == format('read Catalog events for the {0} census', inputs.projection) && contains(fromJSON('["category","search"]'), inputs.projection)
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
     env:
       TARGET_ENVIRONMENT: ${{ inputs.environment }}
-      CENSUS_DIR: artifacts/discovery-category-census
+      PROJECTION: ${{ inputs.projection }}
+      CENSUS_DIR: artifacts/discovery-${{ inputs.projection }}-census
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
     steps:
@@ -67,11 +78,23 @@ jobs:
       - name: Build and test the census decoder
         run: |
           set -euo pipefail
-          crate=bounded-contexts/discovery/features/categories/read-model/category-projection-backend
-          target="$RUNNER_TEMP/category-decode-census"
-          cargo test --locked --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example category_decode_census
-          cargo build --locked --release --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example category_decode_census
-          decoder="$target/release/examples/category_decode_census"
+          case "$PROJECTION" in
+            category)
+              crate=bounded-contexts/discovery/features/categories/read-model/category-projection-backend
+              ;;
+            search)
+              crate=bounded-contexts/discovery/features/search/read-model/search-projection-backend
+              ;;
+            *)
+              echo "Unknown projection." >&2
+              exit 1
+              ;;
+          esac
+          example="${PROJECTION}_decode_census"
+          target="$RUNNER_TEMP/${PROJECTION}-decode-census"
+          cargo test --locked --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example "$example"
+          cargo build --locked --release --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example "$example"
+          decoder="$target/release/examples/$example"
           [[ -x "$decoder" ]] || {
             echo "The census decoder was not built." >&2
             exit 1
@@ -113,10 +136,17 @@ jobs:
           set -euo pipefail
           mkdir -p "$CENSUS_DIR"
           set +e
-          pnpm run ops discovery:category-decode-census -- \
-            --environment "$TARGET_ENVIRONMENT" \
-            --decoder "$CENSUS_DECODER" \
-            --out "$CENSUS_DIR/discovery-category-decode-census.json"
+          if [ "$PROJECTION" = "search" ]; then
+            pnpm run ops discovery:search-decode-census -- \
+              --environment "$TARGET_ENVIRONMENT" \
+              --decoder "$CENSUS_DECODER" \
+              --out "$CENSUS_DIR/discovery-search-decode-census.json"
+          else
+            pnpm run ops discovery:category-decode-census -- \
+              --environment "$TARGET_ENVIRONMENT" \
+              --decoder "$CENSUS_DECODER" \
+              --out "$CENSUS_DIR/discovery-category-decode-census.json"
+          fi
           status=$?
           set -e
           if [ "$status" -eq 0 ]; then
@@ -140,24 +170,31 @@ jobs:
         if: ${{ always() && steps.census.outcome != 'skipped' }}
         run: |
           set -euo pipefail
-          record="$CENSUS_DIR/discovery-category-decode-census.json"
+          record="$CENSUS_DIR/discovery-${PROJECTION}-decode-census.json"
           if [ ! -f "$record" ]; then
-            echo "No Discovery category decode census was written." >> "$GITHUB_STEP_SUMMARY"
+            echo "No Discovery ${PROJECTION} decode census was written." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
           const fs = require("node:fs");
           const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-          console.log("## Discovery Category Decode Census");
+          console.log(`## Discovery ${process.env.PROJECTION} Decode Census`);
           console.log("");
           console.log(`- Environment: ${record.environment}`);
           console.log(`- Result: ${record.result}`);
           const s = record.summary;
           console.log(`- Events: ${s.events} (accepted ${s.accepted}, refused ${s.refused}, deferred behind a refusal ${s.deferred})`);
-          console.log(`- Refused streams: ${s.refusedStreams}; refused where the incumbent applies or is uncharacterized: ${s.refusedWhereIncumbentAppliesOrUnknown}`);
+          if ("refusedWhereIncumbentAppliesOrUnknown" in s) {
+            console.log(`- Refused streams: ${s.refusedStreams}; refused where the incumbent applies or is uncharacterized: ${s.refusedWhereIncumbentAppliesOrUnknown}`);
+          } else {
+            console.log(`- Refused streams: ${s.refusedStreams}; field values the native document builder refuses: ${s.fieldValuesNativeRefuses}; parity-matched defects: ${s.fieldValuesParityDefects}`);
+          }
           for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
             const incumbent = entry.incumbent ? ` (incumbent: ${entry.incumbent})` : "";
             console.log(`- ${entry.eventType} ${entry.outcome}${incumbent}: ${entry.events} events in ${entry.streams} streams`);
+          }
+          for (const entry of record.valueShapes ?? []) {
+            console.log(`- field value ${entry.shape} (${entry.native}): ${entry.events} events in ${entry.streams} streams`);
           }
           NODE
 
@@ -165,7 +202,7 @@ jobs:
         if: ${{ always() && steps.census.outcome != 'skipped' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: discovery-category-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/discovery-category-census/discovery-category-decode-census.json
+          name: discovery-${{ inputs.projection }}-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/discovery-${{ inputs.projection }}-census/discovery-${{ inputs.projection }}-decode-census.json
           if-no-files-found: error
           retention-days: 90
