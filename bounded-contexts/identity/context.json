@@ -45,7 +45,7 @@
     "ucp-support",
     "ui-support"
   ],
-  "publicExports": [".", "./context", "./routes/*", "./seed-support/*", "./server", "./web", "./test-support"],
+  "publicExports": [".", "./context", "./seed-support/*", "./server", "./web", "./test-support"],
   "allowedContextDependencies": [],
   "seedRequirements": [],
   "eventReactions": [
@@ -1160,7 +1160,7 @@
         "authoritativeResponse": "bounded-contexts/identity/features/api-keys/api/route.ts rotates and hashes the secret in one request, stores only the hash, and returns the plaintext only in the rotate response; the Corten admin's rotate-api-key intent (deployables/corten-pilot/admin/src/access/account.rs) renders that response once on the account page (deployables/corten-pilot/admin/src/access/views/account_page.rs) without storing it.",
         "tests": [
           "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts",
-          "bounded-contexts/identity/tests/admin-detail-page.test.tsx"
+          "deployables/corten-pilot/admin/src/tests.rs"
         ]
       }
     },

@@ -77,7 +77,6 @@ export const contextManifest = {
   publicExports: [
     ".",
     "./context",
-    "./routes/*",
     "./seed-support/*",
     "./server",
     "./web",

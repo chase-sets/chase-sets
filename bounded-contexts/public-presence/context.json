@@ -32,7 +32,6 @@
   "publicExports": [
     ".",
     "./context",
-    "./routes/*",
     "./server"
   ],
   "allowedContextDependencies": [],

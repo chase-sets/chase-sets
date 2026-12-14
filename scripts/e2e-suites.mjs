@@ -661,10 +661,11 @@ function selectionsForChangedFile(filePath) {
     /^infrastructure\/platform-runtime\/(?:mcp-widget-resources|public-product-urls|ucp-contracts)\.ts$/.test(
       normalized,
     );
-  // The Corten admin's kept browser specs run against the seeded catalog, wallets and accounts, so a seed change
-  // in any context those specs read selects the admin browser job.
+  // The Corten admin's kept browser specs run against the seeded catalog, wallets and accounts, so a change to any
+  // context's runtime or authoring seed, or to the seed-support helpers those seeds import, selects the admin
+  // browser job.
   const seedFamily =
-    /^bounded-contexts\/(?:auth|catalog|checkout|commercial-terms|fulfillment|identity|inventory|marketplace|ordering|payments|platform-operations|pricing|settlement)\/support\/(?:runtime-support|authoring-support)\/seed\.ts$/.test(
+    /^bounded-contexts\/(?:auth|catalog|checkout|commercial-terms|fulfillment|identity|inventory|marketplace|ordering|payments|platform-operations|pricing|settlement)\/support\/(?:(?:runtime-support|authoring-support)\/seed|seed-support\/(?![^/]*\.test\.ts$)[^/]+)\.ts$/.test(
       normalized,
     );
   return [

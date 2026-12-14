@@ -171,7 +171,6 @@
     ".",
     "./client",
     "./context",
-    "./routes/*",
     "./server",
     "./test-support",
     "./web"

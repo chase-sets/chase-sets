@@ -25,7 +25,7 @@ export const contextManifest = {
     "authenticity-fee",
   ],
   allowedSupportDirectories: ["runtime-support", "seed-support"],
-  publicExports: [".", "./context", "./routes/*", "./seed-support/*", "./server"],
+  publicExports: [".", "./context", "./seed-support/*", "./server"],
   allowedContextDependencies: ["@chase-sets/identity", "@chase-sets/public-presence"],
   seedRequirements: ["identity"],
   eventSubscriptions: [

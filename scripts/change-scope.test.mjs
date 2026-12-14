@@ -3118,15 +3118,19 @@ describe("change-scope", () => {
       "bounded-contexts/settlement/support/runtime-support/seed.ts",
       "bounded-contexts/catalog/support/authoring-support/seed.ts",
       "bounded-contexts/inventory/support/runtime-support/seed.ts",
+      "bounded-contexts/catalog/support/seed-support/context.ts",
+      "bounded-contexts/inventory/support/seed-support/mutation-command.ts",
     ]) {
       const scope = classifyChanges({ changedFiles: [changedFile] });
       expect(scope.e2eSuiteIds, changedFile).toEqual([]);
       expect(scope.cortenAdminBrowserRequired, changedFile).toBe(true);
     }
-    expect(
-      classifyChanges({ changedFiles: ["bounded-contexts/discovery/support/runtime-support/seed.ts"] })
-        .cortenAdminBrowserRequired,
-    ).toBe(false);
+    for (const changedFile of [
+      "bounded-contexts/discovery/support/runtime-support/seed.ts",
+      "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts",
+    ]) {
+      expect(classifyChanges({ changedFiles: [changedFile] }).cortenAdminBrowserRequired, changedFile).toBe(false);
+    }
   });
 
   it("keeps docs and ordinary single-slice changes on the fast lane", () => {

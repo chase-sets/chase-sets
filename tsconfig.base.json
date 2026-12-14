@@ -30,9 +30,6 @@
       "@chase-sets/auth/host-config": [
         "./bounded-contexts/auth/support/route-support/host-config.ts"
       ],
-      "@chase-sets/auth/routes/*": [
-        "./bounded-contexts/auth/routes/*.tsx"
-      ],
       "@chase-sets/auth/seed-support/*": [
         "./bounded-contexts/auth/support/seed-support/*.ts"
       ],
@@ -90,9 +87,6 @@
       "@chase-sets/catalog/context": [
         "./bounded-contexts/catalog/context.json"
       ],
-      "@chase-sets/catalog/routes/*": [
-        "./bounded-contexts/catalog/routes/*.tsx"
-      ],
       "@chase-sets/catalog/server": [
         "./bounded-contexts/catalog/server.ts"
       ],
@@ -110,9 +104,6 @@
       ],
       "@chase-sets/channels/context": [
         "./bounded-contexts/channels/context.json"
-      ],
-      "@chase-sets/channels/routes/*": [
-        "./bounded-contexts/channels/routes/*.tsx"
       ],
       "@chase-sets/channels/seed-support/*": [
         "./bounded-contexts/channels/support/seed-support/*.ts"
@@ -156,9 +147,6 @@
       "@chase-sets/commercial-terms/context": [
         "./bounded-contexts/commercial-terms/context.json"
       ],
-      "@chase-sets/commercial-terms/routes/*": [
-        "./bounded-contexts/commercial-terms/routes/*"
-      ],
       "@chase-sets/commercial-terms/seed-support/*": [
         "./bounded-contexts/commercial-terms/support/seed-support/*"
       ],
@@ -173,9 +161,6 @@
       ],
       "@chase-sets/customer-feedback/integration/link-intents": [
         "./bounded-contexts/customer-feedback/support/runtime-support/link-intents.ts"
-      ],
-      "@chase-sets/customer-feedback/routes/*": [
-        "./bounded-contexts/customer-feedback/routes/*.tsx"
       ],
       "@chase-sets/customer-feedback/server": [
         "./bounded-contexts/customer-feedback/server.ts"
@@ -396,9 +381,6 @@
       "@chase-sets/discovery/integration/link-intents": [
         "./bounded-contexts/discovery/support/runtime-support/link-intents.ts"
       ],
-      "@chase-sets/discovery/routes/*": [
-        "./bounded-contexts/discovery/routes/*.tsx"
-      ],
       "@chase-sets/discovery/server": [
         "./bounded-contexts/discovery/server.ts"
       ],
@@ -507,9 +489,6 @@
       "@chase-sets/fulfillment/integration/link-intents": [
         "./bounded-contexts/fulfillment/support/runtime-support/link-intents.ts"
       ],
-      "@chase-sets/fulfillment/routes/*": [
-        "./bounded-contexts/fulfillment/routes/*.tsx"
-      ],
       "@chase-sets/fulfillment/seed-support/*": [
         "./bounded-contexts/fulfillment/support/seed-support/*.ts"
       ],
@@ -540,9 +519,6 @@
       "@chase-sets/identity/context": [
         "./bounded-contexts/identity/context.json"
       ],
-      "@chase-sets/identity/routes/*": [
-        "./bounded-contexts/identity/routes/*.tsx"
-      ],
       "@chase-sets/identity/seed-support/*": [
         "./bounded-contexts/identity/support/seed-support/*.ts"
       ],
@@ -566,9 +542,6 @@
       ],
       "@chase-sets/inventory/integration/link-intents": [
         "./bounded-contexts/inventory/support/runtime-support/link-intents.ts"
-      ],
-      "@chase-sets/inventory/routes/*": [
-        "./bounded-contexts/inventory/routes/*.tsx"
       ],
       "@chase-sets/inventory/seed-support/*": [
         "./bounded-contexts/inventory/support/seed-support/*.ts"
@@ -611,9 +584,6 @@
       ],
       "@chase-sets/marketplace/integration/link-intents": [
         "./bounded-contexts/marketplace/support/runtime-support/link-intents.ts"
-      ],
-      "@chase-sets/marketplace/routes/*": [
-        "./bounded-contexts/marketplace/routes/*.tsx"
       ],
       "@chase-sets/marketplace/seed-support/*": [
         "./bounded-contexts/marketplace/support/seed-support/*.ts"
@@ -663,9 +633,6 @@
       "@chase-sets/ordering/integration/link-intents": [
         "./bounded-contexts/ordering/support/runtime-support/link-intents.ts"
       ],
-      "@chase-sets/ordering/routes/*": [
-        "./bounded-contexts/ordering/routes/*.tsx"
-      ],
       "@chase-sets/ordering/seed-support/*": [
         "./bounded-contexts/ordering/support/seed-support/*.ts"
       ],
@@ -707,9 +674,6 @@
       ],
       "@chase-sets/platform-operations/integration/link-intents": [
         "./bounded-contexts/platform-operations/support/runtime-support/link-intents.ts"
-      ],
-      "@chase-sets/platform-operations/routes/*": [
-        "./bounded-contexts/platform-operations/routes/*.tsx"
       ],
       "@chase-sets/platform-operations/seed-support/*": [
         "./bounded-contexts/platform-operations/support/seed-support/*.ts"
@@ -1014,9 +978,6 @@
       "@chase-sets/public-presence/context": [
         "./bounded-contexts/public-presence/context.json"
       ],
-      "@chase-sets/public-presence/routes/*": [
-        "./bounded-contexts/public-presence/routes/*.tsx"
-      ],
       "@chase-sets/public-presence/server": [
         "./bounded-contexts/public-presence/server.ts"
       ],
@@ -1043,9 +1004,6 @@
       ],
       "@chase-sets/settlement/integration/link-intents": [
         "./bounded-contexts/settlement/support/runtime-support/link-intents.ts"
-      ],
-      "@chase-sets/settlement/routes/*": [
-        "./bounded-contexts/settlement/routes/*.tsx"
       ],
       "@chase-sets/settlement/seed-support/*": [
         "./bounded-contexts/settlement/support/seed-support/*.ts"

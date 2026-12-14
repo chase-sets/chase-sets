@@ -60,7 +60,6 @@
   "publicExports": [
     ".",
     "./context",
-    "./routes/*",
     "./server",
     "./integration/link-intents"
   ],

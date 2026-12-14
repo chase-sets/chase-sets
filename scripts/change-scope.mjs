@@ -267,7 +267,7 @@ const rootRuntimePatterns = [
 ];
 const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$/];
 // Shared test configuration can affect verification without changing the
-// shipped runtime. scripts/e2e-suites.mjs still selects the browser E2E suites for the Playwright config.
+// shipped runtime. scripts/e2e-suites.mjs selects the Corten admin and marketplace browser jobs for the Playwright config.
 const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
 const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",

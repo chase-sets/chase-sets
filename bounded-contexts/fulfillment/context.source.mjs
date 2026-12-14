@@ -18,7 +18,7 @@ export const contextManifest = {
   apiBasePath: "/api/marketplace",
   slices: ["channel-fulfillment", "shipments", "return-shipments", "seller-checkout-readiness"],
   allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
-  publicExports: [".", "./context", "./routes/*", "./seed-support/*", "./server", "./integration/link-intents"],
+  publicExports: [".", "./context", "./seed-support/*", "./server", "./integration/link-intents"],
   allowedContextDependencies: [],
   seedRequirements: ["identity", "payments", "ordering"],
   eventSubscriptions: [

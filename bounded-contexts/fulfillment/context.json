@@ -104,7 +104,6 @@
   "publicExports": [
     ".",
     "./context",
-    "./routes/*",
     "./seed-support/*",
     "./server",
     "./integration/link-intents"

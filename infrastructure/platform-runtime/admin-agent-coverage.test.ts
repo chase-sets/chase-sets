@@ -12,7 +12,8 @@ import {
 
 // The Corten admin serves admin-web's routes, whose records stay in each context manifest as metadata. Every one
 // still declares its Agent Coverage: the native MCP tools that cover it, a closed exemption, or the pending issue.
-// The registry is every tracked context manifest, so no host has to compose it.
+// The registry is every bounded-context manifest on disk, so no host has to compose it. This audits the admin-web
+// route metadata, not which routes the Corten admin actually serves.
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 
 function trackedContextRegistry(): WebContextRegistry {
