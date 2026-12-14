@@ -13,7 +13,7 @@ import { startDecoder } from "./discovery-category-decode-census.mjs";
 // Read-only census of the stored Catalog events the Discovery search-item
 // projection consumes, classified by the native decoder and envelope the Rust
 // runner uses (search-projection-backend/examples/search_decode_census.rs). It
-// answers two cutover questions for #12457: which stored events would the
+// answers two questions for the search cutover: which stored events would the
 // native runner refuse, and do stored field values use the JSON shapes the
 // native document builder refuses or only matches for parity? Only counts
 // leave the run.
