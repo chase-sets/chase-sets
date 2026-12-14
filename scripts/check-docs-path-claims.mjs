@@ -192,12 +192,6 @@ export const docsPathClaimsAllowlist = [
     reason:
       "ADR 0030 records the web paths at its adoption anchor commit; marketplace-web and its route modules were deleted later.",
   },
-  {
-    file: "docs/runbooks/playwright-e2e.md",
-    token: "deployables/marketplace/e2e/market-following-offers.spec.ts",
-    reason:
-      "Retired artifact: the journey package's only target left with marketplace-web, and journey-package-contract.mjs still names it until the package is retargeted or retired.",
-  },
 ];
 
 const allowlistByFile = new Map();

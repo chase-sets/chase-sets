@@ -220,10 +220,10 @@ describe("authoritative-stream-read-diagnostics-transport-control", () => {
     expect(detachment.totals.detachmentEscapeSites).toBe(detachment.diagnostics.length);
   });
 
-  it("derives forty-nine green grammar instances across forty-three live locations without a registry", () => {
+  it("derives fifty green grammar instances across forty-four live locations without a registry", () => {
     const green = productionGrammar;
-    expect(green).toHaveLength(49);
-    expect(new Set(green.map((entry) => `${entry.file}:${entry.line}`))).toHaveLength(43);
+    expect(green).toHaveLength(50);
+    expect(new Set(green.map((entry) => `${entry.file}:${entry.line}`))).toHaveLength(44);
     expect(
       green.filter((entry) => entry.file === "bounded-contexts/catalog/support/authoring-support/services.ts"),
     ).toEqual([
@@ -237,6 +237,7 @@ describe("authoritative-stream-read-diagnostics-transport-control", () => {
       green
         .filter((entry) =>
           [
+            "bounded-contexts/pricing/features/repricing-engine/api/evaluation-authority.ts",
             "bounded-contexts/pricing/features/repricing-engine/api/evaluation-owner-inputs.ts",
             "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-inputs.ts",
             "bounded-contexts/pricing/features/repricing-policies/api/configuration.ts",
@@ -247,6 +248,7 @@ describe("authoritative-stream-read-diagnostics-transport-control", () => {
     ).toEqual([
       "member-declaration:captureOwnInventory.history.readStream",
       "member-declaration:capturePlatformPolicy.events.readStream",
+      "member-declaration:createPricingEvaluationAuthority.capture.round.economics.resolve.readStream",
       "member-declaration:createRepricingConfigurationWriter.captureAccount.store.readStream",
       "member-declaration:readCommittedCategories.history.readStream",
       "type-position:createRepricingConfigurationWriter.captureAccount.store.readStream",
