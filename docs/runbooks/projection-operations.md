@@ -128,9 +128,9 @@ Commit or attach the benchmark artifact with the runbook note that cites the mea
 
 Staging and production run the Discovery category projection (`discovery-category-projection`) on the native Rust host when the worker has `WORKER_DISCOVERY_CATEGORY_HOST=native` (rendered from `doksWorkerCategoryHostEnv` in `scripts/render-platform-helm-values.mjs`). The host reaches Catalog, Discovery and the control plane on the direct `BOOTSTRAP_*` app-role URLs, and one fleet-wide admission lease bounds those sessions; the [connection budget](../architecture/push-wake-connection-budget.md) counts them. The TypeScript runner stays in the image as the handback path.
 
-Verify a worker after a rollout:
+No deploy step reads these checks, so neither a fallback nor failing native passes fails release health or triggers the automated rollback. Run them by hand on the worker right after each deploy that changes the host, and record the result on the cutover issue:
 
-1. Logs carry `discovery-category-host.startup_admitted` and `discovery-category-host.started`, and no `boot_refused`, `respawn_failed`, `pass_unconfirmed`, `drain_unconfirmed` or `stop_unconfirmed`.
+1. Logs carry `discovery-category-host.startup_admitted` and `discovery-category-host.started`, and no `boot_refused`, `respawn_failed`, `admission_unavailable`, `exited`, `pass_unconfirmed`, `drain_unconfirmed` or `stop_unconfirmed`.
 2. `/internal/workers/status` on the pod's `http` port reports `discoveryCategoryHost` as `{ "mode": "native", "running": true }` with `restarts` steady. `"fallback": true` means the host could not start and the TypeScript runner took the group; treat that as a failed canary.
 3. In the control database the `discovery-category-projection` status snapshot is owned by a `native-category-…` owner, and in the Discovery database the category subscription checkpoint keeps advancing with the search checkpoint.
 

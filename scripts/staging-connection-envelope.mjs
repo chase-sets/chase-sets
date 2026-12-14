@@ -308,7 +308,7 @@ export function enforceStagingConnectionEnvelope(input) {
       input.scenarioQuiesceTimeoutSeconds,
     ].every((seconds) => Number.isInteger(seconds) && seconds > 0)
   ) {
-    throw new Error("Staging worker termination grace and quiesce timeouts must be positive whole seconds.");
+    throw new Error("Worker termination graces and quiesce timeouts must be positive whole seconds.");
   }
   // One admitted holder across the fleet: a host pass (three sessions) or a starting
   // worker's direct Settlement bootstrap pool. Workers are quiesced in bootstrap
