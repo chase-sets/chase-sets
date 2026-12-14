@@ -542,6 +542,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
             "merchant" => actor(&["orders.view", "orders.manage", "listings.view"]),
+            "sync_hold" | "sync_clear" | "sync_down" => actor(&["orders.view", "listings.view", "channels.view"]),
             "looker" => actor(&["orders.view"]),
             // The account's shipments, as a buyer and as the seller who sends them.
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
@@ -677,6 +678,16 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if let Some(answer) = pricing_health(session, &method, &uri, &body) {
         return answer;
+    }
+    if uri.path() == "/api/channels/connections/sync/holds" && method == Method::GET {
+        return match session {
+            "sync_hold" => Json(json!({ "items": [
+                { "heldListings": 2, "summary": "2 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer." },
+                { "heldListings": 1, "summary": "1 listing on hold. A listing isn't linked to TCGplayer yet.", "nextAction": "We'll check the link again automatically. Other listings can sync." }
+            ] })).into_response(),
+            "sync_clear" => Json(json!({ "items": [] })).into_response(),
+            _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        };
     }
     if let Some(answer) = channels_api(&method, &uri, &body) {
         return answer;
@@ -8438,6 +8449,29 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
     let (_, _, _) = pilot.send(get("/account/purchases?limit=abc&offset=-3", Some("shopper"))).await;
     let paths: Vec<_> = order_calls(&pilot).into_iter().map(|c| c.path).collect();
     assert_eq!(paths, [format!("{PURCHASES_API}?limit=100&offset=100"), format!("{PURCHASES_API}?limit=100&offset=0")]);
+}
+
+#[tokio::test]
+async fn sales_shows_only_current_inventory_holds_to_channel_viewers_without_hiding_orders() {
+    let pilot = Pilot::new().await;
+    for (path, session) in [("/account/sales", "merchant"), ("/account/purchases", "sync_hold")] {
+        let (status, _, html) = pilot.send(get(path, Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(!html.contains("TCGplayer inventory"), "{html}");
+    }
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/connections/sync/holds"));
+    let (_, _, html) = pilot.send(get("/account/sales", Some("sync_hold"))).await;
+    let visible = text(&html);
+    assert!(visible.contains("TCGplayer inventory 2 listings on hold."), "{visible}");
+    assert!(visible.contains("Review pending changes on TCGplayer."), "{visible}");
+    let (_, details) = html.split_once("<details").unwrap();
+    assert!(text(details).contains("Other listings on hold 1 listing on hold."), "{details}");
+    assert!(visible.contains("Open order"), "{visible}");
+    let (_, _, html) = pilot.send(get("/account/sales", Some("sync_clear"))).await;
+    assert!(html.contains("Open order") && !html.contains("TCGplayer inventory"), "{html}");
+    let (status, _, html) = pilot.send(get("/account/sales", Some("sync_down"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Inventory status is unavailable") && html.contains("Open order"), "{html}");
 }
 
 #[tokio::test]

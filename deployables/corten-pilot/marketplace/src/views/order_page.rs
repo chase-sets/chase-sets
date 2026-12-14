@@ -173,6 +173,33 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                     }
                 </dl>
             </section>
+            if let Some((first, others)) = screen.sync_holds.split_first() {
+                <section class={Card} aria-labelledby="inventory-sync">
+                    <h2 id="inventory-sync" class={CardTitle}>{p.orders_inventory_sync()}</h2>
+                    <div>
+                        <p class={Strong}>{&first.summary}</p>
+                        <p class={Muted}>{&first.next_action}</p>
+                    </div>
+                    if !others.is_empty() {
+                        <details>
+                            <summary>{p.orders_more_holds()}</summary>
+                            <ul class={List}>
+                                for hold in others {
+                                    <li>
+                                        <p class={Strong}>{&hold.summary}</p>
+                                        <p class={Muted}>{&hold.next_action}</p>
+                                    </li>
+                                }
+                            </ul>
+                        </details>
+                    }
+                </section>
+            } else if screen.sync_unavailable {
+                <aside class={Card} aria-label={p.orders_inventory_sync()}>
+                    <p class={Strong}>{p.orders_inventory_sync()}</p>
+                    <p class={Muted}>{p.orders_sync_unavailable()}</p>
+                </aside>
+            }
             <section class={Part} aria-labelledby="order-list">
                 <h2 id="order-list" class={SectionTitle}>{title}</h2>
                 if orders.items.is_empty() {

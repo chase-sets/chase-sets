@@ -1,3 +1,4 @@
+import type { StagedHold } from "./staged-hold";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext, GlobalPosition } from "@chase-sets/event-core/storage";
 import type {
@@ -422,6 +423,7 @@ export interface OutboundSyncServices {
       expectedRevision: number;
     }>,
   ): Promise<OutboundOperationLane>;
+  readInventorySyncHolds(accountId: string): Promise<readonly StagedHold[]>;
   readOutboundOperationLog(
     input: Readonly<{
       accountId: string;

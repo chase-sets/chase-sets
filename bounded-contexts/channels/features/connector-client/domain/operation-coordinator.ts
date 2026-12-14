@@ -15,7 +15,8 @@ import {
   type StagedImportTiming,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
-import { prepareStagedBasis, stagedHold, type StagedHold, type StagedBasisRun } from "./staged-basis";
+import { stagedHold, type StagedHold } from "../../outbound-sync/domain/staged-hold";
+import { prepareStagedBasis, type StagedBasisRun } from "./staged-basis";
 import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
 import { createOperationJournal, type OperationJournal } from "../integrations/connector-indexeddb";

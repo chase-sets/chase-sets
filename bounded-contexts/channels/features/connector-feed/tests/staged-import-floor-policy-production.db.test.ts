@@ -134,6 +134,15 @@ describeDb("staged-import-floor-policy-production", () => {
     const first = await claim();
     expect(first!.operations).toHaveLength(2);
     await release(first!, "staged-unlinked");
+    const holds = () => h.services.outboundSync.readInventorySyncHolds(target.accountId);
+    expect(await h.services.outboundSync.readInventorySyncHolds("other-account")).toEqual([]);
+    expect(await holds()).toEqual([
+      {
+        heldListings: 1,
+        summary: "1 listing on hold. A listing isn't linked to TCGplayer yet.",
+        nextAction: "We'll check the link again automatically. Other listings can sync.",
+      },
+    ]);
     expect(await delays()).toEqual([
       { listing_id: "linked-listing", staged_hold_count: 0, minutes: 0 },
       { listing_id: "new-listing", staged_hold_count: 1, minutes: 60 },
@@ -141,6 +150,7 @@ describeDb("staged-import-floor-policy-production", () => {
     const second = await claim();
     expect(second!.operations.map((row) => row.listingId)).toEqual(["linked-listing"]);
     await release(second!, "staged-overflow");
+    expect(await holds()).toHaveLength(2);
     expect((await delays())[0]).toMatchObject({ staged_hold_count: 1, minutes: 1440 });
     await h.enqueue("another-listing");
     expect(await claim()).toBeNull();
@@ -150,6 +160,10 @@ describeDb("staged-import-floor-policy-production", () => {
       staged_hold_count: 2,
       minutes: 2880,
     });
+    await h.enqueue("new-listing", 2);
+    expect(await holds()).toMatchObject([{ heldListings: 1, summary: expect.stringContaining("512 listings") }]);
+    await h.pause();
+    expect(await holds()).toEqual([]);
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();
