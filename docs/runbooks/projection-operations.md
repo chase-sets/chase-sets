@@ -136,7 +136,7 @@ No deploy step reads these checks, so neither a fallback nor failing native pass
 
 Hand back to TypeScript, at any time and in either environment:
 
-1. Set the worker to `WORKER_DISCOVERY_CATEGORY_HOST=off`. For an immediate handback run `kubectl set env deployment/<worker> WORKER_DISCOVERY_CATEGORY_HOST=off` in `chase-sets-platform`; the next Helm deploy restores the rendered value, so land a values change too if the handback must last. Where the worker also has `WORKER_DISCOVERY_SEARCH_HOST=native` (staging), set it to `off` in the same command and the same values change: a worker with search native and category off refuses to start.
+1. Set the worker to `WORKER_DISCOVERY_CATEGORY_HOST=off`. For an immediate handback run `kubectl set env deployment/<worker> WORKER_DISCOVERY_CATEGORY_HOST=off` in `chase-sets-platform`; the next Helm deploy restores the rendered value, so land a values change too if the handback must last. Where the worker also has `WORKER_DISCOVERY_SEARCH_HOST=native` (both environments now), set it to `off` in the same command and the same values change: a worker with search native and category off refuses to start.
 2. Wait for the new worker to become ready and the old pod to finish its 180 s grace. The host's fenced lease and receipts keep a pass that is still draining from writing after the TypeScript runner takes over.
 3. Confirm the status snapshot owner becomes a `platform-worker-…` owner and the category checkpoint keeps advancing.
 
@@ -144,18 +144,20 @@ While the host is native, the worker refuses rebuild, context rebuild and blocke
 
 Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
 
-### Native Discovery Search On Staging
+### Native Discovery Search
 
-Staging also hands the Discovery search-item projection (`discovery-search-item-projection`) to the same host with `WORKER_DISCOVERY_SEARCH_HOST=native` (rendered from `doksStagingWorkerSearchHostEnv`). The selector requires `WORKER_DISCOVERY_CATEGORY_HOST=native`. Search passes run on the host's second socket under the category host's admission, so they add no database sessions. Production keeps search on the TypeScript runner until the staging soak is recorded on the cutover issue.
+Staging and production also hand the Discovery search-item projection (`discovery-search-item-projection`) to the same host with `WORKER_DISCOVERY_SEARCH_HOST=native` (rendered from `doksWorkerSearchHostEnv`). The selector requires `WORKER_DISCOVERY_CATEGORY_HOST=native`. Search passes run on the host's second socket under the category host's admission, so they add no database sessions. The TypeScript runner stays in the image as the handback path through one verified release after the production canary.
 
-After each staging deploy that changes it, check by hand:
+After each deploy that changes it, in either environment, check by hand and record the result on the cutover issue:
 
 1. The category host checks above still pass: the host is shared, so a search failure that stops it also stops category passes on that worker.
 2. Logs carry no `discovery-search-host.boot_refused`, `pass_unconfirmed` or `drain_unconfirmed`. A `boot_refused` means the TypeScript runner kept search while category stays native; treat it as a failed smoke.
 3. In the control database the `discovery-search-item-projection` status snapshot is owned by a `native-search-…` owner, and the search checkpoint keeps advancing with the category checkpoint.
 4. Host requests stay well inside the search runner's 40 s pass deadline, including pages that start a large cascade. A native search pass refreshes at most one 500-item cascade budget across all its events, and a batch page refreshes no fan-out items: a page that reaches a fan-out falls back to applying its events one at a time, and a chunk that does not fit what is left of the pass budget waits, unrefreshed, for the next pass. A large cascade therefore runs as several consecutive passes of up to 500 refreshes each, not as one long pass; `pass_timing` shows only the ones that take 10 s or more. The worker logs `discovery-search-host.pass_timing` (and `discovery-category-host.pass_timing`) with `runMs`, `outcome` and `processed` for every host request that takes 10 s or more, fails or throws. `runMs` is measured inside the admission, so it excludes any wait for the other projection's turn. A page that overruns the deadline makes the host reply `failed` after its 40 s deadline and then exit. Because `runMs` also covers opening the sessions, taking the lease and the runner's outer limit, it shows as a `failed` `pass_timing` of roughly 40 to 50 s followed by `discovery-category-host.exited` and rising `restarts`, repeating on every worker that takes the page. Hand search back at once and size the deadline or cascade split before re-enabling.
 
-Hand search back with `WORKER_DISCOVERY_SEARCH_HOST=off` (the category host stays native), as for the category host above. While search is native the worker refuses search rebuilds; hand back before rebuilding.
+Hand search back with `WORKER_DISCOVERY_SEARCH_HOST=off` (the category host stays native), as for the category host above. While search is native the worker refuses rebuild, context rebuild and blocked-stream retry operations on this group with `handback required`; hand back first.
+
+Crash recovery of the unlogged search tables (see "Rebuild" above) also needs a handback while search is native. The TypeScript group runner, which resets and replays a group whose recovery marker is missing, does not run for a group handed to the host, and the worker's dispatcher refuses every pass, before it reaches the host, while the group reports `recoveryRequired` or `revisionStale`. The only signal is a repeating `discovery-search-host.pass_unconfirmed` warning with the search checkpoint standing still, and search results stay truncated meanwhile. After a managed Postgres crash, restart or failover, or on that signal, hand search back at once; the TypeScript runner then replays the group. Set the selector back to `native` once the status snapshot reports the group caught up. The category host has the same gap for its own tables.
 
 ## Ledger Maintenance
 
