@@ -63,7 +63,7 @@ function setup(unrepairable?: string) {
             id,
             record_version: events.filter((e) => e.streamId === "fulfillment.channel-fulfillment-record-" + id).length,
             version: last?.streamVersion ?? 0,
-            payload: last?.forAccountId === values[1] && last?.tenantId === values[2] ? last.payload : null,
+            payload: last && last.forAccountId === values[1] && last.tenantId === values[2] ? last.payload : null,
           };
         }),
       };
