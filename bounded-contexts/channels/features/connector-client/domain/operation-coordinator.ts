@@ -805,20 +805,28 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       const basis = await prepareStagedBasis({
         ...stagedPorts,
         reader: executor.stagedBasis,
+        remainingMs: () =>
+          Date.parse(reservation.leaseExpiresAt) - ports.clock.now() - executor.dispatchDeadlineMs - 30_000,
         signal: AbortSignal.timeout(executor.dispatchDeadlineMs),
       });
       if (basis.kind !== "composed") {
         await completeBasis(false);
         if (basis.kind === "empty" || reservation.stagedImport) return { outcome: "unknown" };
         // No run has been bound and no mutation was attempted. Return the entire
-        // reservation to the owner; never advance a safe-looking subset.
-        state = await envelope(input, state, reservation, outcome(preparedMembers, "abandoned"));
+        // reservation, delaying only affected listings before a fresh claim.
+        const affected = new Set(basis.operationIds ?? reservation.memberOperationIds);
+        const outcomes = outcome(preparedMembers, "abandoned").outcomes.map((item) =>
+          !("operationKind" in item) && affected.has(item.operationId)
+            ? { ...item, outcome: { kind: "abandoned", reason: `staged-${basis.reason}` } as const }
+            : item,
+        );
+        state = await envelope(input, state, reservation, { outcomes });
         const reported = await report(
           input,
           state,
           state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
         );
-        return { ...reported, stagedHold: stagedHold(basis.reason, preparedMembers.length) };
+        return { ...reported, stagedHold: stagedHold(basis.reason, affected.size) };
       }
       run = basis.run;
     }

@@ -58,7 +58,18 @@ async function fixture(rows = records) {
     current: true,
   }));
   const proof = { connectionId: f.input.connectionId, pairingId: "pairing-1", header, expectedRows: rows.length };
-  const settings = { maxRows: 500, proof: proof as typeof proof | null, staleAfterRead: false, wrongPairing: false };
+  const settings = {
+    maxRows: 500,
+    proof: proof as typeof proof | null,
+    staleAfterRead: false,
+    wrongPairing: false,
+    changedAfterWait: false,
+    earlyWake: false,
+    authorityStatus: 200,
+    oversizedAuthority: false,
+  };
+  const windows: { phase: string; cooldownMs: number }[] = [];
+  const wait = async (ms: number) => f.advance(ms - Number(settings.earlyWake));
   const prepare = vi.fn<ConnectorExecutor["prepare"]>(async (unit, run) => {
     if (!run) throw new Error("missing-automatic-run");
     const prepared = await f.executor.prepare(unit);
@@ -81,16 +92,34 @@ async function fixture(rows = records) {
   };
   const request = vi.fn(async (req: Request) => {
     if (req.url === url) return fetch(req);
+    if (req.url.endsWith("/claim")) {
+      const entry = (await req.clone().json()).providerWindow;
+      if (entry) windows.push(entry);
+    }
     if (new URL(req.url).searchParams.has("basis")) {
+      if (settings.authorityStatus !== 200) return new Response(null, { status: settings.authorityStatus });
       const dispatch = await (await f.request(req)).json();
+      if (settings.changedAfterWait && f.ports.clock.monotonic() > 0) dispatch.policy.revision = "a".repeat(64);
       if (settings.wrongPairing) dispatch.pairingId = "changed";
       if (settings.staleAfterRead && calls.length) members[0]!.current = false;
+      if (settings.oversizedAuthority)
+        return new Response(" ".repeat(20000) + JSON.stringify({ dispatch, maxRows: settings.maxRows, members }));
       return Response.json({ dispatch, maxRows: settings.maxRows, members });
     }
     return f.request(req);
   });
-  const coordinator = createConnectorOperationCoordinator({ ...f.ports, request, executors: [executor] });
-  return { ...f, members, proof, settings, request, prepare, dispatchOnce, run: () => coordinator.coordinate(f.input) };
+  const coordinator = createConnectorOperationCoordinator({ ...f.ports, request, wait, executors: [executor] });
+  return {
+    ...f,
+    members,
+    proof,
+    settings,
+    windows,
+    request,
+    prepare,
+    dispatchOnce,
+    run: () => coordinator.coordinate(f.input),
+  };
 }
 
 describe("automatic Staged reservation preparation", () => {
@@ -99,7 +128,7 @@ describe("automatic Staged reservation preparation", () => {
     const stagedHold = {
       heldListings: 1,
       summary: "1 listing on hold. A listing isn't linked to TCGplayer yet.",
-      nextAction: null,
+      nextAction: "We'll check the link again automatically.",
     };
     vi.mocked(f.ports.transport.coordinate!).mockResolvedValueOnce({
       outcome: "ok",
@@ -108,6 +137,9 @@ describe("automatic Staged reservation preparation", () => {
     await f.alarm("connector-work");
     expect(await f.background.status()).toMatchObject({ state: "paired-idle", stagedHold });
     expect(f.ports.action.setTitle).toHaveBeenLastCalledWith(expect.objectContaining({ stagedHold }));
+    vi.mocked(f.ports.transport.coordinate!).mockResolvedValueOnce({ outcome: "ok", waitingForWindow: true });
+    await f.alarm("connector-work");
+    expect((await f.background.status()).stagedHold).toEqual(stagedHold);
     await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toBeUndefined();
   });
@@ -116,6 +148,10 @@ describe("automatic Staged reservation preparation", () => {
     expect(await f.run()).toMatchObject({ outcome: "ok" });
     expect(calls).toEqual(["GET|/basis||"]);
     expect(f.ports.clock.monotonic()).toBe(60_000);
+    expect(f.windows).toMatchObject([
+      { phase: "begin", cooldownMs: 60_000 },
+      { phase: "complete", cooldownMs: 60_000 },
+    ]);
     expect(f.prepare).toHaveBeenCalledOnce();
     const run = f.prepare.mock.calls[0]![1]!;
     expect(run).toMatchObject({
@@ -132,6 +168,26 @@ describe("automatic Staged reservation preparation", () => {
     });
     expect(f.dispatchOnce).toHaveBeenCalledOnce();
     expect(JSON.stringify([f.reports, await f.journal.read(f.input.connectionId)])).not.toContain("private-sentinel");
+  });
+  it.each(["changedAfterWait", "earlyWake", "oversizedAuthority"] as const)("never reads after %s", async (reason) => {
+    const f = await fixture();
+    f.settings[reason] = true;
+    expect((await f.run()).stagedHold).toBeDefined();
+    expect(calls).toEqual([]);
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+  it("reserves lease time for both the paced basis and the later bracket", async () => {
+    const f = await fixture();
+    f.setNow(Date.parse(f.claim.leaseExpiresAt) - 650_000);
+    expect((await f.run()).stagedHold?.summary).toContain("enough time");
+    expect(calls).toEqual([]);
+    expect(f.ports.clock.monotonic()).toBe(0);
+  });
+  it("distinguishes expired Chase Sets authorization from a changed seller", async () => {
+    const f = await fixture();
+    f.settings.authorityStatus = 401;
+    expect((await f.run()).stagedHold?.nextAction).toBe("Sign in to Chase Sets to reconnect.");
+    expect(calls).toEqual([]);
   });
   it("never reads without a claim", async () => {
     const f = await fixture();
@@ -169,7 +225,15 @@ describe("automatic Staged reservation preparation", () => {
       if (reason === "wrong seller") f.settings.wrongPairing = true;
       if (reason === "cap") f.settings.maxRows = 1;
       if (reason === "wrong digest") f.members[1]!.payloadDigest = "a".repeat(64);
-      expect((await f.run()).stagedHold).toBeTruthy();
+      const hold = (await f.run()).stagedHold;
+      expect(hold?.nextAction).toBeTruthy();
+      if (reason === "duplicate") expect(hold?.nextAction).toBe("Review your listings in Chase Sets.");
+      if (reason === "new SKU") {
+        expect(hold?.heldListings).toBe(1);
+        expect(
+          JSON.parse(f.reports[0]!).outcomes.map((item: { outcome: { reason: string } }) => item.outcome.reason),
+        ).toEqual(["claimant-cancelled", "staged-unlinked"]);
+      }
       expect(calls).toEqual([]);
       expect(f.prepare).not.toHaveBeenCalled();
       expect(f.dispatchOnce).not.toHaveBeenCalled();
@@ -201,7 +265,11 @@ describe("automatic Staged reservation preparation", () => {
     if (reason === "no proof") f.settings.proof = null;
     if (reason === "seller mismatch") f.proof.pairingId = "other";
     if (reason === "desired changed") f.settings.staleAfterRead = true;
-    expect((await f.run()).stagedHold).toMatchObject({ heldListings: 2, summary: expect.stringContaining(expected) });
+    expect((await f.run()).stagedHold).toMatchObject({
+      heldListings: reason === "absent" ? 1 : 2,
+      summary: expect.stringContaining(expected),
+      nextAction: expect.any(String),
+    });
     expect(calls).toEqual(["GET|/basis||"]);
     expect(f.prepare).not.toHaveBeenCalled();
     expect(f.dispatchOnce).not.toHaveBeenCalled();

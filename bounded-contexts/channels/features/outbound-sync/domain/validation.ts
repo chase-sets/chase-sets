@@ -10,6 +10,7 @@ import {
   OutboundSyncError,
   outboundClaimantKinds,
   outboundOperationKinds,
+  stagedHoldReasons,
   type ClaimedOperationClaimant,
   type ClaimedOperationOutcome,
   type EnqueueOutboundOperation,
@@ -136,7 +137,11 @@ export function assertClaimedOperationOutcome(value: unknown): asserts value is 
       return;
     case "abandoned":
       closed(outcome, ["kind", "reason"], "outcome");
-      if (!["released", "superseded-basis", "claimant-cancelled"].includes(String(outcome.reason)))
+      if (
+        typeof outcome.reason !== "string" ||
+        (!["released", "superseded-basis", "claimant-cancelled"].includes(outcome.reason) &&
+          !stagedHoldReasons.some((reason) => outcome.reason === `staged-${reason}`))
+      )
         invalid("abandonment reason is invalid.");
       return;
     default:

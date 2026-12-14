@@ -2,6 +2,7 @@ import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observ
 import { decodeStagedImportDispatchPolicyResponse } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
+import type { StagedHoldReason } from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
 import { closedRecord } from "./extension-records";
@@ -25,21 +26,30 @@ export type StagedBasisReader = Readonly<{
 }>;
 
 const holds = {
-  unavailable: ["Chase Sets couldn't check TCGplayer inventory.", null],
+  unavailable: ["Chase Sets couldn't check TCGplayer inventory.", "We'll retry automatically."],
   signIn: ["TCGplayer needs you to sign in.", "Sign in to TCGplayer to resume syncing."],
-  overflow: ["There are too many inventory details to check safely.", null],
-  incomplete: ["Chase Sets couldn't verify all TCGplayer listings.", null],
-  batch: ["There are too many changes to send together safely.", null],
-  unlinked: ["A listing isn't linked to TCGplayer yet.", null],
+  overflow: [
+    "There are too many inventory details to check safely (512 listings or 1 MiB maximum).",
+    "We'll check again automatically in a day or more.",
+  ],
+  incomplete: ["Chase Sets couldn't verify all TCGplayer listings.", "We'll retry automatically."],
+  batch: ["There are too many changes to send together safely.", "We'll retry automatically."],
+  unlinked: [
+    "A listing isn't linked to TCGplayer yet.",
+    "We'll check the link again automatically. Other listings can sync.",
+  ],
   absent: ["Chase Sets couldn't match a listing on TCGplayer.", "Check your listings on TCGplayer."],
   pending: ["TCGplayer has pending quantity changes.", "Review pending changes on TCGplayer."],
   invalid: ["A listing has an invalid price or quantity.", "Check your listing price and quantity."],
-  changed: ["The connected seller or listing details changed.", null],
-} as const;
+  changed: ["The connected seller or listing details changed.", "We'll check again automatically."],
+  duplicate: ["Two Chase Sets listings are linked to the same TCGplayer item.", "Review your listings in Chase Sets."],
+  session: ["Your Chase Sets session expired.", "Sign in to Chase Sets to reconnect."],
+  lease: ["There wasn't enough time to check inventory safely.", "We'll retry automatically."],
+} as const satisfies Record<StagedHoldReason, readonly [string, string]>;
 export type StagedHold = Readonly<{
   heldListings: number;
   summary: string;
-  nextAction: string | null;
+  nextAction: string;
 }>;
 
 type Target = Readonly<{
@@ -68,8 +78,12 @@ export type StagedBasisRun = Readonly<{
   composedRows: readonly Readonly<Record<string, string>>[];
 }>;
 
-type Held = Readonly<{ kind: "held"; reason: keyof typeof holds }>;
-const held = (reason: Held["reason"]): Held => ({ kind: "held", reason });
+type Held = Readonly<{ kind: "held"; reason: StagedHoldReason; operationIds?: readonly string[] }>;
+const held = (reason: StagedHoldReason, operationIds?: readonly string[]): Held => ({
+  kind: "held",
+  reason,
+  operationIds,
+});
 const changed = () => held("changed");
 const incomplete = () => held("incomplete");
 const overflow = () => held("overflow");
@@ -87,10 +101,30 @@ type Ports = Readonly<{
   platformOrigin: string;
   accessToken: string;
   signal: AbortSignal;
+  remainingMs(): number;
   fence(): Promise<boolean>;
   wait(ms: number, signal: AbortSignal): Promise<void>;
   monotonic(): number;
 }>;
+
+async function boundedText(response: Response, maxBytes: number): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  try {
+    if (Number(response.headers.get("content-length")) > maxBytes) return null;
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let bytes = 0;
+    let text = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      bytes += chunk.value.byteLength;
+      if (bytes > maxBytes) return null;
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
 
 async function current(ports: Ports) {
   const { reservation, members } = ports.unit;
@@ -104,8 +138,14 @@ async function current(ports: Ports) {
       headers: { Authorization: `Bearer ${ports.accessToken}` },
     }),
   );
-  if (!response.ok) return changed();
-  const body = closedRecord(await response.json(), ["dispatch", "maxRows", "members"]);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    return response.status === 401 ? held("session") : changed();
+  }
+  // The policy has the same 8 KiB envelope as dispatch; each claimed link adds a bounded row.
+  const text = await boundedText(response, 8192 + Math.min(500, members.length) * 4096);
+  if (!text) return held("unavailable");
+  const body = closedRecord(JSON.parse(text), ["dispatch", "maxRows", "members"]);
   const dispatch = decodeStagedImportDispatchPolicyResponse(body.dispatch);
   if (
     dispatch.requestNonce !== requestNonce ||
@@ -121,7 +161,10 @@ async function current(ports: Ports) {
   if (members.length > body.maxRows) return held("batch");
   if (!Array.isArray(body.members) || body.members.length !== members.length) return changed();
   const targets: Target[] = [];
-  const links = new Set<string>();
+  const links = new Map<string, string>();
+  const unlinked: string[] = [];
+  const duplicates = new Set<string>();
+  const seen = new Set<string>();
   for (const input of body.members) {
     const row = closedRecord(input, [
       "operationId",
@@ -148,9 +191,19 @@ async function current(ports: Ports) {
       row.desiredStateSequence !== String(member.desiredStateSequence)
     )
       return changed();
-    if (typeof row.externalListingId !== "string" || !row.externalListingId) return held("unlinked");
-    if (links.has(row.externalListingId)) return held("absent");
-    links.add(row.externalListingId);
+    if (seen.has(member.operationId)) return changed();
+    seen.add(member.operationId);
+    if (row.externalListingId === null) {
+      unlinked.push(member.operationId);
+      continue;
+    }
+    if (typeof row.externalListingId !== "string" || !row.externalListingId) return changed();
+    const prior = links.get(row.externalListingId);
+    if (prior) {
+      duplicates.add(prior);
+      duplicates.add(member.operationId);
+    }
+    links.set(row.externalListingId, member.operationId);
     const listing =
       member.payload.kind === "draft" ? member.payload.draft : (member.payload.delist as ChannelListingDelistDirective);
     if (row.channelListingId !== listing.channelListingId || row.listingRevision !== String(listing.listingRevision))
@@ -165,7 +218,7 @@ async function current(ports: Ports) {
       quantity < 0 ||
       quantity > 1_000_000
     )
-      return held("invalid");
+      return held("invalid", [member.operationId]);
     targets.push({
       operationId: member.operationId,
       attemptId: member.attemptId,
@@ -177,7 +230,8 @@ async function current(ports: Ports) {
       targetPriceAmountMinor: price.amountMinor,
     });
   }
-  if (new Set(targets.map((row) => row.operationId)).size !== members.length) return changed();
+  if (unlinked.length) return held("unlinked", unlinked);
+  if (duplicates.size) return held("duplicate", [...duplicates]);
   return { kind: "current" as const, targets, policy: dispatch.policy, maxRows: body.maxRows };
 }
 
@@ -207,12 +261,11 @@ async function read(ports: Ports) {
     new Request(url, { method: "GET", redirect: "error", cache: "no-store", signal: ports.signal }),
   );
   const { reservation } = ports.unit;
-  const reader = response.body?.getReader();
   if (response.status === 401) {
-    await reader?.cancel().catch(() => {});
+    await response.body?.cancel().catch(() => {});
     return held("signIn");
   }
-  if (!reader) return incomplete();
+  if (!response.body) return incomplete();
   try {
     const proof = ports.reader.inspect(response.headers);
     if (
@@ -227,18 +280,11 @@ async function read(ports: Ports) {
     if (Number(response.headers.get("content-length")) > limits.maxBytes || proof.expectedRows > limits.maxRows)
       return overflow();
     if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1) return incomplete();
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let bytes = 0;
-    let csv = "";
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      bytes += chunk.value.byteLength;
-      if (bytes > limits.maxBytes) return overflow();
-      csv += decoder.decode(chunk.value, { stream: true });
-    }
-    csv += decoder.decode();
+    const csv = await boundedText(response, limits.maxBytes);
+    if (csv === null) return overflow();
     return { kind: "read" as const, csv, proof };
   } finally {
-    await reader.cancel().catch(() => {});
+    if (!response.body.locked) await response.body.cancel().catch(() => {});
   }
 }
 
@@ -283,8 +329,8 @@ async function compose(
   const projections = [];
   for (const target of targets) {
     const row = links.get(target.externalListingId);
-    if (!row) return held("absent");
-    if (row.priceAmountMinor === null) return held("invalid");
+    if (!row) return held("absent", [target.operationId]);
+    if (row.priceAmountMinor === null) return held("invalid", [target.operationId]);
     const csvRow = {
       ...row.referenceColumns,
       "Add to Quantity": String(target.targetQuantity - row.totalQuantity),
@@ -319,9 +365,12 @@ export async function prepareStagedBasis(ports: Ports) {
     const first = await current(ports);
     if (first.kind === "held") return first;
     const interval = first.policy.value.minimumRequestStartIntervalSeconds * 1000;
+    if (ports.remainingMs() <= interval + 30_000) return held("lease");
     const started = ports.monotonic();
     await ports.wait(interval, ports.signal);
     const before = await current(ports);
+    if (before.kind === "held") return before;
+    if (ports.remainingMs() <= 30_000) return held("lease");
     if (
       !same(first, before) ||
       !(await ports.fence()) ||
@@ -333,7 +382,10 @@ export async function prepareStagedBasis(ports: Ports) {
     if (basis.kind === "held") return basis;
     const result = await compose(ports, first.targets, basis);
     if (result.kind === "held") return result;
-    if (!same(first, await current(ports)) || !(await ports.fence()) || ports.signal.aborted) return changed();
+    const after = await current(ports);
+    if (after.kind === "held") return after;
+    if (!same(first, after) || !(await ports.fence()) || ports.signal.aborted) return changed();
+    if (ports.remainingMs() <= 0) return held("lease");
     return result;
   } catch {
     return held("unavailable");

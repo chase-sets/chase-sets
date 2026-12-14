@@ -8,6 +8,7 @@ import { tcgplayerStagedImportDispatchPolicy } from "../domain/staged-import-pol
 import { decodeStagedImportDispatchPolicyResponse } from "../domain/staged-import-dispatch-policy";
 import { connectorAuditRoutes } from "../domain/contracts";
 import { connectorFeedSchemaMigrations } from "../read-model/schema";
+import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
 import { describeDb, seller, target, transportContext, transportDatabase } from "./transport-test-support";
 
 describeDb("staged-import-floor-policy-production", () => {
@@ -99,6 +100,56 @@ describeDb("staged-import-floor-policy-production", () => {
     expect((await read("missing", "&basis=current")).status).toBe(403);
     await h.pause();
     expect((await read(reservationId, "&basis=current")).status).toBe(403);
+  });
+  it("backs off only affected links and delays every export after an oversized inventory", async () => {
+    await h.enqueue("new-listing");
+    await h.enqueue("linked-listing");
+    const claim = async (): Promise<ClaimedOperationReservation | null> =>
+      (await (await h.request("claim", { capabilities: ["publish"] })).json()).reservation;
+    const release = async (work: ClaimedOperationReservation, reason: string) => {
+      const report = {
+        reservationId: work.reservationId,
+        outcomes: work.operations.map((member) => ({
+          operationId: member.operationId,
+          attemptId: member.attemptId,
+          claimGeneration: member.claimGeneration,
+          desiredStateSequence: member.desiredStateSequence,
+          outcome: {
+            kind: "abandoned",
+            reason: reason === "staged-unlinked" && member.listingId !== "new-listing" ? "claimant-cancelled" : reason,
+          },
+        })),
+      };
+      expect((await h.request("report", report)).status).toBe(200);
+      expect((await h.request("report", report)).status).toBe(200);
+    };
+    const delays = async () =>
+      (
+        await h.db.query<{ listing_id: string; staged_hold_count: number; minutes: number }>(
+          `SELECT listing_id,staged_hold_count,round(extract(epoch from next_attempt_at - now()) / 60)::int AS minutes
+         FROM channel_outbound_operations WHERE connection_id=$1 ORDER BY listing_id`,
+          [target.connectionId],
+        )
+      ).rows;
+    const first = await claim();
+    expect(first!.operations).toHaveLength(2);
+    await release(first!, "staged-unlinked");
+    expect(await delays()).toEqual([
+      { listing_id: "linked-listing", staged_hold_count: 0, minutes: 0 },
+      { listing_id: "new-listing", staged_hold_count: 1, minutes: 60 },
+    ]);
+    const second = await claim();
+    expect(second!.operations.map((row) => row.listingId)).toEqual(["linked-listing"]);
+    await release(second!, "staged-overflow");
+    expect((await delays())[0]).toMatchObject({ staged_hold_count: 1, minutes: 1440 });
+    await h.enqueue("another-listing");
+    expect(await claim()).toBeNull();
+    await h.db.query("UPDATE channel_outbound_operations SET next_attempt_at=now() WHERE listing_id='linked-listing'");
+    await release((await claim())!, "staged-overflow");
+    expect((await delays()).find((row) => row.listing_id === "linked-listing")).toMatchObject({
+      staged_hold_count: 2,
+      minutes: 2880,
+    });
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();

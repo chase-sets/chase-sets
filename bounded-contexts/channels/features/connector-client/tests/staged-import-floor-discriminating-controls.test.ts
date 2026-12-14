@@ -60,7 +60,12 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
       );
     expect(f.starts).toEqual(bypass ? [0, 1000, 2000] : [60000, 120000, 180000]);
   });
-  it.each([false, true])("restart-credit bypass=%s kills the full-interval witness", async (bypass) => {
+  it.each([
+    { freshBasis: false, bypass: false },
+    { freshBasis: false, bypass: true },
+    { freshBasis: true, bypass: false },
+    { freshBasis: true, bypass: true },
+  ])("restart or new basis requires a full interval ($freshBasis, bypass=$bypass)", async ({ freshBasis, bypass }) => {
     const f = await floorFixture([1000]);
     await createConnectorOperationCoordinator(f.ports).coordinate(f.input);
     f.claims.push({
@@ -78,12 +83,19 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
     };
     const prepared = await f.executor.prepare(unit);
     if (!prepared.ready) throw new Error("synthetic-prepare-refused");
-    const factory = bypass ? mutant("row.epoch === ports.epoch &&", "true &&") : dispatch.prepareStagedImportDispatch;
+    const factory = !bypass
+      ? dispatch.prepareStagedImportDispatch
+      : freshBasis
+        ? mutant("ports.freshBasis ||", "false ||")
+        : mutant("row.epoch === ports.epoch &&", "true &&");
     const guard = await factory({
       unit,
       preparation: prepared.stagedImport,
       dispatchDeadlineMs: 600000,
-      epoch: "synthetic-new-epoch",
+      epoch: freshBasis
+        ? current.reservations.find((row) => row.stagedImport)!.stagedImport!.epoch
+        : "synthetic-new-epoch",
+      freshBasis,
       platformOrigin: f.ports.platformOrigin,
       accessToken: "SYNTHETIC",
       monotonic: f.ports.clock.monotonic,
