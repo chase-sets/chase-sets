@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, afterAll, describe, expect, it, vi, onTestFinished } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -8,9 +8,10 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { PaymentProcessorGateway } from "@chase-sets/payment-processing";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
 import { module as paymentsModule } from "../../../index";
@@ -45,8 +46,10 @@ const secret = "whsec_synthetic_wallet_funding_db";
 
 describe("wallet-funding-capture-once", () => {
   let pools: Readonly<Record<"payments", PgTransactionalPool>>;
+  let paymentsUrl: string;
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseUrl, ["payments"], "wallet_funding_7812");
+    paymentsUrl = urls.payments;
     await ensureMultiContextTestDatabases(databaseUrl, urls);
     pools = createMultiContextTestPools(urls);
   });
@@ -57,22 +60,26 @@ describe("wallet-funding-capture-once", () => {
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
   });
-  function services(prepaidRefundAuthority?: PrepaidRefundAuthority) {
+  function services(
+    prepaidRefundAuthority?: PrepaidRefundAuthority,
+    pool = pools.payments,
+    createRefund: PaymentProcessorGateway["createRefund"] = async () => ({
+      processorName: "stripe",
+      processorRefundReference: "re_synthetic_db",
+      processorStatus: "succeeded",
+    }),
+  ) {
     const stripe = createStripePaymentProcessorGateway({
       secretKey: "sk_test_synthetic",
       publishableKey: "pk_test_synthetic",
       webhookSecret: secret,
     });
-    return createPaymentsServices(pools.payments, {
+    return createPaymentsServices(pool, {
       prepaidRefundAuthority,
       processorGateway: {
         ...createFakePaymentProcessorGateway(),
         parseWebhook: stripe.parseWebhook,
-        createRefund: async () => ({
-          processorName: "stripe",
-          processorRefundReference: "re_synthetic_db",
-          processorStatus: "succeeded",
-        }),
+        createRefund,
         createPaymentSession: async (input) => ({
           processorName: "stripe",
           processorPaymentKind: "payment-intent",
@@ -188,17 +195,102 @@ describe("wallet-funding-capture-once", () => {
       ).rows,
     ).toEqual([{ released: false }]);
   });
+  function refundAuthority(): PrepaidRefundAuthority {
+    return {
+      reserve: vi.fn<PrepaidRefundAuthority["reserve"]>(async (identity) => ({
+        outcome: "reserved",
+        reservation: { ...identity, reservationId: "synthetic-db-reservation" },
+      })),
+      commit: vi.fn<PrepaidRefundAuthority["commit"]>(async () => ({ outcome: "committed" })),
+      release: vi.fn<PrepaidRefundAuthority["release"]>(async () => ({ outcome: "released" })),
+    };
+  }
+  it("recovers a missed post-commit settlement after inbox replay and restart without resubmitting the refund", async () => {
+    const single = createPgPool(paymentsUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    onTestFinished(() => closeMultiContextTestPools({ payments: single }));
+    const authority = refundAuthority();
+    const createRefund = vi.fn<PaymentProcessorGateway["createRefund"]>(async () => ({
+      processorName: "stripe",
+      processorRefundReference: "re_synthetic_db",
+      processorStatus: "pending",
+    }));
+    const fundingId = "wfp_synthetic_recovery";
+    const refundId = "wfr_synthetic_recovery";
+    const initial = services(authority, single, createRefund);
+    await captured(initial, fundingId);
+    const operation = await initial.walletFunding.refund(
+      { fundingId, accountId: "acc_synthetic", refundId, amount: "2.00" },
+      context,
+    );
+    expect(operation.status).toBe("pending");
+    await project(fundingId);
+
+    // The inbox reads on its client. Fail only the subsequent pool read before Settlement can run.
+    const interrupted = services(
+      authority,
+      {
+        connect: () => single.connect(),
+        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          if (values?.[0] === `payments.wallet-funding-${fundingId}`)
+            throw new Error("synthetic settlement read outage");
+          return single.query<Row>(sql, values);
+        },
+      },
+      createRefund,
+    );
+    const timestamp = Math.floor(Date.now() / 1000);
+    const raw = JSON.stringify({
+      id: "evt_synthetic_refund_recovery",
+      type: "refund.updated",
+      created: timestamp,
+      data: {
+        object: {
+          id: "re_synthetic_db",
+          payment_intent: `pi_synthetic_${fundingId}`,
+          amount: 200,
+          currency: "usd",
+          status: "succeeded",
+          metadata: { payment_id: fundingId, refund_id: refundId, purpose: "wallet-funding" },
+        },
+      },
+    });
+    const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex")}`;
+    const route = createPaymentProcessorWebhookRoutes(interrupted.payments);
+    const deliver = () =>
+      route.request("/webhooks", {
+        method: "POST",
+        headers: { "stripe-signature": signature, "content-type": "application/json" },
+        body: raw,
+      });
+    expect((await deliver()).status).toBe(400);
+    const replay = await deliver();
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ ignored: true, failure_class: "inbox-conflict" });
+    expect(authority.commit).not.toHaveBeenCalled();
+    await project(fundingId);
+    const restarted = services(authority, single, createRefund);
+    expect((await restarted.walletFunding.stateFor(fundingId)).refunds[refundId].status).toBe(
+      "success-awaiting-commit",
+    );
+    expect(await restarted.walletFunding.reconcile(context)).toMatchObject({ checked: 1, attentionCount: 0 });
+    expect((await restarted.walletFunding.stateFor(fundingId)).refunds[refundId].status).toBe("committed");
+    await project(fundingId);
+    expect((await restarted.walletFunding.reconcile(context)).checked).toBe(0);
+    expect(createRefund).toHaveBeenCalledOnce();
+    expect(authority.commit).toHaveBeenCalledOnce();
+    expect(authority.release).not.toHaveBeenCalled();
+    expect(
+      (
+        await single.query(
+          "SELECT event_id FROM event_store_events WHERE event_type = 'payments.wallet-funding-refunded'",
+        )
+      ).rows,
+    ).toHaveLength(1);
+  });
   it.each(["terminal-conflict", "unknown-identity"] as const)(
     "signed %s webhook persists one attention before 200 and survives inbox replay/restart and projection replay",
     async (scenario) => {
-      const authority: PrepaidRefundAuthority = {
-        reserve: vi.fn<PrepaidRefundAuthority["reserve"]>(async (identity) => ({
-          outcome: "reserved",
-          reservation: { ...identity, reservationId: "synthetic-db-reservation" },
-        })),
-        commit: vi.fn<PrepaidRefundAuthority["commit"]>(async () => ({ outcome: "committed" })),
-        release: vi.fn<PrepaidRefundAuthority["release"]>(async () => ({ outcome: "released" })),
-      };
+      const authority = refundAuthority();
       const runtime = services(authority);
       const fundingId: WalletFundingId = "wfp_synthetic_attention";
       await captured(runtime, fundingId);
@@ -269,6 +361,56 @@ describe("wallet-funding-capture-once", () => {
       expect(authority.release).not.toHaveBeenCalled();
     },
   );
+  it("commits a signed cancellation, quota release and inbox receipt once on one connection", async () => {
+    const single = createPgPool(paymentsUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    onTestFinished(() => closeMultiContextTestPools({ payments: single }));
+    const runtime = services(undefined, single);
+    const fundingId = "wfp_synthetic_cancel";
+    await create(runtime, fundingId);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const raw = JSON.stringify({
+      id: "evt_synthetic_funding_cancel",
+      type: "payment_intent.canceled",
+      created: timestamp,
+      data: {
+        object: {
+          id: `pi_synthetic_${fundingId}`,
+          status: "canceled",
+          metadata: { payment_id: fundingId, purpose: "wallet-funding" },
+        },
+      },
+    });
+    const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex")}`;
+    const route = createPaymentProcessorWebhookRoutes(runtime.payments);
+    const deliver = () =>
+      route.request("/webhooks", {
+        method: "POST",
+        headers: { "stripe-signature": signature, "content-type": "application/json" },
+        body: raw,
+      });
+    expect(await (await deliver()).json()).toEqual({ received: true, ignored: false });
+    expect(await (await deliver()).json()).toMatchObject({
+      received: true,
+      ignored: true,
+      failure_class: "inbox-conflict",
+    });
+    expect((await runtime.walletFunding.stateFor(fundingId)).status).toBe("cancelled");
+    expect(
+      (
+        await single.query("SELECT released FROM payments_wallet_funding_creation_reservations WHERE funding_id = $1", [
+          fundingId,
+        ])
+      ).rows,
+    ).toEqual([{ released: true }]);
+    expect(
+      (
+        await single.query(
+          "SELECT event_id FROM event_store_events WHERE event_type = 'payments.wallet-funding-cancelled'",
+        )
+      ).rows,
+    ).toHaveLength(1);
+    expect((await single.query("SELECT provider_event_id FROM payments_provider_webhook_events")).rows).toHaveLength(1);
+  });
   it("signed metadata-only funding capture uses one inbox row and fact, no Payment row or order fact, across two funding attempts", async () => {
     const runtime = services();
     await create(runtime, "wfp_synthetic_a");
