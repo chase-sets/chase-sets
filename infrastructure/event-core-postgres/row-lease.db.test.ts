@@ -84,6 +84,20 @@ describeDb("row leases on one shared connection", { timeout: 30_000 }, () => {
     expect(await tryWithRowLease(single, options, async () => "after")).toEqual({ acquired: true, value: "after" });
   });
 
+  it("sweeps other keys' long-expired leases when acquiring", async () => {
+    await schema.pool.query(
+      `INSERT INTO ${table} (lease_key, holder_id, expires_at) VALUES
+       ('crashed-key', 'crashed-holder', clock_timestamp() - interval '2 hours'),
+       ('recent-key', 'recent-holder', clock_timestamp() - interval '1 minute'),
+       ('live-key', 'live-holder', clock_timestamp() + interval '1 hour')`,
+    );
+    expect(await tryWithRowLease(single, options, async () => rows())).toEqual({
+      acquired: true,
+      value: [{ lease_key: "live-key" }, { lease_key: "recent-key" }, { lease_key: "synthetic-key" }],
+    });
+    expect(await rows()).toEqual([{ lease_key: "live-key" }, { lease_key: "recent-key" }]);
+  });
+
   it("releases the lease when the work fails", async () => {
     const failure = new Error("synthetic work failure");
     await expect(

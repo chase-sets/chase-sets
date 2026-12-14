@@ -34,7 +34,7 @@ function leaseDb(options: Readonly<{ renew?: "confirm" | "refuse" | "fail"; rele
       holder = value;
     },
     holder: () => holder,
-    kinds: () => statements.map(({ sql }) => sql.trim().split(/\s+/)[0]),
+    kinds: () => statements.map(({ sql }) => (sql.includes("INSERT INTO") ? "INSERT" : sql.trim().split(/\s+/)[0])),
   };
 }
 
