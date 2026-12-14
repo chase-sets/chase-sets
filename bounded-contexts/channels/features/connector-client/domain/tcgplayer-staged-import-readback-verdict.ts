@@ -241,7 +241,7 @@ function parseCsv(input: string): string[][] {
 /** Parse RFC 4180 CSV; the completeness discriminator stays caller-supplied. */
 export function parseTcgplayerStagedImportReadback(
   input: string,
-  limits: Readonly<{ maxBytes?: number; maxRows?: number }> = {},
+  limits: Readonly<{ maxBytes?: number; maxRows?: number; expectedHeader?: readonly string[] }> = {},
 ): TcgplayerStagedImportReadback {
   const maxBytes = limits.maxBytes ?? tcgplayerStagedImportReadbackLimits.maxBytes;
   if (new TextEncoder().encode(input).byteLength > maxBytes)
@@ -249,6 +249,9 @@ export function parseTcgplayerStagedImportReadback(
   const records = parseCsv(input);
   if (records.length < 2) return Object.freeze({ rows: [], completeness: { kind: "incomplete", reason: "missing" } });
   const header = records[0]!;
+  const expected = limits.expectedHeader;
+  if (expected && (header.length !== expected.length || header.some((column, index) => column !== expected[index])))
+    throw new TcgplayerStagedImportReadbackError("invalid-record");
   if (header.length === 0 || header.some((column) => column.length === 0) || new Set(header).size !== header.length)
     throw new TcgplayerStagedImportReadbackError("invalid-record");
   const positions = new Map(header.map((key, index) => [key, index]));

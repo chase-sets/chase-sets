@@ -14,9 +14,15 @@ import {
 import { ConnectorPairingError } from "../domain/contracts";
 import { connectorRecord, connectorString } from "../../../support/request-support/connector-oauth";
 import type { ConnectorFeedServices } from "./runtime";
+import { tcgplayerStagedImportPolicy } from "../../tcgplayer-csv/domain/policy";
 
 export function createStagedImportDispatchPolicyReader(eventStore: EventStore, authority: ConnectorFeedServices) {
-  return async (token: string, query: unknown, identify: Parameters<ConnectorFeedServices["withAuthority"]>[2]) => {
+  return async (
+    token: string,
+    query: unknown,
+    identify: Parameters<ConnectorFeedServices["withAuthority"]>[2],
+    basis = false,
+  ) => {
     const input = connectorRecord(query, ["reservationId", "requestNonce"]);
     const reservationId = connectorString(input.reservationId);
     const requestNonce = connectorString(input.requestNonce);
@@ -36,7 +42,7 @@ export function createStagedImportDispatchPolicyReader(eventStore: EventStore, a
         );
         if (reserved.rows[0]?.valid !== true) throw new ConnectorPairingError("authorization-refused");
         const policy = await resolveStagedImportDispatchPolicy(eventStore, db, at);
-        return decodeStagedImportDispatchPolicyResponse({
+        const dispatch = decodeStagedImportDispatchPolicyResponse({
           schemaVersion: 1,
           policyKey: stagedImportDispatchPolicyKey,
           unit: "seconds",
@@ -47,6 +53,29 @@ export function createStagedImportDispatchPolicyReader(eventStore: EventStore, a
           requestNonce,
           policy,
         });
+        if (!basis) return dispatch;
+        const batch = await createPolicyRuntime({ eventStore, db }).resolvePolicy(tcgplayerStagedImportPolicy, { at });
+        const maxRows = Math.min(500, batch.value.maxRowsPerBatch);
+        // A Catalog product number is not a SKU. Only return a seller's own publication link,
+        // and only while the exact claimed desire is still current.
+        const members = await db.query(
+          `SELECT o.operation_id AS "operationId", o.attempt_id AS "attemptId",
+                  o.claim_generation::text AS "claimGeneration", o.payload_digest AS "payloadDigest",
+                  o.source_desired_state_sequence::text AS "desiredStateSequence",
+                  o.channel_listing_id AS "channelListingId", o.listing_revision::text AS "listingRevision",
+                  l.external_listing_id AS "externalListingId", l.listing_id IS NOT NULL AS "current"
+             FROM channel_outbound_operations o
+             LEFT JOIN channels_channel_listing_links l
+               ON l.connection_id=o.connection_id AND l.channel_listing_id=o.channel_listing_id
+              AND l.listing_id=o.listing_id AND l.last_desired_state_sequence=o.source_desired_state_sequence
+              AND l.last_desired_listing_revision=o.listing_revision AND l.last_desired_intent=o.operation_kind
+              AND l.last_desired_state_hash=o.source_desired_state_hash AND l.publish_state <> 'blocked'
+            WHERE o.reservation_id=$1 AND o.connection_id=$2 AND o.claim_owner_id=$3
+              AND o.claimant_kind='connector' AND o.status='in-flight' AND o.claimed_until > $4
+            ORDER BY o.operation_id LIMIT $5`,
+          [reservationId, current.connectionId, current.pairingId, at, maxRows + 1],
+        );
+        return { dispatch, maxRows, members: members.rows };
       },
       identify,
     );
