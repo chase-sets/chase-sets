@@ -66,13 +66,22 @@ export async function checkpoint(
   };
 }
 
+/**
+ * Serializes one invitation's acceptance across API replicas with a session
+ * advisory lock on a direct connection. The journey commits checkpoints and
+ * waits on Identity between them, so it cannot run in one transaction, and a
+ * session lock on a PgBouncer transaction pool would neither exclude nor
+ * reliably unlock. Without the direct lock pool the attempt is refused.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12537
+ */
 export async function withInvitationAttemptLock<T>(
-  pool: PgTransactionalPool,
+  locks: PgTransactionalPool | undefined,
   tenantId: string,
   invitationId: string,
   work: () => Promise<T>,
 ): Promise<T> {
-  const client: PgPoolClient = await pool.connect();
+  if (!locks) throw new InvitationAttemptError("invitation_attempt_ambiguous");
+  const client: PgPoolClient = await locks.connect();
   let releaseError: unknown;
   const key = `auth:invitation-acceptance:${tenantId}:${invitationId}`;
   try {
@@ -85,7 +94,11 @@ export async function withInvitationAttemptLock<T>(
       return await work();
     } finally {
       try {
-        await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]);
+        const unlocked = await client.query<{ unlocked: boolean }>(
+          "SELECT pg_advisory_unlock(hashtextextended($1, 0)) AS unlocked",
+          [key],
+        );
+        if (unlocked.rows[0]?.unlocked !== true) throw new InvitationAttemptError("invitation_attempt_ambiguous");
       } catch (error) {
         releaseError = error;
         throw error;

@@ -2,6 +2,7 @@ import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
 import type { FulfillmentEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { upsertPostageSubjectAuthority } from "../../../support/runtime-support/postage-authority";
+import { projectPickSummary } from "./pick-projection";
 
 export function buildChannelRecordProjectionHandlers(db: PgQueryable) {
   return defineProjectorHandlers<FulfillmentEventPayloads>({
@@ -13,6 +14,7 @@ export function buildChannelRecordProjectionHandlers(db: PgQueryable) {
         sellerAccountId: data.sellerAccountId,
         resolvedAt: data.createdAt,
       });
+      await db.query(projectPickSummary("created"), [data.channelFulfillmentRecordId]);
     },
     "fulfillment.channel-fulfillment-record.quarantined": async ({ data }) => {
       await db.query(

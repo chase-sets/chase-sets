@@ -1,0 +1,158 @@
+import { createHash, createHmac } from "node:crypto";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type { ChannelPickPorts, PickBlock, PickProduct, ReadyPickOrder } from "../api/pick-contract";
+import { channelFulfillmentRecordId } from "../domain/record";
+import { t } from "../ui/localization/translator";
+import { productKey, variantBlock } from "./pick-list";
+import { projectPickSummary } from "./pick-projection";
+
+export type PickAccess = Readonly<{ accountId: string; sessionId?: string; locationScope?: readonly string[] }>;
+type Summary = Omit<ReadyPickOrder, "quantity" | "packageNumber" | "packageId"> & {
+  packageId: string | null;
+  lines: readonly Omit<ChannelOrderFulfillmentAcceptedPayload["lines"][number], "itemTitle">[];
+};
+const pageSize = 50;
+
+function cursors(access: PickAccess) {
+  const scope = access.locationScope === undefined ? null : [...new Set(access.locationScope)].sort();
+  const sign = (boundary: string) =>
+    createHmac("sha256", access.sessionId ?? access.accountId)
+      .update(JSON.stringify([access.accountId, scope, boundary]))
+      .digest("hex");
+  return {
+    valid: (cursor: string) => /^[a-f0-9]{128}$/.test(cursor) && cursor.slice(64) === sign(cursor.slice(0, 64)),
+    token: (recordId: string) => {
+      const boundary = createHash("sha256").update(recordId).digest("hex");
+      return boundary + sign(boundary);
+    },
+  };
+}
+
+export async function readyQueue(
+  db: PgQueryable,
+  ports: Partial<ChannelPickPorts>,
+  access: PickAccess,
+  cursor?: string,
+) {
+  const tokens = cursors(access);
+  const stale = { error: "selection_unavailable" } as const;
+  if (cursor !== undefined && !tokens.valid(cursor)) return stale;
+  const { channelPickReadyResolver, channelPickSaleResolver, channelPickProductResolver } = ports;
+  if (!channelPickReadyResolver || !channelPickSaleResolver || !channelPickProductResolver) return null;
+  const ready = access.locationScope?.length === 0 ? [] : await channelPickReadyResolver(access.accountId);
+  const ids = ready.map((identity) => channelFulfillmentRecordId({ ...identity, accountId: access.accountId }));
+  // One indexed projection read over current identities. No stream replay, address, postage
+  // snapshot or per-location lookup is needed for queue totals, including multipart records.
+  const read = async () =>
+    ids.length
+      ? (
+          await db.query<{ summary: Summary | null; id: string }>(
+            `SELECT authority.pick_summary AS summary,channel_fulfillment_record_id AS id
+     FROM fulfillment_channel_fulfillment_record_tenant_resolutions authority
+     WHERE seller_account_id=$1 AND status='resolved' AND tenant_id IS NOT NULL
+       AND channel_fulfillment_record_id=ANY($2::text[])
+       AND ($3::text[] IS NULL OR NOT EXISTS (
+         SELECT 1 FROM jsonb_array_elements(pick_summary->'lines') line
+         WHERE NOT coalesce((line->>'storageLocationId')=ANY($3::text[]),false)))
+       AND NOT EXISTS (
+         SELECT 1 FROM event_store_events e
+         WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || authority.channel_fulfillment_record_id
+           AND e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
+             'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached'))
+     ORDER BY resolved_at,channel_fulfillment_record_id`,
+            [access.accountId, ids, access.locationScope ?? null],
+          )
+        ).rows
+      : [];
+  // A rollback may have let an older worker checkpoint a creation after the ledgered backfill.
+  // Repair one batch, then run the scope filter again. Never report a partially counted queue.
+  let projected = await read();
+  const missing = projected.filter(({ summary }) => !summary);
+  if (missing.length) {
+    await db.query(projectPickSummary("repair"), [access.accountId, missing.slice(0, pageSize).map((row) => row.id)]);
+    projected = await read();
+  }
+  const rows = projected.filter((row): row is { summary: Summary; id: string } => row.summary !== null);
+  if (rows.length !== projected.length) return null;
+  const requests = rows.flatMap(({ summary }) =>
+    summary.lines.map((line) => ({
+      connectionId: summary.connectionId,
+      externalOrderReference: summary.externalOrderReference,
+      saleKey: line.saleKey,
+      inventoryItemId: line.inventoryItemId,
+      storageLocationId: line.storageLocationId,
+      quantity: line.quantity,
+    })),
+  );
+  const sales = requests.length ? await channelPickSaleResolver(access.accountId, requests) : [];
+  const products = new Map<string, PickProduct>();
+  let index = 0;
+  const keys = rows.map(({ summary }) =>
+    summary.lines.map((line) => {
+      const sale = sales[index++];
+      if (!sale) return null;
+      const product = {
+        sku: sale.sku,
+        providerKey: summary.providerKey,
+        catalogItemId: line.catalogItemId,
+        productId: line.productId,
+      };
+      const key = productKey(product);
+      products.set(key, product);
+      return key;
+    }),
+  );
+  const variants = new Map(
+    (products.size ? await channelPickProductResolver([...products.values()]) : []).map((variant) => [
+      productKey(variant),
+      variant,
+    ]),
+  );
+  const items: ReadyPickOrder[] = [];
+  const blocked: PickBlock[] = [];
+  let orderCount = 0,
+    blockedCount = 0,
+    quantity = 0;
+  let after = cursor === undefined;
+  let nextCursor: string | null = null;
+  function block(entry: PickBlock) {
+    blockedCount++;
+    if (blocked.length < pageSize) blocked.push(entry);
+  }
+  for (const [i, { summary }] of rows.entries()) {
+    const { lines, packageId, ...identity } = summary;
+    const { externalOrderReference } = identity;
+    const orderKeys = keys[i]!;
+    if (!lines.length || orderKeys.includes(null)) continue;
+    if (!packageId) {
+      block({
+        externalOrderReference,
+        reason: t("fulfillment.features.channelFulfillment.picks.package"),
+        nextAction: t("fulfillment.features.channelFulfillment.picks.packageAction"),
+      });
+      continue;
+    }
+    const resolved = orderKeys.map((key) => variants.get(key!));
+    if (resolved.some((variant) => !variant)) {
+      block({
+        externalOrderReference,
+        reason: t("fulfillment.features.channelFulfillment.picks.variant"),
+        nextAction: t("fulfillment.features.channelFulfillment.picks.variantAction"),
+      });
+      continue;
+    }
+    const incomplete = resolved.find((variant) => !variant?.printing || !variant.language);
+    if (incomplete) block({ externalOrderReference, ...variantBlock(incomplete)! });
+    const units = lines.reduce((sum, line) => sum + line.quantity, 0);
+    quantity += units;
+    orderCount++;
+    if (!after) {
+      if (tokens.token(identity.recordId) === cursor) after = true;
+    } else if (items.length < pageSize) {
+      items.push({ ...identity, quantity: units, packageId, packageNumber: 1 });
+    } else if (!nextCursor) nextCursor = tokens.token(items[pageSize - 1]!.recordId);
+  }
+  if (!after) return stale;
+  return { orderCount, blockedCount, quantity, items, blocked, nextCursor };
+}

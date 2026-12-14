@@ -12,6 +12,7 @@ import type { ConnectorTransportServices } from "../../connector-feed/api/transp
 import type { AdmittedConnectorInboundEvent } from "../../connector-feed/read-model/inbound";
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
+import { acceptedReadyToShipSql } from "../read-model/pick-sales";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
 import {
@@ -47,9 +48,7 @@ export async function readAcceptedReadyToShipMembership(db: PgQueryable, input: 
   if (input.orderReferences.length === 0) return [];
   const result = await db.query<{ order_reference: string }>(
     `SELECT order_reference FROM channel_fulfillment_orders
-    WHERE connection_id=$1 AND order_reference=ANY($2::text[]) AND accepted_at IS NOT NULL
-      AND provider_order_status IN ('{"surface":"list","value":"Ready to Ship"}'::jsonb,
-        '{"surface":"detail","value":"Ready to Ship"}'::jsonb)
+    WHERE connection_id=$1 AND order_reference=ANY($2::text[]) AND ${acceptedReadyToShipSql}
     ORDER BY order_reference`,
     [input.connectionId, input.orderReferences],
   );

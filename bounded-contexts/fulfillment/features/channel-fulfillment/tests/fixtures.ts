@@ -59,6 +59,8 @@ export function ports() {
     postagePolicyResolver: vi.fn<ChannelPackagePlanPorts["postagePolicyResolver"]>(async () => defaultPostagePolicy),
     productMeasureResolver: vi.fn<ChannelPackagePlanPorts["productMeasureResolver"]>(async () => []),
     storageLocationShipFromResolver: vi.fn<ChannelPackagePlanPorts["storageLocationShipFromResolver"]>(async () => ({
+      name: "Shelf 2",
+      ship_from_code: "MAIN",
       ship_from_address: {
         name: "Synthetic Seller",
         line1: "2 Test St",

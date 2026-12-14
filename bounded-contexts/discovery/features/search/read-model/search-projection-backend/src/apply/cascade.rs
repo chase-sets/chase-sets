@@ -52,6 +52,20 @@ impl<T: Transaction> Pass<'_, T> {
             return Ok(Outcome::Complete);
         }
         let (slice, completed) = page(rows, cursor.cursor_id.as_deref());
+        if slice.len() > self.tx.allowance().map_err(Error::Port)? {
+            // Leave the site where it was. The event stays pending, and a
+            // transaction with room for the whole chunk refreshes it.
+            self.tx
+                .save_cursor(
+                    Cursor {
+                        cursor_id: cursor.cursor_id,
+                        completed: false,
+                    },
+                    0,
+                )
+                .map_err(Error::Port)?;
+            return Ok(Outcome::Partial { refreshed: 0 });
+        }
         for id in &slice {
             self.refresh(id, false)?;
         }
