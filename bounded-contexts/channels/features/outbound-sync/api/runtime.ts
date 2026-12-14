@@ -682,6 +682,42 @@ async function claimNextInlineBatch(
       }
     >();
     const connectionActiveClaims = new Map<string, number>();
+    // Hold reads lock connection streams. Lock every candidate provider's rate row first, in a stable order, so two
+    // workers never hold a stream while waiting on a rate row another holds after locking a different stream.
+    const candidateProviders = new Map<
+      string,
+      Readonly<{
+        identity: Readonly<{ providerKey: string; environment: "sandbox" | "production" }>;
+        budget: OutboundOperationBudget;
+      }>
+    >();
+    for (const candidate of candidates.rows) {
+      const admission = resolveConnectionExecutionAdmission(registry, {
+        connectionId: candidate.connection_id,
+        providerKey: candidate.provider_key,
+        environment: candidate.environment,
+        status: candidate.connection_status,
+      });
+      if (admission.kind !== "inline") continue;
+      const resolved = resolveOutboundOperationBudget(
+        policy,
+        admission.providerIdentity,
+        dependencies.compiledProviderBudgets,
+      );
+      if (resolved.disabled) continue;
+      candidateProviders.set(`${admission.providerIdentity.providerKey}\0${admission.providerIdentity.environment}`, {
+        identity: admission.providerIdentity,
+        budget: resolved.budget,
+      });
+    }
+    for (const providerKey of [...candidateProviders.keys()].sort()) {
+      const { identity, budget } = candidateProviders.get(providerKey)!;
+      providerClaims.set(providerKey, {
+        identity,
+        rateState: await lockRateState(db, identity, budget, claimedAt),
+        requestCount: 0,
+      });
+    }
     for (const candidate of candidates.rows) {
       if (claims.length + configurationBlocked >= 64) break;
       const connection: OutboundConnection = {
@@ -710,15 +746,8 @@ async function claimNextInlineBatch(
       );
       if (resolved.disabled) continue;
       const providerKey = `${admission.providerIdentity.providerKey}\0${admission.providerIdentity.environment}`;
-      let providerClaim = providerClaims.get(providerKey);
-      if (!providerClaim) {
-        providerClaim = {
-          identity: admission.providerIdentity,
-          rateState: await lockRateState(db, admission.providerIdentity, resolved.budget, claimedAt),
-          requestCount: 0,
-        };
-        providerClaims.set(providerKey, providerClaim);
-      }
+      const providerClaim = providerClaims.get(providerKey);
+      if (!providerClaim) throw new OutboundSyncError("stale-fence", "The provider rate row was not locked.");
       const effectiveMax = Math.max(
         1,
         Math.floor(
