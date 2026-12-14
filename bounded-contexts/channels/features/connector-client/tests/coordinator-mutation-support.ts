@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "@chase-sets/typescript-compiler-api";
 import * as validation from "../../outbound-sync/domain/validation";
+import * as outboundContracts from "../../outbound-sync/domain/contracts";
 import * as protocol from "../domain/operation-protocol";
 import * as journal from "../integrations/connector-indexeddb";
 import * as retention from "../domain/raw-export-record";
@@ -49,6 +50,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       crypto: globalThis.crypto,
       require: (specifier: string) => {
         if (specifier === "./staged-basis") return stagedBasis;
+        if (specifier === "../../outbound-sync/domain/contracts") return outboundContracts;
         if (!Object.hasOwn(dependencies, specifier)) throw new Error(`coordinator-mutant-import-unbound: ${specifier}`);
         return dependencies[specifier];
       },
