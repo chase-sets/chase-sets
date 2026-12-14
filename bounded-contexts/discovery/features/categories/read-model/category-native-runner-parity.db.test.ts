@@ -254,7 +254,7 @@ it.skipIf(!config?.host)(
             workerId: "worker-b",
             controlPlane: plane,
             workSignalStore: signals,
-            dispatch,
+            dispatches: [dispatch],
             projectionGroups: [group],
             lanes: [{ lane: "standard", runnerCount: 1 }],
             maxClaimsPerRun: 1,
