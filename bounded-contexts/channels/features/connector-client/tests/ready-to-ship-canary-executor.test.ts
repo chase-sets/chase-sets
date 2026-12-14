@@ -9,6 +9,7 @@ import { coordinatorFixture } from "./coordinator-test-support";
 describe("Ready to Ship canary executor", () => {
   it.each([
     ["at the default poll", connectorPolicyDefaults.pollWindowSeconds * 1000, "replayed"],
+    ["after a lost report", connectorPolicyDefaults.pollWindowSeconds * 1000, "lost-report"],
     ["just before expiry", 299_750, "replayed"],
     ["at expiry", 300_000, "expired"],
     ["after expiry", 300_001, "expired"],
@@ -51,12 +52,14 @@ describe("Ready to Ship canary executor", () => {
     f.ports.executors = [createReadyToShipCanaryExecutor()];
     const posts: string[] = [];
     const reports: string[] = [];
+    const claims: unknown[] = [];
     let offered = false;
     f.request.mockImplementation(async (request) => {
       expect(new URL(request.url).origin).toBe("https://synthetic.invalid");
       const bytes = await request.text();
       const action = new URL(request.url).pathname.split("/").at(-1);
       if (action === "claim") {
+        claims.push(JSON.parse(bytes));
         const retained = await f.journal.read(f.input.connectionId);
         expect(JSON.parse(bytes)).toEqual({
           readyToShipCanary: true,
@@ -73,6 +76,7 @@ describe("Ready to Ship canary executor", () => {
       }
       expect(action).toBe("report");
       reports.push(bytes);
+      if (outcome === "lost-report" && reports.length === 1) throw new Error("synthetic lost report response");
       return new Response("{}", { status: 200 });
     });
     expect(await f.coordinator().coordinate(f.input)).toMatchObject({ outcome: "unknown" });
@@ -86,6 +90,18 @@ describe("Ready to Ship canary executor", () => {
     });
     f.setNow(Date.parse(handoff.finishedAt) + delay);
     const work = { ...f.input, reason: "work" } as const;
+    if (outcome === "lost-report") {
+      expect(await f.coordinator().coordinate(work)).toMatchObject({ outcome: "unknown" });
+      expect(await f.coordinator().coordinate(work)).toMatchObject({ outcome: "ok" });
+      expect(posts).toEqual([posts[0], posts[0]]);
+      expect(reports).toEqual([reports[0], reports[0]]);
+      expect(claims).toEqual([
+        { readyToShipCanary: true },
+        { readyToShipCanary: true, maxOperations: 4095 },
+        { readyToShipCanary: true, maxOperations: 4095 },
+      ]);
+      return;
+    }
     if (outcome === "exhausted") {
       const postBudget = reservation!.operations[0]!.payload.bounds.maxObservationPosts;
       for (let prior = 1; prior <= postBudget; prior++) {
