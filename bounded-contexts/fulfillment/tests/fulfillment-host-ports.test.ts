@@ -19,6 +19,9 @@ describe("fulfillment host ports", () => {
     const hostPorts = new Map((context.hostPorts ?? []).map((entry) => [entry.portName, entry.providedBy]));
 
     expect(Object.fromEntries(hostPorts)).toEqual({
+      channelPickSaleResolver: "platform-api",
+      channelPickReadyResolver: "platform-api",
+      channelPickProductResolver: "platform-api",
       postagePolicyResolver: "platform-api",
       productMeasureResolver: "platform-api",
       storageLocationShipFromResolver: "platform-api",

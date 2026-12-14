@@ -33,6 +33,82 @@ describe("Channel Fulfillment Record committed authority", () => {
     if (pool) await closeMultiContextTestPools({ fulfillment: pool });
   });
 
+  it("scopes pick reads to resolved seller authority and reflects cancellation without waiting for replay", async () => {
+    const resolvers = ports();
+    resolvers.productMeasureResolver.mockResolvedValue([
+      {
+        product_id: "prod_1",
+        measure_snapshot: {
+          productId: "prod_1",
+          catalogItemId: "cat_1",
+          selectedOptions: [],
+          measureVersion: "1",
+          unitLengthInches: 3,
+          unitWidthInches: 2,
+          unitHeightInches: 0.01,
+          unitWeightOunces: 0.1,
+          physicalFlags: [],
+          stackBehavior: "stackable-height",
+          source: "profile",
+          confidence: "measured",
+        },
+      },
+    ]);
+    const {
+      channelFulfillment: { picks, observationHandlers },
+    } = fulfillment.createServices(pool, {
+      ...resolvers,
+      channelPickSaleResolver: async () => [{ sku: "101", refusedQuantity: 1 }],
+      channelPickReadyResolver: async () => [accepted],
+      channelPickProductResolver: async (products) =>
+        products.map((product) => ({ ...product, condition: "Near Mint", printing: "Foil", language: "English" })),
+    });
+    const actor = { accountId: accepted.accountId };
+    const authority = {
+      tenantId: "tnt_channels_worker",
+      audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+    };
+    const type = "channels.order-fulfillment-observation.accepted";
+    await observationHandlers[type]!(buildTransportEvent(type, accepted, authority));
+    const recordId = channelFulfillmentRecordId(accepted);
+    const selection = { recordIds: [recordId] };
+    // A pre-upgrade worker can commit after the one-time migration if a rollout rolls back.
+    await pool.query(
+      "UPDATE fulfillment_channel_fulfillment_record_tenant_resolutions SET pick_summary=NULL WHERE channel_fulfillment_record_id=$1",
+      [recordId],
+    );
+    expect(await picks.listReady({ ...actor, locationScope: ["other"] })).toMatchObject({ items: [], orderCount: 0 });
+    const repaired = await pool.query<{ pick_summary: unknown }>(
+      "SELECT pick_summary FROM fulfillment_channel_fulfillment_record_tenant_resolutions WHERE channel_fulfillment_record_id=$1",
+      [recordId],
+    );
+    expect(repaired.rows[0]?.pick_summary).toMatchObject({ recordId });
+    expect(JSON.stringify(repaired.rows[0])).not.toMatch(/Recipient|shipTo|shipFrom|Address|postalCode/);
+    expect(await picks.listReady(actor)).toMatchObject({ items: [{ recordId }] });
+    expect(await picks.select(actor, selection)).toMatchObject({ quantity: 2, shortageQuantity: 1 });
+    expect(await picks.select({ accountId: "other" }, selection)).toEqual({ error: "selection_unavailable" });
+    expect(await picks.listReady({ ...actor, locationScope: ["other"] })).toMatchObject({
+      items: [],
+      blocked: [],
+      nextCursor: null,
+    });
+    const statusType = "channels.order-fulfillment-observation.status-changed";
+    await observationHandlers[statusType]!(
+      buildTransportEvent(
+        statusType,
+        {
+          accountId: accepted.accountId,
+          providerKey: accepted.providerKey,
+          connectionId: accepted.connectionId,
+          externalOrderReference: accepted.externalOrderReference,
+          status: "cancelled",
+        },
+        authority,
+      ),
+    );
+    expect(await picks.select(actor, selection)).toEqual({ error: "selection_unavailable" });
+  });
+
   it("atomically commits and replays a multipart snapshot with one postage identity", async () => {
     const { channelFulfillment } = fulfillment.createServices(pool, ports());
     const type = "channels.order-fulfillment-observation.accepted";
