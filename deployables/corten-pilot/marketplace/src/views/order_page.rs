@@ -21,7 +21,7 @@ use platform::{
 
 use super::{account_page::page_range, listing_page::options, marketplace};
 use crate::{
-    api::{MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, ReviewOutcome, Side},
+    api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, ReviewOutcome, Side},
     orders::{ListScreen, OrderScreen, cancel_href, list_href},
     text::{OrdersMsg, Pilot},
 };
@@ -135,6 +135,24 @@ fn headline(t: OrdersMsg, titles: &[String]) -> String {
     }
 }
 
+#[component(css = OrderPage)]
+fn InventoryHold<'a>(hold: &'a InventorySyncHold) -> impl Render {
+    html! {
+        <div>
+            <p class={Strong}>{&hold.summary}</p>
+            if let Some(id) = &hold.reconnect_id {
+                <a href={super::on_marketplace(&crate::app::url::ChannelConnection { id, place: Default::default() }.href())}>
+                    {&hold.next_action}
+                </a>
+            } else if hold.review_listings {
+                <a href={crate::app::url::SellerListings::default()}>{&hold.next_action}</a>
+            } else {
+                <p class={Muted}>{&hold.next_action}</p>
+            }
+        </div>
+    }
+}
+
 /// The list (`OrderingOrderListPage`).
 #[component(css = OrderPage)]
 pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
@@ -176,19 +194,21 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
             if let Some((first, others)) = screen.sync_holds.split_first() {
                 <section class={Card} aria-labelledby="inventory-sync">
                     <h2 id="inventory-sync" class={CardTitle}>{p.orders_inventory_sync()}</h2>
-                    <div>
-                        <p class={Strong}>{&first.summary}</p>
-                        <p class={Muted}>{&first.next_action}</p>
-                    </div>
+                    <InventoryHold hold={first} />
                     if !others.is_empty() {
-                        <details>
-                            <summary>{p.orders_more_holds()}</summary>
+                        <details class={Disclosure} data-tone="info">
+                            <summary>
+                                <span class={Strong}>
+                                    if others.len() == 1 {
+                                        {p.orders_more_hold()}
+                                    } else {
+                                        {p.orders_more_holds(others.len())}
+                                    }
+                                </span>
+                            </summary>
                             <ul class={List}>
                                 for hold in others {
-                                    <li>
-                                        <p class={Strong}>{&hold.summary}</p>
-                                        <p class={Muted}>{&hold.next_action}</p>
-                                    </li>
+                                    <li><InventoryHold hold={hold} /></li>
                                 }
                             </ul>
                         </details>

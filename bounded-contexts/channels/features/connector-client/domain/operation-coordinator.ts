@@ -4,7 +4,11 @@ import {
   OUTBOUND_CLAIM_LEASE_MAX_MS,
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
-import type { ClaimedOperationReservation, ClaimedSubjectOperation } from "../../outbound-sync/domain/contracts";
+import {
+  stagedHoldReasons,
+  type ClaimedOperationReservation,
+  type ClaimedSubjectOperation,
+} from "../../outbound-sync/domain/contracts";
 import { browserCheckpointDigest } from "./order-pull-handoff";
 import { createOrderPullExecution, RecoveryBudgetExpired } from "./order-pull-execution";
 import { canaryAuthority, canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
@@ -63,6 +67,7 @@ export type CoordinatorResult = Readonly<{
   waitingForWindow?: true;
   refusal?: StagedImportDispatchError["code"];
   stagedHold?: StagedHold;
+  inventoryClear?: true;
 }>;
 type Ports = Readonly<{
   indexedDB: IDBFactory;
@@ -193,6 +198,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
             Authorization: `Bearer ${input.accessToken}`,
             ...(action === "report" ? { "X-Channel-Server-Time": "requested" } : {}),
             ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
+            ...(action === "claim" && ports.executors.some((executor) => executor.stagedBasis?.takeSignInRecovery?.())
+              ? { "X-Channel-Sign-In-Recovered": "1" }
+              : {}),
           },
           body: typeof body === "string" ? body : canonicalJson(body),
           ...(signal ? { signal } : {}),
@@ -818,7 +826,13 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const affected = new Set(basis.operationIds ?? reservation.memberOperationIds);
         const outcomes = outcome(preparedMembers, "abandoned").outcomes.map((item) =>
           !("operationKind" in item) && affected.has(item.operationId)
-            ? { ...item, outcome: { kind: "abandoned", reason: `staged-${basis.reason}` } as const }
+            ? {
+                ...item,
+                outcome: {
+                  kind: "abandoned",
+                  reason: `staged-${basis.memberReasons?.get(item.operationId) ?? basis.reason}`,
+                } as const,
+              }
             : item,
         );
         state = await envelope(input, state, reservation, { outcomes });
@@ -827,7 +841,10 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           state,
           state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
         );
-        return { ...reported, stagedHold: stagedHold(basis.reason, affected.size) };
+        const count = basis.memberReasons
+          ? [...basis.memberReasons.values()].filter((reason) => reason === basis.reason).length
+          : affected.size;
+        return { ...reported, stagedHold: stagedHold(basis.reason, count) };
       }
       run = basis.run;
     }
@@ -1028,6 +1045,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         if (result.outcome !== "ok" && result.outcome !== "unknown") return result;
       }
       let pollWindowSeconds: number | undefined;
+      let inventoryClear: true | undefined;
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
         if (input.reason === "unpair" || (await authority(input)) !== "paired-idle") break;
@@ -1066,6 +1084,14 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const time = serverTime(response);
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
+          const inventory = response.headers.get("X-Channel-Inventory-Hold");
+          if (inventory === "none") inventoryClear = true;
+          else if (inventory) {
+            const [code, count, extra] = inventory.split(":");
+            const reason = stagedHoldReasons.find((item) => item === code);
+            if (!reason || extra !== undefined || !count || !/^[1-9]\d{0,9}$/.test(count)) return refuse();
+            return { outcome: "ok", stagedHold: stagedHold(reason, Number(count)), pollWindowSeconds };
+          }
           const lease = response.headers.get("X-Channel-Required-Lease-Ms");
           if (lease === null) break;
           const requiredLeaseMs = Number(lease);
@@ -1099,6 +1125,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       const remaining = await journal.read(input.connectionId);
       return {
         outcome: remaining.reservations.some((row) => row.phase !== "acked") ? "unknown" : "ok",
+        ...(inventoryClear ? { inventoryClear } : {}),
         ...(pollWindowSeconds === undefined ? {} : { pollWindowSeconds }),
       };
     } catch (error) {

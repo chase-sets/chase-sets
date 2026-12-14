@@ -69,12 +69,12 @@
         "summary": "List the signed-in seller's current TCGplayer inventory holds by reason.",
         "responses": {
           "200": {
-            "description": "One seller-safe explanation and next step per hold reason. No connection or listing identifiers.",
+            "description": "Seller-safe explanations and next steps, ranked by action and affected listings. Only reconnection includes the seller's own connection identifier.",
             "content": { "application/json": { "schema": {
               "type": "object", "additionalProperties": false, "required": ["items"],
               "properties": { "items": { "type": "array", "items": {
                 "type": "object", "additionalProperties": false, "required": ["heldListings", "summary", "nextAction"],
-                "properties": { "heldListings": { "type": "integer", "minimum": 1 }, "summary": { "type": "string" }, "nextAction": { "type": "string" } }
+                "properties": { "heldListings": { "type": "integer", "minimum": 1 }, "summary": { "type": "string" }, "nextAction": { "type": "string" }, "reviewListings": { "type": "boolean" }, "reconnectId": { "type": "string" } }
               } } }
             } } }
           },

@@ -10112,6 +10112,10 @@ pub struct InventorySyncHold {
     pub held_listings: u64,
     pub summary: String,
     pub next_action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconnect_id: Option<String>,
+    #[serde(default)]
+    pub review_listings: bool,
 }
 
 #[derive(Deserialize)]

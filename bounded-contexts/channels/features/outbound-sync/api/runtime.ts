@@ -8,6 +8,7 @@ import type {
 } from "../../publication-port/domain/contracts";
 import { resolveConnectionExecutionAdmission } from "../domain/admission";
 import { stagedHold } from "../domain/staged-hold";
+import { readStagedHolds } from "./staged-holds";
 import {
   OUTBOUND_OPERATION_BUDGET_POLICY_FALLBACK,
   resolveOutboundOperationBudget,
@@ -17,7 +18,6 @@ import {
 import { resolveInlineRejectionDisposition } from "../domain/rejection";
 import {
   OutboundSyncError,
-  stagedHoldReasons,
   type ClaimedOperationClaimant,
   type ClaimedOperationOutcome,
   type ClaimedReservationRunSettlement,
@@ -455,18 +455,12 @@ export function createOutboundSyncRuntime(
     },
 
     readInventorySyncHolds: async (accountId: string) => {
-      const result = await dependencies.db.query<{ reason: string; listings: number }>(
-        `SELECT o.last_rejection_code AS reason, count(DISTINCT o.listing_id)::int AS listings
-         FROM channel_connections c JOIN channel_outbound_operations o USING (connection_id)
-         WHERE c.account_id=$1 AND c.provider_key='tcgplayer' AND c.status='active'
-           AND o.status IN ('pending','in-flight') AND o.last_rejection_code = ANY($2::text[])
-         GROUP BY o.last_rejection_code`,
-        [accountId, stagedHoldReasons.map((reason) => `staged-${reason}`)],
-      );
-      return stagedHoldReasons.flatMap((reason) => {
-        const row = result.rows.find((row) => row.reason === `staged-${reason}`);
-        return row ? [stagedHold(reason, row.listings)] : [];
-      });
+      const holds = await readStagedHolds(dependencies.db, { accountId });
+      return holds.map(({ reason, listings, reconnectId }) => ({
+        ...stagedHold(reason, listings),
+        ...(reconnectId ? { reconnectId } : {}),
+        ...(reason === "duplicate" || reason === "invalid" ? { reviewListings: true as const } : {}),
+      }));
     },
 
     readOutboundOperationLog: async (input: {
@@ -1507,7 +1501,7 @@ function toLogItem(row: OperationRow): OutboundOperationLogItem {
     operationKind: row.operation_kind,
     status: row.status,
     terminalReason: row.terminal_reason,
-    rejectionCode: row.last_rejection_code,
+    rejectionCode: row.last_rejection_code?.startsWith("staged-") ? null : row.last_rejection_code,
     attemptCount: Number(row.attempt_count),
     linkWriteState: row.link_write_state,
     sourceOccurredAt: timestamp(row.source_occurred_at)!,

@@ -17,6 +17,8 @@ import {
 // schema and independent completeness discriminator, never a count inferred from CSV.
 export type StagedBasisReader = Readonly<{
   url: string;
+  // Only a new, seller-local sign-in event, never a poll of the provider or its credentials.
+  takeSignInRecovery?(): boolean;
   inspect(headers: Headers): Readonly<{
     connectionId: string;
     pairingId: string;
@@ -51,7 +53,12 @@ export type StagedBasisRun = Readonly<{
   composedRows: readonly Readonly<Record<string, string>>[];
 }>;
 
-type Held = Readonly<{ kind: "held"; reason: StagedHoldReason; operationIds?: readonly string[] }>;
+type Held = Readonly<{
+  kind: "held";
+  reason: StagedHoldReason;
+  operationIds?: readonly string[];
+  memberReasons?: ReadonlyMap<string, StagedHoldReason>;
+}>;
 const held = (reason: StagedHoldReason, operationIds?: readonly string[]): Held => ({
   kind: "held",
   reason,
@@ -130,6 +137,7 @@ async function current(ports: Ports) {
   const targets: Target[] = [];
   const links = new Map<string, string>();
   const unlinked: string[] = [];
+  const invalid: string[] = [];
   const duplicates = new Set<string>();
   const seen = new Set<string>();
   for (const input of body.members) {
@@ -184,8 +192,10 @@ async function current(ports: Ports) {
       !Number.isSafeInteger(quantity) ||
       quantity < 0 ||
       quantity > 1_000_000
-    )
-      return held("invalid", [member.operationId]);
+    ) {
+      invalid.push(member.operationId);
+      continue;
+    }
     targets.push({
       operationId: member.operationId,
       attemptId: member.attemptId,
@@ -199,6 +209,7 @@ async function current(ports: Ports) {
   }
   if (unlinked.length) return held("unlinked", unlinked);
   if (duplicates.size) return held("duplicate", [...duplicates]);
+  if (invalid.length) return held("invalid", invalid);
   return { kind: "current" as const, targets, policy: dispatch.policy, maxRows: body.maxRows };
 }
 
@@ -293,11 +304,14 @@ async function compose(
     });
   }
   const members: StagedBasisRun["members"][number][] = [];
+  const memberReasons = new Map<string, StagedHoldReason>();
   const projections = [];
   for (const target of targets) {
     const row = links.get(target.externalListingId);
-    if (!row) return held("absent", [target.operationId]);
-    if (row.priceAmountMinor === null) return held("invalid", [target.operationId]);
+    if (!row || row.priceAmountMinor === null) {
+      memberReasons.set(target.operationId, row ? "invalid" : "absent");
+      continue;
+    }
     const csvRow = {
       ...row.referenceColumns,
       "Add to Quantity": String(target.targetQuantity - row.totalQuantity),
@@ -313,6 +327,8 @@ async function compose(
       row.totalQuantity === target.targetQuantity && row.priceAmountMinor === target.targetPriceAmountMinor;
     members.push({ ...target, ...before, csvRow: satisfied ? null : csvRow });
   }
+  const firstReason = memberReasons.values().next().value;
+  if (firstReason) return { ...held(firstReason, [...memberReasons.keys()]), memberReasons };
   const check = preflightTcgplayerStagedImport(
     { rows: pre.rows, completeness: { kind: "complete", expectedRows: proof.expectedRows } },
     projections,

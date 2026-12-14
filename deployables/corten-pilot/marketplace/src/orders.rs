@@ -68,7 +68,9 @@ impl Paging {
 pub struct ListScreen {
     pub side: Side,
     pub orders: OrderList,
+    #[serde(rename = "syncHolds", skip_serializing_if = "Vec::is_empty")]
     pub sync_holds: Vec<InventorySyncHold>,
+    #[serde(rename = "syncUnavailable", skip_serializing_if = "std::ops::Not::not")]
     pub sync_unavailable: bool,
 }
 
@@ -205,7 +207,15 @@ async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, 
         if side != Side::Seller || !viewer.actor.can(CHANNELS_VIEW) {
             return Some(Vec::new());
         }
-        tokio::time::timeout(std::time::Duration::from_secs(2), caller.inventory_sync_holds()).await.ok()?.ok()
+        if let Ok(Ok(holds)) = tokio::time::timeout(Duration::from_secs(2), caller.inventory_sync_holds()).await {
+            return Some(holds);
+        }
+        // A failed read alone does not mean the seller uses TCGplayer.
+        let active = tokio::time::timeout(Duration::from_millis(500), caller.channel_connections(Some("active"), None)).await;
+        match active {
+            Ok(Ok(page)) if page.items.iter().any(|c| c.provider_key == "tcgplayer" && c.status == "active") => None,
+            _ => Some(Vec::new()),
+        }
     });
     let orders = match orders {
         Ok(orders) => orders,
