@@ -70,6 +70,7 @@
 ["candidate","edges",{"from":"contracts/event-core/public-event-payloads/fulfillment.ts","specifier":"../../primitives/catalog-identity","resolved":"repo:/contracts/primitives/catalog-identity.ts"}]
 ["candidate","edges",{"from":"contracts/event-core/public-event-payloads/fulfillment.ts","specifier":"../../primitives/typed-ids","resolved":"repo:/contracts/primitives/typed-ids.ts"}]
 ["candidate","edges",{"from":"contracts/event-core/public-event-payloads/fulfillment.ts","specifier":"../../product-measures","resolved":"repo:/contracts/product-measures/index.ts"}]
+["candidate","edges",{"from":"contracts/event-core/public-event-payloads/fulfillment.ts","specifier":"./channels","resolved":"repo:/contracts/event-core/public-event-payloads/channels.ts"}]
 ["candidate","edges",{"from":"contracts/event-core/public-event-payloads/identity.ts","specifier":"../../primitives/typed-ids","resolved":"repo:/contracts/primitives/typed-ids.ts"}]
 ["candidate","edges",{"from":"contracts/event-core/public-event-payloads/identity.ts","specifier":"./event-core","resolved":"repo:/contracts/event-core/public-event-payloads/event-core.ts"}]
 ["candidate","edges",{"from":"contracts/event-core/public-event-payloads/index.ts","specifier":"../../order-groups/index","resolved":"repo:/contracts/order-groups/index.ts"}]

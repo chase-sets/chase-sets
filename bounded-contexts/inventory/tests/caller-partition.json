@@ -374,6 +374,22 @@
     "consumer": "platform-worker",
     "status": "retained-reader"
   },
+  "deployables/platform-api/src/app.ts": {
+    "families": ["location-read"],
+    "authority": "accepted sale's seller account and storage location",
+    "attempt": "no mutation",
+    "read": "seller-scoped Inventory ship-from snapshot including archived locations",
+    "consumer": "fulfillment",
+    "status": "retained-reader"
+  },
+  "deployables/platform-worker/src/main.ts": {
+    "families": ["location-read"],
+    "authority": "accepted sale's seller account and storage location",
+    "attempt": "no mutation",
+    "read": "seller-scoped Inventory ship-from snapshot including archived locations",
+    "consumer": "fulfillment",
+    "status": "retained-reader"
+  },
   "packages/design-system/src/theme/theme-toggle.tsx": {
     "families": ["item-read"],
     "authority": "not Inventory: browser storage",
