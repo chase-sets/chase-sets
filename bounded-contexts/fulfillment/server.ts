@@ -1,3 +1,10 @@
+export type {
+  ChannelPickPorts,
+  ChannelPickList,
+  ChannelPickRow,
+  PickSelection,
+  ReadyPickOrder,
+} from "./features/channel-fulfillment/api/pick-contract";
 export type { ChannelPackagePlanPorts } from "./features/channel-fulfillment/api/package-plan-ports";
 export {
   createSellerShippingSetupServices,

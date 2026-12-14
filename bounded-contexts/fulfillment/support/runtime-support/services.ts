@@ -20,6 +20,7 @@ import type { OperatorAuthority } from "@chase-sets/auth-context";
 import { createSellerShippingSetupServices } from "../../features/seller-checkout-readiness/api/runtime";
 import { createChannelFulfillmentRuntime } from "../../features/channel-fulfillment/api/runtime";
 import type { ChannelPackagePlanPorts } from "../../features/channel-fulfillment/api/package-plan-ports";
+import type { ChannelPickPorts } from "../../features/channel-fulfillment/api/pick-contract";
 
 export type FulfillmentServices = Readonly<{
   channelFulfillment: ReturnType<typeof createChannelFulfillmentRuntime>;
@@ -49,7 +50,7 @@ export function createFulfillmentShipmentGroupAdmissionAuthority(
   };
 }
 
-export type FulfillmentHostPorts = Partial<ChannelPackagePlanPorts> &
+export type FulfillmentHostPorts = Partial<ChannelPackagePlanPorts & ChannelPickPorts> &
   Readonly<{
     operatorAuthority?: OperatorAuthority;
     postageLabelProvider?: PostageLabelProvider;
