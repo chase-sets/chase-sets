@@ -1,4 +1,5 @@
 import type { CommercialTermsResolver } from "@chase-sets/commercial-terms/server";
+import type { CompleteStreamReader } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
@@ -21,10 +22,7 @@ import {
 import { createEconomicsRuntime } from "./runtime";
 
 /** A transaction the caller already holds on the Pricing pool, with its event stream reader. */
-export type EconomicsTransactionReads = Readonly<{
-  db: PgQueryable;
-  readStream: EventStore["readStream"];
-}>;
+export type EconomicsTransactionReads = CompleteStreamReader & Readonly<{ db: PgQueryable }>;
 
 export type EconomicsServices = EconomicsResolver &
   Readonly<{

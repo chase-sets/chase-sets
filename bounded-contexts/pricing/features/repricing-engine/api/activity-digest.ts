@@ -49,6 +49,19 @@ async function newestWindow(db: PgQueryable): Promise<Window | undefined> {
   ).rows[0];
 }
 
+/**
+ * An earlier pass already appended this digest. The event store rejects it before writing, so the transaction stays
+ * usable. Other conflicts (a unique violation or a retryable Postgres error) abort the transaction and must propagate.
+ */
+function isExistingDigestStream(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "concurrency_conflict")
+    return false;
+  const details = "details" in error ? (error.details as Record<string, unknown> | undefined) : undefined;
+  return (
+    details?.expectedVersion === "no_stream" && typeof details.currentVersion === "number" && details.currentVersion > 0
+  );
+}
+
 /** Only a fact's own membership, never a numerical position horizon, proves delivery. */
 export function digestedFactSql(emittedThrough: string | null): string {
   if (emittedThrough !== null && !/^\d{4}-\d{2}-\d{2}$/.test(emittedThrough)) {
@@ -213,13 +226,7 @@ export function createRepricingActivityDigestRunner(
               ],
             });
           } catch (error) {
-            if (
-              typeof error !== "object" ||
-              error === null ||
-              !("code" in error) ||
-              error.code !== "concurrency_conflict"
-            )
-              throw error;
+            if (!isExistingDigestStream(error)) throw error;
           }
         }
         await tx.query(

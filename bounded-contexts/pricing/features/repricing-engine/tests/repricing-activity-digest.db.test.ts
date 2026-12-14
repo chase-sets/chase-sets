@@ -19,6 +19,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { encodePolicyValue } from "@chase-sets/platform-policy/define-policy";
@@ -486,6 +487,26 @@ describeDb("repricing activity digest PostgreSQL timelines", () => {
     await run("2026-09-21T00:02:00Z");
     await run("2026-09-21T00:03:00Z");
     expect(await digests()).toMatchObject([{ sellerAccountId: "acc_a" }, { sellerAccountId: "acc_b" }]);
+    expect((await windows())[1]!.emitted_at).not.toBeNull();
+  });
+
+  it("skips only a digest stream that already exists and propagates any other append conflict", async () => {
+    await activate();
+    await append("a", `${D}T12:00:00Z`);
+    await projectThrough("101");
+    const retryable: PostgresEventStore = {
+      ...store,
+      appendToStreamInTransaction: async () => {
+        throw createEventStoreError("concurrency_conflict", "Retryable Postgres conflict while appending events.", {
+          postgresCode: "40001",
+        });
+      },
+    };
+    await expect(run("2026-09-21T00:01:00Z", db, retryable)).rejects.toMatchObject({ code: "concurrency_conflict" });
+    expect(await digests()).toEqual([]);
+    expect((await windows())[1]!.emitted_at).toBeNull();
+    await run("2026-09-21T00:02:00Z");
+    expect(await digests()).toMatchObject([{ day: D, sellerAccountId: "acc_a" }]);
     expect((await windows())[1]!.emitted_at).not.toBeNull();
   });
 
