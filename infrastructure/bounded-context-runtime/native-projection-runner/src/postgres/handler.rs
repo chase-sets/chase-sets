@@ -341,7 +341,10 @@ mod tests {
         };
         assert_eq!(short.visit(), Ok(0));
         assert_eq!(short.record(11, true), Err(Error::State));
-        assert_eq!((short.remaining, short.allowance, short.refreshed), (500, 10, 0));
+        assert_eq!(
+            (short.remaining, short.allowance, short.refreshed),
+            (500, 10, 0)
+        );
         assert_eq!(short.record(10, true), Ok(0));
         assert_eq!((short.remaining, short.allowance), (490, 0));
         assert_eq!(

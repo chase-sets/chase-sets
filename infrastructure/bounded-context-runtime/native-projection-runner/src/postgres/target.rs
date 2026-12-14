@@ -217,7 +217,9 @@ impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
         self.undo().await
     }
     async fn apply(&mut self, e: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
-        self.project(e, true, false).await.map(|(progress, _)| progress)
+        self.project(e, true, false)
+            .await
+            .map(|(progress, _)| progress)
     }
     async fn ledger(&mut self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
         self.guard()?;

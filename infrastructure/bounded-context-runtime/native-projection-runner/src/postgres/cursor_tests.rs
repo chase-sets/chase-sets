@@ -136,7 +136,16 @@ async fn allowance_caps_refreshes_and_an_unrefreshed_site_stays_pending() {
 
     let mut shared = store.handler(key, "event").with_allowance(0);
     shared.next_cursor().await.unwrap();
-    shared.save_cursor(Cursor { id: site.id, completed: false }, 0).await.unwrap();
+    shared
+        .save_cursor(
+            Cursor {
+                id: site.id,
+                completed: false,
+            },
+            0,
+        )
+        .await
+        .unwrap();
     assert_eq!(shared.refreshed(), 0);
     assert_eq!(
         shared.finish(),
