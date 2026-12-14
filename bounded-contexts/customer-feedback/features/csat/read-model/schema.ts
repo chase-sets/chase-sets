@@ -1,5 +1,5 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-import { rowLeaseTableSql } from "@chase-sets/event-core-postgres";
+import { rowLeaseTableSql } from "@chase-sets/event-core-postgres/row-lease";
 
 /** One row lease admits a single response retention batch at a time. */
 export const customerFeedbackRetentionLeaseTable = "customer_feedback_retention_leases";

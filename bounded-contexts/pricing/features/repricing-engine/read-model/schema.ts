@@ -1,6 +1,6 @@
 import { durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-store";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-import { rowLeaseTableSql } from "@chase-sets/event-core-postgres";
+import { rowLeaseTableSql } from "@chase-sets/event-core-postgres/row-lease";
 import { pricingListingOutcomeSchemaSql, pricingRepricingDigestSchemaSql } from "./migrations";
 
 /** One row lease per product admits a single repricing round at a time. */

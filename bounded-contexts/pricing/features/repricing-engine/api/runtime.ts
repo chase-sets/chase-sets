@@ -4,7 +4,8 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { withPgTransaction, withRowLease, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { moneyToCents } from "@chase-sets/primitives/money";

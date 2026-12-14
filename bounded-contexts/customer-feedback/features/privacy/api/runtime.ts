@@ -1,5 +1,6 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { tryWithRowLease, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { tryWithRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { createCsatInvitationRuntime } from "../../csat/api/runtime";
