@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 
 [features]
+# Cargo unifies serde_json's features across the host: the search backend's
+# float_roundtrip (and both backends' preserve_order) also apply to the category
+# runner here. The lockfile keeps the versions each runner's own parity proved,
+# and the category host cases run against this build.
 discovery-projections = ["dep:chase-sets-discovery-category-runner", "dep:chase-sets-discovery-search-runner", "dep:chase-sets-projection-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url"]
 
 [[bin]]
