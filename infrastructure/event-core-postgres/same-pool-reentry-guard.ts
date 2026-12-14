@@ -59,6 +59,18 @@ const orderingRuntime = "bounded-contexts/ordering/features/orders/api/runtime.t
  * instead of joining this list.
  */
 export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
+  {
+    sites: [
+      {
+        path: "bounded-contexts/checkout/features/cart/read-model/seller-options-readiness.db.test.ts",
+        function: "commitResetIndependently",
+      },
+      { path: "infrastructure/bounded-context-runtime/projection-groups.ts", function: "reset" },
+    ],
+    reason:
+      "Deliberate mutant: commit a Checkout reset independently so the rollback oracle observes the surviving rows.",
+    issue: reentryIssue,
+  },
   ...[
     { path: "bounded-contexts/marketplace/features/listing-evidence-policy/api/runtime.ts", function: "evaluate" },
     { path: listingRuntime, function: "discoverInventoryListingIds" },
@@ -235,7 +247,7 @@ function frameMatches(frame: string, site: SamePoolReentrySite): boolean {
   if (!frame.includes(`/${site.path}:`)) return false;
   if (!site.function) return true;
   const name = site.function.replace(/[$.*+?^()[\]{}|\\]/g, "\\$&");
-  return new RegExp(`\\bat (?:async )?(?:[\\w$<>]+\\.)*${name} \\(`).test(frame);
+  return new RegExp(`\\bat (?:async )?(?:[\\w$<>]+\\.)*${name}(?: \\[as [\\w$]+\\])? \\(`).test(frame);
 }
 
 type GuardedPool = object;

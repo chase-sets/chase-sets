@@ -165,6 +165,15 @@ describe("same-pool reentry guard", () => {
     );
   });
 
+  it("only permits the Checkout inner-commit mutant behind the reset alias", () => {
+    const stack = [
+      "    at Object.commitResetIndependently [as reset] (/repo/bounded-contexts/checkout/features/cart/read-model/seller-options-readiness.db.test.ts:2443:29)",
+      "    at reset (/repo/infrastructure/bounded-context-runtime/projection-groups.ts:1206:17)",
+    ].join("\n");
+    expect(samePoolReentryAllowed(stack)).toBe(true);
+    expect(samePoolReentryAllowed(stack.replace("commitResetIndependently", "otherReset"))).toBe(false);
+  });
+
   it("names every allowance with sites, a reason and the tracking issue", () => {
     for (const allowance of samePoolReentryAllowances) {
       expect(allowance.sites.length).toBeGreaterThan(0);
