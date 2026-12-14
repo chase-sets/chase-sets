@@ -127,7 +127,9 @@ fn support_draft(t: Pilot, reference: &str) -> Option<String> {
         return None;
     }
     let subject = crate::api::segment(&t.picks_mail_subject(reference).to_string());
-    Some(format!("mailto:support@chasesets.com?subject={subject}"))
+    let contact: serde_json::Value = serde_json::from_str(include_str!("../../support-contact.json")).ok()?;
+    let address = contact["address"].as_str()?;
+    Some(format!("mailto:{address}?subject={subject}"))
 }
 
 #[component(css = PickPage)]
