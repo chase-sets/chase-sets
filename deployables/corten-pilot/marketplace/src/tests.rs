@@ -545,7 +545,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "looker" => actor(&["orders.view"]),
             // The account's shipments, as a buyer and as the seller who sends them.
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
-            "pick_support" => actor(&["fulfillment.view","support.view"]),
+            "pick_support" => actor(&["fulfillment.view", "support.view","support.manage"]),
+            "pick_support_view" => actor(&["fulfillment.view", "support.view"]),
             // A seller who may see the shipments but not pack them.
             "tracker" => actor(&["fulfillment.view"]),
             // An account that may change its shipping addresses (`watcher` may only read them).
@@ -732,7 +733,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             vec![]
         };
         return Json(json!({
-            "orderCount":2, "quantity":3, "blockedCount":blocked.len(), "blocked":blocked, "nextCursor":null,
+            "orderCount":2, "quantity":3, "blockedCount":blocked.len(), "blocked":blocked, "nextCursor":null,"needsOwner":uri.query()==Some("cursor=scoped"),
             "items":[
                 {"recordId":"first","externalOrderReference":"SHOP-31","quantity":2},
                 {"recordId":"second","externalOrderReference":"SHOP-32","quantity":1}
@@ -9210,7 +9211,15 @@ async fn pick_list_retries_only_temporary_catch_up_and_keeps_the_selection() {
     );
     assert!(!broken.contains("channelOrder=") && !broken.contains("Getting your orders ready"));
     let (_, _, supported) = pilot.send(post(uri, "pick_support", "more=broken", false)).await;
-    assert!(supported.contains("channelOrder=SHOP-33") && supported.contains("Contact support"), "{supported}");
+    assert!(
+        supported.contains("mailto:support@chasesets.com?subject=Picking%20problem%20with%20order%20SHOP-33")
+            && supported.contains("Email support about order SHOP-33"),
+        "{supported}"
+    );
+    let (_, _, read_only) = pilot.send(post(uri, "pick_support_view", "more=broken", false)).await;
+    assert!(!read_only.contains("mailto:") && read_only.contains("Ask the account owner"), "{read_only}");
+    let (_, _, scoped) = pilot.send(post(uri, "shipper", "more=scoped", false)).await;
+    assert!(scoped.contains("Some orders need the account owner.") && !scoped.contains("SHOP-33"), "{scoped}");
     let (_, _, stale) = pilot.send(post(uri, "shipper", "more=stale", false)).await;
     assert!(stale.contains("Your ready orders have changed. Select again."), "{stale}");
     let (_, _, paused) = pilot.send(post(uri, "shipper", "more=waiting&retry=5", false)).await;

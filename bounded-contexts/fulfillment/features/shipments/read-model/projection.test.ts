@@ -38,7 +38,11 @@ describe("Fulfillment postage subject tenant projection", () => {
     ]);
     const summary = String(query.mock.calls[1]?.[0]);
     expect(summary).toContain("authority.channel_fulfillment_record_id=$1");
-    expect(summary).toContain("authority.status='resolved' AND authority.pick_summary IS NULL");
+    expect(
+      summary.match(
+        /authority.status='resolved' AND \(authority.pick_summary IS NULL OR authority.pick_summary \? 'repairFailedAt'\)/g,
+      ),
+    ).toHaveLength(2);
     expect(summary).not.toMatch(/shipTo|shipFrom/);
   });
 });

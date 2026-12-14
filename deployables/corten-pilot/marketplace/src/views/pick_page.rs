@@ -119,6 +119,19 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
     }
 }
 
+fn support_draft(t: Pilot, reference: &str) -> Option<String> {
+    if reference.is_empty()
+        || reference.len() > 128
+        || !reference.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+    {
+        return None;
+    }
+    let subject = crate::api::segment(&t.picks_mail_subject(reference).to_string());
+    let contact: serde_json::Value = serde_json::from_str(include_str!("../../support-contact.json")).ok()?;
+    let address = contact["address"].as_str()?;
+    Some(format!("mailto:{address}?subject={subject}"))
+}
+
 #[component(css = PickPage)]
 fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool) -> impl Render {
     let f = PickInput::FIELDS;
@@ -159,6 +172,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
                 }
             </div>
         </form>
+        if page.needs_owner { <p class={Warning}>{t.picks_needs_owner()}</p> }
         if !page.blocked.is_empty() {
             <section class={Panel}>
                 <h2>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:page.blocked_count})}</h2>
@@ -168,12 +182,8 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
                         if let Some(item) = &block.item_title { <p>{item}</p> }
                         if block.contact_support {
                             <p>{&block.reason}</p>
-                            if can_support {
-                                <a
-                                    href={url::SupportList{ask:crate::support_list::Ask{channel_order:Some(block.external_order_reference.clone()),..Default::default()}}}
-                                >
-                                    {t.picks_support()}
-                                </a>
+                            if let Some(draft) = can_support.then(||support_draft(t,&block.external_order_reference)).flatten() {
+                                <a href={&draft}>{t.picks_support(&block.external_order_reference)}</a>
                             } else {
                                 <p>{t.picks_ask_owner()}</p>
                             }
