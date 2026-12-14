@@ -325,12 +325,23 @@ describe("projection dispatch selection", () => {
     expect(() => collectWorkerRunners(runtime as never, { dispatches: [dispatches[1]!, dispatchOf(second)] })).toThrow(
       "handback required",
     );
-    for (const [projectionName, refused] of [
-      ["second", true],
-      ["third", false],
+    // One group never reaches two dispatchers on the operations path either.
+    expect(() =>
+      collectProjectionOperationRunners(runtime as never, {
+        dispatches: [dispatches[1]!, dispatchOf(second)],
+        controlPlane: createAlwaysLeasedControlPlane(),
+      }),
+    ).toThrow("handback required");
+    for (const [operationKind, projectionName, refused] of [
+      ["rebuild-projection-group", "second", true],
+      ["rebuild-projection-group", "third", false],
+      // A context rebuild touches both dispatched groups and refuses once, before any reset.
+      ["rebuild-context", "third", true],
+      ["retry-blocked-stream", "second", true],
+      ["retry-blocked-stream", "third", false],
     ] as const) {
       const operation = createClaimedOperationRecord({
-        operationKind: "rebuild-projection-group",
+        operationKind,
         projectionKey: `${projectionName}:catalog:v1`,
         streamId: "item-1",
       });
@@ -348,8 +359,9 @@ describe("projection dispatch selection", () => {
       );
       // A dispatched group is refused before the operation records progress; an
       // undispatched one passes the guard as before.
-      expect(error instanceof Error && error.message.includes("handback required"), projectionName).toBe(refused);
-      expect(recordProjectionOperationProgress.mock.calls.length, projectionName).toBe(refused ? 0 : 1);
+      const label = `${operationKind} ${projectionName}`;
+      expect(error instanceof Error && error.message.includes("handback required"), label).toBe(refused);
+      expect(recordProjectionOperationProgress.mock.calls.length, label).toBe(refused ? 0 : 1);
     }
   });
 

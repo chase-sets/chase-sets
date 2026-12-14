@@ -1121,8 +1121,10 @@ describe("platform-worker category host wiring", () => {
     const wakes = calls.get("createProjectionWakeSchedulerRunners");
     expect(wakes).toHaveLength(1);
     expect(passesDispatches(wakes![0]!, "nativeWakeDispatches")).toBe(true);
-    expect(flat).toContain(
-      "const nativeWakeDispatches = nativeDispatches.filter((dispatch) => projectionWakeSchedulerProjectionGroups.includes(dispatch.group), );",
+    // Selected by name, never identity, so a cloned group list still refuses.
+    // Compared without whitespace, so formatting alone never breaks it.
+    expect(mainSource.replace(/\s+/gu, "")).toContain(
+      "constnativeWakeDispatches=nativeDispatches.filter((dispatch)=>projectionWakeSchedulerProjectionGroups.some((group)=>group.targetContextName===dispatch.binding.targetContextName&&group.projectionName===dispatch.binding.projectionName",
     );
     expect(calls.get("startProjectionDispatchPump")).toHaveLength(1);
   });

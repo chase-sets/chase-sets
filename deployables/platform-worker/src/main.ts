@@ -503,9 +503,14 @@ if (projectionWakeDisabledProjectionKeys.size > 0) {
     ),
   });
 }
-// A wake-disabled group has no wake runner to hand over.
+// A wake-disabled group has no wake runner to hand over. Select by name, so a
+// same-named group of another identity still reaches assertBound and refuses.
 const nativeWakeDispatches = nativeDispatches.filter((dispatch) =>
-  projectionWakeSchedulerProjectionGroups.includes(dispatch.group),
+  projectionWakeSchedulerProjectionGroups.some(
+    (group) =>
+      group.targetContextName === dispatch.binding.targetContextName &&
+      group.projectionName === dispatch.binding.projectionName,
+  ),
 );
 const projectionWakeRunners = config.projectionWakeScheduler.enabled
   ? createProjectionWakeSchedulerRunners({

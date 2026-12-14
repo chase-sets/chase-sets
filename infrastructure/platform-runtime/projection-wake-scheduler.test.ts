@@ -165,6 +165,52 @@ function selectedProjection(
 }
 
 describe("delegated projection wakes", () => {
+  it("routes each group's wakes to its own dispatcher and refuses one group dispatched twice", async () => {
+    const f = selectedProjection();
+    const original = f.group.subscriptionRunners[0]!;
+    const sibling: ContextProjectionGroup = {
+      ...f.group,
+      projectionName: "checkout-sibling",
+      subscriptionRunners: [
+        { ...original, projectionName: "checkout-sibling", checkpointKey: "checkout-sibling:checkout:v1" },
+      ],
+    };
+    const siblingDispatch = {
+      group: sibling,
+      binding: { sourceContextName: "checkout", targetContextName: "checkout", projectionName: "checkout-sibling" },
+      assertBound: vi.fn(),
+      pass: vi.fn(async () => {
+        throw new ProjectionDispatchBusyError();
+      }),
+      track: <T>(start: () => Promise<T>) => start(),
+    } as unknown as ProjectionDispatch;
+    const lane = (intent: ProjectionWakeIntentRecord, dispatches: readonly ProjectionDispatch[]) =>
+      createProjectionWakeSchedulerRunners({
+        workerId: "worker-a",
+        controlPlane: recordingControlPlane().controlPlane,
+        projectionGroups: [f.group, sibling],
+        dispatches,
+        workSignalStore: recordingSchedulerStore([intent]).store,
+        lanes: [{ lane: "hot", runnerCount: 1 }],
+        maxClaimsPerRun: 1,
+        claimTtlMs: 3000,
+        now: () => NOW,
+      })[0]!;
+    expect(() => lane(claimedIntent(), [f.dispatch, f.dispatch])).toThrow("handback");
+    await lane(
+      claimedIntent({
+        requiredPosition: 10n,
+        projectionName: "checkout-sibling",
+        checkpointKey: "checkout-sibling:checkout:v1",
+      }),
+      [f.dispatch, siblingDispatch],
+    ).runOnce();
+    expect(siblingDispatch.pass).toHaveBeenCalledTimes(1);
+    expect(f.port.run).not.toHaveBeenCalled();
+    await lane(claimedIntent({ requiredPosition: 10n }), [f.dispatch, siblingDispatch]).runOnce();
+    expect(f.port.run).toHaveBeenCalledTimes(1);
+    expect(siblingDispatch.pass).toHaveBeenCalledTimes(1);
+  });
   it("requires one exact mounted roster and immutable handler set", async () => {
     const { group, binding, host, fingerprint, port, publish, dispatch } = selectedProjection();
     expect(dispatch.fingerprint).toBe(fingerprint);
