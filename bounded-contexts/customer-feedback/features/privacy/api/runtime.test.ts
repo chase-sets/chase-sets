@@ -87,12 +87,20 @@ describe("Customer Feedback retention runtime", () => {
     ).rejects.toThrow("already running");
     expect(concurrent.query).toHaveBeenCalledOnce();
     expect(concurrent.connect).not.toHaveBeenCalled();
-    // Only the run writes check out a client, each for one fenced transaction that it releases.
-    expect(active.connect).toHaveBeenCalledTimes(2);
-    expect(active.release).toHaveBeenCalledTimes(2);
+    // The two run writes and the candidate read, whose parentheses keep it from counting as a plain read, each
+    // check out a client for one fenced transaction that they release; the parenthesis-free cursor read does not.
+    expect(active.connect).toHaveBeenCalledTimes(3);
+    expect(active.release).toHaveBeenCalledTimes(3);
     const statements = active.statements();
+    const candidatesRead = statements.findIndex((sql) => sql.startsWith("SELECT invitation_id, privacy_hold"));
+    expect(statements[candidatesRead - 1]).toBe("BEGIN");
+    expect(statements[statements.findIndex((sql) => sql.startsWith("SELECT cursor_invitation_id")) - 1]).not.toBe(
+      "BEGIN",
+    );
     const confirm = statements.findIndex((sql) => sql.startsWith("UPDATE customer_feedback_retention_leases"));
     expect(confirm).toBeGreaterThan(-1);
+    // Confirmation also probes the previous release's session lock key before the redaction.
+    expect(statements[confirm + 1]).toContain("pg_try_advisory_xact_lock_shared");
     expect(confirm).toBeLessThan(
       statements.findIndex((sql) => sql.startsWith("UPDATE customer_feedback_retention_runs")),
     );

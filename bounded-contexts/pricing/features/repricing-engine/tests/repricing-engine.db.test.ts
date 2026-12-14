@@ -1032,7 +1032,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     expect(await productLeases(pool, leaseKey)).toEqual([]);
   });
 
-  it("refuses a round while a round of the previous release holds the product's session lock", async () => {
+  it("requeues a round admitted while a previous-release round holds the product's session lock and runs that trigger after", async () => {
     const pool = pools.pricing;
     const { syntheticProduct, leaseKey } = await seedMarketRound(pool, "legacy_holder");
     const runtime = createRepricingEngineRuntime({
@@ -1041,26 +1041,39 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       db: pool,
     });
     const blockedGateway = gateway(() => "applied");
+    const jobId = "repricing-evaluation:evt_synthetic_legacy_blocked";
     const legacy = await pool.connect();
     try {
       await legacy.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [leaseKey]);
-      await runtime.enqueueMarketPriceSignal({ ...signal("evt_synthetic_legacy_blocked"), ...syntheticProduct });
-      await expect(
-        runtime.processNextEvaluationJob({
+      expect(
+        await runtime.enqueueMarketPriceSignal({ ...signal("evt_synthetic_legacy_blocked"), ...syntheticProduct }),
+      ).toBe(true);
+      expect(
+        await runtime.processNextEvaluationJob({
           claimOwnerId: "worker:synthetic-legacy-blocked",
           claimTtlMs: 30_000,
           marketplaceGatewayForAccount: () => blockedGateway,
         }),
-      ).rejects.toThrow("session advisory lock holder");
+      ).toBe(0);
       expect(blockedGateway.calls).toEqual([]);
       expect(blockedGateway.pauseCalls).toEqual([]);
       expect(await evaluationFacts(pool)).toEqual([]);
       expect(await productLeases(pool, leaseKey)).toEqual([]);
+      // The trigger is queued again with backoff, not failed, so re-enqueueing it is still a duplicate.
+      expect(await evaluationJobs(pool)).toEqual([
+        expect.objectContaining({ job_id: jobId, status: "queued", claim_owner_id: null, attempt_count: 1 }),
+      ]);
+      expect(
+        await runtime.enqueueMarketPriceSignal({ ...signal("evt_synthetic_legacy_blocked"), ...syntheticProduct }),
+      ).toBe(false);
       await legacy.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [leaseKey]);
     } finally {
       legacy.release();
     }
-    await runtime.enqueueMarketPriceSignal({ ...signal("evt_synthetic_legacy_after"), ...syntheticProduct });
+    // Skip the remaining backoff rather than sleep through it.
+    await pool.query("UPDATE pricing_repricing_evaluation_jobs SET next_eligible_at = now() WHERE job_id = $1", [
+      jobId,
+    ]);
     const admittedGateway = gateway(() => "applied");
     expect(
       await runtime.processNextEvaluationJob({
@@ -1070,6 +1083,14 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       }),
     ).toBe(1);
     expect(admittedGateway.calls).toHaveLength(1);
+    expect(
+      (await evaluationFacts(pool)).map(
+        ({ payload }) => (payload as RepricingPolicyEvaluatedEvent["data"]).trigger.eventId,
+      ),
+    ).toEqual(["evt_synthetic_legacy_blocked"]);
+    expect(await evaluationJobs(pool)).toEqual([
+      expect.objectContaining({ job_id: jobId, status: "completed", attempt_count: 2 }),
+    ]);
   });
 
   it("rejects a native 100 ms claim that expires before progress acquisition without taking the product lease", async ({

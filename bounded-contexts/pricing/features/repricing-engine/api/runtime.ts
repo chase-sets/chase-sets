@@ -5,7 +5,7 @@ import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-s
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
-import { RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
+import { RowLeaseContendedError, RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { moneyToCents } from "@chase-sets/primitives/money";
@@ -405,6 +405,20 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       result.spiralBreakerTrips.forEach((trip) => input.onSpiralBreakerTrip?.(trip));
       return 1;
     } catch (error) {
+      if (error instanceof ProductRoundAdmissionContended) {
+        // Nothing was written, so the same trigger returns to the queue with the store's retry backoff instead of
+        // failing; enqueue dedupes by trigger, so failing it would drop the trigger for good. An unreleased claim
+        // expires and the job is claimed again, so contention never marks it failed.
+        const released = await jobStore
+          .releaseClaim({
+            jobId: claimed.jobId,
+            claimOwnerId: input.claimOwnerId,
+            progress: { ...progress, phase: "queued" },
+          })
+          .catch(() => false);
+        if (released) return 0;
+        throw error.contention;
+      }
       try {
         requireClaim(
           await jobStore.fail({
@@ -462,9 +476,14 @@ async function executeProductRound(
       await afterAdmission();
       // Every round write commits only while this round still owns the lease. Fenced transactions also refuse
       // while a previous-release round visibly holds the product's session lock (best effort, not exclusion; see
-      // legacySessionLockKey), and this empty one does so before any effect.
+      // legacySessionLockKey), and this empty one does so before any write or Marketplace call.
       const db = lease.fencedPool(deps.db);
-      await withPgTransaction(db, async () => undefined);
+      try {
+        await withPgTransaction(db, async () => undefined);
+      } catch (error) {
+        if (error instanceof RowLeaseContendedError) throw new ProductRoundAdmissionContended(error);
+        throw error;
+      }
       const throwIfLeaseLost = () => {
         input.throwIfLeaseLost?.();
         lease.throwIfLost();
@@ -1031,6 +1050,14 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /** Carries a lease confirmation failure, transient or not, past the Marketplace command error handling. */
+/** A previous-release round visibly held the product's session lock when this round was admitted, before any write. */
+class ProductRoundAdmissionContended extends Error {
+  constructor(readonly contention: RowLeaseContendedError) {
+    super(contention.message);
+    this.name = "ProductRoundAdmissionContended";
+  }
+}
+
 class LeaseConfirmationFailure extends Error {
   constructor(readonly failure: unknown) {
     super("Product round lease confirmation failed.");
