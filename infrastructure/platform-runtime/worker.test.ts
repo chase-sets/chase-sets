@@ -263,20 +263,24 @@ describe("native projection transport", () => {
     const databases = { catalog: named("catalog"), discovery: named("discovery"), control: named("control") };
     const on = categoryHostFingerprint({ build: "0123abc", binding, databases, setting: "aliases=on" });
     // The prefix and suffix the native host's own fingerprint test pins for search.
-    expect(on.startsWith(
-      "fingerprint v1 build=0123abc source=catalog target=discovery " +
-        "subscription=discovery.catalog-search-projection@9 " +
-        "projection=discovery-search-item-projection@2 " +
-        "checkpoint=discovery-search-item-projection:catalog:v9 " +
-        "lease=projection-group:discovery.discovery-search-item-projection " +
-        "events=catalog.blueprint.created,",
-    )).toBe(true);
-    expect(on.endsWith(
-      ",catalog.reference-record.revised aliases=on " +
-        "catalog=catalog_db.catalog.catalog_role@localhost:5433 " +
-        "discovery=discovery_db.discovery.discovery_role@localhost:5433 " +
-        "control=control_db.control.control_role@localhost:5433\n",
-    )).toBe(true);
+    expect(
+      on.startsWith(
+        "fingerprint v1 build=0123abc source=catalog target=discovery " +
+          "subscription=discovery.catalog-search-projection@9 " +
+          "projection=discovery-search-item-projection@2 " +
+          "checkpoint=discovery-search-item-projection:catalog:v9 " +
+          "lease=projection-group:discovery.discovery-search-item-projection " +
+          "events=catalog.blueprint.created,",
+      ),
+    ).toBe(true);
+    expect(
+      on.endsWith(
+        ",catalog.reference-record.revised aliases=on " +
+          "catalog=catalog_db.catalog.catalog_role@localhost:5433 " +
+          "discovery=discovery_db.discovery.discovery_role@localhost:5433 " +
+          "control=control_db.control.control_role@localhost:5433\n",
+      ),
+    ).toBe(true);
     expect(categoryHostFingerprint({ build: "0123abc", binding, databases, setting: "aliases=off" })).toBe(
       on.replace(" aliases=on ", " aliases=off "),
     );
