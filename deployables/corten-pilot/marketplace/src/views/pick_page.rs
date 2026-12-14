@@ -12,7 +12,7 @@ use super::{DEFAULT_PRODUCT_IMAGE, on_marketplace};
 use crate::{
     app::url,
     picks::{List, PickInput, Ready, Row, Screen},
-    text::Pilot,
+    text::{Pilot, pilot},
 };
 
 #[derive(Id)]
@@ -126,9 +126,9 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
     let f = PickInput::FIELDS;
     html! {
         <form method="post" action={url::PickList} data-patch class={Panel}>
-            <h2>{t.picks_ready_summary(&page.order_count.to_string(),&page.quantity.to_string())}</h2>
+            <h2>{t.picks_ready_summary(pilot::PicksReadySummary{orders:page.order_count,units:page.quantity})}</h2>
             if !input.order.is_empty() {
-                <p>{t.picks_summary(t.picks_selected(),&input.order.len().to_string())}</p>
+                <p>{t.picks_summary(pilot::PicksSummary{label:t.picks_selected(),value:input.order.len()})}</p>
                 for id in &input.order { <input type="hidden" name={f.order} value={id}> }
             }
             if page.items.is_empty() {
@@ -139,7 +139,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
                     <label class={Choice}>
                         <input type="checkbox" name={f.order} value={&order.record_id} checked>
                         <span>{t.picks_order()}" "{&order.external_order_reference}</span>
-                        <strong>{t.picks_summary(t.picks_units(),&order.quantity.to_string())}</strong>
+                        <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_units(),value:order.quantity})}</strong>
                     </label>
                 }
             }
@@ -163,7 +163,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput) -> impl Render {
         </form>
         if !page.blocked.is_empty() {
             <section class={Panel}>
-                <h2>{t.picks_summary(t.picks_fix(),&page.blocked_count.to_string())}</h2>
+                <h2>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:page.blocked_count})}</h2>
                 for block in &page.blocked {
                     <div class={Warning}>
                         <strong>{t.picks_order()}" "{&block.external_order_reference}</strong>
@@ -208,11 +208,15 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
         <div class={Panel}>
             <strong role="status">{progress}</strong>
             <div class={Summary}>
-                <span>{t.picks_summary(t.picks_orders(),&list.order_count.to_string())}</span>
-                <span>{t.picks_summary(t.picks_packages(),&list.package_count.to_string())}</span>
-                <strong>{t.picks_progress_summary(&list.picked_quantity.to_string(),&list.quantity.to_string())}</strong>
-                <strong>{t.picks_summary(t.picks_missing(),&list.shortage_quantity.to_string())}</strong>
-                if list.blocked_count > 0 { <strong>{t.picks_summary(t.picks_fix(),&list.blocked_count.to_string())}</strong> }
+                <span>{t.picks_summary(pilot::PicksSummary{label:t.picks_orders(),value:list.order_count})}</span>
+                <span>{t.picks_summary(pilot::PicksSummary{label:t.picks_packages(),value:list.package_count})}</span>
+                <strong>
+                    {t.picks_progress_summary(pilot::PicksProgressSummary{picked:list.picked_quantity,total:list.quantity})}
+                </strong>
+                <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_missing(),value:list.shortage_quantity})}</strong>
+                if list.blocked_count > 0 {
+                    <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:list.blocked_count})}</strong>
+                }
             </div>
             <progress
                 class={Progress {size:ProgressSize::Md,tone}}
@@ -256,7 +260,11 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             if visible.is_empty() { <p role="status">{t.picks_none()}</p> }
             for row in hidden {
                 <input type="hidden" name={f.row} value={&row.row_id}>
-                <input type="hidden" name={f.label} value={t.picks_variant(&row.item_title,&row.sku).to_string()}>
+                <input
+                    type="hidden"
+                    name={f.label}
+                    value={t.picks_variant(pilot::PicksVariant{first:&row.item_title,second:&row.sku}).to_string()}
+                >
                 <input type="hidden" name={f.picked} value={row.picked_quantity.to_string()}>
                 <input type="hidden" name={f.missing} value={row.shortage_quantity.to_string()}>
             }
@@ -270,9 +278,9 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                                 alt=""
                                 loading="lazy"
                             >
-                            <strong>{t.picks_shelf(&row.location_code,&row.bin)}</strong>
+                            <strong>{t.picks_shelf(pilot::PicksShelf{location:&row.location_code,bin:&row.bin})}</strong>
                             <Identity t={t} row={row} />
-                            <strong>{t.picks_summary(t.picks_needed(),&row.quantity.to_string())}</strong>
+                            <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_needed(),value:row.quantity})}</strong>
                             <Counts t={t} row={row} />
                         </article>
                     }
@@ -291,7 +299,9 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                         <tbody>
                             for row in visible {
                                 <tr>
-                                    <th scope="row">{t.picks_shelf(&row.location_code,&row.bin)}</th>
+                                    <th scope="row">
+                                        {t.picks_shelf(pilot::PicksShelf{location:&row.location_code,bin:&row.bin})}
+                                    </th>
                                     <td><Identity t={t} row={row} /></td>
                                     <td>
                                         <CellLabel>{t.picks_needed()}</CellLabel>
@@ -320,7 +330,7 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
         .printing
         .iter()
         .chain(row.language.iter())
-        .fold(row.condition.clone(), |first, second| t.picks_variant(&first, second).to_string());
+        .fold(row.condition.clone(), |first, second| t.picks_variant(pilot::PicksVariant { first, second }).to_string());
     let f = PickInput::FIELDS;
     html! {
         <div class={Field}>
@@ -345,7 +355,7 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
             } else {
                 for allocation in &row.allocations {
                     <span>
-                        {t.picks_allocation(&allocation.external_order_reference,&allocation.package_number.to_string(),&allocation.quantity.to_string())}
+                        {t.picks_allocation(pilot::PicksAllocation{order:&allocation.external_order_reference,package:allocation.package_number,quantity:allocation.quantity})}
                     </span>
                 }
             }
@@ -357,7 +367,7 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
 fn Counts<'a>(t: Pilot, row: &'a Row) -> impl Render {
     let f = PickInput::FIELDS;
     let (picked, missing, warning) = refs();
-    let item = t.picks_variant(&row.item_title, &row.sku).to_string();
+    let item = t.picks_variant(pilot::PicksVariant { first: &row.item_title, second: &row.sku }).to_string();
     html! {
         <div class={Field}>
             <input type="hidden" name={f.row} value={&row.row_id}>
@@ -370,7 +380,7 @@ fn Counts<'a>(t: Pilot, row: &'a Row) -> impl Render {
                         class={Input {}}
                         type="number"
                         name={f.picked}
-                        aria-label={t.picks_for_item(t.picks_picked(),&item).to_string()}
+                        aria-label={t.picks_for_item(pilot::PicksForItem{field:t.picks_picked(),item:&item}).to_string()}
                         value={row.picked_quantity.to_string()}
                         min="0"
                         max={row.quantity.to_string()}
@@ -385,7 +395,7 @@ fn Counts<'a>(t: Pilot, row: &'a Row) -> impl Render {
                         class={Input {}}
                         type="number"
                         name={f.missing}
-                        aria-label={t.picks_for_item(t.picks_missing(),&item).to_string()}
+                        aria-label={t.picks_for_item(pilot::PicksForItem{field:t.picks_missing(),item:&item}).to_string()}
                         value={row.shortage_quantity.to_string()}
                         min={row.refused_quantity.to_string()}
                         max={row.quantity.to_string()}
