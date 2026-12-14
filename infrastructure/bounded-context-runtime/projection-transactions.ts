@@ -15,8 +15,10 @@ import {
 import { runOutsideSamePoolGuard } from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 
 const projectionDbContext = new AsyncLocalStorage<PgQueryable>();
-type BackendReleaseWork = (retrying: boolean) => Promise<void>;
+type BackendReleaseWork = Readonly<{ key: string; run: (retrying: boolean) => Promise<void> }>;
 const projectionBackendReleaseWork = new AsyncLocalStorage<BackendReleaseWork[]>();
+// Each distinct key gets one retry, so the bound grows with the distinct conflicts a projection meets.
+const MAX_PROJECTION_BACKEND_RELEASE_RETRIES = 64;
 
 const DEFAULT_PROJECTION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS = 15_000;
 const DEFAULT_PROJECTION_TRANSACTION_TIMEOUT_MS = 30_000;
@@ -40,10 +42,10 @@ export function createProjectionAwarePool<TPool extends PgTransactionalPool>(poo
     get(target, property, receiver) {
       if (property === "independentConnectionPool") return target.independentConnectionPool ?? target;
       if (property === "deferUntilBackendReleased") {
-        return (work: BackendReleaseWork) => {
+        return (key: string, run: BackendReleaseWork["run"]) => {
           const pending = projectionDbContext.getStore() && projectionBackendReleaseWork.getStore();
           if (!pending) return false;
-          pending.push(work);
+          pending.push({ key, run });
           return true;
         };
       }
@@ -72,7 +74,8 @@ export function runInProjectionDbContext<T>(db: PgQueryable, work: () => T): T {
 
 /**
  * Work deferred through a projection-aware pool's `deferUntilBackendReleased` runs after this transaction ends and
- * releases its backend. If the transaction rolled back, it then runs once more with the deferred work settled.
+ * releases its backend. If the transaction rolled back, it runs again once for each deferred key it has not already
+ * retried, so a projection that writes several items can settle each item's conflict in turn.
  */
 export async function withProjectionTransaction<T>(
   pool: PgTransactionalPool,
@@ -81,7 +84,8 @@ export async function withProjectionTransaction<T>(
   telemetry: ProjectionTransactionTelemetry = {},
   control: ProjectionTransactionControl = {},
 ): Promise<T> {
-  for (let attempt = 0; ; attempt += 1) {
+  const retried = new Set<string>();
+  for (;;) {
     const deferred: BackendReleaseWork[] = [];
     let result: T;
     try {
@@ -90,12 +94,17 @@ export async function withProjectionTransaction<T>(
       );
     } catch (error) {
       if (!deferred.length || control.abortSignal?.aborted) throw error;
-      const retrying = attempt === 0;
-      for (const release of deferred) await release(retrying);
+      let retrying = false;
+      for (const release of deferred) {
+        const fresh = !retried.has(release.key) && retried.size < MAX_PROJECTION_BACKEND_RELEASE_RETRIES;
+        if (fresh) retried.add(release.key);
+        retrying ||= fresh;
+        await release.run(fresh);
+      }
       if (!retrying) throw error;
       continue;
     }
-    for (const release of deferred) await release(false);
+    for (const release of deferred) await release.run(false);
     return result;
   }
 }

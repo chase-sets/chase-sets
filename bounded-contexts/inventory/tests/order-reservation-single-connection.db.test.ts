@@ -40,6 +40,7 @@ const names = ["inventory", "marketplace", "ordering"] as const;
 const consumer = { storeId: "synthetic-pricing-consumer", incarnation: "synthetic-order-reservation" };
 const accountId = "acc_synthetic_seller";
 const itemId = "inv_synthetic_order";
+const secondItemId = "inv_synthetic_order_second";
 const context: EventStoreContext = {
   tenantId: "tnt_synthetic",
   audit: { performedByUserId: "usr_synthetic", forAccountId: accountId },
@@ -78,7 +79,7 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
     if (pools) await closeMultiContextTestPools(pools);
   });
 
-  async function createProjectedItem() {
+  async function createProjectedItems(itemIds: readonly string[]) {
     const services = createInventoryServices(pools.inventory, { stockReservationConsumerPool: pools.marketplace });
     await services.storageLocations.commandHandler({
       streamId: "inventory.storage-location-loc_synthetic_order",
@@ -99,22 +100,23 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
         },
       },
     });
-    await services.items.commandHandler({
-      streamId: `inventory.item-${itemId}`,
-      command: {
-        type: "CreateInventoryItem",
-        itemId: itemId as never,
-        accountId,
-        catalogItemId: "cat_synthetic_order",
-        productId: "cat_synthetic_order::" as never,
-        selectedOptions: [],
-        storageLocationId: "loc_synthetic_order",
-        totalQuantity: 5,
-        acquisitionOccurrence: { kind: "unknown" },
-        commandOccurredAt: "2026-12-14T12:00:00.000Z",
-      },
-      context,
-    });
+    for (const itemId of itemIds)
+      await services.items.commandHandler({
+        streamId: `inventory.item-${itemId}`,
+        command: {
+          type: "CreateInventoryItem",
+          itemId: itemId as never,
+          accountId,
+          catalogItemId: "cat_synthetic_order",
+          productId: "cat_synthetic_order::" as never,
+          selectedOptions: [],
+          storageLocationId: "loc_synthetic_order",
+          totalQuantity: 5,
+          acquisitionOccurrence: { kind: "unknown" },
+          commandOccurredAt: "2026-12-14T12:00:00.000Z",
+        },
+        context,
+      });
     await drainContextRuntime(
       {
         subscriptionRunners: resolveModuleSubscriptions([
@@ -132,7 +134,7 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
   }
 
   /** An open Pricing decision on this seller's stock predicate, as a repricing evaluation leaves it. */
-  async function openStockPredicateDecision() {
+  async function openStockPredicateDecision(itemId: string) {
     const key = ownerPredicateKey("repricing-stock", accountId, itemId);
     const requestId = `synthetic-${randomUUID()}`;
     const target = { sellerAccountId: accountId, fixture: "synthetic-stock-decision" };
@@ -173,9 +175,10 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
     };
   }
 
-  it("aborts an open stock predicate decision and confirms the reservation without a second connection", async () => {
-    await createProjectedItem();
-    const decision = await openStockPredicateDecision();
+  async function reserveThroughSingleConnectionWorker(itemIds: readonly string[]) {
+    await createProjectedItems(itemIds);
+    const decisions = [];
+    for (const itemId of itemIds) decisions.push(await openStockPredicateDecision(itemId));
     single = createPgPool(inventoryUrl, { max: 1, connectionTimeoutMillis: 3_000 });
     // The worker host wraps each context pool this way before building its services.
     const services = createInventoryServices(createProjectionAwarePool(single), {
@@ -185,10 +188,15 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
       (candidate) => candidate.subscriptionName === "inventory.order-reservation-workflow",
     );
     expect(subscription).toBeDefined();
-    const reservationRequestId = "rsv_synthetic_single";
+    const reservationRequestIds = itemIds.map((_, index) => `rsv_synthetic_single_${index}`);
     const order: OrderingOrderCreatedPayload = {
       orderId: "ord_synthetic_single",
-      reservationRequests: [{ reservationRequestId, inventoryItemId: itemId, sellerAccountId: accountId, quantity: 1 }],
+      reservationRequests: itemIds.map((inventoryItemId, index) => ({
+        reservationRequestId: reservationRequestIds[index]!,
+        inventoryItemId,
+        sellerAccountId: accountId,
+        quantity: 1,
+      })),
     };
     await createPostgresEventStore({ pool: pools.ordering }).appendToStream({
       streamId: "ordering.order-ord_synthetic_single",
@@ -205,12 +213,21 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
       "SELECT status, error_message FROM event_subscription_applications WHERE event_type = 'ordering.order.created'",
     );
     expect(applications.rows).toEqual([{ status: "applied", error_message: null }]);
-    expect(await decision.status()).toBe("ABORTED");
-    expect((await services.reservations.getReservationState(reservationRequestId)).status).toBe("confirmed");
-    const invalidation = await pools.inventory.query<{ status: string }>(
-      "SELECT status FROM event_owner_stream_invalidations WHERE owner_stream_id = $1",
-      [decision.key],
+    for (const decision of decisions) expect(await decision.status()).toBe("ABORTED");
+    for (const reservationRequestId of reservationRequestIds)
+      expect((await services.reservations.getReservationState(reservationRequestId)).status).toBe("confirmed");
+    const invalidations = await pools.inventory.query<{ status: string }>(
+      "SELECT status FROM event_owner_stream_invalidations WHERE owner_stream_id = ANY($1::text[])",
+      [decisions.map((decision) => decision.key)],
     );
-    expect(invalidation.rows).toEqual([{ status: "APPLIED" }]);
+    expect(invalidations.rows).toEqual(decisions.map(() => ({ status: "APPLIED" })));
+  }
+
+  it("aborts an open stock predicate decision and confirms the reservation without a second connection", async () => {
+    await reserveThroughSingleConnectionWorker([itemId]);
+  });
+
+  it("settles each item's open stock predicate decision in a multi-item order", async () => {
+    await reserveThroughSingleConnectionWorker([itemId, secondItemId]);
   });
 });

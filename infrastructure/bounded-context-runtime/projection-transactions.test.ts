@@ -318,7 +318,7 @@ describe("projection transactions", () => {
         runInProjectionDbContext(client, async () => {
           attempts += 1;
           if (attempts > 1) return "applied";
-          const accepted = projectionAwarePool.deferUntilBackendReleased?.(async (retrying) => {
+          const accepted = projectionAwarePool.deferUntilBackendReleased?.("predicate-a", async (retrying) => {
             deferred.push(retrying);
             calls.push({ sql: "DEFERRED", values: undefined });
           });
@@ -346,7 +346,7 @@ describe("projection transactions", () => {
     await expect(
       withProjectionTransaction(pool, undefined, (client) =>
         runInProjectionDbContext(client, async () => {
-          projectionAwarePool.deferUntilBackendReleased?.(async (retrying) => {
+          projectionAwarePool.deferUntilBackendReleased?.("predicate-a", async (retrying) => {
             deferred.push(retrying);
           });
           throw new Error("settlement pending");
@@ -357,13 +357,40 @@ describe("projection transactions", () => {
     expect(deferred).toEqual([true, false]);
   });
 
+  it("retries once for each distinct deferred key, as a multi-item projection meets them", async () => {
+    const { pool } = createRecordingPool();
+    const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
+    const settled = new Set<string>();
+    const deferred: string[] = [];
+
+    await expect(
+      withProjectionTransaction(pool, undefined, (client) =>
+        runInProjectionDbContext(client, async () => {
+          for (const key of ["predicate-a", "predicate-b"]) {
+            if (settled.has(key)) continue;
+            projectionAwarePool.deferUntilBackendReleased?.(key, async (retrying) => {
+              deferred.push(`${key}:${retrying}`);
+              settled.add(key);
+            });
+            throw new Error("settlement pending");
+          }
+          return "applied";
+        }),
+      ),
+    ).resolves.toBe("applied");
+
+    expect(deferred).toEqual(["predicate-a:true", "predicate-b:true"]);
+  });
+
   it("refuses deferred work outside an enclosing projection transaction", async () => {
     const { pool } = createRecordingPool();
     const projectionAwarePool: PgTransactionalPool = createProjectionAwarePool(pool);
     const work = vi.fn(async () => undefined);
 
-    expect(projectionAwarePool.deferUntilBackendReleased?.(work)).toBe(false);
-    expect(runInProjectionDbContext(pool, () => projectionAwarePool.deferUntilBackendReleased?.(work))).toBe(false);
+    expect(projectionAwarePool.deferUntilBackendReleased?.("predicate-a", work)).toBe(false);
+    expect(
+      runInProjectionDbContext(pool, () => projectionAwarePool.deferUntilBackendReleased?.("predicate-a", work)),
+    ).toBe(false);
     expect(work).not.toHaveBeenCalled();
   });
 });

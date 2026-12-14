@@ -89,7 +89,8 @@ export async function withOwnerPredicateWrite<T>(
       };
       // An enclosing transaction still holds the owner's backend, which is the only one on a size-1
       // transaction pool. Close after it rolls back and releases that backend; it then retries the write.
-      if (ownerPool.deferUntilBackendReleased?.(close)) throw pendingOriginalTerminalSettlement();
+      if (ownerPool.deferUntilBackendReleased?.(JSON.stringify(error.keys), close))
+        throw pendingOriginalTerminalSettlement();
       await close(drive);
     }
   }
