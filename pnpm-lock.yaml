@@ -1873,6 +1873,9 @@ importers:
       '@chase-sets/catalog-seed':
         specifier: workspace:*
         version: link:../../contracts/catalog-seed
+      '@chase-sets/channels':
+        specifier: workspace:*
+        version: link:../../bounded-contexts/channels
       '@chase-sets/checkout':
         specifier: workspace:*
         version: link:../../bounded-contexts/checkout

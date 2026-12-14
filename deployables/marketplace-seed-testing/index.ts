@@ -10,6 +10,7 @@ import {
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { afterAll, beforeAll, beforeEach, describe } from "vitest";
 import { module as catalogModule } from "@chase-sets/catalog";
+import { module as channelsModule } from "@chase-sets/channels";
 import { module as checkoutModule } from "@chase-sets/checkout";
 import { module as collectionsModule } from "@chase-sets/collections";
 import { module as commercialTermsModule } from "@chase-sets/commercial-terms";
@@ -31,6 +32,7 @@ import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-
 
 export const marketplaceSeedContextNames = [
   "catalog",
+  "channels",
   "checkout",
   "collections",
   "commercial-terms",
@@ -153,14 +155,24 @@ export function createMarketplaceSeedRuntime(
   const pricingHostPorts: PricingHostPorts = {
     commercialTermsResolver,
     channelConnectionIdentityReader: {
-      // This host has no Channels database. The unmistakably synthetic reader
-      // keeps seed construction explicit and can never alias a real account.
+      // Channels is source-only here. Seed pricing cannot alias a real account.
       resolve: async () => null,
     },
   };
 
   return createMountedContextTestRuntime([
     { contextName: "catalog", module: catalogModule, pool: pools.catalog, ports: options.catalogPorts },
+    {
+      contextName: "channels",
+      mountRole: "source-only",
+      module: channelsModule,
+      pool: pools.channels,
+      ports: {
+        channelSaleRecorder: async () => {
+          throw new Error("The marketplace seed cannot record a channel sale.");
+        },
+      },
+    },
     {
       contextName: "checkout",
       module: checkoutModule,
