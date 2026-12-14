@@ -81,6 +81,69 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
     issue: reentryIssue,
   },
   {
+    sites: [
+      { path: "bounded-contexts/catalog/features/scope-sync-batches/api/count-runtime.ts" },
+      {
+        path: "bounded-contexts/catalog/features/source-observations/api/providers/scrydex/adapter.ts",
+        function: "readScrydexCountSource",
+      },
+    ],
+    reason:
+      "Accepted contention (item 6): Scope Sync Batch confirmation rereads Scrydex count sources through the Catalog " +
+      "pool inside its reservation transaction.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      {
+        path: "bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.ts",
+        function: "proposeMappingsForTarget",
+      },
+      { path: "bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.ts", function: "write" },
+    ],
+    reason:
+      "Accepted contention (item 6): uncorrelated set-name posts go through the mapping command handler on the Catalog " +
+      "pool inside the scope observation transaction.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      { path: "bounded-contexts/channels/features/connections/api/runtime.ts", function: "loadOwned" },
+      {
+        path: "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
+        function: "disconnectChannelConnectionInTransaction",
+      },
+    ],
+    reason:
+      `${knownProductionReentry} An in-transaction connection disconnect (eBay account deletion) loads the owned ` +
+      "connection through the Channels pool's event store while the caller's transaction is open.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      {
+        path: "bounded-contexts/channels/features/ebay-account-deletion/tests/ebay-account-deletion-consumer-match.db.test.ts",
+      },
+      { path: "bounded-contexts/channels/features/connections/api/runtime.ts", function: "loadOwned" },
+    ],
+    reason:
+      "Test harness: the omitted-disconnect mutant stands in for the in-transaction disconnect with the same " +
+      "pool-backed owned load the production entry above covers. Update it with that fix.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
+      {
+        path: "bounded-contexts/channels/features/order-fulfillment-observations/tests/accepted-rts-membership.db.test.ts",
+      },
+      { path: "bounded-contexts/channels/features/order-fulfillment-observations/api/runtime.ts", function: "publish" },
+    ],
+    reason:
+      "Test harness: the crash spy on the in-transaction append reads membership through the Channels pool before " +
+      "throwing, to observe the uncommitted state.",
+    issue: reentryIssue,
+  },
+  {
     sites: [{ path: "bounded-contexts/inventory/features/import-batches/tests/issue-9503-c51b-atomic-row.db.test.ts" }],
     reason:
       "Test harness: the fixture injects the Inventory pool as the import runtime's db, where production uses " +
