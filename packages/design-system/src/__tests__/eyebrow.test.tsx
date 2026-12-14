@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Eyebrow, MarketingImageHero, PageHeader } from "../index";
+import { Eyebrow, PageHeader } from "../index";
 
 const accentClasses = "text-xs font-semibold uppercase text-accent";
 const primaryClasses = "text-xs font-semibold uppercase tracking-wide text-primary";
@@ -39,7 +39,7 @@ describe("Eyebrow contract", () => {
     expect(screen.getByText("Marketplace").className).toBe(accentClasses);
   });
 
-  it("renders the primary variant with the frozen MarketingImageHero treatment", () => {
+  it("renders the primary variant with its frozen treatment", () => {
     render(<Eyebrow variant="primary">Featured drop</Eyebrow>);
 
     expect(screen.getByText("Featured drop").className).toBe(primaryClasses);
@@ -78,15 +78,6 @@ describe("Eyebrow adoption sites render the frozen class output byte-for-byte", 
     expect(eyebrow.tagName).toBe("DIV");
     expect(eyebrow.className).toBe(accentClasses);
   });
-
-  it("keeps the MarketingImageHero eyebrow at the primary treatment", () => {
-    render(<MarketingImageHero imageSrc="/hero.png" imageAlt="" title="Chase the set" eyebrow="New season" />);
-
-    const eyebrow = screen.getByText("New season");
-
-    expect(eyebrow.tagName).toBe("DIV");
-    expect(eyebrow.className).toBe(primaryClasses);
-  });
 });
 
 describe("residual inline eyebrow inventory", () => {
@@ -112,7 +103,7 @@ describe("residual inline eyebrow inventory", () => {
     return sources;
   }
 
-  it("keeps exactly the six enumerated survivors and no inline treatment at either adoption site", () => {
+  it("keeps exactly the three enumerated survivors and no inline treatment at the adoption site", () => {
     const sources = collectPatternFiles(patternsRoot);
     const counts = new Map<string, number>();
     for (const [relativePath, content] of sources) {
@@ -123,12 +114,10 @@ describe("residual inline eyebrow inventory", () => {
     }
 
     expect(Object.fromEntries([...counts.entries()].sort())).toEqual({
-      "app-shells/marketing.tsx": 3,
       "dense-admin-workbench.tsx": 3,
     });
-    expect([...counts.values()].reduce((total, value) => total + value, 0)).toBe(6);
+    expect([...counts.values()].reduce((total, value) => total + value, 0)).toBe(3);
     expect(countOccurrences(sources.get("app-shells/page-layouts.tsx") ?? "", accentClasses)).toBe(0);
-    expect(countOccurrences(sources.get("app-shells/marketing.tsx") ?? "", primaryClasses)).toBe(0);
   });
 });
 

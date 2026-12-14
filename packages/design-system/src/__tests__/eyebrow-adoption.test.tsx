@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EyebrowProps } from "../primitives/typography";
-import { MarketingImageHero, PageHeader } from "../index";
+import { PageHeader } from "../index";
 
 const { eyebrowSentinel } = vi.hoisted(() => ({ eyebrowSentinel: vi.fn() }));
 
@@ -33,22 +33,8 @@ describe("Eyebrow adoption is proven by module identity, not output", () => {
     expect(eyebrowSentinel.mock.calls[0]?.[0]).toMatchObject({ variant: "accent", children: "Orders" });
   });
 
-  it("MarketingImageHero instantiates the exported Eyebrow exactly once with the explicit primary variant", () => {
-    render(<MarketingImageHero imageSrc="/hero.png" imageAlt="" title="Chase the set" eyebrow="New season" />);
-
-    expect(screen.getAllByTestId("eyebrow-sentinel")).toHaveLength(1);
-    expect(screen.getByTestId("eyebrow-sentinel").getAttribute("data-variant")).toBe("primary");
-    expect(eyebrowSentinel).toHaveBeenCalledTimes(1);
-    expect(eyebrowSentinel.mock.calls[0]?.[0]).toMatchObject({ variant: "primary", children: "New season" });
-  });
-
-  it("neither site instantiates Eyebrow when no eyebrow content is passed", () => {
-    render(
-      <>
-        <PageHeader title="Open orders" />
-        <MarketingImageHero imageSrc="/hero.png" imageAlt="" title="Chase the set" />
-      </>,
-    );
+  it("PageHeader does not instantiate Eyebrow when no eyebrow content is passed", () => {
+    render(<PageHeader title="Open orders" />);
 
     expect(eyebrowSentinel).not.toHaveBeenCalled();
     expect(screen.queryByTestId("eyebrow-sentinel")).toBeNull();
