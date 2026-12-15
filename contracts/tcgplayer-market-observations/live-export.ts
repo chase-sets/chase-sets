@@ -1,3 +1,22 @@
+export const tcgplayerLiveExportHeader = [
+  "TCGplayer Id",
+  "Product Line",
+  "Set Name",
+  "Product Name",
+  "Title",
+  "Number",
+  "Rarity",
+  "Condition",
+  "TCG Market Price",
+  "TCG Direct Low",
+  "TCG Low Price With Shipping",
+  "TCG Low Price",
+  "Total Quantity",
+  "Add to Quantity",
+  "TCG Marketplace Price",
+  "Photo URL",
+] as const;
+
 export type TcgplayerStockObservation = Readonly<{
   kind: "observed";
   sku: Readonly<{ kind: "sku"; id: string }>;

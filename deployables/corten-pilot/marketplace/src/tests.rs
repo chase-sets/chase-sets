@@ -981,7 +981,23 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             if body == "conflict" {
                 return (StatusCode::CONFLICT, Json(json!({"error":{"reason":"out-of-order","part":2}}))).into_response();
             }
+            if body == "oversized" {
+                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            }
             return Json(json!({"run":run,"part":1,"accepted":58})).into_response();
+        }
+        if uri.query().unwrap_or_default().contains("run=96cc50fc") {
+            return Json(json!({
+                "run":"96cc50fc-a6c3-4761-a575-83a33dc5dfde","sourceKind":"tcgplayer-file","status":"review",
+                "importedAt":"2026-12-11T16:10:00.000Z","staged":1534,"expected":1534,"pendingEdits":2,
+                "comparison":{
+                    "units":{"agreeingUnits":2367,"expected":2373,"available":2372,"unresolved":28},"differenceCount":29,"offset":0,"groupOffset":0,
+                    "soldOutUnlinked":{"count":28,"examples":["991019","991022","991024","991027","991028"]},
+                    "differences":[{"reason":"quantity","sku":"991017","location":"","expected":6,"available":5,"price":"4.50","currency":"USD",
+                        "item":"item-m21","title":"Ember Hound","printing":"Core Set 2021","language":"en","options":["Near Mint","Foil"]}],
+                    "groups":[{"game":"Magic","form":"Near Mint Foil","language":"","location":"","currency":"USD","expected":2373,"available":2372}]
+                }
+            })).into_response();
         }
         return Json(json!({
             "run":run,"source":"Card-Shop","status":"review","asOf":"2026-12-11T16:10:00.000Z","staged":58,"expected":58,
@@ -22333,6 +22349,45 @@ async fn the_payment_methods_are_an_accounts_with_orders_view() {
 }
 
 const IMPORT_BATCHES: &str = "/api/inventory/import-batches";
+
+#[tokio::test]
+async fn switching_tools_keeps_a_portal_file_distinct_from_a_full_ledger() {
+    let pilot = Pilot::new().await;
+    let (status, _, page) =
+        pilot.send(get("/account/inventory/switching?run=96cc50fc-a6c3-4761-a575-83a33dc5dfde", Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let copy = text(&page);
+    for expected in [
+        "TCGplayer CSV uploaded",
+        "Rows with pending edits: 2",
+        "All active locations",
+        "not a full inventory check",
+        "Ember Hound",
+        "Near Mint · Foil · English",
+        "Sold-out SKUs without a catalog link: 28",
+        "Example SKUs: 991019, 991022",
+        "No editing needed",
+    ] {
+        assert!(copy.contains(expected), "{expected}: {copy}");
+    }
+    assert!(!copy.contains("Receipt lots:"));
+    assert!(copy.contains("TCGplayer file") && !copy.contains("Old tool") && !copy.contains("Records saved"));
+    assert!(pilot.writes().is_empty());
+}
+
+#[tokio::test]
+async fn switching_tools_explains_the_file_limit_at_both_upload_boundaries() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/inventory/switching";
+    for body in [b"oversized".to_vec(), vec![b'x'; crate::imports::LIMITS.file + 1]] {
+        let request = post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "stock.csv", "text/csv", &body)]);
+        let (status, _, page) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(page.contains("This CSV is too large") && page.contains("whichever comes first"), "{page}");
+        assert!(page.contains("ledger parts") && !page.contains("Export a smaller selection from TCGplayer"), "{page}");
+    }
+    assert_eq!(pilot.writes().len(), 1);
+}
 
 #[tokio::test]
 async fn switching_tools_compares_without_committing_inventory() {
