@@ -1,7 +1,8 @@
 //! A label batch's labels and packing slips. First what is ready (`All 42 labels are ready` or
 //! `40 of 42 labels are ready`), then each package's label in package order, then the slip size
 //! and Print, then one slip per package: its number, where it goes and where from, and every order
-//! it holds with that order's lines and no prices.
+//! it holds with that order's lines and no prices. A test label never counts as ready: it says
+//! `Test label, not valid for shipping` beside its link and on its slip.
 //!
 //! On screen each slip is a sheet the shape of its paper; on a phone the sheets fill the width.
 //! Printed, only the slips are left, each a page of its own size (`@page batch-documents-page-letter`
@@ -55,6 +56,9 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                 <a href={url::Postage{batch:Some(&documents.attempt)}}>{t.postage_docs_back()}</a>
                 <h1 class={Title}>{t.postage_docs_title()}</h1>
                 <p role="status">{status}</p>
+                if documents.test_label_count > 0 {
+                    <p class={Test}>{t.postage_docs_tests(documents.test_label_count)}</p>
+                }
                 if documents.omitted_count > 0 {
                     <p class={Muted}>{t.postage_docs_omitted(documents.omitted_count)}</p>
                 }
@@ -67,6 +71,7 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                                     {package_title(t, slip.number, documents.package_count)}": "{orders(t, &slip.orders)}
                                 </span>
                                 if let Some(href) = &slip.label_url {
+                                    if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
                                     <a href={href} target="_blank" rel="noopener">{t.postage_open_label()}</a>
                                 } else {
                                     <span class={Muted}>{t.postage_docs_no_label()}</span>
@@ -117,6 +122,7 @@ fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
                 <h2 class={SheetTitle}>{t.postage_docs_packing_slip()}</h2>
                 <div class={Reference}>{package_title(t, slip.number, total)}</div>
             </header>
+            if slip.test_label { <p class={Test}>{t.postage_docs_test_label()}</p> }
             <section class={Addresses}>
                 <div>
                     <h3 class={SectionTitle}>{t.postage_docs_ship_to()}</h3>

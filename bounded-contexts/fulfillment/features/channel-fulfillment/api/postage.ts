@@ -28,6 +28,7 @@ import {
   postageBatchId,
   postageDigest,
   purchaseTarget,
+  shipmentInputs,
   verifiedUsdCents,
   type ChannelLabelPlan,
   type ChannelPostageService,
@@ -123,6 +124,11 @@ type FrozenBatchPackage = Readonly<{
   signature: boolean;
   /** Every order the package holds, the first being `recordId`, at the version reviewed. */
   orders: readonly FrozenOrder[];
+  /**
+   * What its label is bought with, as `shipmentInputs` gives it: addresses, parcel, service and
+   * options. Absent only in batches confirmed before it was kept, which buy nothing new.
+   */
+  inputs?: string;
 }>;
 type FrozenBatch = Readonly<{
   batch: string;
@@ -135,6 +141,26 @@ type FrozenBatch = Readonly<{
   packages: readonly FrozenBatchPackage[];
 }>;
 type StoredRequest = ReturnType<typeof storedRequest>;
+/** A confirmation as first recorded, before packages could hold more than one order. */
+type LegacyFrozenBatch = Omit<FrozenBatch, "separate" | "packages"> &
+  Readonly<{
+    separate?: readonly string[];
+    packages: readonly (Omit<FrozenBatchPackage, "orders"> & Readonly<{ orders?: readonly FrozenOrder[] }>)[];
+  }>;
+
+/** A confirmation in today's shape: an older one holds one order per package and none apart. */
+function normalizedBatch(payload: LegacyFrozenBatch): FrozenBatch {
+  return {
+    ...payload,
+    separate: payload.separate ?? [],
+    packages: payload.packages.map((pkg) => ({
+      ...pkg,
+      orders: pkg.orders?.length
+        ? pkg.orders
+        : [{ recordId: pkg.recordId, externalOrderReference: pkg.externalOrderReference, version: pkg.version }],
+    })),
+  };
+}
 /** A combined order's fence: it holds that order's label target while its package is bought. */
 type MemberRequest = Readonly<{ batch: string; subjectId: string; combinedInto: string }>;
 
@@ -305,10 +331,6 @@ function storedRequest(batch: string, pkg: FrozenBatchPackage, plan: ChannelLabe
   };
 }
 
-/**
- * Refusals the provider makes before it buys anything. Any other failure may have bought. These
- * close a purchase only on its first attempt: on a retry an earlier attempt may still finish.
- */
 /** An address as a slip prints it: no phone number. */
 function printed(
   address: Readonly<{
@@ -325,6 +347,10 @@ function printed(
   return { name, line1, ...(line2 ? { line2 } : {}), city, state, postalCode, country };
 }
 
+/**
+ * Refusals the provider makes before it buys anything. Any other failure may have bought. These
+ * close a purchase only on its first attempt: on a retry an earlier attempt may still finish.
+ */
 function refusedBeforeBuying(error: unknown): NotBoughtReason | null {
   if (error instanceof PostageLiveModeError) return "test-only";
   if (error instanceof PostageRateChangedError) return "rate-changed";
@@ -494,6 +520,7 @@ export function createChannelPostage(deps: Deps) {
             externalOrderReference: entry.record.externalOrderReference,
             version: entry.version,
           })),
+          inputs: shipmentInputs(plan.request),
         });
       });
     const combined = frozen.filter((pkg) => pkg.orders.length > 1);
@@ -573,7 +600,7 @@ export function createChannelPostage(deps: Deps) {
     // Only the seller who confirmed a batch, in the tenant they confirmed it in, can read or continue it.
     if (confirmed.forAccountId !== access.accountId || confirmed.tenantId !== context.tenantId)
       return "foreign" as const;
-    const frozen = confirmed.payload as FrozenBatch;
+    const frozen = normalizedBatch(confirmed.payload as LegacyFrozenBatch);
     // A caller's location scope is checked on every read: each of the batch's orders must still be
     // theirs to see before any label link is shown or any purchase continues.
     const visible = await deps.visible(access, frozen.recordIds);
@@ -671,6 +698,9 @@ export function createChannelPostage(deps: Deps) {
       entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries as ChannelRecordEntry[]);
     if (plan === "unavailable") return plan;
     if (plan === "excluded" || "excluded" in plan || plan.service !== pkg.service) return "order-changed" as const;
+    // The label is bought only with exactly the addresses, parcel and service reviewed. A change
+    // that does not move an order's version, such as a new ship-from address, still voids it.
+    if (!pkg.inputs || shipmentInputs(plan.request) !== pkg.inputs) return "order-changed" as const;
     return plan;
   }
 
@@ -898,15 +928,14 @@ export function createChannelPostage(deps: Deps) {
     const find = async () => {
       const found = await provider.retrieveUspsShipment!({ providerShipmentId }).catch(() => undefined);
       if (found !== null) return found;
-      // Only a package whose orders are all still ready to ship is bought now.
+      // Recovering a label already bought needs nothing more. Buying now needs the package exactly
+      // as reviewed: every order still ready at its reviewed version, the same addresses, parcel and
+      // service. Otherwise it keeps checking; a slow first purchase may still finish.
       const ready = await deps.records(
         access,
         pkg.orders.map((order) => order.recordId),
       );
-      const readyIds = new Set(
-        (ready ?? []).filter((entry) => !entry.labeled).map((entry) => entry.record.channelFulfillmentRecordId),
-      );
-      if (pkg.orders.some((order) => !readyIds.has(order.recordId))) return undefined;
+      if (!ready || typeof (await current(pkg, ready)) !== "object") return undefined;
       return provider.buyUspsShipment!({
         providerShipmentId,
         serviceLevel: request.serviceLevel!,
@@ -1156,6 +1185,8 @@ export function createChannelPostage(deps: Deps) {
       if (!frozen || frozen === "foreign") return null;
       if (!deps.entries) return { error: "sources_unavailable" };
       const state = await progress(frozen, access);
+      // The purchase ledger keeps the mode each label was bought in; a test label never ships.
+      const purchases = await ledger(frozen, access.accountId);
       const entries = await deps.entries(
         access,
         frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.recordId)),
@@ -1167,6 +1198,7 @@ export function createChannelPostage(deps: Deps) {
         if (records.some((record) => !record)) return;
         const lead = records[0]!;
         const bought = state.packages[index]!;
+        const test = bought.labelUrl !== undefined && purchases.get(pkg.recordId)?.provider_mode !== "production";
         const from = lead.origins.find((origin) => origin.shipFrom)?.shipFrom;
         packages.push({
           number: index + 1,
@@ -1178,15 +1210,19 @@ export function createChannelPostage(deps: Deps) {
           })),
           state: bought.state,
           ...(bought.labelUrl ? { labelUrl: bought.labelUrl } : {}),
+          ...(test ? { testLabel: true } : {}),
         });
       });
-      const labelCount = state.packages.filter((pkg) => pkg.labelUrl).length;
+      // Only what is returned counts, and only a real label is ready to ship.
+      const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel).length;
+      const omittedCount = frozen.packages.length - packages.length;
       return {
         attempt: frozen.attempt,
         packageCount: frozen.packages.length,
         labelCount,
-        labelsReady: labelCount === frozen.packages.length,
-        omittedCount: frozen.packages.length - packages.length,
+        testLabelCount: packages.filter((slip) => slip.testLabel).length,
+        labelsReady: !omittedCount && labelCount === packages.length,
+        omittedCount,
         packages,
       };
     },

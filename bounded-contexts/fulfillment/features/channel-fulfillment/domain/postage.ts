@@ -198,6 +198,27 @@ export function combinedOrder(
   };
 }
 
+/**
+ * One value for everything a package's label is bought with: from and to addresses, the parcel,
+ * the service and its options. The batch keeps this value, never the addresses themselves, so a
+ * purchase can prove it still buys exactly what the seller reviewed.
+ */
+export function shipmentInputs(request: QuoteUspsLabelRequest) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        request.sender,
+        request.recipient,
+        request.package,
+        request.serviceLevel,
+        request.deliveryConfirmation ?? null,
+        request.insuranceAmount ?? null,
+        request.labelSize ?? null,
+      ]),
+    )
+    .digest("hex");
+}
+
 export type FrozenPackage = Readonly<{
   recordId: string;
   version: number;
@@ -206,11 +227,13 @@ export type FrozenPackage = Readonly<{
   currency: string;
   /** Every order the package holds, the first being `recordId`, at the version reviewed. */
   orders?: readonly Readonly<{ recordId: string; version: number }>[];
+  /** The reviewed shipment inputs, as `shipmentInputs` gives them. */
+  inputs?: string;
 }>;
 
 /**
  * One value for exactly what the seller reviewed: which orders, at which version, which orders
- * share a package, and for how much.
+ * share a package, what each package's label is bought with, and for how much.
  */
 export function postageDigest(packages: readonly FrozenPackage[], funding: string) {
   const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
@@ -225,6 +248,7 @@ export function postageDigest(packages: readonly FrozenPackage[], funding: strin
           p.amountCents,
           p.currency,
           (p.orders ?? []).map((order) => [order.recordId, order.version]),
+          p.inputs ?? null,
         ]),
       ]),
     )

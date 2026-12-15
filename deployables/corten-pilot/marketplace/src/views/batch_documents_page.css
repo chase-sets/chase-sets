@@ -33,6 +33,17 @@
   margin: 0;
   font: 600 1.15rem/1.4 var(--font-display);
 }
+.test {
+  margin: 0;
+  color: var(--color-danger);
+  font-weight: 700;
+}
+.sheet .test {
+  padding: 0.35rem 0.5rem;
+  border: 2px dashed currentColor;
+  color: #0f172a;
+  text-align: center;
+}
 .labels {
   display: grid;
   gap: var(--space-2);

@@ -289,6 +289,10 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
     let (attention, bought): (Vec<&BatchPackage>, Vec<&BatchPackage>) =
         batch.packages.iter().filter(|package| package.state != "waiting").partition(|package| package.state != "bought");
     let retry: Vec<&BatchPackage> = batch.packages.iter().filter(|package| package.state == "not-bought").collect();
+    // A package not bought is reviewed again with every order it held, and any of them the seller
+    // chose to ship on their own stays that way.
+    let retry_orders: Vec<&str> = retry.iter().flat_map(|package| members(&package.package)).collect();
+    let retry_apart: Vec<&String> = batch.separate.iter().filter(|id| retry_orders.contains(&id.as_str())).collect();
     let all = batch.done && batch.bought_count == batch.package_count;
     let status = if all {
         t.postage_all(batch.package_count).to_string()
@@ -368,7 +372,8 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
         }
         if batch.done && !retry.is_empty() {
             <form method="post" action={url::Postage{batch:None}} data-patch>
-                for package in &retry { <input type="hidden" name={f.order} value={&package.package.record_id}> }
+                for id in &retry_orders { <input type="hidden" name={f.order} value={*id}> }
+                for id in &retry_apart { <input type="hidden" name={f.separate} value={*id}> }
                 <input type="hidden" name={f.step} value="review">
                 <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
                     {rest}
@@ -418,6 +423,12 @@ fn together(t: Pilot, package: &Package) -> String {
 
 /// A draft email to support about a label that stays unconfirmed: checking never ends by itself.
 /// A combined package is asked about by its first order, whose label it is.
+/// Every order a package holds, by id, the first one first.
+fn members(package: &Package) -> Vec<&str> {
+    let ids: Vec<&str> = package.orders.iter().map(|order| order.record_id.as_str()).filter(|id| !id.is_empty()).collect();
+    if ids.is_empty() { vec![package.record_id.as_str()] } else { ids }
+}
+
 fn help(t: Pilot, package: &Package) -> Option<(&str, String)> {
     let reference =
         package.orders.first().map_or(package.external_order_reference.as_str(), |order| &order.external_order_reference);

@@ -65,6 +65,8 @@ pub struct Unfinished {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrderRef {
+    #[serde(default)]
+    pub record_id: String,
     pub external_order_reference: String,
 }
 

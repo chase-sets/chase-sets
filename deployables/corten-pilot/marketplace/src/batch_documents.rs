@@ -71,6 +71,9 @@ pub struct Slip {
     pub ship_from: Option<Address>,
     pub orders: Vec<SlipOrder>,
     pub label_url: Option<String>,
+    /// The label was bought in test mode and is not valid for shipping.
+    #[serde(default)]
+    pub test_label: bool,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +82,8 @@ pub struct Documents {
     pub attempt: String,
     pub package_count: u64,
     pub label_count: u64,
+    #[serde(default)]
+    pub test_label_count: u64,
     pub labels_ready: bool,
     pub omitted_count: u64,
     pub packages: Vec<Slip>,

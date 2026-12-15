@@ -168,6 +168,8 @@ export type PackageSlip = Readonly<{
   }>[];
   state: PackageState;
   labelUrl?: string;
+  /** The label was bought in test mode: it is not valid for shipping. */
+  testLabel?: true;
 }>;
 
 /**
@@ -176,9 +178,13 @@ export type PackageSlip = Readonly<{
  */
 export type PostageDocuments = Readonly<{
   attempt: string;
+  /** Packages in the batch, including any with no slip here. Slips are numbered out of this. */
   packageCount: number;
+  /** Returned packages with a real label, ready to ship. Test labels never count. */
   labelCount: number;
-  /** Every package has its label. */
+  /** Returned packages whose label was bought in test mode and is not valid for shipping. */
+  testLabelCount: number;
+  /** Every package of the batch is here with a real label. */
   labelsReady: boolean;
   /** Packages whose orders can no longer be read, so they have no slip here. */
   omittedCount: number;
