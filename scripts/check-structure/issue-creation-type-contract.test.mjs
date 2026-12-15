@@ -57,7 +57,6 @@ const reviewedSites = {
   "scripts/catalog-staging-count-preparation.mjs": 1,
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs": 1,
   "scripts/connector-pairing-drill-deploy-binding.mjs": 4,
-  "scripts/dispatch-unlock-count.mjs": 2,
   "scripts/easypost-refund-event-replay.mjs": 1,
   "scripts/guest-buy-now-freshness-probe.mjs": 4,
   "scripts/issue-form-labels.mjs": 1,
@@ -66,7 +65,6 @@ const reviewedSites = {
   "scripts/lib/synthetic-account-invitations.mjs": 3,
   "scripts/marketplace-production-proof-topology-evidence.mjs": 18,
   "scripts/merge-qualification.mjs": 1,
-  "scripts/next-work.mjs": 1,
   "scripts/platform-pr-scope.mjs": 1,
   "scripts/platform-risk-review.mjs": 1,
   "scripts/platform-smoke.mjs": 10,
@@ -123,7 +121,6 @@ const reviewedSiteContexts = {
     "9074c190b4a94e3e32314b3e4e4322075ffa9440cc637dd196c6c6242b7945b2",
   "scripts/connector-pairing-drill-deploy-binding.mjs":
     "6d3785ad8bc20505e7c58f78b51be268755920eef80a3ba888a7a54c72acaa60",
-  "scripts/dispatch-unlock-count.mjs": "cdc5e770ee4b7f91eac40f91118bfad992a4a01dd15d85bd5dba574910d30872",
   "scripts/easypost-refund-event-replay.mjs": "0a1980a7006e3c58b1df5f799bb0092c322c9a41659314ebbd50679de83a6cfd",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
   "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
@@ -133,7 +130,6 @@ const reviewedSiteContexts = {
   "scripts/marketplace-production-proof-topology-evidence.mjs":
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
   "scripts/merge-qualification.mjs": "b04be2a584d6aa22fe04bc464f65a1bb317c9f62393c447d4e4a66daadfd1e3e",
-  "scripts/next-work.mjs": "2cd7a6f3d4cf63a6b6f275af82173844e2a46b0858312eb80dbdc74a8985f05b",
   "scripts/platform-pr-scope.mjs": "9d3522578401d01f7bbb9f98b07a33c82620665aaa2e2a21913e7502a85be3b1",
   "scripts/platform-risk-review.mjs": "629eb54a9b60db5d97b3c3026c494cd1a9483cf6601fa73289eef97fa55577c2",
   "scripts/platform-smoke.mjs": "679d7002ce663bfff8bd89e01d812042356dae56242f7a461aca8470ecd20723",
