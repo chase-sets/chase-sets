@@ -401,7 +401,9 @@ export function createProjectionDispatch(
       if (reply.kind === "retry") {
         if (reply.fencingToken <= lastToken) refuse();
         lastToken = reply.fencingToken;
-        await bounded(subscription.refreshStatus(), within).catch(() => {});
+        await bounded(subscription.refreshStatus(), AbortSignal.any([within, AbortSignal.timeout(10_000)])).catch(
+          () => {},
+        );
       }
       return reply;
     } finally {
