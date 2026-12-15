@@ -35,12 +35,12 @@ the group lease. `retry_fenced` is the operator retry of one blocked stream.
   ordering and URL differences are in its README.
 - **Refusals stall or quarantine.** Where the incumbent may apply what this
   port refuses (those top-level JSONB limits, a created or display fact whose
-  item id is not text, an inconsistent asset order, an IDNA host), the pass fails transiently and the group stalls on that event
-  until it is handed back, instead of blocking a stream the incumbent would
-  keep. A foreign stream ID, a malformed fact row, a shape the incumbent's builder
-throws on, or a
-  double-encoded JSONB string that does not parse quarantines the stream, as
-  the incumbent does. A double-encoded string that `JSON.parse` accepts but
+  item id is not text, an inconsistent asset order, an IDNA host), the pass
+  fails transiently and the group stalls on that event until it is handed
+  back, instead of blocking a stream the incumbent would keep. A foreign
+  stream ID, a malformed fact row, a shape the incumbent's builder throws on,
+  or a double-encoded JSONB string that does not parse quarantines the stream,
+  as the incumbent does. A double-encoded string that `JSON.parse` accepts but
   `serde_json` does not (a lone surrogate, deep nesting, an out-of-range
   number) falls in that last group, so it quarantines where the incumbent
   applies.
