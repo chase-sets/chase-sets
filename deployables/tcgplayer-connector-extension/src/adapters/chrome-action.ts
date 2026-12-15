@@ -30,11 +30,16 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
     onClicked: (listener) => {
       chrome.action.onClicked.addListener(
         chromeListener(async () => {
-          if ((displayed ?? (await chrome.action.getTitle?.({}))) === prompt) {
+          if (displayed === prompt) {
             if (await orders.request()) {
               displayed = "paired-idle";
               await chrome.action.setTitle({ title: displayed });
-            } else await listener();
+            } else {
+              displayed = "paired-idle";
+              await chrome.storage.session.set({ orderHistoryDeclined: true });
+              await chrome.action.setTitle({ title: displayed });
+              await listener();
+            }
             return;
           }
           await listener();
@@ -44,11 +49,13 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
     setBadge: ({ state, stagedHold }) => chrome.action.setBadgeText({ text: stagedHold ? "!" : badges[state] }),
     setTitle: async ({ state, stagedHold, needsHistoryAccess }) => {
       // A suspended MV3 worker loses memory, but Chrome retains the action title.
-      const resume =
-        state === "paired-idle" && displayed === undefined && (await chrome.action.getTitle?.({})) === prompt;
+      const resume = state === "paired-idle" && (displayed ?? (await chrome.action.getTitle?.({}))) === prompt;
       displayed = stagedHold
         ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
-        : state === "paired-idle" && (needsHistoryAccess || resume) && (await orders.access()) === "required"
+        : state === "paired-idle" &&
+            (needsHistoryAccess || resume) &&
+            (await orders.access()) === "required" &&
+            !(await chrome.storage.session.get(["orderHistoryDeclined"])).orderHistoryDeclined
           ? prompt
           : state;
       await chrome.action.setTitle({ title: displayed });

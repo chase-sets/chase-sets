@@ -725,8 +725,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return Json(json!({
             "history":{"status":"importing","checked":31,"total":50,"percent":62},
             "count":2,"items":[
-                {"orderNumber":"SHOP-312","soldAt":"2026-12-12T12:00:00Z","status":"delivered","quantity":3,"gross":"28.35","itemTotal":"27.00","shipping":"1.35","fees":"3.75","refund":"4.50"},
-                {"orderNumber":"SHOP-294","soldAt":"2026-12-06T12:00:00Z","status":"cancelled","quantity":1,"gross":"9.00","itemTotal":"9.00","shipping":"0.00","fees":"0.00","refund":"9.00"}
+                {"source":"connector","orderNumber":"SHOP-312","soldAt":"2026-12-12T12:00:00Z","status":"delivered","quantity":3,"gross":"28.35","itemTotal":"27.00","shipping":"1.35","fees":"3.75","refund":"4.50"},
+                {"source":"file","orderNumber":"SHOP-294","soldAt":"2026-12-06T12:00:00Z","status":"cancelled","quantity":1,"gross":null,"itemTotal":"9.00","shipping":null,"fees":null,"refund":"9.00"}
             ],"next":null,"previous":null
         })).into_response();
     }
@@ -9225,6 +9225,7 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
         assert!(copy.contains(fact), "{fact}: {copy}");
     }
     assert!(!page.contains("/cancel") && !page.contains("Start packing"));
+    assert!(copy.contains("Imported file"));
     for script in [true, false] {
         let mut upload = post_multipart(
             uri,

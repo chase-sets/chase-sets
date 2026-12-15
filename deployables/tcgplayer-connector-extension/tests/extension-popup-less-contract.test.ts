@@ -31,6 +31,7 @@ describe("extension-popup-less-contract", () => {
       action: { ...fixture.chrome.action, getTitle: async () => title },
     });
     const original = vi.fn(async () => {});
+    await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
     const orders = optionalHosts(connectorHostRegistry, "order-history", 2);
     const action = chromeAction(orders);
     action.onClicked(original);
@@ -59,6 +60,15 @@ describe("extension-popup-less-contract", () => {
       origins: expect.arrayContaining(manifest.optional_host_permissions!),
     });
     expect(original).not.toHaveBeenCalled();
+    permissions.request.mockResolvedValue(false);
+    await action.setTitle({ ...status, needsHistoryAccess: true });
+    await fixture.click();
+    await vi.waitFor(() => expect(original).toHaveBeenCalledOnce());
+    await action.setTitle({ ...status, needsHistoryAccess: true });
+    expect(title).toBe("paired-idle");
+    await fixture.click();
+    await vi.waitFor(() => expect(original).toHaveBeenCalledTimes(2));
+    expect(permissions.request).toHaveBeenCalledTimes(2);
   });
   it("shows the Staged hold without exposing the connection or raw export", async () => {
     const fixture = chromeFixture();

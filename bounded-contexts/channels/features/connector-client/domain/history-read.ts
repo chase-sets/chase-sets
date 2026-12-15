@@ -16,16 +16,35 @@ type Ports = {
 };
 const origin = "https://order-management-api.tcgplayer.com/orders/";
 class SignIn extends Error {}
+class Missing extends Error {}
+export type HistoryCache = { current?: { connectionId: string; scanId: string; seller: string; sellerKey: string } };
+async function digest(value: unknown) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(value)));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function signature(row: Record<string, unknown>) {
+  // The search page can contain buyer details. Only lifecycle, date and money
+  // participate in the change signal. Incomplete summaries always need a read.
+  const { orderDate, orderStatus, productAmount, shippingAmount, totalAmount } = row;
+  if (
+    typeof orderDate !== "string" ||
+    typeof orderStatus !== "string" ||
+    ![productAmount, shippingAmount, totalAmount].every(Number.isFinite)
+  )
+    return null;
+  return digest([orderDate, orderStatus, productAmount, shippingAmount, totalAmount]);
+}
 function invalid(): never {
   throw new Error("history-unavailable");
 }
 
 export function parseHistoryWork(value: unknown): HistoryWork {
-  assertClosedRecord(value, ["lease", "offset", "seller", "orderNumber", "expiresAt"], "history work");
-  const { lease, offset, seller, orderNumber, expiresAt } = value;
+  assertClosedRecord(value, ["scanId", "lease", "offset", "seller", "orderNumber", "expiresAt"], "history work");
+  const { scanId, lease, offset, seller, orderNumber, expiresAt } = value;
   if (
+    typeof scanId !== "string" ||
     typeof lease !== "string" ||
-    !/^[a-f0-9-]{36}$/.test(lease) ||
+    ![scanId, lease].every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) ||
     typeof offset !== "number" ||
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
@@ -36,13 +55,18 @@ export function parseHistoryWork(value: unknown): HistoryWork {
   )
     invalid();
   if (orderNumber !== null) historyReference(orderNumber);
-  return { lease, offset, seller, orderNumber, expiresAt };
+  return { scanId, lease, offset, seller, orderNumber, expiresAt };
 }
 
 // Use the signed-in browser only. Neither the session lookup nor a raw provider
 // response goes into storage, logs, a dispatch journal or a platform request.
-export async function readHistory(work: HistoryWork, connectionId: string, ports: Ports): Promise<HistoryResult> {
-  async function read(url: string, body?: object) {
+export async function readHistory(
+  work: HistoryWork,
+  connectionId: string,
+  ports: Ports,
+  cache: HistoryCache = {},
+): Promise<HistoryResult> {
+  async function read(url: string, body?: object, detail = false) {
     if (!(await ports.permitted()) || ports.now() + 12_000 >= work.expiresAt) invalid();
     const response = await ports.request(
       new Request(url, {
@@ -55,6 +79,7 @@ export async function readHistory(work: HistoryWork, connectionId: string, ports
           : {}),
       }),
     );
+    if (detail && response.status === 404) throw new Missing();
     if (response.status === 401 || response.status === 403) throw new SignIn();
     if (
       response.status !== 200 ||
@@ -78,18 +103,21 @@ export async function readHistory(work: HistoryWork, connectionId: string, ports
     return JSON.parse(text + decoder.decode());
   }
   try {
-    const session = await read("https://sp-api.tcgplayer.com/account/auth-detail?api-version=1.0");
-    const sellerKey = session?.seller?.sellerKey;
-    if (typeof sellerKey !== "string" || !sellerKey.trim() || sellerKey.length > 512) throw new SignIn();
-    const hash = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(JSON.stringify([connectionId, sellerKey])),
-    );
-    const seller = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (!cache.current || cache.current.connectionId !== connectionId || cache.current.scanId !== work.scanId) {
+      const session = await read("https://sp-api.tcgplayer.com/account/auth-detail?api-version=1.0");
+      const sellerKey = session?.seller?.sellerKey;
+      if (typeof sellerKey !== "string" || !sellerKey.trim() || sellerKey.length > 512) throw new SignIn();
+      const seller = await digest([connectionId, sellerKey]);
+      if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
+      cache.current = { connectionId, scanId: work.scanId, seller, sellerKey };
+      await ports.wait(10_000, AbortSignal.timeout(20_000));
+    }
+    const { seller, sellerKey } = cache.current;
     if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
-    await ports.wait(10_000, AbortSignal.timeout(20_000));
     if (work.orderNumber !== null) {
-      const order = historicalDetail(await read(origin + encodeURIComponent(work.orderNumber) + "?api-version=2.0"));
+      const order = historicalDetail(
+        await read(origin + encodeURIComponent(work.orderNumber) + "?api-version=2.0", undefined, true),
+      );
       if (order.orderNumber !== work.orderNumber) invalid();
       return { kind: "detail", seller, order };
     }
@@ -100,15 +128,19 @@ export async function readHistory(work: HistoryWork, connectionId: string, ports
       from: work.offset,
       size: historyPageSize,
     });
+    if (!Array.isArray(page.orders) || page.orders.length > historyPageSize) invalid();
     const result = {
       kind: "page",
       seller,
       total: page.totalOrders,
+      signatures: await Promise.all(page.orders.map(signature)),
       references: page.orders.map((order: { orderNumber: unknown }) => order.orderNumber),
     };
     assertHistoryResult(result);
     return result;
   } catch (error) {
+    if (error instanceof Missing) return { kind: "missing" };
+    delete cache.current;
     return { kind: error instanceof SignIn ? "sign-in" : "unavailable" };
   }
 }

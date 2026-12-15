@@ -25,6 +25,7 @@ const detail = {
 const order = historicalDetail(detail);
 const seller = "a".repeat(64);
 const work: HistoryWork = {
+  scanId: "e1061977-7603-4a34-b802-76e4b52cc822",
   offset: 0,
   seller: null,
   orderNumber: null,
@@ -34,7 +35,7 @@ const work: HistoryWork = {
 const csv = [
   historyHeader,
   "SHOP-1,2026-08-02T20:30:40Z,completed,101,1,1.01",
-  "SHOP-1,2026-08-02T20:30:40Z,completed,101,2,2.02",
+  "SHOP-1,2026-08-02T20:30:40Z,completed,101,2,4.04",
   "SHOP-2,2026-07-01T10:00:00Z,cancelled,,1,4.25",
 ].join("\r\n");
 describe("address-free history", () => {
@@ -75,6 +76,15 @@ describe("address-free history", () => {
     expect(() => assertConnectorClaim({ history: true })).toThrow();
   });
   it("takes files as whole orders and refuses mixed status, unknown columns, unzoned dates and fractional cents", () => {
+    const proceeds = parseHistoryFile(
+      historyHeader +
+        ",Currency,Product ID,Product Name,Refund Amount USD\nORD,2026-07-01T10:00:00Z,Completed - Paid,87,3,4.01,USD,8,discarded,0.50",
+    );
+    expect(historicalRow(proceeds[0]!, 1)).toMatchObject({ quantity: 3, itemTotal: "4.01", refund: "0.50" });
+    expect(JSON.stringify(proceeds)).not.toContain("discarded");
+    expect(() =>
+      parseHistoryFile(historyHeader + ",Currency\nORD,2026-07-01T10:00:00Z,Completed - Paid,87,3,4.01,EUR"),
+    ).toThrow();
     const orders = parseHistoryFile(csv);
     expect(orders).toHaveLength(2);
     expect(historicalRow(orders[0]!, 1)).toMatchObject({ quantity: 3, itemTotal: "5.05", gross: null });
@@ -84,7 +94,7 @@ describe("address-free history", () => {
       csv.replace("USD", "USD,Buyer"),
       csv.replace("40Z", "40"),
       csv.replace("2026-08-02", "2026-02-30"),
-      csv.replace("2.02", "2.029"),
+      csv.replace("4.04", "4.049"),
       csv.replace("1.01", "-1.01"),
     ])
       expect(() => parseHistoryFile(value)).toThrow();
@@ -98,6 +108,30 @@ describe("address-free history", () => {
   });
 });
 describe("paired history reads", () => {
+  it("treats bad history control and a failed admission independently of the stock hold", async () => {
+    for (const header of ["not-json", JSON.stringify({ ...work, expiresAt: Date.now() + 90_000 })]) {
+      const f = await coordinatorFixture();
+      const coordinator = createConnectorOperationCoordinator({
+        ...f.ports,
+        historyAccess: async () => "granted",
+        wait: async () => {},
+        request: async (req) =>
+          req.url.endsWith("/claim")
+            ? Response.json(
+                { reservation: null, pollWindowSeconds: 60 },
+                {
+                  headers: {
+                    "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                    "X-Channel-History": header,
+                    "X-Channel-Inventory-Hold": "none",
+                  },
+                },
+              )
+            : new Response(null, { status: 503 }),
+      });
+      expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ inventoryClear: true });
+    }
+  });
   it("runs only on a permitted idle work poll and posts a separate history result, not a sale", async () => {
     const f = await coordinatorFixture();
     let access: "required" | "granted" = "required";
@@ -154,6 +188,37 @@ describe("paired history reads", () => {
     const wait = vi.fn(async () => {});
     return { request, wait, now: () => 0, permitted: async () => true };
   }
+  it("caches only for this scan, excludes buyer fields from signatures and distinguishes a missing detail from an outage", async () => {
+    const summary = {
+      orderNumber: detail.orderNumber,
+      orderDate: detail.createdAt,
+      orderStatus: detail.status,
+      productAmount: 1,
+      shippingAmount: 2,
+      totalAmount: 3,
+    };
+    const ports = fixture({ totalOrders: 1, orders: [{ ...summary, buyerName: "private" }] });
+    const cache = {};
+    const first = await readHistory(work, "connection", ports, cache);
+    const replay = await readHistory(work, "connection", fixture({ totalOrders: 1, orders: [summary] }), cache);
+    expect(first).toEqual(replay);
+    expect(first).toMatchObject({ signatures: [expect.stringMatching(/^[a-f0-9]{64}$/)] });
+    await readHistory(work, "connection", ports, cache);
+    expect(ports.request).toHaveBeenCalledTimes(3);
+    await readHistory({ ...work, scanId: crypto.randomUUID() }, "connection", ports, cache);
+    expect(ports.wait).toHaveBeenCalledTimes(2);
+    for (const status of [404, 429, 500, 503, 0]) {
+      const failing = fixture(detail);
+      failing.request.mockImplementation(async (req) => {
+        if (req.url.includes("auth-detail")) return Response.json({ seller: { sellerKey: "synthetic" } });
+        if (!status) throw new DOMException("timeout", "TimeoutError");
+        return new Response(null, { status });
+      });
+      expect(await readHistory({ ...work, orderNumber: detail.orderNumber }, "connection", failing)).toEqual({
+        kind: status === 404 ? "missing" : "unavailable",
+      });
+    }
+  });
   it("only sends the seller key to the browser's list read, spaces the reads, strips addresses and sends no platform bearer", async () => {
     const ports = fixture({ orders: [{ ...detail }], totalOrders: 1 });
     const page = await readHistory(work, "connection", ports);

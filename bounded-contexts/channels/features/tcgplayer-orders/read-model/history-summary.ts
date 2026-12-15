@@ -28,7 +28,7 @@ export function historicalRow(order: HistoricalOrder, revision: number) {
 export function historyProgress(scan?: Status) {
   const { status = "not-connected", checked = 0, total = null, last_attempt: lastAttempt = null } = scan ?? {};
   const percent =
-    total !== null && total > 0 && checked <= total && ["importing", "observed"].includes(status)
+    total !== null && total > 0 && checked <= total && ["importing"].includes(status)
       ? Math.floor((100 * checked) / total)
       : null;
   return {
@@ -47,7 +47,7 @@ export async function historySummary(db: PgQueryable, accountId: string, offset:
       `SELECT CASE WHEN c.status='paused' THEN 'paused'
        WHEN p.pairing_id IS NULL THEN 'unpaired'
        WHEN s.status IS NULL THEN 'waiting'
-       WHEN s.status IN ('importing','observed') AND (a.heartbeat_due_at IS NULL OR a.heartbeat_due_at < now()) THEN 'waiting'
+       WHEN s.status IN ('importing','sampled') AND (a.heartbeat_due_at IS NULL OR a.heartbeat_due_at < now()) THEN 'waiting'
        ELSE s.status END status,coalesce(s.checked,0) checked,s.total,s.last_attempt
      FROM channel_connections c LEFT JOIN channel_connector_pairings p ON p.connection_id=c.connection_id AND p.state='paired'
      LEFT JOIN channel_connector_liveness_authority a ON a.connection_id=c.connection_id AND a.live_pairing_id=p.pairing_id
@@ -59,18 +59,19 @@ export async function historySummary(db: PgQueryable, accountId: string, offset:
   ).rows;
   // Live observations always own the sale, regardless of arrival order or changed
   // facts. Preserve the revision evidence but never show a second sale.
-  const { rows } = await db.query<{ facts: HistoricalOrder; revision: number; count: string }>(
-    `SELECT h.facts,h.revision,count(*) OVER () AS count FROM channel_order_history h
-     WHERE h.account_id=$1 AND NOT EXISTS(
+  const visible = `FROM channel_order_history h WHERE h.account_id=$1 AND NOT EXISTS(
        SELECT 1 FROM channel_order_observations live
        WHERE live.account_id=h.account_id AND live.order_reference=h.order_number AND live.order_reference IS NOT NULL
-     ) ORDER BY h.sold_at DESC,h.order_number LIMIT $2 OFFSET $3`,
+     )`;
+  const [summary] = (await db.query<{ count: string }>(`SELECT count(*) AS count ${visible}`, [accountId])).rows;
+  const { rows } = await db.query<{ facts: HistoricalOrder; revision: number; source: string }>(
+    `SELECT h.facts,h.revision,h.source ${visible} ORDER BY h.sold_at DESC,h.order_number LIMIT $2 OFFSET $3`,
     [accountId, pageSize + 1, offset],
   );
   return {
     history: historyProgress(scan),
-    count: Number(rows[0]?.count ?? 0),
-    items: rows.slice(0, pageSize).map((row) => historicalRow(row.facts, row.revision)),
+    count: Number(summary!.count),
+    items: rows.slice(0, pageSize).map((row) => ({ ...historicalRow(row.facts, row.revision), source: row.source })),
     next: rows.length > pageSize ? offset + pageSize : null,
     previous: offset > 0 ? Math.max(0, offset - pageSize) : null,
   };

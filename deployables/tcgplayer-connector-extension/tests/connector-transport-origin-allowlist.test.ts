@@ -21,15 +21,36 @@ describe("connector-transport-origin-allowlist", () => {
     vi.stubGlobal("chrome", { permissions: { contains } });
     const request = connectorTransport({
       platformOrigin,
-      hostRegistry: [{ origin: portalOrigin, optional: "order-history", capture: "https://example.invalid/capture" }],
+      hostRegistry: [
+        {
+          origin: portalOrigin,
+          optional: "order-history",
+          endpoint: "orders",
+          capture: "https://example.invalid/capture",
+        },
+      ],
       permissionRegistry: ["identity", "storage", "alarms"],
     });
-    const read = () => new Request(portalOrigin, { redirect: "error", credentials: "include" });
+    const read = () =>
+      new Request(portalOrigin + "/orders/SHOP-42?api-version=2.0", { redirect: "error", credentials: "include" });
     await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
     contains.mockResolvedValue(true);
     await request(read());
     expect(network).toHaveBeenCalledOnce();
     network.mockClear();
+    for (const path of [
+      "/orders/search?api-version=2.0",
+      "/orders/SHOP-42?api-version=3.0",
+      "/orders/SHOP-42/cancel?api-version=2.0",
+      "/account/auth-detail?api-version=1.0",
+    ]) {
+      await expect(
+        request(new Request(portalOrigin + path, { redirect: "error", credentials: "include" })),
+      ).rejects.toThrow("connector-transport-origin-refused");
+    }
+    await expect(request(new Request(read(), { method: "POST" }))).rejects.toThrow(
+      "connector-transport-origin-refused",
+    );
     for (const init of [
       { headers: { authorization: "synthetic" } },
       { credentials: "omit" },

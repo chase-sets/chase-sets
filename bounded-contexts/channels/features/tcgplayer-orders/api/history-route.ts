@@ -1,10 +1,11 @@
 import { Hono } from "hono";
+import { createHash } from "node:crypto";
 import { bodyLimit } from "hono/body-limit";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ChannelsApiEnv } from "../../../api";
 import { parseHistoryFile } from "../domain/history-file";
 import { historySummary } from "../read-model/history-summary";
-import { recordHistory } from "../read-model/history";
+import { recordHistoryFile } from "../read-model/history";
 
 export function historyRoutes(pool: PgTransactionalPool) {
   const app = new Hono<ChannelsApiEnv>();
@@ -35,12 +36,12 @@ export function historyRoutes(pool: PgTransactionalPool) {
       return c.json({ error: { code: "invalid-history-file" } }, 400);
     }
     const accountId = c.get("actor").accountId;
-    const inserted = await withPgTransaction(pool, async (db) => {
-      let count = 0;
-      const now = new Date();
-      for (const order of orders) count += await recordHistory(db, accountId, order, now, null);
-      return count;
-    });
+    const attempt = c.req.header("Idempotency-Key");
+    if (!attempt || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(attempt))
+      return c.json({ error: { code: "invalid-input" } }, 400);
+    const digest = createHash("sha256").update(JSON.stringify(orders)).digest("hex");
+    const inserted = await withPgTransaction(pool, (db) => recordHistoryFile(db, accountId, orders, attempt, digest));
+    if (inserted === null) return c.json({ error: { code: "attempt-conflict" } }, 409);
     return c.json({ inserted, unchanged: orders.length - inserted });
   });
   return app;

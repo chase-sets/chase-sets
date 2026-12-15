@@ -17,6 +17,7 @@ function harness(
   remainingMs = 3_600_000,
   maxOperationsPerClaim = 100,
   windowBusy = false,
+  maxIngestRecords = connectorPolicyDefaults.maxIngestRecords,
 ) {
   const calls: string[] = [];
   const db: PgTransactionalPool = {
@@ -75,7 +76,7 @@ function harness(
     registry: createChannelProviderRegistry([]),
     resolvePolicy: async () => ({
       policyKey: connectorTransportPolicy.policyKey,
-      value: { ...connectorPolicyDefaults, maxOperationsPerClaim },
+      value: { ...connectorPolicyDefaults, maxOperationsPerClaim, maxIngestRecords },
       source: "fallback",
       documentId: null,
       effectiveFrom: null,
@@ -96,6 +97,35 @@ function harness(
 }
 
 describe("connector authority and producer boundary", () => {
+  it("validates history grants before settlement and rejects leases for a stale pairing", async () => {
+    const h = harness(false, true, 3_600_000, 100, false, 1);
+    const lease = crypto.randomUUID();
+    const value = {
+      inboundKind: "order-history/v1",
+      lease,
+      result: { kind: "page", seller: "a".repeat(64), references: ["A"], total: 1 },
+    };
+    for (const invalid of [
+      { ...value, lease: "not-a-lease" },
+      { ...value, result: { ...value.result, references: ["A", "B"], total: 2 } },
+      { ...value, result: { ...value.result, buyer: "discard" } },
+    ])
+      await expect(h.services.ingest(h.input, invalid, h.identify)).rejects.toMatchObject({ code: "invalid-request" });
+    expect(h.calls).toEqual([]);
+    vi.mocked(h.db.query).mockResolvedValue({ rows: [] });
+    await expect(h.services.ingest(h.input, value, h.identify)).rejects.toMatchObject({ code: "conflict" });
+    expect(h.db.query).toHaveBeenCalledWith(expect.stringContaining("pairing_id=$3 AND lease=$4"), [
+      "connection_test",
+      "acc_test",
+      "pair_test",
+      lease,
+      expect.any(Date),
+    ]);
+    for (const denied of [harness(true), harness(false, false)])
+      await expect(denied.services.ingest(denied.input, value, denied.identify)).rejects.toMatchObject({
+        code: "authorization-refused",
+      });
+  });
   it("only prompts on an active TCGplayer idle poll and never offers work to a paused or unrelated pairing", async () => {
     const value = { capabilities: ["tcgplayer-live-export"], history: "required" };
     const active = harness();

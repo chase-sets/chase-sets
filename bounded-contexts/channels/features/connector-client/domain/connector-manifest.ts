@@ -3,7 +3,12 @@ import { TCGPLAYER_CONNECTOR_EXTENSION_KEY } from "./identity";
 export const connectorPermissions = ["identity", "storage", "alarms"] as const;
 export type ConnectorManifestInput = Readonly<{
   platformOrigin: string;
-  hostRegistry: readonly Readonly<{ origin: string; capture: string; optional?: "order-history" }>[];
+  hostRegistry: readonly Readonly<{
+    origin: string;
+    capture: string;
+    optional?: "order-history";
+    endpoint?: "seller" | "orders";
+  }>[];
   permissionRegistry: readonly string[];
 }>;
 
@@ -37,12 +42,17 @@ export function buildConnectorManifest(input: ConnectorManifestInput) {
     throw new Error("connector-manifest-permission-refused");
   const optionalHosts: string[] = [];
   const hosts = input.hostRegistry.flatMap((entry) => {
-    exactKeys(entry, entry.optional === "order-history" ? ["origin", "capture", "optional"] : ["origin", "capture"]);
+    exactKeys(
+      entry,
+      entry.optional === "order-history" ? ["origin", "capture", "optional", "endpoint"] : ["origin", "capture"],
+    );
     const capture = new URL(entry.capture);
     if (capture.protocol !== "https:" || capture.username || capture.password)
       throw new Error("connector-manifest-capture-refused");
     const host = origin(entry.origin);
     if (entry.optional) {
+      if (entry.endpoint !== "seller" && entry.endpoint !== "orders")
+        throw new Error("connector-manifest-fields-refused");
       optionalHosts.push(host);
       return [];
     }

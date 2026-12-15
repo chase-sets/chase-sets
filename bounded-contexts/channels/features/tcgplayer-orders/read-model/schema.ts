@@ -53,12 +53,24 @@ const indexes = [
     WHERE resolved_at IS NULL`,
 ] as const;
 const historyTables = [
+  `CREATE TABLE IF NOT EXISTS channel_order_history_files (
+    account_id text NOT NULL, attempt uuid NOT NULL, digest text NOT NULL, inserted integer NOT NULL DEFAULT 0,
+    PRIMARY KEY(account_id,attempt)
+  )`,
   `CREATE TABLE IF NOT EXISTS channel_order_history_scans (
     connection_id text PRIMARY KEY, account_id text NOT NULL, scan_id uuid NOT NULL,
-    seller text, pending text[] NOT NULL DEFAULT '{}', page_offset integer NOT NULL DEFAULT 0,
+    seller text, requested_order text, page_offset integer NOT NULL DEFAULT 0, listing boolean NOT NULL DEFAULT true,
     total integer, checked integer NOT NULL DEFAULT 0, status text NOT NULL,
     due_at timestamptz NOT NULL, lease uuid, pairing_id text, last_attempt timestamptz NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS channel_order_history_members (
+    connection_id text NOT NULL, order_number text NOT NULL, scan_id uuid NOT NULL,
+    signature text, recorded_signature text, checked boolean NOT NULL DEFAULT false,
+    missing boolean NOT NULL DEFAULT false, failures integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (connection_id, order_number)
+  )`,
+  `CREATE INDEX IF NOT EXISTS channel_order_history_pending_idx
+    ON channel_order_history_members (connection_id,scan_id,failures,order_number) WHERE NOT checked AND NOT missing`,
   `CREATE TABLE IF NOT EXISTS channel_order_history (
     account_id text NOT NULL, order_number text NOT NULL, sold_at timestamptz NOT NULL,
     revision integer NOT NULL, source text NOT NULL, facts jsonb NOT NULL, last_scan uuid,

@@ -52,6 +52,7 @@ struct Progress {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Row {
+    source: String,
     order_number: String,
     sold_at: String,
     status: String,
@@ -206,7 +207,7 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                         "paused"=> { <p>{t.history_paused()}</p> }
                         "sign-in"=> { <p>{t.history_signin()}</p> }
                         "wrong-seller"=> { <p>{t.history_wrong()}</p> }
-                        "observed"=> { <strong>{t.history_observed()}</strong> }
+                        "sampled"=> { <strong>{t.history_observed()}</strong> }
                         "importing"=> {
                             <strong>{t.history_importing()}</strong>
                             if let (Some(total),Some(percent))=(progress.total,progress.percent) {
@@ -233,8 +234,12 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                 <article class={Panel}>
                     <div class={Top}>
                         <strong>{t.history_order(&row.order_number)}</strong>
-                        <span class={Badge}>{t.history_channel()}</span>
-                        <span class={Muted}>{t.history_imported()}</span>
+                        if row.source=="connector" {
+                            <span class={Badge}>{t.history_channel()}</span>
+                            <span class={Muted}>{t.history_imported()}</span>
+                        } else {
+                            <span class={Badge}>{t.history_file_source()}</span>
+                        }
                         <span>{date(t,&row.sold_at)}</span>
                         <strong>{status(t,&row.status)}</strong>
                     </div>

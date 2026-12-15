@@ -4,7 +4,7 @@ import {
   OUTBOUND_CLAIM_LEASE_MAX_MS,
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
-import { parseHistoryWork, readHistory } from "./history-read";
+import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import {
   stagedHoldReasons,
   type ClaimedOperationReservation,
@@ -82,6 +82,7 @@ type Ports = Readonly<{
 }>;
 
 export function createConnectorOperationCoordinator(ports: Ports) {
+  const historyCache: HistoryCache = {};
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -1103,22 +1104,31 @@ export function createConnectorOperationCoordinator(ports: Ports) {
               history === "required" && response.headers.get("X-Channel-History-Access") === "required";
           const workHeader = response.headers.get("X-Channel-History");
           if (history === "granted" && workHeader && time) {
-            const work = parseHistoryWork(JSON.parse(workHeader));
-            const result = await readHistory(work, input.connectionId, {
-              request: ports.request,
-              wait,
-              now: () => Date.parse(time) + elapsed() - claimStarted,
-              permitted: async () =>
-                (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
-            });
-            if ((await authority(input)) === "paired-idle") {
-              const admitted = await request(
-                input,
-                "ingest",
-                { inboundKind: "order-history/v1", lease: work.lease, result },
-                AbortSignal.timeout(10_000),
+            try {
+              const work = parseHistoryWork(JSON.parse(workHeader));
+              const result = await readHistory(
+                work,
+                input.connectionId,
+                {
+                  request: ports.request,
+                  wait,
+                  now: () => Date.parse(time) + elapsed() - claimStarted,
+                  permitted: async () =>
+                    (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
+                },
+                historyCache,
               );
-              if (!admitted.ok) return { outcome: admitted.status === 401 ? "invalid-credential" : "unknown" };
+              if ((await authority(input)) === "paired-idle") {
+                const admitted = await request(
+                  input,
+                  "ingest",
+                  { inboundKind: "order-history/v1", lease: work.lease, result },
+                  AbortSignal.timeout(10_000),
+                );
+                if (admitted.status === 401) return { outcome: "invalid-credential" };
+              }
+            } catch {
+              /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
             }
           }
           const inventory = response.headers.get("X-Channel-Inventory-Hold");

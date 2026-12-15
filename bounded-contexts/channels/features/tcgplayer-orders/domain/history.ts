@@ -15,6 +15,7 @@ export type HistoricalOrder = Readonly<{
   refund: number | null;
 }>;
 export type HistoryWork = Readonly<{
+  scanId: string;
   lease: string;
   offset: number;
   orderNumber: string | null;
@@ -22,9 +23,9 @@ export type HistoryWork = Readonly<{
   expiresAt: number;
 }>;
 export type HistoryResult =
-  | { kind: "page"; seller: string; references: string[]; total: number }
+  | { kind: "page"; seller: string; references: string[]; signatures?: (string | null)[]; total: number }
   | { kind: "detail"; seller: string; order: HistoricalOrder }
-  | { kind: "sign-in" | "unavailable" | "wrong-seller" };
+  | { kind: "sign-in" | "unavailable" | "wrong-seller" | "missing" };
 
 export function historyReference(value: unknown): asserts value is string {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) invalid();
@@ -73,11 +74,11 @@ export function assertHistoricalOrder(value: unknown): asserts value is Historic
       invalid();
 }
 export function assertHistoryResult(value: unknown): asserts value is HistoryResult {
-  assertClosedRecord(value, ["kind", "seller", "order", "references", "total"], "history response");
+  assertClosedRecord(value, ["kind", "seller", "order", "references", "signatures", "total"], "history response");
   if (value.kind === "page" || value.kind === "detail") {
     if (typeof value.seller !== "string" || !/^[0-9a-f]{64}$/.test(value.seller)) invalid();
     if (value.kind === "page") {
-      assertClosedRecord(value, ["kind", "seller", "references", "total"], "page");
+      assertClosedRecord(value, ["kind", "seller", "references", "signatures", "total"], "page");
       if (
         !Array.isArray(value.references) ||
         value.references.length > historyPageSize ||
@@ -88,6 +89,13 @@ export function assertHistoryResult(value: unknown): asserts value is HistoryRes
       )
         invalid();
       for (const ref of value.references) historyReference(ref);
+      if (
+        value.signatures !== undefined &&
+        (!Array.isArray(value.signatures) ||
+          value.signatures.length !== value.references.length ||
+          value.signatures.some((sig) => sig !== null && (typeof sig !== "string" || !/^[0-9a-f]{64}$/.test(sig))))
+      )
+        invalid();
     } else {
       assertClosedRecord(value, ["kind", "seller", "order"], "detail");
       assertHistoricalOrder(value.order);
@@ -95,7 +103,13 @@ export function assertHistoryResult(value: unknown): asserts value is HistoryRes
     return;
   }
   assertClosedRecord(value, ["kind"], "failure");
-  if (value.kind !== "sign-in" && value.kind !== "unavailable" && value.kind !== "wrong-seller") invalid();
+  if (
+    value.kind !== "sign-in" &&
+    value.kind !== "unavailable" &&
+    value.kind !== "wrong-seller" &&
+    value.kind !== "missing"
+  )
+    invalid();
 }
 
 // Keep evidence for every provider line. Without an immutable line id a repeated

@@ -15,7 +15,24 @@ export function connectorTransport(
     const redirect =
       request.redirect === "error" ||
       (request.redirect === "manual" && url.origin !== input.platformOrigin && isLiveExportAuthorityRequest(request));
+    const endpoint = input.hostRegistry.find(
+      (host) => host.optional === "order-history" && host.origin === url.origin,
+    )?.endpoint;
+    const read =
+      endpoint === "seller"
+        ? request.method === "GET" && url.pathname === "/account/auth-detail" && url.search === "?api-version=1.0"
+        : endpoint === "orders" &&
+          url.search === "?api-version=2.0" &&
+          ((request.method === "GET" &&
+            url.pathname !== "/orders/search" &&
+            /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}$/.test(url.pathname)) ||
+            (request.method === "POST" &&
+              url.pathname === "/orders/search" &&
+              request.headers.get("content-type") === "application/json"));
     const optional =
+      read &&
+      !url.hash &&
+      request.redirect === "error" &&
       manifest.optional_host_permissions?.includes(url.origin + "/*") &&
       request.credentials === "include" &&
       !request.headers.has("authorization") &&
