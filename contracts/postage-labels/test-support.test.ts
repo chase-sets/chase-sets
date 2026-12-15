@@ -87,4 +87,38 @@ describe("sandbox postage label adapter", () => {
     ).rejects.toMatchObject({ name: "postage_rate_changed", quotedAmountCents: 73, currentAmountCents: 499 });
     await expect(provider.retrieveUspsShipment!(parcel)).resolves.toBeNull();
   });
+
+  it("never lets one sandbox instance answer for another's shipment", async () => {
+    const address = {
+      name: "A",
+      street1: "1 Main St",
+      city: "Austin",
+      state: "TX",
+      postalCode: "78701",
+      country: "US",
+    };
+    const request = {
+      subjectKind: "channel-fulfillment-record" as const,
+      subjectId: "cfr_1",
+      serviceLevel: "USPS_GROUND_ADVANTAGE",
+      sender: address,
+      recipient: address,
+      package: { mailpieceClass: "parcel" as const, lengthInches: 6, widthInches: 4, heightInches: 1, weightOunces: 3 },
+    };
+    const first = createSandboxPostageLabelProvider();
+    const second = createSandboxPostageLabelProvider();
+    const mine = await first.createUspsShipment!({ ...request, idempotencyKey: "op_a" });
+    const theirs = await second.createUspsShipment!({ ...request, idempotencyKey: "op_b" });
+    expect(mine.providerShipmentId).not.toBe(theirs.providerShipmentId);
+    await expect(first.createUspsShipment!({ ...request, idempotencyKey: "op_a" })).resolves.toEqual(mine);
+    const buy = { serviceLevel: request.serviceLevel, maxPostage: { amountCents: 499, currency: "USD" } };
+    const bought = await second.buyUspsShipment!({ ...buy, providerShipmentId: theirs.providerShipmentId });
+    expect(bought.trackingIdentifier).toMatch(/^9400\d{18}$/);
+    // The first instance never made the second's shipment: it neither reports it unbought nor buys it.
+    await expect(first.retrieveUspsShipment!(theirs)).rejects.toMatchObject({ name: "postage_provider_error" });
+    await expect(
+      first.buyUspsShipment!({ ...buy, providerShipmentId: theirs.providerShipmentId }),
+    ).rejects.toMatchObject({ name: "postage_provider_error" });
+    await expect(first.retrieveUspsShipment!(mine)).resolves.toBeNull();
+  });
 });

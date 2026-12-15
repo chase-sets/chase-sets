@@ -9,7 +9,7 @@ import { createPickSession } from "./pick-session";
 import {
   createChannelPickReader,
   readReadyChannelRecords,
-  recentPostageBatches,
+  unfinishedPostageBatches,
   visibleChannelRecords,
 } from "../read-model/pick-orders";
 import { readyQueue } from "../read-model/pick-queue";
@@ -70,7 +70,7 @@ export function createChannelFulfillmentRuntime(
       records: async (access, recordIds) =>
         (await readReadyChannelRecords(pool, store, ports ?? {}, access, recordIds)) ?? [],
       visible: (access, recordIds) => visibleChannelRecords(pool, store, access, recordIds),
-      recentBatches: (input) => recentPostageBatches(pool, input),
+      unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
       queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
       operations: postgresPostageOperations(pool),
       provider,
