@@ -2766,13 +2766,13 @@ describe("DigitalOcean platform runbook", () => {
 });
 
 describe("Production PgBouncer session-safety audit", () => {
-  it("documents the landed production transaction-pool posture and direct-only exceptions", () => {
-    expect(productionPgBouncerSessionSafety).toContain(
-      "Production `DATABASE_URL_*` query traffic runs through DigitalOcean transaction-mode PgBouncer pools.",
-    );
-    expect(productionPgBouncerSessionSafety).toContain(
-      "converged production query traffic onto managed transaction pools",
-    );
+  it("distinguishes provisioned transaction pools from deployed routing and direct-only exceptions", () => {
+    expect(productionPgBouncerSessionSafety).toContain("DigitalOcean transaction-mode PgBouncer pools");
+    expect(productionPgBouncerSessionSafety).toContain("Staging uses pooled query URLs");
+    expect(productionPgBouncerSessionSafety).toContain("--query-connection-mode");
+    expect(productionPgBouncerSessionSafety).toContain("production follows the deployed exporter's query mode");
+    expect(productionPgBouncerSessionSafety).toContain("SET LOCAL statement_timeout");
+    expect(productionPgBouncerSessionSafety).toContain("idle_in_transaction_session_timeout");
     expect(productionPgBouncerSessionSafety).toContain("Context-owned durable/realtime waiters");
     expect(productionPgBouncerSessionSafety).toContain("DATABASE_URL_<CONTEXT>_WAITER");
     expect(productionPgBouncerSessionSafety).toContain("Projection wake relay source listeners");
@@ -2780,8 +2780,7 @@ describe("Production PgBouncer session-safety audit", () => {
     expect(productionPgBouncerSessionSafety).toContain(
       "Add Terraform-managed production transaction pools only for query-safe traffic.",
     );
-    // Session-state audit: the event-append lock is transaction-scoped and the
-    // only session-scoped path (schema bootstrap) stays direct.
+    // The event-append lock is transaction-scoped and schema bootstrap stays direct.
     expect(productionPgBouncerSessionSafety).toContain("pg_advisory_xact_lock");
     expect(productionPgBouncerSessionSafety).toContain("schema bootstrap");
   });
