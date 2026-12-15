@@ -1005,7 +1005,7 @@ describe("shared CI gate plan", () => {
       expect(executedSuiteIds(JSON.parse(outputs.plan_json))).toEqual(["catalog_admin_integrations", "rendered_copy"]);
       expect(outputs.corten_marketplace_browser_required).toBe("true");
       expect(workflowCondition(headWorkflow, "e2e-tests")).toBe(
-        "needs['change-scope'].outputs.e2e_tests_required == 'true'",
+        "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'",
       );
       expect(workflowJob(headWorkflow, "e2e-tests").text).toContain(
         "suite_batch: ${{ fromJson(needs['change-scope'].outputs.e2e_suite_batches_json) }}",
@@ -1094,6 +1094,16 @@ describe("shared CI gate plan", () => {
         expect(runInNewContext(scope.if, { github, needs, cancelled: () => false })).toBe(expected);
         expect(runInNewContext(scope.if, { github, needs, cancelled: () => true })).toBe(false);
       }
+    }
+  });
+
+  it("does not inherit an implicit success check from the skipped PR guard", () => {
+    const { jobs } = parseYaml(headWorkflow);
+    const consumers = Object.entries(jobs).filter(([, job]) => job.needs === "change-scope");
+    expect(consumers.map(([id]) => id)).toContain("typecheck");
+    for (const [id, job] of consumers) {
+      expect(job.if, id).toContain("!cancelled()");
+      expect(job.if, id).toContain("needs['change-scope'].result == 'success'");
     }
   });
 
@@ -1308,7 +1318,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "catalog-uat-synthetic").text;
     expect(job).toContain("    name: Catalog UAT Synthetic Tests\n");
     expect(workflowCondition(headWorkflow, "catalog-uat-synthetic")).toBe(
-      "needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     expect(job).not.toMatch(/CATALOG_STAGING_PROVIDER_UAT:/);
@@ -1379,7 +1389,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "corten-marketplace-browser").text;
     expect(job).toContain("    name: Corten Marketplace Browser Tests\n");
     expect(workflowCondition(headWorkflow, "corten-marketplace-browser")).toBe(
-      "needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     // Playwright has no Chromium build for a newer Ubuntu, and the installer refuses its fallback.
@@ -1459,7 +1469,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "corten-admin-browser").text;
     expect(job).toContain("    name: Corten Admin Browser Tests (${{ matrix.shard }}/3)\n");
     expect(workflowCondition(headWorkflow, "corten-admin-browser")).toBe(
-      "needs['change-scope'].outputs.corten_admin_browser_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     expect(job).toContain("    runs-on: ubuntu-24.04\n");
@@ -1528,7 +1538,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "corten-public-browser").text;
     expect(job).toContain("    name: Corten Public Browser Tests\n");
     expect(workflowCondition(headWorkflow, "corten-public-browser")).toBe(
-      "needs['change-scope'].outputs.corten_public_browser_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_public_browser_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     expect(job).toContain("    runs-on: ubuntu-24.04\n");
@@ -1597,7 +1607,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "corten-pilot-check").text;
     expect(job).toContain("    name: Corten Pilot Check\n");
     expect(workflowCondition(headWorkflow, "corten-pilot-check")).toBe(
-      "needs['change-scope'].outputs.corten_pilot_check_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_pilot_check_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     expect(job).toContain("    runs-on: ubuntu-24.04\n");

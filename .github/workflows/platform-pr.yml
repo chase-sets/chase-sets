@@ -152,6 +152,7 @@ jobs:
           set -euo pipefail
           node ./scripts/ci-gate-plan.mjs github-output
 
+  # Scope consumers need an explicit status check: the guard is a skipped ancestor on PRs.
   static-source:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -159,7 +160,7 @@ jobs:
       contents: read
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.static_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.static_required == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -259,7 +260,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.typecheck_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.typecheck_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -275,7 +276,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.unit_tests_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.unit_tests_required == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -299,7 +300,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.required_proof_paths_json != '[]'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.required_proof_paths_json != '[]'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -322,7 +323,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.db-workspace-group == 'api' && 30 || 45 }}
     needs: change-scope
-    if: needs['change-scope'].outputs.db_tests_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -539,7 +540,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')
     env:
       AC4_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
     steps:
@@ -611,7 +612,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -655,7 +656,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -747,7 +748,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.corten_admin_browser_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -858,7 +859,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.corten_public_browser_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_public_browser_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -948,7 +949,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.corten_pilot_check_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_pilot_check_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -965,7 +966,7 @@ jobs:
       actions: read
     timeout-minutes: 25
     needs: change-scope
-    if: needs['change-scope'].outputs.e2e_tests_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1098,7 +1099,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.build_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.build_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -1118,7 +1119,7 @@ jobs:
       actions: write
       pull-requests: read
     needs: change-scope
-    if: needs['change-scope'].outputs.docker_image_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.docker_image_required == 'true'
     outputs:
       image_digest: ${{ steps.push.outputs.image_digest }}
       image_pushed: ${{ steps.push.outputs.image_pushed }}
@@ -1365,7 +1366,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: change-scope
-    if: needs['change-scope'].outputs.workflow_lint_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.workflow_lint_required == 'true'
     permissions:
       contents: read
     steps:
@@ -1465,7 +1466,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.terraform_preview_plan_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_preview_plan_required == 'true'
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -1570,7 +1571,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.terraform_production_plan_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_production_plan_required == 'true'
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -1671,7 +1672,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.terraform_staging_plan_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_staging_plan_required == 'true'
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -1792,7 +1793,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: change-scope
-    if: needs['change-scope'].outputs.terraform_observability_plan_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_observability_plan_required == 'true'
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
