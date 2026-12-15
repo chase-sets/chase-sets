@@ -885,6 +885,32 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if method == Method::GET && session == "batches_dark" && uri.path() == IMPORT_BATCHES {
         return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests.");
     }
+    if uri.path() == "/api/inventory/switching-tools" {
+        let run = "72e6989d-631e-4c14-ab10-6711ba21969a";
+        if method == Method::POST {
+            assert!(headers.contains_key("inventory-mutation-attempt"));
+            assert_eq!(headers["content-type"], "text/csv");
+            if body == "conflict" {
+                return StatusCode::CONFLICT.into_response();
+            }
+            return Json(json!({"run":run,"part":1,"accepted":58})).into_response();
+        }
+        return Json(json!({
+            "run":run,"source":"Card-Shop","status":"review","asOf":"2026-12-11T16:10:00.000Z","staged":58,"expected":58,
+            "history":{"orders":12,"receipts":8,"pending":3},
+            "comparison":{
+                "units":{"agree":36,"expected":127,"available":125},"differenceCount":2,
+                "differences":[
+                    {"reason":"quantity","sku":"M21-141-NM","location":"Shelf A","expected":6,"available":5,"price":"4.50","currency":"USD"},
+                    {"reason":"unresolved","sku":"SV-073-HOLO","location":"Case 2","expected":1,"available":null,"price":"15.25","currency":"USD"}
+                ],
+                "groups":[
+                    {"game":"Magic","form":"Raw","language":"English","location":"Shelf A","currency":"USD","expected":96,"available":95},
+                    {"game":"Pokémon","form":"Holo","language":"English","location":"Case 2","currency":"USD","expected":31,"available":30}
+                ]
+            }
+        })).into_response();
+    }
     if let Some(answer) = imports_api(&method, &uri, &headers, &body) {
         return answer;
     }
@@ -21974,6 +22000,38 @@ async fn the_payment_methods_are_an_accounts_with_orders_view() {
 }
 
 const IMPORT_BATCHES: &str = "/api/inventory/import-batches";
+
+#[tokio::test]
+async fn switching_tools_compares_without_committing_inventory() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/inventory/switching";
+    let (status, _, page) = pilot.send(get(uri, Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let copy = text(&page);
+    for fact in
+        ["Some stock needs a closer look", "M21-141-NM", "$4.50", "No unique stock match", "Switching is off", "Receipt lots: 8"]
+    {
+        assert!(copy.contains(fact), "{fact}: {copy}");
+    }
+    assert!(!page.contains("/commit"));
+    for script in [true, false] {
+        let mut upload =
+            post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "ledger.csv", "text/csv", b"ledger")]);
+        if script {
+            upload.headers_mut().insert("corten", "action".parse().unwrap());
+        }
+        let (status, _, answer) = pilot.send(upload).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(answer.contains("Records saved for comparison."), "{answer}");
+    }
+    let conflict =
+        post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "ledger.csv", "text/csv", b"conflict")]);
+    let (status, _, answer) = pilot.send(conflict).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(answer.contains("conflict with a saved part"));
+    assert!(pilot.writes().iter().all(|c| c.path == "/api/inventory/switching-tools"));
+    assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
+}
 const IMPORTS_SCREEN: &str = "/account/inventory/imports";
 
 /// An import batch as Inventory reads it, saying Commit can run while accepted rows are left in an
