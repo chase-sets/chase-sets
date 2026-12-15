@@ -665,7 +665,7 @@ describe("durable job store", () => {
     await expect(response.text()).resolves.toContain('"status":"completed"');
     expect(loadEvents.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(connect).not.toHaveBeenCalled();
-    await store.stop();
+    await store.stop?.();
   });
 
   it("uses the configured notification waiter pool for event waits", async () => {
