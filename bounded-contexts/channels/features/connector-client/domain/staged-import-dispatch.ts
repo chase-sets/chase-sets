@@ -39,7 +39,10 @@ export class StagedImportResponseOverflowError extends Error {
  * Buffers at most maxBytes while streaming, so a hop completes without holding an unbounded body.
  * Null when the body is larger; the caller zeroes the returned bytes after use.
  */
-export async function boundedResponseBody(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+export async function boundedResponseBody(
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
   const declared = response.headers.get("content-length");
   if (declared !== null && !(Number(declared) <= maxBytes)) {
     await response.body?.cancel().catch(() => {});
