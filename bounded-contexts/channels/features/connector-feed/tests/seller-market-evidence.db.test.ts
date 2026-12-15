@@ -296,7 +296,7 @@ describeDb("seller market evidence admission", () => {
 
   it("counts distinct in-stock products with checks admitted on this connection for the last day only", async () => {
     const coverage = (at = new Date()) => readMarketCoverage(h.db, target.accountId, target.connectionId, at);
-    expect(await coverage()).toEqual({ total: 0, fresh: 0, latestMinutes: null });
+    expect(await coverage()).toEqual({ total: 0, fresh: 0, latestMinutes: null, windowHours: 24 });
     await stock("cat_evidence_a", 101, [1011, 1012], 7);
     await stock("cat_evidence_b", 202, [2021], 0);
     await h.db.query(
@@ -306,19 +306,20 @@ describeDb("seller market evidence admission", () => {
       [target.accountId],
     );
     const request = await issue();
-    expect(await coverage()).toEqual({ total: 2, fresh: 0, latestMinutes: null });
+    expect(await coverage()).toEqual({ total: 2, fresh: 0, latestMinutes: null, windowHours: 24 });
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
-    expect(await coverage(minutes(17))).toEqual({ total: 2, fresh: 1, latestMinutes: 17 });
-    expect(await coverage(minutes(1440))).toEqual({ total: 2, fresh: 0, latestMinutes: 1440 });
+    expect(await coverage(minutes(17))).toEqual({ total: 2, fresh: 1, latestMinutes: 17, windowHours: 24 });
+    expect(await coverage(minutes(1440))).toEqual({ total: 2, fresh: 0, latestMinutes: 1440, windowHours: 24 });
     expect(await readMarketCoverage(h.db, "another-seller", target.connectionId, new Date())).toBeNull();
     const other = await h.connection("other-connection");
     expect(await readMarketCoverage(h.db, target.accountId, other.connectionId, new Date())).toEqual({
       total: 2,
       fresh: 0,
       latestMinutes: null,
+      windowHours: 24,
     });
     await h.db.query("DELETE FROM channels_external_catalog_item_reference_facts WHERE external_key='product:101'");
-    expect(await coverage()).toEqual({ total: 2, fresh: 0, latestMinutes: null });
+    expect(await coverage()).toEqual({ total: 2, fresh: 0, latestMinutes: null, windowHours: 24 });
   });
 
   it("issues requests from the claim for in-stock linked products, rotating and pacing them", async () => {

@@ -1,4 +1,8 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { sellerMarketEvidenceRequestRetentionSeconds } from "../domain/seller-market-evidence";
+
+// A rolling-day activity report, not a pricing or publication eligibility rule.
+const windowHours = 24;
 
 // The same account-wide inventory as the connector's refresh queue, including
 // products still missing a provider link. Only count checks for the current link.
@@ -15,11 +19,11 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
          ON ref.provider_key='tcgplayer' AND ref.link_state='linked'
         AND ref.external_key='product:' || c.key AND ref.catalog_item_id=r.catalog_items->>c.key
        WHERE r.account_id=$1 AND r.connection_id=$2 AND r.admitted_at IS NOT NULL
-         AND r.issued_at >= $3::timestamptz - interval '7 days'
+         AND r.expires_at >= $3::timestamptz
        GROUP BY 1
      )
      SELECT count(stock.catalog_item_id)::int AS total,
-       count(*) FILTER (WHERE checked_at > $3::timestamptz - interval '24 hours')::int AS fresh,
+       count(*) FILTER (WHERE checked_at > $4::timestamptz)::int AS fresh,
        max(checked_at) AS latest
      FROM channel_connections connection
      LEFT JOIN stock ON true
@@ -27,11 +31,17 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
      WHERE connection.account_id=$1 AND connection.connection_id=$2
        AND connection.provider_key='tcgplayer' AND connection.status IN ('active','paused')
      GROUP BY connection.connection_id`,
-    [accountId, connectionId, now],
+    [
+      accountId,
+      connectionId,
+      new Date(now.getTime() - sellerMarketEvidenceRequestRetentionSeconds * 1000),
+      new Date(now.getTime() - windowHours * 3_600_000),
+    ],
   );
   const row = rows[0];
   if (!row) return null;
   return {
+    windowHours,
     total: row.total,
     fresh: row.fresh,
     latestMinutes: row.latest ? Math.max(0, Math.floor((now.getTime() - row.latest.getTime()) / 60_000)) : null,

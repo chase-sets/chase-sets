@@ -23312,7 +23312,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
-                ("GET", "market-coverage") => Json(json!({ "total": 32, "fresh": 21, "latestMinutes": 17 })).into_response(),
+                ("GET", "market-coverage") => {
+                    Json(json!({ "total": 32, "fresh": 21, "latestMinutes": 17, "windowHours": 24 })).into_response()
+                }
                 ("POST", "pause") => transition(status != "active", id, "paused"),
                 ("POST", "resume") => transition(status != "paused", id, "active"),
                 ("POST", "disconnect") => transition(false, id, "disconnected"),

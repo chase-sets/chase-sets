@@ -452,7 +452,7 @@
   },
   "channels": {
     "pages": "Channel pages",
-    "market_coverage": "Market checks: {fresh} of {total} in-stock products in the last 24 hours",
+    "market_coverage": "Market checks: {fresh} of {total} in-stock products in the last {hours} hours",
     "market_empty": "No in-stock products to check.",
     "market_unavailable": "Market checks are unavailable right now. Try again later.",
     "market_none": "No recent checks for these products.",

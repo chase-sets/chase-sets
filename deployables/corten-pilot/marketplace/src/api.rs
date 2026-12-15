@@ -10141,6 +10141,7 @@ pub struct ChannelConnection {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketCoverage {
+    pub window_hours: u32,
     pub total: u32,
     pub fresh: u32,
     pub latest_minutes: Option<u32>,

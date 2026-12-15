@@ -313,7 +313,7 @@ fn MarketChecks<'a>(p: Pilot, checks: &'a crate::api::MarketCoverage) -> impl Re
             <details>
                 <summary>
                     {p.channels_market_coverage(pilot::ChannelsMarketCoverage {
-                        fresh: p.number(checks.fresh), total: p.number(checks.total)
+                        fresh: p.number(checks.fresh), total: p.number(checks.total), hours: p.number(checks.window_hours)
                     })}
                 </summary>
                 <p class={Strong}>

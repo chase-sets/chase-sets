@@ -45,7 +45,7 @@ export function registerMarketCoverageTests() {
           verificationCandidate: null,
         });
       if (req.url === path + "/market-coverage")
-        return failed ? json({}, 503) : json({ total: 128, fresh: 104, latestMinutes: 17 });
+        return failed ? json({}, 503) : json({ total: 128, fresh: 104, latestMinutes: 17, windowHours: 24 });
       return json({}, 404);
     });
     await withLocalMarketplace(page, api, async (origin) => {
