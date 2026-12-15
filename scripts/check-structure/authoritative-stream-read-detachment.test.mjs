@@ -328,7 +328,7 @@ describe("authoritative-stream-read-diagnostics-transport-control", () => {
       {
         category: "member-declaration",
         symbol:
-          "createExtensionTcgplayerSealedProductRecorder.recordExtensionTcgplayerSealedProducts.write.eventStore.readStream",
+          "createExtensionTcgplayerSealedProductRecorder.recordExtensionTcgplayerSealedProducts.eventStore.readStream",
       },
     ]);
     expect(

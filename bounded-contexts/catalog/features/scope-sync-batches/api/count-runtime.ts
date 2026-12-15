@@ -16,6 +16,7 @@ import {
 } from "../../source-observations/api/providers/provider-send-admission";
 import type { CatalogProviderSendRuntime } from "../../source-observations/api/providers/provider-send-runtime";
 import { boundCountCaptureRequest } from "../../source-observations/api/providers/count-capture-transport";
+import { createPgCatalogProviderOptionQueryCacheStore } from "../../source-observations/api/providers/provider-option-query-cache";
 import {
   CountAcquisitionRefused,
   CountPeriodCapRefused,
@@ -230,6 +231,7 @@ export function createScopeSyncCountRuntime(deps: {
       withPgTransaction(deps.pool, async (tx) => {
         await lockCountHeadroom(tx, deps.store.slot);
         if (await deps.store.allocationConflict(tx)) throw new CountAcquisitionRefused();
+        const cacheStore = deps.adapterOptions.cacheStore ? createPgCatalogProviderOptionQueryCacheStore(tx) : null;
         for (const plan of input.plans)
           for (const unit of plan.participationPreview.units.filter(
             (unit) => unit.selected && unit.providerKey === "scrydex",
@@ -238,7 +240,8 @@ export function createScopeSyncCountRuntime(deps: {
             if (original) {
               const current = await readScrydexCountSource(original.query, {
                 ...deps.adapterOptions,
-                countReader: deps.store,
+                cacheStore,
+                countReader: { read: (query) => deps.store.read(query, tx) },
               });
               if (!current || countFingerprint(current) !== countFingerprint(original))
                 throw new CountAcquisitionRefused();
