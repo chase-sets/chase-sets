@@ -129,6 +129,10 @@ describe("Versioned Connection Authority", () => {
       "channels.ebay-account-deletion.received",
       "channels.ebay-credential-refresh.completed",
       "channels.ebay-seller-setup.eligibility-observed",
+      "channels.ebay-listing-scan.completed",
+      "channels.ebay-listing-check.finished",
+      "channels.channel-listing.existing-managed",
+      "channels.channel-listing.existing-ended",
     ]) {
       expect(() => channelConnectionEventCodec.decode({ ...history[0], eventType, payload: {} })).toThrow();
     }
@@ -139,6 +143,9 @@ describe("Versioned Connection Authority", () => {
       "tcgplayer-sync-run",
       "ebay-credential-refresh",
       "ebay-seller-setup-eligibility",
+      "ebay-listing-scan",
+      "ebay-listing-check",
+      "channel-listing",
     ]) {
       await f.memory.eventStore.appendToStream({
         streamId: `channels.${sibling}-${input.connectionId}`,

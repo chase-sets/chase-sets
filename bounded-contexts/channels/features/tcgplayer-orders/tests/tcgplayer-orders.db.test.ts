@@ -108,14 +108,22 @@ describeDb("TCGplayer connector sale interpretation", () => {
       return work;
     };
     const scan = async () => (await db.query("SELECT status FROM channel_order_history_scans")).rows[0];
+    await db.query(
+      "INSERT INTO channel_order_history_members(connection_id,order_number,scan_id) VALUES($1,'PRIOR',$2)",
+      [scope.connectionId, crypto.randomUUID()],
+    );
+    const prior = async () =>
+      (await db.query("SELECT order_number FROM channel_order_history_members WHERE order_number='PRIOR'")).rows;
     expect(await finish(0, { kind: "unreadable" })).toMatchObject({ offset: 0 });
     expect(await finish(23, { kind: "unreadable" })).toMatchObject({ offset: 20 });
     expect(await scan()).toEqual({ status: "gaps" });
+    expect(await prior()).toHaveLength(1);
     await finish(3700, { kind: "page", seller: "a".repeat(64), references: ["A", "B"], total: 2 });
     expect(await finish(3723, { kind: "unreadable" })).toMatchObject({ orderNumber: "A" });
     for (const at of [3746, 4060, 4374])
       expect(await finish(at, { kind: "unavailable" })).toMatchObject({ orderNumber: "B" });
     expect(await scan()).toEqual({ status: "gaps" });
+    expect(await prior()).toHaveLength(0);
     expect(await claim(8000)).toMatchObject({ offset: 0, orderNumber: null });
   });
   it("admits the seller file through the real Channels route and replays only its original receipt", async () => {

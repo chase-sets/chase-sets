@@ -629,6 +629,7 @@ export const contextManifest = {
       strategy: "snapshot-return",
       surfaces: [
         "api-route:bounded-contexts/pricing/features/repricing-policies/api/route.ts:POST /",
+        "api-route:bounded-contexts/pricing/features/repricing-policies/api/route.ts:POST /:policyId/shipping-terms",
         "api-route:bounded-contexts/pricing/features/repricing-policies/api/route.ts:POST /:policyId/revise",
         "api-route:bounded-contexts/pricing/features/repricing-policies/api/route.ts:POST /:policyId/pause",
         "api-route:bounded-contexts/pricing/features/repricing-policies/api/route.ts:POST /:policyId/resume",

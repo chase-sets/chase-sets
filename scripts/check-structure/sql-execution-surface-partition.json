@@ -327,6 +327,7 @@
     "bounded-contexts/inventory/features/channel-allocations/read-model/projection.ts",
     "bounded-contexts/inventory/features/channel-allocations/read-model/queries.ts",
     "bounded-contexts/inventory/features/channel-sales/api/runtime.ts",
+    "bounded-contexts/inventory/features/channel-sku-links/read-model/store.ts",
     "bounded-contexts/inventory/features/hold-collisions/api/runtime.ts",
     "bounded-contexts/inventory/features/hold-collisions/read-model/projection.ts",
     "bounded-contexts/inventory/features/holds/api/cleanup-authority.ts",
@@ -340,6 +341,7 @@
     "bounded-contexts/inventory/features/import-batches/api/safe-snapshot.ts",
     "bounded-contexts/inventory/features/import-batches/api/source-migration.ts",
     "bounded-contexts/inventory/features/import-batches/read-model/account-sku-mappings.ts",
+    "bounded-contexts/inventory/features/import-batches/read-model/ledger.ts",
     "bounded-contexts/inventory/features/import-batches/read-model/queries.ts",
     "bounded-contexts/inventory/features/import-batches/read-model/seller-attention-source.ts",
     "bounded-contexts/inventory/features/inventory-items/api/runtime.ts",
@@ -614,7 +616,7 @@
     "infrastructure/platform-runtime/realtime-stream-limiter.ts"
   ],
   "unresolvedMemberRoots": {
-    "count": 290,
+    "count": 296,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -674,6 +676,8 @@
       "bounded-contexts/identity/features/memberships/api/route.ts": 1,
       "bounded-contexts/identity/features/shipping-addresses/api/route.ts": 1,
       "bounded-contexts/identity/features/users/api/route.ts": 1,
+      "bounded-contexts/inventory/features/channel-sku-links/api/route.ts": 3,
+      "bounded-contexts/inventory/features/import-batches/api/ledger-route.ts": 3,
       "bounded-contexts/inventory/features/import-batches/api/route.ts": 4,
       "bounded-contexts/inventory/features/inventory-items/api/route.ts": 2,
       "bounded-contexts/inventory/features/recovered-items/api/route.ts": 3,

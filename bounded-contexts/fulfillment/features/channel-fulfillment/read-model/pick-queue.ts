@@ -40,6 +40,8 @@ export async function readyQueue(
   ports: Partial<ChannelPickPorts>,
   access: PickAccess,
   cursor?: string,
+  /** Ready orders a caller leaves out of its count and pages, such as ones that already have a label. */
+  exclude?: (recordIds: readonly string[]) => Promise<ReadonlySet<string>>,
 ) {
   const tokens = cursors(access);
   const stale = { error: "selection_unavailable" } as const;
@@ -118,6 +120,7 @@ export async function readyQueue(
   const rows = projected.filter(
     (row): row is { summary: Summary; id: string } & SessionLink => row.summary !== null && !row.failed,
   );
+  const skipped = exclude && rows.length ? await exclude(rows.map((row) => row.id)) : new Set<string>();
   const pending = projected.filter((row) => row.failed);
   if (projected.some((row) => (!row.summary && !row.failed) || row.retry_due))
     return { error: "pick_summary_catching_up" } as const;
@@ -181,7 +184,12 @@ export async function readyQueue(
         });
     }
   }
-  for (const [i, { summary }] of rows.entries()) {
+  for (const [i, { summary, id }] of rows.entries()) {
+    if (skipped.has(id)) {
+      // A page boundary that has since been left out still marks where the next page starts.
+      if (!after && tokens.token(id) === cursor) after = true;
+      continue;
+    }
     const { lines, packageId, ...identity } = summary;
     const { externalOrderReference } = identity;
     const orderKeys = keys[i]!;

@@ -5,6 +5,7 @@ import type { PricingApiEnv } from "../../../api";
 import { getAccountRepricingPolicy } from "../../repricing-policies/read-model/queries";
 import { repricingManagementPolicy } from "../domain/management-policy";
 import { getRepricingAttentionSummary, listRepricingActivity, repricingActivityFilters } from "./activity";
+import { withShippingBenefit } from "./shipping-benefit";
 
 export function createRepricingActivityServices({
   db,
@@ -58,16 +59,15 @@ export function createRepricingActivityRoutes(services: ReturnType<typeof create
     ) {
       return c.json({ error: { code: "validation_failed" } }, 400);
     }
-    return c.json(
-      await services.activity({
-        accountId,
-        policyId,
-        filter,
-        limit,
-        after: query.after,
-        now: new Date().toISOString(),
-      }),
-    );
+    const page = await services.activity({
+      accountId,
+      policyId,
+      filter,
+      limit,
+      after: query.after,
+      now: new Date().toISOString(),
+    });
+    return c.json({ ...page, rows: page.rows.map((row) => ({ ...row, trace: withShippingBenefit(row.trace) })) });
   });
   return app;
 }

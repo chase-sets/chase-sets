@@ -1,4 +1,9 @@
+import { rowLeaseTableSql } from "@chase-sets/event-core-postgres/row-lease";
+
+export const catalogSyncFanoutLeaseTable = "catalog_sync_fanout_leases";
+
 export const catalogSetNameRequestSchemaSql = `
+${rowLeaseTableSql(catalogSyncFanoutLeaseTable)};
 CREATE TABLE IF NOT EXISTS catalog_set_name_requests (
   job_id text NOT NULL REFERENCES catalog_source_observation_integration_durable_jobs(job_id) ON DELETE CASCADE,
   generation integer NOT NULL,
