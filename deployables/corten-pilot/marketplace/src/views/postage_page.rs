@@ -418,7 +418,7 @@ fn together(t: Pilot, package: &Package) -> String {
 
 /// A draft email to support about a label that stays unconfirmed: checking never ends by itself.
 /// A combined package is asked about by its first order, whose label it is.
-fn help<'a>(t: Pilot, package: &'a Package) -> Option<(&'a str, String)> {
+fn help(t: Pilot, package: &Package) -> Option<(&str, String)> {
     let reference =
         package.orders.first().map_or(package.external_order_reference.as_str(), |order| &order.external_order_reference);
     Some((reference, super::pick_page::support_mailto(reference, &t.postage_mail_subject(reference).to_string())?))
