@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { defineConfig, type UserConfig } from "vite";
 import { createWorkspaceSourceAliases } from "../../scripts/workspace-source-aliases.mjs";
 import { buildConnectorManifest } from "@chase-sets/channels";
@@ -138,6 +139,19 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
           )
             throw new Error("connector-product-harness-leak");
           const manifest = buildConnectorManifest(input);
+          if (!harness) {
+            const origins = connectorHostRegistry
+              .filter((host) => host.optional === "order-history")
+              .map((host) => host.origin + "/*");
+            if (origins.length !== 2) throw new Error("connector-order-origins-refused");
+            const source = (name: string) => readFileSync(resolve(import.meta.dirname, "src", name), "utf8");
+            this.emitFile({ type: "asset", fileName: "order-access.html", source: source("order-access.html") });
+            this.emitFile({
+              type: "asset",
+              fileName: "order-access.js",
+              source: `const orderOrigins=${JSON.stringify(origins)};\n` + source("order-access.js"),
+            });
+          }
           this.emitFile({ type: "asset", fileName: "manifest.json", source: `${JSON.stringify(manifest, null, 2)}\n` });
         },
       },

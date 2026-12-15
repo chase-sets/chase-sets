@@ -31,6 +31,7 @@ export type ProviderWindow = Readonly<{
   cooldownMs?: number;
 }>;
 export type ConnectorClaim = Readonly<{
+  history?: "required" | "granted";
   capabilities?: readonly ConnectorClaimCapability[];
   readyToShipCanary?: true;
   providerWindow?: ProviderWindow;
@@ -109,7 +110,8 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
       invalid();
     return;
   }
-  assertClosedRecord(value, ["capabilities", "readyToShipCanary", "maxOperations"], "connector claim");
+  assertClosedRecord(value, ["capabilities", "readyToShipCanary", "maxOperations", "history"], "connector claim");
+  if (Object.hasOwn(value, "history") && value.history !== "required" && value.history !== "granted") invalid();
   if (
     Object.hasOwn(value, "maxOperations") &&
     (typeof value.maxOperations !== "number" ||
