@@ -391,17 +391,59 @@ async function lockChannelSkuFormAssertion(
 }
 
 /**
+ * The seller stocks a graded unit of the Catalog Item: evidence that a SKU of it may be a slab.
+ * `account` and `item` are SQL expressions, so the same check runs per link inside a bulk
+ * statement and for one SKU with bound parameters.
+ */
+function gradedStockSql(account: string, item: string): string {
+  return `EXISTS (
+    SELECT 1 FROM inventory_items AS graded_item
+    WHERE graded_item.account_id = ${account} AND graded_item.catalog_catalog_item_id = ${item}
+      AND graded_item.graded_card IS NOT NULL AND graded_item.total_quantity > 0)`;
+}
+
+/**
+ * The one check for whether a link may resolve to Raw on the seller's account-level statement: not
+ * when the seller marked the SKU as a slab, and not when they stock a graded unit of its card.
+ * Enrichment, the bulk confirm and every change between raw statements apply it, each while
+ * holding the statement row, so none of them can stock a possible slab as raw.
+ */
+const mayBeSlabSql = `(link.seller_marked_slab OR ${gradedStockSql("link.account_id", "link.catalog_item_id")})`;
+
+/** Whether the seller stocks a graded unit of the Catalog Item, read on the caller's client. */
+export async function holdsGradedChannelSkuUnit(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; catalogItemId: string }>,
+): Promise<boolean> {
+  const result = await db.query<{ held: boolean }>(`SELECT ${gradedStockSql("$1", "$2")} AS held`, [
+    input.accountId,
+    input.catalogItemId,
+  ]);
+  return result.rows[0]?.held === true;
+}
+
+/**
  * Writes a resolution that was computed against the given form statement, holding that statement
  * so it cannot change until the write commits. A statement changed since the resolution was
- * computed refuses the write; the caller resolves again.
+ * computed refuses the write; the caller resolves again. A raw match on the statement is
+ * rechecked on the same client while the statement is held: graded stock that arrived after the
+ * caller read it refuses the write too, and the caller resolves again with it.
  */
 export async function writeChannelSkuResolutionUnderAssertion(
   pool: PgTransactionalPool,
   input: Parameters<typeof writeChannelSkuResolution>[1] & Readonly<{ assertionRevision: number }>,
-): Promise<"written" | "stale" | "assertion-changed"> {
+): Promise<"written" | "stale" | "assertion-changed" | "graded-stock-changed"> {
   return withPgTransaction(pool, async (db) => {
     const current = await lockChannelSkuFormAssertion(db, input.accountId, "share", input.now);
     if (!sameAssertion(current, input.assertionRevision)) return "assertion-changed";
+    const { write } = input;
+    if (
+      write.state === "matched" &&
+      write.formEvidence?.source === "seller-confirmed-raw" &&
+      (await holdsGradedChannelSkuUnit(db, { accountId: input.accountId, catalogItemId: write.catalogItemId }))
+    ) {
+      return "graded-stock-changed";
+    }
     return (await writeChannelSkuResolution(db, input)) ? "written" : "stale";
   });
 }
@@ -410,7 +452,10 @@ export async function writeChannelSkuResolutionUnderAssertion(
  * Changes the seller's form statement and moves every link it decides, in one transaction under
  * the SKUs' fences, so a stock commit sees either the old links or the new ones. A raw statement
  * turns every SKU held on it into its raw Product (or reopens it for matching when it had none);
- * leaving a raw statement puts every link it matched back on the account-level question. Each
+ * a change between raw statements renews the evidence of every link the statement matched.
+ * In both, a link that may be a slab (`mayBeSlabSql`) is asked about itself instead
+ * (`choose-form`) and loses any raw Product. Leaving a raw statement puts every link it
+ * matched back on the account-level question. Each
  * moved link gets a fresh claim generation, so no in-flight enrichment answer can land on it.
  */
 export async function setChannelSkuFormAssertion(
@@ -460,10 +505,7 @@ export async function setChannelSkuFormAssertion(
            claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
          WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
            AND link.state = 'needs-you' AND link.reason = 'confirm-raw-listings'
-           AND (link.seller_marked_slab OR EXISTS (
-             SELECT 1 FROM inventory_items AS item
-             WHERE item.account_id = link.account_id AND item.catalog_catalog_item_id = link.catalog_item_id
-               AND item.graded_card IS NOT NULL AND item.total_quantity > 0))`,
+           AND ${mayBeSlabSql}`,
         [input.accountId, skuIds, input.now],
       );
       const promoted = await db.query(
@@ -489,7 +531,20 @@ export async function setChannelSkuFormAssertion(
       return { kind: "saved", revision, moved: (asked.rowCount ?? 0) + (promoted.rowCount ?? 0) } as const;
     }
     if (nowRaw) {
-      // Raw stays the default; only the dated statement the evidence names changes.
+      // A renewed raw statement is no evidence for a card the seller now stocks graded: those
+      // matches leave managed supply and ask about the SKU itself, keeping the evidence history.
+      const asked = await db.query(
+        `UPDATE inventory_channel_sku_links AS link SET
+           state = 'needs-you', reason = 'choose-form',
+           dimension_id = link.form_evidence->>'dimensionId', question_options = link.form_evidence->'optionIds',
+           product_id = NULL, selected_options = '[]'::jsonb, raw_candidate = NULL,
+           claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
+         WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
+           AND link.state = 'matched' AND link.form_evidence->>'source' = 'seller-confirmed-raw'
+           AND ${mayBeSlabSql}`,
+        [input.accountId, skuIds, input.now],
+      );
+      // Raw stays the default for the rest; only the dated statement the evidence names changes.
       const refreshed = await db.query(
         `UPDATE inventory_channel_sku_links SET
            form_evidence = form_evidence || jsonb_build_object('assertion', $3::text, 'assertedAt', $4::text),
@@ -498,7 +553,7 @@ export async function setChannelSkuFormAssertion(
            AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`,
         [input.accountId, skuIds, input.assertion, input.now, input.now],
       );
-      return { kind: "saved", revision, moved: refreshed.rowCount ?? 0 } as const;
+      return { kind: "saved", revision, moved: (asked.rowCount ?? 0) + (refreshed.rowCount ?? 0) } as const;
     }
     // Leaving a raw statement: every link it matched goes back on the question, keeping its raw Product.
     const reopened = await db.query(

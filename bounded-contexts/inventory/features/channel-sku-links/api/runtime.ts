@@ -22,6 +22,7 @@ import {
   claimDueChannelSkuLinks,
   countChannelSkuLinks,
   deferChannelSkuLink,
+  holdsGradedChannelSkuUnit,
   listChannelSkuLinks,
   openChannelSkuLinks,
   readChannelSkuFormAssertion,
@@ -187,21 +188,12 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     };
   }
 
-  /** A graded unit of this Catalog Item already in the seller's stock: evidence the SKU may be a slab. */
-  async function holdsGradedUnit(accountId: string, catalogItemId: string): Promise<boolean> {
-    const result = await deps.db.query<{ held: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1 FROM inventory_items
-         WHERE account_id = $1 AND catalog_catalog_item_id = $2 AND graded_card IS NOT NULL AND total_quantity > 0
-       ) AS held`,
-      [accountId, catalogItemId],
-    );
-    return result.rows[0]?.held === true;
-  }
-
   /**
    * Resolves against the seller's form statement and writes while holding it, so a statement
    * changed in between is never applied over; the SKU is then resolved again against the new one.
+   * Each attempt reads the statement before graded stock, and a raw match is rechecked against
+   * graded stock under the statement lock before it is written, so graded stock that arrives while
+   * the SKU is being resolved is never matched as raw.
    */
   async function resolveAndWrite(
     row: ChannelSkuLinkRow,
@@ -213,9 +205,11 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     const sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : [];
     const sellerMarkedSlab = row.sellerMarkedSlab || ("markSlab" in fence && fence.markSlab);
     const target = await catalogTarget(facts);
-    const graded = target ? await holdsGradedUnit(row.accountId, target.catalogItemId) : false;
     for (let attempt = 0; attempt < 3; attempt++) {
       const statement = await readChannelSkuFormAssertion(deps.db, row.accountId);
+      const graded = target
+        ? await holdsGradedChannelSkuUnit(deps.db, { accountId: row.accountId, catalogItemId: target.catalogItemId })
+        : false;
       const resolution = resolveChannelSku(facts, target, sellerSelection, {
         assertion: statement.assertion,
         assertedAt: statement.assertedAt,
