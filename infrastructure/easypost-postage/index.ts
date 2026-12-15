@@ -8,8 +8,9 @@ import type {
   PostageProviderWebhookEvent,
   PostageProviderWebhookGateway,
   PostageProviderMode,
+  PurchaseUspsLabelRequest,
 } from "@chase-sets/postage-labels";
-import { PostageLabelProviderError } from "@chase-sets/postage-labels";
+import { PostageLabelProviderError, PostageRateChangedError } from "@chase-sets/postage-labels";
 
 function normalizeText(value: string, fieldName: string) {
   const normalized = value.trim();
@@ -339,6 +340,41 @@ export function createEasyPostPostageLabelProvider(
     return parseEasyPostResponse<T>(response, providerMode);
   }
 
+  async function createRatedShipment(
+    request: Omit<PurchaseUspsLabelRequest, "idempotencyKey"> & Readonly<{ idempotencyKey: string | null }>,
+  ) {
+    const shipment = await easyPostRequest<EasyPostShipment>("/shipments", {
+      method: "POST",
+      body: JSON.stringify({
+        shipment: {
+          ...(request.idempotencyKey ? { reference: request.idempotencyKey } : {}),
+          to_address: normalizeAddress(request.recipient),
+          from_address: normalizeAddress(request.sender),
+          parcel: normalizePackage(request.package),
+          options: {
+            label_format: "PDF",
+            ...(request.labelSize ? { label_size: request.labelSize } : {}),
+            ...(request.deliveryConfirmation === "signature" ? { delivery_confirmation: "SIGNATURE" } : {}),
+          },
+        },
+      }),
+    });
+    const normalizedService = request.serviceLevel.trim().toLowerCase();
+    const uspsRates = (shipment.rates ?? []).filter((rate) => rate.carrier.toLowerCase() === "usps");
+    const selectedRate = uspsRates.find((rate) => rate.service.toLowerCase() === normalizedService) ?? null;
+
+    if (!selectedRate) {
+      throw providerCapabilityError(
+        uspsRates.length === 0 ? "usps-rate" : "usps-service-level",
+        uspsRates.length === 0
+          ? "No USPS rates were returned for this shipment."
+          : `USPS service level ${request.serviceLevel} is not available for this shipment.`,
+        providerMode,
+      );
+    }
+    return { shipment, selectedRate };
+  }
+
   return {
     providerName: "easypost",
     providerMode,
@@ -356,35 +392,36 @@ export function createEasyPostPostageLabelProvider(
 
       return mapAddressVerification(address, requestedAddress, providerMode);
     },
+    async quoteUspsLabel(request) {
+      // Creating a shipment returns its rates and buys nothing.
+      const { selectedRate } = await createRatedShipment({ ...request, idempotencyKey: null });
+      const cents = moneyToCents(selectedRate.rate);
+      if (cents === null) {
+        throw providerCapabilityError("usps-rate", "EasyPost returned a USPS rate without an amount.", providerMode);
+      }
+      return {
+        providerName: "easypost",
+        providerMode,
+        carrierName: selectedRate.carrier,
+        serviceLevel: selectedRate.service,
+        postageAmountCents: cents,
+        postageCurrency: selectedRate.currency,
+      };
+    },
     async purchaseUspsLabel(request) {
-      const shipment = await easyPostRequest<EasyPostShipment>("/shipments", {
-        method: "POST",
-        body: JSON.stringify({
-          shipment: {
-            reference: request.idempotencyKey,
-            to_address: normalizeAddress(request.recipient),
-            from_address: normalizeAddress(request.sender),
-            parcel: normalizePackage(request.package),
-            options: {
-              label_format: "PDF",
-              ...(request.labelSize ? { label_size: request.labelSize } : {}),
-              ...(request.deliveryConfirmation === "signature" ? { delivery_confirmation: "SIGNATURE" } : {}),
-            },
-          },
-        }),
-      });
-      const normalizedService = request.serviceLevel.trim().toLowerCase();
-      const uspsRates = (shipment.rates ?? []).filter((rate) => rate.carrier.toLowerCase() === "usps");
-      const selectedRate = uspsRates.find((rate) => rate.service.toLowerCase() === normalizedService) ?? null;
-
-      if (!selectedRate) {
-        throw providerCapabilityError(
-          uspsRates.length === 0 ? "usps-rate" : "usps-service-level",
-          uspsRates.length === 0
-            ? "No USPS rates were returned for this shipment."
-            : `USPS service level ${request.serviceLevel} is not available for this shipment.`,
-          providerMode,
-        );
+      const { shipment, selectedRate } = await createRatedShipment(request);
+      if (request.maxPostageAmountCents != null) {
+        const cents = moneyToCents(selectedRate.rate);
+        if (cents === null || cents > request.maxPostageAmountCents) {
+          // Refused before /buy: nothing was bought.
+          throw new PostageRateChangedError({
+            message: "The USPS rate is above the reviewed price.",
+            quotedAmountCents: request.maxPostageAmountCents,
+            currentAmountCents: cents,
+            providerName: "easypost",
+            providerMode,
+          });
+        }
       }
 
       const purchased = await easyPostRequest<EasyPostShipment>(`/shipments/${shipment.id}/buy`, {

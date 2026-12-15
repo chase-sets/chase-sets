@@ -14,7 +14,15 @@ type Authority = Readonly<{ channel_fulfillment_record_id: string; tenant_id: st
 type Ports = Partial<ChannelPickPorts & ChannelPackagePlanPorts>;
 type Store = Pick<EventStore, "readStream">;
 
-async function readRecord(store: Store, access: Access, authority: Authority) {
+/** A selected record with the authority tenant its stream was written under and its stream version. */
+export type ChannelRecordEntry = Readonly<{
+  record: ChannelFulfillmentRecordSnapshot;
+  tenantId: string;
+  version: number;
+  labeled: boolean;
+}>;
+
+async function readRecordEntry(store: Store, access: Access, authority: Authority): Promise<ChannelRecordEntry | null> {
   const id = authority.channel_fulfillment_record_id;
   const history = await readCompleteStream(store, { streamId: `fulfillment.channel-fulfillment-record-${id}` });
   // The accepting worker's tenant is not the seller's login tenant. Bind both the stream and
@@ -42,6 +50,12 @@ async function readRecord(store: Store, access: Access, authority: Authority) {
     !record.lines.length
   )
     return null;
+  const entry = {
+    record,
+    tenantId: authority.tenant_id,
+    version: history.at(-1)!.streamVersion,
+    labeled: history.some((event) => event.eventType === "fulfillment.channel-fulfillment-record.label-attached"),
+  };
   // No split plan carries per-line allocations today. Never guess a package or return a partial order.
   const identities = new Set<string>();
   for (const line of record.lines) {
@@ -57,7 +71,71 @@ async function readRecord(store: Store, access: Access, authority: Authority) {
       return null;
     identities.add(line.saleKey.orderLineIdentity);
   }
-  return record;
+  return entry;
+}
+
+/** The seller's selected records that are still theirs, active and in the caller's location scope. */
+export async function readChannelRecords(
+  db: PgQueryable,
+  store: Store,
+  access: Access,
+  recordIds: readonly string[],
+): Promise<ChannelRecordEntry[]> {
+  const { rows } = await db.query<Authority>(
+    `SELECT channel_fulfillment_record_id,tenant_id FROM fulfillment_channel_fulfillment_record_tenant_resolutions
+     WHERE seller_account_id=$1 AND status='resolved' AND tenant_id IS NOT NULL
+       AND channel_fulfillment_record_id=ANY($2::text[])
+       AND NOT EXISTS (
+         SELECT 1 FROM event_store_events e
+          WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || channel_fulfillment_record_id
+            AND (e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
+              'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached')
+              OR ($3::text[] IS NOT NULL AND EXISTS (
+                SELECT 1 FROM jsonb_array_elements(e.payload->'lines') line
+                WHERE NOT coalesce((line->>'storageLocationId')=ANY($3::text[]),false)))))
+     ORDER BY resolved_at,channel_fulfillment_record_id`,
+    [access.accountId, recordIds, access.locationScope ?? null],
+  );
+  const entries: ChannelRecordEntry[] = [];
+  for (const row of rows) {
+    // Recheck scope on the assembled record too: large snapshots are stored as parts.
+    const entry = await readRecordEntry(store, access, row);
+    if (entry) entries.push(entry);
+  }
+  return entries;
+}
+
+/**
+ * The selected records whose channel sale is still accepted and ready to ship, every line of it.
+ * A record whose sale was cancelled, changed or cannot be confirmed is left out.
+ */
+export async function readReadyChannelRecords(
+  db: PgQueryable,
+  store: Store,
+  ports: Ports,
+  access: Access,
+  recordIds: readonly string[],
+): Promise<ChannelRecordEntry[] | null> {
+  const resolver = ports.channelPickSaleResolver;
+  if (!resolver) return null;
+  const entries = await readChannelRecords(db, store, access, recordIds);
+  const requests = entries.flatMap(({ record }) =>
+    record.lines.map(({ saleKey, storageLocationId, inventoryItemId, quantity }) => ({
+      connectionId: record.connectionId,
+      externalOrderReference: record.externalOrderReference,
+      saleKey,
+      storageLocationId,
+      inventoryItemId,
+      quantity,
+    })),
+  );
+  if (!requests.length) return entries;
+  const sales = await resolver(access.accountId, requests);
+  let index = 0;
+  return entries.filter(({ record }) => {
+    const resolved = record.lines.map(() => sales[index++]);
+    return resolved.every(Boolean);
+  });
 }
 
 async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[], seller: string, ports: Ports) {
@@ -172,28 +250,12 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
 
 export function createChannelPickReader(db: PgQueryable, store: Store, ports: Ports) {
   async function read(access: Access, recordIds: readonly string[]) {
-    const { rows } = await db.query<Authority>(
-      `SELECT channel_fulfillment_record_id,tenant_id FROM fulfillment_channel_fulfillment_record_tenant_resolutions
-       WHERE seller_account_id=$1 AND status='resolved' AND tenant_id IS NOT NULL
-         AND channel_fulfillment_record_id=ANY($2::text[])
-         AND NOT EXISTS (
-           SELECT 1 FROM event_store_events e
-            WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || channel_fulfillment_record_id
-              AND (e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
-                'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached')
-                OR ($3::text[] IS NOT NULL AND EXISTS (
-                  SELECT 1 FROM jsonb_array_elements(e.payload->'lines') line
-                  WHERE NOT coalesce((line->>'storageLocationId')=ANY($3::text[]),false)))))
-       ORDER BY resolved_at,channel_fulfillment_record_id`,
-      [access.accountId, recordIds, access.locationScope ?? null],
+    const entries = await readChannelRecords(db, store, access, recordIds);
+    return resolveOrders(
+      entries.map((entry) => entry.record),
+      access.accountId,
+      ports,
     );
-    const records: ChannelFulfillmentRecordSnapshot[] = [];
-    for (const row of rows) {
-      // Recheck scope on the assembled record too: large snapshots are stored as parts.
-      const record = await readRecord(store, access, row);
-      if (record) records.push(record);
-    }
-    return resolveOrders(records, access.accountId, ports);
   }
   return {
     listReady: (access: Access, cursor?: string) => readyQueue(db, ports, access, cursor),

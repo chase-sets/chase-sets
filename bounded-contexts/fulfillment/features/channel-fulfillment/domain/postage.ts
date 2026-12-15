@@ -1,0 +1,181 @@
+import { createHash } from "node:crypto";
+import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
+import type { PostageAddress, PostagePackage, QuoteUspsLabelRequest } from "@chase-sets/postage-labels";
+import type { PackagePlanPackage } from "@chase-sets/product-measures";
+import type { PostageOperationAuthority } from "../../shipments/read-model/postage-operation-authority";
+
+/** The USPS service a package's committed plan asks for, by the provider's service name. */
+export type ChannelPostageService = "First" | "GroundAdvantage" | "Priority";
+
+export function postageService(pkg: PackagePlanPackage): ChannelPostageService {
+  switch (pkg.serviceLevel) {
+    case "letter":
+      return "First";
+    case "standard-parcel":
+      return "GroundAdvantage";
+    case "expedited-parcel":
+    case "priority-parcel":
+      return "Priority";
+  }
+}
+
+function address(
+  snapshot: Readonly<{
+    name: string;
+    line1: string;
+    line2?: string | null;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: string;
+    phone?: string | null;
+  }>,
+): PostageAddress {
+  return {
+    name: snapshot.name,
+    street1: snapshot.line1,
+    street2: snapshot.line2 ?? null,
+    city: snapshot.city,
+    state: snapshot.state,
+    postalCode: snapshot.postalCode,
+    country: snapshot.country,
+    phone: snapshot.phone ?? null,
+  };
+}
+
+export type ChannelLabelPlan = Readonly<{
+  service: ChannelPostageService;
+  mailpiece: "letter" | "parcel";
+  request: QuoteUspsLabelRequest;
+  /** Codes for why the package is not a letter, and what it requires. */
+  parcelReasons: readonly string[];
+  signature: boolean;
+}>;
+
+/**
+ * The one label a record's committed plan calls for, or why it cannot be bought here. A package
+ * ships from exactly one location, keeps the plan's signature and insurance requirements, and is
+ * never bought as a letter when the plan says parcel.
+ */
+export function channelLabelPlan(
+  record: ChannelFulfillmentRecordSnapshot,
+): ChannelLabelPlan | Readonly<{ excluded: "package" | "ship-from" | "insurance" }> {
+  const plan = record.packagePlan;
+  const pkg = plan.packages[0];
+  if (record.exceptions.length || plan.packageCount !== 1 || plan.packages.length !== 1 || !pkg)
+    return { excluded: "package" };
+  const locations = new Set(record.lines.map((line) => line.storageLocationId));
+  const origins = record.origins.filter((origin) => locations.has(origin.storageLocationId));
+  const from = origins[0]?.shipFrom;
+  if (
+    !from ||
+    origins.length !== locations.size ||
+    origins.some((origin) => !origin.shipFrom || JSON.stringify(origin.shipFrom) !== JSON.stringify(from))
+  )
+    return { excluded: "ship-from" };
+  const policy = plan.postagePolicySnapshot;
+  if (policy?.insuranceRequired && !policy.insuredValueAmount) return { excluded: "insurance" };
+  const letter = pkg.mailpieceClass === "letter" && !policy?.parcelRequired;
+  const labelPackage: PostagePackage = letter
+    ? {
+        mailpieceClass: "letter",
+        lengthInches: 9.5,
+        widthInches: 4.125,
+        heightInches: 0.25,
+        weightOunces: pkg.weightOunces,
+      }
+    : {
+        mailpieceClass: "parcel",
+        lengthInches: pkg.lengthInches,
+        widthInches: pkg.widthInches,
+        heightInches: pkg.heightInches,
+        weightOunces: pkg.weightOunces,
+      };
+  const service = letter ? "First" : pkg.mailpieceClass === "letter" ? "GroundAdvantage" : postageService(pkg);
+  const signature = policy?.signatureRequired ?? false;
+  return {
+    service,
+    mailpiece: letter ? "letter" : "parcel",
+    parcelReasons: letter ? [] : (policy?.parcelReasons ?? []),
+    signature,
+    request: {
+      subjectKind: "channel-fulfillment-record",
+      subjectId: record.channelFulfillmentRecordId,
+      serviceLevel: service,
+      deliveryConfirmation: signature ? "signature" : null,
+      insuranceAmount: policy?.insuranceRequired ? policy.insuredValueAmount : null,
+      labelSize: letter ? "7x3" : null,
+      sender: address(from),
+      recipient: address(record.shipTo),
+      package: labelPackage,
+    },
+  };
+}
+
+export type FrozenPackage = Readonly<{
+  recordId: string;
+  version: number;
+  service: ChannelPostageService;
+  amountCents: number;
+  currency: string;
+}>;
+
+/** One value for exactly what the seller reviewed: which orders, at which version, for how much. */
+export function postageDigest(packages: readonly FrozenPackage[], funding: string) {
+  const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
+  return createHash("sha256")
+    .update(JSON.stringify([funding, sorted.map((p) => [p.recordId, p.version, p.service, p.amountCents, p.currency])]))
+    .digest("hex");
+}
+
+export function postageBatchId(sellerAccountId: string, attempt: string) {
+  return "cpb_" + createHash("sha256").update(`channel-postage-batch/v1\n${sellerAccountId}\n${attempt}`).digest("hex");
+}
+
+/** The command key of one package's purchase within one confirmed batch. */
+export function packageKeyDigest(batch: string, recordId: string) {
+  return createHash("sha256").update(`channel-postage-package/v1\n${batch}\n${recordId}`).digest("hex");
+}
+
+export type PackageState = "waiting" | "buying" | "bought" | "checking" | "not-bought";
+export type NotBoughtReason =
+  | "rate-changed"
+  | "funding-insufficient"
+  | "funding-unavailable"
+  | "service-unavailable"
+  | "elsewhere"
+  | "not-purchased"
+  | "unavailable";
+
+/** What a seller can rely on for one package, read from its purchase's durable state. */
+export function packageState(
+  operation: PostageOperationAuthority | undefined,
+  now = new Date(),
+): Readonly<{ state: PackageState; reason?: NotBoughtReason }> {
+  if (!operation) return { state: "waiting" };
+  switch (operation.status) {
+    case "effect-applied":
+      return { state: "bought" };
+    case "reserved":
+    case "provider-succeeded":
+      return { state: "buying" };
+    case "invoking":
+      return operation.claim_expires_at && new Date(operation.claim_expires_at).getTime() > now.getTime()
+        ? { state: "buying" }
+        : { state: "checking" };
+    case "ambiguous":
+      return { state: "checking" };
+    case "failed-safe": {
+      const reasons: Record<string, NotBoughtReason> = {
+        "rate-changed": "rate-changed",
+        "funding-insufficient": "funding-insufficient",
+        "funding-unavailable": "funding-unavailable",
+        "service-unavailable": "service-unavailable",
+        "active-target-conflict": "elsewhere",
+        "provider-not-purchased": "not-purchased",
+        "order-unavailable": "unavailable",
+      };
+      return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };
+    }
+  }
+}

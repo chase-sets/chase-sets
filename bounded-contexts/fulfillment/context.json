@@ -623,6 +623,44 @@
       }
     },
     {
+      "id": "fulfillment.channel-postage-review",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /batch",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /preview"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the selected orders' label quotes and total, or a confirmed batch's per-package purchase state."
+      },
+      "proof": {
+        "authoritativeResponse": "These reads write nothing. The preview quotes each package without buying and returns a digest of exactly what was reviewed; the batch read rebuilds each package's state from its durable purchase record.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "fulfillment.channel-postage-purchase",
+      "owner": "fulfillment",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /buy",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /check"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the confirmed batch with each package's committed purchase state, label and tracking."
+      },
+      "proof": {
+        "authoritativeResponse": "The confirmation is stored once per reviewed attempt and refused when rates or orders changed. Each package is bought under one durable purchase operation keyed by batch and order, with a single active label per order; a repeated or resumed request continues the same operations and an unknown outcome is only resolved by asking the provider, never by buying again. The response is rebuilt from those committed operations.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
+        ]
+      }
+    },
+    {
       "id": "fulfillment.seller-shipping-setup-form-snapshot",
       "owner": "fulfillment",
       "risk": "important",

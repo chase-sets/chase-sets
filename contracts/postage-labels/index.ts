@@ -38,6 +38,28 @@ export class PostageLabelProviderError extends Error {
   }
 }
 
+/**
+ * A purchase the provider refused before buying because the rate for the requested service is
+ * above the price the seller reviewed. Nothing was bought, so a fresh review may buy again.
+ */
+export class PostageRateChangedError extends PostageLabelProviderError {
+  readonly quotedAmountCents: number;
+  readonly currentAmountCents: number | null;
+
+  constructor(input: {
+    message: string;
+    quotedAmountCents: number;
+    currentAmountCents: number | null;
+    providerName?: string | null;
+    providerMode?: PostageProviderMode | null;
+  }) {
+    super({ kind: "validation", ...input });
+    this.name = "postage_rate_changed";
+    this.quotedAmountCents = input.quotedAmountCents;
+    this.currentAmountCents = input.currentAmountCents;
+  }
+}
+
 export type PostageAddress = Readonly<{
   name: string;
   company?: string | null;
@@ -88,6 +110,20 @@ export type PurchaseUspsLabelRequest = Readonly<{
   sender: PostageAddress;
   recipient: PostageAddress;
   package: PostagePackage;
+  /** The reviewed price. A provider whose rate is now higher refuses before buying. */
+  maxPostageAmountCents?: number | null;
+}>;
+
+/** An uncharged rate for the label a purchase with the same request would buy. */
+export type QuoteUspsLabelRequest = Omit<PurchaseUspsLabelRequest, "idempotencyKey" | "maxPostageAmountCents">;
+
+export type PostageQuote = Readonly<{
+  providerName: string;
+  providerMode: PostageProviderMode;
+  carrierName: string;
+  serviceLevel: string;
+  postageAmountCents: number;
+  postageCurrency: string;
 }>;
 
 export type RecoverPurchasedPostageLabelRequest = Readonly<{
@@ -158,6 +194,8 @@ export interface PostageLabelProvider {
   readonly providerName: string;
   readonly providerMode: PostageProviderMode;
   verifyAddress?(request: VerifyPostageAddressRequest): Promise<AddressVerificationResult>;
+  /** Rate discovery only: never buys and never charges. */
+  quoteUspsLabel?(request: QuoteUspsLabelRequest): Promise<PostageQuote>;
   purchaseUspsLabel(request: PurchaseUspsLabelRequest): Promise<PurchasedPostageLabel>;
   recoverPurchasedUspsLabel?(request: RecoverPurchasedPostageLabelRequest): Promise<PurchasedPostageLabel | null>;
   voidLabel(

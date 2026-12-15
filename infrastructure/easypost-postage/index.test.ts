@@ -612,6 +612,77 @@ describe("EasyPost postage adapter", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("quotes a USPS rate from an unbought shipment without a reference or a buy", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toMatch(/\/shipments$/);
+      expect(JSON.parse(String(init?.body)).shipment).not.toHaveProperty("reference");
+      return Response.json({
+        id: "shp_quote_1",
+        mode: "test",
+        rates: [
+          { id: "rate_g", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.71", currency: "USD" },
+          { id: "rate_p", carrier: "USPS", service: "PRIORITY", rate: "9.85", currency: "USD" },
+        ],
+      });
+    });
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    const { idempotencyKey: _unused, ...request } = sampleRequest;
+
+    await expect(provider.quoteUspsLabel!(request)).resolves.toEqual({
+      providerName: "easypost",
+      providerMode: "test",
+      carrierName: "USPS",
+      serviceLevel: "USPS_GROUND_ADVANTAGE",
+      postageAmountCents: 471,
+      postageCurrency: "USD",
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses before buying when the rate is above the reviewed price, and buys at or under it", async () => {
+    const buy = vi.fn();
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/shipments"))
+        return Response.json({
+          id: "shp_provider_1",
+          mode: "test",
+          rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "5.02", currency: "USD" }],
+        });
+      buy();
+      return Response.json({
+        id: "shp_provider_1",
+        mode: "test",
+        selected_rate: {
+          id: "rate_1",
+          carrier: "USPS",
+          service: "USPS_GROUND_ADVANTAGE",
+          rate: "5.02",
+          currency: "USD",
+        },
+        postage_label: { id: "pl_1", label_pdf_url: "https://labels.easypost.test/pl_1.pdf" },
+        tracking_code: "940000000000000000",
+      });
+    });
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: fetch as typeof globalThis.fetch,
+    });
+
+    await expect(provider.purchaseUspsLabel({ ...sampleRequest, maxPostageAmountCents: 501 })).rejects.toMatchObject({
+      name: "postage_rate_changed",
+      quotedAmountCents: 501,
+      currentAmountCents: 502,
+    });
+    expect(buy).not.toHaveBeenCalled();
+    await expect(provider.purchaseUspsLabel({ ...sampleRequest, maxPostageAmountCents: 502 })).resolves.toMatchObject({
+      postageAmountCents: 502,
+    });
+    expect(buy).toHaveBeenCalledTimes(1);
+  });
+
   it("verifies EasyPost webhook HMAC signatures", () => {
     const rawBody = JSON.stringify({ id: "evt_1" });
     const timestamp = "Tue, 19 Aug 2025 20:37:09 -0000";

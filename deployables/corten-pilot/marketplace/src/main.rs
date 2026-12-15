@@ -53,6 +53,7 @@ mod payment_methods;
 mod payment_start;
 mod payout_setup;
 mod picks;
+mod postage;
 mod pricing_health;
 mod public_listing;
 mod recommendations;
