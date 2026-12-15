@@ -119,7 +119,7 @@ describe("discovery picker decode census", () => {
     for (const type of PICKER_EVENT_TYPES) expect(cursor).toContain(`'${type}'`);
     expect(cursor).toContain("stream_version::text AS stream_version");
     expect(cursor).toMatch(/ORDER BY global_position$/u);
-    const metadata = sql.find((text) => text.includes("jsonb_typeof(metadata) <> 'object'"));
+    const metadata = sql.find((text) => text.includes("jsonb_typeof(metadata) NOT IN ('object', 'null')"));
     for (const type of PICKER_EVENT_TYPES) expect(metadata).toContain(`'${type}'`);
     expect(sql.indexOf(metadata)).toBeLessThan(sql.indexOf(cursor));
     expect(sql.filter((text) => text.startsWith("FETCH"))).toEqual([
@@ -257,6 +257,17 @@ describe("discovery picker decode census", () => {
         classes: [accepted, deferred, { ...refusedClass, outcome: "refused:unreadable-payload" }],
       }),
       JSON.stringify({ ...valid, classes: [accepted, deferred, { ...refusedClass, outcome: "native-stalls:other" }] }),
+      // Two refusals cannot share one quarantined stream, nor outnumber the quarantined streams.
+      JSON.stringify({
+        ...valid,
+        classes: [{ ...accepted, events: 1 }, deferred, { ...refusedClass, events: 2, streams: 1 }],
+      }),
+      JSON.stringify({
+        ...valid,
+        classes: [{ ...accepted, events: 1 }, deferred, { ...refusedClass, events: 2, streams: 2 }],
+      }),
+      // Nothing defers without a quarantine.
+      JSON.stringify({ ...valid, refusedStreams: 0, classes: [{ ...accepted, events: 3 }, deferred] }),
       JSON.stringify({ ...valid, classes: [accepted, deferred, { ...refusedClass, streams: 2 }] }),
       JSON.stringify({ ...valid, classes: [accepted, deferred, { ...refusedClass, streams: undefined }] }),
       JSON.stringify({ ...valid, classes: [accepted, accepted], refusedStreams: 0 }),

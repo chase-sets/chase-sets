@@ -53,11 +53,11 @@ WHERE event_type IN (${PICKER_EVENT_TYPES.map((type) => {
 ORDER BY global_position`;
 const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM event_store_events";
 // The incumbent's page read also refuses a metadata value that is not an
-// object; the native runner never reads metadata.
+// object (a JSON null reads as {}); the native runner never reads metadata.
 const METADATA_SQL = `SELECT count(*)::text AS events
 FROM event_store_events
 WHERE event_type IN (${PICKER_EVENT_TYPES.map((type) => `'${type}'`).join(", ")})
-  AND jsonb_typeof(metadata) <> 'object'`;
+  AND jsonb_typeof(metadata) NOT IN ('object', 'null')`;
 
 // The incumbent (integrations/collections/projection.ts) binds these through
 // node-postgres into text parameters, so a number, boolean, object or array is
@@ -238,7 +238,11 @@ export function parseDecoderReport(text, expectedEvents) {
   const sum = (filter) => classes.filter(filter).reduce((acc, entry) => acc + entry.events, 0);
   const refusedEvents = sum((entry) => entry.outcome.startsWith("refused:"));
   const quarantining = refusedEvents + sum((entry) => entry.outcome === INCUMBENT_STALL);
-  if (report.refusedStreams > quarantining || (refusedEvents > 0 && report.refusedStreams < 1)) refuse();
+  // Every refusal quarantines a stream not yet quarantined, so each refused
+  // class covers as many streams as events and nothing defers without one.
+  if (report.refusedStreams > quarantining || report.refusedStreams < refusedEvents) refuse();
+  if (classes.some((entry) => entry.outcome.startsWith("refused:") && entry.streams !== entry.events)) refuse();
+  if (report.refusedStreams === 0 && classes.some((entry) => entry.outcome === "deferred")) refuse();
   return { classes, refusedStreams: report.refusedStreams };
 }
 
@@ -271,11 +275,14 @@ export function buildDiscoveryPickerDecodeCensus({ environment, checkedAt, decod
     },
     decoder: { sha256: decoderSha256 ?? null },
     interpretation: {
-      deferred: "events after a stream's first refusal, which the native runner would hold behind that quarantine",
+      deferred:
+        "events after the native runner quarantines their stream, at its first refusal or at a non-object payload its plan refuses (counted under incumbent-stalls, not refused); the native runner would hold them behind that quarantine",
       incumbent:
         "ts-applies: the TypeScript projection applies the event; ts-poisons: it quarantines it too; unknown: not characterized",
       stalls:
         "native-stalls:unreadable-payload blocks the native pass, not one stream: its page read cannot parse the payload, which the incumbent reads; incumbent-stalls:payload-not-object and metadataNotObject block the incumbent's pass at that event today, while the native runner plans the payload and never reads metadata",
+      stallPriority:
+        "a non-object payload is counted under incumbent-stalls even in an already quarantined stream, since it stops the incumbent's whole pass",
       divergence:
         "refusedWhereIncumbentAppliesOrUnknown counts refused events only; events deferred behind them are not attributed",
       scope:
