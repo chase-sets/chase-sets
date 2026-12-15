@@ -897,7 +897,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         }
         return Json(json!({
             "run":run,"source":"Card-Shop","status":"review","asOf":"2026-12-11T16:10:00.000Z","staged":58,"expected":58,
-            "history":{"orders":12,"receipts":8,"pending":3},
+            "history":{"orders":12,"receipts":8,"pending":3},"excludedUnits":17,
             "comparison":{
                 "units":{"agreeingUnits":120,"expected":127,"available":125},"differenceCount":2,"offset":0,"groupOffset":0,
                 "differences":[
@@ -22014,6 +22014,7 @@ async fn switching_tools_compares_without_committing_inventory() {
         assert!(copy.contains(fact), "{fact}: {copy}");
     }
     assert!(!page.contains("/commit"));
+    assert!(copy.contains("Near Mint · Foil · English") && copy.contains("archived locations: 17"), "{copy}");
     for script in [true, false] {
         let mut upload =
             post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "ledger.csv", "text/csv", b"ledger")]);

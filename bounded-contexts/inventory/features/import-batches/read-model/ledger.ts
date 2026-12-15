@@ -27,8 +27,11 @@ function reject(reason = "part-conflict", part?: number, records?: string[]): ne
 // The existing import maintenance pass bounds expired exports, then removes
 // unused payloads. Never prune the seller's latest completed comparison.
 export async function pruneLedgers(db: PgQueryable, completedBefore: Date, abandonedBefore: Date) {
-  await db.query(
-    `WITH expired AS (
+  let deleted = 0;
+  const deadline = performance.now() + 1000;
+  for (;;) {
+    const expired = await db.query(
+      `WITH expired AS (
     SELECT account_id,run_id FROM inventory_switch_runs r WHERE
       (r.received<r.parts AND r.touched_at<$2) OR
       (r.received=r.parts AND r.touched_at<$1 AND EXISTS (
@@ -37,15 +40,18 @@ export async function pruneLedgers(db: PgQueryable, completedBefore: Date, aband
     ORDER BY touched_at LIMIT 8 FOR UPDATE SKIP LOCKED
   ) DELETE FROM inventory_switch_runs USING expired
     WHERE inventory_switch_runs.account_id=expired.account_id AND inventory_switch_runs.run_id=expired.run_id`,
-    [completedBefore, abandonedBefore],
-  );
-  await db.query(`WITH orphan AS (
+      [completedBefore, abandonedBefore],
+    );
+    const orphan = await db.query(`WITH orphan AS (
     SELECT account_id,source,kind,record_id,revision FROM inventory_switch_revisions r
     WHERE NOT EXISTS (SELECT 1 FROM inventory_switch_members m
       WHERE (m.account_id,m.source,m.kind,m.record_id,m.revision)=(r.account_id,r.source,r.kind,r.record_id,r.revision))
     LIMIT 5000 FOR UPDATE SKIP LOCKED
   ) DELETE FROM inventory_switch_revisions r USING orphan o
   WHERE (r.account_id,r.source,r.kind,r.record_id,r.revision)=(o.account_id,o.source,o.kind,o.record_id,o.revision)`);
+    deleted += (expired.rowCount ?? 0) + (orphan.rowCount ?? 0);
+    if (((expired.rowCount ?? 0) < 8 && (orphan.rowCount ?? 0) < 5000) || performance.now() >= deadline) return deleted;
+  }
 }
 
 // Called inside one transaction. The run row serializes chunk admission;
@@ -65,8 +71,18 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
   ).rows;
   if (!state) reject("export-conflict");
   if (state.received === 0) {
-    const count = await db.query("SELECT 1 FROM inventory_switch_runs WHERE account_id=$1 OFFSET 8 LIMIT 1", [account]);
-    if (count.rows.length) reject("run-limit");
+    const { rows } = await db.query<{ run_id: string; finished: boolean }>(
+      "SELECT run_id,received=parts AS finished FROM inventory_switch_runs WHERE account_id=$1 ORDER BY touched_at DESC,run_id DESC FOR UPDATE",
+      [account],
+    );
+    if (rows.length > 8) {
+      // A failed admission rolls this eviction back. Preserve the current
+      // completed comparison unless the admitted file will replace it.
+      const completed = rows.filter((r) => r.finished);
+      const oldest = completed.at(-1);
+      if (!oldest || (completed.length === 1 && state.parts !== 1)) reject("run-limit");
+      await db.query("DELETE FROM inventory_switch_runs WHERE account_id=$1 AND run_id=$2", [account, oldest.run_id]);
+    }
   }
   if (run.part > state.received + 1) reject("out-of-order", state.received + 1);
   const facts = records.map((row) => ({ facts: row, digest: ledgerDigest(row) }));
@@ -115,7 +131,7 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
     WHERE r.digest=EXCLUDED.digest RETURNING kind,record_id,revision
   ) INSERT INTO inventory_switch_members(account_id,run_id,part,source,kind,record_id,revision)
   SELECT $1,$2,$3,$4,kind,record_id,revision FROM saved
-  ON CONFLICT DO NOTHING RETURNING record_id`,
+  ON CONFLICT DO NOTHING RETURNING kind,record_id`,
     [...key, run.source, JSON.stringify(facts)],
   );
   if (inserted.rows.length !== records.length)
@@ -123,7 +139,7 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
       "duplicate",
       run.part,
       records
-        .filter((r) => !inserted.rows.some((v) => v.record_id === r.id))
+        .filter((r) => !inserted.rows.some((v) => v.kind === r.kind && v.record_id === r.id))
         .slice(0, 5)
         .map((r) => r.id),
     );
@@ -229,6 +245,15 @@ export async function ledgerSummary(
     pending: Number(counts.pending),
     unknownCost: counts.unknownCost,
   };
+  const [excluded] = (
+    await db.query<{ units: string }>(
+      `
+    SELECT coalesce(sum(i.total_quantity),0) AS units FROM inventory_items i
+    JOIN inventory_storage_locations l ON l.account_id=i.account_id AND l.storage_location_id=i.storage_location_id
+    WHERE i.account_id=$1 AND (l.is_archived OR i.graded_card IS NOT NULL)`,
+      [account],
+    )
+  ).rows;
   const blockers = ["writer-unverified"];
   if (!stock.length) blockers.push("no-baseline");
   if (comparison.differenceCount) blockers.push("stock-differences");
@@ -237,6 +262,7 @@ export async function ledgerSummary(
     status: !stock.length ? "no-baseline" : comparison.differenceCount ? "review" : "matched",
     activation: { allowed: false, blockers },
     history,
+    excludedUnits: Number(excluded?.units ?? 0),
     comparison,
   };
 }
