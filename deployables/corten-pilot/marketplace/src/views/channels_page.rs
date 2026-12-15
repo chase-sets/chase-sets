@@ -595,7 +595,12 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                 </form>
             } else {
                 <p class={Strong} role="alert">
-                    {if check.reason.as_deref()==Some("generation-conflict") { t.ebay_matches_stale() } else if check.confirmation_failed {t.ebay_matches_not_applied()} else { t.ebay_matches_incomplete() }}
+                    {match check.reason.as_deref() {
+                        Some("generation-conflict") => t.ebay_matches_stale(),
+                        Some("inventory-changing") => t.ebay_matches_changing(),
+                        _ if check.confirmation_failed => t.ebay_matches_not_applied(),
+                        _ => t.ebay_matches_incomplete(),
+                    }}
                 </p>
                 if let Some(total) = check.total {
                     <p class={Muted}>{t.ebay_matches_progress(EbayMatchesProgress {checked:check.checked,total})}</p>

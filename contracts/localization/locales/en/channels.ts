@@ -52,6 +52,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.summary":
     "Check again to review the current matches. Publishing stays paused for stock that still needs your attention.",
   "channels.ebay.matches.incomplete": "We couldn’t check every eBay listing. Check again to finish matching.",
+  "channels.ebay.matches.changing": "Your inventory kept changing while we checked. Try again when it’s quieter.",
   "channels.ebay.matches.notApplied": "We couldn’t apply your choices. Check your listings again before confirming.",
   "channels.ebay.matches.stale": "The listings, inventory or connection changed. Check again before confirming.",
   "channels.ebay.matches.review": "Needs your choice",

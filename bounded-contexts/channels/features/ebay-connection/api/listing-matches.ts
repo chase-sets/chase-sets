@@ -111,6 +111,8 @@ export function createEbayListingMatches(deps: {
         events: [{ eventType: "channels.ebay-listing-check.finished", payload: { connectionId: target.connectionId } }],
       });
     try {
+      if (job.restarts >= 3) throw new EbaySetupError("inventory-changing");
+      if (job.remainingMs <= 0) throw new EbaySetupError("check-timeout");
       if (job.attempts > 3) throw new EbaySetupError("incomplete");
       const before = await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material) => {
         const state = await prepare(target, db, envelope.rowId, envelope.tokenGeneration);
@@ -126,7 +128,7 @@ export function createEbayListingMatches(deps: {
       const offers = await discoverEbayOffers(
         deps.read ?? readEbaySetupJson,
         before.token,
-        AbortSignal.timeout(60000),
+        AbortSignal.timeout(Math.min(60000, job.remainingMs)),
         {
           resume: job.checkpoint ? JSON.parse(job.checkpoint) : undefined,
           save: (checkpoint) => saveProgress(deps.db, job, checkpoint),

@@ -128,6 +128,7 @@ describe("committed existing offer links", () => {
       ).rows,
     ).toHaveLength(1);
     await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE lease_id=$1", [expired.lease]);
+    expect(await interruptCheck(db, expired, "generation-conflict")).toBe(false);
     const reclaimed = (await claimCheck(db))!;
     expect(await interruptCheck(db, expired, "generation-conflict")).toBe(false);
     expect(await jobs.listingMatches(target)).toEqual({ state: "checking", checked: 4, total: 5 });
@@ -350,5 +351,39 @@ describe("committed existing offer links", () => {
     expect(await duringRead.processListingCheck()).toBe(1);
     expect(await duringRead.listingMatches(target)).toMatchObject({ state: "failed", reason: "generation-conflict" });
     expect(await scope("listing-a")).toBe("stale");
+
+    await jobs.listingMatches(target, command);
+    const overdue = (await claimCheck(db))!;
+    expect(overdue.remainingMs).toBeGreaterThan(14 * 60_000);
+    expect(overdue.remainingMs).toBeLessThanOrEqual(15 * 60_000);
+    await db.query("UPDATE channels_ebay_listing_checks SET deadline_at=now(),due_at=now() WHERE lease_id=$1", [
+      overdue.lease,
+    ]);
+    read.mockClear();
+    await jobs.processListingCheck();
+    expect(read).not.toHaveBeenCalled();
+    expect(await jobs.listingMatches(target)).toMatchObject({ state: "failed", reason: "check-timeout" });
+
+    await jobs.listingMatches(target, command);
+    for (let pass = 0; pass < 3; pass++) {
+      const job = (await claimCheck(db))!;
+      expect(job.restarts).toBe(pass);
+      const census = "changed-" + pass;
+      await saveProgress(db, job, { census, checked: 0, total: 5, offers: [] });
+      await saveProgress(db, job, { census, checked: 4, total: 5, offers: [] });
+      expect(await interruptCheck(db, job, "incomplete")).toBe(false);
+      await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [connectionId]);
+    }
+    await jobs.processListingCheck();
+    expect(await jobs.listingMatches(target)).toMatchObject({ state: "failed", reason: "inventory-changing" });
+    expect(await jobs.processListingCheck()).toBe(0);
+
+    await db.query(
+      "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities-'inventoryPublication' WHERE current_connection_id=$1",
+      [connectionId],
+    );
+    const beforeReadOnly = await finished();
+    expect(await matches(target, command)).toMatchObject({ needsAccess: true });
+    expect(await finished()).toHaveLength(beforeReadOnly.length + 1);
   });
 });

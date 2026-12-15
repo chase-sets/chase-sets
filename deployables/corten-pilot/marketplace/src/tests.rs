@@ -23283,6 +23283,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if rest == "connections/ebay_interrupted/listing-matches" {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
+    if rest == "connections/ebay_churning/listing-matches" {
+        return Some(Json(json!({"state":"failed","reason":"inventory-changing"})).into_response());
+    }
     if rest == "connections/ebay_changed/listing-matches" {
         return Some(Json(json!({"state":"failed","reason":"generation-conflict","confirmationFailed":true})).into_response());
     }
@@ -23958,6 +23961,8 @@ async fn ebay_listing_matches_show_background_progress_and_only_poll_with_get() 
         "{failed}"
     );
     assert!(!failed.contains("Refresh progress"));
+    let (_, _, churning) = pilot.send(get("/account/channels/ebay/ebay_churning/listings", Some("channeler"))).await;
+    assert!(churning.contains("Your inventory kept changing while we checked") && churning.contains("Check listings again"));
     assert_eq!(
         pilot
             .stand

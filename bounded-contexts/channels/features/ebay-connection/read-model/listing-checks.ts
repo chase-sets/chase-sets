@@ -19,6 +19,7 @@ export const listingCheckMigrations: readonly BcSchemaMigration[] = [
   fence text NOT NULL, state text NOT NULL CHECK(state IN ('checking','failed','complete')),
   request jsonb, checked integer NOT NULL DEFAULT 0, total integer, checkpoint text,
   lease_id uuid, due_at timestamptz NOT NULL DEFAULT now(), attempts integer NOT NULL DEFAULT 0,
+  restarts integer NOT NULL DEFAULT 0, deadline_at timestamptz NOT NULL DEFAULT now()+interval '15 minutes',
   result jsonb, skus jsonb NOT NULL DEFAULT '{}'
  )`,
       `CREATE INDEX IF NOT EXISTS channels_ebay_listing_checks_due_idx
@@ -44,6 +45,8 @@ type Claim = SetupTarget & {
   checkpoint: string | null;
   skus: Record<string, string>;
   attempts: number;
+  restarts: number;
+  remainingMs: number;
 };
 
 export async function listingCheck(
@@ -59,7 +62,7 @@ export async function listingCheck(
       `INSERT INTO channels_ebay_listing_checks AS c(binding_id,account_id,connection_id,fence,request,state)
     VALUES($1,$2,$3,$4,$5,'checking') ON CONFLICT(binding_id) DO UPDATE SET
     connection_id=$3,fence=$4,request=$5,state='checking',checked=0,total=NULL,checkpoint=NULL,
-    lease_id=NULL,due_at=now(),attempts=0,result=NULL
+    lease_id=NULL,due_at=now(),attempts=0,restarts=0,deadline_at=now()+interval '15 minutes',result=NULL
     WHERE c.account_id=$2 AND (c.state<>'checking' OR c.fence<>$4)
       AND ($5::jsonb->'action'->>'intent'='scan' OR c.state='complete')
     RETURNING state,checked,total`,
@@ -96,10 +99,13 @@ export async function claimCheck(db: PgQueryable) {
     `WITH next_job AS (
     SELECT binding_id FROM channels_ebay_listing_checks WHERE state='checking' AND due_at<=now()
     ORDER BY due_at,binding_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-   UPDATE channels_ebay_listing_checks AS c SET lease_id=$1,due_at=now()+interval '90 seconds',attempts=attempts+1
+   UPDATE channels_ebay_listing_checks AS c SET lease_id=$1,attempts=attempts+1,
+   due_at=CASE WHEN deadline_at<=now() THEN now()+interval '90 seconds'
+     ELSE least(deadline_at,now()+interval '90 seconds') END
    FROM next_job WHERE c.binding_id=next_job.binding_id
    RETURNING c.binding_id AS "bindingId",account_id AS "accountId",connection_id AS "connectionId",
-   fence,request,lease_id AS lease,checkpoint,skus,attempts`,
+   fence,request,lease_id AS lease,checkpoint,skus,attempts,restarts,
+   greatest(0,floor(extract(epoch FROM deadline_at-now())*1000))::integer AS "remainingMs"`,
     [randomUUID()],
   );
   return rows[0];
@@ -107,13 +113,18 @@ export async function claimCheck(db: PgQueryable) {
 
 export async function saveProgress(db: PgQueryable, job: Claim, checkpoint: ListingCheckpoint) {
   // Preserve the object key order used by the preview digest across restarts.
-  const { rows } = await db.query(
-    `UPDATE channels_ebay_listing_checks SET checked=$3,total=$4,checkpoint=$5,due_at=clock_timestamp()+interval '90 seconds',
+  // Discovery saves zero once per new census. A resumed batch can reset the
+  // transient retry count, never the budget for starting over.
+  const { rows } = await db.query<{ restarts: number }>(
+    `UPDATE channels_ebay_listing_checks SET checked=$3,total=$4,checkpoint=$5,
+   due_at=least(deadline_at,clock_timestamp()+interval '90 seconds'),
+   restarts=restarts+CASE WHEN $3=0 AND checkpoint IS NOT NULL THEN 1 ELSE 0 END,
    attempts=CASE WHEN checked<$3 THEN 1 ELSE attempts END
-   WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
+   WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING restarts`,
     [job.bindingId, job.lease, checkpoint.checked, checkpoint.total, JSON.stringify(checkpoint)],
   );
   if (!rows.length) throw new EbaySetupError("generation-conflict");
+  if (rows[0]!.restarts >= 3) throw new EbaySetupError("inventory-changing");
 }
 
 export async function finishCheck(
@@ -136,7 +147,7 @@ export async function interruptCheck(db: PgQueryable, job: Claim, reason: string
   // A rejected confirmation changes no link or scan. Restore the last
   // completed scan's publication rules, but keep the refusal visible.
   const { rows } = await db.query<{ state: string }>(
-    `UPDATE channels_ebay_listing_checks SET lease_id=NULL,due_at=now()+interval '5 seconds',
+    `UPDATE channels_ebay_listing_checks SET lease_id=NULL,due_at=least(deadline_at,now()+interval '5 seconds'),
     state=CASE WHEN attempts<3 AND $3='incomplete' THEN 'checking'
       WHEN request->'action'->>'intent'='scan' THEN 'failed' ELSE 'complete' END,
     result=CASE WHEN attempts<3 AND $3='incomplete' THEN NULL ELSE

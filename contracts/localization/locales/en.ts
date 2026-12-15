@@ -3821,6 +3821,7 @@ export const englishTranslations = {
   "channels.ebay.matches.failed": "We couldn’t confirm these matches. Check the listings again before choosing.",
   "channels.ebay.matches.held": "Left unchanged",
   "channels.ebay.matches.incomplete": "We couldn’t check every eBay listing. Check again to finish matching.",
+  "channels.ebay.matches.changing": "Your inventory kept changing while we checked. Try again when it’s quieter.",
   "channels.ebay.matches.intro": "Match listings to your inventory without adding stock or changing anything on eBay.",
   "channels.ebay.matches.later": "Decide later",
   "channels.ebay.matches.linked": "Linked",
