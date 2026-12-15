@@ -2538,7 +2538,7 @@
     },
     {
       "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitBatchRows",
+      "symbol": "createInventoryImportBatchRuntime > commitBatchRows > commitRow",
       "sink": "deps.items.adjustItem",
       "ordinal": 1,
       "keys": ["stock"],
@@ -2547,7 +2547,7 @@
     },
     {
       "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitBatchRows",
+      "symbol": "createInventoryImportBatchRuntime > commitBatchRows > commitRow",
       "sink": "deps.items.createItem",
       "ordinal": 1,
       "keys": ["stock"],
