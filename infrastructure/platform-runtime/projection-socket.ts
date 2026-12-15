@@ -73,6 +73,8 @@ function unavailable() {
 export type CategoryHostDatabase = Readonly<{ database: string; schema: string; role: string; server: string }>;
 
 const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
+// A bounded context name, as the line names its source database.
+const CONTEXT = /^[a-z][a-z0-9-]{0,62}$/u;
 const BUILD = /^[A-Za-z0-9._-]{1,64}$/u;
 // A DNS name and nonzero port, as the host's connector accepts and formats them.
 const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
@@ -92,7 +94,7 @@ export type HostSource = "catalog" | "collections";
  * plane, and the source each hosted projection reads.
  */
 export type HostDatabases = Readonly<
-  { discovery: CategoryHostDatabase; control: CategoryHostDatabase } & Partial<Record<string, CategoryHostDatabase>>
+  { discovery: CategoryHostDatabase; control: CategoryHostDatabase } & Partial<Record<HostSource, CategoryHostDatabase>>
 >;
 
 /**
@@ -111,9 +113,11 @@ export function categoryHostFingerprint(
   const { build, binding, databases, setting } = input;
   const source = binding.sourceContextName;
   // A binding names only the source database it was configured with, never Discovery or control.
-  if (source === "discovery" || source === "control" || !Object.hasOwn(databases, source)) throw unavailable();
+  if (!CONTEXT.test(source) || source === "discovery" || source === "control" || !Object.hasOwn(databases, source))
+    throw unavailable();
+  const configuredDatabases: Readonly<Record<string, CategoryHostDatabase | undefined>> = databases;
   const named = (name: string) => {
-    const configured = databases[name];
+    const configured = configuredDatabases[name];
     if (!configured) throw unavailable();
     const { database, schema, role, server } = configured;
     if (

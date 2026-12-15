@@ -464,7 +464,20 @@ describe("native projection transport", () => {
         binding: { ...binding, sourceContextName: "inventory" },
         databases: { ...databases, collections: named("collections") },
       }),
-    ).toThrow("unavailable");
+    ).toThrow("unavailable"); // Never Discovery or control as a source, an inherited key, or a malformed name.
+    for (const sourceContextName of [
+      "discovery",
+      "control",
+      "toString",
+      "constructor",
+      "Collections",
+      "collections ",
+    ]) {
+      const all = { ...databases, collections: named("collections"), catalog: named("catalog") };
+      expect(() =>
+        categoryHostFingerprint({ build: "0123abc", binding: { ...binding, sourceContextName }, databases: all }),
+      ).toThrow("unavailable");
+    }
   });
   it("attests the search host's alias setting where the native host puts it", () => {
     const binding = {
