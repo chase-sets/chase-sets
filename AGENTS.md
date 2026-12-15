@@ -36,7 +36,7 @@ Workspace metadata and the SQL inventory are generated from the Git index, so st
 
 ## Corten pilot
 
-`deployables/corten-pilot/` is Todd's; the Corten port task owns its platform pieces, and product lanes may change its screens (such as the marketplace seller routes) in their own PRs (see `deployables/corten-pilot/AGENTS.md` for what stays with the port task). Platform PR's Corten Pilot Check is required when selected; `corten-pilot.yml` is advisory. If a change elsewhere fails either, say so on the PR and coordinate the fix with the port task.
+`deployables/corten-pilot/` is Todd's; the Corten port task owns its shared and deploy pieces, and product lanes may change its screens (such as the marketplace seller routes) in their own PRs with the port task as reviewer (see `deployables/corten-pilot/AGENTS.md` for what stays with the port task). Platform PR's Corten Pilot Check is required when selected; `corten-pilot.yml` is advisory. If a change elsewhere fails either, say so on the PR and coordinate the fix with the port task.
 
 ## Secrets for agents
 

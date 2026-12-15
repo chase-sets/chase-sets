@@ -5,7 +5,7 @@ in front of the platform API: `admin/`, `marketplace/` and `public/` (each scree
 with its own stylesheet and the caller its routes module names) and `platform/`, the library they
 share.
 
-Owner: Todd Skelton. The Corten port task owns the pilot's platform pieces. Product lanes may
+Owner: Todd Skelton. The Corten port task owns the pilot's shared and deploy pieces. Product lanes may
 change its screens, such as the marketplace seller routes, in their own PRs by the rules below,
 with the port task as a reviewer. Coordinate with the port task before changing the Corten pin or
 `Cargo.lock`, the `Dockerfile.corten-*` images or the root `.dockerignore`, `workarounds/`,
