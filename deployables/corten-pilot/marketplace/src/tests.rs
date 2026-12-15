@@ -25578,7 +25578,7 @@ fn postage_api(action: &str, body: &str) -> Response {
     match action {
         "preview" if records.contains(&id('d')) => (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":{"code":"rates_unavailable","message":"We couldn't get USPS rates right now.","nextAction":"Try again in a moment."}})),
+            Json(json!({"error":{"code":"rates_unavailable","message":"We couldn’t get USPS rates right now.","nextAction":"Try again in a moment."}})),
         )
             .into_response(),
         "preview" => Json(preview(&records, 572)).into_response(),
@@ -25628,7 +25628,7 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
     let shown = text(&review);
     assert!(shown.contains("2 packages. $5.72 total.") && shown.contains("Test labels. No money is charged."), "{shown}");
     assert!(shown.contains("First-Class letter: 1 for $0.73") && shown.contains("Ground Advantage parcel: 1 for $4.99"));
-    assert!(shown.contains("Buy 2 labels for $5.72") && shown.contains("1 order can't get a label here"), "{shown}");
+    assert!(shown.contains("Buy 2 labels for $5.72") && shown.contains("1 order can’t get a label here"), "{shown}");
     assert!(shown.contains("Order SHOP-59 has no single ship-from address. Check its storage locations in Inventory."));
     assert!(review.contains("<details") && shown.contains("Order SHOP-52: Ground Advantage parcel, $4.99"));
     assert!(review.contains(r#"name="digest" value="ffff"#) && review.contains(r#"name="step" value="buy""#));
@@ -25638,7 +25638,7 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
 
     let confirm = |digest: char| {
         format!(
-            "step=buy&order={a}&order={b}&attempt=123e4567-e89b-42d3-a456-426614174000&digest={}",
+            "step=buy&order={a}&order={b}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}",
             digest.to_string().repeat(64)
         )
     };
@@ -25657,7 +25657,7 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     let (a, b) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)));
     let confirm = |digest: char| {
         format!(
-            "step=buy&order={a}&order={b}&attempt=123e4567-e89b-42d3-a456-426614174000&digest={}",
+            "step=buy&order={a}&order={b}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}",
             digest.to_string().repeat(64)
         )
     };
@@ -25680,13 +25680,13 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     let (_, _, unknown) = pilot.send(post(uri, "shipper", &confirm('9'), false)).await;
     let shown = text(&unknown);
     assert!(
-        shown.contains("We couldn't confirm what was bought.") && shown.contains("You will not be charged twice."),
+        shown.contains("We couldn’t confirm what was bought.") && shown.contains("You will not be charged twice."),
         "{shown}"
     );
-    assert!(unknown.contains(r#"name="attempt" value="123e4567-e89b-42d3-a456-426614174000""#) && shown.contains("Continue"));
+    assert!(unknown.contains(r#"name="batch" value="123e4567-e89b-42d3-a456-426614174000""#) && shown.contains("Continue"));
 
     let (_, _, down) = pilot.send(post(uri, "shipper", &format!("step=review&order=cfr_{}", "d".repeat(64)), false)).await;
-    assert!(text(&down).contains("We couldn't get USPS rates right now. Try again in a moment."), "{down}");
+    assert!(text(&down).contains("We couldn’t get USPS rates right now. Try again in a moment."), "{down}");
     let (_, _, limit) =
         pilot.send(post(uri, "shipper", &format!("step=review{}", format!("&order={a}").repeat(101)), false)).await;
     assert!(text(&limit).contains("Choose up to 100 orders."), "{limit}");
@@ -25698,5 +25698,5 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     assert_eq!(status, StatusCode::OK);
     assert!(text(&resumed).contains("All 2 labels are bought.") && resumed.contains("Open label"), "{resumed}");
     let (_, _, missing) = pilot.send(get(&format!("{uri}?batch=nope"), Some("shipper"))).await;
-    assert!(text(&missing).contains("We couldn't find that batch."), "{missing}");
+    assert!(text(&missing).contains("We couldn’t find that batch."), "{missing}");
 }

@@ -30,7 +30,8 @@ const WAIT: Duration = Duration::from_secs(60);
 pub struct PostageInput {
     pub order: Vec<String>,
     pub step: String,
-    pub attempt: String,
+    /// The reviewed batch's attempt, which names it.
+    pub batch: String,
     pub digest: String,
     pub record: String,
 }
@@ -192,15 +193,15 @@ pub(crate) async fn act(
             };
             answer(&req, &viewer, &input, status, value, None)
         }
-        "buy" if attempt_id(&input.attempt) && digest(&input.digest) => {
-            let body = json!({ "recordIds": input.order, "attempt": input.attempt, "digest": input.digest });
+        "buy" if attempt_id(&input.batch) && digest(&input.digest) => {
+            let body = json!({ "recordIds": input.order, "attempt": input.batch, "digest": input.digest });
             match call(&config, &headers, "buy", &body).await {
                 Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
             }
         }
-        "check" if attempt_id(&input.attempt) && !input.record.is_empty() => {
-            let body = json!({ "attempt": input.attempt, "recordId": input.record });
+        "check" if attempt_id(&input.batch) && !input.record.is_empty() => {
+            let body = json!({ "attempt": input.batch, "recordId": input.record });
             match call(&config, &headers, "check", &body).await {
                 Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),

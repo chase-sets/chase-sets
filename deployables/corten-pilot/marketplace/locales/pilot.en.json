@@ -394,8 +394,8 @@
     "package_line": "Order {order}: {service}, {price}",
     "buy_one": "Buy {count} label for {total}",
     "buy_other": "Buy {count} labels for {total}",
-    "excluded_one": "{count} order can't get a label here",
-    "excluded_other": "{count} orders can't get a label here",
+    "excluded_one": "{count} order can’t get a label here",
+    "excluded_other": "{count} orders can’t get a label here",
     "recovery": "{reason} {action}",
     "change": "Choose different orders",
     "progress": "{bought} of {total} bought",
@@ -418,9 +418,9 @@
     "open_label": "Open label",
     "link": "Link to this batch",
     "start_over": "Buy more labels",
-    "unconfirmed": "We couldn't confirm what was bought. Continue to see each label. You will not be charged twice.",
-    "unavailable": "We couldn't reach shipping right now. Try again in a moment.",
-    "rates_unavailable": "We couldn't get USPS rates right now. Nothing was bought. Try again in a moment.",
-    "batch_missing": "We couldn't find that batch."
+    "unconfirmed": "We couldn’t confirm what was bought. Continue to see each label. You will not be charged twice.",
+    "unavailable": "We couldn’t reach shipping right now. Try again in a moment.",
+    "rates_unavailable": "We couldn’t get USPS rates right now. Nothing was bought. Try again in a moment.",
+    "batch_missing": "We couldn’t find that batch."
   }
 }

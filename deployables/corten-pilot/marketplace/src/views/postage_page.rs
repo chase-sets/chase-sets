@@ -60,7 +60,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen) ->
                 Screen::Progress(batch) => { <Track t={t} batch={batch} /> }
                 Screen::Unconfirmed => {
                     <div role="alert" class={Warning}><p>{t.postage_unconfirmed()}</p></div>
-                    if !input.attempt.is_empty() {
+                    if !input.batch.is_empty() {
                         <form method="post" action={url::Postage{batch:None}} data-patch>
                             <Confirmation input={input} />
                             <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
@@ -84,7 +84,7 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
     let f = PostageInput::FIELDS;
     html! {
         for id in &input.order { <input type="hidden" name={f.order} value={id}> }
-        <input type="hidden" name={f.attempt} value={&input.attempt}>
+        <input type="hidden" name={f.batch} value={&input.batch}>
         <input type="hidden" name={f.digest} value={&input.digest}>
         <input type="hidden" name={f.step} value="buy">
     }
@@ -166,7 +166,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
                 </details>
             }
             for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
-            <input type="hidden" name={f.attempt} value={&preview.attempt}>
+            <input type="hidden" name={f.batch} value={&preview.attempt}>
             <input type="hidden" name={f.digest} value={&preview.digest}>
             <input type="hidden" name={f.step} value="buy">
             if let Some(blocker) = &preview.blocker {
@@ -236,7 +236,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
                 <p class={Muted}>{t.postage_buying()}</p>
                 <form method="post" action={url::Postage{batch:None}} data-patch on:connect={js::resume(target,signal)}>
                     for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
-                    <input type="hidden" name={f.attempt} value={&batch.attempt}>
+                    <input type="hidden" name={f.batch} value={&batch.attempt}>
                     <input type="hidden" name={f.digest} value={&batch.digest}>
                     <input type="hidden" name={f.step} value="buy">
                     <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
@@ -258,7 +258,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
                         if package.state == "checking" {
                             <form method="post" action={url::Postage{batch:None}} data-patch>
                                 for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
-                                <input type="hidden" name={f.attempt} value={&batch.attempt}>
+                                <input type="hidden" name={f.batch} value={&batch.attempt}>
                                 <input type="hidden" name={f.digest} value={&batch.digest}>
                                 <input type="hidden" name={f.record} value={&package.package.record_id}>
                                 <input type="hidden" name={f.step} value="check">
