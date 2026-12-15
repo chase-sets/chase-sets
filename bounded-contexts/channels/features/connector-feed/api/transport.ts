@@ -25,6 +25,9 @@ import {
   isSellerMarketEvidenceSubmission,
 } from "../domain/seller-market-evidence";
 import { admitSellerMarketEvidence } from "../read-model/seller-market-evidence";
+import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
+import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
+import { assertClosedRecord } from "../../connections/domain/validation";
 
 type RequestAuthority = Readonly<{ token: string; connectionId: string }>;
 type Identify = (identity: ConnectorIdentity) => void;
@@ -154,6 +157,41 @@ export function createConnectorTransport(
             });
       if (!reservation && !admission.paused && insufficient())
         return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
+      const permission = value.history;
+      const history =
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        permission &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await deps.authority.withAuthority(
+              { ...input, operation: "claim" },
+              async (authority, db) => {
+                if (
+                  !authority.pairingId ||
+                  !authority.grant ||
+                  !authority.claimReportAllowed ||
+                  authority.connectionState !== "active" ||
+                  authority.pairingId !== admission.pairingId
+                )
+                  throw new ConnectorPairingError("authorization-refused");
+                const connection = await db.query(
+                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+                  [authority.connectionId, authority.accountId],
+                );
+                if (!connection.rows.length) return null;
+                const work = await claimHistory(
+                  db,
+                  { ...authority, pairingId: authority.pairingId },
+                  permission,
+                  now(),
+                );
+                return permission === "required" ? ("permission" as const) : work;
+              },
+              identify,
+            )
+          : null;
       if (!reservation && value.capabilities?.some((kind) => ["publish", "update", "delist"].includes(kind))) {
         const [hold] = await readStagedHolds(deps.db, {
           accountId: admission.accountId,
@@ -163,9 +201,10 @@ export function createConnectorTransport(
           reservation: null,
           pollWindowSeconds: resolved.pollWindowSeconds,
           inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
+          history,
         };
       }
-      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds };
+      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds, ...(history ? { history } : {}) };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();
@@ -232,6 +271,42 @@ export function createConnectorTransport(
                 });
               },
             );
+          },
+          identify,
+        );
+      }
+      if (value && typeof value === "object" && "inboundKind" in value && value.inboundKind === "order-history/v1") {
+        assertClosedRecord(value, ["inboundKind", "lease", "result"], "history admission");
+        const { lease, result }: Record<string, unknown> = value;
+        if (
+          typeof lease !== "string" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(lease)
+        )
+          throw new ConnectorPairingError("invalid-request");
+        try {
+          assertHistoryResult(result);
+        } catch {
+          throw new ConnectorPairingError("invalid-request");
+        }
+        if (
+          (result.kind === "page"
+            ? result.references.length
+            : result.kind === "detail"
+              ? result.order.lines.length
+              : 0) > resolved.maxIngestRecords
+        )
+          throw new ConnectorPairingError("invalid-request");
+        return deps.authority.withAuthority(
+          { ...input, operation: "ingest" },
+          async (authority, db) => {
+            if (
+              !authority.pairingId ||
+              !authority.grant ||
+              !authority.claimReportAllowed ||
+              authority.connectionState !== "active"
+            )
+              throw new ConnectorPairingError("authorization-refused");
+            await settleHistory(db, { ...authority, pairingId: authority.pairingId }, lease, result, now());
           },
           identify,
         );

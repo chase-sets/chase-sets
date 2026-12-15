@@ -141,7 +141,7 @@ async function counters(worker: Worker) {
 }
 
 test("extension-deterministic-build-and-thin-root", () => {
-  expect(Object.keys(firstBuild)).toEqual(["background.js", "manifest.json"]);
+  expect(Object.keys(firstBuild)).toEqual(["background.js", "manifest.json", "order-access.html", "order-access.js"]);
   const manifest = JSON.parse(readFileSync(join(dist, "manifest.json"), "utf8"));
   expect(manifest).toEqual({
     manifest_version: 3,
@@ -151,6 +151,7 @@ test("extension-deterministic-build-and-thin-root", () => {
     background: { service_worker: "background.js", type: "module" },
     permissions: ["identity", "storage", "alarms"],
     host_permissions: [`${platform.origin}/*`, "https://store.tcgplayer.com/*"],
+    optional_host_permissions: ["https://order-management-api.tcgplayer.com/*", "https://sp-api.tcgplayer.com/*"],
     action: { default_title: "unpaired" },
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'none'" },
   });
