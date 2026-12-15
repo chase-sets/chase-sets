@@ -9,7 +9,7 @@ const refuseCall = "await stagedImport.refuseBeforeMutation();";
 const finishInsteadOfRefuse = [refuseCall, "await stagedImport.finish();"] as const;
 const trustResult = [refuseCall, ";"] as const;
 const hop = () =>
-  new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+  new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
     redirect: "error",
   });
 

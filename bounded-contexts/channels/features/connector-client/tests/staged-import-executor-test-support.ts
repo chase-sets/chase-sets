@@ -306,6 +306,8 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     ...f,
     provider,
     settings,
+    /** The basis endpoint's claimed members; a re-claim advances their fences. */
+    basisMembers: members,
     decisions,
     settle,
     executor,

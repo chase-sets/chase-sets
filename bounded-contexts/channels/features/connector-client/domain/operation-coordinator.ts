@@ -463,12 +463,13 @@ export function createConnectorOperationCoordinator(ports: Ports) {
             ? "outcome-unknown"
             : (old?.state ?? "prepared"),
         preparedAt: released.has(operation.operationId) ? instant() : (old?.preparedAt ?? instant()),
-        ...(old?.dispatchedAt ? { dispatchedAt: old.dispatchedAt } : {}),
+        ...(old?.dispatchedAt && !released.has(operation.operationId) ? { dispatchedAt: old.dispatchedAt } : {}),
         ...(old?.state === "dispatched" || old?.state === "outcome-unknown"
           ? { unknownReason: "incomplete-rebind" }
           : {}),
       };
-      if (!old?.receipt) return base;
+      // A retried abandonment starts a fresh attempt; its predecessor's receipt answered the old claim only.
+      if (!old?.receipt || released.has(operation.operationId)) return base;
       const prior = old.receipt.outcomes.find((result) => result.operationId === operation.operationId);
       if (!prior) throw new OperationProtocolError("incomplete-authority");
       // A bound run cannot inherit its predecessor's settlement identity.
@@ -948,6 +949,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       executor.providerRequests === "tcgplayer-staged-import"
         ? await prepareStagedImportDispatch({
             ...stagedPorts,
+            providerOrigin: executor.providerOrigin,
             preparation: prepared.stagedImport,
             dispatchDeadlineMs: executor.dispatchDeadlineMs,
             epoch,

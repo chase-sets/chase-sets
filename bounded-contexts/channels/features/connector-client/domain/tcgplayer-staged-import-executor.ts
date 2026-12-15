@@ -21,6 +21,7 @@ import { buildTcgplayerStagedImportEnvelope } from "./tcgplayer-staged-import-en
 import {
   decodeTcgplayerStagedImportQualification,
   recordedTcgplayerStagedImportQualification,
+  stagedImportProviderOrigin,
   tcgplayerStagedImportAuthority as authority,
   tcgplayerStagedImportContinuationMaxLength,
   TcgplayerStagedImportQualificationError,
@@ -172,19 +173,6 @@ function nothingToStageResult(unit: OperationUnit): ExecutorResult {
   return listingOutcomes(unit, () => ({ kind: "abandoned", reason: "released" }));
 }
 
-function providerOrigin(origin = liveOrigin): string {
-  const url = new URL(origin);
-  if (
-    url.origin !== origin ||
-    !(
-      (url.protocol === "https:" && url.host === authority.host) ||
-      (url.protocol === "http:" && url.hostname === "127.0.0.1")
-    )
-  )
-    throw new Error("staged-import-authority-origin-refused");
-  return url.origin;
-}
-
 function unknown(): never {
   throw new StagedImportDispatchError("staged-import-outcome-unknown");
 }
@@ -327,7 +315,7 @@ const encodedBytes = (body: string) => encoder.encode(body).byteLength;
  * the coordinator's floor-paced send. Applied status comes only from complete, matching readback.
  */
 export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImportExecutorPorts): ConnectorExecutor {
-  const origin = providerOrigin(ports.providerOrigin);
+  const origin = stagedImportProviderOrigin(ports.providerOrigin);
   const qualification = qualificationFor(origin, ports.qualification);
   const referenceColumns = qualification.classification.upload.flatMap((field) =>
     field.class.kind === "verbatim-reference-column" ? [field.class.column] : [],
@@ -408,6 +396,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
     unit: "reservation",
     dispatchDeadlineMs: 600_000,
     providerRequests: "tcgplayer-staged-import",
+    providerOrigin: origin,
     stagedBasis: ports.basis,
     async prepare(unit: OperationUnit, run?: StagedBasisRun) {
       if (
@@ -477,10 +466,16 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       if (!run.composedRows.length) return nothingToStageResult(unit);
       const members = readbackMembers(run);
 
-      const prior = await read(
-        unit,
-        await staged.send(stagedImportRequestId("priorRead"), request(authority.readPath)),
-      );
+      let priorResponse: Response;
+      try {
+        priorResponse = await staged.send(stagedImportRequestId("priorRead"), request(authority.readPath));
+      } catch (error) {
+        // A redirected or failed prior read settled before any write; a signed-out redirect lands here too.
+        if (error instanceof StagedImportDispatchError && error.code === "staged-import-read-failed")
+          return tcgplayerStagedImportHoldResult(unit, "authority-unavailable");
+        throw error;
+      }
+      const prior = await read(unit, priorResponse);
       if (prior.kind === "refused") return tcgplayerStagedImportHoldResult(unit, prior.reason);
       // Confirm the basis immediately before the first mutation; a changed basis writes nothing.
       const preflight = preflightTcgplayerStagedImport(prior.readback, members);

@@ -20,6 +20,7 @@ import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
 import * as canary from "../../outbound-sync/domain/ready-to-ship-canary";
 import * as records from "../domain/extension-records";
 import * as codec from "../domain/operation-codec";
+import * as qualification from "../domain/tcgplayer-staged-import-qualification";
 
 type Mutant =
   | "captured-cancellation-bypass"
@@ -158,6 +159,7 @@ export function mutatedStagedImport(
     "../../outbound-sync/domain/validation": validation,
     "./extension-records": records,
     "./operation-codec": codec,
+    "./tcgplayer-staged-import-qualification": qualification,
     "./staged-import-fit": fitModule,
     "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
   }) as unknown as typeof stagedImport;

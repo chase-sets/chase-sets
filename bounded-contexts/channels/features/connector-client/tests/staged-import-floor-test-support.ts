@@ -114,7 +114,7 @@ export async function floorFixture(
         },
       });
     }
-    if (url.origin === "https://synthetic-provider.invalid") {
+    if (url.origin === "http://127.0.0.1:9") {
       starts.push(monotonic);
       advance(durations[starts.length - 1] ?? 1000);
       completions.push(monotonic);
@@ -156,7 +156,7 @@ export async function floorFixture(
     for (let i = 0; i < durations.length; i++)
       await stagedImport.send(
         `synthetic-hop-${i}`,
-        new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+        new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
           redirect: "error",
         }),
       );
@@ -165,6 +165,7 @@ export async function floorFixture(
   const executor: ConnectorExecutor = {
     ...f.executor,
     providerRequests: "tcgplayer-staged-import",
+    providerOrigin: "http://127.0.0.1:9",
     dispatchDeadlineMs: 600000,
     prepare,
     dispatchOnce: dispatch,

@@ -10,7 +10,8 @@ export class StagedImportDispatchError extends Error {
       | "staged-import-plan-unavailable"
       | "staged-import-fit-refused"
       | "staged-import-authority-refused"
-      | "staged-import-outcome-unknown",
+      | "staged-import-outcome-unknown"
+      | "staged-import-read-failed",
   ) {
     super(code);
   }

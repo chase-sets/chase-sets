@@ -41,6 +41,7 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
     dispatchDeadlineMs: 600000,
     epoch: "synthetic-epoch",
     platformOrigin: f.ports.platformOrigin,
+    providerOrigin: "http://127.0.0.1:9",
     accessToken: "SYNTHETIC",
     monotonic: f.ports.clock.monotonic,
     wait: async (ms) => {
@@ -57,14 +58,14 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
     },
     request: async (request) => {
       if (request.url.includes("dispatch-policy") && hooks.failPolicy) return new Response(null, { status: 500 });
-      if (new URL(request.url).origin === "https://synthetic-provider.invalid") hooks.provider?.();
+      if (new URL(request.url).origin === "http://127.0.0.1:9") hooks.provider?.();
       return f.request(request);
     },
   });
   const send = (index: number, signal = new AbortController().signal) =>
     guard.send(
       `synthetic-hop-${index}`,
-      new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+      new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
         redirect: "error",
       }),
       signal,
@@ -118,7 +119,7 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
               return dispatchAll(unit, signal, pull, stagedImport, live);
             await stagedImport!.send(
               "synthetic-hop-0",
-              new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+              new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
                 redirect: "error",
               }),
             );

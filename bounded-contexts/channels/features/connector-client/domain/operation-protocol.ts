@@ -124,21 +124,41 @@ export function canRetryAbandoned(
   next: OperationAttempt | ClaimedSubjectOperation,
   reservation: OperationReservation | undefined,
 ) {
+  const reported = reservation?.reportEnvelope?.outcomes.find((item) => item.operationId === prior.operationId);
   return (
     prior.operationId === next.operationId &&
     prior.state === "acked" &&
-    !prior.dispatchedAt &&
-    !prior.receipt &&
     !prior.unknownReason &&
     !("handoff" in prior && prior.handoff) &&
     reservation?.reservationId === prior.reservationId &&
     reservation.phase === "acked" &&
-    !reservation.stagedImport &&
     !reservation.reportEnvelope?.runSettlement &&
-    reservation.reportEnvelope?.outcomes.find((item) => item.operationId === prior.operationId)?.outcome.kind ===
-      "abandoned" &&
+    reported?.outcome.kind === "abandoned" &&
+    (neverDispatched(prior, reservation) || stagedRefusedBeforeWrite(prior, reservation, reported)) &&
     next.claimGeneration > prior.claimGeneration &&
     next.attemptId !== prior.attemptId
+  );
+}
+
+function neverDispatched(prior: OperationAttempt, reservation: OperationReservation) {
+  return !prior.dispatchedAt && !prior.receipt && !reservation.stagedImport;
+}
+
+/**
+ * A run-less Staged hold or release reached only through the send handle's own pre-write proof, which
+ * alone saves `released` timing without a run settlement; a completed bracket always carries one.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12623
+ */
+function stagedRefusedBeforeWrite(
+  prior: OperationAttempt,
+  reservation: OperationReservation,
+  reported: ConnectorReport["outcomes"][number],
+) {
+  return (
+    reservation.stagedImport?.state === "released" &&
+    !prior.receipt?.runSettlement &&
+    (!prior.receipt ||
+      (prior.receipt.outcomes.length === 1 && canonicalJson(prior.receipt.outcomes[0]) === canonicalJson(reported)))
   );
 }
 
@@ -188,6 +208,8 @@ export type ConnectorExecutor = Readonly<{
   dispatchDeadlineMs: number;
   readyToShipCanary?: true;
   providerRequests?: "tcgplayer-staged-import";
+  /** A staged-import executor's provider origin; the dispatch handle refuses every other origin. */
+  providerOrigin?: string;
   stagedBasis?: StagedBasisReader;
   prepare(
     unit: OperationUnit,

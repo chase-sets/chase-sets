@@ -6,9 +6,11 @@ import {
   stagedImportRequestId,
   tcgplayerStagedImportHoldResult,
 } from "../domain/tcgplayer-staged-import-executor";
+import { stagedImportSendOrigin } from "../domain/staged-import-dispatch";
 import {
   decodeTcgplayerStagedImportQualification,
   recordedTcgplayerStagedImportQualification,
+  stagedImportProviderOrigin,
 } from "../domain/tcgplayer-staged-import-qualification";
 import {
   continuationSentinel,
@@ -230,7 +232,33 @@ describe("staged-import qualification gate", () => {
         settle: syntheticSettle,
         providerOrigin: "https://example.invalid",
       }),
-    ).toThrow("staged-import-authority-origin-refused");
+    ).toThrow("staged-import-authority-refused");
+  });
+
+  it.each([
+    ["the qualified host over http", "http://store.tcgplayer.com"],
+    ["the qualified host on another port", "https://store.tcgplayer.com:8443"],
+    ["the qualified host with a path", "https://store.tcgplayer.com/"],
+    ["a lookalike host", "https://store.tcgplayer.com.example"],
+    ["a loopback name", "http://localhost:9"],
+    ["loopback over https", "https://127.0.0.1:9"],
+  ])("refuses %s as a staged-import provider origin", (_label, candidate) => {
+    expect(() => stagedImportProviderOrigin(candidate)).toThrow("staged-import-authority-refused");
+  });
+
+  it("admits only the qualified https host on its default port and loopback harnesses", () => {
+    expect(stagedImportProviderOrigin()).toBe("https://store.tcgplayer.com");
+    expect(stagedImportProviderOrigin("https://store.tcgplayer.com")).toBe("https://store.tcgplayer.com");
+    expect(stagedImportProviderOrigin("http://127.0.0.1:9")).toBe("http://127.0.0.1:9");
+  });
+
+  it.each([
+    ["an undeclared origin", undefined],
+    ["https on another port", "https://store.tcgplayer.com:8443"],
+    ["an origin with a path", "https://store.tcgplayer.com/"],
+    ["non-loopback http", "http://store.tcgplayer.com"],
+  ])("refuses a staged dispatch with %s before any request", (_label, candidate) => {
+    expect(() => stagedImportSendOrigin(candidate)).toThrow("staged-import-authority-refused");
   });
 
   it("decodes a complete founder-session record", () => {
@@ -608,6 +636,134 @@ describe("bracketed staged import through the real coordinator", () => {
     // Only the composition read reached the provider.
     expect(provider.state.log).toEqual([read]);
     expect(f.reports.some((report) => report.includes("staged-changed"))).toBe(false);
+  });
+
+  it.each([
+    [
+      "a method and body that differ from the request sent",
+      () => {
+        class Lying extends Request {
+          override get method() {
+            return "GET";
+          }
+          override get body() {
+            return null;
+          }
+        }
+        // The qualified read path itself, so only the lying method and body could make it look like a read.
+        return new Lying(new URL(readPath, origin), {
+          method: "POST",
+          body: "x",
+          redirect: "error",
+        });
+      },
+    ],
+    [
+      "a URL that differs from the request sent",
+      () => {
+        const sent = new Request(new URL("/admin/pricing/initializeexportcsv", origin), { redirect: "error" });
+        Object.defineProperty(sent, "url", { value: new URL(readPath, origin).href });
+        return sent;
+      },
+    ],
+    [
+      "a redirect mode that differs from the request sent",
+      () => {
+        const sent = new Request(new URL(readPath, origin), { redirect: "follow" });
+        Object.defineProperty(sent, "redirect", { value: "error" });
+        return sent;
+      },
+    ],
+    [
+      "the qualified path on another origin",
+      () => new Request(new URL(readPath, "https://store.tcgplayer.com"), { redirect: "error" }),
+    ],
+    ["the qualified path with an empty query", () => new Request(`${origin}${readPath}?`, { redirect: "error" })],
+    ["the qualified path with an empty fragment", () => new Request(`${origin}${readPath}#`, { redirect: "error" })],
+  ])("refuses a prior read with %s before it is sent", async (_label, build) => {
+    const f = await executorFixture(origin, provider);
+    replaceDispatch(f, async (unit, _signal, _pull, staged) => {
+      await staged!.send(stagedImportRequestId("priorRead"), build());
+      return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
+    });
+    expect((await f.run()).outcome).toBe("unknown");
+    expect(provider.state.log).toEqual([read]);
+    expect(f.reports.some((report) => report.includes("staged-changed"))).toBe(false);
+  });
+
+  it("holds a redirected or failed prior read as unavailable, since nothing was written", async () => {
+    const f = await executorFixture(origin, provider);
+    // The second provider request is the prior read; a redirect under redirect: "error" rejects like this.
+    f.settings.respond.set(2, () => {
+      throw new TypeError("fetch failed: redirect");
+    });
+    await expectHeld(f, await f.run(), "unavailable");
+    expect(provider.state.log).toEqual([read]);
+  });
+
+  type Reclaimable = Awaited<ReturnType<typeof executorFixture>>;
+  /** The server re-queues a run-less abandonment at the next claim generation with a fresh attempt. */
+  function reclaim(f: Reclaimable, claim: (typeof f.claims)[number]) {
+    const prior = claim as typeof f.claim;
+    f.claims.push({
+      ...prior,
+      reservationId: "reservation-2",
+      leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+      operations: prior.operations.map((operation) => ({
+        ...operation,
+        attemptId: `${operation.attemptId}-retry`,
+        claimGeneration: operation.claimGeneration + 1,
+      })),
+    });
+    for (const member of f.basisMembers) {
+      member.attemptId = `${member.attemptId}-retry`;
+      member.claimGeneration = String(Number(member.claimGeneration) + 1);
+    }
+  }
+  it.each([
+    ["an unavailable prior read", (f: Reclaimable) => provider.state.readStatus.set(2, 503) && f],
+    [
+      "a redirected prior read",
+      (f: Reclaimable) =>
+        f.settings.respond.set(2, () => {
+          throw new TypeError("fetch failed: redirect");
+        }),
+    ],
+    ["a changed basis", () => provider.state.beforeRead.set(2, (rows) => (rows[0]!["Total Quantity"] = "4"))],
+    [
+      "an already-satisfied batch",
+      () => {
+        provider.state.rows[0]!["Total Quantity"] = "1";
+        provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";
+      },
+    ],
+  ])("re-claims after a run-less result from %s and completes a fresh bracket", async (_label, arrange) => {
+    const f = await executorFixture(origin, provider);
+    arrange(f);
+    const claim = f.claims[0]!;
+    expect((await f.run()).outcome).toBe("ok");
+    expect(posts()).toEqual([]);
+    // The Staged row returns to the composed basis before the re-claim.
+    provider.state.rows[0]!["Total Quantity"] = "3";
+    provider.state.rows[0]!["TCG Marketplace Price"] = "1.15";
+    reclaim(f, claim);
+    const retried = await f.run();
+    expect(retried.outcome).toBe("ok");
+    expect(retried.refusal).toBeUndefined();
+    expect(posts()).toEqual(bracket.filter((line) => line.startsWith("POST")));
+    expect(f.decisions).toEqual([expect.objectContaining({ kind: "staged" })]);
+    const journal = await f.journal.read(f.input.connectionId);
+    expect(journal.members.map((member) => [member.attemptId, member.state])).toEqual([
+      ["attempt-1-retry", "acked"],
+      ["attempt-2-retry", "acked"],
+    ]);
+    // The fresh attempt reported its own settlement, never the predecessor's receipt.
+    const settled = f.reports.filter((report) => report.includes("runSettlement")).map((report) => JSON.parse(report));
+    expect(settled).toHaveLength(1);
+    expect(settled[0].outcomes.map((item: { attemptId: string }) => item.attemptId)).toEqual([
+      "attempt-1-retry",
+      "attempt-2-retry",
+    ]);
   });
 
   it("refuses a release from a staged executor that composed no basis of its own", async () => {

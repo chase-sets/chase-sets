@@ -28,6 +28,22 @@ export type StagedImportSend = Readonly<{ send(requestId: string, request: Reque
 /** The only provider path a staged-import read hop may request; every other send can write. */
 export const stagedImportQualifiedReadPath = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
 
+/**
+ * The executor's declared provider origin, which every send must match. The executor binds the exact
+ * qualified host (the dispatch stays host-free); here an undeclared origin, a path, a non-default https
+ * port or a non-loopback http origin refuses before a request exists.
+ */
+export function stagedImportSendOrigin(origin: string | undefined): string {
+  if (origin === undefined) throw new StagedImportDispatchError("staged-import-authority-refused");
+  const url = new URL(origin);
+  if (
+    url.origin !== origin ||
+    !((url.protocol === "https:" && url.port === "") || (url.protocol === "http:" && url.hostname === "127.0.0.1"))
+  )
+    throw new StagedImportDispatchError("staged-import-authority-refused");
+  return url.origin;
+}
+
 /** Whether a request is a plain, bodiless GET of the qualified Staged export, judged before it is sent. */
 function qualifiedRead(request: Request): boolean {
   const url = new URL(request.url);
@@ -35,10 +51,14 @@ function qualifiedRead(request: Request): boolean {
     request.method === "GET" &&
     request.body === null &&
     url.pathname === stagedImportQualifiedReadPath &&
-    url.search === "" &&
-    url.hash === ""
+    // An empty "?" or "#" still changes the request line or its intent; only the bare path qualifies.
+    !request.url.includes("?") &&
+    !request.url.includes("#")
   );
 }
+
+/** A read that settled with an error before any write: nothing was written and the hop is complete. */
+class StagedImportReadSettledError extends Error {}
 
 /** Most bytes a provider hop's response may carry before the send stops reading it. */
 export const stagedImportResponseMaxBytes = Object.freeze({ read: 1_048_576, mutation: 65_536 });
@@ -205,6 +225,8 @@ export async function prepareStagedImportDispatch(
     dispatchDeadlineMs: number;
     epoch: string;
     platformOrigin: string;
+    /** The executor's declared provider origin; a staged import without one refuses. */
+    providerOrigin?: string;
     accessToken: string;
     request(request: Request): Promise<Response>;
     monotonic(): number;
@@ -215,6 +237,7 @@ export async function prepareStagedImportDispatch(
   }>,
 ) {
   const plan = decodeStagedImportCapturePlan(ports.preparation?.plan);
+  const providerOrigin = stagedImportSendOrigin(ports.providerOrigin);
   const unit = ports.unit;
   if (
     plan.connectionId !== unit.reservation.connectionId ||
@@ -377,20 +400,23 @@ export async function prepareStagedImportDispatch(
   if (!qualified.length || uncredited) eligible = clock() + intervalMs;
 
   return {
-    async send(requestId: string, request: Request, signal: AbortSignal): Promise<Response> {
+    async send(requestId: string, input: Request, signal: AbortSignal): Promise<Response> {
+      // Judge and send one normalized copy, so the proof never reads properties the caller can vary.
+      const request = new Request(input);
       if (
         busy ||
         stopped ||
         signal.aborted ||
         !plan.composedRows ||
         plan.requests[sent]?.requestId !== requestId ||
-        new URL(request.url).origin === ports.platformOrigin ||
+        new URL(request.url).origin !== providerOrigin ||
         request.redirect !== "error" ||
         // A planned read must actually be one; a mislabelled write is refused before it is sent.
         (plan.requests[sent]!.kind === "read" && !qualifiedRead(request))
       )
         throw new StagedImportDispatchError("staged-import-authority-refused");
       const write = !qualifiedRead(request) || plan.requests[sent]!.kind !== "read";
+      let startedAt: number | undefined;
       busy = true;
       try {
         const hop = plan.requests[sent];
@@ -409,13 +435,21 @@ export async function prepareStagedImportDispatch(
         fresh();
         fit(0, true);
         const actualStart = clock();
+        startedAt = actualStart;
         sent += 1;
         if (write) writes += 1;
         const timeout = AbortSignal.timeout(hop.maximumDurationMs);
         const combined = AbortSignal.any([signal, request.signal, timeout]);
         const response = await Promise.race([
           (async () => {
-            const response = await ports.request(new Request(request, { signal: combined }));
+            let response: Response;
+            try {
+              response = await ports.request(new Request(request, { signal: combined }));
+            } catch (error) {
+              // A refused redirect or network failure on a read before any write settled: nothing was written.
+              if (!write && !writes && !combined.aborted) throw new StagedImportReadSettledError();
+              throw error;
+            }
             const body = await boundedResponseBody(response, stagedImportResponseMaxBytes[hop.kind]);
             const overflowed = () =>
               new ReadableStream<Uint8Array>({
@@ -449,6 +483,20 @@ export async function prepareStagedImportDispatch(
         eligible = Math.max(actualStart + intervalMs, completion);
         return response;
       } catch (error) {
+        if (error instanceof StagedImportReadSettledError && startedAt !== undefined && (await ports.fence())) {
+          // The read settled before any write, so its timing completes and the bracket may still refuse.
+          const completion = clock();
+          timing = {
+            ...timing,
+            state: "completed",
+            lastStart: startedAt,
+            lastCompletion: completion,
+            requestIndex: sent,
+          };
+          await ports.save(timing);
+          eligible = Math.max(startedAt + intervalMs, completion);
+          throw new StagedImportDispatchError("staged-import-read-failed");
+        }
         stopped = true;
         // An intent with no completion is never released, including cancellation before the network call.
         if (sent || timing.state === "intent") throw new StagedImportDispatchError("staged-import-outcome-unknown");
