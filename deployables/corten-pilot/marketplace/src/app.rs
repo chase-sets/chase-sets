@@ -227,7 +227,7 @@ pub mod url {
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
         Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Location, Locations,
-        OfflineSale, Restock, Restocked, StockHold, StockItem, StockRelease, StockSale, WrittenOff,
+        OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem, StockRelease, StockSale, WrittenOff,
     };
     pub use invite::Invite;
     pub use items::{Item, ItemBuy, ItemCart, ItemList, ItemLive, ItemOffer, ItemSellList, ItemShipFrom, ItemWatch};
@@ -715,6 +715,14 @@ pub mod url {
         #[route("/account/inventory/imports/{batch}/commit", post = crate::imports::commit)]
         pub struct ImportCommit<'a> {
             pub batch: &'a str,
+        }
+
+        /// The TCGplayer listings Chase Sets needs the seller for (see `sku_review`); answers post to it.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/inventory/tcgplayer-listings", get = crate::sku_review::page, post = crate::sku_review::act)]
+        pub struct SkuReview {
+            #[route(query)]
+            pub place: crate::sku_review::Place,
         }
 
         /// The pending restock decisions, and the write to confirm.
