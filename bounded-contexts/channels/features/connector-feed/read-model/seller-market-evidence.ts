@@ -6,6 +6,7 @@ import {
 } from "@chase-sets/tcgplayer-market-observations";
 import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { ConnectorPairingError } from "../domain/contracts";
+import { readHistorySeller } from "../../tcgplayer-orders/read-model/history";
 import {
   buildSellerMarketEvidenceRequest,
   parseSellerMarketEvidenceBatch,
@@ -102,6 +103,11 @@ export async function admitSellerMarketEvidence(
     throw new ConnectorPairingError("conflict");
   }
   const batch = parseSellerMarketEvidenceBatch(submission, request, now);
+  // Order history import reports the same connection-salted digest. Once it has seen
+  // the signed-in seller, market evidence must come from that same seller.
+  const historySeller = await readHistorySeller(db, scope.connectionId);
+  if (historySeller !== null && historySeller !== submission.seller)
+    throw new ConnectorPairingError("authorization-refused");
   const bound = await db.query<{ seller_digest: string }>(
     `INSERT INTO channel_seller_market_evidence_sellers (connection_id,account_id,seller_digest,bound_at)
      VALUES ($1,$2,$3,$4)

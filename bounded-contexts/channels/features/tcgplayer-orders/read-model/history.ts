@@ -21,6 +21,15 @@ type Scan = {
 };
 const leaseMs = 90_000;
 
+/** The seller digest this connection's order history import has already confirmed, if any. */
+export async function readHistorySeller(db: PgQueryable, connectionId: string): Promise<string | null> {
+  const result = await db.query<{ seller: string | null }>(
+    `SELECT seller FROM channel_order_history_scans WHERE connection_id=$1`,
+    [connectionId],
+  );
+  return result.rows[0]?.seller ?? null;
+}
+
 // All claim and settlement calls run under the existing pairing lock. A missed
 // response leaves both the lease and the shared provider cooldown intact.
 export async function claimHistory(

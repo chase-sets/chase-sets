@@ -237,8 +237,9 @@ one connection, pairing and grant, naming the products, the endpoint policy and
 the currency, and admits one answer to it under that grant before it expires.
 The Connector removes the seller's own listings before numbering the other
 sellers, so the admitted fact carries no seller identity. The first admitted
-answer binds the connection to one TCGplayer seller digest; another signed-in
-account is refused. Channels publishes `channels.seller-market-evidence.admitted`
+answer binds the connection to one TCGplayer seller digest, and must match the
+seller the order history import has confirmed; another signed-in account is
+refused. Channels publishes `channels.seller-market-evidence.admitted`
 for the seller's account only, and Pricing keeps it out of every shared estimate.
 
 ## External Order Reference

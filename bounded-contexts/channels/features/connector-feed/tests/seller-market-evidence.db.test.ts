@@ -94,6 +94,19 @@ describeDb("seller market evidence admission", () => {
     expect((await ingest(evidenceSubmission(second))).status).toBe(202);
   });
 
+  it("refuses a seller other than the one the order history import already confirmed", async () => {
+    // Order history saw a different signed-in seller on this connection first.
+    await h.db.query(
+      `INSERT INTO channel_order_history_scans (connection_id,account_id,scan_id,seller,status,due_at,last_attempt)
+       VALUES ($1,$2,gen_random_uuid(),$3,'importing',now(),now())`,
+      [target.connectionId, target.accountId, otherSellerDigest],
+    );
+    const request = await issue();
+    expect((await ingest(evidenceSubmission(request))).status).toBe(403);
+    expect(await facts(request)).toEqual([]);
+    expect((await ingest(evidenceSubmission(request, { seller: otherSellerDigest }))).status).toBe(202);
+  });
+
   it("refuses a request answered by a replaced or revoked grant, a paused connection or after expiry", async () => {
     const issuedToOld = await issue();
     const replacement = await h.pair();
