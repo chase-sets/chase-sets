@@ -15,19 +15,20 @@ const grantLockId = "84518450";
 export const observationWriteLockId = "84518451";
 const unavailable = () => new OperatorSessionRequestError("custody-unavailable", 503);
 let savepointSequence = 0;
-// Work queued by code running inside a bound lock transaction, run once that transaction commits.
-const afterLockCommit = new WeakMap<PgTransactionalPool, (() => void)[]>();
+// Registers work for after the bound lock transaction commits, in the innermost open savepoint.
+const afterLockCommit = new WeakMap<PgTransactionalPool, (run: () => void) => void>();
 
 /**
  * Queues `run` until the operator-session lock transaction behind `pool` commits, when
  * `pool` is one bound by `withOperatorSessionBackend`; a transaction opened on it only
  * releases a savepoint. Returns false for any other pool. `run` is best effort: it is
- * skipped when the lock transaction is discarded, and its errors are ignored.
+ * dropped when an enclosing savepoint rolls back or the lock transaction is discarded,
+ * and its errors are ignored. A session nested in another hands its work to the outer one.
  */
 export function afterOperatorSessionCommit(pool: PgTransactionalPool, run: () => void): boolean {
-  const queue = afterLockCommit.get(pool);
-  if (!queue) return false;
-  queue.push(run);
+  const register = afterLockCommit.get(pool);
+  if (!register) return false;
+  register(run);
   return true;
 }
 
@@ -65,7 +66,17 @@ export async function withOperatorSessionBackend<T>(
   let expired = false;
   let workFailed = false;
   let committed = false;
+  // Work for after commit: the root list, and one frame per open savepoint (oldest first).
   const committedWork: (() => void)[] = [];
+  const frames: { savepoint: string; work: (() => void)[] }[] = [];
+  // Releasing a savepoint keeps its work (and that of later savepoints) in the enclosing
+  // frame; rolling back to it drops that work, as the server drops their writes.
+  function closeFrames(savepoint: string, keep: boolean) {
+    const index = frames.findIndex((frame) => frame.savepoint === savepoint);
+    if (index < 0) return;
+    const closed = frames.splice(index).flatMap((frame) => frame.work);
+    if (keep) (frames.at(-1)?.work ?? committedWork).push(...closed);
+  }
   let openSavepoints = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -119,6 +130,7 @@ export async function withOperatorSessionBackend<T>(
         if (command === "BEGIN") {
           const savepoint = `operator_session_${++savepointSequence}`;
           await run(`SAVEPOINT ${savepoint}`);
+          frames.push({ savepoint, work: [] });
           savepoints.push(savepoint);
           openSavepoints++;
           return { rows: [], rowCount: 0 };
@@ -134,11 +146,18 @@ export async function withOperatorSessionBackend<T>(
           aborted = false;
           if (command === "COMMIT") {
             // The server refuses to release a savepoint whose statement failed.
-            if (failed) throw refuseTransactionControl();
+            if (failed) {
+              closeFrames(savepoint, false);
+              throw refuseTransactionControl();
+            }
             await run(`RELEASE SAVEPOINT ${savepoint}`);
-          } else if (!poisoned) {
-            await run(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-            await run(`RELEASE SAVEPOINT ${savepoint}`);
+            closeFrames(savepoint, true);
+          } else {
+            closeFrames(savepoint, false);
+            if (!poisoned) {
+              await run(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+              await run(`RELEASE SAVEPOINT ${savepoint}`);
+            }
           }
           return { rows: [], rowCount: 0 };
         }
@@ -182,7 +201,7 @@ export async function withOperatorSessionBackend<T>(
       },
       idleInTransactionSessionTimeoutMillis: pool.idleInTransactionSessionTimeoutMillis,
     };
-    afterLockCommit.set(bound, committedWork);
+    afterLockCommit.set(bound, (work) => (frames.at(-1)?.work ?? committedWork).push(work));
     const idleTimeout = pool.idleInTransactionSessionTimeoutMillis;
     while (!locked) {
       // Each attempt is its own transaction, so a waiter never pins a backend between attempts.
@@ -227,13 +246,17 @@ export async function withOperatorSessionBackend<T>(
       // Releasing with an error destroys the connection, which ends an uncommitted transaction and its lock.
       client.release(poisoned ? unavailable() : undefined);
     }
+    // Nested in another session, this COMMIT only released a savepoint of the outer one.
+    const outer = afterLockCommit.get(pool);
     if (committed)
       for (const run of committedWork) {
-        try {
-          run();
-        } catch {
-          // Best effort: work after commit must not fail a committed operation.
-        }
+        if (outer) outer(run);
+        else
+          try {
+            run();
+          } catch {
+            // Best effort: work after commit must not fail a committed operation.
+          }
       }
     if (poisoned && !workFailed) throw unavailable();
   }
