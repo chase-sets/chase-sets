@@ -152,6 +152,25 @@ describe("Scrydex usage authority", () => {
     expect(view(...merged, [checked(4, 50_000, 50_000, successor), 4])).toMatchObject({ open: true, balance: 50_000 });
   });
 
+  it("counts reported consumption from a read missing the remaining balance", () => {
+    const consumedOnly = (second: number): ScrydexUsageObservation => ({
+      ...checked(second, 0, 50_000),
+      remainingCredits: null,
+      totalCredits: null,
+      usedCredits: 50_000,
+    });
+    const healthy = (second: number) => checked(second, 123, 50_000);
+    const before = view([healthy(2), 2]);
+    expect(before).toMatchObject({ open: true, balance: 123 });
+    // Stamped before the healthy read: authority stays open, at no headroom.
+    const older = view([healthy(2), 2], [consumedOnly(1), 1]);
+    expect(older).toMatchObject({ open: true, balance: 0 });
+    expect(older.fingerprint).not.toBe(before.fingerprint);
+    // Stamped after: closed, and a later clean read with stale values reopens at zero.
+    expect(view([healthy(2), 2], [consumedOnly(3), 3])).toMatchObject({ open: false });
+    expect(view([healthy(2), 2], [consumedOnly(3), 3], [healthy(4), 4])).toMatchObject({ open: true, balance: 0 });
+  });
+
   it("treats an inconsistent check as a failure", () => {
     expect(view([checked(1, 50), 1], [checked(2, 200, 100), 2])).toMatchObject({ open: false });
     expect(view([checked(1, 50), 1], [{ ...checked(2, 10), observedAt: null }, 2])).toMatchObject({ open: false });

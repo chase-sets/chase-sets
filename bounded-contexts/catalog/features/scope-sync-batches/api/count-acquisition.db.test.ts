@@ -438,6 +438,45 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       expect(await gate(counts)).toEqual({ allowance: 123, balance: 0, overage: 10 });
     });
 
+    it("holds the consumption the real adapter reports without a remaining balance", async () => {
+      const { startsAt, endsAt } = current();
+      const replica = (counts: ReturnType<typeof store>, data: Record<string, unknown>, skewMs: number) =>
+        createScrydexOnePieceProviderAdapter({
+          fetch: vi.fn<typeof globalThis.fetch>(async () =>
+            Response.json({ data: { ...data, period_start: startsAt, period_end: endsAt } }),
+          ),
+          credentials: { apiKey: "synthetic-usage-key", teamId: "synthetic-usage-team" },
+          now: () => new Date(Date.parse(now) - skewMs),
+          onUsageObserved: counts.retainUsage,
+        }).getUsageSnapshot();
+      const healthy = { credits_remaining: 123, total_credits_consumed: 49_877, overage_credits_consumed: 0 };
+      const consumedOnly = { total_credits_consumed: 50_000, overage_credits_consumed: 0 };
+
+      // An older-stamped read: authority stays open, at no headroom, with a new fingerprint.
+      const older = store();
+      await replica(older, healthy, 1_000);
+      const before = await older.authority();
+      expect(before).toMatchObject({ headroom: 123, allowed: true });
+      await replica(older, consumedOnly, 1_500);
+      const after = await older.authority();
+      expect(after).toMatchObject({ headroom: 0 });
+      expect(after.fingerprint).not.toBe(before.fingerprint);
+
+      // A newer-stamped read closes; a later clean read with stale values reopens at zero.
+      await resetMultiContextTestSchemas(pools);
+      await pools.catalog.query(catalogModule.schemaSql);
+      const newer = store();
+      await replica(newer, healthy, 1_000);
+      await replica(newer, consumedOnly, 500);
+      expect(await newer.authority()).toMatchObject({ headroom: null, allowed: false });
+      await newer.retainUsage(usage(at(100), 123, { totalCredits: 50_000 }));
+      expect(await newer.authority()).toMatchObject({ headroom: 0, allowed: true });
+      const rows = await pools.catalog.query<{ used: string | null }>(
+        "SELECT payload->>'usedCredits' AS used FROM catalog_scope_sync_count_history WHERE event_kind='usage' ORDER BY position",
+      );
+      expect(rows.rows.map((row) => row.used)).toEqual(["49877", "50000", null]);
+    });
+
     it("retains the live usage read import planning makes", async () => {
       const counts = store();
       const { startsAt, endsAt } = current();

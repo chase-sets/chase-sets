@@ -12,7 +12,8 @@ const instant = z.iso.datetime({ offset: true });
  * balance is true; within a period usage only grows, so the aggregate is order-free.
  *
  * Adverse evidence (any overage, a lower remaining balance or allowance, more
- * consumption) is kept from every checked response, complete or not. Only a
+ * consumption, whether reported or derived) is kept from every checked response,
+ * complete or not. Only a
  * complete response (allowance, remaining and the period with its overage, with
  * remaining within the allowance) counts as a check that can reopen authority; a
  * failed or incomplete one is a failure at its attempt time, and authority stays
@@ -41,6 +42,8 @@ export type ScrydexUsageObservation = Readonly<{
   attemptState: "checked" | "unavailable" | "not-configured";
   remainingCredits: number | null;
   totalCredits: number | null;
+  /** Consumption the provider reported, which may include overage. */
+  usedCredits?: number | null;
   observedAt: string | null;
   billingPeriod?: Readonly<{ startsAt: string; endsAt: string; overageCreditsConsumed: number }> | null;
 }>;
@@ -80,7 +83,10 @@ export function foldScrydexUsage(
   const period = observation.billingPeriod ?? null;
   const consistent = remaining !== null && allowance !== null && remaining <= allowance;
   const complete = consistent && period !== null;
-  const consumed = consistent ? allowance - remaining : null;
+  // Reported consumption counts whenever present, whatever else the read omitted.
+  const reported = observation.usedCredits ?? null;
+  const derived = consistent ? allowance - remaining : null;
+  const consumed = reported === null ? derived : derived === null ? reported : Math.max(reported, derived);
   const overage = period?.overageCreditsConsumed ?? 0;
   const failedAt = complete ? held.failedAt : newest(held.failedAt, attemptedAt);
   if (period && held.period) {

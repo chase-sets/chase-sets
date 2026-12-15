@@ -58,6 +58,8 @@ const usageSchema = z
   .object({
     remainingCredits: z.number().int().min(0).max(2147483647).nullable(),
     totalCredits: z.number().int().min(0).max(2147483647).nullable(),
+    // Reported consumption; rows retained before it was recorded omit it.
+    usedCredits: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
     observedAt: z.iso.datetime({ offset: true }).nullable(),
     attemptState: z.enum(["checked", "unavailable", "not-configured"]),
     billingPeriod: scrydexBillingPeriodSchema.nullable().optional(),
@@ -758,6 +760,7 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
       const parsed = usageSchema.safeParse({
         remainingCredits: snapshot.remainingCredits,
         totalCredits: snapshot.totalCredits,
+        usedCredits: snapshot.usedCredits ?? null,
         observedAt: snapshot.observedAt,
         attemptState: snapshot.attemptState,
         billingPeriod: snapshot.billingPeriod ?? null,
