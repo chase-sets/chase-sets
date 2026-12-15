@@ -12,14 +12,24 @@ export async function retryAfterConnectorRecovery(
     recovery === "paired"
       ? ["staged-signIn", "staged-session"]
       : [recovery === "refresh" ? "staged-session" : "staged-signIn"];
+  // In-flight rows (for example a manual run that claimed a hold early) drop the carried code so
+  // releasing the run cannot restore it. Lock in settlement's operation_id order, and leave their
+  // revision and timing to settlement's fence.
   await db.query(
-    `UPDATE channel_outbound_operations
-     SET next_attempt_at=$2, staged_hold_count=0, last_rejection_code=NULL, revision=revision+1
-     WHERE connection_id=$1 AND status='pending' AND last_rejection_code = ANY($3::text[])`,
+    `UPDATE channel_outbound_operations AS operation
+     SET staged_hold_count=0, last_rejection_code=NULL,
+         next_attempt_at=CASE WHEN operation.status='pending' THEN $2::timestamptz ELSE operation.next_attempt_at END,
+         revision=CASE WHEN operation.status='pending' THEN operation.revision+1 ELSE operation.revision END
+     FROM (
+       SELECT operation_id FROM channel_outbound_operations
+       WHERE connection_id=$1 AND status IN ('pending','in-flight') AND last_rejection_code = ANY($3::text[])
+       ORDER BY operation_id FOR UPDATE
+     ) AS locked
+     WHERE operation.operation_id=locked.operation_id`,
     [connectionId, at, reasons],
   );
-  // Recovery can only release pending rows. Remember which connector reservations were in flight
-  // when the session recovered, so their late session-hold reports are released on arrival too.
+  // A connector reservation in flight during recovery can still report a session hold it observed
+  // before. Remember those reservations so their late reports are released on arrival too.
   if (recovery !== "signed-in")
     await db.query(
       `UPDATE channel_connector_pairings SET session_recovered_reservations = ARRAY(

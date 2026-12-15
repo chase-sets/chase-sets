@@ -1184,9 +1184,9 @@ async function settleClaimedMember(
     }
     const reported = report.outcome.reason.startsWith("staged-") ? report.outcome.reason : null;
     const prior = operation.lastRejectionCode?.startsWith("staged-") ? operation.lastRejectionCode : null;
-    // A session hold observed before the connector session recovered is stale, whether reported late or carried.
+    // A session hold observed before the connector session recovered is stale. Recovery clears carried codes.
     const recovered =
-      (reported ?? prior) === "staged-session" &&
+      reported === "staged-session" &&
       operation.reservationId !== null &&
       (await sessionRecoveredDuring(db, operation.connectionId, operation.reservationId));
     const reason = recovered ? null : reported;

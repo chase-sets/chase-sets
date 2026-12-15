@@ -7,7 +7,7 @@ const holds = {
     "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
   ],
   overflow: [
-    "Automatic sync supports TCGplayer inventories of up to 512 listings for now, and yours is larger.",
+    "Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.",
     "Until larger inventories are supported, we'll leave your TCGplayer prices and quantities as they are. No action is needed.",
   ],
   incomplete: ["Chase Sets couldn't verify all TCGplayer listings.", "We'll retry automatically."],

@@ -295,6 +295,32 @@ describeDb("staged-import-floor-policy-production", () => {
       { listing_id: "held", staged_hold_count: 4, last_rejection_code: "staged-overflow", ready: false, kept: true },
     ]);
   });
+  it("does not restore a session hold when a manual run that claimed it early is released after recovery", async () => {
+    const later = new Date(Date.now() + 3600000).toISOString();
+    await h.enqueue("held");
+    await h.db.query(
+      "UPDATE channel_outbound_operations SET staged_hold_count=2, last_rejection_code='staged-session', next_attempt_at=$1",
+      [later],
+    );
+    const claimant = { claimantKind: "manual" as const, claimantId: "manual-synthetic" };
+    const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
+      registry: channelProviderRegistry,
+      connectionId: target.connectionId,
+      claimant,
+      maxOperations: 100,
+      leaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(manual!.operations.map((operation) => operation.listingId)).toEqual(["held"]);
+    await h.refresh();
+    await h.services.outboundSync.reportClaimedOperationOutcomes({
+      claimant,
+      ...abandon(manual!, "claimant-cancelled"),
+    });
+    expect(await holdRows()).toMatchObject([
+      { listing_id: "held", staged_hold_count: 0, last_rejection_code: null, ready: true },
+    ]);
+    expect(await h.services.outboundSync.readInventorySyncHolds(target.accountId)).toEqual([]);
+  });
   it("drops a session hold reported by a reservation that was in flight when the session recovered", async () => {
     await h.enqueue("first");
     await h.enqueue("second");
