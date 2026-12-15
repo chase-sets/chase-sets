@@ -158,14 +158,18 @@ const catalogUatSyntheticPatterns = [
 // code, its build inputs, those specs and their support modules or the dev-system target that boots it can
 // turn them red. The Bounded Context, route and spec ownership in e2e-suites.mjs selects it too, wherever
 // that ownership picked a marketplace suite before the Corten marketplace replaced marketplace-web. Its worker
-// runs the native Discovery host against the sandbox Postgres's TLS, so the host, the runners and the
-// connector it builds from, and that Postgres's definition select it as well.
+// runs the native Discovery host against the sandbox Postgres's TLS, so the host, the crates it builds from,
+// the worker code that supervises it and dispatches to it, and that Postgres's definition select it as well.
 const cortenMarketplaceBrowserPatterns = [
   /^deployables\/corten-pilot\/(?:marketplace|platform)\/(?!.*\.md$)/,
   /^deployables\/platform-worker\/native\/(?!.*\.md$)/,
-  /^bounded-contexts\/discovery\/features\/(?:categories|search)\/read-model\/(?:category|search)-projection-runner\/(?!.*\.md$)/,
-  /^infrastructure\/bounded-context-runtime\/native-projection-runner\/(?!.*\.md$)/,
-  /^infrastructure\/event-core-postgres\/native\/(?!.*\.md$)/,
+  /^deployables\/platform-worker\/src\/(?:discovery-category-host|config|main)\.ts$/,
+  /^infrastructure\/platform-runtime\/(?:projection-dispatch|worker)\.ts$/,
+  /^bounded-contexts\/discovery\/features\/(?:categories|search)\/read-model\/(?:category|search)-projection-(?:runner|backend)\/(?!.*\.md$)/,
+  /^bounded-contexts\/identity\/features\/founders-cohort\/read-model\/founders-cohort-worker\/(?!.*\.md$)/,
+  /^infrastructure\/bounded-context-runtime\/native(?:-projection-runner)?\/(?!.*\.md$)/,
+  /^infrastructure\/platform-runtime\/native\/(?!.*\.md$)/,
+  /^infrastructure\/event-core-postgres\/native(?:-read-model)?\/(?!.*\.md$)/,
   /^docker-compose\.dev\.yml$/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,

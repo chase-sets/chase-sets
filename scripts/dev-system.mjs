@@ -27,6 +27,7 @@ import {
   readSandboxPostgresCa,
   readSandboxPostgresSettings,
   devDiscoveryHostWorkerEnv,
+  typescriptDevDiscoveryHostWorkerEnv,
   resolveDevDiscoveryHost,
 } from "./dev-system-config.mjs";
 import { readEnvFile } from "./lib/env.mjs";
@@ -590,14 +591,17 @@ async function runDev(targetName = "all") {
     prefixedConsole("bootstrap", `Primed projection wake relay cursors at ${primedCount} seeded context event heads.`);
   }
   const selectedProcesses = applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName));
-  const worker = discoveryHost && selectedProcesses.find(({ name }) => name === "platform-worker");
+  const worker = selectedProcesses.find(({ name }) => name === "platform-worker");
   if (worker) {
-    // In place: the Stripe listener below refreshes env on these same definitions.
+    // In place, so later env refreshes on these same definitions keep it.
     worker.env = {
       ...worker.env,
-      ...devDiscoveryHostWorkerEnv({ binary: discoveryHost.binary, ca: writeSandboxPostgresCa(), sandbox }),
+      ...(discoveryHost
+        ? devDiscoveryHostWorkerEnv({ binary: discoveryHost.binary, ca: writeSandboxPostgresCa(), sandbox })
+        : typescriptDevDiscoveryHostWorkerEnv),
     };
-    prefixedConsole("dev", "platform-worker runs the native Discovery category and search projections.");
+    if (discoveryHost)
+      prefixedConsole("dev", "platform-worker runs the native Discovery category and search projections.");
   }
 
   if (targetName === browserE2eProductionTarget) {

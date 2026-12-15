@@ -514,12 +514,12 @@ export function timedHostPort(
   };
 }
 
-/** The dispatcher that hands the category group to the native host. */
 /** Only a development stack's own host may attest the unversioned build. */
 function developmentBuild(host: Readonly<{ build: string; development?: boolean }>) {
   return host.development === true && host.build === LOCAL_HOST_BUILD ? { allowUnversioned: true } : {};
 }
 
+/** The dispatcher that hands the category group to the native host. */
 export function createDiscoveryCategoryDispatch(
   input: Readonly<{
     projectionGroups: readonly ContextProjectionGroup[];
@@ -1059,11 +1059,16 @@ export async function startDiscoveryCategoryNative(
     }
   } catch {
     const clean = host ? await host.stop() : true;
-    input.logger.error("Discovery category host refused at boot; the TypeScript runner keeps the group.", {
-      type: "discovery-category-host.boot_refused",
-      stage,
-      hostStoppedCleanly: clean,
-    });
+    input.logger.error(
+      input.local
+        ? "Discovery category host refused at boot; the development stack stops."
+        : "Discovery category host refused at boot; the TypeScript runner keeps the group.",
+      {
+        type: "discovery-category-host.boot_refused",
+        stage,
+        hostStoppedCleanly: clean,
+      },
+    );
     // A development stack asked for its own native host, so a silent TypeScript run would hide the
     // refusal its browser tests exist to catch. A deployed worker keeps serving on TypeScript.
     if (input.local) throw new Error(`The development stack's native Discovery host refused at boot (${stage}).`);

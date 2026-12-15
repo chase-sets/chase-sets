@@ -252,7 +252,10 @@ export function createProjectionDispatch(
       const token = revision.revisionSyncToken;
       // A group no build has bootstrapped yet (a new database: no generation row and
       // no revision) starts with the leased recovery, which rebuilds it from the
-      // start, as the incumbent's first sync does.
+      // start, as the incumbent's first sync does. Its checkpoint may already exist:
+      // a seed drain writes one without a generation or revision. The recovery takes
+      // the group lease, which outranks that checkpoint's fence, so the reset costs
+      // only a replay; a revision without a generation is refused below.
       if (
         token === null &&
         revision.storedProjectionRevision === null &&

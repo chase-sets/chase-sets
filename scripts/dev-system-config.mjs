@@ -140,14 +140,24 @@ export function resolveDevDiscoveryHost(environment = process.env, platform = pr
   return { binary: discoveryHostBinaryPath(environment) };
 }
 
-/**
- * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the
- * Catalog, Discovery and control owners, each with its own role, as a deployed host binds them.
- */
 // Explicit development environment the child filter would otherwise read as a database selector:
 // the native Discovery host's CA path. Its value must be the sandbox CA file, nothing else.
 const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
 
+/**
+ * Keeps a worker on the TypeScript projections even when the developer's shell carries host settings
+ * (for example a WORKER_DISCOVERY_HOST_BINARY kept for a native run), which it would otherwise inherit.
+ */
+export const typescriptDevDiscoveryHostWorkerEnv = Object.freeze({
+  WORKER_DISCOVERY_CATEGORY_HOST: "off",
+  WORKER_DISCOVERY_SEARCH_HOST: "off",
+  WORKER_DISCOVERY_HOST_BINARY: "",
+});
+
+/**
+ * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the
+ * Catalog, Discovery and control owners, each with its own role, as a deployed host binds them.
+ */
 export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
   if (!path.isAbsolute(binary) || !path.isAbsolute(ca))
     throw new Error("The Discovery host binary and CA must be absolute.");

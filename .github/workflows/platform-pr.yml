@@ -652,7 +652,7 @@ jobs:
   corten-marketplace-browser:
     name: Corten Marketplace Browser Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 70
     permissions:
       contents: read
     needs: change-scope
@@ -689,6 +689,7 @@ jobs:
         run: cargo build --locked -p corten-pilot-marketplace
 
       # The worker runs the native Discovery category and search host, as staging and production do.
+      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: deployables/platform-worker/native/target

@@ -34,6 +34,7 @@ import {
   readSandboxPostgresCa,
   resolveBrowserE2eSystemTarget,
   resolveDevDiscoveryHost,
+  typescriptDevDiscoveryHostWorkerEnv,
 } from "./dev-system-config.mjs";
 
 const temporaryDirectories = [];
@@ -852,6 +853,24 @@ describe("native Discovery host in a development stack", () => {
         { BOOTSTRAP_DATABASE_URL_CATALOG: "postgresql://cs_x_catalog:x@db.invalid/cs_x_catalog" },
       ),
     ).toThrow("must be a local sandbox PostgreSQL URL");
+  });
+
+  it("keeps a TypeScript-mode worker off any host settings the developer's shell carries", () => {
+    const environment = buildPlatformChildEnvironment(
+      {
+        PATH: "local-path",
+        WORKER_DISCOVERY_CATEGORY_HOST: "native",
+        WORKER_DISCOVERY_SEARCH_HOST: "native",
+        WORKER_DISCOVERY_HOST_BINARY: binary,
+      },
+      typescriptDevDiscoveryHostWorkerEnv,
+    );
+    expect(environment).toEqual({
+      PATH: "local-path",
+      WORKER_DISCOVERY_CATEGORY_HOST: "off",
+      WORKER_DISCOVERY_SEARCH_HOST: "off",
+      WORKER_DISCOVERY_HOST_BINARY: "",
+    });
   });
 
   it("reads exactly one PEM certificate from the owned sandbox Postgres", () => {

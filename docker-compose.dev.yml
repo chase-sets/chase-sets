@@ -14,21 +14,23 @@ services:
       - -ec
       - |
         tls=/var/lib/postgresql/tls
-        if [ ! -s "$$tls/ca.crt" ] || ! openssl x509 -checkend 86400 -noout -in "$$tls/server.crt" >/dev/null 2>&1; then
+        if [ ! -s "$$tls/ca.crt" ] || [ ! -s "$$tls/server.key" ] || ! openssl x509 -checkend 86400 -noout -in "$$tls/server.crt" >/dev/null 2>&1; then
           rm -rf "$$tls"
           mkdir -m 700 -p "$$tls"
           # A subshell, so the umask and directory never reach the Postgres entrypoint.
           (
           cd "$$tls"
           umask 077
-          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+          # Quiet on success (openssl req prints key-generation progress), the whole output on failure.
+          run() { out=$$("$$@" 2>&1) || { printf '%s\n' "$$out" >&2; return 1; }; }
+          run openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
             -subj "/CN=Chase Sets development Postgres CA" -keyout ca.key -out ca.crt \
-            -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null
-          openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost \
-            -keyout server.key -out server.csr 2>/dev/null
+            -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign
+          run openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost \
+            -keyout server.key -out server.csr
           printf 'subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' > server.ext
-          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 \
-            -extfile server.ext -out server.crt 2>/dev/null
+          run openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 \
+            -extfile server.ext -out server.crt
           rm -f ca.key ca.srl server.csr server.ext
           chmod 644 ca.crt server.crt
           )
