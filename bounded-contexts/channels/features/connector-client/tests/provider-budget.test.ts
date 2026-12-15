@@ -4,6 +4,14 @@ import { createProviderBudget } from "../domain/provider-budget";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { liveExportFixture } from "./live-export-test-support";
 
+function barrier() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function fixture() {
   const indexedDB = new IDBFactory();
   let time = 1_800_000_000_000;
@@ -59,8 +67,8 @@ describe("one TCGplayer budget per browser connection", () => {
     const abort = new AbortController();
     const starts: string[] = [];
     await budget.run("a", "history", "search", signal, async () => {});
-    const waiting = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
+    const waiting = barrier();
+    const resume = barrier();
     f.wait.mockImplementationOnce(async (ms) => {
       waiting.resolve();
       await resume.promise;
@@ -77,8 +85,8 @@ describe("one TCGplayer budget per browser connection", () => {
   });
   it("charges before sending, including interrupted reads, and never accrues catch-up credits", async () => {
     const f = fixture();
-    const first = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
+    const first = barrier();
+    const release = barrier();
     const interrupted = f.restart().run("a", "history", "search", signal, async () => {
       first.resolve();
       await release.promise;
