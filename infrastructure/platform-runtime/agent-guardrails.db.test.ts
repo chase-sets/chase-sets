@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -32,6 +32,7 @@ const completionContext = {
 
 describe("agent grant spending mandate Postgres enforcement", () => {
   let pools: Readonly<Record<"platform", PgTransactionalPool>>;
+  let platformUrl: string;
 
   beforeAll(async () => {
     if (!adminDatabaseUrl) {
@@ -39,6 +40,7 @@ describe("agent grant spending mandate Postgres enforcement", () => {
     }
 
     const databaseUrls = createMultiContextTestDatabaseUrls(adminDatabaseUrl, ["platform"], "agent_guardrails");
+    platformUrl = databaseUrls.platform;
     await ensureMultiContextTestDatabases(adminDatabaseUrl, databaseUrls);
     pools = createMultiContextTestPools(databaseUrls);
   });
@@ -156,8 +158,10 @@ describe("agent grant spending mandate Postgres enforcement", () => {
     ).toEqual({ allowed: true });
   });
 
-  it("stores and resolves a per-grant mandate, and reports spend summaries", async () => {
-    const directory = createPostgresAgentGrantConsentDirectory(pools.platform);
+  it("resolves a stored mandate, replays and reports spend on one connection", async () => {
+    const single = createPgPool(platformUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    onTestFinished(() => closeMultiContextTestPools({ platform: single }));
+    const directory = createPostgresAgentGrantConsentDirectory(single);
 
     // Defaults to the conservative handoff-only mandate before any opt-in.
     expect(await directory.resolveMandate("lpa_dir")).toMatchObject({
@@ -176,17 +180,19 @@ describe("agent grant spending mandate Postgres enforcement", () => {
       allowedRails: ["stored-pm"],
     });
 
-    const policy = createPostgresAgentGrantSpendPolicy(pools.platform, {
+    const policy = createPostgresAgentGrantSpendPolicy(single, {
       mandateResolver: directory.resolveMandate,
     });
-    await policy.authorize({
+    const request = {
       grantId: "lpa_dir",
       accountId: "acc_1",
       operation: "complete_checkout",
       operationId: "op_dir",
       amountCents: 2_500,
       ...completionContext,
-    });
+    } as const;
+    expect(await policy.authorize(request)).toEqual({ allowed: true });
+    expect(await policy.authorize(request)).toEqual({ allowed: true });
 
     const summary = await directory.getSpendSummary("lpa_dir");
     expect(summary).toEqual({ dailyCents: 2_500, monthlyCents: 2_500 });

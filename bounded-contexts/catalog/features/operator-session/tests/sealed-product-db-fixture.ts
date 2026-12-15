@@ -17,7 +17,6 @@ import {
 } from "../../source-observations/domain/domain";
 import { operatorExtensionContext } from "../api/set-name-observations";
 import { createExtensionTcgplayerSealedProductRecorder } from "../../source-observations/api/extension-tcgplayer-sealed-products";
-import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/providers/provider-integration-profile-store";
 import { observationWriteLockId, withOperatorSessionBackend } from "../api/operation";
 import { parseTcgplayerSealedProductObservationPost } from "../domain/extension/sealed-products/contract";
 import { tcgplayerSealedProductUnitKeyForLine } from "../../source-observations/api/providers/tcgplayer/adapter";
@@ -58,7 +57,6 @@ export async function composeSealedProducts(pool: PgTransactionalPool) {
   // state. Correlation and rollback of settlement are tested through the public route.
   const record = createExtensionTcgplayerSealedProductRecorder({
     pool,
-    profileVersions: createCatalogProviderIntegrationProfileVersionStore(pool),
     deps: { db: pool, eventStore: store, checkpointStore: createPostgresProjectionStore({ db: pool }) },
   });
   async function post(body: unknown = sealedPost()) {

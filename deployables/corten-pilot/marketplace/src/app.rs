@@ -226,8 +226,9 @@ pub mod url {
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
-        Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Location, Locations,
-        OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem, StockRelease, StockSale, WrittenOff,
+        Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
+        LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem, StockRelease,
+        StockSale, WrittenOff,
     };
     pub use invite::Invite;
     pub use items::{Item, ItemBuy, ItemCart, ItemList, ItemLive, ItemOffer, ItemSellList, ItemShipFrom, ItemWatch};
@@ -686,6 +687,16 @@ pub mod url {
             #[route(query)]
             pub place: crate::imports::Place,
         }
+
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/inventory/switching", get = crate::ledger::page, post = crate::ledger::upload)]
+        pub struct Ledger {
+            #[route(query)]
+            pub place: crate::ledger::Place,
+        }
+
+        #[route("/account/inventory/switching/template.csv", get = crate::ledger::template)]
+        pub struct LedgerTemplate;
 
         /// The native CSV template, as the API sends it.
         #[route("/account/inventory/imports/template.csv", get = crate::imports::template)]

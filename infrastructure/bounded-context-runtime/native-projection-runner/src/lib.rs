@@ -29,6 +29,7 @@ impl SubscriptionEvent for Fact {
 mod pass;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod recovery;
 #[cfg(test)]
 mod tests;
 
@@ -82,6 +83,12 @@ impl Replay {
     // before opening any session; revision and deadlines are typed integers.
     pub fn generation_sql(&self) -> Option<String> {
         self.valid().then(|| format!("SELECT g.active_generation FROM event_projection_group_generations g JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE g.target_context_name='{}' AND g.projection_name='{}' AND r.projection_revision={} AND g.state='active' AND g.rebuilding_generation IS NULL FOR SHARE OF g,r", self.target, self.projection, self.revision))
+    }
+
+    /// The generation a leased recovery replays into: this revision's unfinished
+    /// rebuild that started at `$1`. Readers keep the rows the replay refills in place.
+    pub fn rebuilding_generation_sql(&self) -> Option<String> {
+        self.valid().then(|| format!("SELECT g.rebuilding_generation FROM event_projection_group_generations g WHERE g.target_context_name='{}' AND g.projection_name='{}' AND g.state='rebuilding' AND g.target_projection_revision={} AND g.started_at=$1::text::timestamptz FOR SHARE OF g", self.target, self.projection, self.revision))
     }
 
     pub fn begin_sql(&self) -> String {

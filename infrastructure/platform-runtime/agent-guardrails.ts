@@ -96,14 +96,17 @@ export type AgentGrantSpendSummary = Readonly<{
 }>;
 
 export type AgentGrantConsentDirectory = Readonly<{
-  resolveMandate: (grantId: string) => Promise<AgentSpendingMandate>;
+  resolveMandate: (grantId: string, transaction?: PgQueryable) => Promise<AgentSpendingMandate>;
   setMandate: (
     params: Readonly<{ grantId: string; accountId: string; mandate: AgentSpendingMandate }>,
   ) => Promise<void>;
   getSpendSummary: (grantId: string, now?: Date) => Promise<AgentGrantSpendSummary>;
 }>;
 
-export type AgentGrantMandateResolver = (grantId: string) => Promise<AgentSpendingMandate> | AgentSpendingMandate;
+export type AgentGrantMandateResolver = (
+  grantId: string,
+  transaction?: PgQueryable,
+) => Promise<AgentSpendingMandate> | AgentSpendingMandate;
 
 export type AgentGrantRateLimiter = Readonly<{
   check: (input: AgentGrantRateLimitInput) => AgentGrantRateLimitDecision;
@@ -412,7 +415,7 @@ export function createPostgresAgentGrantSpendPolicy(
           return { allowed: true };
         }
 
-        const mandate = await resolveMandate(grantId);
+        const mandate = await resolveMandate(grantId, client);
         const spentDailyCents = await sumWindowSpend(client, grantId, new Date(checkedAt.getTime() - DAILY_WINDOW_MS));
         const spentMonthlyCents = await sumWindowSpend(
           client,
@@ -466,8 +469,8 @@ export function createPostgresAgentGrantSpendPolicy(
 
 export function createPostgresAgentGrantConsentDirectory(pool: PgQueryable): AgentGrantConsentDirectory {
   return {
-    resolveMandate: async (grantId) => {
-      const result = await pool.query<MandateRow>(
+    resolveMandate: async (grantId, transaction = pool) => {
+      const result = await transaction.query<MandateRow>(
         `SELECT max_per_order_cents, daily_cap_cents, monthly_cap_cents, human_present_required, allowed_rails
          FROM platform_agent_grant_spending_mandates
          WHERE grant_id = $1

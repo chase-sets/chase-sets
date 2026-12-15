@@ -1,4 +1,5 @@
-//! One regular leased category replay pass. No bootstrap, reset, wake or readiness.
+//! The leased category replay pass and its leased reset-and-replay recovery.
+//! No bootstrap, wake or readiness.
 pub const SUBSCRIPTION: &str = "discovery.catalog-category-projection";
 pub const PROJECTION: &str = "discovery-category-projection";
 pub const KEY: &str = "discovery-category-projection:catalog:v2";
