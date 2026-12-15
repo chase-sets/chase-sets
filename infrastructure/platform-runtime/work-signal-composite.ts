@@ -585,14 +585,24 @@ function createPollingWorkSignalWaiter(
         observer?.listenerUnavailable?.({ channel, error: new WorkSignalTransactionPoolListenError(channel) });
       }
       // Like a stopped listening waiter: stop aborts waits in flight, and later waits still sleep their timeout.
-      const signals = [stopController.signal.aborted ? undefined : stopController.signal, waitInput.signal].filter(
-        (signal): signal is AbortSignal => signal !== undefined,
-      );
-      const timeoutResult = await waitForWorkSignalTimeout(
-        timeoutMs,
-        signals.length > 0 ? AbortSignal.any(signals) : undefined,
-      );
-      const result = timeoutResult === "aborted" ? "aborted" : "listener-unavailable";
+      // Listeners on the long-lived stop signal are removed when each wait settles.
+      const stopSignal = stopController.signal.aborted ? undefined : stopController.signal;
+      const timedOut = waitInput.signal?.aborted
+        ? false
+        : await new Promise<boolean>((resolve) => {
+            const settle = (value: boolean) => {
+              clearTimeout(timer);
+              stopSignal?.removeEventListener("abort", onAbort);
+              waitInput.signal?.removeEventListener("abort", onAbort);
+              resolve(value);
+            };
+            const onAbort = () => settle(false);
+            const timer = setTimeout(() => settle(true), timeoutMs);
+            timer.unref?.();
+            stopSignal?.addEventListener("abort", onAbort, { once: true });
+            waitInput.signal?.addEventListener("abort", onAbort, { once: true });
+          });
+      const result = timedOut ? "listener-unavailable" : "aborted";
       observer?.waitEnded?.({ channel, result });
       return result;
     },
