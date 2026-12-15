@@ -156,7 +156,7 @@ export async function floorFixture(
     for (let i = 0; i < durations.length; i++)
       await stagedImport.send(
         `synthetic-hop-${i}`,
-        new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+        new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", { redirect: "error" }),
       );
     return f.result(unit);
   });

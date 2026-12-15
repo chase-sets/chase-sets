@@ -25,6 +25,21 @@ export type StagedImportTiming = Readonly<{
 export type StagedImportPreparation = Readonly<{ plan: unknown; batchDigest: string; composedRows: number }>;
 export type StagedImportSend = Readonly<{ send(requestId: string, request: Request): Promise<Response> }>;
 
+/** The only provider path a staged-import read hop may request; every other send can write. */
+export const stagedImportQualifiedReadPath = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
+
+/** Whether a request is a plain, bodiless GET of the qualified Staged export, judged before it is sent. */
+function qualifiedRead(request: Request): boolean {
+  const url = new URL(request.url);
+  return (
+    request.method === "GET" &&
+    request.body === null &&
+    url.pathname === stagedImportQualifiedReadPath &&
+    url.search === "" &&
+    url.hash === ""
+  );
+}
+
 /** Most bytes a provider hop's response may carry before the send stops reading it. */
 export const stagedImportResponseMaxBytes = Object.freeze({ read: 1_048_576, mutation: 65_536 });
 
@@ -215,6 +230,8 @@ export async function prepareStagedImportDispatch(
   let lastClock = started;
   const deadline = started + ports.dispatchDeadlineMs;
   let sent = 0;
+  // Sends that were not a qualified read, counted from the actual request before it leaves.
+  let writes = 0;
   let busy = false;
   let stopped = false;
   let policyRevision: string | undefined;
@@ -368,9 +385,12 @@ export async function prepareStagedImportDispatch(
         !plan.composedRows ||
         plan.requests[sent]?.requestId !== requestId ||
         new URL(request.url).origin === ports.platformOrigin ||
-        request.redirect !== "error"
+        request.redirect !== "error" ||
+        // A planned read must actually be one; a mislabelled write is refused before it is sent.
+        (plan.requests[sent]!.kind === "read" && !qualifiedRead(request))
       )
         throw new StagedImportDispatchError("staged-import-authority-refused");
+      const write = !qualifiedRead(request) || plan.requests[sent]!.kind !== "read";
       busy = true;
       try {
         const hop = plan.requests[sent];
@@ -390,6 +410,7 @@ export async function prepareStagedImportDispatch(
         fit(0, true);
         const actualStart = clock();
         sent += 1;
+        if (write) writes += 1;
         const timeout = AbortSignal.timeout(hop.maximumDurationMs);
         const combined = AbortSignal.any([signal, request.signal, timeout]);
         const response = await Promise.race([
@@ -456,6 +477,7 @@ export async function prepareStagedImportDispatch(
         !busy &&
         !stopped &&
         timing.state !== "intent" &&
+        writes === 0 &&
         plan.requests.slice(0, sent).every((hop) => hop.kind === "read");
       stopped = true;
       if (!readsOnly || !(await ports.fence())) throw new StagedImportDispatchError("staged-import-outcome-unknown");

@@ -11,6 +11,7 @@ import { floorFixture, validationRejectedResult } from "./staged-import-floor-te
 type Kind = "read" | "mutation";
 type Edit = readonly [string, string];
 const releaseAfterMutation: Edit = ['plan.requests.slice(0, sent).every((hop) => hop.kind === "read")', "true"];
+const writesBypass: Edit = ["writes === 0 &&", ""];
 const busyBypass: Edit = ["!busy &&", ""];
 const stoppedBypass: Edit = ["!stopped &&", ""];
 const intentBypass: Edit = ['timing.state !== "intent" &&', ""];
@@ -63,7 +64,9 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
   const send = (index: number, signal = new AbortController().signal) =>
     guard.send(
       `synthetic-hop-${index}`,
-      new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+      new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+        redirect: "error",
+      }),
       signal,
     );
   const released = () => saves.filter((timing) => timing.state === "released");
@@ -115,7 +118,9 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
               return dispatchAll(unit, signal, pull, stagedImport, live);
             await stagedImport!.send(
               "synthetic-hop-0",
-              new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+              new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+                redirect: "error",
+              }),
             );
             return validationRejectedResult(unit, f.settlement);
           },
@@ -132,20 +137,23 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
       expect(f.starts).toEqual(sameEpoch ? [60000, 120000, 180000] : [60000, 121000, 181000]);
     }
   });
-  it.each([false, true])(
-    "after a started mutation it throws and latches; release-after-mutation=%s",
-    async (bypass) => {
-      const h = await handle(["read", "mutation", "mutation"], bypass ? [releaseAfterMutation] : []);
-      await h.send(0);
-      await h.send(1);
-      const refusal = h.guard.refuseBeforeMutation();
-      if (bypass) await refusal;
-      else await expect(refusal).rejects.toThrow("staged-import-outcome-unknown");
-      expect(h.released()).toHaveLength(bypass ? 1 : 0);
-      await expect(h.send(2)).rejects.toThrow("staged-import-authority-refused");
-      expect(h.f.starts).toEqual([60000, 120000]);
-    },
-  );
+  // The planned kinds and the counted actual writes each refuse on their own; only removing both releases.
+  it.each([
+    ["none", [], false],
+    ["plan", [releaseAfterMutation], false],
+    ["writes", [writesBypass], false],
+    ["plan+writes", [releaseAfterMutation, writesBypass], true],
+  ] as const)("after a started mutation it throws and latches; bypass=%s", async (_name, edits, bypass) => {
+    const h = await handle(["read", "mutation", "mutation"], edits);
+    await h.send(0);
+    await h.send(1);
+    const refusal = h.guard.refuseBeforeMutation();
+    if (bypass) await refusal;
+    else await expect(refusal).rejects.toThrow("staged-import-outcome-unknown");
+    expect(h.released()).toHaveLength(bypass ? 1 : 0);
+    await expect(h.send(2)).rejects.toThrow("staged-import-authority-refused");
+    expect(h.f.starts).toEqual([60000, 120000]);
+  });
   it.each([
     ["none", []],
     ["stopped", [stoppedBypass]],

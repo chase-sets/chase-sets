@@ -91,14 +91,19 @@ function stagedHoldOf(item: ExecutorResult["outcomes"][number]): StagedHoldReaso
 }
 
 /**
- * A staged-import result that binds no run: every member held before any write, or every target
- * already satisfied so no provider request was needed. Anything else needs a run settlement.
+ * A staged-import result that binds no run: every member held before any write, or every member
+ * released unchanged because the coordinator's own basis needed no write. It never reports a
+ * publication result; anything else needs a run settlement.
  */
-function runlessStagedResult(result: ExecutorResult): "hold" | "satisfied" | null {
+function runlessStagedResult(result: ExecutorResult): "hold" | "released" | null {
   if (result.runSettlement || !result.outcomes.length) return null;
   if (result.outcomes.every((item) => stagedHoldOf(item) !== null)) return "hold";
-  if (result.outcomes.every((item) => !("operationKind" in item) && item.outcome.kind === "applied"))
-    return "satisfied";
+  if (
+    result.outcomes.every(
+      (item) => !("operationKind" in item) && item.outcome.kind === "abandoned" && item.outcome.reason === "released",
+    )
+  )
+    return "released";
   return null;
 }
 
@@ -1001,12 +1006,15 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           members.some((original) => original.operationId === member.operationId),
         );
         assertTotalResult(result, dispatched);
-        // A staged import may bind no run only when nothing was written: a hold after reads alone,
-        // or already-satisfied targets with no provider request. Its own send handle proves which.
+        // A staged import may bind no run only when nothing was written: a hold after qualified reads
+        // alone, or a release when the coordinator's own basis composed nothing. The send handle proves it.
         const runless = stagedImport ? runlessStagedResult(result) : null;
         if (
-          runless === "satisfied" &&
-          (prepared.stagedImport?.composedRows !== 0 || (run && run.members.some((member) => member.csvRow)))
+          runless === "released" &&
+          (!run ||
+            run.composedRows.length !== 0 ||
+            run.members.some((member) => member.csvRow) ||
+            prepared.stagedImport?.composedRows !== 0)
         )
           refuse();
         if (executor.unit === "reservation" && !result.runSettlement && !runless) refuse();

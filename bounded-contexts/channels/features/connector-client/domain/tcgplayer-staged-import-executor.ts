@@ -163,13 +163,13 @@ export function tcgplayerStagedImportHoldResult(
   }));
 }
 
-/** Staged already shows every target, so no provider request was needed. No run is bound. */
-function alreadySatisfiedResult(unit: OperationUnit, run: StagedBasisRun): ExecutorResult {
-  return listingOutcomes(unit, (member) => {
-    const target = run.members.find((item) => item.operationId === member.operationId);
-    if (!target || target.csvRow) return refuse();
-    return { kind: "applied", result: { kind: "succeeded", externalListingId: target.externalListingId } };
-  });
+/**
+ * Staged already shows every target, so nothing is sent. A Staged observation is not a publication
+ * result, so the members are released unchanged (no listing state moves) until a Staged-only
+ * outcome exists. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+function nothingToStageResult(unit: OperationUnit): ExecutorResult {
+  return listingOutcomes(unit, () => ({ kind: "abandoned", reason: "released" }));
 }
 
 function providerOrigin(origin = liveOrigin): string {
@@ -474,7 +474,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       prepared.delete(unit.reservation.reservationId);
       if (!entry || !staged) return refuse();
       const { run, fileName } = entry;
-      if (!run.composedRows.length) return alreadySatisfiedResult(unit, run);
+      if (!run.composedRows.length) return nothingToStageResult(unit);
       const members = readbackMembers(run);
 
       const prior = await read(

@@ -1,4 +1,5 @@
 import { closedRecord, connectorValue, utcInstant } from "./extension-records";
+import { stagedImportQualifiedReadPath } from "./staged-import-dispatch";
 import {
   decodeTcgplayerStagedImportFieldClassification,
   tcgplayerStagedImportCandidateClassification,
@@ -83,7 +84,7 @@ export const tcgplayerStagedImportAdmittedFieldMapping: Readonly<
 /** Fixed worker-origin authority paths; a different path needs a new grammar version. */
 export const tcgplayerStagedImportAuthority = Object.freeze({
   host: "store.tcgplayer.com",
-  readPath: "/Admin/Pricing/DownloadStagedInventoryExportCSV",
+  readPath: stagedImportQualifiedReadPath,
   initializePath: "/admin/pricing/initializeexportcsv",
   uploadPath: "/admin/pricing/uploadexportcsv",
   finalizePath: "/admin/pricing/finalizeexportcsv",
