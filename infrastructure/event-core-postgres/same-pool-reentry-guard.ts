@@ -57,6 +57,17 @@ const durableJobs = "infrastructure/platform-runtime/durable-job-store.ts";
 export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   {
     sites: [
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "connectBounded" },
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "readIdentityHorizon" },
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "projectionPredicate" },
+    ],
+    reason:
+      "Accepted contention (item 6): Identity's separate horizon transaction releases the global append fence before " +
+      "the command continues. Identity has 2 production and 3 staging backends. The manual outer BEGIN is not instrumented.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
       {
         path: "bounded-contexts/checkout/features/cart/read-model/seller-options-readiness.db.test.ts",
         function: "commitResetIndependently",
