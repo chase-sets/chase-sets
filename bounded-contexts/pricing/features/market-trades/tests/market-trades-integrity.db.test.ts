@@ -18,6 +18,8 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import { buildPricingMarketTradesProjectionHandlers } from "../integrations/source/source-projection";
+import { shippingEvidenceHandlers } from "../integrations/source/shipping-evidence";
+import { readShippingEvidence } from "../read-model/shipping-evidence";
 import {
   buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers,
   buildPricingMarketTradesIdentityIntegrityProjectionHandlers,
@@ -66,6 +68,55 @@ describeDb("pricing market-trades tape-integrity SQL persistence boundary (#4304
 
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
+  });
+
+  it("joins only the seller's delivered native baskets, deduplicates replay and removes refunded orders", async () => {
+    const db = pools.pricing;
+    await db.query(`INSERT INTO pricing_market_trades
+      (order_id,line_id,inventory_item_id,seller_account_id,buyer_account_id,catalog_catalog_item_id,
+      product_id,unit_price_amount,currency_code,quantity,sale_channel,shipment_id,sold_at,settled_at,updated_at)
+      VALUES ('ord','line','sku','seller','buyer','cat','product',5,'USD',1,'listing','shipment',now(),now(),now())`);
+    const handlers = shippingEvidenceHandlers(db);
+    const project = (type: string, data: object) => handlers[type]!({ id: type, type, data } as never);
+    const read = () => readShippingEvidence(db, "seller", "USD");
+    const label = {
+      shipmentId: "shipment",
+      postageProviderLabelId: "postage",
+      postageProviderMode: "production",
+      postageAmountCents: 105,
+      postageCurrency: "usd",
+    };
+    await project("fulfillment.shipment.label-attached", label);
+    await project("fulfillment.shipment.label-attached", label);
+    await project("fulfillment.shipment.created", {
+      shipmentId: "shipment",
+      orderId: "ord",
+      sellerAccountId: "seller",
+      shippingPlanSnapshot: { packageCount: 1, packages: [{ packageId: "pack" }] },
+      lines: [{ orderLineId: "line", quantity: 1 }],
+    });
+    await project("ordering.order.created", {
+      orderId: "ord",
+      sellerAccountId: "seller",
+      shippingChargeAmount: "0.75",
+      itemSubtotalAmount: "5.00",
+      lines: [{ lineId: "line" }],
+    });
+    expect(await read()).toEqual({ eligibleOrders: 1, observations: [] });
+    await project("payments.payment-captured", {
+      orderIds: ["ord"],
+      processorName: "stripe",
+      currencyCode: "usd",
+      sellerPayouts: [{ orderId: "ord", sellerAccountId: "seller", sellerShippingPayoutAmount: "0.50" }],
+    });
+    expect(await read()).toEqual({
+      eligibleOrders: 1,
+      observations: [{ subtotal: 500, netCents: 55, allocations: [{ sku: "sku", netCents: 55 }] }],
+    });
+    expect((await readShippingEvidence(db, "other", "USD")).eligibleOrders).toBe(0);
+    expect((await readShippingEvidence(db, "seller", "CAD")).eligibleOrders).toBe(0);
+    await project("payments.payment-refunded", { orderIds: ["ord"] });
+    expect((await read()).observations).toEqual([]);
   });
 
   async function seedTrade(

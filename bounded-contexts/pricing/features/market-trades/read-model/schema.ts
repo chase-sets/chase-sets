@@ -13,6 +13,13 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
  * declared with the table itself.
  */
 export const pricingMarketTradesSchemaSql = `
+CREATE TABLE IF NOT EXISTS pricing_shipping_evidence (
+  subject_id text NOT NULL,
+  event_id text NOT NULL,
+  fact jsonb NOT NULL,
+  PRIMARY KEY (subject_id, event_id)
+);
+
 CREATE TABLE IF NOT EXISTS pricing_market_trades (
   order_id text NOT NULL,
   line_id text NOT NULL,

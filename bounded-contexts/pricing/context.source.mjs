@@ -314,6 +314,39 @@ export const contextManifest = {
       order: 110,
       projectionHandlerSetNames: ["pricing-market-trades-projection"],
     },
+    {
+      sourceContextName: "ordering",
+      projectionName: "pricing-shipping-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: ["ordering.order.created", "ordering.order.cancelled"],
+      order: 120,
+      projectionHandlerSetNames: ["pricing-shipping-evidence-projection"],
+    },
+    {
+      sourceContextName: "payments",
+      projectionName: "pricing-shipping-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: ["payments.payment-captured", "payments.payment-refunded"],
+      order: 130,
+      projectionHandlerSetNames: ["pricing-shipping-evidence-projection"],
+    },
+    {
+      sourceContextName: "fulfillment",
+      projectionName: "pricing-shipping-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.package-prepared",
+        "fulfillment.shipment.cancelled",
+        "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-refund-status-recorded",
+      ],
+      order: 140,
+      projectionHandlerSetNames: ["pricing-shipping-evidence-projection"],
+    },
   ],
   eventReactions: [
     {
@@ -414,6 +447,13 @@ export const contextManifest = {
       sourceContextNames: ["fulfillment"],
       ownedTables: ["pricing_fulfillment_signal_lines"],
       requiredDuringBootstrap: true,
+      resetStrategy: "replay-only",
+    },
+    {
+      projectionName: "pricing-shipping-evidence-projection",
+      sourceContextNames: ["ordering", "payments", "fulfillment"],
+      ownedTables: ["pricing_shipping_evidence"],
+      requiredDuringBootstrap: false,
       resetStrategy: "replay-only",
     },
     {

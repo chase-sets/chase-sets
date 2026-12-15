@@ -1,0 +1,101 @@
+import { createHash } from "node:crypto";
+import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
+import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { tryMoneyToCents } from "@chase-sets/primitives/money";
+import type { OrderFact, ShipmentFact } from "../../domain/net-shipping";
+
+type Inputs = Pick<
+  ChaseSetsEventPayloads,
+  | "ordering.order.created"
+  | "ordering.order.cancelled"
+  | "payments.payment-captured"
+  | "payments.payment-refunded"
+  | "fulfillment.shipment.created"
+  | "fulfillment.shipment.package-prepared"
+  | "fulfillment.shipment.label-attached"
+  | "fulfillment.shipment.label-refund-status-recorded"
+  | "fulfillment.shipment.cancelled"
+>;
+const cents = (value?: string) => Number(tryMoneyToCents(value ?? "") ?? -1n);
+const labelKey = (id: string) => createHash("sha256").update(id).digest("hex");
+
+// Independent source checkpoints can arrive in any order. Keep only the
+// membership and money needed for the join, never an event envelope.
+export function shippingEvidenceHandlers(db: PgQueryable) {
+  async function record(id: string, subject: string, fact: OrderFact | ShipmentFact) {
+    await db.query(
+      `INSERT INTO pricing_shipping_evidence (subject_id, event_id, fact)
+       VALUES ($1,$2,$3::jsonb) ON CONFLICT (subject_id,event_id) DO NOTHING`,
+      [subject, id, JSON.stringify(fact)],
+    );
+  }
+  return defineProjectorHandlers<Inputs>({
+    "ordering.order.created": async ({ id, data }) => {
+      if (!data.sellerAccountId || !data.lines?.length) return;
+      await record(id, data.orderId, {
+        kind: "order",
+        seller: data.sellerAccountId,
+        subtotal: cents(data.itemSubtotalAmount),
+        buyerShipping: cents(data.shippingChargeAmount),
+        lines: data.lines.length,
+      });
+    },
+    "ordering.order.cancelled": async ({ id, data }) => record(id, data.orderId, { kind: "excluded" }),
+    "payments.payment-captured": async ({ id, data }) => {
+      for (const orderId of new Set(data.orderIds)) {
+        const payouts = data.sellerPayouts?.filter((p) => p.orderId === orderId);
+        const payout = payouts?.[0];
+        if (data.processorName !== "stripe" || !payout || payouts?.length !== 1) continue;
+        await record(id, orderId, {
+          kind: "payout",
+          seller: payout.sellerAccountId,
+          currency: data.currencyCode.toUpperCase(),
+          shipping: cents(payout.sellerShippingPayoutAmount),
+        });
+      }
+    },
+    "payments.payment-refunded": async ({ id, data }) => {
+      for (const orderId of data.orderIds) await record(id, orderId, { kind: "excluded" });
+    },
+    "fulfillment.shipment.created": async ({ id, data }) => {
+      const plan = data.shippingPlanSnapshot;
+      await record(id, data.orderId, {
+        kind: "package",
+        seller: data.sellerAccountId,
+        shipmentId: data.shipmentId,
+        packageId: plan?.packageCount === 1 && plan.packages.length === 1 ? plan.packages[0]!.packageId : null,
+        members: data.lines.map((line) => ({ lineId: line.orderLineId, quantity: line.quantity })),
+      });
+    },
+    "fulfillment.shipment.package-prepared": async ({ id, data }) =>
+      record(id, data.shipmentId, { kind: "count", shipmentId: data.shipmentId, count: data.packageCount }),
+    "fulfillment.shipment.cancelled": async ({ id, data }) =>
+      record(id, data.shipmentId, { kind: "excluded", shipmentId: data.shipmentId }),
+    "fulfillment.shipment.label-attached": async ({ id, data }) => {
+      const shipmentId = data.shipmentId;
+      const label = data.postageProviderLabelId?.trim();
+      if (!label || data.postageProviderMode !== "production" || !data.postageAmountCents || !data.postageCurrency)
+        return record(id, shipmentId, { kind: "excluded", shipmentId });
+      await record(id, shipmentId, {
+        kind: "label",
+        shipmentId,
+        label: labelKey(label),
+        cents: data.postageAmountCents,
+        currency: data.postageCurrency.toUpperCase(),
+      });
+    },
+    "fulfillment.shipment.label-refund-status-recorded": async ({ id, data }) => {
+      const shipmentId = data.shipmentId;
+      const label = data.postageProviderLabelId?.trim();
+      if (!label || !["refunded", "rejected"].includes(data.refundStatus))
+        return record(id, shipmentId, { kind: "excluded", shipmentId });
+      await record(id, shipmentId, {
+        kind: "refund",
+        shipmentId,
+        label: labelKey(label),
+        refunded: data.refundStatus === "refunded",
+      });
+    },
+  });
+}

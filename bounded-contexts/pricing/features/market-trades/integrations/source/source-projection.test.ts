@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildPricingMarketTradesProjectionHandlers } from "./source-projection";
+import { shippingEvidenceHandlers } from "./shipping-evidence";
 
 type QueryCall = Readonly<{ sql: string; params: readonly unknown[] }>;
 
@@ -17,6 +18,57 @@ function createRecordingDb() {
 }
 
 describe("pricing market-trades source projection", () => {
+  it("records only native payout, package membership and hashed production labels; test labels disqualify the shipment", async () => {
+    const { calls, db } = createRecordingDb();
+    const handlers = shippingEvidenceHandlers(db);
+    const send = async (type: string, data: object) => handlers[type]!({ id: "event", type, data } as never);
+    await send("payments.payment-captured", {
+      orderIds: ["order", "order"],
+      processorName: "stripe",
+      currencyCode: "usd",
+      buyerAccountId: "private-buyer",
+      sellerPayouts: [{ orderId: "order", sellerAccountId: "seller", sellerShippingPayoutAmount: "1.23" }],
+    });
+    await send("fulfillment.shipment.created", {
+      shipmentId: "shipment",
+      orderId: "order",
+      sellerAccountId: "seller",
+      shippingDestinationSnapshot: "private-address",
+      lines: [{ orderLineId: "line", quantity: 2, itemTitle: "private-item" }],
+      shippingPlanSnapshot: { packageCount: 1, packages: [{ packageId: "pack" }] },
+    });
+    const label = {
+      shipmentId: "shipment",
+      postageProviderLabelId: "private-label",
+      trackingIdentifier: "private-tracking",
+      postageAmountCents: 246,
+      postageCurrency: "usd",
+    };
+    await send("fulfillment.shipment.label-attached", { ...label, postageProviderMode: "test" });
+    await send("fulfillment.shipment.label-attached", { ...label, postageProviderMode: "production" });
+    await send("fulfillment.shipment.label-refund-status-recorded", { ...label, refundStatus: "refunded" });
+    expect(JSON.stringify(calls)).not.toContain("private-");
+    const rows = calls.map((call) => JSON.parse(String(call.params[2])));
+    expect(rows).toEqual([
+      { kind: "payout", seller: "seller", currency: "USD", shipping: 123 },
+      {
+        kind: "package",
+        seller: "seller",
+        shipmentId: "shipment",
+        packageId: "pack",
+        members: [{ lineId: "line", quantity: 2 }],
+      },
+      { kind: "excluded", shipmentId: "shipment" },
+      {
+        kind: "label",
+        shipmentId: "shipment",
+        currency: "USD",
+        cents: 246,
+        label: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
+      { kind: "refund", shipmentId: "shipment", refunded: true, label: rows[3].label },
+    ]);
+  });
   it("uses the Payments capture fact for order-keyed denomination and sold-day rederivation", async () => {
     const { calls, db } = createRecordingDb();
     const handlers = buildPricingMarketTradesProjectionHandlers(db);
