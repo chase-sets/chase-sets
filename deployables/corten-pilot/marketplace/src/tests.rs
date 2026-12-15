@@ -895,6 +895,18 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             return Json(json!({"run":run,"part":1,"accepted":58})).into_response();
         }
+        if uri.query().unwrap_or_default().contains("run=96cc50fc") {
+            return Json(json!({
+                "run":"96cc50fc-a6c3-4761-a575-83a33dc5dfde","sourceKind":"tcgplayer-file","status":"review",
+                "importedAt":"2026-12-11T16:10:00.000Z","staged":1534,"expected":1534,"pendingEdits":2,
+                "comparison":{
+                    "units":{"agreeingUnits":2367,"expected":2373,"available":2372},"differenceCount":1,"offset":0,"groupOffset":0,
+                    "differences":[{"reason":"quantity","sku":"991017","location":"","expected":6,"available":5,"price":"4.50","currency":"USD",
+                        "item":"item-m21","title":"Ember Hound","printing":"Core Set 2021","language":"en","options":["Near Mint","Foil"]}],
+                    "groups":[{"game":"Magic","form":"Near Mint Foil","language":"","location":"","currency":"USD","expected":2373,"available":2372}]
+                }
+            })).into_response();
+        }
         return Json(json!({
             "run":run,"source":"Card-Shop","status":"review","asOf":"2026-12-11T16:10:00.000Z","staged":58,"expected":58,
             "history":{"orders":12,"receipts":8,"pending":3},
@@ -22000,6 +22012,27 @@ async fn the_payment_methods_are_an_accounts_with_orders_view() {
 }
 
 const IMPORT_BATCHES: &str = "/api/inventory/import-batches";
+
+#[tokio::test]
+async fn switching_tools_keeps_a_portal_file_distinct_from_a_full_ledger() {
+    let pilot = Pilot::new().await;
+    let (status, _, page) =
+        pilot.send(get("/account/inventory/switching?run=96cc50fc-a6c3-4761-a575-83a33dc5dfde", Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let copy = text(&page);
+    for expected in [
+        "TCGplayer CSV uploaded",
+        "Rows with pending edits: 2",
+        "All active locations",
+        "not a full inventory check",
+        "Ember Hound",
+        "No editing needed",
+    ] {
+        assert!(copy.contains(expected), "{expected}: {copy}");
+    }
+    assert!(!copy.contains("Receipt lots:"));
+    assert!(pilot.writes().is_empty());
+}
 
 #[tokio::test]
 async fn switching_tools_compares_without_committing_inventory() {

@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { compareLedger, ledgerDigest, type LedgerChunk, type LedgerRow, type Holding } from "../domain/ledger";
+import {
+  compareLedger,
+  ledgerDigest,
+  tcgplayerFilePrefix,
+  type LedgerChunk,
+  type LedgerRow,
+  type Holding,
+} from "../domain/ledger";
 
 type Run = {
   run_id: string;
@@ -58,7 +65,7 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
   const [state] = (
     await db.query<Run>(
       `INSERT INTO inventory_switch_runs AS r(account_id,run_id,source,as_of,parts,expected)
-  VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(account_id,source,as_of)
+  VALUES($1,$2,$3,coalesce($4::timestamptz,(SELECT as_of FROM inventory_switch_runs WHERE account_id=$1 AND source=$3 LIMIT 1),clock_timestamp()),$5,$6) ON CONFLICT(account_id,source,as_of)
   DO UPDATE SET touched_at=r.touched_at WHERE r.parts=$5 AND r.expected=$6 RETURNING *`,
       [account, randomUUID(), run.source, run.asOf, run.parts, run.records],
     )
@@ -135,22 +142,25 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
   return receipt;
 }
 
-async function holdings(db: PgQueryable, account: string) {
+async function holdings(db: PgQueryable, account: string, portalSkus: string[] | null) {
   // An ambiguous seller SKU cannot establish identity. Preserve distinct items
   // (even at the same location) so ambiguity never silently picks the last one.
-  return (
-    await db.query<Holding>(
-      `WITH mappings AS (
+  const { rows } = await db.query<Holding & { target: string }>(
+    `WITH mappings AS (
   SELECT *,count(*) OVER (PARTITION BY normalized_seller_sku) AS choices
-  FROM inventory_import_account_sku_mappings WHERE account_id=$1
+  FROM inventory_import_account_sku_mappings WHERE account_id=$1 AND $2::text[] IS NULL
  ), targets AS (
   SELECT catalog_item_id,selected_options,array_agg(seller_sku ORDER BY normalized_seller_sku) AS skus
   FROM mappings WHERE choices=1 GROUP BY catalog_item_id,selected_options
+  UNION ALL
+  SELECT catalog_item_id,selected_options,array_agg(substr(external_key,5) ORDER BY external_key) AS skus
+  FROM inventory_catalog_external_product_references
+  WHERE provider_key='tcgplayer' AND external_key=ANY($2::text[]) GROUP BY catalog_item_id,selected_options
  ), reserved AS (
   SELECT item_id,sum(quantity)::integer AS held FROM inventory_holds
   WHERE account_id=$1 AND status='active' GROUP BY item_id
  )
- SELECT i.item_id AS item,l.name AS location,i.total_quantity-coalesce(r.held,0) AS available,
+ SELECT jsonb_build_array(i.catalog_catalog_item_id,i.selected_options)::text AS target,i.item_id AS item,l.name AS location,i.total_quantity-coalesce(r.held,0) AS available,
   coalesce(t.skus,ARRAY[]::text[]) AS skus,c.title,c.subtitle AS printing,c.language_code AS language,
   ARRAY(SELECT o.label FROM jsonb_array_elements(i.selected_options) AS choice
    JOIN inventory_catalog_dimension_options o ON o.option_id=choice->>'optionId' WHERE o.label<>'') AS options
@@ -159,10 +169,24 @@ async function holdings(db: PgQueryable, account: string) {
  LEFT JOIN inventory_catalog_items c ON c.catalog_item_id=i.catalog_catalog_item_id
  LEFT JOIN reserved r ON r.item_id=i.item_id
  LEFT JOIN targets t ON t.catalog_item_id=i.catalog_catalog_item_id AND t.selected_options=i.selected_options
- WHERE i.account_id=$1 AND NOT l.is_archived AND i.graded_card IS NULL ORDER BY l.name,i.item_id`,
-      [account],
-    )
-  ).rows;
+ WHERE i.account_id=$1 AND NOT l.is_archived AND i.graded_card IS NULL
+ AND ($2::text[] IS NULL OR t.skus IS NOT NULL) ORDER BY l.name,i.item_id`,
+    [account, portalSkus?.map((sku) => "sku:" + sku) ?? null],
+  );
+  if (!portalSkus) return rows;
+  // A Seller Portal export covers a SKU, not a bin. Combine only the same
+  // projected catalog target; two aliases for it still collide in compareLedger.
+  const totals = new Map<string, Holding>();
+  for (const row of rows) {
+    const previous = totals.get(row.target);
+    totals.set(row.target, {
+      ...row,
+      location: "",
+      combined: !!previous,
+      available: row.available + (previous?.available ?? 0),
+    });
+  }
+  return [...totals.values()];
 }
 export async function ledgerSummary(
   db: PgQueryable,
@@ -182,11 +206,14 @@ export async function ledgerSummary(
   const otherWriter = { state: "unverified", quietSince: null, quietRequired: null };
   const base = { otherWriter, confirmedAt: null };
   if (!run) return id ? null : { ...base, status: "empty", activation: { allowed: false, blockers: ["no-records"] } };
+  const portal = run.source.startsWith(tcgplayerFilePrefix);
   const progress = {
     ...base,
     run: run.run_id,
-    source: run.source,
-    asOf: run.as_of.toISOString(),
+    source: portal ? "TCGplayer" : run.source,
+    sourceKind: portal ? "tcgplayer-file" : "ledger",
+    importedAt: portal ? run.as_of.toISOString() : null,
+    asOf: portal ? null : run.as_of.toISOString(),
     parts: run.parts,
     received: run.received,
     expected: run.expected,
@@ -208,7 +235,12 @@ export async function ledgerSummary(
     )
   ).rows;
   const stock = rows.map((row) => row.facts);
-  const comparison = compareLedger(stock, await holdings(db, account), offset, groupOffset);
+  const comparison = compareLedger(
+    stock,
+    await holdings(db, account, portal ? stock.map((row) => row.sku) : null),
+    offset,
+    groupOffset,
+  );
   const [counts] = (
     await db.query<{ receipts: number; orders: number; pending: string; unknownCost: number; total: number }>(
       `
@@ -229,12 +261,22 @@ export async function ledgerSummary(
     pending: Number(counts.pending),
     unknownCost: counts.unknownCost,
   };
+  const pendingEdits = stock.filter((row) => row.sourceCard?.pending).length;
   const blockers = ["writer-unverified"];
+  if (portal) blockers.push("file-scope-only");
+  if (pendingEdits) blockers.push("pending-edits");
   if (!stock.length) blockers.push("no-baseline");
   if (comparison.differenceCount) blockers.push("stock-differences");
   return {
     ...progress,
-    status: !stock.length ? "no-baseline" : comparison.differenceCount ? "review" : "matched",
+    pendingEdits,
+    status: !stock.length
+      ? "no-baseline"
+      : comparison.differenceCount
+        ? "review"
+        : portal
+          ? "file-compared"
+          : "matched",
     activation: { allowed: false, blockers },
     history,
     comparison,

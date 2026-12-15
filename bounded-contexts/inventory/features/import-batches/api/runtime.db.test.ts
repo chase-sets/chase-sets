@@ -27,6 +27,10 @@ import { inventoryImportSourceProfiles } from "../domain/import-source-profiles"
 import { INVENTORY_IMPORT_CREATE_JOB_KINDS } from "../domain/job-kinds";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import { randomUUID } from "node:crypto";
+import { tcgplayerLiveExportHeader } from "@chase-sets/tcgplayer-market-observations/live-export";
+import { Hono } from "hono";
+import type { InventoryApiEnv } from "../../../api";
+import { ledgerRoutes } from "./ledger-route";
 import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { parseLedger, ledgerHeader } from "../domain/ledger";
 import { stageLedger, ledgerSummary, LedgerConflict, pruneLedgers } from "../read-model/ledger";
@@ -160,6 +164,68 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
       (await db.query("SELECT count(*)::int AS count FROM inventory_switch_runs WHERE account_id=$1", [accountId]))
         .rows,
     ).toEqual([{ count: 1 }]);
+  });
+
+  it("compares portal SKUs across active locations without a seller SKU or an invented cutoff", async () => {
+    const db = pools.inventory;
+    await db.query(
+      `INSERT INTO inventory_storage_locations(storage_location_id,account_id,name,ship_from_code)
+      VALUES('second',$1,'Cabinet','SECOND')`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_items(item_id,account_id,catalog_catalog_item_id,product_id,storage_location_id,total_quantity)
+      VALUES('p1',$1,'cat_active','active','loc_import',4),('p2',$1,'cat_active','active','second',3),
+      ('excluded',$1,'cat_inactive','other','second',17)`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_holds(hold_id,account_id,item_id,quantity,reason) VALUES('hold',$1,'p1',1,'reserved')`,
+      [accountId],
+    );
+    await db.query(`INSERT INTO inventory_catalog_external_product_references(provider_key,external_key,catalog_item_id)
+      VALUES('tcgplayer','sku:12345','cat_active'),('tcgplayer','product:12345','cat_inactive'),('tcgplayer','sku:12346','cat_active')`);
+    const line = "12345,Game,Set,Card,,1,Rare,Near Mint,3.25,2.10,2.50,1.80,6,-2,4.2600,";
+    const app = new Hono<InventoryApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", { accountId, permissions: ["inventory.manage", "inventory.view"] });
+      c.set("context", context);
+      await next();
+    });
+    app.route("/api/inventory/switching-tools", ledgerRoutes(db));
+    const importFile = async (lines: string) => {
+      const response = await app.request("/api/inventory/switching-tools", {
+        method: "POST",
+        headers: { "Content-Type": "text/csv", "Inventory-Mutation-Attempt": randomUUID() },
+        body: tcgplayerLiveExportHeader.join(",") + "\n" + lines,
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()) as { run: string };
+    };
+    const read = (run: string) =>
+      withPgTransaction(db, (tx) => ledgerSummary(tx, accountId, run, 0), { isolationLevel: "repeatable read" });
+    const saved = await importFile(line);
+    expect(await importFile(line)).toEqual(saved);
+    expect(await read(saved.run)).toMatchObject({
+      sourceKind: "tcgplayer-file",
+      asOf: null,
+      pendingEdits: 1,
+      status: "file-compared",
+      comparison: { units: { agreeingUnits: 6, available: 6 } },
+      activation: { allowed: false },
+    });
+    const next = await importFile(line.replace("6,-2", "5,0"));
+    expect(next.run).not.toBe(saved.run);
+    expect(await read(next.run)).toMatchObject({
+      status: "review",
+      comparison: { differences: [{ reason: "quantity", item: null, available: 6, expected: 5 }] },
+    });
+    const duplicate = await importFile(line + "\n" + line.replace("12345", "12346"));
+    expect(await read(duplicate.run)).toMatchObject({
+      status: "review",
+      comparison: { units: { duplicated: 2, available: 6 } },
+    });
+    expect((await db.query("SELECT * FROM inventory_item_ledger")).rows).toEqual([]);
   });
 
   function runtime(

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Hono } from "hono";
+import { tcgplayerLiveExportHeader } from "@chase-sets/tcgplayer-market-observations/live-export";
 import type { InventoryApiEnv } from "../../../api";
 import { compareLedger, ledgerHeader, ledgerTemplate, parseLedger } from "../domain/ledger";
 import { ledgerRoutes } from "./ledger-route";
@@ -9,6 +10,45 @@ const row = prefix + "stock,id-1,1,MTG-1,Main,Magic,Raw,English,USD,4,2.50,,,";
 const stock = parseLedger(ledgerHeader + "\n" + row).records[0]!;
 const holding = { item: "i1", location: "Main", available: 4, skus: ["mtg-1", "other"] };
 describe("switching inventory tools", () => {
+  const portalHeader = tcgplayerLiveExportHeader.join(",");
+  const portalRow =
+    '12345,Magic,Set A,"Card, One",discarded title,1,Rare,Near Mint Foil,3.25,2.10,2.50,1.80,4,-2,4.2600,discarded photo';
+  it("preserves the provider SKU and current balance, never applying pending edits or retaining seller notes", () => {
+    const file = portalHeader + "\r\n" + portalRow;
+    const imported = parseLedger("\uFEFF" + file);
+    expect(imported.run).toMatchObject({
+      asOf: null,
+      source: expect.stringMatching(/^tcgplayer\/[a-f0-9]{64}$/),
+      records: 1,
+    });
+    expect(imported.records[0]).toMatchObject({
+      sku: "12345",
+      quantity: 4,
+      price: "4.26",
+      sourceCard: { title: "Card, One", condition: "Near Mint Foil", pending: -2 },
+    });
+    expect(JSON.stringify(imported)).not.toContain("discarded");
+    expect(parseLedger(file + "\n")).toEqual(imported);
+    expect(parseLedger(file.replace("4,-2", "5,-2")).run.source).not.toBe(imported.run.source);
+    expect(compareLedger(imported.records, [], 0).differences[0]).toMatchObject({
+      title: "Card, One",
+      sku: "12345",
+      reason: "unresolved",
+    });
+    expect(() => parseLedger(file + "\n" + portalRow)).toThrow();
+    expect(() => parseLedger(file.replace("Photo URL", "Other"))).toThrow();
+    expect(() => parseLedger(file.replace("12345,", "invalid,"))).toThrow();
+    expect(() => parseLedger(file.replace("4.2600", "4.261"))).toThrow();
+    expect(() => parseLedger(ledgerHeader + "\n" + row.replace("my-shop", imported.run.source))).toThrow();
+  });
+  it("accepts an unedited portal file larger than a ledger part and preserves unpriced stock", () => {
+    const rows = Array.from({ length: 1001 }, (_, i) =>
+      portalRow.replace("12345,", String(i + 1) + ",").replace("4.2600", ""),
+    );
+    const imported = parseLedger([portalHeader, ...rows].join("\n"));
+    expect(imported.run.records).toBe(1001);
+    expect(imported.records[1000]!.price).toBeNull();
+  });
   it("keeps pending receipts, signed costs, history and unknown prices distinct from stock", () => {
     const input = [
       row.replace("2.50", ""),
