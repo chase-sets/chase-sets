@@ -18,9 +18,13 @@ import {
   normalizeLocalizedTextMap,
   type LocalizedTextMap,
 } from "../../../support/runtime-support/common";
-import type { CatalogItemId, SelectedOptionEntry } from "../../../ids";
-import { parseBlueprint, parseOptionApplicability } from "../../../support/request-support/product-selection";
-import { resolveProduct, type SelectedOptionApplicability } from "../../../support/runtime-support/versioning";
+import type { CatalogItemId } from "../../../ids";
+import {
+  parseBlueprint,
+  parseOptionApplicability,
+  resolveSelectedProduct,
+  type SelectedOptionApplicability,
+} from "../../../support/request-support/product-selection";
 import { listSelectedOptionApplicability } from "../../dimensions/read-model/queries";
 import {
   listProductContentInclusionPolicies,
@@ -772,10 +776,10 @@ function deriveProductId(
       "Selected option is not allowed for the Catalog Item.",
     );
   }
-  return resolveProduct({
+  return resolveSelectedProduct({
     catalogItemId: item.catalog_item_id as CatalogItemId,
     blueprint,
-    selectedOptions: selectedOptions as readonly SelectedOptionEntry[],
+    selectedOptions,
     optionApplicability: selectedOptions.flatMap((entry) => {
       const rule = optionApplicability.get(optionKey(entry));
       return rule ? [rule] : [];
