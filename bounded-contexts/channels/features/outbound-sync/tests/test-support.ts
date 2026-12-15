@@ -17,6 +17,7 @@ export function createUnavailableOutboundSyncServices(): OutboundSyncServices {
     readOrderPullOperations: unavailable,
     reportClaimedOperationOutcomes: unavailable,
     clearOutboundOperationLane: unavailable,
+    readInventorySyncHolds: unavailable,
     readOutboundOperationLog: unavailable,
     readOutboundOperationSummary: unavailable,
     processNextInlineOperation: unavailable,

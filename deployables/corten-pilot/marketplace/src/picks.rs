@@ -1,5 +1,4 @@
-//! A pick session is a read-only preview. The form carries the current counts; Fulfillment
-//! rechecks all selected records and owns eligibility, grouping, shortages and next actions.
+//! Fulfillment rechecks each selected record and owns progress, shortages and next actions.
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -9,7 +8,7 @@ use serde_json::json;
 
 use crate::{
     api::{ApiError, Method, segment},
-    app::{SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed},
+    app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed},
     auth::{Shipper, Viewer},
     text::Pilot,
     views::{Layout, PickNotice, PickPage},
@@ -20,21 +19,56 @@ const ROOT: &str = "/api/marketplace/account/sales/channel-picks";
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct PickInput {
+    pub revision: Option<String>,
+    /// The page told the picker that these orders leave another saved list.
+    pub replace: Option<String>,
     pub order: Vec<String>,
     pub row: Vec<String>,
     pub picked: Vec<String>,
     pub missing: Vec<String>,
     pub label: Vec<String>,
     pub retry: Option<u8>,
+    /// The search as typed. It filters the rows only once the picker asks for it (`apply`).
     pub query: String,
     pub view: String,
+    /// The search and view the rows were last drawn with. A save or a page turn keeps them, so a
+    /// search typed but not yet asked for does not change the rows while the picker counts.
+    pub applied_query: String,
+    pub applied_view: String,
+    /// Set by a page that posts the search and view its rows were drawn with.
+    pub applied: Option<String>,
+    /// Sent by Update list: draw the rows with the typed search and the chosen view.
+    pub apply: Option<String>,
+    /// `all` draws the print layout: every row, with no fields to post.
     pub detail: String,
     pub more: Option<String>,
+    /// The first row of the page of rows shown.
+    pub start: Option<usize>,
+    /// The first row of the page asked for (Previous or Next items).
+    pub turn: Option<usize>,
+}
+
+impl PickInput {
+    /// The search the rows are filtered by.
+    pub fn shown_query(&self) -> &str {
+        if self.keeps_applied() { &self.applied_query } else { &self.query }
+    }
+
+    /// The view the rows are drawn in.
+    pub fn shown_view(&self) -> &str {
+        if self.keeps_applied() { &self.applied_view } else { &self.view }
+    }
+
+    fn keeps_applied(&self) -> bool {
+        self.apply.is_none() && self.applied.is_some()
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ready {
+    #[serde(default)]
+    pub resume: Vec<Saved>,
     #[serde(default)]
     pub needs_owner: bool,
     pub blocked_count: u64,
@@ -43,6 +77,13 @@ pub struct Ready {
     pub items: Vec<Order>,
     pub blocked: Vec<Block>,
     pub next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    pub record_ids: Vec<String>,
+    pub references: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +108,19 @@ pub struct Block {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct List {
+    pub revision: String,
+    /// Counting here takes some of these orders from another saved list.
+    #[serde(default)]
+    pub replaces_saved: bool,
+    #[serde(skip)]
+    pub can_update: bool,
+    /// Why the latest counts replaced the ones this browser sent: a 409, after which the page
+    /// does not save on its own until the picker changes a count again.
+    #[serde(skip)]
+    pub notice: Option<String>,
+    /// The save was refused for the state it was made against (409).
+    #[serde(skip)]
+    pub conflict: bool,
     pub remaining_quantity: u64,
     pub status: String,
     pub blocked_count: u64,
@@ -187,13 +241,19 @@ async fn ready(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap,
 
 fn show(req: &Req, viewer: &Viewer, input: &PickInput, screen: &Screen) -> HtmlResult {
     let t: Pilot = req.t();
+    // A 409 draws the latest list, and the runtime then drops a save queued behind the refused one,
+    // which would otherwise overwrite counts the picker has not seen.
+    let status = match screen {
+        Screen::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        Screen::List(list) if list.conflict => StatusCode::CONFLICT,
+        _ => StatusCode::OK,
+    };
     if let Some(script) = req.action() {
         if let Screen::Refused(message) = screen {
-            return script.patch_with_status(StatusCode::UNPROCESSABLE_ENTITY, html! { <PickNotice message={message} /> });
+            return script.patch_with_status(status, html! { <PickNotice message={message} /> });
         }
-        return script.patch(html! { <PickPage t={t} input={input} screen={screen} /> });
+        return script.patch_with_status(status, html! { <PickPage t={t} input={input} screen={screen} /> });
     }
-    let status = if matches!(screen, Screen::Refused(_)) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
     req.page_with_status(
         status,
         html! {
@@ -242,20 +302,33 @@ pub(crate) async fn preview(
     let Some(counts) = counts(&input) else {
         return refused(t.picks_check());
     };
-    let mut body = json!({"recordIds":input.order,"counts":counts});
-    if !input.detail.is_empty() {
-        body["detail"] = json!(input.detail);
+    let can_update = viewer.actor.can(FULFILLMENT_MANAGE);
+    let mut body = json!({"recordIds":input.order});
+    if let Some(revision) = &input.revision {
+        if !can_update {
+            return refused(t.picks_read_only());
+        }
+        body["revision"] = json!(revision);
+        body["counts"] = json!(counts);
+        if input.replace.is_some() {
+            body["replace"] = json!(true);
+        }
+    } else if can_update && !counts.is_empty() {
+        return refused(t.picks_changed());
     }
     let caller = config.platform.caller(&headers, config.proto, None);
-    let request = caller.request(Method::POST, &format!("{ROOT}/preview"), "fulfillment").json(&body);
+    let request = caller.request(Method::POST, &format!("{ROOT}/session"), "fulfillment").json(&body);
     let Ok(response) = request.send().await else {
         tracing::warn!("Seller pick preview request failed");
         return refused(t.picks_temporarily_unavailable());
     };
     let status = response.status();
     if status.is_success() {
-        return match response.json().await {
-            Ok(list) => show(&req, &viewer, &input, &Screen::List(list)),
+        return match response.json::<List>().await {
+            Ok(mut list) => {
+                list.can_update = can_update;
+                show(&req, &viewer, &input, &Screen::List(list))
+            }
             Err(_) => {
                 tracing::warn!("Seller pick preview response was unreadable");
                 refused(t.picks_temporarily_unavailable())
@@ -265,6 +338,22 @@ pub(crate) async fn preview(
     if matches!(status.as_u16(), 400 | 409 | 422) {
         let body: serde_json::Value = response.json().await.unwrap_or_default();
         let error = &body["error"];
+        // Another device saved first, an item changed, or these orders joined another saved list:
+        // show the latest counts, so the next change starts from them.
+        let notice = match error["code"].as_str() {
+            Some("progress_changed") => Some(Some(t.picks_changed_elsewhere())),
+            Some("rows_changed") => Some(Some(t.picks_rows_changed())),
+            Some("selection_in_use") => Some(None),
+            _ => None,
+        };
+        if let Some(notice) = notice
+            && let Some(mut list) = latest(&caller, &input).await
+        {
+            list.can_update = can_update;
+            list.conflict = true;
+            list.notice = notice.map(str::to_owned);
+            return show(&req, &viewer, &input, &Screen::List(list));
+        }
         let message = match (error["message"].as_str(), error["nextAction"].as_str()) {
             (Some(reason), Some(action)) => t.picks_recovery(crate::text::pilot::PicksRecovery { reason, action }).to_string(),
             (Some(text), _) | (_, Some(text)) => text.to_owned(),
@@ -277,4 +366,14 @@ pub(crate) async fn preview(
         return refused(t.picks_temporarily_unavailable());
     }
     read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None)
+}
+
+/// The saved counts for the selected orders, read without writing.
+async fn latest(caller: &crate::api::Caller<'_>, input: &PickInput) -> Option<List> {
+    let body = json!({"recordIds":input.order});
+    let response = caller.request(Method::POST, &format!("{ROOT}/session"), "fulfillment").json(&body).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.json().await.ok()
 }

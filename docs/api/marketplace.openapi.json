@@ -63,6 +63,27 @@
         }
       }
     },
+    "/api/channels/connections/sync/holds": {
+      "get": {
+        "tags": ["Channels"],
+        "summary": "List the signed-in seller's current TCGplayer inventory holds by reason.",
+        "responses": {
+          "200": {
+            "description": "Seller-safe explanations and next steps, ranked by action and affected listings. Only reconnection includes the seller's own connection identifier.",
+            "content": { "application/json": { "schema": {
+              "type": "object", "additionalProperties": false, "required": ["items"],
+              "properties": { "items": { "type": "array", "items": {
+                "type": "object", "additionalProperties": false, "required": ["heldListings", "summary", "nextAction"],
+                "properties": { "heldListings": { "type": "integer", "minimum": 1 }, "summary": { "type": "string" }, "nextAction": { "type": "string" }, "reviewListings": { "type": "boolean" }, "reconnectId": { "type": "string" } }
+              } } }
+            } } }
+          },
+          "400": { "$ref": "#/components/responses/ValidationFailed" },
+          "401": { "$ref": "#/components/responses/AuthenticationRequired" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
     "/api/channels/connections/{connectionId}/outbound-operations": {
       "get": {
         "tags": ["Channels"],

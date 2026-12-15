@@ -29,7 +29,8 @@ export type ChannelPickPorts = Readonly<{
 }>;
 
 export type PickCount = Readonly<{ rowId: string; pickedQuantity: number; shortageQuantity: number }>;
-export type PickSelection = Readonly<{ recordIds: readonly string[]; counts?: readonly PickCount[]; detail?: string }>;
+// Counts name only the rows the picker changed. Rows they leave out keep their saved counts.
+export type PickSelection = Readonly<{ recordIds: readonly string[]; counts?: readonly PickCount[] }>;
 export type PickBlock = Readonly<{
   contactSupport?: boolean;
   externalOrderReference: string;
@@ -64,7 +65,7 @@ export type ChannelPickRow = Omit<PickVariant, "evidenceVersion"> &
     orderReferences: readonly string[];
     shortage: Readonly<{ reason: string; nextAction: string }> | null;
     blocker: Readonly<{ reason: string; nextAction: string }> | null;
-    allocations?: readonly PickAllocation[];
+    allocations: readonly PickAllocation[];
   }>;
 export type ChannelPickList = Readonly<{
   status: "ready" | "picking" | "short" | "picked" | "blocked";

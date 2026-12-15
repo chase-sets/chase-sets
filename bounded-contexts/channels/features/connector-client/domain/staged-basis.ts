@@ -2,7 +2,7 @@ import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observ
 import { decodeStagedImportDispatchPolicyResponse } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
-import { connectionWideStagedHolds, type StagedHoldReason } from "../../outbound-sync/domain/contracts";
+import type { StagedHoldReason } from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
 import { closedRecord } from "./extension-records";
@@ -26,36 +26,6 @@ export type StagedBasisReader = Readonly<{
     header: readonly string[];
     expectedRows: number;
   }> | null;
-}>;
-
-const holds = {
-  unavailable: ["Chase Sets couldn't check TCGplayer inventory.", "We'll retry automatically."],
-  signIn: [
-    "TCGplayer needs you to sign in.",
-    "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
-  ],
-  overflow: [
-    "Your TCGplayer inventory is larger than Chase Sets can sync automatically yet.",
-    "We'll leave your prices and quantities as they are. No action is needed.",
-  ],
-  incomplete: ["Chase Sets couldn't verify all TCGplayer listings.", "We'll retry automatically."],
-  batch: ["There are too many changes to send together safely.", "We'll retry automatically."],
-  unlinked: [
-    "Chase Sets can't create new listings on TCGplayer yet.",
-    "We'll check again for a matching listing. Other listings can sync.",
-  ],
-  absent: ["Chase Sets couldn't match a listing on TCGplayer.", "Check your listings on TCGplayer."],
-  pending: ["TCGplayer has pending quantity changes.", "Review pending changes on TCGplayer."],
-  invalid: ["A listing has an invalid price or quantity.", "Check your listing price and quantity."],
-  changed: ["The connected seller or listing details changed.", "We'll check again automatically."],
-  duplicate: ["Two Chase Sets listings are linked to the same TCGplayer item.", "Review your listings in Chase Sets."],
-  session: ["Your TCGplayer connector lost its connection to Chase Sets.", "Reconnect the TCGplayer connector."],
-  lease: ["There wasn't enough time to check inventory safely.", "We'll retry automatically."],
-} as const satisfies Record<StagedHoldReason, readonly [string, string]>;
-export type StagedHold = Readonly<{
-  heldListings: number;
-  summary: string;
-  nextAction: string;
 }>;
 
 type Target = Readonly<{
@@ -98,15 +68,6 @@ const held = (reason: StagedHoldReason, operationIds?: readonly string[]): Held 
 const changed = () => held("changed");
 const incomplete = () => held("incomplete");
 const overflow = () => held("overflow");
-
-export function stagedHold(reason: Held["reason"], heldListings: number): StagedHold {
-  const [explanation, nextAction] = holds[reason];
-  const count = heldListings === 1 ? "1 listing" : `${heldListings} listings`;
-  const scope = connectionWideStagedHolds.includes(reason)
-    ? "All automatic TCGplayer inventory changes are paused."
-    : `${count} on hold.`;
-  return { heldListings, summary: `${scope} ${explanation}`, nextAction };
-}
 
 type Ports = Readonly<{
   unit: OperationUnit;
