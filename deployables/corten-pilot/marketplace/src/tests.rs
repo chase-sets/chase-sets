@@ -25751,6 +25751,9 @@ fn postage_api(action: &str, body: &str) -> Response {
                         p["labelUrl"] = json!(format!("https://labels.test/{record}.pdf"));
                     }
                     "checking" => {
+                        // A combined package: its display name is not an order number, its first order is.
+                        p["externalOrderReference"] = json!("SHOP-51 (with SHOP-55)");
+                        p["orders"] = json!([{"externalOrderReference":"SHOP-51"},{"externalOrderReference":"SHOP-55"}]);
                         p["message"] = json!("We're confirming whether order SHOP-51's label was bought.");
                         p["nextAction"] = json!("Check the label.");
                     }

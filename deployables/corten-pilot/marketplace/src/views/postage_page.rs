@@ -356,8 +356,8 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
                                     {t.postage_check()}
                                 </button>
                             </form>
-                            if let Some(draft) = support.then(||help(t,&package.package.external_order_reference)).flatten() {
-                                <a href={&draft}>{t.postage_support(&package.package.external_order_reference)}</a>
+                            if let Some((reference, draft)) = support.then(||help(t,&package.package)).flatten() {
+                                <a href={&draft}>{t.postage_support(reference)}</a>
                             }
                         } else if let Some(action) = &package.next_action {
                             <p class={Muted}>{action}</p>
@@ -417,8 +417,11 @@ fn together(t: Pilot, package: &Package) -> String {
 }
 
 /// A draft email to support about a label that stays unconfirmed: checking never ends by itself.
-fn help(t: Pilot, reference: &str) -> Option<String> {
-    super::pick_page::support_mailto(reference, &t.postage_mail_subject(reference).to_string())
+/// A combined package is asked about by its first order, whose label it is.
+fn help<'a>(t: Pilot, package: &'a Package) -> Option<(&'a str, String)> {
+    let reference =
+        package.orders.first().map_or(package.external_order_reference.as_str(), |order| &order.external_order_reference);
+    Some((reference, super::pick_page::support_mailto(reference, &t.postage_mail_subject(reference).to_string())?))
 }
 
 fn state(t: Pilot, code: &str) -> String {
