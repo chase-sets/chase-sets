@@ -13,11 +13,18 @@ export const tcgplayerSellerBindingSchema = `CREATE TABLE IF NOT EXISTS channel_
     seller_digest text NOT NULL CHECK (seller_digest ~ '^[0-9a-f]{64}$'),
     bound_at timestamptz NOT NULL, mismatch_at timestamptz
   )`;
-// Connections whose history import already confirmed a seller keep that seller.
-export const tcgplayerSellerBindingBackfill = `INSERT INTO channel_tcgplayer_seller_bindings (connection_id,account_id,seller_digest,bound_at)
-  SELECT connection_id,account_id,seller,last_attempt FROM channel_order_history_scans
-  WHERE seller ~ '^[0-9a-f]{64}$'
-  ON CONFLICT (connection_id) DO NOTHING`;
+// Active connections whose history import already confirmed a seller keep that seller.
+// A disconnected connection is never bound again, and an account closure already
+// cleared its scans' copy. The binding is then the only copy: the scan column is emptied.
+export const tcgplayerSellerBindingBackfill = [
+  `INSERT INTO channel_tcgplayer_seller_bindings (connection_id,account_id,seller_digest,bound_at)
+  SELECT s.connection_id,s.account_id,s.seller,s.last_attempt FROM channel_order_history_scans s
+  WHERE s.seller ~ '^[0-9a-f]{64}$'
+    AND EXISTS (SELECT 1 FROM channels_connection_facts c
+      WHERE c.connection_id=s.connection_id AND c.account_id=s.account_id AND c.status='active')
+  ON CONFLICT (connection_id) DO NOTHING`,
+  "UPDATE channel_order_history_scans SET seller=NULL WHERE seller IS NOT NULL",
+] as const;
 
 /**
  * Binds or checks the seller in one statement. The upsert holds the binding row lock,
@@ -58,14 +65,23 @@ export async function readTcgplayerSellerBinding(
   return row ? { seller: row.seller_digest, mismatchAt: row.mismatch_at } : null;
 }
 
-/** Forgets the seller on disconnect or account closure. Returns whether one was bound. */
+/**
+ * Forgets the seller on disconnect or account closure, including any copy an earlier
+ * release left on the history scan. Returns whether one was bound.
+ */
 export async function deleteTcgplayerSellerBindings(
   db: PgQueryable,
   scope: Readonly<{ accountId: string; connectionId?: string }>,
 ): Promise<boolean> {
+  const params = [scope.accountId, scope.connectionId ?? null];
+  await db.query(
+    `UPDATE channel_order_history_scans SET seller=NULL
+     WHERE account_id=$1 AND ($2::text IS NULL OR connection_id=$2) AND seller IS NOT NULL`,
+    params,
+  );
   const deleted = await db.query(
     "DELETE FROM channel_tcgplayer_seller_bindings WHERE account_id=$1 AND ($2::text IS NULL OR connection_id=$2)",
-    [scope.accountId, scope.connectionId ?? null],
+    params,
   );
   return (deleted.rowCount ?? 0) > 0;
 }

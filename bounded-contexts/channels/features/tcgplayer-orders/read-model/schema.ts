@@ -131,6 +131,6 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261215_channels_tcgplayer_seller_binding",
     description: "Bind each TCGplayer connection to one seller for order history and market evidence alike.",
-    statements: [tcgplayerSellerBindingSchema, tcgplayerSellerBindingBackfill],
+    statements: [tcgplayerSellerBindingSchema, ...tcgplayerSellerBindingBackfill],
   },
 ];

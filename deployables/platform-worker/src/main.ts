@@ -263,6 +263,10 @@ const pricingHostPorts = createPricingHostPorts({
     const services = runtime?.services.channels;
     return isChannelsServices(services) ? services.connections : undefined;
   },
+  getSellerMarketEvidenceSubjects: () => {
+    const services = runtime?.services.channels;
+    return isChannelsServices(services) ? services.connectorFeed.resolveSellerMarketEvidenceSubject : undefined;
+  },
 });
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;
 const balanceCreditResolver = pools.settlement

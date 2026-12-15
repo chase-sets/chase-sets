@@ -68,6 +68,19 @@ const sellerMarketEvidence = [
     ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
   `CREATE INDEX IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
     ON channel_seller_market_evidence_requests (expires_at, request_id)`,
+  // The only link from the pseudonym in permanent evidence events back to a seller.
+  // Disconnect and account closure delete it, so replayed events resolve to no one.
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_subjects (
+    connection_id text PRIMARY KEY,
+    account_id text NOT NULL,
+    subject uuid NOT NULL UNIQUE,
+    created_at timestamptz NOT NULL
+  )`,
+  // Account closure is terminal: a closed account is never issued or admitted evidence again.
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_closed_accounts (
+    account_id text PRIMARY KEY,
+    closed_at timestamptz NOT NULL
+  )`,
 ] as const;
 export const connectorFeedSchemaSql =
   [...statements, actorCodeIndex, dispatchWindows, recoveryAfter, ...sellerMarketEvidence].join(";\n") + ";";
@@ -110,6 +123,8 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
     description: "Bind seller-private market evidence requests to the pairing and grant they were issued to.",
     statements: [
       sellerMarketEvidence[0],
+      sellerMarketEvidence[3],
+      sellerMarketEvidence[4],
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_connection_idx
         ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx

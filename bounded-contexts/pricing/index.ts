@@ -103,9 +103,9 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
           "authenticity.pricing-market-trades-projection": () =>
             buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers(services.db),
           "channels.pricing-seller-market-evidence-projection": () =>
-            buildPricingSellerMarketEvidenceProjectionHandlers(services.db),
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db, services.sellerMarketEvidenceSubjects),
           "identity.pricing-seller-market-evidence-projection": () =>
-            buildPricingSellerMarketEvidenceProjectionHandlers(services.db),
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db, services.sellerMarketEvidenceSubjects),
         },
       }),
       ...buildEventReactionsFromManifest({
