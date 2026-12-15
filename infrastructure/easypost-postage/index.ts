@@ -438,8 +438,11 @@ export function createEasyPostPostageLabelProvider(
       return mapAddressVerification(address, requestedAddress, providerMode);
     },
     async quoteUspsLabel(request) {
+      // Quotes serve test-mode purchases only: a live key never sends a request from here.
+      if (providerMode !== "test") throw liveModeError();
       // Creating a shipment returns its rates and buys nothing.
-      const { selectedRate } = await createRatedShipment({ ...request, idempotencyKey: null });
+      const { shipment, selectedRate } = await createRatedShipment({ ...request, idempotencyKey: null });
+      if (shipment.mode !== "test") throw liveModeError();
       const cents = exactCents(selectedRate.rate);
       if (cents === null) {
         throw providerCapabilityError("usps-rate", "EasyPost returned a USPS rate without an amount.", providerMode);

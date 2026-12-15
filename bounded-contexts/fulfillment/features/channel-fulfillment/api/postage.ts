@@ -85,8 +85,11 @@ type Deps = Readonly<{
   operations: PostageOperations;
   provider?: PostageLabelProvider;
   funding: ChannelLabelFunding;
-  /** The ids of the seller's most recently confirmed batches in this tenant, newest first. */
-  recentBatches?: (
+  /**
+   * The ids of the seller's confirmed batches in this tenant that still have a package whose
+   * purchase is not closed, newest first. Closed batches are left out before the limit applies.
+   */
+  unfinishedBatches?: (
     input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
   ) => Promise<readonly string[]>;
   queue?: PostageQueue;
@@ -138,8 +141,9 @@ type MemberRequest = Readonly<{ batch: string; subjectId: string; combinedInto: 
 const batchPrefix = "fulfillment.channel-postage-batch-";
 const confirmedType = "fulfillment.channel-postage-batch.confirmed";
 const maxPayloadBytes = 60 * 1024;
-/** How many recent batches the Choose screen looks through for unfinished ones. */
-const recentBatchLimit = 5;
+/** How many unfinished batches the Choose screen lists, and how many candidates it looks through. */
+const unfinishedBatchLimit = 5;
+const unfinishedCandidateLimit = 20;
 
 /** Runs `run` over the items, at most `limit` at once. Once `stopped` says so, no new item starts. */
 async function mapLimit<T, R>(
@@ -452,36 +456,46 @@ export function createChannelPostage(deps: Deps) {
       if (typeof shared === "object") units.push({ members: group.map(({ entry }) => entry), plan: shared });
       else for (const { entry, plan } of group) units.push({ members: [entry], plan });
     }
-    const quotes = await mapLimit(units, concurrency * 2, ({ plan }) => quote(plan.request).catch(() => null));
+    // A package keeps its place in the seller's selection: the position of its first order.
+    const position = new Map(recordIds.map((id, index) => [id, index]));
+    const at = (unit: (typeof units)[number]) => position.get(unit.members[0]!.record.channelFulfillmentRecordId)!;
+    units.sort((left, right) => at(left) - at(right));
+    // Quoting creates a provider shipment. Outside test mode nothing here may reach the provider, so
+    // nothing is quoted and the review only says why it cannot buy.
+    const live = provider.providerMode !== "test";
+    const quotes = live
+      ? []
+      : await mapLimit(units, concurrency * 2, ({ plan }) => quote(plan.request).catch(() => null));
     const frozen: FrozenBatchPackage[] = [];
-    units.forEach(({ members, plan }, index) => {
-      const rate = quotes[index];
-      const lead = members[0]!;
-      if (
-        !rate ||
-        rate.postageCurrency !== "USD" ||
-        !Number.isSafeInteger(rate.postageAmountCents) ||
-        rate.postageAmountCents < 0
-      )
-        return void excluded.push(...members.map((entry) => exclusion(entry, "rate")));
-      frozen.push({
-        recordId: lead.record.channelFulfillmentRecordId,
-        externalOrderReference: lead.record.externalOrderReference,
-        tenantId: lead.tenantId,
-        version: lead.version,
-        mailpiece: plan.mailpiece,
-        service: plan.service,
-        amountCents: rate.postageAmountCents,
-        currency: "USD",
-        parcelReasons: plan.parcelReasons,
-        signature: plan.signature,
-        orders: members.map((entry) => ({
-          recordId: entry.record.channelFulfillmentRecordId,
-          externalOrderReference: entry.record.externalOrderReference,
-          version: entry.version,
-        })),
+    if (!live)
+      units.forEach(({ members, plan }, index) => {
+        const rate = quotes[index];
+        const lead = members[0]!;
+        if (
+          !rate ||
+          rate.postageCurrency !== "USD" ||
+          !Number.isSafeInteger(rate.postageAmountCents) ||
+          rate.postageAmountCents < 0
+        )
+          return void excluded.push(...members.map((entry) => exclusion(entry, "rate")));
+        frozen.push({
+          recordId: lead.record.channelFulfillmentRecordId,
+          externalOrderReference: lead.record.externalOrderReference,
+          tenantId: lead.tenantId,
+          version: lead.version,
+          mailpiece: plan.mailpiece,
+          service: plan.service,
+          amountCents: rate.postageAmountCents,
+          currency: "USD",
+          parcelReasons: plan.parcelReasons,
+          signature: plan.signature,
+          orders: members.map((entry) => ({
+            recordId: entry.record.channelFulfillmentRecordId,
+            externalOrderReference: entry.record.externalOrderReference,
+            version: entry.version,
+          })),
+        });
       });
-    });
     const combined = frozen.filter((pkg) => pkg.orders.length > 1);
     const totalCents = frozen.reduce((sum, pkg) => sum + pkg.amountCents, 0);
     const services = new Map<
@@ -666,13 +680,17 @@ export function createChannelPostage(deps: Deps) {
     ready: readonly ChannelRecordEntry[],
     existing: PostageOperationAuthority | undefined,
     access: PickAccess,
+    halted: () => boolean,
   ) {
     if (existing?.status === "provider-succeeded") return finishBought(existing, pkg, access);
     if (existing && existing.status !== "reserved") return;
+    // Once the batch halts, nothing new starts: no reservation, no shipment and no buy. The halt is
+    // checked again after every wait below, because another worker may have halted it meanwhile.
+    if (halted()) return;
     const provider = deps.provider!;
     const plan = await current(pkg, ready);
     // A combined package that cannot be planned right now keeps waiting; nothing is reserved.
-    if (plan === "unavailable") return;
+    if (plan === "unavailable" || halted()) return;
     const usable = typeof plan === "object" ? plan : null;
     let operation = existing;
     if (!operation) {
@@ -696,9 +714,14 @@ export function createChannelPostage(deps: Deps) {
       operation = reservation.operation;
       if (operation.status === "provider-succeeded") return finishBought(operation, pkg, access);
       if (operation.status !== "reserved") return;
+      if (halted()) return;
     }
     const claim = await operations.claimReserved(operation);
     if (!claim) return;
+    // A halted batch hands the purchase back untouched, still reserved, for a later request. Any
+    // funding hold stays with the purchase: holds are keyed by it, so the next request reuses it.
+    const yieldClaim = () => operations.release(claim).catch(() => {});
+    if (halted()) return yieldClaim();
     const funds = hold(access.accountId, claim.operation_id, pkg);
     // Closing returns the hold only when this request still held the purchase.
     const close = async (closedReason: string, from: "reserved" | "invoking" = "reserved") => {
@@ -715,6 +738,7 @@ export function createChannelPostage(deps: Deps) {
     // Every other order in the package is fenced before anything is bought: while the package's
     // purchase holds, no other label can be bought for any of its orders, here or in another batch.
     for (const order of pkg.orders.slice(1)) {
+      if (halted()) return yieldClaim();
       const request: MemberRequest = { batch: batch.batch, subjectId: order.recordId, combinedInto: pkg.recordId };
       // Any failure to record a fence throws and stops the whole batch, as a reservation does.
       const fence = await operations.reserve({
@@ -739,6 +763,7 @@ export function createChannelPostage(deps: Deps) {
       return "unavailable" as const;
     });
     if (funded !== "held") return close(funded === "insufficient" ? "funding-insufficient" : "funding-unavailable");
+    if (halted()) return yieldClaim();
     let shipmentId = claim.provider_shipment_id;
     if (!shipmentId) {
       // Creating a shipment buys nothing, so a failure here is a purchase that did not happen.
@@ -757,10 +782,20 @@ export function createChannelPostage(deps: Deps) {
       });
       if (!recorded) return;
       shipmentId = created.providerShipmentId;
+      if (halted()) return yieldClaim();
     }
     const invoking = await operations.transition({ claim, from: "reserved", to: "invoking", providerInvoked: true });
     // The claim lapsed and another request may hold this purchase now: keep its hold for that request.
     if (!invoking) return;
+    if (halted()) {
+      // Nothing was bought: put the purchase back to reserved on its same shipment. If that cannot be
+      // recorded, it stays invoking, lapses to checking, and Check settles it on that one shipment.
+      const back = await operations
+        .transition({ claim, from: "invoking", to: "reserved", providerInvoked: false })
+        .catch(() => null);
+      if (back) await yieldClaim();
+      return;
+    }
     let label: BoughtPostageLabel;
     try {
       label = await provider.buyUspsShipment!({
@@ -796,7 +831,8 @@ export function createChannelPostage(deps: Deps) {
       return !status || status === "reserved" || status === "provider-succeeded";
     });
     if (!pending.length) return;
-    const halted: { error: unknown }[] = [];
+    const halts: { error: unknown }[] = [];
+    const halted = () => halts.length > 0;
     await mapLimit(
       pending,
       concurrency,
@@ -811,17 +847,17 @@ export function createChannelPostage(deps: Deps) {
             pkg.orders.map((order) => order.recordId),
           );
           // Without a readiness answer nothing new is bought; the package keeps waiting.
-          if (!ready) return;
-          await buyOne(batch, pkg, ready, existing, access);
+          if (!ready || halted()) return;
+          await buyOne(batch, pkg, ready, existing, access, halted);
         } catch (error) {
           // The ledger could not say for certain what it holds. No purchase starts after that, in
-          // any worker, until a later request reads the ledger again.
-          if (!halted.length) halted.push({ error });
+          // any worker, until a later request reads the ledger again. Calls already made may finish.
+          if (!halts.length) halts.push({ error });
         }
       },
-      () => halted.length > 0,
+      halted,
     );
-    if (halted[0]) throw halted[0].error;
+    if (halts[0]) throw halts[0].error;
     await followPackages(batch, access);
   }
 
@@ -983,16 +1019,17 @@ export function createChannelPostage(deps: Deps) {
     };
   }
 
-  /** The seller's recent batches that still need them: some labels not bought yet, or being checked. */
+  /** The seller's batches that still need them: some labels not bought yet, or being checked. */
   async function unfinished(access: PickAccess, context: EventStoreContext): Promise<UnfinishedPostageBatch[]> {
-    if (!deps.recentBatches) return [];
-    const ids = await deps.recentBatches({
+    if (!deps.unfinishedBatches) return [];
+    const ids = await deps.unfinishedBatches({
       tenantId: context.tenantId,
       accountId: access.accountId,
-      limit: recentBatchLimit,
+      limit: unfinishedCandidateLimit,
     });
     const found: UnfinishedPostageBatch[] = [];
     for (const id of ids) {
+      if (found.length >= unfinishedBatchLimit) break;
       const frozen = await readBatch(id, access, context);
       if (!frozen || frozen === "foreign") continue;
       const state = await progress(frozen, access);

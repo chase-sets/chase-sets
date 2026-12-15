@@ -11,10 +11,15 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { module as fulfillment } from "../../../index";
-import { reservePostageOperation } from "../../shipments/read-model/postage-operation-authority";
+import {
+  claimReservedPostageOperation,
+  reservePostageOperation,
+  transitionPostageOperation,
+} from "../../shipments/read-model/postage-operation-authority";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { accepted, largeObservation, ports } from "./fixtures";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
+import { unfinishedPostageBatches } from "../read-model/pick-orders";
 
 describe("Channel Fulfillment Record committed authority", () => {
   let pool: PgTransactionalPool;
@@ -249,5 +254,68 @@ describe("Channel Fulfillment Record committed authority", () => {
     ).rejects.toThrow("tenant authority is unavailable");
     expect((await pool.query("SELECT shipment_id FROM fulfillment_shipment_pages")).rows).toEqual([]);
     expect((await pool.query("SELECT operation_key FROM fulfillment_postage_label_operations")).rows).toEqual([]);
+  });
+
+  it("lists confirmed postage batches with an open purchase before applying the limit", async () => {
+    const { observationHandlers } = fulfillment.createServices(pool, ports()).channelFulfillment;
+    const type = "channels.order-fulfillment-observation.accepted";
+    const worker = {
+      tenantId: "tnt_channels_worker",
+      audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+    };
+    await observationHandlers[type]!(buildTransportEvent(type, accepted, worker));
+    const recordId = channelFulfillmentRecordId(accepted);
+    const store = createPostgresEventStore({ pool });
+    const seller = {
+      tenantId: "tnt_identity",
+      audit: { performedByUserId: "usr_1", forAccountId: accepted.accountId },
+    };
+    const confirm = (batch: string) =>
+      store.appendToStream({
+        streamId: `fulfillment.channel-postage-batch-${batch}`,
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context: seller as never,
+        events: [
+          { eventType: "fulfillment.channel-postage-batch.confirmed", payload: { batch, packages: [{ recordId }] } },
+        ],
+      });
+    const purchase = (batch: string) =>
+      reservePostageOperation(pool, {
+        tenantId: worker.tenantId,
+        sellerAccountId: accepted.accountId,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: recordId,
+        keyDigest: `key-${batch}`,
+        requestHash: `hash-${batch}`,
+        targetKey: `purchase:${recordId}:${batch}`,
+        operationKind: "purchase-usps-label",
+        providerName: "synthetic",
+        providerMode: "test",
+        request: { batch, subjectId: recordId },
+      });
+    const list = (limit: number) =>
+      unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit });
+    await confirm("open");
+    await confirm("closed");
+    // The newer batch's only purchase is closed, so a limit of one still finds the older open one.
+    const closed = await purchase("closed");
+    const claim = await claimReservedPostageOperation(pool, closed.operation);
+    expect(
+      await transitionPostageOperation(pool, {
+        claim: claim!,
+        from: "reserved",
+        to: "failed-safe",
+        closedReason: "order-unavailable",
+        completedAt: new Date().toISOString(),
+      }),
+    ).toMatchObject({ status: "failed-safe" });
+    expect(await list(1)).toEqual(["open"]);
+    // A purchase still under way keeps its batch listed.
+    await purchase("open");
+    expect(await list(5)).toEqual(["open"]);
+    expect(
+      await unfinishedPostageBatches(pool, { tenantId: worker.tenantId, accountId: accepted.accountId, limit: 5 }),
+    ).toEqual([]);
   });
 });

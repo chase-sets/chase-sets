@@ -642,6 +642,31 @@ describe("EasyPost postage adapter", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("never quotes with a live key, and refuses a quote whose shipment is not in test mode", async () => {
+    const { idempotencyKey: _unused, ...request } = sampleRequest;
+    const shipment = (mode?: string) =>
+      Response.json({
+        id: "shp_quote_2",
+        ...(mode ? { mode } : {}),
+        rates: [{ id: "rate_g", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.71", currency: "USD" }],
+      });
+    const live = vi.fn(async () => shipment("production"));
+    const production = createEasyPostPostageLabelProvider({
+      apiKey: "EZAK",
+      mode: "production",
+      fetch: live as typeof globalThis.fetch,
+    });
+    await expect(production.quoteUspsLabel!(request)).rejects.toMatchObject({ name: "postage_live_mode_refused" });
+    expect(live).not.toHaveBeenCalled();
+    for (const mode of ["production", undefined]) {
+      const sandbox = createEasyPostPostageLabelProvider({
+        apiKey: "EZTK_test",
+        fetch: (async () => shipment(mode)) as typeof globalThis.fetch,
+      });
+      await expect(sandbox.quoteUspsLabel!(request)).rejects.toMatchObject({ name: "postage_live_mode_refused" });
+    }
+  });
+
   describe("shipments bought by id", () => {
     type Shipment = { id: string; mode?: string; rates: unknown[]; postage_label?: unknown; tracking_code?: string };
     /** EasyPost as documented: a shipment is bought at most once, and buying it again is refused. */

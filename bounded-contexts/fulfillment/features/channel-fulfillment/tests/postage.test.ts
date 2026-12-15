@@ -422,7 +422,8 @@ function setup(
     }
     return seen;
   };
-  const recentBatches = async ({
+  /** Like the ledger query: confirmed batches with a package whose purchase is not closed, newest first. */
+  const unfinishedBatches = async ({
     tenantId,
     accountId,
     limit,
@@ -435,6 +436,19 @@ function setup(
       .filter(
         (event) => event.eventType === confirmedType && event.tenantId === tenantId && event.forAccountId === accountId,
       )
+      .filter((event) => {
+        const payload = event.payload as { batch: string; packages: { recordId: string }[] };
+        return payload.packages.some(
+          (pkg) =>
+            !ledger
+              .at(pkg.recordId)
+              .some(
+                (row) =>
+                  (row.request_json as { batch?: string }).batch === payload.batch &&
+                  (row.status === "effect-applied" || row.status === "failed-safe"),
+              ),
+        );
+      })
       .reverse()
       .slice(0, limit)
       .map((event) => event.streamId.replace("fulfillment.channel-postage-batch-", ""));
@@ -453,7 +467,7 @@ function setup(
     store,
     records,
     visible,
-    recentBatches,
+    unfinishedBatches,
     queue,
     operations: ledger.operations,
     provider: provider.provider,
@@ -842,14 +856,75 @@ describe("seller batch postage", () => {
       return reserve(request);
     };
     await expect(postage.buy(actor, context, input)).rejects.toThrow("connection terminated");
-    // The worker that was already buying finished; no other purchase started after the failure.
-    expect(provider.charges).toEqual([ids[0]]);
+    // The failure came before any buy began, so nothing was bought and no other purchase started.
+    expect(provider.charges).toEqual([]);
     expect(ledger.at(ids[2]!)).toEqual([]);
     expect(ledger.at(ids[3]!)).toEqual([]);
     const finished = (await postage.buy(actor, context, input)) as PostageBatch;
     expect(finished).toMatchObject({ boughtCount: 4, done: true });
     expect([...provider.charges].sort()).toEqual([...ids].sort());
   });
+
+  it.each(["readiness read", "reservation", "shipment", "purchase start"] as const)(
+    "starts nothing new after another worker halts the batch during the %s",
+    async (point) => {
+      const { accept, postage, provider, ledger, records, confirm } = setup({ concurrency: 2 });
+      const [a, b] = [await accept(), await accept()];
+      const { input } = await confirm([a, b]);
+      let failed: () => void = () => {};
+      let parked: () => void = () => {};
+      let halted = false;
+      const aFailed = new Promise<void>((resolve) => (failed = resolve));
+      const bParked = new Promise<void>((resolve) => (parked = resolve));
+      // Worker B waits at the chosen point; worker A's ledger write fails meanwhile and halts the
+      // batch; only then does B resume.
+      const afterHalt = async () => {
+        parked();
+        await aFailed;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+      const reserve = ledger.operations.reserve;
+      (ledger.operations as { reserve: typeof reserve }).reserve = async (request) => {
+        if (request.subjectId === a && !halted) {
+          halted = true;
+          await bParked;
+          failed();
+          throw new Error("connection terminated");
+        }
+        const reserved = await reserve(request);
+        if (point === "reservation") await afterHalt();
+        return reserved;
+      };
+      const read = records.getMockImplementation()!;
+      records.mockImplementation(async (access, ids) => {
+        const found = await read(access, ids);
+        if (point === "readiness read" && ids.length === 1 && ids[0] === b) await afterHalt();
+        return found;
+      });
+      const create = provider.provider.createUspsShipment!;
+      provider.provider.createUspsShipment = async (request) => {
+        const created = await create(request);
+        if (point === "shipment") await afterHalt();
+        return created;
+      };
+      const transition = ledger.operations.transition;
+      (ledger.operations as { transition: typeof transition }).transition = async (request) => {
+        const saved = await transition(request);
+        if (point === "purchase start" && request.to === "invoking" && request.claim.subject_id === b)
+          await afterHalt();
+        return saved;
+      };
+      await expect(postage.buy(actor, context, input)).rejects.toThrow("connection terminated");
+      // A call already made may finish; nothing after it starts.
+      expect(provider.buys).toEqual([]);
+      expect(ledger.at(b).map((row) => row.status)).toEqual(point === "readiness read" ? [] : ["reserved"]);
+      expect(provider.shipmentsFor(b)).toBe(point === "shipment" || point === "purchase start" ? 1 : 0);
+      const finished = (await postage.buy(actor, context, input)) as PostageBatch;
+      expect(finished).toMatchObject({ boughtCount: 2, done: true });
+      expect([provider.chargesFor(a), provider.chargesFor(b)]).toEqual([1, 1]);
+      expect(provider.shipmentsFor(b)).toBe(1);
+    },
+  );
 
   it.each([
     ["the shipment it recorded", { from: "reserved", to: "reserved" }],
@@ -878,11 +953,13 @@ describe("seller batch postage", () => {
     expect(provider.charges).toEqual([id]);
   });
 
-  it("refuses live postage: a live provider before any shipment, and a live shipment before buying", async () => {
+  it("refuses live postage: a live provider before any quote, and a live shipment before buying", async () => {
     const live = setup({ mode: "production" });
     const id = await live.accept();
     const preview = (await live.postage.preview(actor, [id])) as PostagePreview;
-    expect(preview).toMatchObject({ canBuy: false, blocker: { code: "test-only" } });
+    expect(preview).toMatchObject({ canBuy: false, blocker: { code: "test-only" }, packageCount: 0 });
+    // A quote creates a provider shipment, so a live provider is never asked for one.
+    expect(live.provider.provider.quoteUspsLabel).not.toHaveBeenCalled();
     const result = await live.postage.buy(actor, context, {
       recordIds: [id],
       attempt: preview.attempt,
@@ -890,6 +967,7 @@ describe("seller batch postage", () => {
     });
     expect(result).toMatchObject({ error: "cannot_buy" });
     expect(live.provider.shipments.size).toBe(0);
+    expect(live.provider.provider.quoteUspsLabel).not.toHaveBeenCalled();
 
     const money = wallet(10_000);
     const test = setup({ funding: money.funding });
@@ -936,6 +1014,16 @@ describe("seller batch postage", () => {
     ]);
     const next = (await postage.ready(actor, context, first.nextCursor!)) as typeof first;
     expect(next.items.map((item) => item.recordId)).toEqual([ids[52]]);
+  });
+
+  it("still finds a batch being checked after many later batches finished", async () => {
+    const { accept, postage, provider, buyAll } = setup();
+    const lost = await accept();
+    provider.setBehavior((subjectId) => (subjectId === lost ? "lost" : "buy"));
+    const { preview } = await buyAll([lost]);
+    for (let index = 0; index < 6; index++) await buyAll([await accept()]);
+    const ready = (await postage.ready(actor, context)) as { unfinished: { attempt: string; checkingCount: number }[] };
+    expect(ready.unfinished).toEqual([expect.objectContaining({ attempt: preview.attempt, checkingCount: 1 })]);
   });
 
   it("lets only managers buy and only the confirming seller read a batch", async () => {
