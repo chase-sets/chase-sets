@@ -55,8 +55,22 @@ const UNIT_OUNCES = new Map([
 ]);
 
 /**
- * A scale's Scale Data report as ounces rounded up to the tenth, so a weight is never understated:
- * 0 for an empty scale, null while it settles or for anything else.
+ * A scale's reading, its raw value times ten to its exponent in the unit its HID code names, as
+ * ounces rounded up to the tenth, so a weight is never understated: 99.23 g is 3.6 oz, not 3.5.
+ * Only floating-point noise is forgiven, so an exact 3.5 oz stays 3.5. Null for an unknown unit.
+ * @param {number} raw @param {number} exponent @param {number} unit
+ * @returns {number | null}
+ */
+export function scaleOunces(raw, exponent, unit) {
+  const size = UNIT_OUNCES.get(unit);
+  if (!size) return null;
+  const tenths = raw * 10 ** exponent * size * 10;
+  return tenths > 0 ? Math.ceil(tenths - 1e-9) / 10 : 0;
+}
+
+/**
+ * A scale's Scale Data report as ounces rounded up to the tenth: 0 for an empty scale, null while
+ * it settles or for anything else.
  * @param {{ reportId: number, data: DataView }} report
  * @returns {number | null}
  */
@@ -65,10 +79,8 @@ function reading(report) {
   if (report.reportId !== 3 || data.byteLength < 5) return null;
   const status = data.getUint8(0);
   if (status === 2) return 0;
-  const size = UNIT_OUNCES.get(data.getUint8(1));
-  if (status !== 4 || !size) return null;
-  const ounces = data.getUint16(3, true) * 10 ** data.getInt8(2) * size;
-  return ounces > 0 ? Math.ceil(Math.round(ounces * 1000) / 100) / 10 : 0;
+  if (status !== 4) return null;
+  return scaleOunces(data.getUint16(3, true), data.getInt8(2), data.getUint8(1));
 }
 
 /** The open scale, kept across page updates, and the weights its readings fill. */

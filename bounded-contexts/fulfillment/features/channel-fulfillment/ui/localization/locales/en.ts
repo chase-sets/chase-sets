@@ -78,7 +78,8 @@ export const channelFulfillmentEnglishTranslations = {
     "The rate for order {order} changed, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.rateChangedAction": "Review the new total.",
   "fulfillment.features.channelFulfillment.postage.fundingInsufficient": "Your wallet did not cover order {order}.",
-  "fulfillment.features.channelFulfillment.postage.fundingInsufficientAction": "Add funds, then review again.",
+  "fulfillment.features.channelFulfillment.postage.fundingInsufficientAction":
+    "Review it again when your wallet covers it.",
   "fulfillment.features.channelFulfillment.postage.fundingFailed":
     "Wallet funding was not available for order {order}, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.fundingFailedAction": "Review again in a moment.",
@@ -98,7 +99,7 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.changedAction": "Review again to buy it.",
   "fulfillment.features.channelFulfillment.postage.withOrders": "{order} (with {others})",
   "fulfillment.features.channelFulfillment.postage.covers": "Your wallet covered {bought} of {total} labels.",
-  "fulfillment.features.channelFulfillment.postage.coversAction": "Add funds, then review the rest.",
+  "fulfillment.features.channelFulfillment.postage.coversAction": "Review the rest when your wallet covers them.",
   "fulfillment.features.channelFulfillment.postage.sheetUnavailable":
     "We couldn't put these labels into one file right now. Nothing was bought again.",
   "fulfillment.features.channelFulfillment.postage.sheetUnavailableAction":

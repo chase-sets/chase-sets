@@ -272,7 +272,15 @@ export interface PostageLabelProvider {
    * keeps it. Reading buys nothing. Refuses a location the provider does not serve documents from.
    */
   readLabelDocument?(
-    request: Readonly<{ providerShipmentId: string; labelDocumentUrl: string }>,
+    request: Readonly<{
+      providerShipmentId: string;
+      labelDocumentUrl: string;
+      /**
+       * The most bytes the caller will hold for it, at most `maxLabelDocumentBytes`. A larger
+       * document is refused, and no more of it than this is ever read.
+       */
+      maxBytes?: number;
+    }>,
   ): Promise<LabelDocument>;
   purchaseUspsLabel(request: PurchaseUspsLabelRequest): Promise<PurchasedPostageLabel>;
   recoverPurchasedUspsLabel?(request: RecoverPurchasedPostageLabelRequest): Promise<PurchasedPostageLabel | null>;

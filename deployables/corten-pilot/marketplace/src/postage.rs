@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{ApiError, Method},
-    app::{FULFILLMENT_MANAGE, PAYOUTS_VIEW, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed, url},
+    app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed, url},
     auth::{Shipper, Viewer},
     picks::Ready,
     text::Pilot,
@@ -202,11 +202,10 @@ pub enum Screen {
     Unavailable(String),
 }
 
-/// What this seller may do from the page besides buying: email support, and add funds.
+/// What this seller may do from the page besides buying: email support.
 #[derive(Clone, Copy, Default)]
 pub struct Abilities {
     pub support: bool,
-    pub funds: bool,
 }
 
 pub(crate) async fn page(
@@ -416,10 +415,7 @@ fn answer(
 
 fn show(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen) -> HtmlResult {
     let t: Pilot = req.t();
-    let can = Abilities {
-        support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE),
-        funds: viewer.actor.can(PAYOUTS_VIEW),
-    };
+    let can = Abilities { support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE) };
     if let Some(script) = req.action() {
         return script.patch(html! { <PostagePage t={t} input={input} screen={screen} can={can} /> });
     }

@@ -7,10 +7,12 @@
 //! works without a script; with one, an unfinished batch continues by itself. One column on a
 //! phone, with the confirm button kept in reach at the bottom.
 //!
-//! When the wallet does not cover the batch, the review says how much to add, the button buys only
-//! what it covers, and Add funds opens the Money page in a new tab so the review stays to come back
-//! to. Weights come from each package's contents; under Weigh packages the seller may enter what
-//! the scale reads, typed or read from a USB scale, one package after another.
+//! When the wallet does not cover the batch, the review says how much to add and the button buys only
+//! what it covers; until Money can add funds there is no button for it, only Review with my new
+//! balance. Weights come from each package's contents; under Package weights the seller may enter
+//! what the scale reads, typed or read from a USB scale, one package after another. The weights are
+//! fields of the same form as Buy, so Buy always sends what the fields hold and a weight changed
+//! since the review asks for a new one. Enter in a weight updates the total.
 use corten::{
     i18n::{Currency, Decimal},
     prelude::*,
@@ -259,20 +261,9 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                 <p>
                     {t.postage_covers_prompt(pilot::PostageCoversPrompt{covered,total:preview.package_count,amount:dollars(t,shortfall)})}
                 </p>
+                <p class={Muted}>{t.postage_funds_coming()}</p>
                 <form method="post" action={url::Postage{batch:None}} data-patch class={Actions}>
                     <Again preview={preview} />
-                    if can.funds {
-                        <a
-                            class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
-                            href={url::Money::default()}
-                            target="_blank"
-                            rel="noopener"
-                        >
-                            {t.postage_add_funds()}
-                        </a>
-                    } else {
-                        <span>{t.postage_funds_owner(&dollars(t, shortfall))}</span>
-                    }
                     <button
                         class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
                         type="submit"
@@ -303,6 +294,37 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                 <ul class={Lines}>
                     for note in &notes { <li>{*note}</li> }
                 </ul>
+            }
+            if !preview.packages.is_empty() {
+                // First of the form's buttons, so Enter in a weight updates the total, never buys.
+                <details class={Packages} open={weighed > 0}>
+                    <summary>{t.postage_weigh()}": "{weights}</summary>
+                    <div class={Weigh}>
+                        <p class={Muted}>{t.postage_weigh_help()}</p>
+                        <button
+                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Sm}}
+                            type="button"
+                            hidden
+                            on:connect={js::offerScale(target, f.weight.as_str())}
+                            on:click={js::readScale(event, f.weight.as_str())}
+                        >
+                            {t.postage_scale()}
+                        </button>
+                        for package in &preview.packages {
+                            <WeighRow t={t} package={package} />
+                        }
+                        <div class={Confirm}>
+                            <button
+                                class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                type="submit"
+                                name={f.step}
+                                value="review"
+                            >
+                                {t.postage_weigh_update()}
+                            </button>
+                        </div>
+                    </div>
+                </details>
             }
             if !combined.is_empty() {
                 <details class={Packages}>
@@ -338,52 +360,23 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
             }
             for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
             for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
-            <Weighed packages={preview.packages.iter().collect()} />
             <input type="hidden" name={f.batch} value={&preview.attempt}>
             <input type="hidden" name={f.digest} value={&preview.digest}>
-            <input type="hidden" name={f.step} value="buy">
             if let Some(blocker) = &preview.blocker {
                 <p class={Warning}>{recovery(t,&blocker.reason,&blocker.next_action)}</p>
             } else if preview.can_buy {
                 <div class={Confirm}>
-                    <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                    <button
+                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        type="submit"
+                        name={f.step}
+                        value="buy"
+                    >
                         {buy}
                     </button>
                 </div>
             }
         </form>
-        if !preview.packages.is_empty() {
-            <details class={Packages} open={weighed > 0}>
-                <summary>{t.postage_weigh()}": "{weights}</summary>
-                <form method="post" action={url::Postage{batch:None}} data-patch class={Weigh}>
-                    <p class={Muted}>{t.postage_weigh_help()}</p>
-                    for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
-                    for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
-                    <button
-                        class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Sm}}
-                        type="button"
-                        hidden
-                        on:connect={js::offerScale(target, f.weight.as_str())}
-                        on:click={js::readScale(event, f.weight.as_str())}
-                    >
-                        {t.postage_scale()}
-                    </button>
-                    for package in &preview.packages {
-                        <WeighRow t={t} package={package} />
-                    }
-                    <div class={Confirm}>
-                        <button
-                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
-                            type="submit"
-                            name={f.step}
-                            value="review"
-                        >
-                            {t.postage_weigh_update()}
-                        </button>
-                    </div>
-                </form>
-            </details>
-        }
         if !preview.excluded.is_empty() {
             <section class={Panel}>
                 <h2>{excluded}</h2>
@@ -499,20 +492,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
         if let Some(notice) = funding {
             <div role="alert" class={(Warning, Funds)}>
                 <p>{recovery(t, &notice.message, notice.next_action.as_deref().unwrap_or_default())}</p>
-                <div class={Actions}>
-                    if can.funds {
-                        <a
-                            class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
-                            href={url::Money::default()}
-                            target="_blank"
-                            rel="noopener"
-                        >
-                            {t.postage_add_funds()}
-                        </a>
-                    } else {
-                        <span>{t.postage_funds_owner_rest()}</span>
-                    }
-                </div>
+                <p class={Muted}>{t.postage_funds_coming()}</p>
             </div>
         }
         if !attention.is_empty() {

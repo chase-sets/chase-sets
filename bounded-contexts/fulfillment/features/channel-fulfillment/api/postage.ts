@@ -10,6 +10,7 @@ import {
   PostageLabelProviderError,
   PostageLiveModeError,
   PostageRateChangedError,
+  maxLabelDocumentBytes,
   type BoughtPostageLabel,
   type LabelDocument,
   type PostageLabelProvider,
@@ -39,7 +40,7 @@ import {
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
-import { labelSheet, labelSheetSize, labelSheetSizes, type LabelSheetSize } from "./label-sheets";
+import { labelSheet, labelSheetSize, labelSheetSizes, maxLabelSheetBytes, type LabelSheetSize } from "./label-sheets";
 import type {
   ChannelLabelFunding,
   DocumentAddress,
@@ -108,6 +109,8 @@ type Deps = Readonly<{
   /** How long one request keeps starting purchases before it answers with progress. */
   budgetMs?: number;
   concurrency?: number;
+  /** The most label document bytes one sheet holds while it is made. */
+  labelSheetBytes?: number;
 }>;
 
 type FrozenOrder = Readonly<{ recordId: string; externalOrderReference: string; version: number }>;
@@ -146,6 +149,12 @@ type FrozenBatch = Readonly<{
   totalCents: number;
   currency: string;
   packages: readonly FrozenBatchPackage[];
+  /**
+   * How many packages, from the first, the confirmation pays for: what the wallet covered when it
+   * was reviewed. The rest are never bought from this confirmation. Absent in older batches and
+   * for other funding, where every package is covered.
+   */
+  covered?: number;
 }>;
 type StoredRequest = ReturnType<typeof storedRequest>;
 /**
@@ -607,6 +616,8 @@ export function createChannelPostage(deps: Deps) {
         coveredCents += pkg.amountCents;
       }
     }
+    // The confirmation pays for exactly this prefix of the packages, in their order.
+    const coveredCount = source.kind === "wallet" ? covered : frozen.length;
     const blocker =
       provider.providerMode !== "test"
         ? {
@@ -629,7 +640,11 @@ export function createChannelPostage(deps: Deps) {
             : undefined;
     const preview: PostagePreview = {
       attempt: randomUUID(),
-      digest: postageDigest(frozen, source.kind),
+      digest: postageDigest(
+        frozen,
+        source.kind,
+        frozen.slice(0, coveredCount).map((pkg) => pkg.recordId),
+      ),
       recordIds: [...recordIds],
       packages: frozen.map(view),
       excluded,
@@ -658,7 +673,7 @@ export function createChannelPostage(deps: Deps) {
       combinedOrderCount: combined.reduce((sum, pkg) => sum + pkg.orders.length, 0),
       separate: recordIds.filter((id) => apart.has(id)),
     };
-    return { preview, frozen };
+    return { preview, frozen, covered: coveredCount };
   }
 
   async function readBatch(batch: string, access: PickAccess, context: EventStoreContext) {
@@ -923,10 +938,15 @@ export function createChannelPostage(deps: Deps) {
     await recordBought(claim, "invoking", label, pkg, access);
   }
 
+  /** The packages a confirmation pays for: the covered ones, from the first. */
+  function paidFor(batch: FrozenBatch) {
+    return batch.packages.slice(0, batch.covered ?? batch.packages.length);
+  }
+
   async function work(batch: FrozenBatch, access: PickAccess) {
     const deadline = now().getTime() + budgetMs;
     const found = await ledger(batch, access.accountId);
-    const pending = batch.packages.filter((pkg) => {
+    const pending = paidFor(batch).filter((pkg) => {
       const status = found.get(pkg.recordId)?.status;
       return !status || status === "reserved" || status === "provider-succeeded";
     });
@@ -1029,10 +1049,15 @@ export function createChannelPostage(deps: Deps) {
       (ready ?? []).filter((entry) => !entry.labeled).map((entry) => entry.record.channelFulfillmentRecordId),
     );
     const at = now();
-    const packages: PostageBatchPackage[] = batch.packages.map((pkg) => {
+    const paid = paidFor(batch).length;
+    const packages: PostageBatchPackage[] = batch.packages.map((pkg, index) => {
       const operation = found.get(pkg.recordId);
       let { state, reason } = packageState(operation, at);
-      if (state === "waiting" && ready && pkg.orders.some((order) => !available.has(order.recordId))) {
+      // Past what the wallet covered at review, nothing is bought from this confirmation.
+      if (!operation && index >= paid) {
+        state = "not-bought";
+        reason = "funding-insufficient";
+      } else if (state === "waiting" && ready && pkg.orders.some((order) => !available.has(order.recordId))) {
         state = "not-bought";
         reason = "unavailable";
       }
@@ -1198,6 +1223,7 @@ export function createChannelPostage(deps: Deps) {
           totalCents: fresh.preview.totalCents,
           currency: fresh.preview.currency,
           packages: fresh.frozen,
+          covered: fresh.covered,
         };
         const recorded = { ...payload, packages: payload.packages.map(storedPackage) };
         if (Buffer.byteLength(JSON.stringify(recorded)) > maxPayloadBytes) return { error: "too_many" } as const;
@@ -1340,14 +1366,41 @@ export function createChannelPostage(deps: Deps) {
       });
       if (!labels.length) return { error: "no_labels" };
       if (!read) return { error: "labels_unavailable" };
-      const documents = await mapLimit(labels, concurrency, async (label) =>
-        label?.labelDocumentUrl
-          ? read({ providerShipmentId: label.providerShipmentId, labelDocumentUrl: label.labelDocumentUrl }).catch(
-              () => null,
-            )
-          : null,
+      // Each read reserves its allowance from the sheet's byte budget before it starts and hands
+      // back what its document did not use, so documents held and reads in flight never pass the
+      // budget. A read waits for those in flight rather than start with less than a whole document.
+      let left = deps.labelSheetBytes ?? maxLabelSheetBytes;
+      const reading = new Set<Promise<unknown>>();
+      let refused = false;
+      const documents = await mapLimit(
+        labels,
+        concurrency,
+        async (label) => {
+          if (!label?.labelDocumentUrl) return void (refused = true);
+          while (left < maxLabelDocumentBytes && reading.size) await Promise.race(reading);
+          const allowance = Math.min(maxLabelDocumentBytes, left);
+          if (allowance <= 0 || refused) return void (refused = true);
+          left -= allowance;
+          const pending = read({
+            providerShipmentId: label.providerShipmentId,
+            labelDocumentUrl: label.labelDocumentUrl,
+            maxBytes: allowance,
+          }).catch(() => null);
+          reading.add(pending);
+          const document = await pending;
+          reading.delete(pending);
+          if (!document || document.bytes.byteLength > allowance) {
+            left += allowance;
+            return void (refused = true);
+          }
+          left += allowance - document.bytes.byteLength;
+          return document;
+        },
+        () => refused,
       );
-      if (documents.some((document) => !document)) return { error: "labels_unavailable" };
+      // A read never started leaves a hole the array's own methods skip, so every label is counted.
+      if (refused || documents.filter((document) => document).length !== labels.length)
+        return { error: "labels_unavailable" };
       const pdf = await labelSheet(size, documents as LabelDocument[]).catch(() => null);
       if (!pdf) return { error: "labels_unavailable" };
       return { pdf, count: labels.length };

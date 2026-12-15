@@ -863,6 +863,43 @@ describe("EasyPost postage adapter", () => {
     await expect(read(new Response(png, { status: 200 }))).resolves.toMatchObject({ contentType: "image/png" });
   });
 
+  it("stops reading a label document past its limit when no length is sent", async () => {
+    const url = "https://easypost-files.s3.amazonaws.com/files/postage_label/label.pdf";
+    const chunk = 64 * 1024;
+    let pulled = 0;
+    // An endless body with no content-length: reading it whole would never finish.
+    const endless = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled += chunk;
+            controller.enqueue(new Uint8Array(chunk).fill(0x25));
+          },
+        }),
+        { status: 200 },
+      );
+    const provider = (response: Response) =>
+      createEasyPostPostageLabelProvider({ apiKey: "key", fetch: vi.fn(async () => response) });
+    await expect(
+      provider(endless()).readLabelDocument!({ providerShipmentId: "shp_1", labelDocumentUrl: url }),
+    ).rejects.toThrow(/too large/);
+    expect(pulled).toBeLessThanOrEqual(5 * 1024 * 1024 + 2 * chunk);
+    // The caller's allowance is the limit when it is smaller.
+    pulled = 0;
+    await expect(
+      provider(endless()).readLabelDocument!({ providerShipmentId: "shp_1", labelDocumentUrl: url, maxBytes: 1000 }),
+    ).rejects.toThrow(/too large/);
+    expect(pulled).toBeLessThanOrEqual(2 * chunk);
+    const pdf = new TextEncoder().encode("%PDF-1.4\n%%EOF\n");
+    await expect(
+      provider(new Response(pdf, { status: 200 })).readLabelDocument!({
+        providerShipmentId: "shp_1",
+        labelDocumentUrl: url,
+        maxBytes: pdf.byteLength - 1,
+      }),
+    ).rejects.toThrow(/too large/);
+  });
+
   it("verifies EasyPost webhook HMAC signatures", () => {
     const rawBody = JSON.stringify({ id: "evt_1" });
     const timestamp = "Tue, 19 Aug 2025 20:37:09 -0000";

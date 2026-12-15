@@ -3,6 +3,7 @@ import {
   PostageLabelProviderError,
   PostageRateChangedError,
   type BoughtPostageLabel,
+  maxLabelDocumentBytes,
   type LabelDocument,
   type PostageLabelProvider,
 } from "./index";
@@ -137,7 +138,10 @@ export function createSandboxPostageLabelProvider(): PostageLabelProvider {
       // Every sandbox label's document is generated, never fetched: nothing leaves the process.
       if (request.labelDocumentUrl !== `${sandboxLabelPrefix}${request.providerShipmentId}.pdf`)
         throw unknownShipment();
-      return { contentType: "application/pdf", bytes: sandboxLabelPdf(request.providerShipmentId) };
+      const bytes = sandboxLabelPdf(request.providerShipmentId);
+      if (bytes.byteLength > Math.min(request.maxBytes ?? maxLabelDocumentBytes, maxLabelDocumentBytes))
+        throw unknownShipment();
+      return { contentType: "application/pdf", bytes };
     },
     async purchaseUspsLabel(request) {
       const rate = sandboxRateCents(request.serviceLevel);

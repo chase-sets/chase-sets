@@ -275,9 +275,10 @@ export type FrozenPackage = Readonly<{
 
 /**
  * One value for exactly what the seller reviewed: which orders, at which version, which orders
- * share a package, what each package's label is bought with, and for how much.
+ * share a package, what each package's label is bought with, for how much, and which packages, in
+ * order, the funding covers. Older callers that name no covered packages digest as before.
  */
-export function postageDigest(packages: readonly FrozenPackage[], funding: string) {
+export function postageDigest(packages: readonly FrozenPackage[], funding: string, covered?: readonly string[]) {
   const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
   return createHash("sha256")
     .update(
@@ -292,6 +293,7 @@ export function postageDigest(packages: readonly FrozenPackage[], funding: strin
           (p.orders ?? []).map((order) => [order.recordId, order.version]),
           p.inputs ?? null,
         ]),
+        ...(covered ? [covered] : []),
       ]),
     )
     .digest("hex");

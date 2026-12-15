@@ -84,6 +84,14 @@ describe("sandbox postage label adapter", () => {
     });
     expect(document.contentType).toBe("application/pdf");
     expect(new TextDecoder().decode(document.bytes)).toContain(bought.providerShipmentId);
+    // A document larger than the caller will hold is refused.
+    await expect(
+      provider.readLabelDocument!({
+        providerShipmentId: bought.providerShipmentId,
+        labelDocumentUrl: bought.labelDocumentUrl!,
+        maxBytes: document.bytes.byteLength - 1,
+      }),
+    ).rejects.toMatchObject({ name: "postage_provider_error" });
     await expect(
       provider.readLabelDocument!({
         providerShipmentId: bought.providerShipmentId,

@@ -45,7 +45,8 @@ function weightsOf(value: unknown): value is Record<string, number> | undefined 
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const entries = Object.entries(value);
   return (
-    entries.length <= 100 && entries.every(([id, ounces]) => recordId.test(id) && weighedOunces(ounces) === ounces)
+    entries.length <= 100 &&
+    entries.every(([id, ounces]) => recordId.test(id) && typeof ounces === "number" && weighedOunces(ounces) === ounces)
   );
 }
 

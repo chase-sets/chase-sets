@@ -26116,7 +26116,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                 &["bought", "not-bought"],
                 true,
                 json!([
-                    {"code":"funding-insufficient","message":"Your wallet covered 1 of 2 labels.","nextAction":"Add funds, then review the rest.","amountCents":499}
+                    {"code":"funding-insufficient","message":"Your wallet covered 1 of 2 labels.","nextAction":"Review the rest when your wallet covers them.","amountCents":499}
                 ]),
             ),
             Some('c') => batch(
@@ -26352,10 +26352,17 @@ async fn buying_labels_weighs_each_package_and_keeps_its_contents_weight_when_le
     let shown = text(&again);
     assert!(shown.contains("1 of 2 weighed by you") && shown.contains("You weighed this package."), "{shown}");
     assert!(again.contains(r#"value="12.5""#), "{again}");
-    // The confirmation carries exactly the weight it was reviewed with.
+    // The weights are fields of the confirmation itself, so Buy sends whatever they hold now and a
+    // weight edited after the review is refused as changed, with or without a script.
     let buy = again.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("the buy form");
-    assert!(buy.contains(&format!(r#"name="weighed" value="{b}""#)) && buy.contains(r#"name="weight" value="12.5""#), "{buy}");
-    assert!(!buy.contains(&format!(r#"name="weighed" value="{a}""#)), "{buy}");
+    assert!(buy.contains(&format!(r#"name="weighed" value="{a}""#)), "{buy}");
+    assert!(buy.contains(&format!(r#"name="weighed" value="{b}""#)), "{buy}");
+    assert_eq!(buy.matches(r#"inputmode="decimal""#).count(), 2, "{buy}");
+    assert!(buy.contains(r#"value="12.5""#), "{buy}");
+    // Update total is the form's first submit button, so Enter in a weight reviews, never buys.
+    let update = buy.find("Update total").expect("update in the buy form");
+    assert!(update < buy.find(r#"value="buy""#).unwrap(), "{buy}");
+    assert_eq!(again.matches(r#"name="weighed""#).count(), 2, "one weight per package: {again}");
 
     for wrong in ["3.55", "0", "1120.1", "12oz", "-1"] {
         let (_, _, refused) =
@@ -26372,33 +26379,31 @@ async fn buying_labels_asks_for_funds_once_and_buys_only_what_the_wallet_covers(
     let uri = "/account/sales/shipments/postage";
     let (a, seven) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "7".repeat(64)));
     let selected = format!("step=review&order={a}&order={seven}");
-    let (status, _, review) = pilot.send(post(uri, "label_owner", &selected, false)).await;
-    assert_eq!(status, StatusCode::OK, "{review}");
-    let shown = text(&review);
-    assert!(shown.contains("Your wallet covers 1 of 2 labels. Add $4.72 to buy them all."), "{shown}");
-    // The button says what it buys: only the label the wallet covers.
-    assert!(shown.contains("Buy 1 label for $0.73") && !shown.contains("Buy 2 labels"), "{shown}");
-    assert!(review.contains(r#"href="/account/desk/money""#) && review.contains(r#"target="_blank""#), "{review}");
-    assert!(shown.contains("Add funds") && shown.contains("Review with my new balance"), "{shown}");
-    let again = review.split("<form").find(|form| form.contains("Review with my new balance")).expect("a review form");
-    assert!(again.contains(r#"name="step" value="review""#) && again.contains(&format!(r#"name="order" value="{seven}""#)));
-    // Someone who cannot open Money is told who can add the funds.
-    let (_, _, staff) = pilot.send(post(uri, "shipper", &selected, false)).await;
-    let shown = text(&staff);
-    assert!(
-        shown.contains("Ask the account owner to add $4.72 to the wallet.") && !staff.contains("/account/desk/money"),
-        "{shown}"
-    );
+    for seller in ["label_owner", "shipper"] {
+        let (status, _, review) = pilot.send(post(uri, seller, &selected, false)).await;
+        assert_eq!(status, StatusCode::OK, "{review}");
+        let shown = text(&review);
+        assert!(shown.contains("Your wallet covers 1 of 2 labels. Add $4.72 to buy them all."), "{shown}");
+        // The button says what it buys: only the label the wallet covers.
+        assert!(shown.contains("Buy 1 label for $0.73") && !shown.contains("Buy 2 labels"), "{shown}");
+        // Money cannot add funds yet, so nothing offers to: the page says it is coming.
+        assert!(shown.contains("Adding funds from the Money page is coming soon."), "{shown}");
+        let page =
+            review.split(r#"id="postage-page""#).nth(1).and_then(|page| page.split("</main>").next()).expect("the postage page");
+        assert!(!shown.contains("Add funds") && !page.contains("/account/desk/money"), "{page}");
+        let again = review.split("<form").find(|form| form.contains("Review with my new balance")).expect("a review form");
+        assert!(again.contains(r#"name="step" value="review""#) && again.contains(&format!(r#"name="order" value="{seven}""#)));
+    }
 
-    // After the covered label is bought the rest waits on funds, with the same one action.
+    // After the covered label is bought the rest waits on funds, with the same words and no dead end.
     let confirm =
         format!("step=buy&order={a}&order={seven}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "b".repeat(64));
     let (_, _, done) = pilot.send(post(uri, "label_owner", &confirm, false)).await;
     let shown = text(&done);
-    assert!(shown.contains("Your wallet covered 1 of 2 labels. Add funds, then review the rest."), "{shown}");
-    assert!(done.contains(r#"href="/account/desk/money""#) && shown.contains("Review 1 more label"), "{shown}");
-    let (_, _, staff_done) = pilot.send(post(uri, "shipper", &confirm, false)).await;
-    assert!(text(&staff_done).contains("Ask the account owner to add funds to the wallet."), "{staff_done}");
+    assert!(shown.contains("Your wallet covered 1 of 2 labels. Review the rest when your wallet covers them."), "{shown}");
+    assert!(shown.contains("Adding funds from the Money page is coming soon.") && shown.contains("Review 1 more label"));
+    let page = done.split(r#"id="postage-page""#).nth(1).and_then(|page| page.split("</main>").next()).expect("the postage page");
+    assert!(!shown.contains("Add funds") && !page.contains("/account/desk/money"), "{page}");
 }
 
 #[tokio::test]

@@ -307,12 +307,16 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       if (retrieveDown || !shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
       return shipment.label;
     }),
-    readLabelDocument: vi.fn(async ({ providerShipmentId, labelDocumentUrl }) => {
+    readLabelDocument: vi.fn(async ({ providerShipmentId, labelDocumentUrl, maxBytes }) => {
       documentReads.push(providerShipmentId);
       const shipment = shipments.get(providerShipmentId);
       if (documentsDown || !shipment?.label || shipment.label.labelDocumentUrl !== labelDocumentUrl)
         throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
-      return { contentType: "application/pdf" as const, bytes: sandboxLabelPdf(providerShipmentId) };
+      const bytes = sandboxLabelPdf(providerShipmentId);
+      // As the contract asks: a document over the caller's allowance is refused, never returned.
+      if (maxBytes !== undefined && bytes.byteLength > maxBytes)
+        throw new PostageLabelProviderError({ kind: "provider", message: "Too large" });
+      return { contentType: "application/pdf" as const, bytes };
     }),
     purchaseUspsLabel: vi.fn(async () => {
       throw new Error("Channel postage never buys through purchaseUspsLabel.");
@@ -360,7 +364,14 @@ function wallet(availableCents: number) {
       available += hold.amountCents;
     },
   };
-  return { funding, holds, settled, released, available: () => available };
+  return {
+    funding,
+    holds,
+    settled,
+    released,
+    available: () => available,
+    add: (cents: number) => void (available += cents),
+  };
 }
 
 function setup(
@@ -369,6 +380,7 @@ function setup(
     funding?: ChannelLabelFunding;
     budgetMs?: number;
     concurrency?: number;
+    labelSheetBytes?: number;
     /** Plan shared packages, so orders to one address on one connection combine. */
     combine?: boolean;
   } = {},
@@ -510,6 +522,7 @@ function setup(
     now: clock,
     budgetMs: options.budgetMs,
     concurrency: options.concurrency,
+    labelSheetBytes: options.labelSheetBytes,
   });
   let orders = 0;
   /** A small order ships as a letter; a valuable one must ship as a parcel. */
@@ -757,6 +770,38 @@ describe("seller batch postage", () => {
       amountCents: 73,
     });
     expect(provider.charges).toHaveLength(2);
+  });
+
+  it("buys only the packages the review said the wallet covers, even when a later one would fit", async () => {
+    const money = wallet(150);
+    const { accept, postage, provider, confirm } = setup({ funding: money.funding, concurrency: 1 });
+    const ids = [await accept(), await accept("parcel"), await accept()];
+    const { preview, input } = await confirm(ids);
+    expect(preview.funding).toMatchObject({ coversCount: 1, coversCents: 73 });
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages.map((pkg) => [pkg.state, pkg.reason])).toEqual([
+      ["bought", undefined],
+      ["not-bought", "funding-insufficient"],
+      ["not-bought", "funding-insufficient"],
+    ]);
+    // Sending the confirmation again buys nothing more: the third letter fits the 77 cents left,
+    // but the seller was promised one label.
+    await postage.buy(actor, context, input);
+    expect(provider.charges).toHaveLength(1);
+    expect(money.available()).toBe(150 - 73);
+  });
+
+  it("asks for a new review when the wallet grows after a review that covered fewer labels", async () => {
+    const money = wallet(73);
+    const { accept, postage, provider, confirm } = setup({ funding: money.funding });
+    const { preview, input } = await confirm([await accept(), await accept()]);
+    expect(preview.funding).toMatchObject({ coversCount: 1 });
+    money.add(73);
+    expect(await postage.buy(actor, context, input)).toMatchObject({
+      error: "rates_changed",
+      preview: { funding: { kind: "wallet", availableCents: 146 } },
+    });
+    expect(provider.charges).toHaveLength(0);
   });
 
   it("buys nothing and says what to add when the wallet covers no label", async () => {
@@ -1744,6 +1789,27 @@ describe("weighed packages and label sheets", () => {
     expect(await postage.labels({ ...actor, accountId: "acct_other" }, context, batch.attempt, "7x3")).toBeNull();
   });
 
+  it("holds no more label bytes for a sheet than its budget, across every read", async () => {
+    const one = sandboxLabelPdf("shp_1").byteLength;
+    const { accept, postage, provider, buyAll } = setup({ concurrency: 2, labelSheetBytes: one * 2 + one / 2 });
+    const { batch } = await buyAll([await accept(), await accept(), await accept()]);
+    expect(batch.boughtCount).toBe(3);
+    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toEqual({ error: "labels_unavailable" });
+    // The first read may use the whole budget; the second waits for it, then gets what it left.
+    const allowances = vi.mocked(provider.provider.readLabelDocument!).mock.calls.map(([request]) => request.maxBytes);
+    expect(allowances).toEqual([one * 2 + one / 2, one + one / 2, one / 2]);
+  });
+
+  it("refuses a sheet with a label document that has no page, or with too many pages", async () => {
+    const empty = await (await PDFDocument.create()).save({ addDefaultPage: false });
+    const label = { contentType: "application/pdf" as const, bytes: sandboxLabelPdf("shp_1") };
+    await expect(labelSheet("4x6", [label, { contentType: "application/pdf", bytes: empty }])).rejects.toThrow(
+      /no page/,
+    );
+    await expect(labelSheet("4x6", [label, label, label], 2)).rejects.toThrow(/too many pages/);
+    await expect(labelSheet("4x6", [label, label], 2)).resolves.toBeInstanceOf(Uint8Array);
+  });
+
   it("lays a label on its sheet's page whatever its shape, an image or a PDF", async () => {
     const wide = await PDFDocument.create();
     wide.addPage([432, 288]).drawRectangle({ x: 10, y: 10, width: 400, height: 260 });
@@ -1781,7 +1847,15 @@ describe("weighed packages and label sheets", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-    for (const weights of [{ [id]: 0 }, { [id]: 3.55 }, { [id]: 1120.1 }, { [id]: "4" }, { nope: 4 }, [4]])
+    for (const weights of [
+      { [id]: 0 },
+      { [id]: 3.55 },
+      { [id]: 1120.1 },
+      { [id]: "4" },
+      { [id]: null },
+      { nope: 4 },
+      [4],
+    ])
       expect((await post("/preview", { recordIds: [id], weights })).status, JSON.stringify(weights)).toBe(400);
     const preview = (await (
       await post("/preview", { recordIds: [id], weights: { [id]: 1120 } })
