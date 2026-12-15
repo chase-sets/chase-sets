@@ -572,9 +572,12 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         reason: string | null;
         product_id: string | null;
         form_evidence: unknown;
+        raw_candidate: unknown;
+        seller_marked_slab: boolean;
         claim_generation: string;
       }>(
-        `SELECT state, reason, product_id, form_evidence, claim_generation FROM inventory_channel_sku_links
+        `SELECT state, reason, product_id, form_evidence, raw_candidate, seller_marked_slab, claim_generation
+         FROM inventory_channel_sku_links
          WHERE account_id = 'acc_seller' AND sku_id = $1`,
         [skuId],
       );
@@ -639,36 +642,58 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       expect(Number((await linkRow("7002001")).claim_generation)).toBe(before + 1);
     });
 
-    it("reopens every SKU it matched, with a fresh claim generation, when the seller takes it back", async () => {
-      const service = links();
-      await listAndEnrich(service);
-      await service.setFormAssertion({ accountId: "acc_seller", actorId: "usr_1", assertion: "all-raw", revision: 0 });
-      const before = Number((await linkRow("7002003")).claim_generation);
-      clock += 60_000;
-      expect(
-        await service.setFormAssertion({ accountId: "acc_seller", actorId: "usr_1", assertion: null, revision: 2 }),
-      ).toEqual({ kind: "saved", revision: 3, moved: 3 });
-      expect(await service.readReview({ accountId: "acc_seller" })).toMatchObject({
-        status: "needs-you",
-        counts: { matched: 0, awaitingForm: 3 },
-        form: { assertion: null, assertedAt: null, revision: 3, awaiting: 3 },
-      });
-      expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
-      expect(await linkRow("7002003")).toMatchObject({
-        state: "needs-you",
-        reason: "confirm-raw-listings",
-        product_id: null,
-        form_evidence: null,
-      });
-      expect(Number((await linkRow("7002003")).claim_generation)).toBe(before + 1);
-      // Confirming again restores the same Products from what revocation kept.
-      await service.setFormAssertion({ accountId: "acc_seller", actorId: "usr_1", assertion: "all-raw", revision: 3 });
-      expect(
-        (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: ["7002003"] })).map(
-          (row) => row.productId,
-        ),
-      ).toEqual(["cat_card::dim_form:opt_raw|dim_condition:opt_ex|dim_grader:-|dim_grade:-"]);
-    });
+    async function stockGradedUnit() {
+      await pools.inventory.query(
+        `INSERT INTO inventory_storage_locations (storage_location_id, account_id, name, ship_from_code)
+         VALUES ('loc_1', 'acc_seller', 'Case', 'home')`,
+      );
+      await pools.inventory.query(
+        `INSERT INTO inventory_items
+           (item_id, account_id, catalog_catalog_item_id, product_id, graded_card, storage_location_id, total_quantity)
+         VALUES ('itm_slab', 'acc_seller', 'cat_card', 'cat_card::dim_form:opt_graded|dim_condition:-|dim_grader:opt_psa|dim_grade:opt_10',
+           '{"company":"psa","grade":"10"}'::jsonb, 'loc_1', 1)`,
+      );
+    }
+
+    it.each(["all-raw", "raw-except-marked"] as const)(
+      "reopens every SKU %s matched, with a fresh claim generation, when the seller takes it back",
+      async (assertion) => {
+        const service = links();
+        await listAndEnrich(service);
+        await service.setFormAssertion({ accountId: "acc_seller", actorId: "usr_1", assertion, revision: 0 });
+        expect((await service.readReview({ accountId: "acc_seller" })).counts.matched).toBe(3);
+        const before = Number((await linkRow("7002003")).claim_generation);
+        clock += 60_000;
+        expect(
+          await service.setFormAssertion({ accountId: "acc_seller", actorId: "usr_1", assertion: null, revision: 2 }),
+        ).toEqual({ kind: "saved", revision: 3, moved: 3 });
+        expect(await service.readReview({ accountId: "acc_seller" })).toMatchObject({
+          status: "needs-you",
+          counts: { matched: 0, awaitingForm: 3 },
+          form: { assertion: null, assertedAt: null, revision: 3, awaiting: 3 },
+        });
+        expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
+        expect(await linkRow("7002003")).toMatchObject({
+          state: "needs-you",
+          reason: "confirm-raw-listings",
+          product_id: null,
+          form_evidence: null,
+        });
+        expect(Number((await linkRow("7002003")).claim_generation)).toBe(before + 1);
+        // Confirming again restores the same Products from what revocation kept.
+        await service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "all-raw",
+          revision: 3,
+        });
+        expect(
+          (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: ["7002003"] })).map(
+            (row) => row.productId,
+          ),
+        ).toEqual(["cat_card::dim_form:opt_raw|dim_condition:opt_ex|dim_grader:-|dim_grade:-"]);
+      },
+    );
 
     it("lets the seller mark the slabs and then confirm the rest are raw in one step", async () => {
       const service = links();
@@ -720,19 +745,80 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       expect(
         (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).map((row) => row.skuId).sort(),
       ).toEqual(["7002001", "7002002"]);
+      expect(await linkRow("7002003")).toMatchObject({ seller_marked_slab: true });
+
+      // The listings change (a display-only rename). Everything derived from the old evidence goes,
+      // but the seller's slab mark stays: the marked PSA 10 is asked about again, never made raw.
+      await service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: ["7002001", "7002003"].map((skuId) => ({ skuId, listing: listing(`Renamed ${skuId}`) })),
+      });
+      expect(await linkRow("7002001")).toMatchObject({
+        state: "matching",
+        product_id: null,
+        form_evidence: null,
+        raw_candidate: null,
+        seller_marked_slab: false,
+      });
+      expect(await linkRow("7002003")).toMatchObject({
+        state: "matching",
+        form_evidence: null,
+        raw_candidate: null,
+        seller_marked_slab: true,
+      });
+      const work = await claimAll();
+      await service.recordEnrichment({
+        accountId: "acc_seller",
+        results: work.map((entry) => ({
+          skuId: entry.skuId,
+          evidenceDigest: entry.evidenceDigest,
+          claim: entry.claim,
+          outcome: {
+            kind: "observed" as const,
+            facts: facts(entry.skuId, {
+              productId: "630003",
+              printing: "Normal",
+              condition: entry.skuId === "7002003" ? "Lightly Played" : "Near Mint",
+            }),
+          },
+        })),
+      });
+      expect(await linkRow("7002001")).toMatchObject({
+        state: "matched",
+        form_evidence: { source: "seller-confirmed-raw", assertion: "raw-except-marked" },
+      });
+      expect(await linkRow("7002003")).toMatchObject({ state: "needs-you", reason: "choose-form", product_id: null });
+      expect(
+        (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).map((row) => row.skuId).sort(),
+      ).toEqual(["7002001", "7002002"]);
+    });
+
+    it("rechecks graded stock when the seller confirms raw, so a cached raw Product is not promoted", async () => {
+      const service = links();
+      await listAndEnrich(service);
+      expect((await service.readReview({ accountId: "acc_seller" })).counts.awaitingForm).toBe(3);
+      // A graded unit of the card arrives after the SKUs were enriched and held.
+      await stockGradedUnit();
+      expect(
+        await service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "all-raw",
+          revision: 1,
+        }),
+      ).toEqual({ kind: "saved", revision: 2, moved: 3 });
+      const review = await service.readReview({ accountId: "acc_seller" });
+      expect(review.counts).toEqual({ matched: 0, needsYou: 3, awaitingForm: 0, excluded: 0, matching: 0 });
+      expect(review.needsYou.items.map((item) => [item.reason, item.action.kind])).toEqual(
+        skus.map(() => ["choose-form", "choose-option"]),
+      );
+      expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
+      expect(await linkRow("7002001")).toMatchObject({ raw_candidate: null });
     });
 
     it("asks about a SKU itself when the seller already stocks a graded unit of that card", async () => {
-      await pools.inventory.query(
-        `INSERT INTO inventory_storage_locations (storage_location_id, account_id, name, ship_from_code)
-         VALUES ('loc_1', 'acc_seller', 'Case', 'home')`,
-      );
-      await pools.inventory.query(
-        `INSERT INTO inventory_items
-           (item_id, account_id, catalog_catalog_item_id, product_id, graded_card, storage_location_id, total_quantity)
-         VALUES ('itm_slab', 'acc_seller', 'cat_card', 'cat_card::dim_form:opt_graded|dim_condition:-|dim_grader:opt_psa|dim_grade:opt_10',
-           '{"company":"psa","grade":"10"}'::jsonb, 'loc_1', 1)`,
-      );
+      await stockGradedUnit();
       const service = links();
       await service.setFormAssertion({ accountId: "acc_seller", actorId: "usr_1", assertion: "all-raw", revision: 0 });
       await listAndEnrich(service);

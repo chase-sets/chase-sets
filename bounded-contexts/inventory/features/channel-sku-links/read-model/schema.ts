@@ -9,7 +9,9 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
  * applied. `question_options` are the only answers a seller may give to an open question.
  * `form_evidence` is the audit trail for a matched link's form (the seller's per-SKU answer, or
  * their dated account-level statement that their listings are raw cards); `raw_candidate` is the
- * Product a SKU held on that statement becomes once the seller makes it.
+ * Product a SKU held on that statement becomes once the seller makes it. `seller_marked_slab` records
+ * that the seller once said this SKU is a graded slab; it survives changed listing evidence, so the
+ * SKU is asked about again and never defaults to raw.
  */
 const channelSkuLinkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_links (
   account_id text NOT NULL,
@@ -29,6 +31,7 @@ const channelSkuLinkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_li
   seller_selection jsonb NOT NULL DEFAULT '[]'::jsonb,
   form_evidence jsonb NULL,
   raw_candidate jsonb NULL,
+  seller_marked_slab boolean NOT NULL DEFAULT false,
   ignored boolean NOT NULL DEFAULT false,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   claim_generation bigint NOT NULL DEFAULT 0 CHECK (claim_generation >= 0),

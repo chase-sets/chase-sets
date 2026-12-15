@@ -206,9 +206,12 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
   async function resolveAndWrite(
     row: ChannelSkuLinkRow,
     facts: TcgplayerSkuFacts,
-    fence: Readonly<{ sellerSelection: readonly InventorySelectedOptionEntry[] } | { claimGeneration: number }>,
+    fence: Readonly<
+      { sellerSelection: readonly InventorySelectedOptionEntry[]; markSlab: boolean } | { claimGeneration: number }
+    >,
   ) {
     const sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : [];
+    const sellerMarkedSlab = row.sellerMarkedSlab || ("markSlab" in fence && fence.markSlab);
     const target = await catalogTarget(facts);
     const graded = target ? await holdsGradedUnit(row.accountId, target.catalogItemId) : false;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -217,6 +220,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         assertion: statement.assertion,
         assertedAt: statement.assertedAt,
         holdsGradedUnit: graded,
+        sellerMarkedSlab,
       });
       const written = await writeChannelSkuResolutionUnderAssertion(deps.db, {
         accountId: row.accountId,
@@ -421,7 +425,12 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         ...row.sellerSelection.filter((entry) => entry.dimensionId !== row.dimensionId),
         { dimensionId: row.dimensionId, optionId: input.optionId },
       ];
-      const resolution = await resolveAndWrite(row, row.facts, { sellerSelection: selection });
+      // Answering a form question with anything but Raw marks the SKU as a slab for good, so changed
+      // listing evidence later asks again instead of defaulting it to raw.
+      const formQuestion = row.reason === "confirm-raw-listings" || row.reason === "choose-form";
+      const chosen = dimension.allowedOptions.find((option) => option.optionId === input.optionId);
+      const markSlab = formQuestion && chosen?.code.trim().toLowerCase() !== "raw";
+      const resolution = await resolveAndWrite(row, row.facts, { sellerSelection: selection, markSlab });
       if (!resolution) return { kind: "refused", reason: "changed" } as const;
       return { kind: "answered", state: resolution.kind, revision: row.revision + 1 } as const;
     },

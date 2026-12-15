@@ -448,7 +448,7 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
   const raw = [{ dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.raw }];
   const graded = [{ dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.graded }];
   const assertedAt = "2026-12-14T18:00:00.000Z";
-  const allRaw = { assertion: "all-raw", assertedAt, holdsGradedUnit: false } as const;
+  const allRaw = { assertion: "all-raw", assertedAt, holdsGradedUnit: false, sellerMarkedSlab: false } as const;
   const rawProduct = (conditionId: string) => ({
     productId: `cat_eevee::${seeded.form.dimensionId}:${seeded.form.optionIds.raw}|${seeded.condition.dimensionId}:${conditionId}|${seeded.gradingCompany.dimensionId}:-|${seeded.grade.dimensionId}:-`,
     selectedOptions: [
@@ -543,7 +543,7 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         heldOnForm(conditionId),
       );
       // "Some are graded": nothing defaults while the seller marks slabs.
-      const marking = { assertion: "some-graded", assertedAt, holdsGradedUnit: false } as const;
+      const marking = { ...allRaw, assertion: "some-graded" } as const;
       expect(resolveChannelSku(slab, seededTarget(), [], marking)).toEqual(heldOnForm(conditionId));
       // The seller said their listings are raw cards: that statement is the evidence, and it is recorded.
       expect(resolveChannelSku(slab, seededTarget(), [], allRaw)).toEqual(confirmedRaw(conditionId));
@@ -592,6 +592,25 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
       kind: "matched",
       formEvidence: { source: "seller-answer" },
     });
+  });
+
+  it("asks again about a SKU the seller once marked as a slab, never defaulting it to raw", () => {
+    // The mark outlives changed listing evidence; the seller's earlier answers do not.
+    for (const condition of ["Near Mint", "Lightly Played"]) {
+      const slab = { ...facts, condition, printing: "Normal" };
+      for (const assertion of ["all-raw", "raw-except-marked"] as const) {
+        expect(
+          resolveChannelSku(slab, seededTarget(), [], { ...allRaw, assertion, sellerMarkedSlab: true }),
+        ).toMatchObject({ kind: "needs-you", question: "choose-form", rawCandidate: null });
+      }
+      expect(
+        resolveChannelSku(slab, seededTarget(), graded, {
+          ...allRaw,
+          assertion: "raw-except-marked",
+          sellerMarkedSlab: true,
+        }),
+      ).toMatchObject({ kind: "needs-you", question: "choose-details" });
+    }
   });
 
   it("holds a raw-only item on the same question, and holds out what cannot be raw or carried before asking", () => {

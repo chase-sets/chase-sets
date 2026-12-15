@@ -31,6 +31,7 @@ export type ChannelSkuLinkRow = Readonly<{
   sellerSelection: readonly InventorySelectedOptionEntry[];
   formEvidence: ChannelSkuFormEvidence | null;
   rawCandidate: ChannelSkuRawCandidate | null;
+  sellerMarkedSlab: boolean;
   ignored: boolean;
   attempts: number;
   claimGeneration: number;
@@ -55,6 +56,7 @@ type RawRow = Readonly<{
   seller_selection: InventorySelectedOptionEntry[] | null;
   form_evidence: ChannelSkuFormEvidence | null;
   raw_candidate: ChannelSkuRawCandidate | null;
+  seller_marked_slab: boolean;
   ignored: boolean;
   attempts: number;
   claim_generation: string | number;
@@ -62,7 +64,7 @@ type RawRow = Readonly<{
 }>;
 
 const columns = `account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, reason, facts,
-  catalog_item_id, dimension_id, question_options, selected_options, product_id, seller_selection, form_evidence, raw_candidate, ignored, attempts, claim_generation, revision`;
+  catalog_item_id, dimension_id, question_options, selected_options, product_id, seller_selection, form_evidence, raw_candidate, seller_marked_slab, ignored, attempts, claim_generation, revision`;
 
 function toRow(row: RawRow): ChannelSkuLinkRow {
   return {
@@ -83,6 +85,7 @@ function toRow(row: RawRow): ChannelSkuLinkRow {
     sellerSelection: row.seller_selection ?? [],
     formEvidence: row.form_evidence,
     rawCandidate: row.raw_candidate,
+    sellerMarkedSlab: row.seller_marked_slab === true,
     ignored: row.ignored,
     attempts: Number(row.attempts),
     claimGeneration: Number(row.claim_generation),
@@ -119,8 +122,9 @@ function sortedSkuIds(skuIds: Iterable<string>): string[] {
 /**
  * Opens matching work for SKUs that are new or whose row evidence changed. An unchanged SKU keeps
  * its link, answers and attempt history, so each SKU is enriched once per distinct evidence.
- * A changed SKU drops the seller's earlier answers (they answered a different listing) but keeps
- * an explicit ignore, and retires any outstanding claim so an answer about earlier evidence can
+ * A changed SKU drops the seller's earlier answers (they answered a different listing) and every
+ * result derived from the earlier evidence, but keeps an explicit ignore and the seller's mark that
+ * the SKU is a slab (so it is asked about again, never defaulted to raw), and retires any outstanding claim so an answer about earlier evidence can
  * never land, even if the evidence later changes back. Creation and reopening hold the SKUs'
  * fences, so they wait for a stock commit that has gated on the same SKUs, and it for them.
  */
@@ -152,7 +156,8 @@ export async function openChannelSkuLinks(
          listing = EXCLUDED.listing,
          state = 'matching', reason = NULL, facts = NULL, catalog_item_id = NULL, dimension_id = NULL,
          question_options = '[]'::jsonb, selected_options = '[]'::jsonb, product_id = NULL,
-         seller_selection = '[]'::jsonb, attempts = 0, claim_generation = link.claim_generation + 1,
+         seller_selection = '[]'::jsonb, form_evidence = NULL, raw_candidate = NULL,
+         attempts = 0, claim_generation = link.claim_generation + 1,
          next_attempt_at = EXCLUDED.next_attempt_at, revision = link.revision + 1, updated_at = EXCLUDED.updated_at
        WHERE link.evidence_digest <> EXCLUDED.evidence_digest
        RETURNING sku_id`,
@@ -284,6 +289,8 @@ export async function writeChannelSkuResolution(
     write: ChannelSkuLinkWrite;
     sellerSelection?: readonly InventorySelectedOptionEntry[];
     claimGeneration?: number;
+    /** The seller answered this SKU's form with a slab; the mark is never cleared. */
+    markSlab?: boolean;
     now: string;
   }>,
 ): Promise<boolean> {
@@ -294,6 +301,7 @@ export async function writeChannelSkuResolution(
        selected_options = $9::jsonb, product_id = $10,
        seller_selection = COALESCE($11::jsonb, seller_selection),
        question_options = $14::jsonb, form_evidence = $15::jsonb, raw_candidate = $16::jsonb,
+       seller_marked_slab = seller_marked_slab OR $17::boolean,
        revision = revision + 1, updated_at = $12
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3
        AND ($13::bigint IS NULL OR (state = 'matching' AND claim_generation = $13::bigint))`,
@@ -314,6 +322,7 @@ export async function writeChannelSkuResolution(
       JSON.stringify(write.state === "needs-you" ? write.questionOptions : []),
       write.state === "matched" && write.formEvidence ? JSON.stringify(write.formEvidence) : null,
       write.state === "needs-you" && write.rawCandidate ? JSON.stringify(write.rawCandidate) : null,
+      input.markSlab === true,
     ],
   );
   return (result.rowCount ?? 0) === 1;
@@ -442,10 +451,23 @@ export async function setChannelSkuFormAssertion(
     const skuIds = sortedSkuIds(skus.rows.map((row) => row.sku_id));
     if (skuIds.length === 0) return { kind: "saved", revision, moved: 0 } as const;
     await lockChannelSkuFences(db, input.accountId, skuIds);
-    const evidence = nowRaw ? { assertion: input.assertion, assertedAt: input.now } : null;
-    let statement: string;
     if (affected === "held-on-form") {
-      statement = `UPDATE inventory_channel_sku_links SET
+      // Stock can change after a SKU was enriched, so a cached raw Product is never promoted
+      // without rechecking, under the fences, that nothing suggests this SKU is a slab.
+      const asked = await db.query(
+        `UPDATE inventory_channel_sku_links AS link SET
+           reason = 'choose-form', raw_candidate = NULL,
+           claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
+         WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
+           AND link.state = 'needs-you' AND link.reason = 'confirm-raw-listings'
+           AND (link.seller_marked_slab OR EXISTS (
+             SELECT 1 FROM inventory_items AS item
+             WHERE item.account_id = link.account_id AND item.catalog_catalog_item_id = link.catalog_item_id
+               AND item.graded_card IS NOT NULL AND item.total_quantity > 0))`,
+        [input.accountId, skuIds, input.now],
+      );
+      const promoted = await db.query(
+        `UPDATE inventory_channel_sku_links SET
          state = CASE WHEN raw_candidate IS NULL THEN 'matching' ELSE 'matched' END,
          reason = NULL,
          product_id = raw_candidate->>'productId',
@@ -461,32 +483,36 @@ export async function setChannelSkuFormAssertion(
          next_attempt_at = CASE WHEN raw_candidate IS NULL THEN $5::timestamptz ELSE next_attempt_at END,
          claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $5
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
-         AND state = 'needs-you' AND reason = 'confirm-raw-listings'`;
-    } else if (nowRaw) {
+         AND state = 'needs-you' AND reason = 'confirm-raw-listings'`,
+        [input.accountId, skuIds, input.assertion, input.now, input.now],
+      );
+      return { kind: "saved", revision, moved: (asked.rowCount ?? 0) + (promoted.rowCount ?? 0) } as const;
+    }
+    if (nowRaw) {
       // Raw stays the default; only the dated statement the evidence names changes.
-      statement = `UPDATE inventory_channel_sku_links SET
-         form_evidence = form_evidence || jsonb_build_object('assertion', $3::text, 'assertedAt', $4::text),
-         revision = revision + 1, updated_at = $5
-       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
-         AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`;
-    } else {
-      statement = `UPDATE inventory_channel_sku_links SET
+      const refreshed = await db.query(
+        `UPDATE inventory_channel_sku_links SET
+           form_evidence = form_evidence || jsonb_build_object('assertion', $3::text, 'assertedAt', $4::text),
+           revision = revision + 1, updated_at = $5
+         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+           AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`,
+        [input.accountId, skuIds, input.assertion, input.now, input.now],
+      );
+      return { kind: "saved", revision, moved: refreshed.rowCount ?? 0 } as const;
+    }
+    // Leaving a raw statement: every link it matched goes back on the question, keeping its raw Product.
+    const reopened = await db.query(
+      `UPDATE inventory_channel_sku_links SET
          state = 'needs-you', reason = 'confirm-raw-listings',
          raw_candidate = jsonb_build_object('productId', product_id, 'selectedOptions', selected_options),
          dimension_id = form_evidence->>'dimensionId', question_options = form_evidence->'optionIds',
          product_id = NULL, selected_options = '[]'::jsonb, form_evidence = NULL,
-         claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $5
+         claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $3
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
-         AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`;
-    }
-    const moved = await db.query(statement, [
-      input.accountId,
-      skuIds,
-      evidence?.assertion ?? null,
-      evidence?.assertedAt ?? null,
-      input.now,
-    ]);
-    return { kind: "saved", revision, moved: moved.rowCount ?? 0 } as const;
+         AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`,
+      [input.accountId, skuIds, input.now],
+    );
+    return { kind: "saved", revision, moved: reopened.rowCount ?? 0 } as const;
   });
 }
 

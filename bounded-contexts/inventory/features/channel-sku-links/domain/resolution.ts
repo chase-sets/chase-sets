@@ -39,8 +39,18 @@ export type ChannelSkuFormContext = Readonly<{
   assertedAt: string | null;
   /** Chase Sets already stocks a graded unit of this Catalog Item for the seller: this SKU may be a slab. */
   holdsGradedUnit: boolean;
+  /**
+   * The seller once marked this SKU as a slab. It outlives changed listing evidence, so the SKU is
+   * asked about again instead of defaulting to raw.
+   */
+  sellerMarkedSlab: boolean;
 }>;
-export const noFormEvidence: ChannelSkuFormContext = { assertion: null, assertedAt: null, holdsGradedUnit: false };
+export const noFormEvidence: ChannelSkuFormContext = {
+  assertion: null,
+  assertedAt: null,
+  holdsGradedUnit: false,
+  sellerMarkedSlab: false,
+};
 /** Why a matched link's form is what it is; kept on the link as its audit trail. */
 export type ChannelSkuFormEvidence =
   | Readonly<{ source: "seller-answer" }>
@@ -266,8 +276,9 @@ export function resolveChannelSku(
         formEvidence = { source: "seller-answer" };
         continue;
       }
-      // A graded unit already in stock is evidence this SKU may be a slab: ask about this SKU itself.
-      if (form.holdsGradedUnit) return ask(questionFor.form, dimension.dimensionId, optionIds);
+      // A graded unit already in stock, or the seller's own earlier mark, is evidence this SKU may be
+      // a slab: ask about this SKU itself, whatever the account-level statement says.
+      if (form.holdsGradedUnit || form.sellerMarkedSlab) return ask(questionFor.form, dimension.dimensionId, optionIds);
       const rawOption = dimension.allowedOptions.find(
         (option) => key(option.code) === "raw" && optionIds.includes(option.optionId),
       );
@@ -291,6 +302,7 @@ export function resolveChannelSku(
             assertion: "all-raw",
             assertedAt: "1970-01-01T00:00:00.000Z",
             holdsGradedUnit: false,
+            sellerMarkedSlab: false,
           })
         : null;
       return ask(
