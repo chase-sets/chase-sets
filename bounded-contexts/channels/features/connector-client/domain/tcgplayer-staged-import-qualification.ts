@@ -1,6 +1,8 @@
 import { closedRecord, connectorValue, utcInstant } from "./extension-records";
 import {
   decodeTcgplayerStagedImportFieldClassification,
+  tcgplayerStagedImportCandidateClassification,
+  type TcgplayerStagedImportField,
   type TcgplayerStagedImportFieldClassification,
 } from "./tcgplayer-staged-import-classification";
 
@@ -27,20 +29,50 @@ export type TcgplayerStagedImportQualification = Readonly<{
   hops: Readonly<Record<TcgplayerStagedImportHop, Readonly<{ maximumDurationMs: number }>>>;
   /** The only response each mutation hop may return to continue; anything else is outcome-unknown. */
   acknowledgement: Readonly<Record<TcgplayerStagedImportMutationHop, TcgplayerStagedImportAcknowledgement>>;
-  /** Where the initialize acknowledgement carries the staged upload continuation. */
-  continuation: Readonly<{ kind: "json-field"; field: string }>;
+  /** Where the initialize acknowledgement carries the staged upload continuation, and its value type. */
+  continuation: Readonly<{ kind: "json-field"; field: string; type: TcgplayerStagedImportContinuationType }>;
   /** The Staged export header pinned at capture. A different header is a changed contract. */
   readbackHeader: readonly string[];
 }>;
 
 export type TcgplayerStagedImportHop = "priorRead" | "initialize" | "upload" | "finalize" | "finalRead";
 export type TcgplayerStagedImportMutationHop = "initialize" | "upload" | "finalize";
+export type TcgplayerStagedImportContinuationType = "positive-integer" | "uuid" | "url-safe-token";
+/** A positive acknowledgement field holds exactly one observed value; a variable value cannot be admitted. */
+export type TcgplayerStagedImportAcknowledgementValue =
+  | Readonly<{ kind: "literal"; value: true | false | null }>
+  | Readonly<{ kind: "empty-array" }>
+  | Readonly<{ kind: "empty-string" }>
+  | Readonly<{ kind: "continuation" }>;
+/**
+ * The bounded positive acknowledgement: one status, a JSON object of at most maxBytes whose top-level
+ * keys are exactly these fields, each holding its observed value. An error body (for example a false
+ * success flag or a non-empty error list) never matches, even with the same status and MIME type.
+ */
 export type TcgplayerStagedImportAcknowledgement = Readonly<{
   status: number;
-  contentType: "application/json" | "text/html" | "text/plain";
+  contentType: "application/json";
+  maxBytes: number;
+  fields: readonly Readonly<{ key: string; value: TcgplayerStagedImportAcknowledgementValue }>[];
 }>;
 
 export const tcgplayerStagedImportGrammarVersion = "TcgplayerStagedImportGrammar/v1";
+export const tcgplayerStagedImportAcknowledgementMaxBytes = 65_536;
+/** Longest continuation any admitted type can carry; request sizes are checked with it before any write. */
+export const tcgplayerStagedImportContinuationMaxLength = 128;
+
+/**
+ * The exact form-field mapping grammar v1 admits. The founder session must observe these keys with
+ * these classes, in this order; anything else (an unknown key, a different source column or an
+ * invented constant) needs a new grammar version in its own reviewed change.
+ */
+export const tcgplayerStagedImportAdmittedFieldMapping: Readonly<
+  Record<TcgplayerStagedImportMutationHop, readonly TcgplayerStagedImportField[]>
+> = Object.freeze({
+  initialize: tcgplayerStagedImportCandidateClassification.initialize,
+  upload: tcgplayerStagedImportCandidateClassification.upload,
+  finalize: tcgplayerStagedImportCandidateClassification.finalize,
+});
 
 /** Fixed worker-origin authority paths; a different path needs a new grammar version. */
 export const tcgplayerStagedImportAuthority = Object.freeze({
@@ -65,6 +97,8 @@ export class TcgplayerStagedImportQualificationError extends Error {
       | "founder-session-required"
       | "grammar-version-changed"
       | "initialize-depends-on-continuation"
+      | "field-mapping-changed"
+      | "injected-qualification-refused"
       | "readback-header-unusable",
   ) {
     super(`staged-import-qualification-${code}`);
@@ -73,7 +107,7 @@ export class TcgplayerStagedImportQualificationError extends Error {
 
 const hops: readonly TcgplayerStagedImportHop[] = ["priorRead", "initialize", "upload", "finalize", "finalRead"];
 const mutationHops: readonly TcgplayerStagedImportMutationHop[] = ["initialize", "upload", "finalize"];
-const contentTypes = new Set(["application/json", "text/html", "text/plain"]);
+const continuationTypes = new Set(["positive-integer", "uuid", "url-safe-token"]);
 const requiredReadbackColumns = ["TCGplayer Id", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"];
 
 function invalid(): never {
@@ -94,6 +128,61 @@ function text(value: unknown, max = 256): string {
   } catch {
     return invalid();
   }
+}
+
+function decodeAcknowledgementValue(value: unknown): TcgplayerStagedImportAcknowledgementValue {
+  const kind = (value as { kind?: unknown } | null)?.kind;
+  if (kind === "literal") {
+    const row = record(value, ["kind", "value"]);
+    if (row.value !== true && row.value !== false && row.value !== null) invalid();
+    return Object.freeze({ kind: "literal", value: row.value as true | false | null });
+  }
+  if (kind === "empty-array" || kind === "empty-string" || kind === "continuation") {
+    record(value, ["kind"]);
+    return Object.freeze({ kind });
+  }
+  return invalid();
+}
+
+function decodeAcknowledgement(input: unknown, continuationField: string | null): TcgplayerStagedImportAcknowledgement {
+  const value = record(input, ["status", "contentType", "maxBytes", "fields"]);
+  if (
+    typeof value.status !== "number" ||
+    !Number.isSafeInteger(value.status) ||
+    value.status < 200 ||
+    value.status > 299 ||
+    value.status === 204 ||
+    value.status === 205 ||
+    value.contentType !== "application/json" ||
+    typeof value.maxBytes !== "number" ||
+    !Number.isSafeInteger(value.maxBytes) ||
+    value.maxBytes < 2 ||
+    value.maxBytes > tcgplayerStagedImportAcknowledgementMaxBytes ||
+    !Array.isArray(value.fields) ||
+    value.fields.length < 1 ||
+    value.fields.length > 16
+  )
+    invalid();
+  const keys = new Set<string>();
+  const fields = (value.fields as unknown[]).map((candidate) => {
+    const row = record(candidate, ["key", "value"]);
+    const key = text(row.key, 128);
+    if (keys.has(key)) invalid();
+    keys.add(key);
+    return Object.freeze({ key, value: decodeAcknowledgementValue(row.value) });
+  });
+  // Initialize carries the continuation exactly once, in the qualified field; no other hop carries one.
+  const carriers = fields.filter((item) => item.value.kind === "continuation");
+  if (
+    continuationField === null ? carriers.length !== 0 : carriers.length !== 1 || carriers[0]!.key !== continuationField
+  )
+    invalid();
+  return Object.freeze({
+    status: value.status,
+    contentType: "application/json",
+    maxBytes: value.maxBytes,
+    fields: Object.freeze(fields),
+  });
 }
 
 /** Decode the closed qualification. Candidate, partial or hand-widened records never decode. */
@@ -135,6 +224,12 @@ export function decodeTcgplayerStagedImportQualification(input: unknown): Tcgpla
     )
   )
     throw new TcgplayerStagedImportQualificationError("initialize-depends-on-continuation");
+  if (
+    mutationHops.some(
+      (hop) => JSON.stringify(classification[hop]) !== JSON.stringify(tcgplayerStagedImportAdmittedFieldMapping[hop]),
+    )
+  )
+    throw new TcgplayerStagedImportQualificationError("field-mapping-changed");
   const hopRow = record(row.hops, hops);
   const decodedHops = Object.fromEntries(
     hops.map((hop) => {
@@ -145,26 +240,14 @@ export function decodeTcgplayerStagedImportQualification(input: unknown): Tcgpla
       return [hop, Object.freeze({ maximumDurationMs: duration })];
     }),
   ) as Record<TcgplayerStagedImportHop, Readonly<{ maximumDurationMs: number }>>;
+  const continuation = record(row.continuation, ["kind", "field", "type"]);
+  if (continuation.kind !== "json-field" || !continuationTypes.has(continuation.type as string)) invalid();
+  const field = text(continuation.field, 128);
+  const continuationType = continuation.type as TcgplayerStagedImportContinuationType;
   const ackRow = record(row.acknowledgement, mutationHops);
   const acknowledgement = Object.fromEntries(
-    mutationHops.map((hop) => {
-      const value = record(ackRow[hop], ["status", "contentType"]);
-      if (
-        typeof value.status !== "number" ||
-        !Number.isSafeInteger(value.status) ||
-        value.status < 200 ||
-        value.status > 299 ||
-        typeof value.contentType !== "string" ||
-        !contentTypes.has(value.contentType)
-      )
-        invalid();
-      return [hop, Object.freeze({ status: value.status, contentType: value.contentType })];
-    }),
+    mutationHops.map((hop) => [hop, decodeAcknowledgement(ackRow[hop], hop === "initialize" ? field : null)]),
   ) as Record<TcgplayerStagedImportMutationHop, TcgplayerStagedImportAcknowledgement>;
-  if (acknowledgement.initialize.contentType !== "application/json") invalid();
-  const continuation = record(row.continuation, ["kind", "field"]);
-  if (continuation.kind !== "json-field") invalid();
-  const field = text(continuation.field, 128);
   if (!Array.isArray(row.readbackHeader) || row.readbackHeader.length < 1 || row.readbackHeader.length > 64)
     throw new TcgplayerStagedImportQualificationError("readback-header-unusable");
   const header = row.readbackHeader.map((column) => {
@@ -184,7 +267,7 @@ export function decodeTcgplayerStagedImportQualification(input: unknown): Tcgpla
     classification,
     hops: Object.freeze(decodedHops),
     acknowledgement: Object.freeze(acknowledgement),
-    continuation: Object.freeze({ kind: "json-field", field }),
+    continuation: Object.freeze({ kind: "json-field", field, type: continuationType }),
     readbackHeader: Object.freeze(header),
   });
 }

@@ -17,7 +17,8 @@ const browserPackage =
   /(?:^|\/)(?:(?:app-)?tcgplayer-(?:connector|operator)-extension|order-(?:authority|detection-pagination)-probe)(?:\/|$)/i;
 const browserModule =
   /(?:^|\/)(?:tcgplayer-set-name-endpoint|live-export-authority|tcgplayer-live-export-executor|tcgplayer-staged-import-(?:qualification|executor)|history-read)(?:\.[cm]?[jt]sx?)?$/i;
-const browserSymbol = /\b(?:createTcgplayerLiveExportExecutor|liveExportAuthorityUrl|tcgplayerLiveExportAuthority)\b/;
+const browserSymbol =
+  /\b(?:createTcgplayerLiveExportExecutor|liveExportAuthorityUrl|tcgplayerLiveExportAuthority|createTcgplayerStagedImportExecutor|recordedTcgplayerStagedImportQualification|tcgplayerStagedImportAuthority)\b/;
 const jsFile = /\.[cm]?[jt]sx?$/i;
 const outboundCall =
   /(?:^|\.)(?:fetch|fetcher|fetchEndpoint)$|^(?:axios|http|https|undici|child_process)(?:\.(?:request|get|post|put|send|connect|exec|execFile|spawn))?$/;

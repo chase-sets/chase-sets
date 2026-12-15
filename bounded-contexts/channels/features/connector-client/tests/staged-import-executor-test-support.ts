@@ -19,6 +19,11 @@ export const header = [...tcgplayerLiveExportHeader];
 export const privateSentinel = "private-sentinel-title";
 export const continuationSentinel = "continuation-sentinel-4711";
 
+const success = { key: "success", value: { kind: "literal", value: true } };
+const noErrors = { key: "errors", value: { kind: "empty-array" } };
+/** The positive acknowledgement body the stand-in returns for upload and finalize. */
+export const positiveAcknowledgement = JSON.stringify({ success: true, errors: [] });
+
 /** A founder-session record shaped exactly like the one the qualification window must produce. */
 export function syntheticQualification(overrides: Record<string, unknown> = {}) {
   return {
@@ -37,11 +42,16 @@ export function syntheticQualification(overrides: Record<string, unknown> = {}) 
       finalRead: { maximumDurationMs: 30_000 },
     },
     acknowledgement: {
-      initialize: { status: 200, contentType: "application/json" },
-      upload: { status: 200, contentType: "application/json" },
-      finalize: { status: 200, contentType: "application/json" },
+      initialize: {
+        status: 200,
+        contentType: "application/json",
+        maxBytes: 4096,
+        fields: [success, { key: "stagedPricingUploadId", value: { kind: "continuation" } }, noErrors],
+      },
+      upload: { status: 200, contentType: "application/json", maxBytes: 4096, fields: [success, noErrors] },
+      finalize: { status: 200, contentType: "application/json", maxBytes: 4096, fields: [success, noErrors] },
     },
-    continuation: { kind: "json-field", field: "stagedPricingUploadId" },
+    continuation: { kind: "json-field", field: "stagedPricingUploadId", type: "url-safe-token" },
     readbackHeader: header,
     ...overrides,
   };
@@ -82,9 +92,16 @@ export function standInProvider() {
     /** Mutate the staged state when the nth read (1-based) is about to be served. */
     beforeRead: new Map<number, (rows: Row[]) => void>(),
     readStatus: new Map<number, number>(),
-    initialize: { status: 200, body: JSON.stringify({ stagedPricingUploadId: continuationSentinel }) },
+    initialize: {
+      status: 200,
+      body: JSON.stringify({ success: true, stagedPricingUploadId: continuationSentinel, errors: [] }),
+    },
     uploadStatus: 200,
+    uploadBody: positiveAcknowledgement,
     dropUpload: false,
+    finalizeStatus: 200,
+    finalizeBody: positiveAcknowledgement,
+    dropFinalize: false,
     applyOnFinalize: true,
     finalized: 0,
   };
@@ -124,12 +141,16 @@ export function standInProvider() {
         return;
       }
       state.uploads.push(form);
-      json(res, state.uploadStatus, "{}");
+      json(res, state.uploadStatus, state.uploadBody);
       return;
     }
     if (req.method === "POST" && path === "/admin/pricing/finalizeexportcsv") {
       state.finalized += 1;
-      if (state.applyOnFinalize)
+      if (state.dropFinalize) {
+        req.socket.destroy();
+        return;
+      }
+      if (state.applyOnFinalize && state.finalizeStatus === 200)
         for (const upload of state.uploads)
           for (let index = 0; upload.has(`data[${index}][Id]`); index += 1) {
             const target = state.rows.find((item) => item["TCGplayer Id"] === upload.get(`data[${index}][Id]`));
@@ -139,7 +160,7 @@ export function standInProvider() {
             target["Add to Quantity"] = String(delta);
             target["TCG Marketplace Price"] = upload.get(`data[${index}][MyPrice]`) ?? "";
           }
-      json(res, 200, "{}");
+      json(res, state.finalizeStatus, state.finalizeBody);
       return;
     }
     res.writeHead(404);
@@ -248,6 +269,8 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     /** Reads (1-based) whose completeness discriminator is withheld. */
     withholdProof: new Set<number>(),
     beforeSend: new Map<string, () => void>(),
+    /** Replace the nth provider response (1-based, counting the basis read) without contacting the stand-in. */
+    respond: new Map<number, () => Response>(),
   };
   let proofReads = 0;
   const decisions: TcgplayerStagedImportBracketDecision[] = [];
@@ -282,7 +305,8 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
       providerRequests.push(req.clone());
       const path = new URL(req.url).pathname;
       settings.beforeSend.get(path)?.();
-      return fetch(req);
+      const replacement = settings.respond.get(providerRequests.length);
+      return replacement ? replacement() : fetch(req);
     }
     if (new URL(req.url).searchParams.has("basis")) {
       const dispatch = await (await f.request(req)).json();

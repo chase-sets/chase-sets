@@ -1,5 +1,5 @@
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
-import { connectorValue } from "./extension-records";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import {
   refuse,
   type ConnectorExecutor,
@@ -8,12 +8,21 @@ import {
   type OperationUnit,
 } from "./operation-protocol";
 import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
-import { stagedImportMembershipDigest, type StagedImportSend } from "./staged-import-dispatch";
+import {
+  boundedResponseBody,
+  StagedImportResponseOverflowError,
+  stagedImportMembershipDigest,
+  type StagedImportSend,
+} from "./staged-import-dispatch";
 import type { StagedImportCapturePlan } from "./staged-import-fit";
 import { buildTcgplayerStagedImportEnvelope } from "./tcgplayer-staged-import-envelope";
 import {
   decodeTcgplayerStagedImportQualification,
+  recordedTcgplayerStagedImportQualification,
   tcgplayerStagedImportAuthority as authority,
+  tcgplayerStagedImportContinuationMaxLength,
+  TcgplayerStagedImportQualificationError,
+  type TcgplayerStagedImportAcknowledgement,
   type TcgplayerStagedImportHop,
   type TcgplayerStagedImportMutationHop,
   type TcgplayerStagedImportQualification,
@@ -25,6 +34,7 @@ import {
   tcgplayerStagedImportReadbackLimits as limits,
   type TcgplayerStagedImportReadback,
   type TcgplayerStagedImportReadbackMember,
+  type TcgplayerStagedImportReadbackRow,
   type TcgplayerStagedImportReadbackVerdict,
 } from "./tcgplayer-staged-import-readback-verdict";
 
@@ -65,8 +75,11 @@ export type TcgplayerStagedImportBracketDecision =
 
 export type TcgplayerStagedImportExecutorPorts = Pick<ConnectorExecutorPorts, "clock"> &
   Readonly<{
-    /** The recorded founder-session qualification; null or anything partial refuses construction. */
-    qualification: unknown;
+    /**
+     * Loopback harnesses only. The qualified host always uses the reviewed recorded qualification,
+     * and supplying any other record for it refuses construction.
+     */
+    qualification?: unknown;
     /** Seller binding, pinned header and completeness discriminator for every Staged read. */
     basis: StagedBasisReader;
     /** Maps the decision to the reservation's journaled result (server run binding). */
@@ -76,6 +89,7 @@ export type TcgplayerStagedImportExecutorPorts = Pick<ConnectorExecutorPorts, "c
   }>;
 
 const hopOrder: readonly TcgplayerStagedImportHop[] = ["priorRead", "initialize", "upload", "finalize", "finalRead"];
+const mutationHops: readonly TcgplayerStagedImportMutationHop[] = ["initialize", "upload", "finalize"];
 const mutationPaths: Readonly<Record<TcgplayerStagedImportMutationHop, string>> = {
   initialize: authority.initializePath,
   upload: authority.uploadPath,
@@ -85,12 +99,25 @@ const mutationPaths: Readonly<Record<TcgplayerStagedImportMutationHop, string>> 
 const platformReadMs = 15_000;
 const parsingMs = 5_000;
 const reportMs = 15_000;
-const acknowledgementMaxBytes = 65_536;
-const continuationPlaceholder = "staged-continuation-unavailable";
+// Encoded form-body ceilings, checked against the longest admitted continuation before any write.
+export const tcgplayerStagedImportRequestMaxBytes: Readonly<Record<TcgplayerStagedImportMutationHop, number>> =
+  Object.freeze({ initialize: 8_192, upload: 1_048_576, finalize: 8_192 });
+const continuationPlaceholder = "x".repeat(tcgplayerStagedImportContinuationMaxLength);
+const liveOrigin = `https://${authority.host}`;
+const encoder = new TextEncoder();
+// Provider-computed market columns are not seller references and may move between reads.
+const marketColumns = new Set([
+  "TCG Market Price",
+  "TCG Direct Low",
+  "TCG Low Price With Shipping",
+  "TCG Low Price",
+  "Photo URL",
+]);
+const composedColumns = new Set(["Add to Quantity", "TCG Marketplace Price"]);
 
 export const stagedImportRequestId = (hop: TcgplayerStagedImportHop) => `staged-${hop}`;
 
-function providerOrigin(origin = `https://${authority.host}`): string {
+function providerOrigin(origin = liveOrigin): string {
   const url = new URL(origin);
   if (
     url.origin !== origin ||
@@ -105,6 +132,63 @@ function providerOrigin(origin = `https://${authority.host}`): string {
 
 function unknown(): never {
   throw new StagedImportDispatchError("staged-import-outcome-unknown");
+}
+
+/** The qualified host runs only on the reviewed recorded record; injection is for loopback harnesses. */
+function qualificationFor(origin: string, injected: unknown): TcgplayerStagedImportQualification {
+  if (origin !== liveOrigin) return decodeTcgplayerStagedImportQualification(injected);
+  if (injected !== undefined) throw new TcgplayerStagedImportQualificationError("injected-qualification-refused");
+  return decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification);
+}
+
+function priceMinor(value: string | undefined): number | null {
+  if (value === undefined || !/^\d+(?:\.\d{1,2})?$/.test(value)) return null;
+  const [whole, fraction = ""] = value.split(".");
+  const result = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(result) ? result : null;
+}
+
+/**
+ * Every member, satisfied or composed, must still match the composition basis in the prior read:
+ * the listing identity (SKU and condition), quantity, pending delta and price, and for a composed
+ * member every seller reference column the upload repeats. Anything else is a changed basis.
+ */
+function basisStillHolds(
+  rows: readonly TcgplayerStagedImportReadbackRow[],
+  run: StagedBasisRun,
+  referenceColumns: readonly string[],
+): boolean {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return run.members.every((member) => {
+    const row = byId.get(member.externalKey.replace(/^product:/, ""));
+    if (!row) return false;
+    const columns: Readonly<Record<string, string>> = { ...row.marketColumns, ...row.sellerColumns };
+    if (
+      tcgplayerExternalListingId(member.externalKey, columns.Condition || null) !== member.externalListingId ||
+      columns["Total Quantity"] !== String(member.basisTotalQuantity) ||
+      columns["Add to Quantity"] !== "0" ||
+      priceMinor(columns["TCG Marketplace Price"]) !== member.basisPriceAmountMinor
+    )
+      return false;
+    const composed = member.csvRow;
+    if (!composed) return true;
+    const sellerKeys = (record: Readonly<Record<string, string>>) =>
+      Object.keys(record).filter((key) => !marketColumns.has(key) && !composedColumns.has(key));
+    const keys = new Set([...sellerKeys(row.sellerColumns), ...sellerKeys(composed), ...referenceColumns]);
+    for (const key of keys) if (columns[key] !== composed[key]) return false;
+    return true;
+  });
+}
+
+function continuationValue(value: unknown, type: TcgplayerStagedImportQualification["continuation"]["type"]) {
+  if (type === "positive-integer") {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return String(value);
+    return typeof value === "string" && /^[1-9]\d{0,15}$/.test(value) ? value : null;
+  }
+  if (typeof value !== "string") return null;
+  if (type === "uuid")
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value : null;
+  return /^[A-Za-z0-9_-]+$/.test(value) && value.length <= tcgplayerStagedImportContinuationMaxLength ? value : null;
 }
 
 function readbackMembers(run: StagedBasisRun): TcgplayerStagedImportReadbackMember[] {
@@ -125,21 +209,73 @@ function readbackMembers(run: StagedBasisRun): TcgplayerStagedImportReadbackMemb
   );
 }
 
-function acknowledged(response: Response, expected: TcgplayerStagedImportQualification["acknowledgement"]["upload"]) {
+/**
+ * Accepts only the qualified positive acknowledgement: its status, a JSON object within its byte
+ * bound, exactly its top-level keys, each holding the observed value. Returns the continuation when
+ * the hop carries one. Anything else, including an error body with the same status, is unknown.
+ */
+async function acknowledge(
+  response: Response,
+  expected: TcgplayerStagedImportAcknowledgement,
+  continuationType: TcgplayerStagedImportQualification["continuation"]["type"],
+): Promise<string | null> {
   const type = (response.headers.get("content-type") ?? "").toLowerCase();
-  return (
-    response.status === expected.status &&
-    (type === expected.contentType || type.startsWith(`${expected.contentType};`))
-  );
+  if (
+    response.status !== expected.status ||
+    !(type === expected.contentType || type.startsWith(`${expected.contentType};`))
+  ) {
+    await response.body?.cancel().catch(() => {});
+    return unknown();
+  }
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await boundedResponseBody(response, expected.maxBytes);
+  } catch {
+    return unknown();
+  }
+  if (!bytes) return unknown();
+  try {
+    let body: unknown;
+    try {
+      body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      return unknown();
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return unknown();
+    const record = body as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length !== expected.fields.length) return unknown();
+    let continuation: string | null = null;
+    for (const field of expected.fields) {
+      if (!Object.hasOwn(record, field.key)) return unknown();
+      const value = record[field.key];
+      const spec = field.value;
+      if (spec.kind === "literal" && value !== spec.value) return unknown();
+      if (spec.kind === "empty-array" && !(Array.isArray(value) && value.length === 0)) return unknown();
+      if (spec.kind === "empty-string" && value !== "") return unknown();
+      if (spec.kind === "continuation") {
+        continuation = continuationValue(value, continuationType);
+        if (continuation === null) return unknown();
+      }
+    }
+    return continuation;
+  } finally {
+    bytes.fill(0);
+  }
 }
+
+const encodedBytes = (body: string) => encoder.encode(body).byteLength;
 
 /**
  * One reservation, one bracket: prior read, initialize, upload, finalize, final read, each through
  * the coordinator's floor-paced send. Applied status comes only from complete, matching readback.
  */
 export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImportExecutorPorts): ConnectorExecutor {
-  const qualification = decodeTcgplayerStagedImportQualification(ports.qualification);
   const origin = providerOrigin(ports.providerOrigin);
+  const qualification = qualificationFor(origin, ports.qualification);
+  const referenceColumns = qualification.classification.upload.flatMap((field) =>
+    field.class.kind === "verbatim-reference-column" ? [field.class.column] : [],
+  );
   const prepared = new Map<string, Readonly<{ run: StagedBasisRun; fileName: string; initialize: string }>>();
 
   const request = (path: string, body?: string) =>
@@ -176,9 +312,15 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
     if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1)
       return { kind: "refused", reason: "incomplete-readback" };
     if (proof.expectedRows > limits.maxRows) return { kind: "refused", reason: "overflow-readback" };
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    let bytes: Uint8Array | null;
     try {
-      if (bytes.byteLength > limits.maxBytes) return { kind: "refused", reason: "overflow-readback" };
+      bytes = await boundedResponseBody(response, limits.maxBytes);
+    } catch (error) {
+      if (error instanceof StagedImportResponseOverflowError) return { kind: "refused", reason: "overflow-readback" };
+      return { kind: "refused", reason: "incomplete-readback" };
+    }
+    if (!bytes) return { kind: "refused", reason: "overflow-readback" };
+    try {
       let parsed: TcgplayerStagedImportReadback;
       try {
         parsed = parseTcgplayerStagedImportReadback(new TextDecoder("utf-8", { fatal: true }).decode(bytes), {
@@ -196,31 +338,6 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       };
     } finally {
       // Custody: no raw Staged bytes outlive the read.
-      bytes.fill(0);
-    }
-  }
-
-  async function continuation(response: Response): Promise<string> {
-    if (!acknowledged(response, qualification.acknowledgement.initialize)) unknown();
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    try {
-      if (bytes.byteLength > acknowledgementMaxBytes) unknown();
-      let body: unknown;
-      try {
-        body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-      } catch {
-        return unknown();
-      }
-      if (!body || typeof body !== "object" || Array.isArray(body)) unknown();
-      const value = (body as Record<string, unknown>)[qualification.continuation.field];
-      const id =
-        typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? String(value) : (value as unknown);
-      try {
-        return connectorValue(id);
-      } catch {
-        return unknown();
-      }
-    } finally {
       bytes.fill(0);
     }
   }
@@ -252,11 +369,15 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       if (run.composedRows.length) {
         try {
           if (run.composedRows.length > 500) throw new Error("unfit");
-          initialize = buildTcgplayerStagedImportEnvelope({
+          // Sized with the longest admitted continuation, so the real bodies can only be smaller or equal.
+          const envelope = buildTcgplayerStagedImportEnvelope({
             classification: qualification.classification,
             composedRows: run.composedRows,
             continuation: { stagedPricingUploadId: continuationPlaceholder, batchFileName: fileName },
-          }).initialize;
+          });
+          if (mutationHops.some((hop) => encodedBytes(envelope[hop]) > tcgplayerStagedImportRequestMaxBytes[hop]))
+            throw new Error("unfit");
+          initialize = envelope.initialize;
         } catch {
           return {
             ready: false,
@@ -317,23 +438,35 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
           reason: preflight.kind === "basis-diverged" ? "basis-diverged" : preflight.reason,
           counts: preflight.counts,
         });
+      if (!basisStillHolds(prior.readback.rows, run, referenceColumns))
+        return ports.settle(unit, run, {
+          kind: "refused-before-mutation",
+          reason: "basis-diverged",
+          counts: preflight.counts,
+        });
 
       const uploadAttemptedAt = new Date(ports.clock.now()).toISOString();
       if (entry.initialize.includes(continuationPlaceholder)) unknown();
-      const stagedPricingUploadId = await continuation(
+      const stagedPricingUploadId = await acknowledge(
         await staged.send(stagedImportRequestId("initialize"), request(mutationPaths.initialize, entry.initialize)),
+        qualification.acknowledgement.initialize,
+        qualification.continuation.type,
       );
+      if (stagedPricingUploadId === null) unknown();
       const envelope = buildTcgplayerStagedImportEnvelope({
         classification: qualification.classification,
         composedRows: run.composedRows,
         continuation: { stagedPricingUploadId, batchFileName: fileName },
       });
-      if (envelope.initialize !== entry.initialize) unknown();
+      if (
+        envelope.initialize !== entry.initialize ||
+        mutationHops.some((hop) => encodedBytes(envelope[hop]) > tcgplayerStagedImportRequestMaxBytes[hop])
+      )
+        unknown();
       for (const hop of ["upload", "finalize"] as const) {
         const response = await staged.send(stagedImportRequestId(hop), request(mutationPaths[hop], envelope[hop]));
-        await response.body?.cancel().catch(() => {});
         // An acknowledgement only permits the next hop; it is never proof that rows were staged.
-        if (!acknowledged(response, qualification.acknowledgement[hop])) unknown();
+        await acknowledge(response, qualification.acknowledgement[hop], qualification.continuation.type);
       }
 
       const counts = { preRows: prior.readback.rows.length, postRows: 0, members: members.length };

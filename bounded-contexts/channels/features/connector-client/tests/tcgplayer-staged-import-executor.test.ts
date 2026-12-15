@@ -9,6 +9,7 @@ import {
   continuationSentinel,
   executorFixture,
   header,
+  positiveAcknowledgement,
   privateSentinel,
   standInProvider,
   syntheticQualification,
@@ -43,14 +44,41 @@ async function journalText(f: Awaited<ReturnType<typeof executorFixture>>) {
 
 describe("staged-import qualification gate", () => {
   const basis = { url: "http://127.0.0.1:1/basis", inspect: () => null };
+  const loopback = "http://127.0.0.1:1";
   const build = (qualification: unknown) =>
-    createTcgplayerStagedImportExecutor({ qualification, basis, clock: { now: Date.now }, settle: syntheticSettle });
+    createTcgplayerStagedImportExecutor({
+      qualification,
+      basis,
+      clock: { now: Date.now },
+      settle: syntheticSettle,
+      providerOrigin: loopback,
+    });
+  const withAck = (hop: "initialize" | "upload" | "finalize", ack: unknown) => ({
+    acknowledgement: { ...syntheticQualification().acknowledgement, [hop]: ack },
+  });
+  const withUpload = (upload: unknown) => ({
+    classification: { ...syntheticQualification().classification, upload },
+  });
+  const ack = syntheticQualification().acknowledgement;
 
   it("has no recorded qualification, so no seller extension can build the executor", () => {
     expect(recordedTcgplayerStagedImportQualification).toBeNull();
-    expect(() => build(recordedTcgplayerStagedImportQualification)).toThrow(
-      "staged-import-qualification-qualification-unrecorded",
-    );
+    expect(() =>
+      createTcgplayerStagedImportExecutor({ basis, clock: { now: Date.now }, settle: syntheticSettle }),
+    ).toThrow("staged-import-qualification-qualification-unrecorded");
+  });
+
+  it("never lets a supplied record stand in for the recorded one on the qualified host", () => {
+    for (const providerOrigin of [undefined, "https://store.tcgplayer.com"])
+      expect(() =>
+        createTcgplayerStagedImportExecutor({
+          qualification: syntheticQualification(),
+          basis,
+          clock: { now: Date.now },
+          settle: syntheticSettle,
+          providerOrigin,
+        }),
+      ).toThrow("staged-import-qualification-injected-qualification-refused");
   });
 
   it.each([
@@ -68,25 +96,60 @@ describe("staged-import qualification gate", () => {
       { hops: { ...syntheticQualification().hops, upload: { maximumDurationMs: 600_001 } } },
       "invalid-record",
     ],
+    ["a non-2xx acknowledgement", withAck("upload", { ...ack.upload, status: 302 }), "invalid-record"],
     [
-      "a non-2xx acknowledgement",
-      {
-        acknowledgement: {
-          ...syntheticQualification().acknowledgement,
-          upload: { status: 302, contentType: "text/html" },
-        },
-      },
+      "a non-JSON acknowledgement",
+      withAck("finalize", { ...ack.finalize, contentType: "text/html" }),
+      "invalid-record",
+    ],
+    ["an acknowledgement without fields", withAck("upload", { ...ack.upload, fields: [] }), "invalid-record"],
+    ["an unbounded acknowledgement", withAck("upload", { ...ack.upload, maxBytes: 65_537 }), "invalid-record"],
+    [
+      "an acknowledgement field with a variable value",
+      withAck("upload", { ...ack.upload, fields: [{ key: "message", value: { kind: "any-string" } }] }),
       "invalid-record",
     ],
     [
-      "a non-JSON initialize acknowledgement",
-      {
-        acknowledgement: {
-          ...syntheticQualification().acknowledgement,
-          initialize: { status: 200, contentType: "text/html" },
-        },
-      },
+      "a continuation outside initialize",
+      withAck("finalize", {
+        ...ack.finalize,
+        fields: [...ack.finalize.fields, { key: "stagedPricingUploadId", value: { kind: "continuation" } }],
+      }),
       "invalid-record",
+    ],
+    [
+      "an initialize acknowledgement without the continuation",
+      withAck("initialize", { ...ack.initialize, fields: ack.upload.fields }),
+      "invalid-record",
+    ],
+    [
+      "a continuation without a value type",
+      { continuation: { kind: "json-field", field: "stagedPricingUploadId" } },
+      "invalid-record",
+    ],
+    [
+      "an upload grammar of one invented constant",
+      withUpload([{ key: "data[n][Id]", class: { kind: "closed-constant", value: "1" } }]),
+      "field-mapping-changed",
+    ],
+    [
+      "an upload grammar with an extra field",
+      withUpload([
+        ...syntheticQualification().classification.upload,
+        { key: "data[n][Language]", class: { kind: "verbatim-reference-column", column: "Title" } },
+      ]),
+      "field-mapping-changed",
+    ],
+    [
+      "an upload grammar that reads a different column",
+      withUpload(
+        syntheticQualification().classification.upload.map((field) =>
+          field.key === "data[n][Id]"
+            ? { key: field.key, class: { kind: "verbatim-reference-column", column: "Number" } }
+            : field,
+        ),
+      ),
+      "field-mapping-changed",
     ],
     ["a malformed capture digest", { captureDigest: "not-a-digest" }, "invalid-record"],
     ["a local-time recordedAt", { recordedAt: "2026-12-15T00:00:00" }, "invalid-record"],
@@ -129,9 +192,10 @@ describe("staged-import qualification gate", () => {
   it("decodes a complete founder-session record", () => {
     expect(decodeTcgplayerStagedImportQualification(syntheticQualification())).toMatchObject({
       source: "founder-session",
-      continuation: { kind: "json-field", field: "stagedPricingUploadId" },
+      continuation: { kind: "json-field", field: "stagedPricingUploadId", type: "url-safe-token" },
       readbackHeader: header,
     });
+    expect(() => build(syntheticQualification())).not.toThrow();
   });
 });
 
@@ -203,6 +267,21 @@ describe("bracketed staged import through the real coordinator", () => {
     ],
     ["a signed-out prior read", (p: typeof provider) => p.state.readStatus.set(2, 401), "sign-in"],
     ["an unavailable prior read", (p: typeof provider) => p.state.readStatus.set(2, 503), "authority-unavailable"],
+    [
+      "a satisfied member whose quantity moved after composition",
+      (p: typeof provider) => p.state.beforeRead.set(2, (rows) => (rows[1]!["Total Quantity"] = "42")),
+      "basis-diverged",
+    ],
+    [
+      "a composed member whose condition changed after composition",
+      (p: typeof provider) => p.state.beforeRead.set(2, (rows) => (rows[0]!.Condition = "Damaged")),
+      "basis-diverged",
+    ],
+    [
+      "a composed member whose product reference changed after composition",
+      (p: typeof provider) => p.state.beforeRead.set(2, (rows) => (rows[0]!["Product Name"] = "Other Product")),
+      "basis-diverged",
+    ],
   ])("refuses %s before any write", async (_label, arrange, reason) => {
     arrange(provider);
     const f = await executorFixture(origin, provider);
@@ -293,11 +372,69 @@ describe("bracketed staged import through the real coordinator", () => {
       () => (provider.state.uploadStatus = 202),
       ["POST /admin/pricing/initializeexportcsv", "POST /admin/pricing/uploadexportcsv"],
     ],
+    [
+      "an initialize error body with the qualified status",
+      () =>
+        (provider.state.initialize = {
+          status: 200,
+          body: JSON.stringify({ success: false, stagedPricingUploadId: continuationSentinel, errors: ["Invalid"] }),
+        }),
+      ["POST /admin/pricing/initializeexportcsv"],
+    ],
+    [
+      "an upload error body with the qualified status",
+      () => (provider.state.uploadBody = JSON.stringify({ success: false, errors: ["Invalid file"] })),
+      ["POST /admin/pricing/initializeexportcsv", "POST /admin/pricing/uploadexportcsv"],
+    ],
+    [
+      "an upload that reports failure with an empty error list",
+      () => (provider.state.uploadBody = JSON.stringify({ success: false, errors: [] })),
+      ["POST /admin/pricing/initializeexportcsv", "POST /admin/pricing/uploadexportcsv"],
+    ],
+    [
+      "an upload acknowledgement with an unqualified field",
+      () => (provider.state.uploadBody = JSON.stringify({ success: true, errors: [], warning: "partial" })),
+      ["POST /admin/pricing/initializeexportcsv", "POST /admin/pricing/uploadexportcsv"],
+    ],
+    [
+      "an upload acknowledgement over its byte bound",
+      () => (provider.state.uploadBody = `${positiveAcknowledgement}${" ".repeat(5_000)}`),
+      ["POST /admin/pricing/initializeexportcsv", "POST /admin/pricing/uploadexportcsv"],
+    ],
+    [
+      "a failed finalize",
+      () => (provider.state.finalizeStatus = 500),
+      [
+        "POST /admin/pricing/initializeexportcsv",
+        "POST /admin/pricing/uploadexportcsv",
+        "POST /admin/pricing/finalizeexportcsv",
+      ],
+    ],
+    [
+      "a lost finalize response",
+      () => (provider.state.dropFinalize = true),
+      [
+        "POST /admin/pricing/initializeexportcsv",
+        "POST /admin/pricing/uploadexportcsv",
+        "POST /admin/pricing/finalizeexportcsv",
+      ],
+    ],
+    [
+      "a finalize error body with the qualified status",
+      () => (provider.state.finalizeBody = JSON.stringify({ success: false, errors: ["Not finalized"] })),
+      [
+        "POST /admin/pricing/initializeexportcsv",
+        "POST /admin/pricing/uploadexportcsv",
+        "POST /admin/pricing/finalizeexportcsv",
+      ],
+    ],
   ])("holds %s as unknown without retrying or reading back", async (_label, arrange, expectedPosts) => {
     arrange();
     const f = await executorFixture(origin, provider);
     expect((await f.run()).outcome).toBe("unknown");
     expect(posts()).toEqual(expectedPosts);
+    // No final read: an unacknowledged hop is never resolved by reading back.
+    expect(provider.state.reads).toBe(2);
     expect(f.decisions).toEqual([]);
     const journal = await f.journal.read(f.input.connectionId);
     expect(journal.members.map((member) => [member.state, member.unknownReason])).toEqual([
@@ -308,6 +445,40 @@ describe("bracketed staged import through the real coordinator", () => {
     const sent = provider.state.log.length;
     expect((await f.restart()).outcome).toBe("unknown");
     expect(provider.state.log).toHaveLength(sent);
+  });
+
+  it("refuses a batch whose encoded upload exceeds its byte ceiling before any provider write", async () => {
+    // 180,000 two-byte characters percent-encode to about 1.08 MB, over the 1 MiB upload ceiling.
+    provider.state.rows[0]!["Product Name"] = "\u00e9".repeat(180_000);
+    const f = await executorFixture(origin, provider);
+    await f.run();
+    expect(provider.state.log).toEqual([read]);
+    expect(f.decisions).toEqual([expect.objectContaining({ kind: "refused-before-mutation", reason: "unfit-batch" })]);
+  });
+
+  it("stops reading an endless prior read at its byte bound and refuses before any write", async () => {
+    const f = await executorFixture(origin, provider);
+    let pulled = 0;
+    const chunk = new Uint8Array(65_536).fill(0x41);
+    f.settings.respond.set(
+      2,
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              pulled += chunk.byteLength;
+              controller.enqueue(chunk.slice());
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "text/csv", "X-Stand-In-Rows": "2" } },
+        ),
+    );
+    await f.run();
+    expect(posts()).toEqual([]);
+    expect(f.decisions).toEqual([
+      expect.objectContaining({ kind: "refused-before-mutation", reason: "overflow-readback" }),
+    ]);
+    expect(pulled).toBeLessThan(4 * 1_048_576);
   });
 
   it("stops before the next hop when the connector is paused mid-bracket", async () => {
