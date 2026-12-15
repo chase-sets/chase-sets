@@ -8,12 +8,12 @@ These are product goals, not a list of features already available.
 
 1. Connect existing sales channels and authorize the updates Chase Sets may make.
 2. Import and reconcile inventory against exact products. Leave ambiguous matches for review.
-3. Price and publish stock automatically within the seller's goals and margin limits.
+3. Automate pricing and publication only within the seller's standing authorization, goals and margin limits. Obtain any required confirmations before publishing.
 4. Record orders across channels without overselling or counting a sale twice.
 5. Pick, pack, ship and reconcile orders efficiently, including in batches.
 6. See actual proceeds after fees and shipping. Distinguish profit from proceeds when acquisition or other costs are unknown.
 
-Routine work should run without repeated confirmation within the authority granted. Show sellers what needs a decision, what is still running and what has already succeeded.
+Show sellers what needs a decision, what is still running and what has already succeeded.
 
 ## Buyer Workflow
 

@@ -160,7 +160,7 @@ An issue lives in the repository its change merges into.
   or reopen the original and close the copy, so exactly one open issue remains,
   and keep its dependency and parent links.
 
-### Agents own placement and priority
+### Historical placement and priority rules
 
 Todd's steering is an override, not a required approval queue. Planning and the
 controller select outcomes, assign issues, split independently usable outcomes,
@@ -189,27 +189,11 @@ not an invented score. The experimental impact rubric is not dispatch authority.
 Favor finishing the current usable outcome over starting adjacent improvements.
 Do not starve product work with general delivery-tooling improvements.
 
-Record explicit Todd steering in the roadmap with its scope and stated end
-condition, and put the ruling's comment URL in the outcome's steering marker.
-If no end condition is stated, preserve it until the requested outcome is
-achieved or Todd supersedes it. A clause that puts an outcome first, or requires
-it immediately after or ahead of a marked outcome, or says to prioritize it, is
-dispositioned `mark`;
-one that only orders unmarked outcomes is `order` and uses a unique outcome
-`order` without a marker. Never mark an `order` clause: a marker lifts the
-outcome above every unmarked outcome. Every marker's `source` is the comment
-holding Todd's ruling; a clause recorded only in a milestone description cites
-the #4129 placement comment that records it. Once its condition is met, it is
-`ended` only after the host files the priority question as a comment on
-#4388 under the milestone-orchestrator section 11 rule and Todd answers it.
-Remove the marker only after that answer and record the removal on #4129. Agents
-translate active steering into outcome order and issue Dispatch rank; they do
-not ask Todd to edit either.
-The milestone description must be a string; other shapes fail closed with
-`STEERING_DESCRIPTION_INVALID`, and an `until` value must not contain the HTML comment closing delimiter.
-A later calculated score or routine review cannot silently reverse steering.
-Only genuinely new product, legal, provider-authority, or similarly consequential
-choices outside accepted scope use the existing decision route.
+Honor Todd's explicit priorities, scope, holds and end conditions. If no end
+condition was stated, preserve the decision until the outcome is achieved or
+Todd supersedes it. Record material changes with the affected work. The
+retired controller's ranking, escalation and capacity rules below explain
+historical records; they do not set today's staffing or approval process.
 
 Todd owns product prioritization
 ([#4388 ruling](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-5838628573)).
@@ -393,19 +377,16 @@ Todd's explicit deferral; Epics stay unmilestoned and write-once, and
 superseding an Epic takes a superseding comment, plus closure when it is
 `full`.
 
-### Controller consumer
+### Historical controller consumer
 
-The reviewed installed milestone-orchestrator is an out-of-band consumer of the
-same shared outcome policy. Ship its contract update with a consumer-compatible
-repository release; activate candidate/reordered metadata only after those
-consumers are available. Record the exact release and live migration on the
-program roadmap. Existing active lane ownership survives a portfolio update.
+The retired controller consumed the shared outcome policy. There is no
+controller release or dispatch step for direct delivery.
 
 Readiness receipts bind the milestone's node identity, number, title, description,
 and state as well as the issue revision. A receipt consumer supplies those live
 milestone values in `currentRevision.milestone`; a metadata-only change makes the
-receipt stale. Regenerate older receipts that lack the milestone authority fields
-before dispatch. Editing a milestone does not reliably change an issue revision.
+receipt stale. Editing a milestone does not reliably change an issue revision.
+These records are historical; direct delivery does not require a new receipt.
 
 ## Rollup and progress
 
