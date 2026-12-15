@@ -1,7 +1,9 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { catalogSyncFanoutLeaseTable } from "../../operator-session/read-model/set-name-request-schema";
 import {
   catalogScopeSyncUnitIsFastForwardable,
   computeCatalogSyncScopeKey,
@@ -543,7 +545,7 @@ export function createCatalogScopeSyncStateRuntime({
 
 export type CatalogScopeSyncStateRuntime = ReturnType<typeof createCatalogScopeSyncStateRuntime>;
 
-export type CatalogSyncRunFanoutRuntimeDeps = Readonly<{
+type FanoutOperations = Readonly<{
   catalogSyncRunStore: CatalogSyncRunJobStore;
   scopeSyncState: Omit<CatalogScopeSyncStateRuntime, "services" | "recordCatalogScopeSyncStateForChildJob">;
   enqueueIntegrationJob: IntegrationJobServices["enqueueIntegrationJob"];
@@ -552,30 +554,25 @@ export type CatalogSyncRunFanoutRuntimeDeps = Readonly<{
     syncRunId: string;
     context: EventStoreContext;
   }) => Promise<SourceObservationIntegrationJob>;
-  browserFanoutPool?: PgTransactionalPool;
 }>;
+
+export type CatalogSyncRunFanoutRuntimeDeps = FanoutOperations &
+  Readonly<{
+    browserFanout?: Readonly<{
+      pool: PgTransactionalPool;
+      bind: (fenced: PgTransactionalPool) => FanoutOperations;
+    }>;
+  }>;
 
 /**
  * Catalog sync run fanout: plan the participating provider units for a scope
  * and enqueue one integration job per unit, reusing settled state and in-flight
  * runs rather than re-running a scope that has not changed.
  */
-export function createCatalogSyncRunFanoutRuntime({
-  catalogSyncRunStore,
-  scopeSyncState,
-  enqueueIntegrationJob,
-  enqueueSetNames,
-  browserFanoutPool,
-}: CatalogSyncRunFanoutRuntimeDeps) {
-  const {
-    previewCatalogSyncScope,
-    resolveCatalogScopeSyncFastForwardJobId,
-    recordCatalogScopeSyncStateForRun,
-    findReusableCatalogSyncRun,
-    completeCatalogSyncRunFanout,
-    toCatalogSyncRun,
-  } = scopeSyncState;
+export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRuntimeDeps) {
+  const { browserFanout } = deps;
   function enqueueBrowserChild(
+    enqueueSetNames: FanoutOperations["enqueueSetNames"],
     scope: CatalogSyncRunSelectedUnitSnapshot["childExecutionScope"],
     syncRunId: string,
     context: EventStoreContext,
@@ -589,7 +586,7 @@ export function createCatalogSyncRunFanoutRuntime({
     context: EventStoreContext;
     dispatchKey?: string;
   }): Promise<CatalogSyncRun> {
-    const preview = await previewCatalogSyncScope(input);
+    const preview = await deps.scopeSyncState.previewCatalogSyncScope(input);
     if (!preview.startAllowed) {
       throw new Error(
         `Catalog sync scope is not ready to start: ${
@@ -606,24 +603,46 @@ export function createCatalogSyncRunFanoutRuntime({
     const browser = selectedUnits.some((unit) => unit.childExecutionScope.execution);
     const fingerprint = catalogSyncRunIdempotencyKey(input.context, preview.scope, selectedUnits);
     const idempotencyKey = browser && input.dispatchKey ? `${fingerprint}:${input.dispatchKey}` : fingerprint;
-    if (browser && browserFanoutPool) {
-      return withPgTransaction(browserFanoutPool, async (lock) => {
-        await lock.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`catalog-fanout:${idempotencyKey}`]);
-        if (!(await isActiveExtensionScope(lock, preview.scope)))
-          throw new Error("Set-name discovery requires an active Catalog scope.");
-        return fanout(input, preview, selectedUnits, idempotencyKey, true);
-      });
+    if (browser && browserFanout) {
+      // Keep parent, children and state independently durable for recovery. A
+      // waiting request must not occupy a connection needed by the holder.
+      const key = `catalog-fanout:${idempotencyKey}`;
+      return withRowLease(
+        browserFanout.pool,
+        {
+          table: catalogSyncFanoutLeaseTable,
+          key,
+          legacySessionLockKey: key,
+          ttlMs: 30_000,
+          pollIntervalMs: 100,
+          backoff: { maxIntervalMs: 1000, timeoutMs: 5000 },
+        },
+        async (lease) => {
+          const fenced = lease.fencedPool(browserFanout.pool);
+          if (!(await isActiveExtensionScope(fenced, preview.scope)))
+            throw new Error("Set-name discovery requires an active Catalog scope.");
+          return fanout(browserFanout.bind(fenced), input, preview, selectedUnits, idempotencyKey, true);
+        },
+      );
     }
-    return fanout(input, preview, selectedUnits, idempotencyKey, false);
+    return fanout(deps, input, preview, selectedUnits, idempotencyKey, false);
   }
 
   async function fanout(
+    { catalogSyncRunStore, scopeSyncState, enqueueIntegrationJob, enqueueSetNames }: FanoutOperations,
     input: { context: EventStoreContext; dispatchKey?: string },
     preview: CatalogSyncProviderParticipationPreview,
     selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[],
     idempotencyKey: string,
     browser: boolean,
   ): Promise<CatalogSyncRun> {
+    const {
+      resolveCatalogScopeSyncFastForwardJobId,
+      recordCatalogScopeSyncStateForRun,
+      findReusableCatalogSyncRun,
+      completeCatalogSyncRunFanout,
+      toCatalogSyncRun,
+    } = scopeSyncState;
     const existingRun = await findReusableCatalogSyncRun(idempotencyKey, input.context, browser && !!input.dispatchKey);
     if (existingRun) {
       if (!browser || existingRun.childJobs.length > 0) return existingRun;
@@ -648,6 +667,7 @@ export function createCatalogSyncRunFanoutRuntime({
           eventContext: input.context,
         }));
     } catch (error) {
+      if (error instanceof RowLeaseLostError) throw error;
       const racedRun = await findReusableCatalogSyncRun(idempotencyKey, input.context);
       if (racedRun) {
         return racedRun;
@@ -682,7 +702,7 @@ export function createCatalogSyncRunFanoutRuntime({
 
       try {
         const childJob = unit.childExecutionScope.execution
-          ? await enqueueBrowserChild(unit.childExecutionScope, syncRunId, input.context)
+          ? await enqueueBrowserChild(enqueueSetNames, unit.childExecutionScope, syncRunId, input.context)
           : await enqueueIntegrationJob({
               action: "import",
               scope: unit.childExecutionScope,
@@ -701,6 +721,7 @@ export function createCatalogSyncRunFanoutRuntime({
           errorMessage: null,
         });
       } catch (error) {
+        if (error instanceof RowLeaseLostError) throw error;
         childJobs.push({
           providerKey: unit.providerKey,
           unitKey: unit.unitKey,

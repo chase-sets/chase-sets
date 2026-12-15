@@ -174,6 +174,13 @@ describe("same-pool reentry guard", () => {
     );
   });
 
+  it("rejects nested Catalog browser fanout checkouts", () => {
+    const fanout =
+      "    at fanout (/repo/bounded-contexts/catalog/features/source-observations/api/source-observation-catalog-sync-run-runtime.ts:640:7)";
+    const enqueue = "    at Object.enqueue (/repo/infrastructure/platform-runtime/durable-job-store.ts:330:7)";
+    expect(samePoolReentryAllowed(`${fanout}\n${enqueue}`)).toBe(false);
+  });
+
   it("only permits the Checkout inner-commit mutant behind the reset alias", () => {
     const stack = [
       "    at Object.commitResetIndependently [as reset] (/repo/bounded-contexts/checkout/features/cart/read-model/seller-options-readiness.db.test.ts:2443:29)",
