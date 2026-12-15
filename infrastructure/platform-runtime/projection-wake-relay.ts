@@ -848,7 +848,8 @@ async function connectSourceListener(state: ProjectionWakeRelaySourceState): Pro
     client.on?.("notification", onNotification);
     client.on?.("error", onError);
 
-    await client.query(`LISTEN ${channel}`);
+    const listener: PgPoolClient = client;
+    await listener.query(`LISTEN ${channel}`);
     state.input.observer?.listenerConnected?.({
       sourceContextName: state.source.sourceContextName,
       channel,
@@ -921,7 +922,8 @@ async function disconnectSourceListener(state: ProjectionWakeRelaySourceState): 
 
   let disconnectError: unknown;
   try {
-    await client.query(`UNLISTEN ${channel}`);
+    const listener: PgPoolClient = client;
+    await listener.query(`UNLISTEN ${channel}`);
   } catch (error) {
     disconnectError = error;
   } finally {

@@ -598,6 +598,7 @@
     "infrastructure/platform-runtime/evidence-window-registration.ts",
     "infrastructure/platform-runtime/mcp-audit-log.ts",
     "infrastructure/platform-runtime/post-write-token-store.ts",
+    "infrastructure/platform-runtime/projection-wake-relay.ts",
     "infrastructure/platform-runtime/realtime-outbox-store.ts",
     "infrastructure/platform-runtime/retention-sweep.ts",
     "infrastructure/platform-runtime/ucp-profile-resolver.ts",
@@ -609,10 +610,7 @@
     "infrastructure/web-notifications/index.ts",
     "scripts/catalog-provider-send-window.ts"
   ],
-  "unprovableForm": [
-    "infrastructure/platform-runtime/projection-wake-relay.ts",
-    "infrastructure/platform-runtime/realtime-stream-limiter.ts"
-  ],
+  "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
     "count": 296,
     "fileCounts": {
