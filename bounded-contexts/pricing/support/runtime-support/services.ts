@@ -269,6 +269,8 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
         ) === true,
     });
   const { commandHandler: _standaloneCommandHandler, ...policyControls } = createRepricingPolicyRuntime({
+    shippingHistoryDays: async () =>
+      (await policies.resolvePolicy(repricingEnginePolicy)).value.shippingBasketHistoryDays,
     eventStore,
     db,
     configuration,

@@ -146,10 +146,16 @@ export function createRepricingPolicyRoutes(
     if (!loaded) return c.json({ error: { code: "not_found" } }, 404);
     const configuration = await services.getPolicyConfigurationStatus(accountId, policyId);
     const policy = configuration.installedState ?? loaded.state;
+    const currencies = [
+      ...new Set(policy.rules.flatMap((rule) => (rule.directive.currencyCode ? [rule.directive.currencyCode] : []))),
+    ];
+    const coverage = await services.shippingCoverage(accountId, currencies);
     return c.json({
       ...policy,
       configuration,
-      shippingTerms: shippingTerms(policy, configuration.installedRevision),
+      shippingTerms: shippingTerms(policy, configuration.installedRevision, (currency) =>
+        coverage(accountId, currency),
+      ),
     });
   });
   app.post("/:policyId/shipping-terms", async (c) => {

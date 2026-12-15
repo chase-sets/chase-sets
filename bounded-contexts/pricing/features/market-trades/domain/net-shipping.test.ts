@@ -43,6 +43,28 @@ describe("seller postage evidence", () => {
     });
     expect(calculate({ lines: [...sample.lines].reverse(), postage: [original, original] })).toEqual(observed);
   });
+  it("charges each distinct package once and refuses a label shared by two shipments", () => {
+    const lines = sample.lines.map((line) => ({ ...line, shipmentId: line.lineId }));
+    const facts = [
+      ...sample.facts.slice(0, 2),
+      ...lines.map((line) => ({
+        kind: "package" as const,
+        seller: "seller",
+        shipmentId: line.shipmentId,
+        packageId: line.lineId,
+        members: [{ lineId: line.lineId, quantity: line.quantity }],
+      })),
+    ];
+    const postage = lines.map((line) => ({ ...replacement, shipmentId: line.shipmentId, label: line.lineId }));
+    expect(calculate({ lines, facts, postage })).toMatchObject({
+      netCents: 296,
+      allocations: [
+        { sku: "sku1", netCents: 164 },
+        { sku: "sku2", netCents: 132 },
+      ],
+    });
+    expect(calculate({ lines, facts, postage: postage.map((label) => ({ ...label, label: "same" })) })).toBeNull();
+  });
   it("keeps one charge per label and distinguishes pending, rejected and refunded replacements in either event order", () => {
     expect(calculate({ postage: [original, replacement] })).toBeNull();
     expect(calculate({ postage: [refund, original] })).toBeNull();

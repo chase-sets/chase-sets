@@ -1500,6 +1500,30 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                             <details class={Shipping} open={error.is_some()}>
                                 <summary>{t.detail_shipping_title(&summary)}</summary>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
+                                if !terms.multiple {
+                                    <p class={Strong}>
+                                        {match terms.cost_source.as_deref() {
+                                            Some("orders") => t.detail_shipping_orders(),
+                                            Some("waiting") => t.detail_shipping_waiting(),
+                                            _ => t.detail_shipping_manual(),
+                                        }}
+                                    </p>
+                                    if let (Some(observed), Some(total)) = (terms.observed_orders, terms.eligible_orders) {
+                                        <p class={Hint}>
+                                            {t.detail_shipping_coverage(crate::text::repricing_msg::DetailShippingCoverage {
+                                                observed: &count(t, observed), total: &count(t, total),
+                                            })}
+                                        </p>
+                                    }
+                                    if let (Some(below), Some(above)) = (&terms.observed_below, &terms.observed_above) {
+                                        <p class={Hint}>
+                                            {t.detail_shipping_estimates(crate::text::repricing_msg::DetailShippingEstimates {
+                                                below: &money(t,below,Some(&terms.currency_code)),
+                                                above: &money(t,above,Some(&terms.currency_code)),
+                                            })}
+                                        </p>
+                                    }
+                                }
                                 if screen.manage && deletable {
                                     <form class={Tight} method="post" action={&here} data-patch>
                                         {SubmitKey::field(f.attempt)}
@@ -1539,7 +1563,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                         step="0.01"
                                                         inputmode="decimal"
                                                         value={terms.cost_below.as_deref().unwrap_or_default()}
-                                                        required
+                                                        placeholder={terms.observed_below.as_deref().unwrap_or_default()}
                                                     >
                                                 </label>
                                                 <label class={Field}>
@@ -1551,7 +1575,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                         step="0.01"
                                                         inputmode="decimal"
                                                         value={terms.cost_above.as_deref().unwrap_or_default()}
-                                                        required
+                                                        placeholder={terms.observed_above.as_deref().unwrap_or_default()}
                                                     >
                                                 </label>
                                             </div>

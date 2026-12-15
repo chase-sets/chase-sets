@@ -7,16 +7,26 @@ import {
 import { z } from "zod";
 import type { RepricingPolicyState, RepricingRule, ReviseRepricingPolicyCommand } from "../domain/domain";
 import { PolicyControlValidationError } from "./runtime";
+import { shippingBands } from "../../market-trades/domain/net-shipping";
+import type { ShippingCoverage } from "../../market-trades/read-model/shipping-evidence";
 
 const shipping = (rule: RepricingRule) =>
   rule.directive.guardrails?.find((entry) => entry.kind === "shipping-threshold-snap");
 
-export function shippingTerms(policy: RepricingPolicyState, revision: number) {
+export function shippingTerms(
+  policy: RepricingPolicyState,
+  revision: number,
+  coverage?: (currency: string) => ShippingCoverage,
+) {
   return policy.rules.flatMap((rule, ruleIndex) => {
     const { currencyCode } = rule.directive;
     if (!currencyCode) return [];
     const guard = shipping(rule);
     const multiple = !!guard && (guard.thresholdsCents === "founder-usd" || guard.thresholdsCents.length > 1);
+    const evidence = coverage?.(currencyCode);
+    const estimates =
+      !multiple && guard && evidence ? shippingBands(evidence.observations, Number(guard.thresholdsCents[0])) : null;
+    const manual = guard && !guard.costSource;
     return [
       {
         ruleIndex,
@@ -28,8 +38,15 @@ export function shippingTerms(policy: RepricingPolicyState, revision: number) {
           ? {}
           : {
               threshold: guard ? centsToMoneyAmount(Number(guard.thresholdsCents[0])) : "",
-              costBelow: guard ? centsToSignedMoneyAmount(guard.netCostCents[0]!) : "0.00",
-              costAbove: guard ? centsToSignedMoneyAmount(guard.netCostCents[1]!) : "",
+              costBelow: manual ? centsToSignedMoneyAmount(guard.netCostCents[0]!) : "",
+              costAbove: manual ? centsToSignedMoneyAmount(guard.netCostCents[1]!) : "",
+              costSource: manual ? "manual" : estimates?.netCostCents ? "orders" : "waiting",
+              eligibleOrders: evidence?.eligibleOrders ?? 0,
+              observedOrders: evidence?.observations.length ?? 0,
+              belowOrders: estimates?.below,
+              aboveOrders: estimates?.above,
+              observedBelow: estimates?.netCostCents ? centsToSignedMoneyAmount(estimates.netCostCents[0]!) : null,
+              observedAbove: estimates?.netCostCents ? centsToSignedMoneyAmount(estimates.netCostCents[1]!) : null,
             }),
       },
     ];
@@ -62,11 +79,15 @@ export function reviseShippingTerms(
     const threshold = tryMoneyToCents(edit.threshold ?? "");
     const below = trySignedMoneyToCents(edit.costBelow ?? "");
     const above = trySignedMoneyToCents(edit.costAbove ?? "");
-    if (threshold === null || below === null || above === null) throw new PolicyControlValidationError();
+    const automatic = edit.costBelow === undefined && edit.costAbove === undefined;
+    if (threshold === null || (!automatic && (below === null || above === null)))
+      throw new PolicyControlValidationError();
     guard = {
       kind: "shipping-threshold-snap",
       thresholdsCents: [Number(threshold)],
-      netCostCents: [Number(below), Number(above)],
+      ...(automatic
+        ? { costSource: "orders" as const, netCostCents: [] }
+        : { netCostCents: [Number(below), Number(above)] }),
       minimumSamples: prior?.minimumSamples ?? 20,
       rangeBps: prior?.rangeBps ?? 1000,
     };

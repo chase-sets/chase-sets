@@ -7680,6 +7680,11 @@ pub struct ShippingTerms {
     pub threshold: Option<String>,
     pub cost_below: Option<String>,
     pub cost_above: Option<String>,
+    pub cost_source: Option<String>,
+    pub eligible_orders: Option<u64>,
+    pub observed_orders: Option<u64>,
+    pub observed_below: Option<String>,
+    pub observed_above: Option<String>,
 }
 
 /// A rule: the conditions a listing must meet, and how it is priced (`RepricingRule`). The first

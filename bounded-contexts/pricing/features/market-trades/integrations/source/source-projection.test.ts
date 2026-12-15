@@ -21,7 +21,8 @@ describe("pricing market-trades source projection", () => {
   it("records only native payout, package membership and hashed production labels; test labels disqualify the shipment", async () => {
     const { calls, db } = createRecordingDb();
     const handlers = shippingEvidenceHandlers(db);
-    const send = async (type: string, data: object) => handlers[type]!({ id: "event", type, data } as never);
+    const send = async (type: string, data: object) =>
+      handlers[type]!({ id: "event", type, data, timing: { recordedAt: "2026-01-01T00:00:00Z" } } as never);
     await send("payments.payment-captured", {
       orderIds: ["order", "order"],
       processorName: "stripe",

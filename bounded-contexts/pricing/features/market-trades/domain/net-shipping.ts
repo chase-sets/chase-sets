@@ -98,6 +98,12 @@ export function netShipping(order: ShippingOrder, seller: string, currency: stri
     return null;
   const packages = facts.filter((fact) => fact.kind === "package");
   if (packages.length !== new Set(lines.map((line) => line.shipmentId)).size) return null;
+  const assigned = new Map<string, string>();
+  for (const fact of postage) {
+    if (fact.kind !== "label") continue;
+    if (assigned.has(fact.label) && assigned.get(fact.label) !== fact.shipmentId) return null;
+    assigned.set(fact.label, fact.shipmentId);
+  }
   const credits = shares(lines, payout.shipping);
   const perLine = new Map<string, number>();
   for (const pack of packages) {
@@ -127,16 +133,19 @@ export function netShipping(order: ShippingOrder, seller: string, currency: stri
 }
 
 export type ShippingObservation = NonNullable<ReturnType<typeof netShipping>>;
-export function shippingBands(observations: readonly ShippingObservation[], threshold: number, minimum = 20) {
+export function shippingBands(
+  observations: readonly Pick<ShippingObservation, "subtotal" | "netCents">[],
+  threshold: number,
+) {
   const below = observations.filter((order) => order.subtotal < threshold);
   const above = observations.filter((order) => order.subtotal >= threshold);
-  const mean = (orders: ShippingObservation[]) => {
+  const mean = (orders: typeof observations) => {
     const total = orders.reduce((sum, order) => sum + BigInt(order.netCents), 0n);
     return Math.sign(Number(total)) * Number(roundRational(total < 0n ? -total : total, orders.length, "nearest"));
   };
   return {
     below: below.length,
     above: above.length,
-    netCostCents: below.length >= minimum && above.length >= minimum ? [mean(below), mean(above)] : null,
+    netCostCents: below.length >= 20 && above.length >= 20 ? [mean(below), mean(above)] : null,
   };
 }

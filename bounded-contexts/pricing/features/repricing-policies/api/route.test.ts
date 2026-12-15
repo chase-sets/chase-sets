@@ -193,6 +193,61 @@ describe("account policy controls", () => {
       { ...custom, enabled: false, thresholdsCents: [700], netCostCents: [0, 106] },
     ]);
   });
+  it("learns costs after a threshold-only edit, keeps missing evidence inert, and lets a seller override and restore it", async () => {
+    const { app, services } = await fixture(createConfigurationPoolFixture());
+    const api = app();
+    const policy = "/policies/rpp_synthetic_7911";
+    const path = policy + "/shipping-terms";
+    const terms = { ruleIndex: 0, threshold: "5.00", enabled: true };
+    const levels = Array.from({ length: 40 }, (_, index) => ({
+      subtotal: index < 20 ? 499 : 500,
+      netCents: index < 20 ? -13 : 74,
+      allocations: [{ sku: "not-in-response", netCents: 0 }],
+    }));
+    const spy = vi.spyOn(services, "shippingCoverage").mockImplementation(async (seller, currencies) => {
+      expect(seller).toBe("acc_7910");
+      expect(currencies).toEqual(["USD"]);
+      return () => ({ eligibleOrders: 45, observations: levels, samples: [] });
+    });
+    expect((await app("acc_other").request(policy)).status).toBe(404);
+    expect(spy).not.toHaveBeenCalled();
+    expect((await api.request(path, post({ ...terms, revision: 1 }, "orders-first"))).status).toBe(200);
+    const detail = await (await api.request(policy)).json();
+    expect(detail).toMatchObject({
+      shippingTerms: [
+        {
+          costSource: "orders",
+          observedBelow: "-0.13",
+          observedAbove: "0.74",
+          costBelow: "",
+          costAbove: "",
+          eligibleOrders: 45,
+          observedOrders: 40,
+          belowOrders: 20,
+          aboveOrders: 20,
+        },
+      ],
+    });
+    expect(JSON.stringify(detail)).not.toContain("not-in-response");
+    levels.pop();
+    expect(await (await api.request(policy)).json()).toMatchObject({
+      shippingTerms: [{ costSource: "waiting", observedAbove: null, observedBelow: null }],
+    });
+    expect((await api.request(path, post({ ...terms, revision: 2, costBelow: "-1.01" }, "incomplete"))).status).toBe(
+      400,
+    );
+    expect(
+      (await api.request(path, post({ ...terms, revision: 2, costBelow: "-1.01", costAbove: "2.00" }, "override")))
+        .status,
+    ).toBe(200);
+    expect(await (await api.request(policy)).json()).toMatchObject({
+      shippingTerms: [{ costSource: "manual", costBelow: "-1.01", costAbove: "2.00" }],
+    });
+    expect((await api.request(path, post({ ...terms, revision: 3 }, "restore"))).status).toBe(200);
+    expect(await (await api.request(policy)).json()).toMatchObject({
+      shippingTerms: [{ costSource: "waiting", costBelow: "", costAbove: "" }],
+    });
+  });
   it("revises only the seller's shipping terms and retains them across opt-out and reactivation", async () => {
     const { app, services } = await fixture(createConfigurationPoolFixture());
     const api = app();

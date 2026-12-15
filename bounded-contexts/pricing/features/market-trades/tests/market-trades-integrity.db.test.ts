@@ -19,7 +19,7 @@ import {
 import { module as pricingModule } from "../../../index";
 import { buildPricingMarketTradesProjectionHandlers } from "../integrations/source/source-projection";
 import { shippingEvidenceHandlers } from "../integrations/source/shipping-evidence";
-import { readShippingEvidence } from "../read-model/shipping-evidence";
+import { readShippingEvidencePage } from "../read-model/shipping-evidence";
 import {
   buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers,
   buildPricingMarketTradesIdentityIntegrityProjectionHandlers,
@@ -77,8 +77,10 @@ describeDb("pricing market-trades tape-integrity SQL persistence boundary (#4304
       product_id,unit_price_amount,currency_code,quantity,sale_channel,shipment_id,sold_at,settled_at,updated_at)
       VALUES ('ord','line','sku','seller','buyer','cat','product',5,'USD',1,'listing','shipment',now(),now(),now())`);
     const handlers = shippingEvidenceHandlers(db);
-    const project = (type: string, data: object) => handlers[type]!({ id: type, type, data } as never);
-    const read = () => readShippingEvidence(db, "seller", "USD");
+    const project = (type: string, data: object) =>
+      handlers[type]!({ id: type, type, data, timing: { recordedAt: "2026-01-01T00:00:00Z" } } as never);
+    const read = async (seller = "seller", currency = "USD") =>
+      (await readShippingEvidencePage(db, [{ seller, currency }], 30))(seller, currency);
     const label = {
       shipmentId: "shipment",
       postageProviderLabelId: "postage",
@@ -102,7 +104,7 @@ describeDb("pricing market-trades tape-integrity SQL persistence boundary (#4304
       itemSubtotalAmount: "5.00",
       lines: [{ lineId: "line" }],
     });
-    expect(await read()).toEqual({ eligibleOrders: 1, observations: [] });
+    expect(await read()).toEqual({ eligibleOrders: 1, observations: [], samples: [] });
     await project("payments.payment-captured", {
       orderIds: ["ord"],
       processorName: "stripe",
@@ -111,10 +113,11 @@ describeDb("pricing market-trades tape-integrity SQL persistence boundary (#4304
     });
     expect(await read()).toEqual({
       eligibleOrders: 1,
+      samples: [{ unitCents: 500, remainingCents: 0, units: 1 }],
       observations: [{ subtotal: 500, netCents: 55, allocations: [{ sku: "sku", netCents: 55 }] }],
     });
-    expect((await readShippingEvidence(db, "other", "USD")).eligibleOrders).toBe(0);
-    expect((await readShippingEvidence(db, "seller", "CAD")).eligibleOrders).toBe(0);
+    expect((await read("other", "USD")).eligibleOrders).toBe(0);
+    expect((await read("seller", "CAD")).eligibleOrders).toBe(0);
     await project("payments.payment-refunded", { orderIds: ["ord"] });
     expect((await read()).observations).toEqual([]);
   });

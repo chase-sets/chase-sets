@@ -16,6 +16,7 @@ export const pricingMarketTradesSchemaSql = `
 CREATE TABLE IF NOT EXISTS pricing_shipping_evidence (
   subject_id text NOT NULL,
   event_id text NOT NULL,
+  recorded_at timestamptz NOT NULL,
   fact jsonb NOT NULL,
   PRIMARY KEY (subject_id, event_id)
 );
