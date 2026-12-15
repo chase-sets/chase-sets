@@ -113,14 +113,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
     issue: reentryIssue,
   })),
   {
-    sites: [{ path: "infrastructure/platform-runtime/agent-guardrails.ts", function: "resolveMandate" }],
-    reason:
-      "Known production reentry: the agent spend policy transaction resolves the grant mandate through the " +
-      "Postgres directory on the same control pool (platform-api wires both to pools.control; control pool size 3 in " +
-      "production, 4 in staging), so it contends rather than deadlocks until more than size checkouts overlap.",
-    issue: reentryIssue,
-  },
-  {
     sites: [
       {
         path: "bounded-contexts/channels/features/order-fulfillment-observations/tests/accepted-rts-membership.db.test.ts",
