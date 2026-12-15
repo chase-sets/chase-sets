@@ -57,6 +57,22 @@ const usageSchema = z
   })
   .strict();
 type Row = { event_id: string; payload: unknown; recorded_at: Date | string };
+type RetainedUsage = z.infer<typeof usageSchema>;
+/**
+ * Each API replica caches its own Scrydex usage observation and retains it on
+ * every usage read. A checked observation older than the retained checked one is
+ * not a new usage fact, so it must not replace it: alternating replicas would
+ * otherwise flip the authority fingerprint and refuse a pending count acquisition.
+ */
+function supersedes(retained: RetainedUsage, next: RetainedUsage): boolean {
+  return (
+    retained.attemptState === "checked" &&
+    next.attemptState === "checked" &&
+    retained.observedAt !== null &&
+    next.observedAt !== null &&
+    Date.parse(next.observedAt) < Date.parse(retained.observedAt)
+  );
+}
 export type CountStore = ReturnType<typeof createCountStore>;
 export function countAccountSlot(environment: string, revision: string): string {
   return countFingerprint({ provider: "scrydex", environment, revision });
@@ -720,8 +736,9 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
           [slot],
         );
         const old = usageSchema.safeParse(current.rows[0]?.payload);
-        if (!old.success || countFingerprint(old.data) !== countFingerprint(payload))
-          await append("usage", payload, {}, tx);
+        if (old.success && (countFingerprint(old.data) === countFingerprint(payload) || supersedes(old.data, payload)))
+          return;
+        await append("usage", payload, {}, tx);
       });
     },
   };

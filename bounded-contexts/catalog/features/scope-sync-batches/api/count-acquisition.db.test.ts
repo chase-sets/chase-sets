@@ -221,6 +221,33 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
     expect(f.send).toHaveBeenCalledTimes(cap);
     expect(await f.store.history()).toHaveLength(cap);
   });
+  it("a replica re-retaining an older checked usage observation keeps the newer authority", async () => {
+    const store = createCountStore(pools.catalog, slot, () => now);
+    const at = (msBeforeNow: number) => new Date(Date.parse(now) - msBeforeNow).toISOString();
+    const usage = (observedAt: string, remainingCredits: number, attemptState = "checked") =>
+      ({ remainingCredits, totalCredits: 50_000, observedAt, attemptState }) as ProviderUsageSnapshot;
+    const retained = async () =>
+      (
+        await pools.catalog.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM catalog_scope_sync_count_history WHERE event_kind='usage'",
+        )
+      ).rows[0]!.count;
+    // Replica B observed first; replica A's later observation then becomes the retained authority.
+    await store.retainUsage(usage(at(2_000), 49_987));
+    await store.retainUsage(usage(at(1_000), 49_986));
+    const newer = await store.authority();
+    expect(newer).toMatchObject({ headroom: 49_986, allowed: true });
+    // B's next usage read re-retains its older cached observation: not a new usage fact.
+    await store.retainUsage(usage(at(2_000), 49_987));
+    expect(await store.authority()).toEqual(newer);
+    expect(await retained()).toBe("2");
+    // A failed attempt still fails closed, and a later checked observation still replaces it.
+    await store.retainUsage(usage(at(1_000), 49_986, "unavailable"));
+    expect(await store.authority()).toMatchObject({ headroom: null, allowed: false });
+    await store.retainUsage(usage(at(500), 49_985));
+    expect(await store.authority()).toMatchObject({ headroom: 49_985, allowed: true });
+    expect(await retained()).toBe("4");
+  });
   it("different quotes/replicas racing one exact query commit one debit and send", async () => {
     const f = await setup(1);
     const replica = await setup(1);
