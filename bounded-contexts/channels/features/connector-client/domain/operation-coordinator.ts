@@ -5,7 +5,7 @@ import {
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
-import { createProviderBudget } from "./provider-budget";
+import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
 import {
   stagedHoldReasons,
   type ClaimedOperationReservation,
@@ -584,7 +584,15 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return createOrderPullExecution({
         current,
         signal,
-        provider: (read) => budget.run(input.connectionId, "orders", "detail", signal, read),
+        provider: async (endpoint, read, guard) => {
+          try {
+            return await budget.run(input.connectionId, "orders", endpoint, signal, read, guard);
+          } catch (error) {
+            if (error instanceof ProviderCoolingDown && current().state === "outcome-unknown")
+              throw new RecoveryBudgetExpired("stale-fence");
+            throw error;
+          }
+        },
         // A fresh fenced claim may fund reconciliation, but never a second dispatch.
         ...(current().unknownReason === "incomplete-rebind" ? { recoveryReservedAt: reservation.reservedAt } : {}),
         recoverRead: async (read) => {
@@ -630,7 +638,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return createLiveExportExecution({
         current,
         signal,
-        download: (read) => budget.run(input.connectionId, "readback", "export", signal, read),
+        download: (read, guard) =>
+          budget.run(input.connectionId, "readback", "export", signal, () => ports.request(read()), guard),
         now: () => ports.clock.now(),
         fence: async () =>
           (await authority(input)) === "paired-idle" &&
@@ -806,10 +815,16 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       request: (req: Request) =>
         new URL(req.url).origin === origin.origin
           ? ports.request(req)
-          : budget.run(input.connectionId, "readback", "publication", req.signal, async () => {
-              if (!(await stagedPorts.fence()) || req.signal.aborted) throw new OperationProtocolError("stale-fence");
-              return ports.request(req);
-            }),
+          : budget.run(
+              input.connectionId,
+              "readback",
+              "publication",
+              req.signal,
+              () => ports.request(req),
+              async () => {
+                if (!(await stagedPorts.fence()) || req.signal.aborted) throw new OperationProtocolError("stale-fence");
+              },
+            ),
       monotonic: () => ports.clock.monotonic?.() ?? performance.now(),
       wait,
       fence: async () =>
@@ -818,6 +833,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
     };
     let run: StagedBasisRun | undefined;
+    if (executor.providerRequests && !(await budget.ready(input.connectionId, ["publication"])))
+      return { outcome: "ok", waitingForWindow: true };
     let completeBasis: ((uncertain: boolean) => Promise<void>) | undefined;
     if (executor.stagedBasis) {
       if (reservation.stagedImport && !unstartedStagedAdmission(reservation, preparedMembers))
@@ -902,6 +919,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       executor.providerRequests === "tcgplayer-staged-import"
         ? await prepareStagedImportDispatch({
             ...stagedPorts,
+            request: ports.request,
+            provider: (signal, prepare, send) =>
+              budget.run(input.connectionId, "readback", "publication", signal, send, prepare),
             preparation: prepared.stagedImport,
             dispatchDeadlineMs: executor.dispatchDeadlineMs,
             epoch,
@@ -1026,7 +1046,10 @@ export function createConnectorOperationCoordinator(ports: Ports) {
   async function coordinate(input: CoordinatorInput): Promise<CoordinatorResult> {
     try {
       identifier(input.connectionId);
-      if (!input.accessToken || (await authority(input)) === "absent") return { outcome: "unknown" };
+      if (!input.accessToken) return { outcome: "unknown" };
+      const currentAuthority = await authority(input);
+      if (currentAuthority === "absent") return { outcome: "unknown" };
+      if (currentAuthority === "paired-idle") await budget.activate(input.connectionId);
       let state = await journal.read(input.connectionId);
       for (const member of state.members)
         if (
@@ -1133,19 +1156,26 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                       : req.method === "POST"
                         ? "search"
                         : "detail";
-                    return budget.run(input.connectionId, "history", endpoint, req.signal, async () => {
-                      if (
-                        (await authority(input)) !== "paired-idle" ||
-                        (await ports.historyAccess?.()) !== "granted" ||
-                        Date.parse(time) + elapsed() - claimStarted + 12_000 >= work.expiresAt
-                      )
-                        throw new OperationProtocolError("stale-fence");
-                      return ports.request(
-                        new Request(req, {
-                          signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
-                        }),
-                      );
-                    });
+                    return budget.run(
+                      input.connectionId,
+                      "history",
+                      endpoint,
+                      req.signal,
+                      () =>
+                        ports.request(
+                          new Request(req, {
+                            signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
+                          }),
+                        ),
+                      async () => {
+                        if (
+                          (await authority(input)) !== "paired-idle" ||
+                          (await ports.historyAccess?.()) !== "granted" ||
+                          Date.parse(time) + elapsed() - claimStarted + 12_000 >= work.expiresAt
+                        )
+                          throw new OperationProtocolError("stale-fence");
+                      },
+                    );
                   },
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>

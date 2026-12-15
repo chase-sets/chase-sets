@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConnectorExecutor } from "../domain/operation-protocol";
 import { pullFixture } from "./connector-order-pull-test-support";
+import { createProviderBudget } from "../domain/provider-budget";
 import {
   composeChannelOrderFulfillmentInbound,
   fulfillmentObservationDigest,
@@ -102,11 +103,12 @@ describe("connector-order-pull-admission-crash-matrix", () => {
     expect(retained).not.toContain("synthetic crash");
   });
   it.each([
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true],
-  ])("recovers fulfillment by member reread, changed=%s, lostWindow=%s", async (changed, lostWindow) => {
+    [false, false, false],
+    [true, false, false],
+    [false, true, false],
+    [true, true, false],
+    [false, false, true],
+  ])("recovers fulfillment: changed=%s, lostWindow=%s, cooling=%s", async (changed, lostWindow, cooling) => {
     const f = await pullFixture();
     const start = f.now();
     const busyUntil = Date.parse(f.claim.leaseExpiresAt) + 60_000;
@@ -179,6 +181,22 @@ describe("connector-order-pull-admission-crash-matrix", () => {
         },
       },
     ];
+    if (cooling) {
+      const budget = createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} });
+      await budget.run(
+        f.input.connectionId,
+        "history",
+        "detail",
+        new AbortController().signal,
+        async () => new Response(null, { status: 429 }),
+      );
+      const before = await f.journal.read(f.input.connectionId);
+      expect(await f.coordinator().coordinate(f.input)).toMatchObject({ outcome: "ok", waitingForWindow: true });
+      expect(await f.journal.read(f.input.connectionId)).toEqual(before);
+      expect(f.reports).toEqual([]);
+      expect(reread).not.toHaveBeenCalled();
+      f.setNow(f.now() + 30_000);
+    }
     await f.coordinator().coordinate(f.input);
     if (lostWindow) {
       expect(granted).toEqual([true, false]);
@@ -210,7 +228,11 @@ describe("connector-order-pull-admission-crash-matrix", () => {
       await f.coordinator().coordinate(f.input);
       expect(granted).toEqual([true, false, false, true]);
       const member = (await f.journal.read(f.input.connectionId)).members[0];
-      expect(member).toMatchObject({ state: "acked", claimGeneration: 2, dispatchedAt: new Date(start).toISOString() });
+      expect(member).toMatchObject({
+        state: "acked",
+        claimGeneration: 2,
+        dispatchedAt: new Date(start).toISOString(),
+      });
     }
     expect(f.dispatch).toHaveBeenCalledTimes(1);
     expect(reread).toHaveBeenCalledTimes(1);

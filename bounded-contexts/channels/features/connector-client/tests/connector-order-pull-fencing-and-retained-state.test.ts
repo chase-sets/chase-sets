@@ -83,7 +83,7 @@ describe("connector-order-pull-fencing-and-retained-state", () => {
         if (fence === "providerNotBefore") f.setNow(f.now() - 1);
         const effect =
           fence === "providerNotBefore"
-            ? pull!.read(async () => {
+            ? pull!.read("detail", async () => {
                 throw new Error("provider effect escaped fence");
               })
             : pull!.sale("SYNTHETIC-ORDER-1", 0, f.post);

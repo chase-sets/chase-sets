@@ -4,6 +4,7 @@ import type { ChannelsApiEnv } from "../../../api";
 import { historyRoutes } from "../api/history-route";
 import { coordinatorFixture } from "../../connector-client/tests/coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../../connector-client/domain/operation-coordinator";
+import { changeProviderBudget } from "../../connector-client/integrations/connector-indexeddb";
 import { assertHistoryResult, historicalDetail, type HistoryWork } from "../domain/history";
 import { historyHeader, parseHistoryFile } from "../domain/history-file";
 import { historicalRow, historyProgress } from "../read-model/history-summary";
@@ -126,6 +127,52 @@ describe("address-free history", () => {
   });
 });
 describe("paired history reads", () => {
+  it.each(["session", "search", "detail"] as const)(
+    "limits only the failing history %s endpoint and starts its timeout inside the slot",
+    async (endpoint) => {
+      const f = await coordinatorFixture();
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      const calls: number[] = [];
+      try {
+        const coordinator = createConnectorOperationCoordinator({
+          ...f.ports,
+          historyAccess: async () => "granted",
+          wait: async (ms) => f.setNow(f.now() + ms),
+          request: async (req) => {
+            if (req.url.endsWith("/claim"))
+              return Response.json(
+                { reservation: null, pollWindowSeconds: 60 },
+                {
+                  headers: {
+                    "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                    "X-Channel-History": JSON.stringify({
+                      ...work,
+                      expiresAt: f.now() + 90_000,
+                      orderNumber: endpoint === "detail" ? detail.orderNumber : null,
+                    }),
+                  },
+                },
+              );
+            if (req.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+            calls.push(timeout.mock.calls.at(-1)![0]);
+            if (endpoint !== "session" && req.url.includes("auth-detail"))
+              return Response.json({ seller: { sellerKey: "private marker" } });
+            return new Response(null, { status: 503 });
+          },
+        });
+        await coordinator.coordinate({ ...f.input, reason: "work" });
+        expect(calls).toEqual(endpoint === "session" ? [10_000] : [10_000, 10_000]);
+        const state = await changeProviderBudget(f.indexedDB, f.input.connectionId, (row) => ({ result: row }));
+        expect(state).toEqual({
+          next: f.now() + 10_000,
+          served: { history: f.now() },
+          retry: { [endpoint]: { failures: 1, due: f.now() + 30_000 } },
+        });
+      } finally {
+        timeout.mockRestore();
+      }
+    },
+  );
   it("treats bad history control and a failed admission independently of the stock hold", async () => {
     for (const header of ["not-json", JSON.stringify({ ...work, expiresAt: Date.now() + 90_000 })]) {
       const f = await coordinatorFixture();

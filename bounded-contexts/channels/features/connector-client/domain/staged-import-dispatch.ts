@@ -146,6 +146,7 @@ export async function prepareStagedImportDispatch(
     platformOrigin: string;
     accessToken: string;
     request(request: Request): Promise<Response>;
+    provider(signal: AbortSignal, prepare: () => Promise<void>, send: () => Promise<Response>): Promise<Response>;
     monotonic(): number;
     wait(ms: number, signal: AbortSignal): Promise<void>;
     current(): OperationJournal;
@@ -331,39 +332,46 @@ export async function prepareStagedImportDispatch(
         const wait = Math.max(0, eligible - clock());
         if (wait) await ports.wait(wait, signal);
         if (clock() < eligible) throw new StagedImportDispatchError("staged-import-fit-refused");
-        policy = await freshPolicy();
-        fresh();
-        fit(0, true);
-        if (signal.aborted || !(await ports.fence()))
-          throw new StagedImportDispatchError("staged-import-authority-refused");
-        timing = { ...timing, state: "intent", lastStart: clock(), lastCompletion: null, requestIndex: sent };
-        await ports.save(timing);
-        if (signal.aborted || !(await ports.fence()))
-          throw new StagedImportDispatchError("staged-import-authority-refused");
-        fresh();
-        fit(0, true);
-        const actualStart = clock();
-        sent += 1;
-        const timeout = AbortSignal.timeout(hop.maximumDurationMs);
-        const combined = AbortSignal.any([signal, request.signal, timeout]);
-        const response = await Promise.race([
-          (async () => {
-            const response = await ports.request(new Request(request, { signal: combined }));
-            const body = await response.arrayBuffer();
-            return new Response(body, {
-              status: response.status,
-              statusText: response.statusText,
-              headers: response.headers,
-            });
-          })(),
-          new Promise<never>((_resolve, reject) =>
-            combined.addEventListener(
-              "abort",
-              () => reject(new StagedImportDispatchError("staged-import-outcome-unknown")),
-              { once: true },
+        let actualStart!: number;
+        let combined!: AbortSignal;
+        const admitted = AbortSignal.any([signal, request.signal]);
+        const prepare = async () => {
+          policy = await freshPolicy();
+          fresh();
+          fit(0, true);
+          if (admitted.aborted || !(await ports.fence()))
+            throw new StagedImportDispatchError("staged-import-authority-refused");
+          timing = { ...timing, state: "intent", lastStart: clock(), lastCompletion: null, requestIndex: sent };
+          await ports.save(timing);
+          if (admitted.aborted || !(await ports.fence()))
+            throw new StagedImportDispatchError("staged-import-authority-refused");
+          fresh();
+          fit(0, true);
+          actualStart = clock();
+          sent += 1;
+          const timeout = AbortSignal.timeout(hop.maximumDurationMs);
+          combined = AbortSignal.any([admitted, timeout]);
+        };
+        const response = await ports.provider(admitted, prepare, () =>
+          Promise.race([
+            (async () => {
+              const response = await ports.request(new Request(request, { signal: combined }));
+              const body = await response.arrayBuffer();
+              return new Response(body, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: response.headers,
+              });
+            })(),
+            new Promise<never>((_resolve, reject) =>
+              combined.addEventListener(
+                "abort",
+                () => reject(new StagedImportDispatchError("staged-import-outcome-unknown")),
+                { once: true },
+              ),
             ),
-          ),
-        ]);
+          ]),
+        );
         const completion = clock();
         if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
           throw new StagedImportDispatchError("staged-import-outcome-unknown");

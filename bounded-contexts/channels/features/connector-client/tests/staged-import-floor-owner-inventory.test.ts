@@ -33,6 +33,8 @@ describe("staged-import-floor-owner-inventory", () => {
     expect(guard).toContain("ports.request(new Request(request, { signal: combined }))");
     const compose = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/compose.ts"), "utf8");
     expect(compose).toContain("coordinate: coordinator.coordinate");
+    expect(compose).toContain("register({ retentionStore, clock })");
+    expect(compose).not.toMatch(/register\([^)]*request/);
     expect(compose.replace(/\s+/g, " ")).toContain(
       "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock, historyAccess: orders.access, })",
     );

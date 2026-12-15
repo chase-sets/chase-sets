@@ -68,8 +68,8 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     const { limits, bounds } = attempt.payload;
     let response: Response;
     try {
-      response = await execution.download(() =>
-        ports.request(
+      response = await execution.download(
+        () =>
           new Request(url, {
             method: authority.method,
             credentials: authority.credentials,
@@ -78,7 +78,6 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
             cache: "no-store",
             signal: AbortSignal.any([signal, AbortSignal.timeout(bounds.fetchTimeoutMs)]),
           }),
-        ),
       );
     } catch {
       return { reason: "download-unproven" };
