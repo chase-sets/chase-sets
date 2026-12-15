@@ -1194,6 +1194,43 @@ describeDb("postgres event store real database integration", () => {
     ]);
   });
 
+  it("releases the gap-safe head fence before the caller appends or commits", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool, createEventId });
+    const writer = await schema.pool.connect();
+    try {
+      await withPgTransaction(schema.pool, async (reader) => {
+        expect(await store.readAll({ limit: 1 }, reader)).toEqual([]);
+        const result = await writer.query<{ acquired: boolean }>(
+          "SELECT pg_try_advisory_xact_lock_shared($1::bigint) AS acquired",
+          [EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY],
+        );
+        expect(result.rows[0]?.acquired).toBe(true);
+      });
+    } finally {
+      writer.release();
+    }
+  });
+
+  it("keeps the caller transaction usable after a real horizon query error", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool, eventsTableName: "missing_event_table" });
+    await withPgTransaction(schema.pool, async (client) => {
+      await expect(store.readAll({}, client)).rejects.toThrow("gap-safe");
+      expect((await client.query("SELECT 1 AS ok")).rows).toEqual([{ ok: 1 }]);
+    });
+  });
+
+  it("rejects an already fixed snapshot before reading a transactional page", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool });
+    await withPgTransaction(
+      schema.pool,
+      async (client) => {
+        await expect(store.readAll({}, client)).rejects.toThrow("READ COMMITTED");
+        expect((await client.query("SELECT 1 AS ok")).rows).toEqual([{ ok: 1 }]);
+      },
+      { isolationLevel: "repeatable read" },
+    );
+  });
+
   it("does not let a catch-up checkpoint skip a lower in-flight global position", async () => {
     const store = createPostgresEventStore({ pool: schema.pool, createEventId });
     const lowPositionClient = await beginUncommittedAppendWithSharedFence(schema.pool, {
