@@ -214,7 +214,7 @@
     {
       "portName": "pendingRegistrationLocks",
       "providedBy": "platform-api",
-      "purpose": "Separate direct Auth pool capped at two connections per API process; a Pending Registration magic-link consume holds its link's row lock there through finalization. Absent, only those consumes are refused."
+      "purpose": "Separate direct Auth pool capped at two connections per API process; a Pending Registration magic-link consume holds its link's row lock there through finalization, and an Invitation Acceptance attempt its advisory lock through the journey. Absent, only those consumes and attempts are refused."
     },
     {
       "portName": "notificationOutbox",

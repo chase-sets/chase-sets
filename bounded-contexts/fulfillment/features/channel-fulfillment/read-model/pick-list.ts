@@ -105,6 +105,7 @@ export function consolidatePicks(
       ...product,
       blocker: variantBlock(product),
       rowId,
+      orderReferences: [...new Set(allocations.map((allocation) => allocation.externalOrderReference))],
       ...(detail === "all" || detail === rowId ? { allocations } : {}),
       shortage: short
         ? {

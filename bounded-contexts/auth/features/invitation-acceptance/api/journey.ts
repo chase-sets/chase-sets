@@ -133,7 +133,8 @@ export async function acceptInvitationAttempt(
   request: Request,
   context: EventStoreContext,
 ) {
-  return withInvitationAttemptLock(services.pool, context.tenantId, input.invitationId, async () => {
+  const locks = services.pendingRegistrationLocks;
+  return withInvitationAttemptLock(locks, context.tenantId, input.invitationId, async () => {
     let state = await readAttempt(services.eventStore, input.attemptId, context);
     if (!state && !invitationAttemptRollout.active) return { type: "attempts-not-active" as const };
     const acceptanceTokenHash = services.auth.hashSecret(input.token);

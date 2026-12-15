@@ -174,9 +174,13 @@ const createOrderPullIndexes = [
   ON channel_order_pull_schedules (next_due_at, connection_id)`,
 ] as const;
 
+const addStagedHoldCount = `ALTER TABLE channel_outbound_operations
+  ADD COLUMN IF NOT EXISTS staged_hold_count integer NOT NULL DEFAULT 0`;
+
 export const outboundSyncSchemaSql = `
 ${createOutboundOperationsTable};
 ${addOperationOriginColumn};
+${addStagedHoldCount};
 ${createReservationSettlementsTable};
 ${createProviderRateStateTable};
 ${createOutboundLanesTable};
@@ -263,5 +267,10 @@ export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261119_channels_ready_to_ship_canary",
     description: "Retain one-shot sealed-page claim fences and admitted sale membership.",
     statements: readyToShipCanarySchema,
+  },
+  {
+    migrationId: "20261214_channels_staged_hold_count",
+    description: "Track consecutive seller connector holds separately from publication attempts.",
+    statements: ["SET LOCAL lock_timeout = '5s'", addStagedHoldCount],
   },
 ];

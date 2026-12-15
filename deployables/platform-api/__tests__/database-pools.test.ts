@@ -218,12 +218,6 @@ describe("Pending Registration lock pool", () => {
       "BOOTSTRAP_DATABASE_URL_AUTH is not a direct port 25060 URL",
     ],
     [
-      "the runtime Auth URL",
-      managed("production", directAuthUrl),
-      directAuthUrl,
-      "BOOTSTRAP_DATABASE_URL_AUTH is the runtime Auth URL",
-    ],
-    [
       "another user",
       managed("staging"),
       directAuthUrl.replace("auth_runtime", "doadmin"),
@@ -261,6 +255,72 @@ describe("Pending Registration lock pool", () => {
     expect(locks).toEqual({ pool: null, refusal: `Pending Registration lock pool is absent: ${reason}.` });
     expect(locks.refusal).not.toMatch(/synthetic-secret|auth_runtime|doadmin|db\.example/);
   });
+
+  // Production exports direct query URLs today (`--query-connection-mode direct`), so its
+  // runtime Auth URL and BOOTSTRAP_DATABASE_URL_AUTH are the same direct URL; staging is pooled.
+  it.each(["direct", "pooled"] as const)(
+    "serves a separate lock pool from the Auth URLs the %s query mode exports",
+    async (queryConnectionMode) => {
+      vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+      const { buildManagedPostgresDatabaseEnv } = await import(
+        new URL("../../../scripts/platform-kubernetes-secret.mjs", import.meta.url).href
+      );
+      const exported = buildManagedPostgresDatabaseEnv({
+        terraformState: authTerraformState(),
+        environment: "production",
+        queryConnectionMode,
+        secretKeys: ["BOOTSTRAP_DATABASE_URL_AUTH", "DATABASE_URL_AUTH"],
+      }) as Record<"BOOTSTRAP_DATABASE_URL_AUTH" | "DATABASE_URL_AUTH", string>;
+      expect(new URL(exported.DATABASE_URL_AUTH).port).toBe(queryConnectionMode === "direct" ? "25060" : "25061");
+      expect(exported.DATABASE_URL_AUTH === exported.BOOTSTRAP_DATABASE_URL_AUTH).toBe(
+        queryConnectionMode === "direct",
+      );
+
+      const runtimePools = createPlatformApiRuntimePools(
+        { ...managed("production", exported.DATABASE_URL_AUTH), sharedDatabaseUrl: "postgresql://localhost/shared" },
+        { BOOTSTRAP_DATABASE_URL_AUTH: exported.BOOTSTRAP_DATABASE_URL_AUTH },
+      );
+      try {
+        expect(runtimePools.pendingRegistrationLockRefusal).toBeNull();
+        expect(runtimePools.pendingRegistrationLocks).not.toBeNull();
+        expect(runtimePools.pendingRegistrationLocks).not.toBe(runtimePools.auth);
+        expect(optionsOf(runtimePools.pendingRegistrationLocks)).toMatchObject({
+          max: PENDING_REGISTRATION_LOCK_POOL_MAX,
+          connectionString: exported.BOOTSTRAP_DATABASE_URL_AUTH,
+        });
+        expect(optionsOf(runtimePools.auth).connectionString).toBe(exported.DATABASE_URL_AUTH);
+      } finally {
+        await closePlatformApiPools(runtimePools);
+      }
+    },
+  );
+
+  function authTerraformState() {
+    const indexed = (type: string, name: string, attributes: Record<string, unknown>) => ({
+      type,
+      name,
+      instances: [{ index_key: "auth", attributes }],
+    });
+    return {
+      resources: [
+        {
+          type: "digitalocean_database_cluster",
+          name: "postgres",
+          instances: [{ attributes: { host: "db.example.test", port: 25060 } }],
+        },
+        indexed("digitalocean_database_db", "contexts", { name: "auth" }),
+        indexed("digitalocean_database_user", "contexts", { name: "auth_runtime", password: "synthetic-secret" }),
+        indexed("digitalocean_database_connection_pool", "contexts", {
+          name: "auth_pool",
+          mode: "transaction",
+          host: "db.example.test",
+          port: 25061,
+          user: "auth_runtime",
+          password: "",
+        }),
+      ],
+    };
+  }
 
   it("serves the ordinary pools with no lock pool when the lock URL's user name has a malformed escape", async () => {
     vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "staging");

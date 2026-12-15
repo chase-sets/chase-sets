@@ -1,0 +1,280 @@
+//! A pick session is a read-only preview. The form carries the current counts; Fulfillment
+//! rechecks all selected records and owns eligibility, grouping, shortages and next actions.
+use corten::{
+    http::{HeaderMap, StatusCode},
+    prelude::*,
+};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::{
+    api::{ApiError, Method, segment},
+    app::{SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed},
+    auth::{Shipper, Viewer},
+    text::Pilot,
+    views::{Layout, PickNotice, PickPage},
+};
+
+const ROOT: &str = "/api/marketplace/account/sales/channel-picks";
+
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(default)]
+pub struct PickInput {
+    pub order: Vec<String>,
+    pub row: Vec<String>,
+    pub picked: Vec<String>,
+    pub missing: Vec<String>,
+    pub label: Vec<String>,
+    pub retry: Option<u8>,
+    pub query: String,
+    pub view: String,
+    pub detail: String,
+    pub more: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ready {
+    #[serde(default)]
+    pub needs_owner: bool,
+    pub blocked_count: u64,
+    pub order_count: u64,
+    pub quantity: u64,
+    pub items: Vec<Order>,
+    pub blocked: Vec<Block>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Order {
+    pub record_id: String,
+    pub external_order_reference: String,
+    pub quantity: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Block {
+    #[serde(default)]
+    pub contact_support: bool,
+    pub external_order_reference: String,
+    pub item_title: Option<String>,
+    pub reason: String,
+    pub next_action: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct List {
+    pub remaining_quantity: u64,
+    pub status: String,
+    pub blocked_count: u64,
+    pub order_count: u64,
+    pub package_count: u64,
+    pub quantity: u64,
+    pub picked_quantity: u64,
+    pub shortage_quantity: u64,
+    pub next_action: String,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    #[serde(default)]
+    pub order_references: Vec<String>,
+    pub row_id: String,
+    pub location_code: String,
+    pub bin: String,
+    pub item_title: String,
+    pub image_url: Option<String>,
+    pub sku: String,
+    pub condition: String,
+    pub printing: Option<String>,
+    pub language: Option<String>,
+    pub blocker: Option<Shortage>,
+    pub quantity: u64,
+    pub picked_quantity: u64,
+    pub shortage_quantity: u64,
+    pub refused_quantity: u64,
+    pub shortage: Option<Shortage>,
+    #[serde(default)]
+    pub allocations: Vec<Allocation>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shortage {
+    pub reason: String,
+    pub next_action: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Allocation {
+    pub package_number: u64,
+    pub external_order_reference: String,
+    pub quantity: u64,
+}
+
+pub enum Screen {
+    Preparing { delay: u64, attempt: u8 },
+    Ready(Ready, bool),
+    List(List),
+    Unavailable(String),
+    Refused(String),
+}
+
+pub(crate) async fn page(
+    req: Req,
+    Caller(Shipper(viewer)): Caller<Shipper>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+) -> HtmlResult {
+    ready(&req, &viewer, &config, &headers, &PickInput::default()).await
+}
+
+async fn ready(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, input: &PickInput) -> HtmlResult {
+    let caller = config.platform.caller(headers, config.proto, None);
+    let path = match &input.more {
+        Some(cursor) => format!("{ROOT}/ready?cursor={}", segment(cursor)),
+        None => format!("{ROOT}/ready"),
+    };
+    let t: Pilot = req.t();
+    let response = caller.request(Method::GET, &path, "fulfillment").send().await;
+    let response = match response {
+        Ok(response) => response,
+        Err(error) => return read_failed(req, Some(viewer), error.into(), None),
+    };
+    if response.status().is_success() {
+        return match response.json().await {
+            Ok(page) => {
+                show(req, viewer, input, &Screen::Ready(page, viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE)))
+            }
+            Err(error) => read_failed(req, Some(viewer), error.into(), None),
+        };
+    }
+    let status = response.status();
+    let delay = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(3);
+    let body: serde_json::Value = response.json().await.unwrap_or_default();
+    let code = body["error"]["code"].as_str();
+    let attempt = input.retry.unwrap_or_default();
+    let screen = match code {
+        Some("pick_summary_catching_up") if attempt < 5 && (1..=60).contains(&delay) => {
+            Screen::Preparing { delay, attempt: attempt + 1 }
+        }
+        Some("pick_summary_catching_up") => Screen::Unavailable(t.picks_slow().to_owned()),
+        _ if status == StatusCode::CONFLICT => {
+            Screen::Unavailable(t.picks_stale(body["error"]["message"].as_str().unwrap_or_default()).to_string())
+        }
+        _ => {
+            return read_failed(
+                req,
+                Some(viewer),
+                ApiError::Status { status, code: code.map(str::to_owned), message: String::new() },
+                None,
+            );
+        }
+    };
+    show(req, viewer, input, &screen)
+}
+
+fn show(req: &Req, viewer: &Viewer, input: &PickInput, screen: &Screen) -> HtmlResult {
+    let t: Pilot = req.t();
+    if let Some(script) = req.action() {
+        if let Screen::Refused(message) = screen {
+            return script.patch_with_status(StatusCode::UNPROCESSABLE_ENTITY, html! { <PickNotice message={message} /> });
+        }
+        return script.patch(html! { <PickPage t={t} input={input} screen={screen} /> });
+    }
+    let status = if matches!(screen, Screen::Refused(_)) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
+    req.page_with_status(
+        status,
+        html! {
+            <Layout req={req} viewer={Some(viewer)} title={t.picks_title()} head="">
+                <PickPage t={t} input={input} screen={screen} />
+            </Layout>
+        },
+    )
+}
+
+fn counts(input: &PickInput) -> Option<Vec<serde_json::Value>> {
+    if input.row.len() != input.picked.len() || input.row.len() != input.missing.len() {
+        return None;
+    }
+    input
+        .row
+        .iter()
+        .zip(&input.picked)
+        .zip(&input.missing)
+        .map(|((id, picked), missing)| {
+            let picked = picked.parse::<u64>().ok()?;
+            let missing = missing.parse::<u64>().ok()?;
+            Some(json!({"rowId":id,"pickedQuantity":picked,"shortageQuantity":missing}))
+        })
+        .collect()
+}
+
+pub(crate) async fn preview(
+    req: Req,
+    Caller(Shipper(viewer)): Caller<Shipper>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Form(input): Form<PickInput>,
+) -> HtmlResult {
+    let t: Pilot = req.t();
+    let refused = |message: &str| show(&req, &viewer, &input, &Screen::Refused(message.to_owned()));
+    if input.order.len() > 100 {
+        return refused(t.picks_selection_limit());
+    }
+    if input.more.is_some() || input.retry.is_some() {
+        return ready(&req, &viewer, &config, &headers, &input).await;
+    }
+    if input.order.is_empty() {
+        return refused(t.picks_select());
+    }
+    let Some(counts) = counts(&input) else {
+        return refused(t.picks_check());
+    };
+    let mut body = json!({"recordIds":input.order,"counts":counts});
+    if !input.detail.is_empty() {
+        body["detail"] = json!(input.detail);
+    }
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let request = caller.request(Method::POST, &format!("{ROOT}/preview"), "fulfillment").json(&body);
+    let Ok(response) = request.send().await else {
+        tracing::warn!("Seller pick preview request failed");
+        return refused(t.picks_temporarily_unavailable());
+    };
+    let status = response.status();
+    if status.is_success() {
+        return match response.json().await {
+            Ok(list) => show(&req, &viewer, &input, &Screen::List(list)),
+            Err(_) => {
+                tracing::warn!("Seller pick preview response was unreadable");
+                refused(t.picks_temporarily_unavailable())
+            }
+        };
+    }
+    if matches!(status.as_u16(), 400 | 409 | 422) {
+        let body: serde_json::Value = response.json().await.unwrap_or_default();
+        let error = &body["error"];
+        let message = match (error["message"].as_str(), error["nextAction"].as_str()) {
+            (Some(reason), Some(action)) => t.picks_recovery(crate::text::pilot::PicksRecovery { reason, action }).to_string(),
+            (Some(text), _) | (_, Some(text)) => text.to_owned(),
+            _ => String::new(),
+        };
+        return refused(if message.is_empty() { t.picks_check() } else { &message });
+    }
+    if status.is_server_error() {
+        tracing::warn!(%status,"Seller pick preview unavailable");
+        return refused(t.picks_temporarily_unavailable());
+    }
+    read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None)
+}
