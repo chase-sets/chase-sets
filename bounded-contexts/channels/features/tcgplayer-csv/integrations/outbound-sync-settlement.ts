@@ -52,6 +52,7 @@ export function createTcgplayerClaimedReservationRunSettlementPort(
         uploadAttemptedAt: input.uploadAttemptedAt ?? run.uploadAttemptedAt,
         uploadFileName: input.uploadFileName ?? run.uploadFileName,
         importSummary: input.importSummary ?? run.importSummary,
+        stagedReadback: input.stagedReadback ?? run.stagedReadback,
       };
       if (!sameOutcomes(deriveClaimedOperationOutcomes(settledRun), input.outcomes)) {
         throw new Error("Channel Sync Run settlement outcomes do not match its immutable member partition.");
@@ -69,6 +70,7 @@ export function createTcgplayerClaimedReservationRunSettlementPort(
           uploadAttemptedAt: input.uploadAttemptedAt,
           uploadFileName: input.uploadFileName,
           importSummary: input.importSummary,
+          stagedReadback: input.stagedReadback,
         },
       };
       const stored = await eventStore.appendToStreamInTransaction(transaction, {
@@ -126,7 +128,8 @@ async function readRunOriginContext(db: PgQueryable, runId: string): Promise<Eve
     `SELECT event.tenant_id,event.performed_by_user_id,event.for_account_id,
             event.trace_id,event.span_id,event.parent_span_id,event.trace_state
      FROM event_store_events AS event
-     WHERE event.stream_id=$1 AND event.event_type='channels.tcgplayer-sync-run.composed'
+     WHERE event.stream_id=$1
+       AND event.event_type IN ('channels.tcgplayer-sync-run.composed','channels.tcgplayer-sync-run.connector-bound')
      ORDER BY event.stream_version
      LIMIT 1`,
     [`channels.tcgplayer-sync-run-${runId}`],

@@ -2,7 +2,13 @@ import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-po
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
-import { connectorJournalMemberLimit, type OutboundSyncServices } from "../../outbound-sync/domain/contracts";
+import {
+  connectorJournalMemberLimit,
+  OutboundSyncError,
+  type OutboundSyncServices,
+} from "../../outbound-sync/domain/contracts";
+import type { TcgplayerCsvServices } from "../../tcgplayer-csv/api/runtime";
+import { ChannelSyncRunError } from "../../tcgplayer-csv/domain/contracts";
 import { ConnectorPairingError, type ConnectorIdentity } from "../domain/contracts";
 import type { ConnectorPolicy } from "../domain/policy";
 import { decodeServedConnectorPolicy, deriveServedPolicyIdentity } from "../domain/served-policy-identity";
@@ -13,7 +19,9 @@ import {
   assertConnectorInbound,
   assertConnectorReport,
   ConnectorTransportError,
+  isConnectorStagedRunBinding,
 } from "../domain/transport";
+import { readConnectorPairingContext } from "../read-model/pairing-context";
 import { admitConnectorInbound, createConnectorInboundReader } from "../read-model/inbound";
 import type { ConnectorFeedServices } from "./runtime";
 import { admitReadyToShipCanaryMember } from "../../outbound-sync/api/ready-to-ship-canary";
@@ -32,6 +40,7 @@ export function createConnectorTransport(
     outboundSync: OutboundSyncServices;
     registry: ChannelProviderRegistry;
     readyToShipCanaryOwnerUserId?: string;
+    stagedRuns?: Pick<TcgplayerCsvServices, "bindConnectorReadbackRun">;
     resolvePolicy: () => Promise<ResolvedPolicy<ConnectorPolicy>>;
     now?: () => Date;
   }>,
@@ -200,6 +209,37 @@ export function createConnectorTransport(
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();
+      if (isConnectorStagedRunBinding(value)) {
+        // Binding a connector-composed Staged run precedes any write, under the same report scope:
+        // a new scope would strand every existing pairing. Issue: https://github.com/chase-sets/chase-sets/issues/12623
+        const stagedRuns = deps.stagedRuns;
+        if (!stagedRuns) throw new OutboundSyncError("run-settlement-unavailable");
+        await deps.authority.withAuthority(
+          { ...input, operation: "report" },
+          async (authority, db) => {
+            if (!authority.pairingId) throw new ConnectorPairingError("invalid-credential");
+            const context = await readConnectorPairingContext(db, authority.connectionId, authority.pairingId);
+            try {
+              await stagedRuns.bindConnectorReadbackRun(
+                db,
+                {
+                  connectionId: authority.connectionId,
+                  reservationId: value.reservationId,
+                  claimant: { claimantKind: "connector", claimantId: authority.pairingId },
+                  binding: value.stagedRun,
+                  boundAt: now().toISOString(),
+                },
+                context,
+              );
+            } catch (error) {
+              if (!(error instanceof ChannelSyncRunError)) throw error;
+              throw new OutboundSyncError(error.code === "invalid-input" ? "invalid-input" : "stale-fence");
+            }
+          },
+          identify,
+        );
+        return;
+      }
       assertConnectorReport(value);
       await deps.authority.withAuthority(
         { ...input, operation: "report" },
