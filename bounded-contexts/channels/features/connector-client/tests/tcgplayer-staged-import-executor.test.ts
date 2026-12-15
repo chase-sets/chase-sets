@@ -621,7 +621,7 @@ describe("bracketed staged import through the real coordinator", () => {
       prepare: (unit: Parameters<Executor["prepare"]>[0]) =>
         f.executor.prepare(unit, {
           connectionId: unit.reservation.connectionId,
-          pairingId: unit.reservation.pairingId,
+          pairingId: unit.reservation.pairingId!,
           reservationId: unit.reservation.reservationId,
           batchDigest: "0".repeat(64),
           composedRows: [],
