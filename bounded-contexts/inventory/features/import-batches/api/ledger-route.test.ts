@@ -43,7 +43,15 @@ describe("switching inventory tools", () => {
       ],
       0,
     );
-    expect(result.units).toEqual({ expected: 6, available: 6, agree: 2, differ: 1, duplicated: 0, unresolved: 1 });
+    expect(result.units).toEqual({
+      expected: 6,
+      available: 6,
+      agreeingUnits: 4,
+      agree: 2,
+      differ: 1,
+      duplicated: 0,
+      unresolved: 1,
+    });
     expect(result.prices).toEqual({ unpriced: 1, unverified: 2 });
     expect(result.differences.map((d) => d.reason)).toEqual(["unresolved", "extra"]);
     expect(result.groups[0]).toMatchObject({
@@ -55,6 +63,30 @@ describe("switching inventory tools", () => {
       expected: 6,
       available: 4,
     });
+  });
+  it("accepts zero against nothing but never equates an ambiguous holding with nothing", () => {
+    const sold = { ...stock, quantity: 0 };
+    expect(compareLedger([sold], [], 0)).toMatchObject({ differenceCount: 0, units: { agree: 1, agreeingUnits: 0 } });
+    expect(compareLedger([sold], [holding, { ...holding, item: "second" }], 0).units.unresolved).toBe(1);
+    const item = {
+      ...holding,
+      title: "Example card",
+      options: ["Near Mint", "Foil"],
+      language: "en",
+      printing: "Set A",
+      skus: ["MtG-1"],
+    };
+    expect(compareLedger([], [item], 0).differences[0]).toMatchObject({
+      sku: "MtG-1",
+      title: "Example card",
+      options: ["Near Mint", "Foil"],
+      item: "i1",
+    });
+  });
+  it("keeps the group page independent from the difference page", () => {
+    const rows = Array.from({ length: 27 }, (_, i) => ({ ...stock, location: "L" + i }));
+    expect(compareLedger(rows, [], 25, 0)).toMatchObject({ nextGroup: 25, previous: 0, next: null, groupOffset: 0 });
+    expect(compareLedger(rows, [], 0, 25)).toMatchObject({ next: 25, previousGroup: 0, nextGroup: null, offset: 0 });
   });
   it("does not choose between ambiguous matches or count an aliased holding twice", () => {
     const result = compareLedger([stock, { ...stock, sku: "other" }], [holding], 0);
@@ -104,14 +136,16 @@ describe("switching inventory tools", () => {
       await next();
     });
     app.route("/switching-tools", ledgerRoutes({} as never));
-    const post = (seller: string) =>
+    const post = (seller: string, body = "invalid") =>
       app.request("/switching-tools", {
         method: "POST",
         headers: { seller, "Content-Type": "text/csv", "Inventory-Mutation-Attempt": crypto.randomUUID() },
-        body: "invalid",
+        body,
       });
     expect((await post("b")).status).toBe(403);
     expect((await post("a")).status).toBe(400);
+    const refused = await post("a", ledgerHeader + "\n" + row.replace("4,2.50", "-2,2.50"));
+    expect(await refused.json()).toMatchObject({ error: { row: 2, reason: "quantity" } });
     expect(app.routes.filter((route) => route.method === "POST")).toHaveLength(1);
   });
 });

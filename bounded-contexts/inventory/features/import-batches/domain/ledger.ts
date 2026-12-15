@@ -13,6 +13,14 @@ const columns = ledgerHeader.split(",");
 export function ledgerDigest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
+export class LedgerInputError extends Error {
+  constructor(
+    readonly row: number,
+    readonly reason: string,
+  ) {
+    super("invalid-ledger");
+  }
+}
 function invalid(): never {
   throw new Error("invalid-ledger");
 }
@@ -48,20 +56,30 @@ function envelope(row: Fields) {
   const records = number(row.records, parts * 1000, parts);
   return { source: key(row.source), asOf: timestamp(row.asOf), part: number(row.part, parts), parts, records };
 }
-function normalize(row: Fields, asOf: string) {
+function checked<T>(row: number, reason: string, read: () => T) {
+  try {
+    return read();
+  } catch (e) {
+    if (e instanceof LedgerInputError) throw e;
+    throw new LedgerInputError(row, reason);
+  }
+}
+function normalize(row: Fields, asOf: string, line: number) {
   const { kind, currency } = row;
   if (!["stock", "receipt", "pending", "order"].includes(kind) || !/^[A-Z]{3}$/.test(currency)) invalid();
-  const quantity = number(row.quantity, 2_147_483_647, kind === "stock" ? 0 : 1);
-  const occurredAt = kind === "stock" ? null : timestamp(row.occurredAt);
-  if (occurredAt ? occurredAt > asOf : row.occurredAt) invalid();
-  if (row.price && (kind !== "stock" || tryMoneyToCents(row.price) === null)) invalid();
+  const quantity = checked(line, "quantity", () => number(row.quantity, 2_147_483_647, kind === "stock" ? 0 : 1));
+  const occurredAt = kind === "stock" ? null : checked(line, "date", () => timestamp(row.occurredAt));
+  if (occurredAt ? occurredAt > asOf : row.occurredAt) throw new LedgerInputError(line, "date");
+  if (row.price && (kind !== "stock" || tryMoneyToCents(row.price) === null)) throw new LedgerInputError(line, "price");
   const purchase = kind === "receipt" || kind === "pending";
-  if (!purchase && (row.costStatus || row.totalCost)) invalid();
+  if (!purchase && (row.costStatus || row.totalCost)) throw new LedgerInputError(line, "cost");
   const cost = purchase
-    ? parseReceiptCost(
-        row.costStatus === "unknown" && !row.totalCost
-          ? { kind: "unknown" }
-          : { kind: row.costStatus, totalAmount: row.totalCost, currencyCode: currency },
+    ? checked(line, "cost", () =>
+        parseReceiptCost(
+          row.costStatus === "unknown" && !row.totalCost
+            ? { kind: "unknown" }
+            : { kind: row.costStatus, totalAmount: row.totalCost, currencyCode: currency },
+        ),
       )
     : null;
   return {
@@ -83,14 +101,15 @@ function normalize(row: Fields, asOf: string) {
 export function parseLedger(text: string) {
   const rows = parseImportCsv(text);
   if (!rows.length || rows.length > 1000) invalid();
-  const run = envelope(rows[0]!.values);
-  if (rows.length > run.records || run.source === "example") invalid();
+  const run = checked(rows[0]!.rowNumber, "export", () => envelope(rows[0]!.values));
+  if (rows.length > run.records || run.source === "example") throw new LedgerInputError(2, "export");
   const ids = new Set<string>();
-  const records = rows.map(({ values }) => {
-    if (JSON.stringify(envelope(values)) !== JSON.stringify(run)) invalid();
-    const row = normalize(values, run.asOf);
+  const records = rows.map(({ values, rowNumber }) => {
+    if (JSON.stringify(checked(rowNumber, "export", () => envelope(values))) !== JSON.stringify(run))
+      throw new LedgerInputError(rowNumber, "export");
+    const row = checked(rowNumber, "identity", () => normalize(values, run.asOf, rowNumber));
     const token = JSON.stringify([row.kind, row.id]);
-    if (ids.has(token)) invalid();
+    if (ids.has(token)) throw new LedgerInputError(rowNumber, "duplicate");
     ids.add(token);
     return row;
   });
@@ -98,10 +117,12 @@ export function parseLedger(text: string) {
 }
 export type LedgerChunk = ReturnType<typeof parseLedger>;
 export type LedgerRow = LedgerChunk["records"][number];
-export type Holding = { item: string; location: string; available: number; skus: string[] };
+type Card = { title?: string | null; printing?: string | null; language?: string | null; options?: string[] };
+export type Holding = Card & { item: string; location: string; available: number; skus: string[] };
 type Group = Pick<LedgerRow, "game" | "form" | "language" | "location" | "currency">;
 type Reason = "duplicate" | "unresolved" | "quantity" | "extra";
-type Difference = {
+type Difference = Card & {
+  item: string | null;
   reason: Reason;
   sku: string | null;
   location: string;
@@ -110,13 +131,22 @@ type Difference = {
   price: string | null;
   currency: string | null;
 };
+function card(item: Holding | null | undefined) {
+  return {
+    item: item?.item ?? null,
+    title: item?.title,
+    printing: item?.printing,
+    language: item?.language,
+    options: item?.options ?? [],
+  };
+}
 function matchKey(sku: string, location: string) {
   return JSON.stringify([normalizeInventoryImportSellerSku(sku), location]);
 }
 
 // Check the entire inventory, not a result page. A second stock row pointing at
 // one item is a collision even if the two quantities would add up correctly.
-export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: number) {
+export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: number, groupOffset = 0) {
   const targets = new Map<string, Holding | null>();
   for (const item of holdings)
     for (const sku of item.skus) {
@@ -131,7 +161,7 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
     references.set(ref, (references.get(ref) ?? 0) + 1);
     return { row, item, ref };
   });
-  const units = { agree: 0, differ: 0, duplicated: 0, unresolved: 0, expected: 0, available: 0 };
+  const units = { agreeingUnits: 0, agree: 0, differ: 0, duplicated: 0, unresolved: 0, expected: 0, available: 0 };
   const prices = { unpriced: 0, unverified: 0 };
   const groups = new Map<string, Group & { expected: number; available: number; differences: number }>();
   const differences: Difference[] = [];
@@ -157,6 +187,9 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
     if (duplicate) {
       units.duplicated++;
       reason = "duplicate";
+    } else if (!item && quantity === 0 && !targets.has(matchKey(sku, location))) {
+      units.agree++;
+      continue;
     } else if (!item) {
       units.unresolved++;
       reason = "unresolved";
@@ -165,10 +198,12 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
       reason = "quantity";
     } else {
       units.agree++;
+      units.agreeingUnits += quantity;
       continue;
     }
     totals.differences++;
     differences.push({
+      ...card(item),
       reason,
       sku,
       location,
@@ -187,6 +222,7 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
     totals.differences++;
     units.differ++;
     differences.push({
+      ...card(item),
       reason: "extra",
       sku: item.skus[0] ?? null,
       location: item.location,
@@ -200,10 +236,14 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
     units,
     prices,
     differenceCount: differences.length,
-    groups: [...groups.values()].slice(offset, offset + 25),
+    groups: [...groups.values()].slice(groupOffset, groupOffset + 25),
     groupCount: groups.size,
     differences: differences.slice(offset, offset + 25),
-    next: Math.max(groups.size, differences.length) > offset + 25 ? offset + 25 : null,
+    next: differences.length > offset + 25 ? offset + 25 : null,
+    offset,
+    groupOffset,
+    nextGroup: groups.size > groupOffset + 25 ? groupOffset + 25 : null,
+    previousGroup: groupOffset ? Math.max(0, groupOffset - 25) : null,
     previous: offset ? Math.max(0, offset - 25) : null,
   };
 }

@@ -1,5 +1,6 @@
 import { getEventCommitMetadata, runWithEventCommitMetadata, type EventCommitMetadata } from "@chase-sets/event-core";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { pruneLedgers } from "../read-model/ledger";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { CommandReceiptMetadata } from "@chase-sets/http/responses";
 import {
@@ -2584,6 +2585,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     pruneImportBatchJobRetention: async (input = {}) => {
       const completedBefore = parseRetentionInstant(input.completedBefore ?? retentionCutoff(7));
       const stagedInputCreatedBefore = input.stagedInputCreatedBefore ?? retentionCutoff(1);
+      await pruneLedgers(deps.db, completedBefore, parseRetentionInstant(stagedInputCreatedBefore));
       const handoffs = await scanInventoryDraftListingHandoffs(deps.db, {
         since: new Date(completedBefore.getTime() - DRAFT_LISTING_HANDOFF_RESUME_GRACE_MS),
       });

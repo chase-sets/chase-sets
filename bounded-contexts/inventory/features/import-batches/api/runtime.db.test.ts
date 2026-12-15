@@ -29,7 +29,7 @@ import { withInventoryMutationAttempt } from "../../../support/runtime-support/m
 import { randomUUID } from "node:crypto";
 import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { parseLedger, ledgerHeader } from "../domain/ledger";
-import { stageLedger, ledgerSummary, LedgerConflict } from "../read-model/ledger";
+import { stageLedger, ledgerSummary, LedgerConflict, pruneLedgers } from "../read-model/ledger";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -96,6 +96,7 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
     const read = (seller: string, id: string | null = null) =>
       withPgTransaction(db, (tx) => ledgerSummary(tx, seller, id, 0), { isolationLevel: "repeatable read" });
     const attempt = randomUUID();
+    await expect(upload(accountId, second)).rejects.toMatchObject({ reason: "out-of-order", part: 1 });
     const [a, retry] = await Promise.all([upload(accountId, first, attempt), upload(accountId, first, attempt)]);
     expect(retry).toEqual(a);
     expect(await read(accountId)).toMatchObject({
@@ -106,7 +107,10 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
     });
     expect(await read("other", a.run)).toBeNull();
     await expect(upload(accountId, second, attempt)).rejects.toBeInstanceOf(LedgerConflict);
-    await expect(upload(accountId, first.replace(",4,,,,", ",6,,,,"))).rejects.toBeInstanceOf(LedgerConflict);
+    await expect(upload(accountId, first.replace(",4,,,,", ",6,,,,"))).rejects.toMatchObject({
+      reason: "changed",
+      records: ["id-1"],
+    });
     await upload(accountId, second);
     await expect(upload(accountId, first.replace("10-01", "10-02").replace(",4,,,,", ",6,,,,"))).rejects.toBeInstanceOf(
       LedgerConflict,
@@ -125,6 +129,37 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
     });
     expect((await db.query("SELECT total_quantity FROM inventory_items")).rows).toEqual([{ total_quantity: 6 }]);
     expect((await db.query("SELECT * FROM inventory_item_ledger")).rows).toEqual([]);
+    await db.query(
+      `INSERT INTO inventory_storage_locations(storage_location_id,account_id,name,ship_from_code,is_archived)
+        VALUES('old_shelf',$1,'Old','OLD',true)`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_items(item_id,account_id,catalog_catalog_item_id,product_id,storage_location_id,total_quantity,graded_card)
+        VALUES('archived',$1,'cat_active','prod_old','old_shelf',12,NULL),
+        ('graded',$1,'cat_active','prod_slab','loc_import',5,'{}')`,
+      [accountId],
+    );
+    expect(await read(accountId)).toMatchObject({
+      status: "matched",
+      comparison: { units: { available: 4, agreeingUnits: 4 } },
+    });
+    const latest = await upload(accountId, first.replace("10-01", "10-02"));
+    await upload(accountId, second.replace("10-01", "10-02"));
+    for (let day = 3; day <= 8; day++) await upload(accountId, first.replace("10-01", "10-0" + day));
+    await expect(upload(accountId, first.replace("10-01", "10-09"))).rejects.toMatchObject({ reason: "run-limit" });
+    await db.query(
+      "UPDATE inventory_switch_runs SET touched_at=now()-interval '10 days' WHERE account_id=$1 AND run_id<>$2",
+      [accountId, latest.run],
+    );
+    await pruneLedgers(db, new Date(), new Date());
+    expect(await read(accountId, a.run)).toBeNull();
+    expect(await read(accountId, latest.run)).toMatchObject({ status: "matched" });
+    expect(await read("other")).toMatchObject({ status: "review" });
+    expect(
+      (await db.query("SELECT count(*)::int AS count FROM inventory_switch_runs WHERE account_id=$1", [accountId]))
+        .rows,
+    ).toEqual([{ count: 1 }]);
   });
 
   function runtime(

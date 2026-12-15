@@ -39,13 +39,13 @@ CREATE TABLE IF NOT EXISTS inventory_switch_runs (
   touched_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(account_id,run_id), UNIQUE(account_id,source,as_of)
 );
-CREATE INDEX IF NOT EXISTS inventory_switch_latest ON inventory_switch_runs(account_id,touched_at DESC,run_id);
 CREATE TABLE IF NOT EXISTS inventory_switch_attempts (
-  account_id text NOT NULL, attempt uuid NOT NULL, digest text NOT NULL, PRIMARY KEY(account_id,attempt)
+  account_id text NOT NULL, attempt uuid NOT NULL, digest text NOT NULL, run_id uuid NOT NULL, PRIMARY KEY(account_id,attempt),
+  FOREIGN KEY(account_id,run_id) REFERENCES inventory_switch_runs ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS inventory_switch_parts (
   account_id text NOT NULL, run_id uuid NOT NULL, part integer NOT NULL, digest text NOT NULL,
-  PRIMARY KEY(account_id,run_id,part), FOREIGN KEY(account_id,run_id) REFERENCES inventory_switch_runs
+  PRIMARY KEY(account_id,run_id,part), FOREIGN KEY(account_id,run_id) REFERENCES inventory_switch_runs ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS inventory_switch_revisions (
   account_id text NOT NULL, source text NOT NULL, kind text NOT NULL, record_id text NOT NULL, revision integer NOT NULL,
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS inventory_switch_revisions (
 CREATE TABLE IF NOT EXISTS inventory_switch_members (
   account_id text NOT NULL, run_id uuid NOT NULL, part integer NOT NULL, source text NOT NULL, kind text NOT NULL,
   record_id text NOT NULL, revision integer NOT NULL, PRIMARY KEY(account_id,run_id,kind,record_id),
-  FOREIGN KEY(account_id,run_id,part) REFERENCES inventory_switch_parts,
+  FOREIGN KEY(account_id,run_id,part) REFERENCES inventory_switch_parts ON DELETE CASCADE,
   FOREIGN KEY(account_id,source,kind,record_id,revision) REFERENCES inventory_switch_revisions
 );
 `;
@@ -216,7 +216,13 @@ export const inventoryImportBatchSchemaMigrations: readonly BcSchemaMigration[] 
   {
     migrationId: "20261215_inventory_switch_shadow",
     description: "Stage seller ledger revisions separately from managed stock and committed imports.",
-    statements: [switchSchema],
+    statements: [
+      switchSchema,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_switch_latest ON inventory_switch_runs(account_id,touched_at DESC,run_id);`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_switch_attempts_run ON inventory_switch_attempts(account_id,run_id);`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_switch_members_fact ON inventory_switch_members(account_id,source,kind,record_id,revision);`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_switch_members_part ON inventory_switch_members(account_id,run_id,part);`,
+    ],
   },
   {
     migrationId: "20261101_inventory_import_draft_handoff_scan",

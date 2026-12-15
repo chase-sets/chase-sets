@@ -891,7 +891,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             assert!(headers.contains_key("inventory-mutation-attempt"));
             assert_eq!(headers["content-type"], "text/csv");
             if body == "conflict" {
-                return StatusCode::CONFLICT.into_response();
+                return (StatusCode::CONFLICT, Json(json!({"error":{"reason":"out-of-order","part":2}}))).into_response();
             }
             return Json(json!({"run":run,"part":1,"accepted":58})).into_response();
         }
@@ -899,9 +899,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "run":run,"source":"Card-Shop","status":"review","asOf":"2026-12-11T16:10:00.000Z","staged":58,"expected":58,
             "history":{"orders":12,"receipts":8,"pending":3},
             "comparison":{
-                "units":{"agree":36,"expected":127,"available":125},"differenceCount":2,
+                "units":{"agreeingUnits":120,"expected":127,"available":125},"differenceCount":2,"offset":0,"groupOffset":0,
                 "differences":[
-                    {"reason":"quantity","sku":"M21-141-NM","location":"Shelf A","expected":6,"available":5,"price":"4.50","currency":"USD"},
+                    {"reason":"quantity","sku":"M21-141-NM","location":"Shelf A","expected":6,"available":5,"price":"4.50","currency":"USD","item":"item-m21","title":"Ember Hound","printing":"Core Set 2021","language":"en","options":["Near Mint","Foil"]},
                     {"reason":"unresolved","sku":"SV-073-HOLO","location":"Case 2","expected":1,"available":null,"price":"15.25","currency":"USD"}
                 ],
                 "groups":[
@@ -22028,7 +22028,7 @@ async fn switching_tools_compares_without_committing_inventory() {
         post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "ledger.csv", "text/csv", b"conflict")]);
     let (status, _, answer) = pilot.send(conflict).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(answer.contains("conflict with a saved part"));
+    assert!(answer.contains("Upload part 2 next"), "{answer}");
     assert!(pilot.writes().iter().all(|c| c.path == "/api/inventory/switching-tools"));
     assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
 }

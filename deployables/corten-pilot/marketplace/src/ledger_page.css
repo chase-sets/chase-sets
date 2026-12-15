@@ -74,7 +74,7 @@
   gap: var(--space-2);
   font-variant-numeric: tabular-nums;
 }
-.row > strong {
+.action {
   grid-column: span 2;
 }
 .upload-form {
@@ -90,7 +90,7 @@
   .row {
     grid-template-columns: 1.4fr 1.6fr 1fr 1fr 1fr;
   }
-  .row > strong {
+  .action {
     grid-column: auto;
   }
 }

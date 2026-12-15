@@ -26,6 +26,7 @@ const API: &str = "/api/inventory/switching-tools";
 pub struct Place {
     pub run: Option<String>,
     pub offset: Option<u32>,
+    pub group_offset: Option<u32>,
 }
 
 #[derive(Fields)]
@@ -69,16 +70,27 @@ struct Comparison {
     groups: Vec<Group>,
     next: Option<u32>,
     previous: Option<u32>,
+    offset: u32,
+    group_offset: u32,
+    next_group: Option<u32>,
+    previous_group: Option<u32>,
 }
 #[derive(Deserialize)]
 struct Units {
-    agree: u64,
+    #[serde(rename = "agreeingUnits")]
+    agreeing_units: u64,
     expected: u64,
     available: i64,
 }
 #[derive(Deserialize)]
 struct Difference {
     reason: String,
+    item: Option<String>,
+    title: Option<String>,
+    printing: Option<String>,
+    language: Option<String>,
+    #[serde(default)]
+    options: Vec<String>,
     sku: Option<String>,
     location: String,
     expected: Option<u64>,
@@ -127,6 +139,39 @@ pub(crate) async fn template(
     Ok(Relay::new(StatusCode::OK, kept, Body::from(bytes)))
 }
 
+#[derive(Deserialize)]
+struct Refusal {
+    error: Problem,
+}
+#[derive(Deserialize)]
+struct Problem {
+    reason: String,
+    row: Option<u64>,
+    part: Option<u64>,
+    records: Option<Vec<String>>,
+}
+fn problem(t: Pilot, detail: Problem) -> String {
+    let fix = match detail.reason.as_str() {
+        "out-of-order" => return t.ledger_order_fix(detail.part.unwrap_or(1)).to_string(),
+        "counts" => return t.ledger_counts_fix(detail.part.unwrap_or(1)).to_string(),
+        "changed" => return t.ledger_changed_fix(&detail.records.unwrap_or_default().join(", ")).to_string(),
+        "quantity" => t.ledger_quantity_fix(),
+        "date" => t.ledger_date_fix(),
+        "price" => t.ledger_price_fix(),
+        "cost" => t.ledger_cost_fix(),
+        "identity" => t.ledger_identity_fix(),
+        "export" | "export-conflict" => t.ledger_export_fix(),
+        "duplicate" => t.ledger_duplicate_fix(),
+        "run-limit" => t.ledger_limit(),
+        "header" => t.ledger_invalid(),
+        _ => t.ledger_conflict(),
+    };
+    if let Some(line) = detail.row {
+        return t.ledger_row(pilot::LedgerRow { line, fix }).to_string();
+    }
+    fix.to_owned()
+}
+
 pub(crate) async fn upload(
     req: Req,
     Caller(Seller(viewer)): Caller<Seller>,
@@ -144,7 +189,7 @@ pub(crate) async fn upload(
         p.files.into_iter().find(|file| file.field == f.file.as_str() && !file.bytes.is_empty()).map(|file| (attempt, file.bytes))
     });
     let t: Pilot = req.t();
-    let mut outcome = Err(t.ledger_invalid());
+    let mut outcome = Err(t.ledger_invalid().to_owned());
     let mut place = Place::default();
     if let Some((attempt, bytes)) = file {
         let caller = config.platform.caller(&headers, config.proto, None);
@@ -163,8 +208,11 @@ pub(crate) async fn upload(
                 }
                 Err(error) => return read_failed(&req, Some(&viewer), error.into(), None),
             },
-            Ok(r) if r.status().as_u16() == 409 => outcome = Err(t.ledger_conflict()),
-            Ok(r) if matches!(r.status().as_u16(), 400 | 413 | 415) => {}
+            Ok(r) if matches!(r.status().as_u16(), 400 | 409 | 413 | 415) => {
+                if let Ok(refusal) = r.json::<Refusal>().await {
+                    outcome = Err(problem(t, refusal.error));
+                }
+            }
             Ok(r) => {
                 return read_failed(
                     &req,
@@ -185,10 +233,10 @@ async fn render(
     config: &Shared,
     headers: &HeaderMap,
     place: Place,
-    notice: Option<Result<&'static str, &'static str>>,
+    notice: Option<Result<&'static str, String>>,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
-    let mut path = format!("{API}?offset={}", place.offset.unwrap_or(0));
+    let mut path = format!("{API}?offset={}&groupOffset={}", place.offset.unwrap_or(0), place.group_offset.unwrap_or(0));
     if let Some(run) = place.run {
         if !valid_attempt(&run) {
             return Err(corten::Error::new(std::io::Error::other("invalid import")).with_status(StatusCode::BAD_REQUEST));
@@ -216,8 +264,8 @@ async fn render(
     )
 }
 
-fn at(page: &Summary, offset: u32) -> url::Ledger {
-    url::Ledger { place: Place { run: page.run.clone(), offset: Some(offset) } }
+fn at(page: &Summary, offset: u32, group_offset: u32) -> url::Ledger {
+    url::Ledger { place: Place { run: page.run.clone(), offset: Some(offset), group_offset: Some(group_offset) } }
 }
 fn label(t: Pilot, reason: &str) -> &'static str {
     match reason {
@@ -227,9 +275,15 @@ fn label(t: Pilot, reason: &str) -> &'static str {
         _ => t.ledger_unresolved(),
     }
 }
+fn variant(row: &Difference) -> String {
+    row.options.iter().map(String::as_str).chain(row.language.as_deref()).collect::<Vec<_>>().join(" · ")
+}
 fn price(t: Pilot, row: &Difference) -> String {
     match (row.price.as_deref().and_then(platform::money::decimal), row.currency.as_deref().and_then(Currency::parse)) {
         (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
+        (Some(_), None) => {
+            format!("{} {}", row.price.as_deref().unwrap_or_default(), row.currency.as_deref().unwrap_or_default())
+        }
         _ => t.ledger_unpriced().to_owned(),
     }
 }
@@ -238,19 +292,14 @@ fn price(t: Pilot, row: &Difference) -> String {
 pub struct LedgerId;
 
 #[component(css)]
-pub fn LedgerPage<'a>(
-    t: Pilot,
-    page: &'a Summary,
-    notice: Option<Result<&'static str, &'static str>>,
-    can_upload: bool,
-) -> impl Patch {
+pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'static str, String>>, can_upload: bool) -> impl Patch {
     let f = UploadFields::FIELDS;
     html! {
         <section id={LedgerId} class={Page}>
             <a href={url::Imports::default()}>{t.ledger_back()}</a>
             <h1>{t.ledger_title()}</h1>
-            if let Some(Err(message)) = notice { <strong role="alert">{message}</strong> }
-            if let Some(Ok(message)) = notice { <p role="status">{message}</p> }
+            if let Some(Err(message)) = &notice { <strong role="alert">{message}</strong> }
+            if let Some(Ok(message)) = &notice { <p role="status">{message}</p> }
             <div class={Panel}>
                 <div class={Heading}>
                     <h2>
@@ -264,31 +313,33 @@ pub fn LedgerPage<'a>(
                             _ => { {t.ledger_empty()} }
                         }
                     </h2>
-                    if page.comparison.is_some() { <a href={at(page,0)}>{t.ledger_recheck()}</a> }
+                    if page.comparison.is_some() { <a href={at(page,0,0)}>{t.ledger_recheck()}</a> }
                 </div>
                 if let (Some(source), Some(time)) = (&page.source, page.as_of.as_deref().and_then(parse_timestamp)) {
                     <p class={Muted}>{source} " · " {t.ledger_exported()} " " {t.date(time, DateStyle::Medium)}</p>
                 }
                 if let (Some(saved),Some(expected))=(page.staged,page.expected) {
-                    <p>{t.ledger_saved(pilot::LedgerSaved{saved,expected})}</p>
+                    <p>{t.ledger_saved(pilot::LedgerSaved{saved:t.number(saved),expected:t.number(expected)})}</p>
                 }
                 if let Some(c) = &page.comparison {
                     <dl class={Metrics}>
                         <div>
                             <dt>{t.ledger_expected()}</dt>
-                            <dd>{c.units.expected}</dd>
+                            <dd>{t.number(c.units.expected)}</dd>
                         </div>
                         <div>
                             <dt>{t.ledger_available()}</dt>
-                            <dd>{c.units.available}</dd>
+                            <dd>{t.number(c.units.available)}</dd>
                         </div>
                         <div>
                             <dt>{t.ledger_agree()}</dt>
-                            <dd>{c.units.agree}</dd>
+                            <dd>
+                                {t.ledger_agreement(pilot::LedgerAgreement{count:t.number(c.units.agreeing_units),total:t.number(c.units.expected)})}
+                            </dd>
                         </div>
                         <div>
                             <dt>{t.ledger_attention()}</dt>
-                            <dd>{c.difference_count}</dd>
+                            <dd>{t.number(c.difference_count)}</dd>
                         </div>
                     </dl>
                 }
@@ -300,17 +351,33 @@ pub fn LedgerPage<'a>(
                 for row in &c.differences {
                     <article class={Row}>
                         <div>
-                            <strong>{row.sku.as_deref().unwrap_or(t.ledger_unlinked())}</strong>
+                            if let Some(title) = &row.title { <strong>{title}</strong> }
+                            <p>{row.sku.as_deref().unwrap_or(t.ledger_unlinked())}</p>
+                            if let Some(printing) = &row.printing { <p class={Muted}>{printing}</p> }
+                            <p class={Muted}>{variant(row)}</p>
                             <p class={Muted}>{&row.location}</p>
                         </div>
-                        <strong>{label(t,&row.reason)}</strong>
+                        <div class={Action}>
+                            <strong>{label(t,&row.reason)}</strong>
+                            if row.reason=="duplicate" {
+                                <p>{t.ledger_deduplicate()}</p>
+                            } else if let Some(id) = &row.item {
+                                <p>
+                                    <a href={url::StockItem{id,place:Default::default(),check:Default::default()}}>
+                                        {t.ledger_check_item()}
+                                    </a>
+                                </p>
+                            } else {
+                                <p><a href={url::Inventory::default()}>{t.ledger_find()}</a></p>
+                            }
+                        </div>
                         <div>
                             <p class={Muted}>{t.ledger_expected()}</p>
-                            {row.expected.map_or_else(||t.ledger_unknown().to_owned(),|n|n.to_string())}
+                            {row.expected.map_or_else(||t.ledger_unknown().to_owned(),|n|t.number(n).to_string())}
                         </div>
                         <div>
                             <p class={Muted}>{t.ledger_available()}</p>
-                            {row.available.map_or_else(||t.ledger_unknown().to_owned(),|n|n.to_string())}
+                            {row.available.map_or_else(||t.ledger_unknown().to_owned(),|n|t.number(n).to_string())}
                         </div>
                         <div>
                             <p class={Muted}>{t.ledger_price()}</p>
@@ -318,7 +385,7 @@ pub fn LedgerPage<'a>(
                         </div>
                     </article>
                 }
-                <details class={Panel}>
+                <details class={Panel} open={c.group_offset>0}>
                     <summary>{t.ledger_totals()}</summary>
                     for g in &c.groups {
                         <div class={GroupRow}>
@@ -330,20 +397,28 @@ pub fn LedgerPage<'a>(
                                 }
                                 " · " {&g.location}
                             </span>
-                            <span>{t.ledger_expected()} ": " {g.expected}</span>
-                            <span>{t.ledger_available()} ": " {g.available}</span>
+                            <span>{t.ledger_expected()} ": " {t.number(g.expected)}</span>
+                            <span>{t.ledger_available()} ": " {t.number(g.available)}</span>
                         </div>
                     }
+                    <nav class={Heading}>
+                        if let Some(previous) = c.previous_group {
+                            <a href={at(page,c.offset,previous)}>{t.ledger_previous_group()}</a>
+                        }
+                        if let Some(next) = c.next_group { <a href={at(page,c.offset,next)}>{t.ledger_next_group()}</a> }
+                    </nav>
                 </details>
                 <nav class={Heading}>
-                    if let Some(previous) = c.previous { <a href={at(page,previous)}>{t.ledger_previous()}</a> }
-                    if let Some(next) = c.next { <a href={at(page,next)}>{t.ledger_next()}</a> }
+                    if let Some(previous) = c.previous { <a href={at(page,previous,c.group_offset)}>{t.ledger_previous()}</a> }
+                    if let Some(next) = c.next { <a href={at(page,next,c.group_offset)}>{t.ledger_next()}</a> }
                 </nav>
                 <details class={Panel}>
                     <summary>{t.ledger_scope()}</summary>
                     <p>{t.ledger_basis()}</p>
                     if let Some(h) = &page.history {
-                        <p>{t.ledger_history(pilot::LedgerHistory{orders:h.orders,receipts:h.receipts,pending:h.pending})}</p>
+                        <p>
+                            {t.ledger_history(pilot::LedgerHistory{orders:t.number(h.orders),receipts:t.number(h.receipts),pending:t.number(h.pending)})}
+                        </p>
                     }
                 </details>
             }

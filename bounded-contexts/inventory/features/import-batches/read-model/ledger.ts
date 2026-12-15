@@ -11,9 +11,41 @@ type Run = {
   received: number;
   staged: number;
 };
-export class LedgerConflict extends Error {}
-function reject(): never {
-  throw new LedgerConflict("ledger-conflict");
+export class LedgerConflict extends Error {
+  constructor(
+    readonly reason: string,
+    readonly part?: number,
+    readonly records?: string[],
+  ) {
+    super("ledger-conflict");
+  }
+}
+function reject(reason = "part-conflict", part?: number, records?: string[]): never {
+  throw new LedgerConflict(reason, part, records);
+}
+
+// The existing import maintenance pass bounds expired exports, then removes
+// unused payloads. Never prune the seller's latest completed comparison.
+export async function pruneLedgers(db: PgQueryable, completedBefore: Date, abandonedBefore: Date) {
+  await db.query(
+    `WITH expired AS (
+    SELECT account_id,run_id FROM inventory_switch_runs r WHERE
+      (r.received<r.parts AND r.touched_at<$2) OR
+      (r.received=r.parts AND r.touched_at<$1 AND EXISTS (
+        SELECT 1 FROM inventory_switch_runs newer WHERE newer.account_id=r.account_id
+        AND newer.received=newer.parts AND (newer.touched_at,newer.run_id)>(r.touched_at,r.run_id)))
+    ORDER BY touched_at LIMIT 8 FOR UPDATE SKIP LOCKED
+  ) DELETE FROM inventory_switch_runs USING expired
+    WHERE inventory_switch_runs.account_id=expired.account_id AND inventory_switch_runs.run_id=expired.run_id`,
+    [completedBefore, abandonedBefore],
+  );
+  await db.query(`WITH orphan AS (
+    SELECT account_id,source,kind,record_id,revision FROM inventory_switch_revisions r
+    WHERE NOT EXISTS (SELECT 1 FROM inventory_switch_members m
+      WHERE (m.account_id,m.source,m.kind,m.record_id,m.revision)=(r.account_id,r.source,r.kind,r.record_id,r.revision))
+    LIMIT 5000 FOR UPDATE SKIP LOCKED
+  ) DELETE FROM inventory_switch_revisions r USING orphan o
+  WHERE (r.account_id,r.source,r.kind,r.record_id,r.revision)=(o.account_id,o.source,o.kind,o.record_id,o.revision)`);
 }
 
 // Called inside one transaction. The run row serializes chunk admission;
@@ -21,12 +53,8 @@ function reject(): never {
 export async function stageLedger(db: PgQueryable, account: string, attempt: string, chunk: LedgerChunk) {
   const { run, records } = chunk;
   const digest = ledgerDigest(chunk);
-  const saved = await db.query(
-    `INSERT INTO inventory_switch_attempts AS a VALUES($1,$2,$3)
-  ON CONFLICT(account_id,attempt) DO UPDATE SET digest=a.digest WHERE a.digest=$3 RETURNING attempt`,
-    [account, attempt, digest],
-  );
-  if (!saved.rows.length) reject();
+  // Serialize admission only for this account; the lock dies with the transaction.
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["inventory-switch/" + account]);
   const [state] = (
     await db.query<Run>(
       `INSERT INTO inventory_switch_runs AS r(account_id,run_id,source,as_of,parts,expected)
@@ -35,7 +63,33 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
       [account, randomUUID(), run.source, run.asOf, run.parts, run.records],
     )
   ).rows;
-  if (!state) reject();
+  if (!state) reject("export-conflict");
+  if (state.received === 0) {
+    const count = await db.query("SELECT 1 FROM inventory_switch_runs WHERE account_id=$1 OFFSET 8 LIMIT 1", [account]);
+    if (count.rows.length) reject("run-limit");
+  }
+  if (run.part > state.received + 1) reject("out-of-order", state.received + 1);
+  const facts = records.map((row) => ({ facts: row, digest: ledgerDigest(row) }));
+  const changed = await db.query<{ record_id: string }>(
+    `SELECT r.record_id FROM jsonb_to_recordset($3::jsonb) t(payload jsonb, digest text)
+    JOIN inventory_switch_revisions r ON r.account_id=$1 AND r.source=$2
+    AND r.kind=t.payload->>'kind' AND r.record_id=t.payload->>'id'
+    AND r.revision=(t.payload->>'revision')::integer
+    WHERE r.digest<>t.digest ORDER BY r.record_id LIMIT 5`,
+    [account, run.source, JSON.stringify(facts.map(({ facts: payload, digest }) => ({ payload, digest })))],
+  );
+  if (changed.rows.length)
+    reject(
+      "changed",
+      run.part,
+      changed.rows.map((r) => r.record_id),
+    );
+  const saved = await db.query(
+    `INSERT INTO inventory_switch_attempts AS a VALUES($1,$2,$3,$4)
+    ON CONFLICT(account_id,attempt) DO UPDATE SET digest=a.digest WHERE a.digest=$3 RETURNING attempt`,
+    [account, attempt, digest, state.run_id],
+  );
+  if (!saved.rows.length) reject("attempt", run.part);
   const key = [account, state.run_id, run.part];
   const receipt = { run: state.run_id, part: run.part, accepted: records.length };
   if (state.received >= run.part) {
@@ -43,14 +97,14 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
       "SELECT 1 FROM inventory_switch_parts WHERE account_id=$1 AND run_id=$2 AND part=$3 AND digest=$4",
       [...key, digest],
     );
-    if (!existing.rows.length) reject();
+    if (!existing.rows.length) reject("part-conflict", run.part);
     return receipt;
   }
   const remaining = state.expected - state.staged - records.length;
   const partsLeft = state.parts - run.part;
-  if (run.part !== state.received + 1 || remaining < partsLeft || remaining > partsLeft * 1000) reject();
+  if (run.part !== state.received + 1 || remaining < partsLeft || remaining > partsLeft * 1000)
+    reject("counts", run.part);
   await db.query("INSERT INTO inventory_switch_parts VALUES($1,$2,$3,$4)", [...key, digest]);
-  const facts = records.map((row) => ({ facts: row, digest: ledgerDigest(row) }));
   const inserted = await db.query(
     `WITH saved AS (
    INSERT INTO inventory_switch_revisions AS r(account_id,source,kind,record_id,revision,digest,facts)
@@ -64,7 +118,15 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
   ON CONFLICT DO NOTHING RETURNING record_id`,
     [...key, run.source, JSON.stringify(facts)],
   );
-  if (inserted.rows.length !== records.length) reject();
+  if (inserted.rows.length !== records.length)
+    reject(
+      "duplicate",
+      run.part,
+      records
+        .filter((r) => !inserted.rows.some((v) => v.record_id === r.id))
+        .slice(0, 5)
+        .map((r) => r.id),
+    );
   await db.query(
     `UPDATE inventory_switch_runs SET received=$3,staged=staged+$4,touched_at=clock_timestamp()
  WHERE account_id=$1 AND run_id=$2`,
@@ -82,25 +144,33 @@ async function holdings(db: PgQueryable, account: string) {
   SELECT *,count(*) OVER (PARTITION BY normalized_seller_sku) AS choices
   FROM inventory_import_account_sku_mappings WHERE account_id=$1
  ), targets AS (
-  SELECT catalog_item_id,selected_options,array_agg(normalized_seller_sku ORDER BY normalized_seller_sku) AS skus
+  SELECT catalog_item_id,selected_options,array_agg(seller_sku ORDER BY normalized_seller_sku) AS skus
   FROM mappings WHERE choices=1 GROUP BY catalog_item_id,selected_options
  ), reserved AS (
   SELECT item_id,sum(quantity)::integer AS held FROM inventory_holds
   WHERE account_id=$1 AND status='active' GROUP BY item_id
  )
  SELECT i.item_id AS item,l.name AS location,i.total_quantity-coalesce(r.held,0) AS available,
-  coalesce(t.skus,ARRAY[]::text[]) AS skus
+  coalesce(t.skus,ARRAY[]::text[]) AS skus,c.title,c.subtitle AS printing,c.language_code AS language,
+  ARRAY(SELECT o.label FROM jsonb_array_elements(i.selected_options) AS choice
+   JOIN inventory_catalog_dimension_options o ON o.option_id=choice->>'optionId' WHERE o.label<>'') AS options
  FROM inventory_items i
  JOIN inventory_storage_locations l ON l.account_id=i.account_id AND l.storage_location_id=i.storage_location_id
+ LEFT JOIN inventory_catalog_items c ON c.catalog_item_id=i.catalog_catalog_item_id
  LEFT JOIN reserved r ON r.item_id=i.item_id
  LEFT JOIN targets t ON t.catalog_item_id=i.catalog_catalog_item_id AND t.selected_options=i.selected_options
- AND NOT l.is_archived AND i.graded_card IS NULL
- WHERE i.account_id=$1 ORDER BY l.name,i.item_id`,
+ WHERE i.account_id=$1 AND NOT l.is_archived AND i.graded_card IS NULL ORDER BY l.name,i.item_id`,
       [account],
     )
   ).rows;
 }
-export async function ledgerSummary(db: PgQueryable, account: string, id: string | null, offset: number) {
+export async function ledgerSummary(
+  db: PgQueryable,
+  account: string,
+  id: string | null,
+  offset: number,
+  groupOffset = 0,
+) {
   await db.query("SET TRANSACTION READ ONLY");
   const [run] = (
     await db.query<Run>(
@@ -133,20 +203,32 @@ export async function ledgerSummary(db: PgQueryable, account: string, id: string
     await db.query<{ facts: LedgerRow }>(
       `SELECT r.facts FROM inventory_switch_members m JOIN inventory_switch_revisions r
  USING(account_id,source,kind,record_id,revision)
- WHERE m.account_id=$1 AND m.run_id=$2 ORDER BY m.kind,m.record_id`,
+ WHERE m.account_id=$1 AND m.run_id=$2 AND m.kind='stock' ORDER BY m.record_id`,
       [account, run.run_id],
     )
   ).rows;
-  if (rows.length !== run.expected) throw new Error("ledger-count-mismatch");
-  const stock = rows.filter((row) => row.facts.kind === "stock").map((row) => row.facts);
-  const comparison = compareLedger(stock, await holdings(db, account), offset);
-  const history = { receipts: 0, pending: 0, orders: 0, unknownCost: 0 };
-  for (const { facts } of rows) {
-    if (facts.kind === "receipt") history.receipts++;
-    if (facts.kind === "pending") history.pending += facts.quantity;
-    if (facts.kind === "order") history.orders++;
-    if (facts.cost?.kind === "unknown") history.unknownCost++;
-  }
+  const stock = rows.map((row) => row.facts);
+  const comparison = compareLedger(stock, await holdings(db, account), offset, groupOffset);
+  const [counts] = (
+    await db.query<{ receipts: number; orders: number; pending: string; unknownCost: number; total: number }>(
+      `
+    SELECT count(*)::int AS total,
+    count(*) FILTER (WHERE m.kind='receipt')::int AS receipts,
+    count(*) FILTER (WHERE m.kind='order')::int AS orders,
+    count(*) FILTER (WHERE r.facts#>>'{cost,kind}'='unknown')::int AS "unknownCost",
+    coalesce(sum((r.facts->>'quantity')::bigint) FILTER (WHERE m.kind='pending'),0) AS pending
+    FROM inventory_switch_members m JOIN inventory_switch_revisions r USING(account_id,source,kind,record_id,revision)
+    WHERE m.account_id=$1 AND m.run_id=$2 AND m.kind<>'stock'`,
+      [account, run.run_id],
+    )
+  ).rows;
+  if (!counts || stock.length + counts.total !== run.expected) throw new Error("ledger-count-mismatch");
+  const history = {
+    orders: counts.orders,
+    receipts: counts.receipts,
+    pending: Number(counts.pending),
+    unknownCost: counts.unknownCost,
+  };
   const blockers = ["writer-unverified"];
   if (!stock.length) blockers.push("no-baseline");
   if (comparison.differenceCount) blockers.push("stock-differences");
