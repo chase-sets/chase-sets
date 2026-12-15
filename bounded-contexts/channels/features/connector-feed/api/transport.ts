@@ -216,22 +216,21 @@ export function createConnectorTransport(
               },
               value,
               now(),
-              (payload) =>
-                eventStore
-                  .appendToStreamInTransaction(db, {
-                    streamId: `channels.seller-market-evidence-${payload.requestId}`,
-                    expectedVersion: "no_stream",
-                    wakeSourceContextName: "channels",
-                    context: {
-                      tenantId: "tnt_channels_worker",
-                      audit: {
-                        performedByUserId: parseTypedId(grant.userId, "usr"),
-                        forAccountId: authority.accountId as never,
-                      },
+              async (payload) => {
+                await eventStore.appendToStreamInTransaction(db, {
+                  streamId: `channels.seller-market-evidence-${payload.requestId}`,
+                  expectedVersion: "no_stream",
+                  wakeSourceContextName: "channels",
+                  context: {
+                    tenantId: "tnt_channels_worker",
+                    audit: {
+                      performedByUserId: parseTypedId(grant.userId, "usr"),
+                      forAccountId: authority.accountId as never,
                     },
-                    events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
-                  })
-                  .then(() => undefined),
+                  },
+                  events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
+                });
+              },
             );
           },
           identify,

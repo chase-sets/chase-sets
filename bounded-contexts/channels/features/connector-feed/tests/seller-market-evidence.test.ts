@@ -76,7 +76,7 @@ describe("seller market evidence admission rules", () => {
       // Claims a time after the server's clock.
       evidenceBatch(request, { observedAt: "2026-10-07T12:10:00.000Z" }),
       // Not the canonical contract text.
-      evidenceBatch(request).replace("{", "{ "),
+      JSON.stringify(JSON.parse(evidenceBatch(request)), null, 2),
     ];
     for (const batch of cases)
       expect(() => parseSellerMarketEvidenceBatch(evidenceSubmission(request, { batch }), request, now)).toThrow(
