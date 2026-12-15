@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { EbaySetupError } from "./setup-material";
-import type { ChannelExistingListingLinked } from "../../listing-composition/domain/contracts";
+import type { ChannelExistingListingManaged } from "../../listing-composition/domain/contracts";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
 
 export type EbayOffer = Readonly<{
@@ -21,7 +21,8 @@ export type Stock = Readonly<{
   listingId: string;
   itemId: string;
   revision: string;
-  product: string;
+  product: string | null;
+  publishQuantity?: number;
   location: string;
   condition: string;
   graded: boolean;
@@ -32,7 +33,8 @@ export type Stock = Readonly<{
   subtitle: string | null;
 }>;
 
-type Link = ChannelExistingListingLinked["data"];
+type Link = ChannelExistingListingManaged["data"];
+export type Assignment = Link & { managed: boolean };
 export type MatchScope = Readonly<{
   connectionId: string;
   bindingId: string;
@@ -40,37 +42,83 @@ export type MatchScope = Readonly<{
   setupGeneration: number;
   writable: boolean;
 }>;
+export type Scan = {
+  connectionId: string;
+  bindingId: string;
+  setupGeneration: number;
+  heldItems: string[];
+  heldProducts: string[];
+  unidentified: boolean;
+  assigned: Assignment[];
+  dismissed: string[];
+  proof: string;
+};
+type Command =
+  | { intent: "scan" }
+  | { intent: "review" | "manage"; proof: string; choices: string[]; confirmUnknown?: boolean };
 
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
-export function parseChoices(body: unknown): string[] {
-  if (!body || typeof body !== "object" || Object.keys(body).length !== 1)
-    throw new EbaySetupError("invalid-selection");
-  const choices: unknown = Reflect.get(body, "choices");
+function token(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+}
+export function parseMatchCommand(body: unknown): Command {
+  if (!body || typeof body !== "object") throw new EbaySetupError("invalid-selection");
+  const { intent, proof, choices, confirmUnknown } = body as Record<string, unknown>;
+  if (intent === "scan" && Object.keys(body).length === 1) return { intent };
   if (
+    (intent !== "review" && intent !== "manage") ||
+    !token(proof) ||
+    Object.keys(body).length !== (confirmUnknown === undefined ? 3 : 4) ||
+    (confirmUnknown !== undefined && (intent !== "review" || typeof confirmUnknown !== "boolean")) ||
     !Array.isArray(choices) ||
-    choices.length > 100 ||
-    choices.some((key) => typeof key !== "string" || !/^[a-f0-9]{64}$/u.test(key)) ||
-    new Set(choices).size !== choices.length
+    choices.length > 1000 ||
+    !choices.every(token) ||
+    new Set(choices).size !== choices.length ||
+    (intent === "manage" && choices.length)
   )
     throw new EbaySetupError("invalid-selection");
-  return choices;
+  return { intent, proof, choices, confirmUnknown: confirmUnknown === true };
 }
 
-// A choice is only a reference to an eligible pair in this exact observation.
-// Never take a listing, item, quantity or a claim of write access from a form.
+// The scan itself is the committed link. A publication identity is installed
+// on the listing stream only after the seller approves the management preview.
 export function matchEbayListings(
   scope: MatchScope,
   offers: readonly EbayOffer[],
   stock: readonly Stock[],
-  existing: readonly Link[],
-  choices: readonly string[],
-  commit: boolean,
+  previous: Scan | null,
+  command: Command,
 ) {
+  const prior = previous?.bindingId === scope.bindingId ? previous : null;
+  const sameConnection = prior?.connectionId === scope.connectionId && prior.setupGeneration === scope.setupGeneration;
+  const active = (prior?.assigned ?? []).filter((link) =>
+    offers.some(
+      (o) =>
+        o.offerId === link.externalOfferId ||
+        (o.listingId === link.externalListingId && o.variation === link.variation),
+    ),
+  );
+  const ended = (prior?.assigned ?? []).filter(
+    (link) => link.managed && link.connectionId === scope.connectionId && !active.includes(link),
+  );
   const snapshot = digest([scope, offers, stock]);
-  const selected = new Set(choices);
-  const links: Link[] = [];
+  if (
+    command.intent !== "scan" &&
+    (!sameConnection ||
+      !scope.writable ||
+      command.proof !== prior.proof ||
+      previous?.proof !==
+        digest([
+          snapshot,
+          prior.assigned.map((link) => [link.externalOfferId, link.listingId, link.managed]),
+          prior.dismissed,
+        ]))
+  )
+    throw new EbaySetupError("generation-conflict");
+  const selected = new Set(command.intent === "review" ? command.choices : []);
+  const dismissed: string[] = [];
   const rows = offers.map((offer) => {
     const base = {
       title: offer.title,
@@ -84,67 +132,98 @@ export function matchEbayListings(
         ((offer.certificate && offer.certificate === other.certificate) ||
           (other.listingId === offer.listingId && other.variation === offer.variation)),
     );
-    const candidates = stock
-      .filter(
-        (item) =>
-          item.product === offer.product &&
-          item.condition === offer.condition &&
-          item.location === offer.location &&
-          item.quantity === offer.quantity &&
-          item.graded === Boolean(offer.certificate) &&
-          item.certificate === offer.certificate,
-      )
-      .map((item) => ({ item, key: digest([snapshot, offer.offerId, item.listingId]) }));
-    const prior = existing.find(
+    const identity = stock.filter((item) =>
+      offer.product
+        ? item.product === offer.product
+        : createHash("sha256").update(item.itemId).digest("hex") === offer.variation,
+    );
+    const candidates = identity.filter(
+      (item) =>
+        item.condition === offer.condition &&
+        item.location === offer.location &&
+        item.quantity === offer.quantity &&
+        item.graded === Boolean(offer.certificate) &&
+        item.certificate === offer.certificate,
+    );
+    const previousLink = active.find(
       (link) =>
         link.externalOfferId === offer.offerId ||
         (link.externalListingId === offer.listingId && link.variation === offer.variation),
     );
-    const matched = candidates.find(
-      ({ item }) =>
-        prior &&
-        prior.connectionId === scope.connectionId &&
-        prior.externalListingId === offer.listingId &&
-        prior.variation === offer.variation &&
-        prior.externalOfferId === offer.offerId &&
-        prior.listingId === item.listingId &&
-        prior.inventoryItemId === item.itemId,
-    );
+    const matched =
+      previousLink &&
+      candidates.find(
+        (item) =>
+          previousLink.externalListingId === offer.listingId &&
+          previousLink.externalOfferId === offer.offerId &&
+          previousLink.variation === offer.variation &&
+          previousLink.listingId === item.listingId &&
+          previousLink.inventoryItemId === item.itemId,
+      );
     const available = candidates.filter(
-      ({ item }) => !existing.some((link) => link.listingId === item.listingId || link.inventoryItemId === item.itemId),
+      (item) => !active.some((link) => link.listingId === item.listingId || link.inventoryItemId === item.itemId),
     );
-    return { offer, base, duplicate, prior, matched, available, candidates };
+    const dismissal = digest([offer, identity.map((item) => [item.listingId, item.itemId, item.revision])]);
+    return { offer, base, duplicate, identity, candidates, previousLink, matched, available, dismissal };
   });
-
-  const review = rows.map(({ offer, base, duplicate, prior, matched, available }) => {
-    const held = (status: "unsupported" | "unmatched" | "duplicate" | "linked" | "exact") => ({
-      ...base,
-      status,
-      choices: [],
-    });
-    if (duplicate) return held("duplicate");
-    if (!scope.writable || !offer.supported) return held("unsupported");
-    if (prior) {
-      if (!matched) return held("unmatched");
-      // Repeating a committed choice is safe even before the projection catches up.
-      selected.delete(matched.key);
-      return held("linked");
+  const assigned: Assignment[] = [];
+  const approved: Link[] = [];
+  const heldItems = new Set<string>(),
+    heldProducts = new Set<string>();
+  let unidentified = false,
+    priceChanges = 0,
+    quantityChanges = 0,
+    pending = 0;
+  const visible = rows.map((row) => {
+    const { offer, base, duplicate, identity, candidates, previousLink, matched, available, dismissal } = row;
+    const display = (status: string) => ({ ...base, status, choices: [] });
+    const hold = () => {
+      for (const item of candidates.length ? candidates : identity) heldItems.add(item.itemId);
+      if (!identity.length && offer.product) heldProducts.add(offer.product);
+      if (!offer.product && !identity.length && !previousLink) unidentified = true;
+      if (previousLink) {
+        heldItems.add(previousLink.inventoryItemId);
+        assigned.push(previousLink);
+      }
+    };
+    if (scope.writable && !offer.product && !identity.length && !previousLink) {
+      if (
+        (command.intent === "review" && command.confirmUnknown) ||
+        (sameConnection && prior.dismissed.includes(dismissal))
+      ) {
+        dismissed.push(dismissal);
+        return display("unmatched");
+      }
+      unidentified = true;
+      return display("unknown");
     }
-    if (!available.length) return held("unmatched");
+    if (!scope.writable || duplicate || !offer.supported || (previousLink && !matched)) {
+      hold();
+      return display(duplicate ? "duplicate" : "unsupported");
+    }
+    if (!previousLink && sameConnection && prior.dismissed.includes(dismissal)) {
+      dismissed.push(dismissal);
+      return display("unmatched");
+    }
     const unique =
       available.length === 1 &&
-      !rows.some(
-        (other) =>
-          other.offer !== offer && other.available.some(({ item }) => item.itemId === available[0]!.item.itemId),
-      );
-    const chosen = available.filter(({ key }) => selected.has(key));
+      !rows.some((other) => other !== row && other.available.some((item) => item.itemId === available[0]!.itemId));
+    const choices = available.map((item) => ({ item, key: digest([snapshot, offer.offerId, item.listingId]) }));
+    const chosen = choices.filter(({ key }) => selected.has(key));
     if (chosen.length > 1) throw new EbaySetupError("invalid-selection");
-    const pick = unique ? available[0] : chosen[0];
-    if (!pick)
+    const pick = matched ?? (unique ? available[0] : chosen[0]?.item);
+    if (!pick) {
+      if (command.intent === "review") {
+        dismissed.push(dismissal);
+        return display("unmatched");
+      }
+      hold();
+
+      if (!choices.length) return display("unmatched");
       return {
         ...base,
-        status: "review" as const,
-        choices: available.map(({ item, key }) => ({
+        status: "review",
+        choices: choices.map(({ item, key }) => ({
           key,
           title: item.title,
           subtitle: item.subtitle,
@@ -152,71 +231,78 @@ export function matchEbayListings(
           priceUsd: item.priceUsd,
         })),
       };
-    if (!commit) return held("exact");
-    if (links.some((link) => link.inventoryItemId === pick.item.itemId || link.listingId === pick.item.listingId))
+    }
+    if (chosen[0]) selected.delete(chosen[0].key);
+    if (assigned.some((link) => link.inventoryItemId === pick.itemId || link.listingId === pick.listingId))
       throw new EbaySetupError("invalid-selection");
-    selected.delete(pick.key);
-    links.push({
+    const link: Link = {
       connectionId: scope.connectionId,
       bindingId: scope.bindingId,
-      channelListingId: deriveChannelListingId(scope.connectionId, pick.item.listingId),
-      listingId: pick.item.listingId,
-      inventoryItemId: pick.item.itemId,
+      channelListingId: deriveChannelListingId(scope.connectionId, pick.listingId),
+      listingId: pick.listingId,
+      inventoryItemId: pick.itemId,
       externalListingId: offer.listingId,
       externalOfferId: offer.offerId,
       variation: offer.variation,
-    });
-    return held("linked");
+    };
+    const alreadyManaged = previousLink?.connectionId === scope.connectionId && previousLink.managed;
+    if (!alreadyManaged && command.intent === "manage") {
+      if (!matched) throw new EbaySetupError("generation-conflict");
+      approved.push(link);
+    }
+    const managed = alreadyManaged || command.intent === "manage";
+    assigned.push({ ...link, managed });
+    if (!managed) {
+      pending++;
+      if (pick.priceUsd === null || Number(pick.priceUsd) !== Number(offer.priceUsd)) priceChanges++;
+      if ((pick.publishQuantity ?? pick.quantity) !== offer.quantity) quantityChanges++;
+    }
+    return display(managed ? "managed" : "linked");
   });
-  if (selected.size) throw new EbaySetupError("generation-conflict");
-  // Drop alternatives already consumed by this bulk choice before returning the new screen.
-  const visible = review.map((row, index) => {
-    if (!links.length || row.status !== "review") return row;
-    const choices = row.choices.filter((choice) => {
-      const item = rows[index]!.available.find(({ key }) => key === choice.key)!.item;
-      return !links.some((link) => link.inventoryItemId === item.itemId);
-    });
-    return choices.length ? { ...row, choices } : { ...row, status: "unmatched" as const, choices };
-  });
+  if (selected.size || (command.intent === "manage" && !approved.length))
+    throw new EbaySetupError("generation-conflict");
   const count = (status: string) => visible.filter((row) => row.status === status).length;
-  const linked = count("linked"),
-    exact = count("exact"),
-    needsReview = count("review");
-  // Held offers with partial evidence must not look like proof that the stock
-  // is unlisted. Reserve only their candidates, or that Catalog reference when
-  // no candidate can yet be identified. Missing links never free their stock.
-  const heldItems = new Set<string>();
-  const heldProducts = new Set<string>();
-  const assigned: { itemId: string; listingId: string }[] = [];
-  for (const [index, row] of rows.entries()) {
-    if (visible[index]!.status === "linked") continue;
-    for (const { item } of row.candidates) heldItems.add(item.itemId);
-    if (!row.candidates.length && row.offer.product) heldProducts.add(row.offer.product);
-  }
-  for (const link of [...existing, ...links]) {
-    if (!rows.some((row, index) => row.offer.offerId === link.externalOfferId && visible[index]!.status === "linked")) {
-      heldItems.add(link.inventoryItemId);
-    } else assigned.push({ itemId: link.inventoryItemId, listingId: link.listingId });
-  }
-  const scan = {
+  const linked = count("linked") + count("managed"),
+    needsReview = count("review"),
+    unknown = count("unknown");
+  const proof = digest([
+    snapshot,
+    assigned.map((link) => [link.externalOfferId, link.listingId, link.managed]),
+    dismissed,
+  ]);
+  const scan: Scan = {
     connectionId: scope.connectionId,
     bindingId: scope.bindingId,
     setupGeneration: scope.setupGeneration,
     heldItems: [...heldItems].sort(),
     heldProducts: [...heldProducts].sort(),
-    assigned: assigned.sort((left, right) => (left.itemId < right.itemId ? -1 : 1)),
+    unidentified,
+    assigned,
+    dismissed,
+    proof,
   };
   return {
-    links,
+    approved,
+    ended,
     scan,
     screen: {
       found: visible.length,
-      needsAccess: !scope.writable && visible.length > 0,
+      needsAccess: !scope.writable,
       linked,
-      exact,
+      pending,
+      priceChanges,
+      quantityChanges,
       needsReview,
-      untouched: visible.length - linked - exact - needsReview,
+      unknown,
+      untouched: visible.length - linked - needsReview,
       rows: visible,
+      proof,
+      held: unidentified || heldItems.size > 0 || heldProducts.size > 0,
+      canReview:
+        scope.writable &&
+        (needsReview > 0 ||
+          unknown > 0 ||
+          rows.some((r, i) => visible[i]?.status === "unmatched" && !dismissed.includes(r.dismissal))),
     },
   };
 }

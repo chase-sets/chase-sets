@@ -4,7 +4,8 @@ import type { EbayOffer } from "../domain/listing-matches";
 import type { SetupRead } from "./setup-listing";
 
 const inventory = "https://api.sandbox.ebay.com/sell/inventory/v1";
-const maximumSkus = 100;
+const pageSize = 100;
+const maximumOffers = 1000;
 function incomplete(): never {
   throw new EbaySetupError("incomplete");
 }
@@ -20,18 +21,41 @@ function text(value: unknown, limit = 128) {
 
 // A partial page must never make an offer (or a second copy of a slab) disappear.
 // Only request addresses we constructed, never follow provider-supplied links.
-function page(document: unknown, key: "offers" | "inventoryItems") {
-  const body = record(document);
-  const rows = body[key] ?? (body.total === 0 ? [] : null);
-  if (
-    !Array.isArray(rows) ||
-    body.next ||
-    rows.length > maximumSkus ||
-    body.total !== rows.length ||
-    (body.size !== undefined && body.size !== rows.length)
-  )
-    incomplete();
-  return rows.map(record);
+async function pages(
+  read: SetupRead,
+  token: string,
+  signal: AbortSignal,
+  path: string,
+  key: "offers" | "inventoryItems",
+) {
+  const rows: Record<string, unknown>[] = [];
+  let total: number | undefined;
+  do {
+    signal.throwIfAborted();
+    const url = inventory + path + (path.includes("?") ? "&" : "?") + "limit=100&offset=" + rows.length;
+    const body = record(await read(url, token, signal));
+    const page = body[key] ?? (body.total === 0 ? [] : null);
+    if (
+      !Array.isArray(page) ||
+      !Number.isSafeInteger(body.total) ||
+      Number(body.total) < 0 ||
+      Number(body.total) > maximumOffers ||
+      (total !== undefined && body.total !== total) ||
+      (body.offset !== undefined && body.offset !== rows.length) ||
+      (body.size !== undefined && body.size !== page.length) ||
+      page.length > pageSize
+    )
+      incomplete();
+    total = Number(body.total);
+    rows.push(...page.map(record));
+    if (
+      rows.length > total ||
+      (rows.length === total && body.next) ||
+      (rows.length < total && (!body.next || !page.length))
+    )
+      incomplete();
+  } while (rows.length < total);
+  return rows;
 }
 
 function descriptors(item: Record<string, unknown>) {
@@ -67,7 +91,7 @@ function descriptors(item: Record<string, unknown>) {
 }
 
 export async function discoverEbayOffers(read: SetupRead, token: string, signal: AbortSignal): Promise<EbayOffer[]> {
-  const items = page(await read(inventory + "/inventory_item?limit=100&offset=0", token, signal), "inventoryItems");
+  const items = await pages(read, token, signal, "/inventory_item", "inventoryItems");
   const result: EbayOffer[] = [];
   const skus = new Set<string>();
   const offerIds = new Set<string>();
@@ -79,8 +103,8 @@ export async function discoverEbayOffers(read: SetupRead, token: string, signal:
         if (!sku || skus.has(sku)) incomplete();
         skus.add(sku);
         signal.throwIfAborted();
-        const url = inventory + "/offer?" + new URLSearchParams({ sku, limit: "100", offset: "0" });
-        const offers = page(await read(url, token, signal), "offers");
+        const url = "/offer?" + new URLSearchParams({ sku });
+        const offers = await pages(read, token, signal, url, "offers");
         const product = record(item.product ?? {});
         const condition = descriptors(item);
         return offers.flatMap((offer): EbayOffer[] => {
@@ -125,7 +149,7 @@ export async function discoverEbayOffers(read: SetupRead, token: string, signal:
       }),
     );
     result.push(...groups.flat());
-    if (result.length > maximumSkus) incomplete();
+    if (result.length > maximumOffers) incomplete();
   }
   return result.sort((a, b) => (a.offerId < b.offerId ? -1 : 1));
 }

@@ -61,7 +61,8 @@ export const channelListingEventCodec: DomainEventCodec<ChannelListingEvent> = {
   decode: (stored) => {
     const data = record(stored.payload);
     switch (stored.eventType) {
-      case "channels.channel-listing.existing-linked": {
+      case "channels.channel-listing.existing-ended":
+      case "channels.channel-listing.existing-managed": {
         const identity = [
           "connectionId",
           "bindingId",

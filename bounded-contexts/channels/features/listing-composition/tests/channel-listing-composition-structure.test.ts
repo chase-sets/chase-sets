@@ -42,7 +42,7 @@ describe("channel-subscription-order-fence", () => {
     );
     expect(
       subscriptions.map((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes.length : 0)),
-    ).toEqual([10, 6, 9, 15, 0]);
+    ).toEqual([10, 6, 9, 16, 0]);
     expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([9, 6, 9, 13]);
     expect(subscriptions.map((entry) => entry.subscriptionVersion)).toEqual([
       1,
@@ -70,7 +70,8 @@ describe("channel-subscription-order-fence", () => {
       expect(reactions[index]!.eventTypes).toEqual(subscriptions[index]!.eventTypes);
     }
     const channelListingOutcomeEvents = [
-      "channels.channel-listing.existing-linked",
+      "channels.channel-listing.existing-ended",
+      "channels.channel-listing.existing-managed",
       "channels.channel-listing.publication-blocked",
       "channels.channel-listing.publication-recorded",
     ];
@@ -86,7 +87,7 @@ describe("channel-subscription-order-fence", () => {
     expect(
       new Set(subscriptions.flatMap((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes : [])))
         .size,
-    ).toBe(40);
+    ).toBe(41);
   });
 });
 

@@ -33,7 +33,7 @@ describe("eBay existing offer routes", () => {
   const path = "/ebay/connections/synthetic-connection/listing-matches";
   const post = {
     method: "POST",
-    body: JSON.stringify({ choices: [] }),
+    body: JSON.stringify({ intent: "scan" }),
     headers: { "content-type": "application/json" },
   };
   it("requires management access before reading or linking offers", async () => {
@@ -45,14 +45,29 @@ describe("eBay existing offer routes", () => {
   it("binds the authenticated account and distinguishes preview from a committed response", async () => {
     const test = harness();
     const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
-    const screen = { found: 0, needsAccess: false, linked: 0, exact: 0, needsReview: 0, untouched: 0, rows: [] };
-    test.listingMatches.mockResolvedValue(screen);
-    expect(await (await test.app.request(path)).json()).toEqual(screen);
+    const summary = { summary: true, needsAccess: false, linked: 0, held: true };
+    const screen = {
+      found: 0,
+      needsAccess: false,
+      linked: 0,
+      pending: 0,
+      needsReview: 0,
+      untouched: 0,
+      rows: [],
+      priceChanges: 0,
+      quantityChanges: 0,
+      unknown: 0,
+      proof: "a".repeat(64),
+      held: false,
+      canReview: false,
+    };
+    test.listingMatches.mockResolvedValueOnce(summary).mockResolvedValue(screen);
+    expect(await (await test.app.request(path)).json()).toEqual(summary);
     expect(test.listingMatches).toHaveBeenCalledExactlyOnceWith(target);
     const response = await test.app.request(path, post);
     expect(await response.json()).toEqual(screen);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(test.listingMatches).toHaveBeenLastCalledWith(target, { value: { choices: [] }, context: testContext });
+    expect(test.listingMatches).toHaveBeenLastCalledWith(target, { value: { intent: "scan" }, context: testContext });
     test.listingMatches.mockRejectedValue(new Error("private observation"));
     const refused = await test.app.request(path, post);
     expect(refused.status).toBe(409);

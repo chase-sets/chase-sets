@@ -479,7 +479,8 @@ identity never reopens; reconnect uses a new connection identity.
 An **eBay Listing Scan** records which stock an existing Inventory API offer
 reserves or leaves unresolved for one seller binding, Sandbox connection and
 setup generation. A complete scan releases unrelated stock for normal publication.
-An absent offer never proves a sale or releases an existing link.
+Only the seller's management confirmation installs a publication identity.
+A complete rescan ends links to absent offers without implying a sale.
 
 ## eBay Seller Setup Selection
 

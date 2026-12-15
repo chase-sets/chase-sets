@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbayListingMatches } from "../api/listing-matches";
-import { ebayPublicationScope } from "../read-model/listing-matches";
+import { ebayPublicationScope, linkVersion } from "../read-model/listing-matches";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
 import { buildChannelListingStateProjectionHandlers } from "../../listing-composition/read-model/state-projection";
 import { fixture, context, owner } from "./db-support";
@@ -33,34 +34,38 @@ describe("committed existing offer links", () => {
         }),
       },
     });
+    let empty = false;
     const read = vi.fn(async (url: string) =>
-      url.includes("inventory_item")
-        ? {
-            total: 1,
-            inventoryItems: [{ sku: "test", product: { epid: "567", title: "Dragonite" }, condition: "LIKE_NEW" }],
-          }
-        : {
-            total: 1,
-            offers: [
-              {
-                sku: "test",
-                offerId: "900",
-                listing: { listingId: "123", listingStatus: "ACTIVE" },
-                status: "PUBLISHED",
-                availableQuantity: 1,
-                pricingSummary: { price: { currency: "USD", value: "15.00" } },
-                format: "FIXED_PRICE",
-                marketplaceId: "EBAY_US",
-                merchantLocationKey: "warehouse-1",
-              },
-            ],
-          },
+      empty
+        ? { total: 0 }
+        : url.includes("inventory_item")
+          ? {
+              total: 1,
+              inventoryItems: [{ sku: "test", product: { epid: "567", title: "Dragonite" }, condition: "LIKE_NEW" }],
+            }
+          : {
+              total: 1,
+              offers: [
+                {
+                  sku: "test",
+                  offerId: "900",
+                  listing: { listingId: "123", listingStatus: "ACTIVE" },
+                  status: "PUBLISHED",
+                  availableQuantity: 1,
+                  pricingSummary: { price: { currency: "USD", value: "15.00" } },
+                  format: "FIXED_PRICE",
+                  marketplaceId: "EBAY_US",
+                  merchantLocationKey: "warehouse-1",
+                },
+              ],
+            },
     );
     const matches = createEbayListingMatches({ eventStore: r.eventStore, ebayConnection: r.service, read });
-    const command = { context: context(), value: { choices: [] } };
+    const command = { context: context(), value: { intent: "scan" } };
     await expect(matches(target, command)).rejects.toThrow();
     await setup.select(target, choice(0), context());
     await expect(matches({ ...target, accountId: "acc_other" })).rejects.toThrow();
+    await expect(matches(target)).resolves.toMatchObject({ summary: true, held: true });
     expect(read).not.toHaveBeenCalled();
 
     const options = JSON.stringify([{ dimensionId: "condition", optionId: "nm" }]);
@@ -100,18 +105,58 @@ describe("committed existing offer links", () => {
       VALUES ($1,'condition','selected-option:condition:nm','LIKE_NEW','manual','accepted','operator','{}',now(),1)`,
       [connectionId],
     );
-    expect(await matches(target)).toMatchObject({ exact: 1, linked: 0 });
     const streamId = "channels.channel-listing-" + deriveChannelListingId(connectionId, "listing-a");
+    const first = await matches(target, command);
+    expect(first).toMatchObject({ linked: 1, pending: 1 });
+    expect(await scope("listing-a")).toBe("stale");
     expect(await readCompleteStream(r.eventStore, { streamId })).toHaveLength(0);
-    const attempts = await Promise.all([matches(target, command), matches(target, command)]);
-    expect(attempts.map((screen) => screen.linked)).toEqual([1, 1]);
+    const readCount = read.mock.calls.length;
+    expect(await matches(target)).toMatchObject({ summary: true, linked: 1 });
+    expect(read.mock.calls.length).toBe(readCount);
+    if (!("proof" in first)) throw new Error("expected preview");
+    await matches(target, { context: context(), value: { intent: "manage", proof: first.proof, choices: [] } });
+    await expect(linkVersion(db, streamId)).rejects.toThrow("generation-conflict");
     expect(await scope("listing-a")).toBe("current");
-    expect(
-      await readCompleteStream(r.eventStore, { streamId: "channels.ebay-listing-scan-" + connectionId }),
-    ).toHaveLength(2);
+    const binding = (
+      await db.query<{ binding_id: string }>(
+        "SELECT binding_id FROM channels_ebay_seller_bindings WHERE current_connection_id=$1",
+        [connectionId],
+      )
+    ).rows[0]!;
+    const scanStream = "channels.ebay-listing-scan-" + binding.binding_id;
+    const history = await readCompleteStream(r.eventStore, { streamId: scanStream });
+    expect(history).toHaveLength(3);
+    const original = history[2]!.payload;
+    let version = 3;
+    const append = async (change: JsonObject) => {
+      await r.eventStore.appendToStream({
+        streamId: scanStream,
+        expectedVersion: version++,
+        context: context(),
+        events: [{ eventType: "channels.ebay-listing-scan.completed", payload: { ...original, ...change } }],
+      });
+    };
+    for (const change of [
+      { heldItems: ["item-a"] },
+      { bindingId: "other" },
+      { setupGeneration: 99 },
+      { assigned: [{ inventoryItemId: "item-a", listingId: "sibling", connectionId, managed: true }] },
+      { assigned: [{ inventoryItemId: "item-a", listingId: "listing-a", connectionId: "other", managed: true }] },
+      { assigned: [{ inventoryItemId: "item-a", listingId: "listing-a", connectionId, managed: false }] },
+    ]) {
+      await append(change);
+      expect(await scope("listing-a"), JSON.stringify(change)).toBe("stale");
+    }
+    await append({ unidentified: true });
+    expect(await scope("listing-b")).toBe("stale");
+    expect(await scope("listing-a")).toBe("current");
+    await append({});
+    expect(await scope("listing-b")).toBe("current");
+    const attempts = await Promise.allSettled([matches(target, command), matches(target, command)]);
+    expect(attempts.every((a) => a.status === "fulfilled")).toBe(true);
     const events = await readCompleteStream(r.eventStore, { streamId });
     expect(events).toHaveLength(1);
-    expect(events[0]!.eventType).toBe("channels.channel-listing.existing-linked");
+    expect(events[0]!.eventType).toBe("channels.channel-listing.existing-managed");
     const apply = buildChannelListingStateProjectionHandlers(db)[events[0]!.eventType]!;
     await apply(toTransportEvent(events[0]!));
     expect(
@@ -129,5 +174,23 @@ describe("committed existing offer links", () => {
       (await db.query("SELECT item_id,total_quantity FROM channels_inventory_item_facts WHERE account_id=$1", [owner]))
         .rows,
     ).toEqual([{ item_id: "item-a", total_quantity: 1 }]);
+    empty = true;
+    expect(await matches(target, command)).toMatchObject({ linked: 0, held: false });
+    expect(await scope("listing-a")).toBe("current");
+    const after = await readCompleteStream(r.eventStore, { streamId });
+    expect(after[1]!.eventType).toBe("channels.channel-listing.existing-ended");
+    expect(await linkVersion(db, streamId)).toBe(2);
+    const duringRead = createEbayListingMatches({
+      eventStore: r.eventStore,
+      ebayConnection: r.service,
+      read: async () => {
+        // This write requires the same binding and connection locks. Discovery
+        // must release them before HTTP, then refuse the out-of-date result.
+        await setup.select(target, choice(1), context());
+        return { total: 0 };
+      },
+    });
+    await expect(duringRead(target, command)).rejects.toThrow("generation-conflict");
+    expect(await scope("listing-a")).toBe("stale");
   });
 });

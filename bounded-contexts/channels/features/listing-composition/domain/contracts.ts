@@ -292,8 +292,8 @@ export type ChannelListingPublicationRecordedEvent = DomainEvent<
   }>
 >;
 
-export type ChannelExistingListingLinked = DomainEvent<
-  "channels.channel-listing.existing-linked",
+export type ChannelExistingListingManaged = DomainEvent<
+  "channels.channel-listing.existing-managed" | "channels.channel-listing.existing-ended",
   Readonly<{
     connectionId: string;
     bindingId: string;
@@ -307,7 +307,7 @@ export type ChannelExistingListingLinked = DomainEvent<
 >;
 
 export type ChannelListingEvent =
-  | ChannelExistingListingLinked
+  | ChannelExistingListingManaged
   | ChannelListingDesiredStateChangedEvent
   | ChannelListingPublicationBlockedEvent
   | ChannelListingPublicationRecordedEvent;
