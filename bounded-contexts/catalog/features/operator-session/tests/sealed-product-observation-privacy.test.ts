@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { PgPoolClient, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgPoolClient, PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createOperatorSessionGrants } from "../api/grants";
 import { operatorSessionPublicRoutes } from "../api/route";
 import { grantBearer, provenance } from "./set-name-observation-fixture";
@@ -11,6 +11,7 @@ afterEach(() => vi.restoreAllMocks());
 it("keeps hostile headers and raw exceptions out of recorder inputs, responses and logs", async () => {
   const queries: unknown[] = [];
   const received: unknown[] = [];
+  const transactions: PgQueryable[] = [];
   const logs: unknown[] = [];
   for (const key of ["log", "info", "warn", "error", "debug"] as const)
     vi.spyOn(console, key).mockImplementation((...args) => {
@@ -50,7 +51,8 @@ it("keeps hostile headers and raw exceptions out of recorder inputs, responses a
       }),
     },
     {
-      tcgplayerSealedProducts: async (input) => {
+      tcgplayerSealedProducts: async (input, _backend, transaction) => {
+        transactions.push(transaction);
         received.push(input);
         if (fail) throw new Error(`${marker} Bearer hostile-forwarded-token`);
         return { recorded: 1, changed: 0, unchanged: 0, candidateCount: 0, exclusions: [] };
@@ -77,6 +79,7 @@ it("keeps hostile headers and raw exceptions out of recorder inputs, responses a
   const response = await post();
   expect(response.status).toBe(200);
   expect(received).toHaveLength(1);
+  expect(transactions[0]).toBe(client);
   expect(received[0]).toMatchObject({
     provenance,
     context: { audit: { performedByUserId: provenance.creatorUserId } },
@@ -91,6 +94,7 @@ it("keeps hostile headers and raw exceptions out of recorder inputs, responses a
     expect((await post(hostile)).status).toBe(400);
   }
   expect(received).toHaveLength(2);
+  expect(transactions[1]).toBe(client);
   const evidence = JSON.stringify({ response: await response.text(), received, queries, logs });
   for (const value of [marker, "hostile-forwarded-token", grantBearer]) expect(evidence).not.toContain(value);
 });
