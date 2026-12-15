@@ -40,8 +40,10 @@ describe("eBay inventory import preflight", () => {
     ["", "blue"],
   ])("stops overlapping listing variations %s and %s", (a, b) => {
     const csvText = [header, `101,${a},,,1`, "", `101,${b},,,1`].join("\n");
+    const conflict =
+      Boolean(a) === Boolean(b) ? { kind: "listing", first: 2, second: 4 } : { kind: "parent", row: a ? 4 : 2 };
     expect(() => prepareInventoryImportSnapshot({ ...input, csvText })).toThrow(
-      expect.objectContaining({ conflicts: [{ kind: "listing", first: 2, second: 4 }] }),
+      expect.objectContaining({ conflicts: [conflict] }),
     );
   });
 
@@ -54,10 +56,10 @@ describe("eBay inventory import preflight", () => {
   it("checks the report's named descriptors regardless of numeric suffix, preserving both conflicts", () => {
     const csvText = [
       reportHeader.replace("27501", "953").replace("27503", "954"),
-      "110,Size=L|Color=Blue,TAG,#00123456,1",
+      "110,Color:Blue,TAG,#00123456,1",
       "111,,Technical Authentication & Grading,00123456,1",
-      "110,Color=Red|Size=L,PSA,00123456,1",
-      "110,Color = Blue; Size = L,,,1",
+      "110,Color=Red,PSA,00123456,1",
+      "110,Color = Blue,,,1",
     ].join("\n");
     expect(() => prepareInventoryImportSnapshot({ ...input, csvText })).toThrow(
       expect.objectContaining({
@@ -74,6 +76,47 @@ describe("eBay inventory import preflight", () => {
     const csvText = [reportHeader, "101,Size=L,TAG,NONE,3", "101,Size=M,TAG,0,4", "101,Size=S,TAG,0000,2"].join("\n");
     expect(prepareInventoryImportSnapshot({ ...input, csvText }).rows).toHaveLength(3);
   });
+
+  it.each(["", "Size=S;M;L", "Size=S|Color=Red", "Size=S;M;L|Color=Red;Blue"])(
+    "refuses a possible parent before or after the child: %s",
+    (details) => {
+      const parent = `101,${details},,,3`;
+      const child = "101,Size=S,,,1";
+      for (const [first, second, row] of [
+        [parent, child, 2],
+        [child, parent, 3],
+      ] as const) {
+        const csvText = [reportHeader, first, second].join("\n");
+        expect(() => prepareInventoryImportSnapshot({ ...input, csvText })).toThrow(
+          expect.objectContaining({ conflicts: [{ kind: "parent", row }] }),
+        );
+      }
+    },
+  );
+
+  it.each(["Color: Red", "Color=Red", "Color = Red"])("compares variation separators and spacing: %s", (details) => {
+    const csvText = [reportHeader, "101,Color:Red,,,1", `101,${details},,,1`].join("\n");
+    expect(() => prepareInventoryImportSnapshot({ ...input, csvText })).toThrow(
+      expect.objectContaining({ conflicts: [{ kind: "listing", first: 2, second: 3 }] }),
+    );
+  });
+
+  it("reads the filled grader descriptor beside an empty item-specific column", () => {
+    const csvText =
+      "Item number,C:Professional Grader,CD:Professional Grader - (ID: 27501),Certification Number\n101,,PSA,12345678\n102,,PSA,12345678";
+    expect(() => prepareInventoryImportSnapshot({ ...input, csvText })).toThrow(
+      expect.objectContaining({ conflicts: [{ kind: "slab", first: 2, second: 3 }] }),
+    );
+  });
+
+  it.each(["101,1.23E+11,,,1", "101,,TAG,1.23E+11,1"])(
+    "rejects rounded variation or certificate numbers: %s",
+    (line) => {
+      expect(() => prepareInventoryImportSnapshot({ ...input, csvText: header + "\n" + line })).toThrow(
+        expect.objectContaining({ conflicts: [{ kind: "notation", row: 2 }] }),
+      );
+    },
+  );
 
   it("uses descriptor names, not the CD or CDA prefix, when reading item specifics", () => {
     const csvText = "Item number,CDA:Professional Grader,CD:Certification Number\n101,PSA,00123456\n102,PSA,#00123456";

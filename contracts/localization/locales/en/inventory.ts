@@ -51,7 +51,9 @@ export const inventoryEnglishTranslations = {
   "inventory.features.importBatches.api.route.ebay.listing":
     "Rows {first} and {second} share an eBay listing. Keep one row per item and variation, even across storage locations.",
   "inventory.features.importBatches.api.route.ebay.notation":
-    "Row {row} has a rounded item number. Format the Item number column as text and restore the original number.",
+    "Row {row} has a number in scientific notation. Download the report again and import it without opening it in Excel.",
+  "inventory.features.importBatches.api.route.ebay.parent":
+    "Row {row} looks like a listing template parent row. This importer does not accept parent rows yet.",
   "inventory.features.importBatches.api.route.ebay.more": "Additional conflicts not shown: {count}.",
   "inventory.features.importBatches.api.route.ebay.quantity":
     "Row {row} has one certificate but more than one copy. Use a separate row for each graded card.",

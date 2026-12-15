@@ -23,6 +23,8 @@ import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } 
 
 function ebayProblem(conflict: EbayRowConflict) {
   switch (conflict.kind) {
+    case "parent":
+      return t("inventory.features.importBatches.api.route.ebay.parent", { row: conflict.row });
     case "notation":
       return t("inventory.features.importBatches.api.route.ebay.notation", { row: conflict.row });
     case "quantity":

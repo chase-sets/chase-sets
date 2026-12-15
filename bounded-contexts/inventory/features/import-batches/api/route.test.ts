@@ -64,7 +64,7 @@ describe("inventory import batch routes", () => {
     ["100,PSA,000123,1\n101,PSA,000123,1", "Rows 2 and 3 have the same grader and certificate number."],
     ["100,PSA,000123,1\n100,PSA,000124,1", "Rows 2 and 3 share an eBay listing."],
     ["100,PSA,000123,2", "Row 2 has one certificate but more than one copy."],
-    ["1.978E+11,,,2", "Format the Item number column as text and restore the original number."],
+    ["1.978E+11,,,2", "Download the report again and import it without opening it in Excel."],
   ])("returns actionable eBay row numbers without echoing source data: %s", async (rows, message) => {
     const app = privateApp({
       async enqueueCreateBatchJob(params) {

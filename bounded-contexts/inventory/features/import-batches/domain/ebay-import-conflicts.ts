@@ -3,7 +3,7 @@ import type { NormalizedInventoryImportRow } from "./import-source-adapters";
 
 export type EbayRowConflict =
   | { kind: "listing" | "slab"; first: number; second: number }
-  | { kind: "quantity" | "notation"; row: number };
+  | { kind: "quantity" | "notation" | "parent"; row: number };
 
 export class EbayImportConflict extends InventoryDomainError {
   constructor(
@@ -36,17 +36,12 @@ function variationKey(values: NormalizedInventoryImportRow["values"]) {
   const details = values.ebayVariationDetails
     .normalize("NFKC")
     .toLowerCase()
-    .split(/[;|]/u)
-    .map((part) =>
-      part
-        .split("=")
-        .map((value) => value.trim())
-        .join("="),
-    )
-    .filter(Boolean)
-    .sort();
-  return details.length ? "details:" + JSON.stringify(details) : "";
+    .split(/[:=]/u)
+    .map((value) => value.trim());
+  return "details:" + JSON.stringify(details);
 }
+
+const scientificNotation = /^#?[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)e[+-]?\d+$/iu;
 
 // Check the whole new file before splitting it into work pages. Never select a
 // winner, combine stock, or treat the file as authority to change a live listing.
@@ -56,6 +51,11 @@ export function checkEbayImportConflicts(
 ) {
   const slabs = new Map<string, number>();
   const listings = new Map<string, Map<string, number>>();
+  const variedItems = new Set<string>();
+  for (const { values } of rows) {
+    if (values.ebayItemId && (values.ebayVariationDetails || values.ebayVariationId))
+      variedItems.add(values.ebayItemId.toLowerCase());
+  }
   const conflicts: EbayRowConflict[] = [];
   let total = 0;
   function report(conflict: EbayRowConflict) {
@@ -65,6 +65,10 @@ export function checkEbayImportConflicts(
   for (const row of rows) {
     const { values } = row;
     const rowNumber = sourceRowNumbers[row.rowNumber - 1] ?? row.rowNumber;
+    if ([values.ebayItemId, values.ebayVariationId, values.ebayCertificate].some((id) => scientificNotation.test(id))) {
+      report({ kind: "notation", row: rowNumber });
+      continue;
+    }
     const slab = slabIdentity(row);
     if (slab) {
       if (Number(values.totalQuantity) > 1) report({ kind: "quantity", row: rowNumber });
@@ -74,15 +78,18 @@ export function checkEbayImportConflicts(
     }
 
     const listing = values.ebayItemId.toLowerCase();
-    if (!listing) continue;
-    if (/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)e[+-]?\d+$/u.test(listing)) {
-      report({ kind: "notation", row: rowNumber });
+    // A template parent can precede or follow its children. Never infer stock from it.
+    if (
+      /[;|]/u.test(values.ebayVariationDetails) ||
+      (!values.ebayVariationId && !values.ebayVariationDetails && variedItems.has(listing))
+    ) {
+      report({ kind: "parent", row: rowNumber });
       continue;
     }
+    if (!listing) continue;
     const variation = variationKey(values);
     const variants = listings.get(listing) ?? new Map<string, number>();
-    // An unspecified variation overlaps every row under that listing.
-    const first = variation ? (variants.get(variation) ?? variants.get("")) : variants.values().next().value;
+    const first = variants.get(variation);
     if (first !== undefined) report({ kind: "listing", first, second: rowNumber });
     if (!variants.has(variation)) variants.set(variation, rowNumber);
     listings.set(listing, variants);
