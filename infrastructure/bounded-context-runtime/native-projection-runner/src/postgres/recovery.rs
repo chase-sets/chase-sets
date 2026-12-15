@@ -1,4 +1,4 @@
-use super::{Endpoints, Error, Projection, Session, lease::fenced, target::Target};
+use super::{Endpoints, Error, Handler, Projection, Session, lease::fenced, target::Target};
 use crate::{
     pass::pass,
     recovery::{self, Generation, GroupState, Step},
@@ -29,8 +29,8 @@ pub struct Recovered {
     pub step: Recovery,
 }
 
-/// One step of the incumbent's reset and replay for a replay-only group, under
-/// the group lease. Callers repeat it until it reports `Completed` or `Current`.
+/// One step of the incumbent's reset and replay for a group that declares how it
+/// resets (`Projection::RESET`), under the group lease. Callers repeat it until it reports `Completed` or `Current`.
 /// None means contention. Another build's revision, or a group with no
 /// generation, is refused (`Error::Generation`): that needs a handback.
 pub async fn recover_fenced<P: Projection>(
@@ -39,7 +39,7 @@ pub async fn recover_fenced<P: Projection>(
     owner: &str,
 ) -> Result<Option<Recovered>, Error> {
     let config = P::REPLAY;
-    if !P::REPLAY_ONLY_RECOVERY {
+    if P::RESET.is_none() {
         return Err(Error::Identity);
     }
     fenced(
@@ -54,7 +54,7 @@ pub async fn recover_fenced<P: Projection>(
                     step,
                 }))
             };
-            let (step, started_at) = match prepare::<P>(&session, active, token).await {
+            let (step, started_at) = match prepare(&projection, &session, active, token).await {
                 Ok(prepared) => prepared,
                 Err(Error::Drain) => return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
@@ -125,6 +125,7 @@ pub async fn recover_fenced<P: Projection>(
 /// generation row's start time, which fences a replay on this one rebuild. Every other step leaves the
 /// database unchanged. `Error::Drain` means the outcome is uncertain.
 async fn prepare<P: Projection>(
+    projection: &P,
     session: &Session,
     active: &dyn Fn() -> bool,
     token: i64,
@@ -192,7 +193,7 @@ async fn prepare<P: Projection>(
             recovery_required,
         );
         if step == Step::Reset {
-            reset::<P>(session, &lease, token).await?;
+            reset(projection, session, active, &lease, token).await?;
         }
         Ok((step, started_at))
     }
@@ -215,11 +216,14 @@ async fn prepare<P: Projection>(
     r
 }
 
-/// The incumbent's `resetProjectionGroup` for a replay-only group: start the
-/// rebuilding generation, then `deleteSubscriptionCheckpoint` for its one
-/// subscription. A checkpoint a newer fence wrote stays and refuses the reset.
+/// The incumbent's `resetProjectionGroup` for a group with one subscription:
+/// start the rebuilding generation, run the group's own reset (`group.reset`),
+/// then `deleteSubscriptionCheckpoint`. A checkpoint a newer fence wrote stays
+/// and refuses the reset.
 async fn reset<P: Projection>(
+    projection: &P,
     session: &Session,
+    active: &dyn Fn() -> bool,
     lease: &impl Fn() -> Result<(), Error>,
     token: i64,
 ) -> Result<(), Error> {
@@ -236,6 +240,20 @@ async fn reset<P: Projection>(
         )
         .await
         .map_err(|_| Error::Database)?;
+    lease()?;
+    client
+        .query_one(recovery::RESET_PATH, &[&session.schema])
+        .await
+        .map_err(|_| Error::Database)?;
+    // The reset shares the replay's pass budget, checked before each statement,
+    // so an overrun rolls back and releases the lease instead of reaching the
+    // host's request limit.
+    let deadline = Some(Instant::now() + config.pass_timeout);
+    projection
+        .reset(&mut Handler::new(
+            client, active, deadline, "", &config, false,
+        ))
+        .await?;
     lease()?;
     client
         .execute(recovery::DELETE_CHECKPOINT, &[&key, &fence])

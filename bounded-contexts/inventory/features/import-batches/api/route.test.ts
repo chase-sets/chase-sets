@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { InventoryApiEnv } from "../../../api";
 import { inventoryImportBatchRoutes } from "./route";
+import { prepareInventoryImportSnapshot } from "./safe-snapshot";
 import type { InventoryImportBatchServices, InventoryImportBatchJob } from "./runtime";
 import { hasInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 
@@ -58,6 +59,65 @@ describe("inventory import batch routes", () => {
       expect(listImportBatchJobEvents).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["100,PSA,000123,1\n101,PSA,000123,1", "Rows 2 and 3 have the same grader and certificate number."],
+    ["100,PSA,000123,1\n100,PSA,000124,1", "Rows 2 and 3 share an eBay listing."],
+    ["100,PSA,000123,2", "Row 2 has one certificate but more than one copy."],
+    ["1.978E+11,,,2", "Download the report again and import it without opening it in Excel."],
+  ])("returns actionable eBay row numbers without echoing source data: %s", async (rows, message) => {
+    const app = privateApp({
+      async enqueueCreateBatchJob(params) {
+        prepareInventoryImportSnapshot(params);
+        throw new Error("unexpected acceptance");
+      },
+    });
+    const response = await app.request("/", {
+      method: "POST",
+      headers: { "Inventory-Mutation-Attempt": "a7b08aac-e3b5-45d6-93c2-13a9139e92b6" },
+      body: JSON.stringify({
+        sourceKey: "ebay-csv",
+        csvText: "Item ID,Grader,Cert Number,Available quantity\n" + rows,
+      }),
+    });
+    expect(response.status).toBe(400);
+    const body = await response.json();
+    expect(body).toEqual({
+      error: {
+        code: "ebay_import_conflict",
+        total: 1,
+        conflicts: [expect.any(Object)],
+        message: expect.stringContaining(message),
+      },
+    });
+    expect(JSON.stringify(body)).not.toContain("000123");
+  });
+
+  it("returns the first twenty conflicts together and counts the rest without disclosing certificate numbers", async () => {
+    const app = privateApp({
+      async enqueueCreateBatchJob(params) {
+        prepareInventoryImportSnapshot(params);
+        throw new Error("unexpected acceptance");
+      },
+    });
+    const csvText = [
+      "Item number,Grader,Cert Number,Available quantity",
+      ...Array.from({ length: 24 }, (_, i) => `${i + 1},TAG,#00123456,1`),
+    ].join("\n");
+    const response = await app.request("/", {
+      method: "POST",
+      headers: { "Inventory-Mutation-Attempt": "a7b08aac-e3b5-45d6-93c2-13a9139e92b6" },
+      body: JSON.stringify({ sourceKey: "ebay-csv", csvText }),
+    });
+    expect(response.status).toBe(400);
+    const { error } = await response.json();
+    expect(error.total).toBe(23);
+    expect(error.conflicts).toHaveLength(20);
+    expect(error.message.split("\n")).toHaveLength(21);
+    expect(error.message).toContain("Rows 2 and 22");
+    expect(error.message).toContain("Additional conflicts not shown: 3.");
+    expect(JSON.stringify(error)).not.toContain("00123456");
+  });
 
   it("rejects malformed UTF-8 before calling the create owner", async () => {
     const enqueueCreateBatchJob = vi.fn();
