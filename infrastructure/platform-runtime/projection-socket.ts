@@ -85,14 +85,14 @@ export type HostProjection = "category" | "search" | "picker";
 /** A setting the host attests because it changes what a projection writes. */
 export type HostSetting = "aliases=on" | "aliases=off";
 
-/** The contexts a hosted projection reads from; each is a binding of its own. */
+/** The contexts the native host's projections read from; each is a binding of its own. */
 export type HostSource = "catalog" | "collections";
 /**
  * The databases the worker configured the host with: Discovery, the control
  * plane, and the source each hosted projection reads.
  */
 export type HostDatabases = Readonly<
-  { discovery: CategoryHostDatabase; control: CategoryHostDatabase } & Partial<Record<HostSource, CategoryHostDatabase>>
+  { discovery: CategoryHostDatabase; control: CategoryHostDatabase } & Partial<Record<string, CategoryHostDatabase>>
 >;
 
 /**
@@ -110,8 +110,9 @@ export function categoryHostFingerprint(
 ) {
   const { build, binding, databases, setting } = input;
   const source = binding.sourceContextName;
-  if (source !== "catalog" && source !== "collections") throw unavailable();
-  const named = (name: HostSource | "discovery" | "control") => {
+  // A binding names only the source database it was configured with, never Discovery or control.
+  if (source === "discovery" || source === "control" || !Object.hasOwn(databases, source)) throw unavailable();
+  const named = (name: string) => {
     const configured = databases[name];
     if (!configured) throw unavailable();
     const { database, schema, role, server } = configured;

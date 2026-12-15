@@ -135,7 +135,7 @@ function selectedProjection(
   const database = (name: string) => ({ database: name, schema: name, role: name, server: "db.internal:5432" });
   const host = {
     build: "test",
-    databases: { catalog: database("catalog"), discovery: database("discovery"), control: database("control") },
+    databases: { checkout: database("checkout"), discovery: database("discovery"), control: database("control") },
   };
   const fingerprint = categoryHostFingerprint({ ...host, binding });
   const applied = (position: bigint, processed = 0) => {
