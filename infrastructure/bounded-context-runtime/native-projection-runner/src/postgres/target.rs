@@ -1,5 +1,5 @@
 use super::{Error, Handler, Projection, Session};
-use crate::{Cascades, Fact};
+use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -30,6 +30,31 @@ impl<'a, P: Projection> Target<'a, P> {
         projection: P,
     ) -> Result<Self, Error> {
         let generation_sql = P::REPLAY.generation_sql().ok_or(Error::Identity)?;
+        Self::open(session, active, projection, generation_sql).await
+    }
+    /// A target fenced on this revision's unfinished rebuild, `generation`,
+    /// instead of the active one.
+    pub(super) async fn rebuilding(
+        session: Session,
+        active: &'a dyn Fn() -> bool,
+        projection: P,
+        generation: i64,
+    ) -> Result<Self, Error> {
+        let generation_sql = P::REPLAY
+            .rebuilding_generation_sql()
+            .ok_or(Error::Identity)?;
+        let target = Self::open(session, active, projection, generation_sql).await?;
+        if target.generation != generation {
+            return Err(Error::Generation);
+        }
+        Ok(target)
+    }
+    async fn open(
+        session: Session,
+        active: &'a dyn Fn() -> bool,
+        projection: P,
+        generation_sql: String,
+    ) -> Result<Self, Error> {
         let generation = Self::generation(&session, &generation_sql).await?;
         Ok(Self {
             session,
@@ -153,6 +178,54 @@ impl<'a, P: Projection> Target<'a, P> {
                 Ok(())
             }
         }
+    }
+    /// Completes the rebuild this target is fenced on, in one transaction that
+    /// first rechecks the generation and recovery marker: refused while a stream
+    /// is blocked, as the incumbent's rebuild is.
+    pub(super) async fn settle_rebuild(&mut self) -> Result<(), Error> {
+        let config = P::REPLAY;
+        let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
+        let r = async {
+            self.start().await?;
+            self.guard()?;
+            let blocked: i64 = self
+                .session
+                .db
+                .client()
+                .query_one(recovery::BLOCKED, &[&config.checkpoint])
+                .await
+                .map_err(|_| Error::Database)?
+                .try_get(0)
+                .map_err(|_| Error::Database)?;
+            if blocked != 0 {
+                return Err(Error::State);
+            }
+            let settled = self
+                .exec(
+                    recovery::SETTLE,
+                    &[
+                        &config.target,
+                        &config.projection,
+                        &self.generation,
+                        &revision,
+                    ],
+                )
+                .await?;
+            if settled != 1 {
+                return Err(Error::Generation);
+            }
+            self.exec(
+                recovery::SAVE_REVISION,
+                &[&config.target, &config.projection, &revision],
+            )
+            .await?;
+            self.finish().await
+        }
+        .await;
+        if r.is_err() {
+            self.undo().await?
+        }
+        r
     }
     async fn write(&mut self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<(), Error> {
         if self.state == State::Open {

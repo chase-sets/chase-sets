@@ -15,6 +15,10 @@ struct Memory {
 
 impl Memory {
     async fn run(&mut self, size: i64) -> Result<Receipt, Error> {
+        self.pass(size).await.map(|(receipt, _)| receipt)
+    }
+
+    async fn pass(&mut self, size: i64) -> Result<(Receipt, bool), Error> {
         let config = fixture();
         let lease = SubscriptionCheckpointLease {
             projection: config.projection,
@@ -213,6 +217,19 @@ async fn partial_then_resume(checkpoint: Option<i64>, size: i64) {
     );
     assert_eq!(db.writes, [size]);
     assert_eq!(db.committed[1..], (1..=size).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn only_a_caught_up_pass_reports_idle() {
+    let mut db = Memory::default();
+    db.run(1).await.unwrap();
+    let (applied, idle) = db.pass(1).await.unwrap();
+    assert!(!idle);
+    assert_eq!(applied, Receipt::Applied { checkpoint: 1, processed: 1 });
+    assert_eq!(
+        db.pass(1).await,
+        Ok((Receipt::Applied { checkpoint: 1, processed: 0 }, true))
+    );
 }
 
 #[tokio::test]

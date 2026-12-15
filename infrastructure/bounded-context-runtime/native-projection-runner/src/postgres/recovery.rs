@@ -1,0 +1,244 @@
+use super::{Endpoints, Error, Projection, Session, lease::fenced, target::Target};
+use crate::{
+    pass::pass,
+    recovery::{self, Generation, GroupState, Step},
+};
+use chase_sets_bounded_context_runtime::{CheckpointRecoveryRow, load_checkpoint_recovery_state};
+use chase_sets_platform_runtime::WorkerLeaseWork;
+use tokio_postgres::types::ToSql;
+
+/// What one leased recovery call did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    /// The group was healthy at this revision; nothing changed.
+    Current,
+    /// A rebuild toward this revision started and the subscription was cleared.
+    Reset,
+    /// One replay pass into the rebuilding generation applied events.
+    Replayed { checkpoint: i64, processed: u64 },
+    /// The replay was caught up; the generation is active at this revision.
+    Completed { checkpoint: i64 },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Recovered {
+    pub owner_id: String,
+    pub fencing_token: i64,
+    pub step: Recovery,
+}
+
+/// One step of the incumbent's reset and replay for a replay-only group, under
+/// the group lease. Callers repeat it until it reports `Completed` or `Current`.
+/// None means contention. Another build's revision, or a group with no
+/// generation, is refused (`Error::Generation`): that needs a handback.
+pub async fn recover_fenced<P: Projection>(
+    projection: P,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Option<Recovered>, Error> {
+    let config = P::REPLAY;
+    if !P::REPLAY_ONLY_RECOVERY {
+        return Err(Error::Identity);
+    }
+    fenced(
+        config,
+        endpoints,
+        owner,
+        async move |source, session, active, owner_id, token| {
+            let done = |step| {
+                WorkerLeaseWork::Drained(Ok(Recovered {
+                    owner_id: owner_id.to_owned(),
+                    fencing_token: token,
+                    step,
+                }))
+            };
+            let step = match prepare::<P>(&session, active, token).await {
+                Ok(step) => step,
+                Err(Error::Drain) => return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
+                Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+            };
+            let generation = match step {
+                Step::Current => return done(Recovery::Current),
+                Step::Reset => return done(Recovery::Reset),
+                Step::Refuse => return WorkerLeaseWork::Drained(Err(Error::Generation)),
+                Step::Replay(generation) => generation,
+            };
+            let mut target = match Target::rebuilding(session, active, projection, generation).await
+            {
+                Ok(t) => t,
+                Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+            };
+            let r = tokio::time::timeout(config.pass_timeout, async {
+                let (receipt, idle) = pass(source, &mut target, owner_id, token, active).await?;
+                let super::Receipt::Applied {
+                    checkpoint,
+                    processed,
+                } = receipt
+                else {
+                    return Err(Error::State);
+                };
+                if !idle {
+                    return Ok(Recovery::Replayed {
+                        checkpoint,
+                        processed,
+                    });
+                }
+                target.settle_rebuild().await?;
+                Ok(Recovery::Completed { checkpoint })
+            })
+            .await;
+            match r {
+                Ok(Ok(step)) if target.drained() => done(step),
+                Ok(Err(e)) if target.drained() => WorkerLeaseWork::Drained(Err(e)),
+                _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
+            }
+        },
+    )
+    .await
+}
+
+/// Reads the locked generation row, revision and recovery marker, and performs
+/// a reset in the same transaction when one is due. Every other step leaves the
+/// database unchanged. `Error::Drain` means the outcome is uncertain.
+async fn prepare<P: Projection>(
+    session: &Session,
+    active: &dyn Fn() -> bool,
+    token: i64,
+) -> Result<Step, Error> {
+    let config = P::REPLAY;
+    let client = session.db.client();
+    if !active() {
+        return Err(Error::Lease);
+    }
+    client
+        .batch_execute(&config.begin_sql())
+        .await
+        .map_err(|_| Error::Drain)?;
+    let r = async {
+        let lease = || if active() { Ok(()) } else { Err(Error::Lease) };
+        let ids: [&(dyn ToSql + Sync); 2] = [&config.target, &config.projection];
+        lease()?;
+        let generation = client
+            .query_opt(recovery::GENERATION, &ids)
+            .await
+            .map_err(|_| Error::Recovery)?
+            .map(|row| {
+                Ok::<_, tokio_postgres::Error>(Generation {
+                    state: row.try_get(0)?,
+                    rebuilding: row.try_get(1)?,
+                    target_revision: row.try_get(2)?,
+                })
+            })
+            .transpose()
+            .map_err(|_| Error::Recovery)?;
+        lease()?;
+        let revision = client
+            .query_opt(recovery::REVISION, &ids)
+            .await
+            .map_err(|_| Error::Recovery)?
+            .map(|row| row.try_get(0))
+            .transpose()
+            .map_err(|_| Error::Recovery)?;
+        lease()?;
+        let recovery_required = load_checkpoint_recovery_state(config.checkpoint, async |sql, key| {
+            client
+                .query_opt(sql, &[&key])
+                .await
+                .map_err(|_| Error::Recovery)?
+                .map(|r| {
+                    Ok(CheckpointRecoveryRow {
+                        last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
+                        recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
+                    })
+                })
+                .transpose()
+        })
+        .await
+        .map_err(|_| Error::Recovery)?
+        .recovery_required;
+        let step = recovery::decide(
+            config.revision,
+            &GroupState {
+                generation,
+                revision,
+            },
+            recovery_required,
+        );
+        if step == Step::Reset {
+            reset::<P>(session, &lease, token).await?;
+        }
+        Ok(step)
+    }
+    .await;
+    // Commit only a reset; every other step read under locks it now releases.
+    let end = match &r {
+        Ok(Step::Reset) => "COMMIT",
+        _ => "ROLLBACK",
+    };
+    let ended = match (end, active()) {
+        ("COMMIT", false) => Err(Error::Lease),
+        _ => Ok(()),
+    };
+    let statement = if ended.is_err() { "ROLLBACK" } else { end };
+    client
+        .batch_execute(statement)
+        .await
+        .map_err(|_| Error::Drain)?;
+    ended?;
+    r
+}
+
+/// The incumbent's `resetProjectionGroup` for a replay-only group: start the
+/// rebuilding generation, then `deleteSubscriptionCheckpoint` for its one
+/// subscription. A checkpoint a newer fence wrote stays and refuses the reset.
+async fn reset<P: Projection>(
+    session: &Session,
+    lease: &impl Fn() -> Result<(), Error>,
+    token: i64,
+) -> Result<(), Error> {
+    let config = P::REPLAY;
+    let client = session.db.client();
+    let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
+    let key = config.checkpoint;
+    let fence = Some(token);
+    lease()?;
+    client
+        .query_one(
+            recovery::START_REBUILD,
+            &[&config.target, &config.projection, &revision],
+        )
+        .await
+        .map_err(|_| Error::Database)?;
+    lease()?;
+    client
+        .execute(recovery::DELETE_CHECKPOINT, &[&key, &fence])
+        .await
+        .map_err(|_| Error::Database)?;
+    let remains: bool = client
+        .query_one(recovery::CHECKPOINT_REMAINS, &[&key])
+        .await
+        .map_err(|_| Error::Database)?
+        .try_get(0)
+        .map_err(|_| Error::Database)?;
+    if remains {
+        return Err(Error::Lease);
+    }
+    lease()?;
+    client
+        .execute(recovery::DELETE_APPLICATIONS, &[&key, &fence])
+        .await
+        .map_err(|_| Error::Database)?;
+    for statement in [
+        recovery::DELETE_MARKER,
+        recovery::DELETE_CASCADE,
+        recovery::RESOLVE_BLOCKED,
+        recovery::RESOLVE_POISON,
+    ] {
+        lease()?;
+        client
+            .execute(statement, &[&key])
+            .await
+            .map_err(|_| Error::Database)?;
+    }
+    lease()
+}
