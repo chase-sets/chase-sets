@@ -643,7 +643,7 @@
       "disposition": "excluded",
       "sourceSymbol": "bounded-contexts/channels/features/connector-feed/api/runtime.ts::createConnectorFeedRuntime > publishEvidenceWithdrawals",
       "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
-      "reason": "Seller market evidence withdrawal appends once to its own per-subject stream in a separate transaction after disconnect or closure; it never changes Connection authority."
+      "reason": "Seller market evidence withdrawal appends once to its own per-subject stream in a separate transaction after disconnect; it never changes Connection authority."
     },
     {
       "file": "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
