@@ -1209,13 +1209,16 @@ describe("Discovery category host supervisor", () => {
     // Nothing answers on these names, so the host is not ready.
     await expect(host.waitForSocket(300)).resolves.toBe(false);
 
-    // A restarted host listens on new names, so none outlives the host that bound it,
-    // and the worker's view follows.
+    // An exited host's names are retired before the restart backoff, so no name
+    // outlives the host that bound it, and the worker's view follows.
     const before = { category: host.socket, search: host.search!.socket };
     children[0]!.exit(1);
-    await waitFor(() => children.length === 2, 5_000);
-    expect(host.socket).not.toBe(before.category);
+    await waitFor(() => host.socket !== before.category, 5_000);
+    expect(children).toHaveLength(1);
     expect(host.search!.socket).not.toBe(before.search);
+    const retired = { category: host.socket, search: host.search!.socket };
+    await waitFor(() => children.length === 2, 5_000);
+    expect({ category: host.socket, search: host.search!.socket }).toEqual(retired);
     expect(children[1]!.env).toMatchObject({
       DISCOVERY_CATEGORY_SOCKET: host.socket,
       DISCOVERY_SEARCH_SOCKET: host.search!.socket,

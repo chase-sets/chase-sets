@@ -325,9 +325,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
   const { directory, pipes, ...first } = await hostEndpoints(options);
-  // The endpoints the running host serves; a pipe host gets new names at every launch.
+  // The endpoints the running host serves. A pipe host's names are retired when it exits.
   let names = { socket: first.socket, searchSocket: first.searchSocket };
-  let launched = false;
   const removeDirectory = () => (directory ? rm(directory, { recursive: true, force: true }) : Promise.resolve());
   const aliases = options.search?.aliases;
   const searching = aliases !== undefined;
@@ -363,8 +362,6 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   processEvents.once("exit", onProcessExit);
 
   const run = () => {
-    if (pipes && launched) names = pipeNames();
-    launched = true;
     // A pipe host drains and exits once its standard input closes.
     const current = launch(binary, [], {
       env: environment(),
@@ -386,12 +383,17 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     void exited.then(async (code) => {
       if (stopping || child !== current) return;
       child = undefined;
+      // Another local user may have seen the freed names; until the next host binds
+      // fresh ones, connections fail rather than reach whoever creates the old ones.
+      if (pipes) names = pipeNames();
       await options.admission?.exited();
       if (Date.now() - startedAt >= HEALTHY_RUN_MS) failures = 0;
       failures += 1;
       restarts += 1;
       // Only this child could have bound here, and it has exited. A pipe left with it.
-      if (!pipes) for (const path of [names.socket, names.searchSocket]) await unlink(path).catch(() => {});
+      if (!pipes)
+        for (const path of searching ? [names.socket, names.searchSocket] : [names.socket])
+          await unlink(path).catch(() => {});
       const delay = restartDelay();
       options.logger.error("Discovery category host exited; restarting.", {
         type: "discovery-category-host.exited",
