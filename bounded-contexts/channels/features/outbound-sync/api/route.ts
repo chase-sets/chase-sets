@@ -9,6 +9,14 @@ export function createOutboundOperationRoutes(
 ) {
   const app = new Hono<ChannelsApiEnv>();
 
+  app.get("/sync/holds", async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    if (new URL(c.req.url).searchParams.size) {
+      return c.json({ error: { code: "invalid_request", message: "invalid_request" } }, 400);
+    }
+    return c.json({ items: await outboundSync.readInventorySyncHolds(c.get("actor").accountId) });
+  });
+
   app.get("/:connectionId/outbound-operations", async (c) => {
     const actor = c.get("actor");
     const connectionId = c.req.param("connectionId");

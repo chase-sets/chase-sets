@@ -5,6 +5,7 @@ import type { AppendToStreamInput, StoredEvent } from "@chase-sets/event-core/st
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import {
   readGapSafeEventStoreHead,
+  withPgTransaction,
   type PgPoolClient,
   type PgQueryable,
   type PgTransactionalPool,
@@ -93,6 +94,20 @@ async function connectBounded(pool: PgTransactionalPool): Promise<PgPoolClient> 
   }
 }
 
+// End the global append fence before checking projection health on the command transaction.
+function readIdentityHorizon(pool: PgTransactionalPool) {
+  return withPgTransaction(
+    {
+      connect: () => connectBounded(pool),
+      idleInTransactionSessionTimeoutMillis: pool.idleInTransactionSessionTimeoutMillis,
+    },
+    async (client) => {
+      await client.query("SET LOCAL statement_timeout = '2s'");
+      return readGapSafeEventStoreHead({ query: client.query.bind(client), connect: pool.connect.bind(pool) });
+    },
+  );
+}
+
 export function createIdentityMutationPersistence(
   pool: PgTransactionalPool,
   store: PostgresEventStore,
@@ -153,22 +168,7 @@ export function createIdentityMutationPersistence(
           return store.appendToStreamsInTransaction(client, inputs);
         },
         projectionPredicate: async (projectionName, parameters) => {
-          // Autocommit horizon observation, never the command transaction's global lock.
-          const horizonClient = await connectBounded(pool);
-          let horizon;
-          try {
-            await horizonClient.query("SET statement_timeout = '2s'");
-            horizon = await readGapSafeEventStoreHead({
-              query: horizonClient.query.bind(horizonClient),
-              connect: pool.connect.bind(pool),
-            });
-          } finally {
-            try {
-              await horizonClient.query("RESET statement_timeout");
-            } finally {
-              horizonClient.release();
-            }
-          }
+          const horizon = await readIdentityHorizon(pool);
           const group = manifest.projectionGroups.find((candidate) => candidate.projectionName === projectionName);
           if (!group) throw new Error("INDETERMINATE");
           const registered = getProjectors().filter((set) => set.projectionName === projectionName);

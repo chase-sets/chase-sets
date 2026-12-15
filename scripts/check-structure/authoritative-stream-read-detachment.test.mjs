@@ -196,8 +196,8 @@ describe("authoritative-stream-read-diagnostics-transport-control", () => {
     expect(production.totals).toMatchObject({
       roots: production.roots.length,
       loadedRoots: production.roots.length,
-      discoveredCallCandidates: 30,
-      authoritativeSites: 28,
+      discoveredCallCandidates: 31,
+      authoritativeSites: 29,
       helperSites: 1,
       ambiguousOriginSites: 0,
       outOfLocationHelperSites: 0,
@@ -328,7 +328,7 @@ describe("authoritative-stream-read-diagnostics-transport-control", () => {
       {
         category: "member-declaration",
         symbol:
-          "createExtensionTcgplayerSealedProductRecorder.recordExtensionTcgplayerSealedProducts.write.eventStore.readStream",
+          "createExtensionTcgplayerSealedProductRecorder.recordExtensionTcgplayerSealedProducts.eventStore.readStream",
       },
     ]);
     expect(

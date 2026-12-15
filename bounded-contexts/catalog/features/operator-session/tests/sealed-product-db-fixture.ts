@@ -5,6 +5,7 @@ import {
   createPostgresEventStore,
   createPostgresProjectionStore,
   type PgTransactionalPool,
+  withPgTransaction,
 } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
 import { seedCatalogDatabase } from "../../../support/authoring-support/seed";
@@ -16,7 +17,6 @@ import {
 } from "../../source-observations/domain/domain";
 import { operatorExtensionContext } from "../api/set-name-observations";
 import { createExtensionTcgplayerSealedProductRecorder } from "../../source-observations/api/extension-tcgplayer-sealed-products";
-import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/providers/provider-integration-profile-store";
 import { observationWriteLockId, withOperatorSessionBackend } from "../api/operation";
 import { parseTcgplayerSealedProductObservationPost } from "../domain/extension/sealed-products/contract";
 import { tcgplayerSealedProductUnitKeyForLine } from "../../source-observations/api/providers/tcgplayer/adapter";
@@ -57,7 +57,6 @@ export async function composeSealedProducts(pool: PgTransactionalPool) {
   // state. Correlation and rollback of settlement are tested through the public route.
   const record = createExtensionTcgplayerSealedProductRecorder({
     pool,
-    profileVersions: createCatalogProviderIntegrationProfileVersionStore(pool),
     deps: { db: pool, eventStore: store, checkpointStore: createPostgresProjectionStore({ db: pool }) },
   });
   async function post(body: unknown = sealedPost()) {
@@ -69,14 +68,17 @@ export async function composeSealedProducts(pool: PgTransactionalPool) {
       const result = await withOperatorSessionBackend(
         pool,
         (backend) =>
-          record(
-            {
-              post: parsed.post,
-              unitKey,
-              provenance,
-              context: operatorExtensionContext(provenance),
-            },
-            backend,
+          withPgTransaction(backend, (db) =>
+            record(
+              {
+                post: parsed.post,
+                unitKey,
+                provenance,
+                context: operatorExtensionContext(provenance),
+              },
+              backend,
+              db,
+            ),
           ),
         observationWriteLockId,
       );

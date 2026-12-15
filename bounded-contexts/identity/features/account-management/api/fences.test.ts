@@ -4,8 +4,39 @@ import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chas
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { createEventStoreError } from "@chase-sets/event-core/event-store";
-import { createPostgresConfigurationEpochStore } from "@chase-sets/event-core-postgres";
+import { createPostgresConfigurationEpochStore, createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { createIdentityOwnerEpochs, IdentityClosureRequired } from "../../accounts/api/owner-epochs";
+
+it.each([false, true])("confines the horizon timeout to its own transaction (read failure: %s)", async (fail) => {
+  const sql: string[] = [];
+  const horizon = {
+    async query<Row>(statement: string) {
+      sql.push(statement);
+      if (!statement.includes("WITH append_fence")) return { rows: [] };
+      if (fail) throw new Error("horizon failed");
+      return { rows: [{ head: "1" } as Row] };
+    },
+    release: vi.fn(),
+  };
+  const command = { query: vi.fn(async () => ({ rows: [] })), release: vi.fn() };
+  const pool: PgTransactionalPool = {
+    query: command.query,
+    connect: vi.fn<PgTransactionalPool["connect"]>().mockResolvedValueOnce(command).mockResolvedValueOnce(horizon),
+  };
+  const persistence = createIdentityMutationPersistence(pool, createPostgresEventStore({ pool }), () => []);
+  // Missing projectors refuse the command after a successful horizon read.
+  await expect(
+    persistence.transaction([], (tx) => tx.projectionPredicate("identity-membership-projection", ["acc_synthetic"])),
+  ).rejects.toThrow(fail ? "horizon failed" : "INDETERMINATE");
+  expect(sql).toEqual([
+    "BEGIN",
+    "SET LOCAL statement_timeout = '2s'",
+    expect.stringContaining("WITH append_fence"),
+    fail ? "ROLLBACK" : "COMMIT",
+  ]);
+  expect(horizon.release).toHaveBeenCalledTimes(1);
+  expect(command.release).toHaveBeenCalledTimes(1);
+});
 
 it("rolls back and releases when persisting the writer's CLOSING intent fails", async () => {
   const query = vi.fn<PgQueryable["query"]>().mockResolvedValue({ rows: [] });

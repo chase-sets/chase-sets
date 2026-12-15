@@ -7,7 +7,11 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import sharp from "sharp";
-import { bootstrapContextDatabase, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  drainLocalProjectionHandlerSets,
+} from "@chase-sets/bounded-context-runtime";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
@@ -305,7 +309,7 @@ describeDb("Production Catalog completion facts from the database (db)", () => {
     });
 
     const attemptedWrites: string[] = [];
-    const runtime = createCatalogServices(db, {
+    const runtime = createCatalogServices(createProjectionAwarePool(db), {
       // SYNTHETIC failing asset store: every object write is refused.
       catalogAssetStorage: {
         async putObject(object) {

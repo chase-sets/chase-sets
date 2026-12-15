@@ -32,6 +32,8 @@ import {
   assertDispatchesBound,
   dispatchFor,
   ProjectionDispatchBusyError,
+  ProjectionDispatchRecoveryRequiredError,
+  projectionRecoveryOwned,
   raceAbort,
   type ProjectionDispatch,
 } from "./projection-dispatch";
@@ -39,6 +41,7 @@ export {
   createProjectionDispatch,
   IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
+  ProjectionDispatchRecoveryRequiredError,
   type ProjectionDispatch,
   type ProjectionBinding,
 } from "./projection-dispatch";
@@ -64,6 +67,7 @@ import {
   DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
   tryRunWithRenewedLease,
   type RunWithRenewedLeaseInput,
+  type WorkerLeasePort,
 } from "./worker-lease";
 
 export {
@@ -460,13 +464,176 @@ export function collectWorkerRunners(
   ];
 }
 
-// This pump owns no lease: the socket host acquires and releases the group.
+/**
+ * Recovers a natively hosted group the way its scheduled TypeScript runner would:
+ * under the group lease it resets the group if recovery or a revision change
+ * requires it, replays until caught up and marks the revision synced. Resolves
+ * false when another holder has the lease. Crash recovery of the unlogged read
+ * models depends on this, since no scheduled runner exists for a dispatched group.
+ */
+export function createProjectionDispatchRecovery(
+  dispatch: ProjectionDispatch,
+  options: Readonly<{
+    controlPlane: WorkerLeasePort;
+    workerId: string;
+    leaseTtlMs: number;
+    leaseRenewIntervalMs: number;
+    projectionTransactionIdleTimeoutMs?: number;
+    workSignalStore?: Pick<PostgresWorkSignalStore, "recordCheckpointReady" | "clearCheckpointReadiness">;
+  }>,
+) {
+  const { group } = dispatch;
+  const store = options.workSignalStore;
+  const runner = createProjectionGroupWorkerRunner(group, {
+    idleInTransactionSessionTimeoutMs:
+      options.projectionTransactionIdleTimeoutMs ?? DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
+    ...(store
+      ? {
+          onCheckpointsAdvanced: createCheckpointReadinessRecorder(store),
+          onCheckpointsReset: async (checkpointKeys: readonly string[]) => {
+            await store.clearCheckpointReadiness({ checkpointKeys });
+          },
+        }
+      : {}),
+  });
+  // Serialized with this worker's own passes: wakes defer, uncharged, while it runs.
+  return (signal: AbortSignal): Promise<boolean> => dispatch.exclusive(() => recover(signal));
+  async function recover(signal: AbortSignal): Promise<boolean> {
+    const outcome = await tryRunWithRenewedLease(
+      options.controlPlane,
+      {
+        leaseName: createProjectionGroupRunnerLeaseName(group),
+        ownerId: options.workerId,
+        ttlMs: options.leaseTtlMs,
+        renewIntervalMs: options.leaseRenewIntervalMs,
+        signal,
+        metadata: { origin: "native-dispatch-recovery" },
+      },
+      async (context) => {
+        for (;;) {
+          context.throwIfLeaseLost?.();
+          // Under the lease, so no other build can change the revision meanwhile.
+          const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
+          if (!projectionRecoveryOwned(revision, group.projectionRevision))
+            throw new Error(`Projection group '${runner.name}' belongs to another revision; handback required.`);
+          context.throwIfLeaseLost?.();
+          const result = await runner.runOnce(context);
+          const status = group.getStatus();
+          if (result.processed > 0) continue;
+          if (result.blockedStreams || status.recoveryRequired || status.revisionStale)
+            throw new Error(`Projection group '${runner.name}' did not recover; handback required.`);
+          return true;
+        }
+      },
+    );
+    return outcome.acquired && outcome.result;
+  }
+}
+
+/**
+ * Recovers a natively hosted group on its host: repeats leased reset-and-replay
+ * steps until the host reports the group current or its rebuild completed, and
+ * false when another holder has the lease. Serialized with this worker's passes.
+ * Like the TypeScript runner it clears the group's checkpoint readiness and records
+ * it again once recovered (both best-effort). It clears on the first step that
+ * finds recovery due, not only on a reset, so a reset whose reply was lost, or a
+ * fallback that finishes the rebuild, cannot keep a position the crash erased. A recovery that still
+ * leaves the group needing one, or resets it twice, fails. While the TypeScript
+ * runner still exists, a failed native step falls back to it (`fallback`,
+ * createProjectionDispatchRecovery), which finishes a rebuild the host started,
+ * since both settle the same generation.
+ */
+export function createNativeProjectionDispatchRecovery(
+  dispatch: ProjectionDispatch,
+  options: Readonly<{
+    fallback?: (signal: AbortSignal) => Promise<boolean>;
+    onFallback?: (cause: unknown) => void;
+    workSignalStore?: Pick<PostgresWorkSignalStore, "recordCheckpointReady" | "clearCheckpointReadiness">;
+  }> = {},
+) {
+  if (!dispatch.recoversNatively) throw new Error("Projection host does not recover its group.");
+  const { group } = dispatch;
+  const store = options.workSignalStore;
+  const record = store ? createCheckpointReadinessRecorder(store) : undefined;
+  return async (signal: AbortSignal): Promise<boolean> => {
+    try {
+      return await dispatch.exclusive(() => recover(signal));
+    } catch (error) {
+      if (error instanceof ProjectionDispatchBusyError || !options.fallback || signal.aborted) throw error;
+      options.onFallback?.(error);
+      // Tracked, so stop() cannot report a clean drain while this delete can still
+      // land after a handback; refused once the dispatcher is stopping.
+      await dispatch.track(clearReadiness).catch(() => {});
+      return options.fallback(signal);
+    }
+  };
+  async function clearReadiness() {
+    try {
+      await store?.clearCheckpointReadiness({
+        checkpointKeys: group.subscriptionRunners.map((runner) => runner.checkpointKey),
+      });
+    } catch {
+      // Best-effort, as for the TypeScript runner: the readiness TTL reaps it.
+    }
+  }
+  async function recover(signal: AbortSignal): Promise<boolean> {
+    let resets = 0;
+    let cleared = false;
+    for (;;) {
+      if (signal.aborted) throw new Error("Native projection group recovery stopped.");
+      const reply = await dispatch.recoverStep(signal);
+      if (reply.kind !== "recovery") {
+        if (reply.kind === "contended") return false;
+        throw new Error("Native projection group recovery step failed; handback required.");
+      }
+      if (reply.step === "reset" && ++resets > 1)
+        throw new Error("Native projection group recovery reset twice; handback required.");
+      if (reply.step !== "current" && !cleared) {
+        cleared = true;
+        await clearReadiness();
+      }
+      if (reply.step === "current" || reply.step === "completed") return settled(signal);
+    }
+  }
+  // The dispatcher's own health read, still inside exclusive(): a group the host
+  // reports recovered must no longer need recovery before passes resume.
+  async function settled(signal: AbortSignal): Promise<true> {
+    const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
+    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
+    if (signal.aborted) throw new Error("Native projection group recovery stopped.");
+    const token = revision.revisionSyncToken;
+    const status = group.getStatus();
+    if (
+      !token ||
+      !("activeGeneration" in token) ||
+      !projectionRecoveryOwned(revision, dispatch.binding.projectionRevision) ||
+      revision.storedProjectionRevision !== dispatch.binding.projectionRevision ||
+      revision.revisionStale ||
+      revision.recoveryRequired ||
+      status.recoveryRequired
+    )
+      throw new Error("Native projection group recovery left the group unrecovered; handback required.");
+    try {
+      await record?.(status);
+    } catch {
+      // Readiness recording is best-effort and must never fail the recovery.
+    }
+    return true;
+  }
+}
+
+// This pump owns no lease: the socket host acquires and releases the group. A
+// group that needs recovery is handed to `recover`: the host's own leased reset
+// and replay (createNativeProjectionDispatchRecovery), or the TypeScript one under
+// the group lease (createProjectionDispatchRecovery).
 export function startProjectionDispatchPump(
   options: Readonly<{
     dispatch: ProjectionDispatch;
     pollIntervalMs: number;
     workSignalStore: Pick<PostgresWorkSignalStore, "recordCheckpointReady">;
     onFailure: () => void;
+    recover?: (signal: AbortSignal) => Promise<boolean>;
+    onRecovery?: (outcome: "recovered" | "contended" | "failed", error?: unknown) => void;
   }>,
 ) {
   const record = createCheckpointReadinessRecorder(options.workSignalStore);
@@ -493,8 +660,25 @@ export function startProjectionDispatchPump(
       else failures++;
     } catch (error) {
       if (controller.signal.aborted) return;
+      if (error instanceof ProjectionDispatchRecoveryRequiredError && options.recover) {
+        let outcome: "recovered" | "contended" | "failed";
+        let cause: unknown;
+        try {
+          outcome = (await options.recover(controller.signal)) ? "recovered" : "contended";
+        } catch (recoveryError) {
+          // Busy: a pass or another recovery is queued here; poll again normally.
+          outcome = recoveryError instanceof ProjectionDispatchBusyError ? "contended" : "failed";
+          cause = recoveryError;
+        }
+        if (controller.signal.aborted) return;
+        options.onRecovery?.(outcome, cause);
+        if (outcome === "recovered") {
+          failures = 0;
+          delay = 1;
+        } else failures++;
+      }
       // Queued wakes already cover this horizon; retry on the normal cadence.
-      if (!(error instanceof ProjectionDispatchBusyError)) {
+      else if (!(error instanceof ProjectionDispatchBusyError)) {
         failures++;
         options.onFailure();
       }

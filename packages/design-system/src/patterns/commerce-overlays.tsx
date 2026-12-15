@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Button, ButtonGroup, LinkButton, PageStepper, type PageStepperItem } from "../components/actions";
+import { Button, LinkButton, PageStepper, type PageStepperItem } from "../components/actions";
 import { Switch } from "../components/forms";
 import { useChaseMotion } from "../theme/provider";
 import { minWidthQuery } from "../theme/tokens";
@@ -13,8 +13,6 @@ import {
   type PanelWidth,
   type SideSheetProps,
 } from "../components/feedback";
-import { Icon, type IconName } from "../icons";
-import { toMotionDomProps } from "../utils/motion-props";
 
 export interface CommerceSheetProps extends Omit<SideSheetProps, "children" | "side" | "width"> {
   children?: ReactNode;
@@ -22,7 +20,7 @@ export interface CommerceSheetProps extends Omit<SideSheetProps, "children" | "s
   mobileHeight?: BottomSheetHeight;
 }
 
-export function CommerceSheet({
+function CommerceSheet({
   children,
   footer,
   bodyClassName,

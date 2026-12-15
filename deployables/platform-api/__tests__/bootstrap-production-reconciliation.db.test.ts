@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   bootstrapContextDatabase,
+  createProjectionAwarePool,
   drainContextRuntime,
   drainLocalProjectionHandlerSets,
   SCHEMA_MIGRATIONS_TABLE,
@@ -1123,7 +1124,7 @@ describe("platform api bootstrap production reconciliation", () => {
     // Recreate the long-lived production shape: both active card-scope Reference Types
     // predate additive seed attributes, while the active template projection still has
     // the old required-key set.
-    const catalogServices = catalogModule.createServices(pools.catalog, {});
+    const catalogServices = catalogModule.createServices(createProjectionAwarePool(pools.catalog), {});
     const referenceTypes = await pools.catalog.query<
       Readonly<{
         reference_type_id: string;

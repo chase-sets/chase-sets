@@ -21,7 +21,7 @@ use platform::{
 
 use super::{account_page::page_range, listing_page::options, marketplace};
 use crate::{
-    api::{MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, ReviewOutcome, Side},
+    api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, ReviewOutcome, Side},
     orders::{ListScreen, OrderScreen, cancel_href, list_href},
     text::{OrdersMsg, Pilot},
 };
@@ -135,6 +135,24 @@ fn headline(t: OrdersMsg, titles: &[String]) -> String {
     }
 }
 
+#[component(css = OrderPage)]
+fn InventoryHold<'a>(hold: &'a InventorySyncHold) -> impl Render {
+    html! {
+        <div>
+            <p class={Strong}>{&hold.summary}</p>
+            if let Some(id) = &hold.reconnect_id {
+                <a href={super::on_marketplace(&crate::app::url::ChannelConnection { id, place: Default::default() }.href())}>
+                    {&hold.next_action}
+                </a>
+            } else if hold.review_listings {
+                <a href={crate::app::url::SellerListings::default()}>{&hold.next_action}</a>
+            } else {
+                <p class={Muted}>{&hold.next_action}</p>
+            }
+        </div>
+    }
+}
+
 /// The list (`OrderingOrderListPage`).
 #[component(css = OrderPage)]
 pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
@@ -163,6 +181,9 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
             <platform::section::PageHeader eyebrow={eyebrow} title={title} description={description} />
             <section class={(Card, Tinted)} aria-labelledby="order-counts">
                 <h2 id="order-counts" class={CardTitle}>{title}</h2>
+                if screen.may_view_history {
+                    <a href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
+                }
                 <p class={Muted}>{description}</p>
                 <dl class={Metrics}>
                     for (value, label) in &metrics {
@@ -173,6 +194,35 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                     }
                 </dl>
             </section>
+            if let Some((first, others)) = screen.sync_holds.split_first() {
+                <section class={Card} aria-labelledby="inventory-sync">
+                    <h2 id="inventory-sync" class={CardTitle}>{p.orders_inventory_sync()}</h2>
+                    <InventoryHold hold={first} />
+                    if !others.is_empty() {
+                        <details class={Disclosure} data-tone="info">
+                            <summary>
+                                <span class={Strong}>
+                                    if others.len() == 1 {
+                                        {p.orders_more_hold()}
+                                    } else {
+                                        {p.orders_more_holds(others.len())}
+                                    }
+                                </span>
+                            </summary>
+                            <ul class={List}>
+                                for hold in others {
+                                    <li><InventoryHold hold={hold} /></li>
+                                }
+                            </ul>
+                        </details>
+                    }
+                </section>
+            } else if screen.sync_unavailable {
+                <aside class={Card} aria-label={p.orders_inventory_sync()}>
+                    <p class={Strong}>{p.orders_inventory_sync()}</p>
+                    <p class={Muted}>{p.orders_sync_unavailable()}</p>
+                </aside>
+            }
             <section class={Part} aria-labelledby="order-list">
                 <h2 id="order-list" class={SectionTitle}>{title}</h2>
                 if orders.items.is_empty() {

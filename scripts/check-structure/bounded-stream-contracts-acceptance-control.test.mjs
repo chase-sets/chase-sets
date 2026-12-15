@@ -106,6 +106,8 @@ const expectedInventory = [
   ["bounded-contexts/inventory/support/runtime-support/mutation-attempt.ts#readStream#1", null],
   // The non-DB shipping test seam forwards the complete read request to the in-memory store unchanged.
   ["bounded-contexts/fulfillment/features/seller-checkout-readiness/api/test-support.ts#readStream#1", null],
+  // A saved pick session reads exactly the count parts its last event declares (at most 166).
+  ["bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-session.ts#readStream#1", "parts"],
   ["bounded-contexts/checkout/features/command-attempts/api/sell-list-attempt.test-support.ts#readStream#1", null],
   // The owner-checking lookup reader forwards the complete history request unchanged.
   ["bounded-contexts/marketplace/features/mutation-recovery/api/lookup.ts#readStream#1", null],

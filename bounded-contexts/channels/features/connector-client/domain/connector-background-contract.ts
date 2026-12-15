@@ -10,6 +10,7 @@ export type ConnectorStatus = Readonly<{
   pollWindowSeconds: number | null;
   pollWindowClamped: boolean;
   stagedHold?: CoordinatorResult["stagedHold"];
+  needsHistoryAccess?: boolean;
 }>;
 type Sender = Readonly<{ id?: string; origin?: string }>;
 type Result = Readonly<{ ok: true; status: ConnectorStatus }> | Readonly<{ ok: false; error: "message-refused" }>;

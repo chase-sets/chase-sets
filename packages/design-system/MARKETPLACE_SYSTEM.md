@@ -38,7 +38,7 @@ Brand expression is allowed in homepage heroes, category campaigns, account stor
 
 ## Coverage Areas
 
-Use `packages/design-system/src/` as the canonical component inventory. Marketplace commerce components (trust, listings, checkout, detail, search, account, panels, cart line item, and shared helpers) live under `packages/design-system/src/components/commerce/`; this is their canonical home. There is no `compat/` transition shelf for these primitives — import them from `@chase-sets/design-system` directly. Marketplace coverage should remain focused on these reusable decision areas:
+Use `packages/design-system/src/` as the canonical component inventory. Marketplace commerce components (trust, checkout, detail, search, account, panels, cart line item, and shared helpers) live under `packages/design-system/src/components/commerce/`; this is their canonical home. There is no `compat/` transition shelf for these primitives — import them from `@chase-sets/design-system` directly. Marketplace coverage should remain focused on these reusable decision areas:
 
 - Listing comparison, filtering, sorting, and saved-search recovery.
 - Product detail confidence, media, specifications, pricing context, and policy disclosure.
@@ -49,7 +49,7 @@ Use `packages/design-system/src/` as the canonical component inventory. Marketpl
 
 ## Listing Card Contract
 
-`ListingCard` is the primary marketplace comparison primitive. Every card must show price, listing account name, account trust, availability, fulfillment, and one primary action. Save, compare, and watchlist are secondary affordances and should never compete visually with the primary action.
+The Corten marketplace draws listing cards in its own markup; this contract governs them. Every card must show price, listing account name, account trust, availability, fulfillment, and one primary action. Save, compare, and watchlist are secondary affordances and should never compete visually with the primary action.
 
 Cards may adapt to products, services, rentals, bookings, digital goods, quotes, and local listings, but the signal hierarchy stays stable: item identity, price, account trust, fulfillment, availability, risk reduction, then action.
 
@@ -222,7 +222,7 @@ Recommended first flows:
 ## Implementation Roadmap
 
 1. Adopt marketplace tokens and `ThemeToggle` across marketplace-facing routes.
-2. Replace listing grids with `ListingCard`, `SearchFilterPanel`, and mobile-card table behavior.
+2. Replace listing grids with listing cards that follow the contract above, `SearchFilterPanel`, and mobile-card table behavior.
 3. Replace listing detail pages with media, price, account attribution, protection, policy, review, specification, comparison, and sticky CTA modules.
 4. Replace public seller-profile language with account profiles that use `AccountReputationSummary`, account listings, `ReviewCard`, and trust-building empty states; add contextual seller labels only inside listing, sale, or transaction modules.
 5. Move checkout to transparent `PriceBreakdown`, editable sections, secure-payment messaging, and recovery notices.

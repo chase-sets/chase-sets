@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { vi } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  adoptSamePoolClient,
+  samePoolReentryGuardActive,
+} from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 import type { TcgplayerMarketObservationRequest } from "@chase-sets/tcgplayer-market-observations";
 import { createOperatorSessionGrants } from "../api/grants";
 import { operatorSessionPublicRoutes } from "../api/route";
@@ -14,13 +18,15 @@ export async function composeMarketObservations(pool: PgTransactionalPool, initi
     query: backend.query.bind(backend),
     async connect() {
       const client = await backend.connect();
-      return {
+      const adapter = {
         async query<Row>(sql: string, values?: readonly unknown[]) {
           if (sql.includes("SELECT id, creator_user_id")) grantLookups++;
           return client.query<Row>(sql, values);
         },
         release: client.release.bind(client),
       };
+      if (samePoolReentryGuardActive) adoptSamePoolClient(adapter, client);
+      return adapter;
     },
   };
   await pool.query(

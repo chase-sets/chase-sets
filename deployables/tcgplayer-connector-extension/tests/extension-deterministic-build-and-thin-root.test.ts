@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { connectorViteConfig } from "../vite.config";
+import { connectorManifestInput, connectorViteConfig } from "../vite.config";
 
 const root = resolve(import.meta.dirname, "..");
 const read = (file: string) => readFileSync(resolve(root, file), "utf8");
@@ -18,10 +18,12 @@ function assertThinRoot(worker: string) {
   expect(worker).toContain("const alarms = chromeAlarms();");
   expect(worker).toContain("const database = chromeIndexedDB();");
   expect(worker).toContain("coordinate: coordinator.coordinate,");
-  expect(worker).toContain(
-    "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock })",
+  expect(worker.replace(/\s+/g, " ")).toMatch(
+    /createConnectorOperationCoordinator\(\{ \.\.\.database, executors, platformOrigin, request, clock, historyAccess: orders\.access,? \}\)/,
   );
-  for (const adapter of ["Storage", "Identity", "Action", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
+  expect(worker).toContain('const orders = optionalHosts(connectorHostRegistry, "order-history", 2);');
+  expect(worker).toContain("action: chromeAction(orders),");
+  for (const adapter of ["Storage", "Identity", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
   expect(worker.match(/\bawait\b/g)).toBeNull();
 }
 
@@ -73,7 +75,16 @@ describe("extension-deterministic-build-and-thin-root", () => {
       plugin.generateBundle.call({ emitFile: (asset: unknown) => emitted.push(asset) }, {}, bundle);
     const worker = { type: "chunk", code: "const safe = true;", imports: [], dynamicImports: [], modules: {} };
     run({ "background.js": worker });
-    expect(emitted).toHaveLength(1);
+    expect(emitted).toMatchObject([
+      {
+        fileName: "order-access.html",
+        source: expect.stringContaining(
+          `href="${connectorManifestInput().platformOrigin}/account/channels">Go to Chase Sets</a>`,
+        ),
+      },
+      { fileName: "order-access.js" },
+      { fileName: "manifest.json" },
+    ]);
     for (const mutant of [
       { "background.js": worker, "popup.html": { type: "asset", source: "" } },
       { "background.js": worker, "chunk.js": worker },

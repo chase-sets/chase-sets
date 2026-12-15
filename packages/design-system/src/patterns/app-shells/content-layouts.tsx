@@ -6,44 +6,6 @@ import { cx } from "../../utils/cx";
 import { Sidebar } from "../../components/feedback";
 import { toMotionDomProps } from "../../utils/motion-props";
 
-export interface SearchResultsLayoutProps {
-  filters?: ReactNode;
-  filtersLabel?: string;
-  summary?: ReactNode;
-  children?: ReactNode;
-}
-
-export function SearchResultsLayout({
-  filters,
-  filtersLabel = "Desktop search filters",
-  summary,
-  children,
-}: SearchResultsLayoutProps) {
-  const content = (
-    <div className="min-w-0 space-y-6">
-      {summary}
-      {children}
-    </div>
-  );
-
-  if (!filters) {
-    return content;
-  }
-
-  return (
-    <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-      <div className="hidden lg:block">
-        <Sidebar label={filtersLabel} purpose="support" width="filter" sticky>
-          <div className="max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain [--sidebar-content-inset:0.75rem] mx-[calc(-1*var(--sidebar-content-inset))] px-[var(--sidebar-content-inset)]">
-            {filters}
-          </div>
-        </Sidebar>
-      </div>
-      {content}
-    </div>
-  );
-}
-
 export interface CheckoutLayoutProps {
   summary: ReactNode;
   children?: ReactNode;

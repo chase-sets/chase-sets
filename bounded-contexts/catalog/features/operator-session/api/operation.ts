@@ -4,6 +4,10 @@ import {
   type PgQueryResult,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import {
+  adoptSamePoolClient,
+  samePoolReentryGuardActive,
+} from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 import { OperatorSessionRequestError } from "./request";
 
 const grantLockId = "84518450";
@@ -155,7 +159,9 @@ export async function withOperatorSessionBackend<T>(
       },
       async connect() {
         if (poisoned || released) throw unavailable();
-        return nestedClient();
+        const adapter = nestedClient();
+        if (samePoolReentryGuardActive && client) adoptSamePoolClient(adapter, client);
+        return adapter;
       },
       idleInTransactionSessionTimeoutMillis: pool.idleInTransactionSessionTimeoutMillis,
     };
