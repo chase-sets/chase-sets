@@ -845,12 +845,22 @@ export function createHostAdmission(
 
 /** Runs each host pass only once admitted; an unadmitted pass reports contention. */
 export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmission, "pass">): ProjectionPort {
+  const { recover } = port;
   return {
     ...port,
     run: async (fingerprint, signal) => {
       const result = await admission.pass(signal, () => port.run(fingerprint, signal));
       return result.admitted ? result.value : { kind: "contended" };
     },
+    // A recovery step opens the same three sessions as a pass.
+    ...(recover
+      ? {
+          recover: async (fingerprint: string, signal: AbortSignal) => {
+            const result = await admission.pass(signal, () => recover(fingerprint, signal));
+            return result.admitted ? result.value : { kind: "contended" as const };
+          },
+        }
+      : {}),
   };
 }
 
