@@ -92,7 +92,9 @@ To opt a seller's rule into shipping comparisons, add a guardrail to its directi
 
 Supply the seller's postage less buyer shipping after fees for each band, lowest first.
 The optional `"founder-usd"` value for `thresholdsCents` selects 500, 5000 and 25000 cents
-in USD only; the seller still supplies all four costs. No rule opts in by default.
+in USD only; the seller still supplies all four costs. Comparisons start on when a seller
+adds terms in the editor, with a 10% range above the threshold. Turning comparisons off
+retains those terms. Rules without terms never compare prices.
 The example compares 600 through 660 cents with 599 and 4500 through 4950 with 4499.
 Pricing learns the marginal cost from the seller's own same-currency native orders over
 `pricing.repricing-engine.shippingBasketHistoryDays` (1-365 whole days, 90 if absent),
@@ -104,8 +106,8 @@ A skipped evaluation does not restart the applied price's sales window. A new pu
 
 The basket-window migration drops and rebuilds its index concurrently on an unrecorded retry.
 Verify `pg_index.indisvalid` and `indisready` for `pricing_market_trades_seller_sold_order_idx`
-before relying on the access path. To roll back, remove the guardrail from active policies before
-rolling back the evaluator. The nullable application marker and index can remain. If the index
+before relying on the access path. To roll back, remove shipping guards from active policies,
+including guards with `enabled: false`, before rolling back the evaluator. The nullable application marker and index can remain. If the index
 must be removed, use a follow-up migration with `DROP INDEX CONCURRENTLY IF EXISTS
 pricing_market_trades_seller_sold_order_idx` outside a transaction; do not erase the migration receipt.
 
