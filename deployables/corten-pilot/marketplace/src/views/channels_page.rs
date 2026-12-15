@@ -483,18 +483,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
             <section class={Section} aria-labelledby="ebay-state">
                 <h2 id="ebay-state" class={PartTitle}>{state}</h2>
                 if let Some(id) = live.filter(|_| screen.state == EbayState::Connected && screen.authorization_available) {
-                    <div id={EbayMatchesId}>
-                        if let Some(check) = screen.matches.as_ref().filter(|m| !m.state.is_empty()) {
-                            <EbayCheck t={t} id={id} check={check} />
-                        } else {
-                            if screen.matches.as_ref().is_some_and(|m| !m.summary) {
-                                <p><a href={url::EbayMatches { id }}>{t.ebay_matches_results()}</a></p>
-                            }
-                            <form method="post" action={url::EbayMatches { id }} data-patch>
-                                <button class={Button} type="submit">{t.ebay_matches_open()}</button>
-                            </form>
-                        }
-                    </div>
+                    <EbayCheckPanel t={t} id={id} screen={screen.matches.as_ref()} reason={None} />
                 }
                 if matches!(screen.state, EbayState::Failed | EbayState::Declined) {
                     <div class={Banner} data-tone="warning" role="alert">
@@ -549,14 +538,45 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
 #[derive(Id)]
 pub struct EbayMatchesId;
 
+#[derive(Id)]
+pub struct EbayCheckId;
+
+fn matches_url(id: &str, compact: bool) -> url::EbayMatches<'_> {
+    url::EbayMatches { id, place: crate::ebay_matches::Place { compact: compact.then(|| "yes".to_owned()) } }
+}
+
+#[component(css = ChannelsPage)]
+pub fn EbayCheckPanel<'a>(
+    t: ChannelsMsg,
+    id: &'a str,
+    screen: Option<&'a crate::ebay_matches::Matches>,
+    reason: Option<&'static str>,
+) -> impl Patch {
+    html! {
+        <div id={EbayCheckId}>
+            if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
+                <EbayCheck t={t} id={id} check={check} compact={true} />
+            } else {
+                if let Some(message) = reason { <p role="alert">{message}</p> }
+                if screen.is_some_and(|m| !m.summary) {
+                    <p><a href={matches_url(id,false)}>{t.ebay_matches_results()}</a></p>
+                }
+                <form method="post" action={matches_url(id,true)} data-patch>
+                    <button class={Button} type="submit">{t.ebay_matches_open()}</button>
+                </form>
+            }
+        </div>
+    }
+}
+
 fn offer_price(t: ChannelsMsg, value: Option<&str>) -> Option<String> {
     let price = platform::money::decimal(value?)?;
     Some(t.money(price, corten::i18n::Currency::parse("USD")?).to_string())
 }
 
 #[component(css = ChannelsPage, js = ChannelsPage)]
-fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Matches) -> impl Render {
-    let model = url::EbayMatches { id };
+fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Matches, compact: bool) -> impl Render {
+    let model = matches_url(id, compact);
     html! {
         <div class={Section}>
             if check.state == "checking" {
@@ -570,11 +590,12 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                 </p>
                 <p class={Muted}>{t.ebay_matches_background()}</p>
                 <form method="get" action={&model} data-patch on:connect={js::poll(target,signal)}>
+                    if compact { <input type="hidden" name={crate::ebay_matches::Place::FIELDS.compact} value="yes"> }
                     <button class={(Button,Secondary)} type="submit">{t.ebay_matches_refresh()}</button>
                 </form>
             } else {
                 <p class={Strong} role="alert">
-                    {if check.reason.as_deref()==Some("generation-conflict") { t.ebay_matches_stale() } else { t.ebay_matches_incomplete() }}
+                    {if check.reason.as_deref()==Some("generation-conflict") { t.ebay_matches_stale() } else if check.confirmation_failed {t.ebay_matches_not_applied()} else { t.ebay_matches_incomplete() }}
                 </p>
                 if let Some(total) = check.total {
                     <p class={Muted}>{t.ebay_matches_progress(EbayMatchesProgress {checked:check.checked,total})}</p>
@@ -583,7 +604,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                     <button class={Button} type="submit">{t.ebay_matches_retry()}</button>
                 </form>
             }
-            <p class={Muted}>{t.ebay_matches_paused()}</p>
+            if !check.confirmation_failed { <p class={Muted}>{t.ebay_matches_paused()}</p> }
         </div>
     }
 }
@@ -596,7 +617,7 @@ pub fn EbayMatchesPage<'a>(
     screen: Option<&'a crate::ebay_matches::Matches>,
     reason: Option<&'static str>,
 ) -> impl Patch {
-    let model = url::EbayMatches { id };
+    let model = matches_url(id, false);
     let f = crate::ebay_matches::Choices::FIELDS;
     html! {
         <section id={EbayMatchesId} class={Page}>
@@ -606,7 +627,7 @@ pub fn EbayMatchesPage<'a>(
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
-                <EbayCheck t={t} id={id} check={check} />
+                <EbayCheck t={t} id={id} check={check} compact={false} />
             } else if let Some(screen) = screen {
                 <div class={Row} role="status">
                     <span class={Badge} data-tone="success">{t.ebay_matches_linked()} ": " {screen.linked}</span>

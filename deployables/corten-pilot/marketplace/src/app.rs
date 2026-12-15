@@ -1416,6 +1416,8 @@ pub mod url {
         #[route("/account/channels/ebay/{id}/listings", get = crate::ebay_matches::page, post = crate::ebay_matches::link, no_store)]
         pub struct EbayMatches<'a> {
             pub id: &'a str,
+            #[route(query)]
+            pub place: crate::ebay_matches::Place,
         }
     }
 

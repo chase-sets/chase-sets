@@ -29,7 +29,13 @@ export const listingCheckMigrations: readonly BcSchemaMigration[] = [
 
 type Request = { action: ReturnType<typeof parseMatchCommand>; context: EventStoreContext };
 type Result = ReturnType<typeof matchEbayListings>["screen"];
-type Status = { state: "checking" | "failed"; checked: number; total: number | null; reason?: string };
+type Status = {
+  state: "checking" | "failed";
+  checked: number;
+  total: number | null;
+  reason?: string;
+  confirmationFailed?: boolean;
+};
 type Claim = SetupTarget & {
   bindingId: string;
   fence: string;
@@ -55,6 +61,7 @@ export async function listingCheck(
     connection_id=$3,fence=$4,request=$5,state='checking',checked=0,total=NULL,checkpoint=NULL,
     lease_id=NULL,due_at=now(),attempts=0,result=NULL
     WHERE c.account_id=$2 AND (c.state<>'checking' OR c.fence<>$4)
+      AND ($5::jsonb->'action'->>'intent'='scan' OR c.state='complete')
     RETURNING state,checked,total`,
       [...keys, JSON.stringify(request)],
     );
@@ -101,7 +108,7 @@ export async function claimCheck(db: PgQueryable) {
 export async function saveProgress(db: PgQueryable, job: Claim, checkpoint: ListingCheckpoint) {
   // Preserve the object key order used by the preview digest across restarts.
   const { rows } = await db.query(
-    `UPDATE channels_ebay_listing_checks SET checked=$3,total=$4,checkpoint=$5,
+    `UPDATE channels_ebay_listing_checks SET checked=$3,total=$4,checkpoint=$5,due_at=clock_timestamp()+interval '90 seconds',
    attempts=CASE WHEN checked<$3 THEN 1 ELSE attempts END
    WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
     [job.bindingId, job.lease, checkpoint.checked, checkpoint.total, JSON.stringify(checkpoint)],
@@ -126,14 +133,19 @@ export async function finishCheck(
 }
 
 export async function interruptCheck(db: PgQueryable, job: Claim, reason: string) {
-  await db.query(
+  // A rejected confirmation changes no link or scan. Restore the last
+  // completed scan's publication rules, but keep the refusal visible.
+  const { rows } = await db.query<{ state: string }>(
     `UPDATE channels_ebay_listing_checks SET lease_id=NULL,due_at=now()+interval '5 seconds',
-    state=CASE WHEN attempts<3 AND $3='incomplete' THEN 'checking' ELSE 'failed' END,
+    state=CASE WHEN attempts<3 AND $3='incomplete' THEN 'checking'
+      WHEN request->'action'->>'intent'='scan' THEN 'failed' ELSE 'complete' END,
     result=CASE WHEN attempts<3 AND $3='incomplete' THEN NULL ELSE
-      jsonb_build_object('state','failed','checked',checked,'total',total,'reason',$3::text) END,
+      jsonb_build_object('state','failed','checked',checked,'total',total,'reason',$3::text,
+        'confirmationFailed',request->'action'->>'intent'<>'scan') END,
     request=CASE WHEN attempts<3 AND $3='incomplete' THEN request ELSE NULL END,
     checkpoint=CASE WHEN attempts<3 AND $3='incomplete' THEN checkpoint ELSE NULL END
-   WHERE binding_id=$1 AND lease_id=$2`,
+   WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING state`,
     [job.bindingId, job.lease, reason],
   );
+  return rows.length === 1 && rows[0]!.state !== "checking";
 }

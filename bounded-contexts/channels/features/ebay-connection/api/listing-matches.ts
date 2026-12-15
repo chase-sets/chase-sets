@@ -1,5 +1,10 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PostgresEventStore, PgQueryable } from "@chase-sets/event-core-postgres";
+import {
+  withPgTransaction,
+  type PostgresEventStore,
+  type PgTransactionalPool,
+  type PgQueryable,
+} from "@chase-sets/event-core-postgres";
 import { channelListingEventCodec } from "../../listing-composition/domain/codecs";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
 import { matchEbayListings, parseMatchCommand, type Assignment } from "../domain/listing-matches";
@@ -15,7 +20,7 @@ import { discoverEbayOffers } from "./listing-discovery";
 import { readEbaySetupJson, type SetupRead } from "./setup-listing";
 
 export function createEbayListingMatches(deps: {
-  db: PgQueryable;
+  db: PgTransactionalPool;
   eventStore: PostgresEventStore;
   ebayConnection: Pick<EbayConnectionServices, "withSellerSetupCredential">;
   read?: SetupRead;
@@ -95,6 +100,16 @@ export function createEbayListingMatches(deps: {
     if (!job) return 0;
     const target = { connectionId: job.connectionId, accountId: job.accountId };
     const { action, context } = job.request;
+    // A publication may have been composed while the connection was held.
+    // Even when the scan head is unchanged, wake the connection after commit.
+    const reconcile = (db: PgQueryable) =>
+      deps.eventStore.appendToStreamInTransaction(db, {
+        streamId: "channels.ebay-listing-check-" + job.lease,
+        expectedVersion: "no_stream",
+        context,
+        wakeSourceContextName: "channels",
+        events: [{ eventType: "channels.ebay-listing-check.finished", payload: { connectionId: target.connectionId } }],
+      });
     try {
       if (job.attempts > 3) throw new EbaySetupError("incomplete");
       const before = await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material) => {
@@ -136,7 +151,11 @@ export function createEbayListingMatches(deps: {
           head?.payload ?? null,
           action,
         );
-        if (!scope.writable) return finishCheck(db, job, fence, screen, null);
+        if (!scope.writable) {
+          await finishCheck(db, job, fence, screen, null);
+          await reconcile(db);
+          return;
+        }
         const record = async (data: Omit<Assignment, "managed">, ending: boolean) => {
           const id = "channels.channel-listing-" + data.channelListingId;
           await deps.eventStore.appendToStreamInTransaction(db, {
@@ -173,9 +192,13 @@ export function createEbayListingMatches(deps: {
           screen,
           savedSkus,
         );
+        if (!changed) await reconcile(db);
       });
     } catch (error) {
-      await interruptCheck(deps.db, job, error instanceof EbaySetupError ? error.code : "incomplete");
+      await withPgTransaction(deps.db, async (db) => {
+        const finished = await interruptCheck(db, job, error instanceof EbaySetupError ? error.code : "incomplete");
+        if (finished) await reconcile(db);
+      });
     }
     return 1;
   }

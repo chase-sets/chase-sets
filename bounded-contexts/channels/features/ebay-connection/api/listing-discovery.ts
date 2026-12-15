@@ -110,8 +110,7 @@ export async function discoverEbayOffers(
 ): Promise<EbayOffer[]> {
   const items = await pages(read, token, signal, "/inventory_item", "inventoryItems");
   const census = variation(JSON.stringify(items));
-  const resume = progress?.resume;
-  if (resume && resume.census !== census) incomplete();
+  const resume = progress?.resume?.census === census ? progress.resume : undefined;
   const result = resume?.offers.slice() ?? [];
   const offerIds = new Set(result.map((o) => o.offerId));
   const skus = new Set<string>();
@@ -202,7 +201,11 @@ async function verifyMissingOffers(
     )
       continue;
     const sku = progress.previousSkus[link.variation] ?? progress.skus[link.variation];
-    if (!sku || variation(sku) !== link.variation) incomplete();
+    // Before SKU custody, links carried only a one-way variation hash. A
+    // complete census can retire a legacy identity; a surviving one is
+    // backfilled on commit. Never substitute another SKU for a known one.
+    if (!sku) continue;
+    if (variation(sku) !== link.variation) incomplete();
     if (verified.has(sku)) continue;
     const rows = await pages(read, token, signal, "/offer?" + new URLSearchParams({ sku }), "offers");
     for (const row of rows) {

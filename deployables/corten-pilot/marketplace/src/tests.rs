@@ -23283,6 +23283,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if rest == "connections/ebay_interrupted/listing-matches" {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
+    if rest == "connections/ebay_changed/listing-matches" {
+        return Some(Json(json!({"state":"failed","reason":"generation-conflict","confirmationFailed":true})).into_response());
+    }
     if rest == "connections/conn_active/listing-matches" {
         if body.contains("stale") {
             return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
@@ -23932,11 +23935,25 @@ async fn ebay_listing_matches_show_background_progress_and_only_poll_with_get() 
     let (status, _, page) = pilot.send(get(&format!("{EBAY_SCREEN}?connectionId=ebay_checking"), Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Checked 128 of 245 inventory items") && page.contains("Refresh progress"), "{page}");
+    assert!(page.contains(r#"name="compact" value="yes""#));
+    for (id, expected) in [("ebay_checking", "Refresh progress"), ("conn_active", "View listing matches")] {
+        let mut request = get(&format!("/account/channels/ebay/{id}/listings?compact=yes"), Some("channeler"));
+        request.headers_mut().insert("corten", "action".parse().unwrap());
+        let (status, headers, panel) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(headers.contains_key("corten-patch") && panel.contains(expected), "{panel}");
+        assert!(!panel.contains("Existing eBay listings") && !panel.contains("Confirm matches"), "{panel}");
+    }
+    let (_, _, changed) = pilot.send(get("/account/channels/ebay/ebay_changed/listings", Some("channeler"))).await;
+    assert!(
+        changed.contains("connection changed") && !changed.contains("Publishing to this eBay connection is paused"),
+        "{changed}"
+    );
     let (status, _, failed) = pilot.send(get("/account/channels/ebay/ebay_interrupted/listings", Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         failed.contains("Checked 64 of 245 inventory items")
-            && failed.contains("kept your previous matches")
+            && failed.contains("Check again to finish matching")
             && failed.contains("Check listings again"),
         "{failed}"
     );

@@ -51,7 +51,8 @@ export const channelsEnglishTranslations = {
     "Publishing stays paused for conflicting or unsupported listings. Check them on eBay, then scan again.",
   "channels.ebay.matches.summary":
     "Check again to review the current matches. Publishing stays paused for stock that still needs your attention.",
-  "channels.ebay.matches.incomplete": "We couldn’t check every eBay listing. We kept your previous matches. Try again.",
+  "channels.ebay.matches.incomplete": "We couldn’t check every eBay listing. Check again to finish matching.",
+  "channels.ebay.matches.notApplied": "We couldn’t apply your choices. Check your listings again before confirming.",
   "channels.ebay.matches.stale": "The listings, inventory or connection changed. Check again before confirming.",
   "channels.ebay.matches.review": "Needs your choice",
   "channels.ebay.matches.held": "Left unchanged",

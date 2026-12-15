@@ -345,7 +345,7 @@ describe("Sandbox inventory and offer observations", () => {
       expect(read).toHaveBeenCalledTimes(first.length === 100 ? 2 : 1);
     }
   });
-  it("resumes after timeout from a complete batch only, and refuses a shifted inventory or repeated offer on retry", async () => {
+  it("resumes a complete batch after timeout, rejects a repeated offer and restarts a shifted inventory at zero", async () => {
     const inventoryItems = Array.from({ length: 5 }, (_, i) => ({ ...inventory, sku: String(i) }));
     const checkpoints: Checkpoint[] = [];
     const progress = {
@@ -382,7 +382,12 @@ describe("Sandbox inventory and offer observations", () => {
     await expect(discoverEbayOffers(read, "fake", AbortSignal.timeout(2000), retry)).rejects.toThrow("incomplete");
     duplicate = false;
     inventoryItems.reverse();
-    await expect(discoverEbayOffers(read, "fake", AbortSignal.timeout(2000), retry)).rejects.toThrow("incomplete");
+    checkpoints.length = 0;
+    read.mockClear();
+    await expect(discoverEbayOffers(read, "fake", AbortSignal.timeout(2000), retry)).resolves.toEqual(result);
+    expect(read).toHaveBeenCalledTimes(6);
+    expect(checkpoints.map((c) => c.checked)).toEqual([0, 4, 5]);
+    expect(checkpoints[0]!.offers).toEqual([]);
   });
   it("only accepts a missing link after a complete second lookup against its own SKU", async () => {
     const [seen] = await discover(items, offers);
@@ -394,7 +399,13 @@ describe("Sandbox inventory and offer observations", () => {
       discoverEbayOffers(read, "fake", AbortSignal.timeout(2000), { ...options, previousSkus });
     await expect(check()).rejects.toThrow("incomplete");
     expect(read.mock.calls.at(-1)?.[0]).toContain("/offer?sku=a+%2F%2B%23&limit=100&offset=0");
+    await expect(check({})).resolves.toEqual([]);
+    read.mockResolvedValueOnce({ total: 2, inventoryItems: [inventory] });
     await expect(check({})).rejects.toThrow("incomplete");
+    const backfill: Record<string, string> = {};
+    read.mockResolvedValueOnce(items).mockResolvedValueOnce(offers);
+    await discoverEbayOffers(read, "fake", AbortSignal.timeout(2000), { ...options, previousSkus: {}, skus: backfill });
+    expect(backfill).toEqual({ [seen!.variation]: inventory.sku });
     await expect(check({ [seen!.variation]: "another" })).rejects.toThrow("incomplete");
     for (const response of [
       { total: 1, offers: [] },
