@@ -19,12 +19,21 @@ import { anonymizeListingsExcludingSeller, marketEvidenceSellerDigest, type Obse
 // it. Nothing read here is stored, logged or sent anywhere except the one answer to the request,
 // and the seller's own listings are removed before any other seller is numbered.
 
+export type MarketEvidenceEndpoint = "session" | "sales" | "listings";
 type Ports = {
   /**
-   * Every TCGplayer read goes through this port. The connector's per-connection request
-   * scheduler paces and deduplicates it, so the reader does no pacing of its own.
+   * Every TCGplayer read goes through this port, and nothing else here touches the network.
+   * The connector's per-connection request budget paces, orders and backs off each endpoint,
+   * so the reader does no pacing of its own. `fence` runs inside the budget slot just before
+   * the send and throws when the read may no longer happen; `build` makes the request only
+   * then, so its timeout starts when it is sent rather than while it waits for a slot.
    */
-  request(request: Request): Promise<Response>;
+  send(
+    endpoint: MarketEvidenceEndpoint,
+    signal: AbortSignal,
+    build: () => Request,
+    fence: () => Promise<void>,
+  ): Promise<Response>;
   /** False once the connector is no longer paired and idle, or market access was withdrawn. */
   permitted(): Promise<boolean>;
   /** Server-aligned clock, so every capture time falls inside the request's admission window. */
@@ -59,22 +68,38 @@ export async function readSellerMarketEvidence(
   const deadline = Date.parse(request.issuedAt) + readWindowMs;
   const instant = () => new Date(ports.now()).toISOString();
 
-  async function read(url: string, body: object | null, credentials: RequestCredentials): Promise<Read> {
-    if (!(await ports.permitted()) || ports.now() >= deadline) throw new Stop();
+  async function read(
+    endpoint: MarketEvidenceEndpoint,
+    url: string,
+    body: object | null,
+    credentials: RequestCredentials,
+  ): Promise<Read> {
+    const remaining = deadline - ports.now();
+    if (remaining <= 0) throw new Stop();
+    // Waiting for a budget slot past the read window abandons the read rather than sending it late.
+    const window = AbortSignal.timeout(remaining);
     let response: Response;
     try {
-      response = await ports.request(
-        new Request(url, {
-          redirect: "error",
-          credentials,
-          cache: "no-store",
-          signal: AbortSignal.timeout(posture!.timeoutMs),
-          ...(body
-            ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-            : {}),
-        }),
+      response = await ports.send(
+        endpoint,
+        window,
+        () =>
+          new Request(url, {
+            redirect: "error",
+            credentials,
+            cache: "no-store",
+            signal: AbortSignal.timeout(posture!.timeoutMs),
+            ...(body
+              ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+              : {}),
+          }),
+        async () => {
+          if (!(await ports.permitted()) || ports.now() >= deadline) throw new Stop();
+        },
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof Stop || window.aborted) throw new Stop();
+      // A failed send or a cooling-down endpoint: this endpoint was not read.
       return { ok: false, httpStatusClass: "other" };
     }
     if (response.status >= 400 && response.status < 500) return { ok: false, httpStatusClass: "4xx" };
@@ -129,6 +154,7 @@ export async function readSellerMarketEvidence(
       }
       const at = instant();
       const result = await read(
+        "sales",
         salesUrl(productId),
         {
           conditions: posture!.salesConditions,
@@ -218,6 +244,7 @@ export async function readSellerMarketEvidence(
       }
       const at = instant();
       const result = await read(
+        "listings",
         listingsUrl(productId),
         {
           filters: {
@@ -290,7 +317,7 @@ export async function readSellerMarketEvidence(
   }
 
   try {
-    const session = await read(sessionUrl, null, "include");
+    const session = await read("session", sessionUrl, null, "include");
     if (!session.ok) {
       if (session.httpStatusClass === "4xx") throw new SignIn();
       return { kind: "unavailable" };

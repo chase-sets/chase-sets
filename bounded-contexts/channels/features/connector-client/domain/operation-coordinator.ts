@@ -1146,7 +1146,13 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 parseSellerMarketEvidenceWork(JSON.parse(marketHeader)),
                 input.connectionId,
                 {
-                  request: ports.request,
+                  // The fence runs immediately before exactly one provider request. This is the
+                  // shape the shared per-connection request budget wraps (#12497).
+                  send: async (_endpoint, signal, build, fence) => {
+                    await fence();
+                    signal.throwIfAborted();
+                    return ports.request(build());
+                  },
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>
                     (await authority(input)) === "paired-idle" && (await ports.marketEvidenceAccess?.()) === "granted",
