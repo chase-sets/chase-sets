@@ -3,6 +3,7 @@ import { createPostgresEventStore, withPgTransaction } from "@chase-sets/event-c
 import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import type { TcgplayerMarketObservationRequest } from "@chase-sets/tcgplayer-market-observations";
 import {
+  eraseAccountSellerMarketEvidence,
   issueSellerMarketEvidenceRequest,
   resolveSellerMarketEvidenceSubject,
 } from "../read-model/seller-market-evidence";
@@ -31,13 +32,26 @@ describeDb("seller market evidence admission", () => {
         [connectionId],
       )
     ).rows;
-    return issueSellerMarketEvidenceRequest(
-      h.db,
-      { connectionId, accountId: target.accountId, pairingId: pairing!.pairing_id, grantId: pairing!.grant_id },
-      { products: evidenceProducts, posture: evidencePosture },
-      new Date(),
+    // In a transaction, as the claim issues it, so the account lock spans the check and the insert.
+    return withPgTransaction(h.db, (tx) =>
+      issueSellerMarketEvidenceRequest(
+        tx,
+        { connectionId, accountId: target.accountId, pairingId: pairing!.pairing_id, grantId: pairing!.grant_id },
+        { products: evidenceProducts, posture: evidencePosture },
+        new Date(),
+      ),
     );
   }
+  function barrier() {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  }
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const requestCount = async () =>
+    Number((await h.db.query("SELECT count(*) AS n FROM channel_seller_market_evidence_requests")).rows[0].n);
   async function facts(request: TcgplayerMarketObservationRequest) {
     return createPostgresEventStore({ pool: h.db }).readStream({
       streamId: `channels.seller-market-evidence-${request.requestId}`,
@@ -210,7 +224,7 @@ describeDb("seller market evidence admission", () => {
     expect(await facts(request)).toHaveLength(1);
   });
 
-  it("deletes requests, the pseudonym and the seller binding on disconnect and tells Pricing to delete its rows", async () => {
+  it("deletes requests, the pseudonym and the seller binding on disconnect and later tells Pricing to delete its rows", async () => {
     const request = await issue();
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
     await historyPage(sellerDigest, minutes(1));
@@ -222,9 +236,25 @@ describeDb("seller market evidence admission", () => {
     expect(await scanSellers()).toEqual([{ connection_id: target.connectionId, seller: null }]);
     // A replayed admission now resolves to no one.
     expect(await resolveSellerMarketEvidenceSubject(h.db, subject!.subject)).toBeNull();
-    const withdrawn = await createPostgresEventStore({ pool: h.db }).readStream({
-      streamId: `channels.seller-market-evidence-withdrawn-${subject!.subject}`,
-    });
+    const withdrawals = () =>
+      createPostgresEventStore({ pool: h.db }).readStream({
+        streamId: `channels.seller-market-evidence-withdrawn-${subject!.subject}`,
+      });
+    // The disconnect transaction writes no permanent event, only the pseudonym with no account or connection.
+    expect(await withdrawals()).toEqual([]);
+    const pending = (
+      await h.db.query<{ row: Record<string, unknown> }>(
+        "SELECT row_to_json(p) AS row FROM channel_seller_market_evidence_pending_withdrawals p",
+      )
+    ).rows.map((row) => row.row);
+    expect(pending).toEqual([{ subject: subject!.subject, reason: "disconnected" }]);
+    expect(JSON.stringify(pending)).not.toContain(target.accountId);
+    expect(JSON.stringify(pending)).not.toContain(target.connectionId);
+    // The worker pass publishes it in its own transaction and empties the queue.
+    expect(await h.services.connectorFeed.publishSellerMarketEvidenceWithdrawals()).toBe(1);
+    expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_pending_withdrawals")).rows).toEqual([]);
+    expect(await h.services.connectorFeed.publishSellerMarketEvidenceWithdrawals()).toBe(0);
+    const withdrawn = await withdrawals();
     expect(withdrawn).toHaveLength(1);
     expect(withdrawn[0]).toMatchObject({
       eventType: "channels.seller-market-evidence.withdrawn",
@@ -261,15 +291,58 @@ describeDb("seller market evidence admission", () => {
     expect(await subjects()).toEqual([]);
   });
 
-  it("stores the seller only in the binding and backfills it only for active connections", async () => {
+  it("holds issuance behind a closure in progress and refuses it once the closure commits", async () => {
+    const locked = barrier();
+    const finish = barrier();
+    const closing = withPgTransaction(h.db, async (tx) => {
+      await eraseAccountSellerMarketEvidence(tx, target.accountId, new Date());
+      locked.release();
+      await finish.promise;
+    });
+    await locked.promise;
+    let settled = false;
+    const issuing = issue().then(
+      () => "issued",
+      (error: unknown) => error,
+    );
+    void issuing.finally(() => {
+      settled = true;
+    });
+    // The closure holds the account's seller lock: issuance waits rather than inserting a request.
+    await pause(300);
+    expect(settled).toBe(false);
+    finish.release();
+    await closing;
+    expect(await issuing).toMatchObject({ code: "authorization-refused" });
+    expect(await requestCount()).toBe(0);
+  });
+
+  it("refuses a pending history result after closure and never binds the seller again", async () => {
+    const scope = { ...target, pairingId: h.pairingId };
+    const work = await withPgTransaction(h.db, (tx) => claimHistory(tx, scope, "granted", minutes(-1)));
+    if (!work) throw new Error("no history work");
+    const pending = await issue();
+    await closeAccount(target.accountId);
+    const page = { kind: "page", seller: sellerDigest, references: ["A"], total: 1 };
+    expect((await ingest({ inboundKind: "order-history/v1", lease: work.lease, result: page })).status).toBe(403);
+    expect((await ingest(evidenceSubmission(pending))).status).toBe(403);
+    await expect(
+      withPgTransaction(h.db, (tx) => settleHistory(tx, scope, work.lease, page as never, minutes(-1))),
+    ).rejects.toMatchObject({ code: "authorization-refused" });
+    expect(await binding()).toEqual([]);
+    expect((await h.db.query("SELECT 1 FROM channel_order_history_members")).rows).toEqual([]);
+    expect(await requestCount()).toBe(0);
+  });
+
+  it("stores the seller only in the binding and backfills it for every connection the seller can resume", async () => {
     await historyPage(sellerDigest, minutes(-1));
     // Order history no longer keeps its own copy of the seller.
     expect(await scanSellers()).toEqual([{ connection_id: target.connectionId, seller: null }]);
-    // Scans an earlier release wrote: an active connection, a disconnected one, and a closed account's.
+    // Scans an earlier release wrote: a paused connection, a disconnected one, and a closed account's.
     await h.db.query("DELETE FROM channel_tcgplayer_seller_bindings");
     await h.db.query(
       `INSERT INTO channels_connection_facts (connection_id,account_id,provider_key,environment,status,updated_at,connection_stream_version)
-       VALUES ($1,$2,'tcgplayer','production','active',now(),1),
+       VALUES ($1,$2,'tcgplayer','production','paused',now(),1),
               ('connection_disconnected',$2,'tcgplayer','production','disconnected',now(),1),
               ('connection_closed','acc_closed','tcgplayer','production','active',now(),1)
        ON CONFLICT (connection_id) DO UPDATE SET status=EXCLUDED.status`,
@@ -287,16 +360,31 @@ describeDb("seller market evidence admission", () => {
     ]);
     // Account closure clears its scans' copy before the migration can see it.
     await closeAccount("acc_closed");
-    for (const statement of tcgplayerSellerBindingBackfill) await h.db.query(statement);
+    // The migration is rerun-safe.
+    for (const statement of [...tcgplayerSellerBindingBackfill, ...tcgplayerSellerBindingBackfill])
+      await h.db.query(statement);
     expect(
       (await h.db.query("SELECT connection_id,seller_digest FROM channel_tcgplayer_seller_bindings")).rows,
     ).toEqual([{ connection_id: target.connectionId, seller_digest: sellerDigest }]);
-    // The binding is then the only copy.
+    // Terminal connections lose the copy. The paused one keeps it while the previous release drains.
     expect(await scanSellers()).toEqual([
       { connection_id: "connection_closed", seller: null },
       { connection_id: "connection_disconnected", seller: null },
-      { connection_id: target.connectionId, seller: null },
+      { connection_id: target.connectionId, seller: sellerDigest },
     ]);
+    // Resumed, the connection still answers only for the seller it was bound to.
+    await h.db.query("UPDATE channels_connection_facts SET status='active' WHERE connection_id=$1", [
+      target.connectionId,
+    ]);
+    await historyPage(otherSellerDigest, minutes(10));
+    expect(
+      (await h.db.query("SELECT status FROM channel_order_history_scans WHERE connection_id=$1", [target.connectionId]))
+        .rows,
+    ).toEqual([{ status: "wrong-seller" }]);
+    const request = await issue();
+    expect((await ingest(evidenceSubmission(request, { seller: otherSellerDigest }))).status).toBe(403);
+    expect((await ingest(evidenceSubmission(request))).status).toBe(202);
+    expect(await binding()).toEqual([{ seller_digest: sellerDigest, mismatched: false }]);
   });
 
   it("sweeps requests a week after they expire", async () => {

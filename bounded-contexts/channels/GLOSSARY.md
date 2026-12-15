@@ -247,9 +247,11 @@ only stored copy of that digest. Channels publishes
 **Seller Market Evidence Subject**, never the account, connection or user, and
 Pricing resolves the subject through Channels and keeps the rows out of every
 shared estimate. Disconnect deletes the requests, subject and binding and
-publishes `channels.seller-market-evidence.withdrawn` for the subject. Account
-closure is terminal: it deletes them all and the account is never issued or
-admitted evidence again.
+queues the subject alone; a later worker pass publishes
+`channels.seller-market-evidence.withdrawn` for queued subjects in its own
+transaction. Account closure is terminal: it deletes them all and the account
+is never issued, admitted, bound or imported again. One lock row per account
+serializes issuance, binding, history settlement, disconnect and closure.
 
 ## External Order Reference
 

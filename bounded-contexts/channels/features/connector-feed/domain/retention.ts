@@ -11,6 +11,9 @@ const DAY_SECONDS = 86_400;
  *   disconnect and account closure.
  * - "until-erasure": deleted on disconnect and account closure.
  * - "erasure-record": kept so an erased seller is never linked again; holds no evidence.
+ *   The seller account lock row holds only the account ID until closure adds its time.
+ * - "until-published": a queued withdrawal holding only the pseudonym. The worker pass that
+ *   appends its withdrawn event deletes it in the same transaction, within about a minute.
  * - "permanent-pseudonymous": the event ledger. Only `fields` may persist, and none of
  *   them identifies an account, connection, user or TCGplayer seller.
  */
@@ -23,7 +26,8 @@ export const sellerMarketEvidenceDataClasses = Object.freeze([
   }),
   Object.freeze({ store: "channel_seller_market_evidence_subjects", retention: "until-erasure" }),
   Object.freeze({ store: "channel_tcgplayer_seller_bindings", retention: "until-erasure" }),
-  Object.freeze({ store: "channel_seller_market_evidence_closed_accounts", retention: "erasure-record" }),
+  Object.freeze({ store: "channel_tcgplayer_seller_binding_accounts", retention: "erasure-record" }),
+  Object.freeze({ store: "channel_seller_market_evidence_pending_withdrawals", retention: "until-published" }),
   Object.freeze({
     store: "event:channels.seller-market-evidence.admitted",
     retention: "permanent-pseudonymous",
