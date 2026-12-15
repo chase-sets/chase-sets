@@ -8,7 +8,7 @@ import type {
 } from "../../publication-port/domain/contracts";
 import { resolveConnectionExecutionAdmission } from "../domain/admission";
 import { stagedHold } from "../domain/staged-hold";
-import { readStagedHolds } from "./staged-holds";
+import { readStagedHolds, sessionRecoveredDuring } from "./staged-holds";
 import {
   OUTBOUND_OPERATION_BUDGET_POLICY_FALLBACK,
   resolveOutboundOperationBudget,
@@ -1182,7 +1182,16 @@ async function settleClaimedMember(
       if (Number(removed.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
       return;
     }
-    const reason = report.outcome.reason.startsWith("staged-") ? report.outcome.reason : null;
+    const reported = report.outcome.reason.startsWith("staged-") ? report.outcome.reason : null;
+    const prior = operation.lastRejectionCode?.startsWith("staged-") ? operation.lastRejectionCode : null;
+    // A session hold observed before the connector session recovered is stale, whether reported late or carried.
+    const recovered =
+      (reported ?? prior) === "staged-session" &&
+      operation.reservationId !== null &&
+      (await sessionRecoveredDuring(db, operation.connectionId, operation.reservationId));
+    const reason = recovered ? null : reported;
+    // Abandoning without a Staged verdict (for example a cancelled manual run) is no evidence the hold cleared.
+    const kept = reason || recovered ? null : prior;
     const streak = reason ? (operation.lastRejectionCode === reason ? Math.min(priorHoldCount + 1, 12) : 1) : 0;
     const baseMinutes = reason === "staged-overflow" ? 1440 : reason === "staged-unlinked" ? 60 : 5;
     const capMinutes = reason === "staged-overflow" ? 7 * 1440 : 360;
@@ -1191,8 +1200,10 @@ async function settleClaimedMember(
     const result = await db.query(
       `UPDATE channel_outbound_operations
        SET status = 'pending', revision = revision + 1, attempt_id = NULL, claimant_kind = NULL,
-           claim_owner_id = NULL, reservation_id = NULL, claimed_until = NULL, next_attempt_at = $6,
-           terminal_reason = NULL, last_rejection_code = $7, staged_hold_count = $8
+           claim_owner_id = NULL, reservation_id = NULL, claimed_until = NULL,
+           next_attempt_at = CASE WHEN $9::text IS NULL THEN $6::timestamptz ELSE GREATEST(next_attempt_at, $6::timestamptz) END,
+           terminal_reason = NULL, last_rejection_code = COALESCE($7, $9::text),
+           staged_hold_count = CASE WHEN $9::text IS NULL THEN $8 ELSE staged_hold_count END
        WHERE operation_id = $1 AND status = 'in-flight' AND revision = $2
          AND attempt_id = $3 AND claim_generation = $4 AND source_desired_state_sequence = $5`,
       [
@@ -1204,6 +1215,7 @@ async function settleClaimedMember(
         retryAt,
         reason,
         streak,
+        kept,
       ],
     );
     if (Number(result.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");

@@ -18,6 +18,27 @@ export async function retryAfterConnectorRecovery(
      WHERE connection_id=$1 AND status='pending' AND last_rejection_code = ANY($3::text[])`,
     [connectionId, at, reasons],
   );
+  // Recovery can only release pending rows. Remember which connector reservations were in flight
+  // when the session recovered, so their late session-hold reports are released on arrival too.
+  if (recovery !== "signed-in")
+    await db.query(
+      `UPDATE channel_connector_pairings SET session_recovered_reservations = ARRAY(
+         SELECT DISTINCT reservation_id FROM channel_outbound_operations
+         WHERE connection_id=$1 AND status='in-flight' AND claimant_kind='connector' AND reservation_id IS NOT NULL
+         ORDER BY reservation_id)
+       WHERE connection_id=$1 AND state='paired'`,
+      [connectionId],
+    );
+}
+
+/** Whether the connector session recovered while this reservation was in flight. */
+export async function sessionRecoveredDuring(db: PgQueryable, connectionId: string, reservationId: string) {
+  const result = await db.query(
+    `SELECT 1 FROM channel_connector_pairings
+     WHERE connection_id=$1 AND state='paired' AND $2 = ANY(session_recovered_reservations)`,
+    [connectionId, reservationId],
+  );
+  return result.rows.length > 0;
 }
 
 export async function readStagedHolds(db: PgQueryable, scope: { accountId: string; connectionId?: string }) {
