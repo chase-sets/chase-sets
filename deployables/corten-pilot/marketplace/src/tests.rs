@@ -25658,7 +25658,7 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
     assert!(shown.contains("Order SHOP-59 has no single ship-from address. Check its storage locations in Inventory."));
     assert!(review.contains("<details") && shown.contains("Order SHOP-52: Ground Advantage parcel, $4.99"));
     let reason = review.find("Order SHOP-52 ships as a parcel because of its value.").expect("the parcel's reason is shown");
-    assert!(reason < review.find("<details").unwrap(), "a parcel's reason is never folded away: {review}");
+    assert!(reason < review.find("Show each package").unwrap(), "a parcel's reason is never folded away: {review}");
     assert!(review.contains(r#"name="digest" value="ffff"#) && review.contains(r#"name="step" value="buy""#));
     assert_eq!(review.matches(r#"name="order""#).count(), 3, "the confirmation names exactly the reviewed orders");
     let (_, _, patch) = pilot.send(post(uri, "shipper", &selected, true)).await;
