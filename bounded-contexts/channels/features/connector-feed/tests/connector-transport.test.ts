@@ -132,6 +132,23 @@ it("signals an eligible permission request without returning provider work or ch
   expect(await result.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
 });
 
+it("signals market evidence access or hands over the issued request in a header, never in the claim body", async () => {
+  const route = http();
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    marketEvidence: "permission",
+  });
+  const asked = await route.request("claim", { marketEvidence: "required" });
+  expect(asked.headers.get("X-Channel-Market-Evidence-Access")).toBe("required");
+  expect(asked.headers.has("X-Channel-Market-Evidence")).toBe(false);
+  const work = { request: { requestId: "synthetic" }, seller: null } as never;
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, marketEvidence: work });
+  const issued = await route.request("claim", { marketEvidence: "granted" });
+  expect(JSON.parse(issued.headers.get("X-Channel-Market-Evidence")!)).toEqual(work);
+  expect(await issued.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+});
+
 describe("connector-policy-manual-ingest-parity", () => {
   it("shares ingest defaults and independently names policy keys", () => {
     expect(connectorTransportPolicy.defaultValue).toEqual(connectorPolicyDefaults);

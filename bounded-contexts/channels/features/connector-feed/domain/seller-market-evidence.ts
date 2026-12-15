@@ -33,6 +33,32 @@ export const sellerMarketEvidenceLimits = Object.freeze({
   /** numeric(12,2): ten whole digits. Contract prices stop at 9999999.99. */
   amountCents: 999_999_999_999,
 });
+/**
+ * The endpoint policy of every issued request: recent sales and the cheapest live asks from
+ * every seller. Price history is never requested, so the connector needs no history host.
+ */
+export const sellerMarketEvidencePosture: TcgplayerMarketObservationPosture = Object.freeze({
+  salesOffset: 0,
+  salesLimit: 100,
+  salesPageSize: 25,
+  salesPageBudget: 4,
+  salesConditions: [],
+  salesLanguages: [],
+  salesVariants: [],
+  salesListingType: "All",
+  listingsVerifiedOnly: false,
+  listingsPageSize: 50,
+  listingsPageBudget: 2,
+  listingsDeliveredCeiling: "10000.00",
+  historyRange: "annual",
+  timeoutMs: 15_000,
+});
+/** In-stock products per request, least recently requested first. */
+export const sellerMarketEvidenceProductsPerRequest = 3;
+/** SKU ids only scope a request (history is never read), so a few keep the claim header small. */
+export const sellerMarketEvidenceSkusPerProduct = 16;
+/** A connection is issued its next request no sooner than this after the last one. */
+export const sellerMarketEvidenceRequestIntervalMs = 15 * 60_000;
 
 export type SellerMarketEvidenceProduct = Readonly<{
   catalogItemId: string;

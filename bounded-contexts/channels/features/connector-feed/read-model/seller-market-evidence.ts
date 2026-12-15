@@ -9,16 +9,25 @@ import type {
   ChannelSellerMarketEvidenceWithdrawnPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import { ConnectorPairingError } from "../domain/contracts";
-import { bindTcgplayerSeller, deleteTcgplayerSellerBindings } from "../../tcgplayer-orders/read-model/seller-binding";
+import {
+  bindTcgplayerSeller,
+  deleteTcgplayerSellerBindings,
+  readTcgplayerSellerBinding,
+} from "../../tcgplayer-orders/read-model/seller-binding";
 import {
   buildSellerMarketEvidenceRequest,
   parseSellerMarketEvidenceBatch,
   sellerMarketEvidenceCurrency,
   sellerMarketEvidencePayload,
+  sellerMarketEvidencePosture,
+  sellerMarketEvidenceProductsPerRequest,
+  sellerMarketEvidenceRequestIntervalMs,
   sellerMarketEvidenceRequestLifetimeMs,
+  sellerMarketEvidenceSkusPerProduct,
   type SellerMarketEvidenceRequestInput,
   type SellerMarketEvidenceSubmission,
 } from "../domain/seller-market-evidence";
+import type { SellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
 
 /** The live pairing and grant the request is issued to. A replaced or revoked grant cannot answer it. */
 export type SellerMarketEvidenceScope = Readonly<{
@@ -67,6 +76,95 @@ export async function issueSellerMarketEvidenceRequest(
     ],
   );
   return request;
+}
+
+/**
+ * The claim side of the connector executor, called under the connector authority transaction.
+ * With access granted it issues the next request when one is due: no answerable request is
+ * outstanding, the last was issued at least the interval ago, and the seller has in-stock
+ * products linked to a TCGplayer product. Products rotate, least recently requested first.
+ * Without access it reports "permission" only when there is something to read, so a seller
+ * with nothing to price is never asked for access.
+ */
+export async function claimSellerMarketEvidence(
+  db: PgQueryable,
+  scope: SellerMarketEvidenceScope,
+  access: "required" | "granted",
+  now: Date,
+): Promise<SellerMarketEvidenceWork | "permission" | null> {
+  if (access === "granted") {
+    const [last] = (
+      await db.query<{ issued_at: Date; expires_at: Date; admitted_digest: string | null }>(
+        `SELECT issued_at,expires_at,admitted_digest FROM channel_seller_market_evidence_requests
+         WHERE connection_id=$1 ORDER BY issued_at DESC LIMIT 1`,
+        [scope.connectionId],
+      )
+    ).rows;
+    if (
+      last &&
+      ((last.admitted_digest === null && new Date(last.expires_at).getTime() > now.getTime()) ||
+        new Date(last.issued_at).getTime() + sellerMarketEvidenceRequestIntervalMs > now.getTime())
+    )
+      return null;
+  }
+  const products = await readDueProducts(db, scope, access === "granted" ? sellerMarketEvidenceProductsPerRequest : 1);
+  if (!products.length) return null;
+  if (access === "required") return "permission";
+  const request = await issueSellerMarketEvidenceRequest(
+    db,
+    scope,
+    { products, posture: sellerMarketEvidencePosture },
+    now,
+  );
+  return { request, seller: (await readTcgplayerSellerBinding(db, scope.connectionId))?.seller ?? null };
+}
+
+/**
+ * The seller's in-stock catalog items with a linked TCGplayer product and at least one linked
+ * TCGplayer SKU, least recently requested on this connection first.
+ */
+async function readDueProducts(
+  db: PgQueryable,
+  scope: SellerMarketEvidenceScope,
+  limit: number,
+): Promise<SellerMarketEvidenceRequestInput["products"]> {
+  const rows = await db.query<{ catalog_item_id: string; product_id: string; sku_ids: string[] }>(
+    `WITH products AS (
+       SELECT DISTINCT ref.catalog_item_id, substring(ref.external_key FROM 9)::bigint AS product_id
+       FROM channels_inventory_item_facts item
+       JOIN channels_external_catalog_item_reference_facts ref
+         ON ref.provider_key='tcgplayer' AND ref.catalog_item_id=item.catalog_item_id AND ref.link_state='linked'
+        AND ref.external_key ~ '^product:[1-9][0-9]{0,9}$'
+       WHERE item.account_id=$2 AND item.total_quantity > 0
+         AND item.catalog_item_id ~ '^[A-Za-z0-9_:-]{1,128}$'
+     ), requested AS (
+       SELECT key::bigint AS product_id, max(issued_at) AS requested_at
+       FROM channel_seller_market_evidence_requests, jsonb_object_keys(catalog_items) AS key
+       WHERE connection_id=$1 GROUP BY 1
+     )
+     SELECT products.catalog_item_id, products.product_id::text AS product_id,
+       ARRAY(
+         SELECT substring(sku.external_key FROM 5)::bigint::text FROM channels_external_product_reference_facts sku
+         WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
+           AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
+         ORDER BY substring(sku.external_key FROM 5)::bigint LIMIT $4
+       ) AS sku_ids
+     FROM products LEFT JOIN requested USING (product_id)
+     WHERE products.product_id <= 2147483647
+       AND EXISTS (
+         SELECT 1 FROM channels_external_product_reference_facts sku
+         WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
+           AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
+       )
+     ORDER BY requested.requested_at NULLS FIRST, products.product_id
+     LIMIT $3`,
+    [scope.connectionId, scope.accountId, limit, sellerMarketEvidenceSkusPerProduct],
+  );
+  return rows.rows.map((row) => ({
+    catalogItemId: row.catalog_item_id,
+    providerProductId: Number(row.product_id),
+    skuIds: row.sku_ids.map(Number),
+  }));
 }
 
 /**

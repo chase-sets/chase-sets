@@ -1,0 +1,337 @@
+import { describe, expect, it } from "vitest";
+import { marketEvidenceSellerDigest } from "../domain/market-evidence";
+import { readSellerMarketEvidence } from "../domain/market-evidence-read";
+import {
+  buildSellerMarketEvidenceRequest,
+  parseSellerMarketEvidenceBatch,
+  sellerMarketEvidencePosture,
+} from "../../connector-feed/domain/seller-market-evidence";
+import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import { assertConnectorClaim } from "../../connector-feed/domain/transport";
+import { coordinatorFixture } from "./coordinator-test-support";
+import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+
+// Issue: https://github.com/chase-sets/chase-sets/issues/12496
+const connectionId = "conn_market_reader";
+const issuedAt = "2026-12-15T12:00:00.000Z";
+const request = buildSellerMarketEvidenceRequest("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b", issuedAt, {
+  products: [
+    { catalogItemId: "cat_a", providerProductId: 101, skuIds: [1001] },
+    { catalogItemId: "cat_b", providerProductId: 202, skuIds: [2001, 2002] },
+  ],
+  posture: sellerMarketEvidencePosture,
+});
+const sale = (overrides: Record<string, unknown> = {}) => ({
+  condition: "Near Mint",
+  variant: "Normal",
+  language: "English",
+  quantity: 1,
+  title: "Synthetic card",
+  listingType: "ListingWithoutPhotos",
+  customListingId: "",
+  purchasePrice: 3.5,
+  shippingPrice: 0.99,
+  orderDate: "2026-12-14T09:30:00.123+00:00",
+  ...overrides,
+});
+const ask = (sellerKey: string, price: number, overrides: Record<string, unknown> = {}) => ({
+  sellerKey,
+  sellerName: "Synthetic seller " + sellerKey,
+  condition: "Near Mint",
+  printing: "Normal",
+  language: "English",
+  price,
+  sellerShippingPrice: 0.99,
+  quantity: 2,
+  ...overrides,
+});
+type Route = (request: Request, body: Record<string, unknown> | null) => Response | Promise<Response>;
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+
+function harness(routes: { session?: Route; sales?: Route; listings?: Route }, permitted = async () => true) {
+  const reads: { url: string; credentials: RequestCredentials; body: Record<string, unknown> | null }[] = [];
+  let clock = Date.parse(issuedAt) + 5_000;
+  const ports = {
+    now: () => (clock += 250),
+    wait: async () => {},
+    permitted,
+    async request(input: Request) {
+      const text = input.method === "POST" ? await input.text() : "";
+      const body = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+      reads.push({ url: input.url, credentials: input.credentials, body });
+      const route = input.url.includes("auth-detail")
+        ? (routes.session ?? (() => json({ seller: { sellerKey: "own-key" } })))
+        : input.url.includes("latestsales")
+          ? (routes.sales ??
+            (() => json({ previousPage: "", nextPage: "", resultCount: 1, totalResults: 1, data: [sale()] })))
+          : (routes.listings ??
+            (() =>
+              json({
+                errors: [],
+                results: [{ totalResults: 3, results: [ask("own-key", 3), ask("rival", 4), ask("other", 5)] }],
+              })));
+      return route(input, body);
+    },
+  };
+  return { ports, reads, at: () => new Date(clock) };
+}
+
+describe("seller market evidence reader", () => {
+  it("answers the issued request with public prices, other sellers only, and no price history", async () => {
+    const h = harness({});
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
+    expect(result.kind).toBe("submission");
+    if (result.kind !== "submission") return;
+    const { submission } = result;
+    expect(submission).toMatchObject({
+      inboundKind: "seller-market-evidence/v1",
+      requestId: request.requestId,
+      seller: await marketEvidenceSellerDigest(connectionId, "own-key"),
+      ownListingsExcluded: true,
+    });
+    // The server's own admission parser accepts it, inside the request window.
+    const batch = parseSellerMarketEvidenceBatch(submission, request, h.at());
+    const [first] = batch.products as Extract<(typeof batch.products)[number], { sales: unknown }>[];
+    expect(first.sales).toMatchObject({ status: "observed", coverage: "complete", credentialsMode: "omit" });
+    expect(first.sales.rows).toEqual([
+      {
+        condition: "Near Mint",
+        variant: "Normal",
+        language: "English",
+        listingType: "ListingWithoutPhotos",
+        quantity: 1,
+        purchasePrice: "3.50",
+        shippingPrice: "0.99",
+        orderDate: "2026-12-14T09:30:00.123Z",
+      },
+    ]);
+    // The seller's own ask is gone before the others are numbered.
+    expect(first.listings.rows.map((row) => [row.sellerOrdinal, row.price])).toEqual([
+      [1, "4.00"],
+      [2, "5.00"],
+    ]);
+    expect(JSON.stringify(first.listings.rows)).not.toContain("own-key");
+    expect(first.history).toMatchObject({ status: "not-requested", rows: [] });
+    // Only the seller lookup carries the TCGplayer session; prices are read without it.
+    expect(h.reads.map((read) => [new URL(read.url).host, read.credentials])).toEqual([
+      ["sp-api.tcgplayer.com", "include"],
+      ["mpapi.tcgplayer.com", "omit"],
+      ["mp-search-api.tcgplayer.com", "omit"],
+      ["mpapi.tcgplayer.com", "omit"],
+      ["mp-search-api.tcgplayer.com", "omit"],
+    ]);
+    expect(h.reads[1]!.body).toMatchObject({ listingType: "All", offset: 0, limit: 25 });
+    expect(h.reads[2]!.body).toMatchObject({ from: 0, size: 50, sort: { field: "price+shipping", order: "asc" } });
+  });
+
+  it("reads nothing past the session when another TCGplayer seller is signed in", async () => {
+    const h = harness({});
+    const bound = await marketEvidenceSellerDigest(connectionId, "the-connected-seller");
+    expect(await readSellerMarketEvidence({ request, seller: bound }, connectionId, h.ports)).toEqual({
+      kind: "wrong-seller",
+    });
+    expect(h.reads).toHaveLength(1);
+  });
+
+  it("asks the seller to sign in when the session is missing", async () => {
+    const h = harness({ session: () => json({ code: "unauthorized" }, 401) });
+    expect(await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports)).toEqual({
+      kind: "sign-in",
+    });
+    const signedOut = harness({ session: () => json({ seller: {} }) });
+    expect(await readSellerMarketEvidence({ request, seller: null }, connectionId, signedOut.ports)).toEqual({
+      kind: "sign-in",
+    });
+    expect([...h.reads, ...signedOut.reads]).toHaveLength(2);
+  });
+
+  it("reports an endpoint that failed as unavailable and still answers with what was observed", async () => {
+    const h = harness({ listings: () => json({ code: "busy" }, 503) });
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
+    if (result.kind !== "submission") throw new Error(result.kind);
+    const batch = parseSellerMarketEvidenceBatch(result.submission, request, h.at());
+    expect(batch.products[0]).toMatchObject({
+      sales: { status: "observed" },
+      listings: { status: "unavailable", httpStatusClass: "5xx", rows: [], responseObservedAt: null },
+    });
+  });
+
+  it("sends nothing when no endpoint could be read", async () => {
+    const h = harness({
+      sales: () => new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }),
+      listings: () => {
+        throw new TypeError("network");
+      },
+    });
+    expect(await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports)).toEqual({
+      kind: "unavailable",
+    });
+  });
+
+  it("follows pages within the request's budgets and records why it stopped", async () => {
+    const page = (offset: number) =>
+      json({
+        previousPage: offset ? "Yes" : "",
+        nextPage: "Yes",
+        resultCount: 25,
+        totalResults: 400,
+        data: Array.from({ length: 25 }, (_, index) => sale({ purchasePrice: 1 + (offset + index) / 100 })),
+      });
+    const h = harness({
+      sales: (_request, body) => page(Number(body!.offset)),
+      listings: (_request, body) =>
+        json({
+          results: [
+            {
+              totalResults: 120,
+              results:
+                body!.from === 0
+                  ? Array.from({ length: 50 }, (_, index) => ask("rival-" + index, 1 + index))
+                  : [ask("rival-x", 60), ask("rival-y", 9_999.02)],
+            },
+          ],
+        }),
+    });
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
+    if (result.kind !== "submission") throw new Error(result.kind);
+    const [first] = parseSellerMarketEvidenceBatch(result.submission, request, h.at()).products as never as {
+      sales: { coverage: string; pagesFetched: number; rows: unknown[]; lastNextPage: string };
+      listings: { coverage: string; pagesFetched: number; rows: unknown[] };
+    }[];
+    // Four pages of 25 reach the request's 100-sale limit while TCGplayer still has more.
+    expect(first!.sales).toMatchObject({ coverage: "request-cap-truncated", pagesFetched: 4, lastNextPage: "Yes" });
+    expect(first!.sales.rows).toHaveLength(100);
+    expect(h.reads.filter((read) => read.url.includes("/101/latestsales")).map((read) => read.body!.offset)).toEqual([
+      0, 25, 50, 75,
+    ]);
+    // Asks stop at the delivered-price ceiling (10000.00) rather than reading every page.
+    expect(first!.listings).toMatchObject({ coverage: "ceiling-truncated", pagesFetched: 2 });
+    expect(first!.listings.rows).toHaveLength(51);
+  });
+
+  it("counts rows it cannot represent instead of guessing", async () => {
+    const h = harness({
+      sales: () =>
+        json({
+          previousPage: "",
+          nextPage: "",
+          resultCount: 4,
+          totalResults: 4,
+          data: [
+            sale(),
+            sale({ language: "Japanese \u65e5\u672c" }),
+            sale({ purchasePrice: 1.005 }),
+            sale({ quantity: 2_147_483_648 }),
+          ],
+        }),
+      listings: () => json({ results: [{ totalResults: 2, results: [ask("rival", 4), ask("", 3)] }] }),
+    });
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
+    if (result.kind !== "submission") throw new Error(result.kind);
+    const [first] = parseSellerMarketEvidenceBatch(result.submission, request, h.at()).products as never as {
+      sales: { rejectedRows: number; rows: unknown[] };
+      listings: { rejectedRows: number; rows: unknown[] };
+    }[];
+    expect(first!.sales).toMatchObject({ rejectedRows: 3 });
+    expect(first!.sales.rows).toHaveLength(1);
+    // An ask with no seller could be the seller's own, so it is never sent.
+    expect(first!.listings).toMatchObject({ rejectedRows: 1 });
+    expect(first!.listings.rows).toHaveLength(1);
+  });
+
+  it("stops reading when the connector loses access or pairing mid-request", async () => {
+    let checks = 0;
+    const h = harness({}, async () => ++checks < 3);
+    expect(await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports)).toEqual({
+      kind: "unavailable",
+    });
+    expect(h.reads).toHaveLength(2);
+  });
+});
+
+describe("seller market evidence claim", () => {
+  it("accepts only an explicit access state", () => {
+    for (const marketEvidence of ["required", "granted"])
+      expect(() => assertConnectorClaim({ marketEvidence, capabilities: ["publish"] })).not.toThrow();
+    for (const marketEvidence of [true, "always", null])
+      expect(() => assertConnectorClaim({ marketEvidence })).toThrow();
+  });
+});
+
+describe("seller market evidence work", () => {
+  it("accepts one issued secondary request and the bound seller", () => {
+    expect(parseSellerMarketEvidenceWork(JSON.parse(JSON.stringify({ request, seller: null })))).toEqual({
+      request,
+      seller: null,
+    });
+    const seller = "a".repeat(64);
+    expect(parseSellerMarketEvidenceWork({ request, seller }).seller).toBe(seller);
+  });
+
+  it("refuses anything else", () => {
+    for (const value of [
+      null,
+      { request },
+      { request, seller: "A".repeat(64) },
+      { request, seller: null, extra: true },
+      { request: { ...request, phase: "price-points", posture: null }, seller: null },
+      { request: { ...request, products: [] }, seller: null },
+    ])
+      expect(() => parseSellerMarketEvidenceWork(value)).toThrow();
+  });
+});
+
+describe("paired market evidence reads", () => {
+  it("asks for access, then answers the issued request on an idle work poll without the seller's key", async () => {
+    const f = await coordinatorFixture();
+    const issued = buildSellerMarketEvidenceRequest(crypto.randomUUID(), new Date(f.now()).toISOString(), {
+      products: [{ catalogItemId: "cat_a", providerProductId: 101, skuIds: [1001] }],
+      posture: sellerMarketEvidencePosture,
+    });
+    let access: "required" | "granted" = "required";
+    const requests: Request[] = [];
+    const coordinator = createConnectorOperationCoordinator({
+      ...f.ports,
+      marketEvidenceAccess: async () => access,
+      wait: async () => {},
+      request: async (input) => {
+        requests.push(input);
+        if (input.url.endsWith("/claim"))
+          return Response.json(
+            { reservation: null, pollWindowSeconds: 60 },
+            {
+              headers: {
+                "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                "X-Channel-Market-Evidence-Access": "required",
+                "X-Channel-Market-Evidence": JSON.stringify({ request: issued, seller: null }),
+              },
+            },
+          );
+        if (input.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+        if (input.url.includes("auth-detail")) return json({ seller: { sellerKey: "private-seller-key" } });
+        if (input.url.includes("latestsales"))
+          return json({ previousPage: "", nextPage: "", resultCount: 1, totalResults: 1, data: [sale()] });
+        return json({ results: [{ totalResults: 2, results: [ask("private-seller-key", 3), ask("rival", 4)] }] });
+      },
+    });
+    await coordinator.coordinate({ ...f.input, reason: "boot" });
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
+    expect(requests).toHaveLength(2);
+    expect(await requests[0]!.json()).not.toHaveProperty("marketEvidence");
+    expect(await requests[1]!.json()).toMatchObject({ marketEvidence: "required" });
+    access = "granted";
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
+    expect(requests.slice(2).map((input) => new URL(input.url).pathname)).toEqual([
+      expect.stringMatching(/\/claim$/),
+      "/account/auth-detail",
+      "/v2/product/101/latestsales",
+      "/v1/product/101/listings",
+      expect.stringMatching(/\/ingest$/),
+    ]);
+    const body = await requests.at(-1)!.json();
+    expect(body).toMatchObject({ inboundKind: "seller-market-evidence/v1", requestId: issued.requestId });
+    expect(JSON.stringify(body)).not.toContain("private-seller-key");
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+  });
+});

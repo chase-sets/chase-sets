@@ -5,6 +5,8 @@ import {
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
+import { readSellerMarketEvidence } from "./market-evidence-read";
+import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
 import {
   stagedHoldReasons,
   type ClaimedOperationReservation,
@@ -69,10 +71,12 @@ export type CoordinatorResult = Readonly<{
   refusal?: StagedImportDispatchError["code"];
   stagedHold?: StagedHold;
   inventoryClear?: true;
+  /** The server is waiting on TCGplayer read access the seller has not granted (orders or market prices). */
   needsHistoryAccess?: boolean;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
+  marketEvidenceAccess?(): Promise<"granted" | "required" | undefined>;
   indexedDB: IDBFactory;
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
@@ -1071,17 +1075,18 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         }
         const available = await journal.capacity(input.connectionId);
         if ((await authority(input)) !== "paired-idle") break;
-        const history =
+        const idle =
           input.reason === "work" &&
-          available &&
+          available > 0 &&
           count === 0 &&
-          !state.reservations.some((row) => row.phase !== "acked")
-            ? await ports.historyAccess?.()
-            : undefined;
+          !state.reservations.some((row) => row.phase !== "acked");
+        const history = idle ? await ports.historyAccess?.() : undefined;
+        const marketEvidence = idle ? await ports.marketEvidenceAccess?.() : undefined;
         const elapsed = ports.clock.monotonic ?? ports.clock.now;
         const claimStarted = elapsed();
         const response = await request(input, "claim", {
           ...(history ? { history } : {}),
+          ...(marketEvidence ? { marketEvidence } : {}),
           ...(available && capabilities.length ? { capabilities } : {}),
           ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
           ...(available < journalLimit ? { maxOperations: available } : {}),
@@ -1100,9 +1105,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const time = serverTime(response);
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
-          if (history)
+          if (history || marketEvidence)
             needsHistoryAccess =
-              history === "required" && response.headers.get("X-Channel-History-Access") === "required";
+              (history === "required" && response.headers.get("X-Channel-History-Access") === "required") ||
+              (marketEvidence === "required" &&
+                response.headers.get("X-Channel-Market-Evidence-Access") === "required");
           const workHeader = response.headers.get("X-Channel-History");
           if (history === "granted" && workHeader && time) {
             try {
@@ -1130,6 +1137,28 @@ export function createConnectorOperationCoordinator(ports: Ports) {
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
+            }
+          }
+          const marketHeader = response.headers.get("X-Channel-Market-Evidence");
+          if (marketEvidence === "granted" && marketHeader && time) {
+            try {
+              const result = await readSellerMarketEvidence(
+                parseSellerMarketEvidenceWork(JSON.parse(marketHeader)),
+                input.connectionId,
+                {
+                  request: ports.request,
+                  wait,
+                  now: () => Date.parse(time) + elapsed() - claimStarted,
+                  permitted: async () =>
+                    (await authority(input)) === "paired-idle" && (await ports.marketEvidenceAccess?.()) === "granted",
+                },
+              );
+              if (result.kind === "submission" && (await authority(input)) === "paired-idle") {
+                const admitted = await request(input, "ingest", result.submission, AbortSignal.timeout(10_000));
+                if (admitted.status === 401) return { outcome: "invalid-credential" };
+              }
+            } catch {
+              /* Like history: never suppress an inventory hold. An unanswered request expires on the server. */
             }
           }
           const inventory = response.headers.get("X-Channel-Inventory-Hold");

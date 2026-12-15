@@ -16,7 +16,7 @@ const credentialPattern = new RegExp(policy.credentialTokens.map(escapeRegExp).j
 const browserPackage =
   /(?:^|\/)(?:(?:app-)?tcgplayer-(?:connector|operator)-extension|order-(?:authority|detection-pagination)-probe)(?:\/|$)/i;
 const browserModule =
-  /(?:^|\/)(?:tcgplayer-set-name-endpoint|live-export-authority|tcgplayer-live-export-executor|history-read)(?:\.[cm]?[jt]sx?)?$/i;
+  /(?:^|\/)(?:tcgplayer-set-name-endpoint|live-export-authority|tcgplayer-live-export-executor|history-read|market-evidence-read)(?:\.[cm]?[jt]sx?)?$/i;
 const browserSymbol = /\b(?:createTcgplayerLiveExportExecutor|liveExportAuthorityUrl|tcgplayerLiveExportAuthority)\b/;
 const jsFile = /\.[cm]?[jt]sx?$/i;
 const outboundCall =
@@ -69,7 +69,7 @@ function codeViolations(file, text, activePolicy) {
     isOperatorRuntime(file) || (activePolicy.hostExceptions[file] ?? []).some((line) => !line.startsWith("//"));
   const importAllowed = (specifier) => (activePolicy.browserImports[file] ?? []).includes(specifier);
   const possibleImport =
-    /tcgplayer-(?:connector|operator)-extension|order-(?:authority|detection-pagination)-probe|tcgplayer-set-name-endpoint|live-export-(?:authority|executor)|history-read/i.test(
+    /tcgplayer-(?:connector|operator)-extension|order-(?:authority|detection-pagination)-probe|tcgplayer-set-name-endpoint|live-export-(?:authority|executor)|history-read|market-evidence-read/i.test(
       text,
     ) || browserSymbol.test(text);
   if (!jsFile.test(file)) {

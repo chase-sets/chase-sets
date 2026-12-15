@@ -176,6 +176,10 @@ function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["cl
       response.headers.set("X-Channel-History-Access", "required");
     else if ("history" in result && result.history)
       response.headers.set("X-Channel-History", JSON.stringify(result.history));
+    if ("marketEvidence" in result && result.marketEvidence === "permission")
+      response.headers.set("X-Channel-Market-Evidence-Access", "required");
+    else if ("marketEvidence" in result && result.marketEvidence)
+      response.headers.set("X-Channel-Market-Evidence", JSON.stringify(result.marketEvidence));
     if ("inventoryHold" in result && result.inventoryHold)
       response.headers.set("X-Channel-Inventory-Hold", result.inventoryHold);
     if ("providerWindow" in result && result.providerWindow)
