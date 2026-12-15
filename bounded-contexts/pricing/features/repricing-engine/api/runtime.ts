@@ -504,9 +504,10 @@ async function executeProductRound(
         );
       } catch (error) {
         // Until a write commits or a Marketplace call starts, the round has changed nothing, so the same trigger
-        // can run again later; afterwards a retry would reserve budget or call Marketplace a second time.
-        if (error instanceof RowLeaseContendedError && !effectPossible)
-          throw new ProductRoundContendedBeforeEffects(error);
+        // can run again later; afterwards a retry would reserve budget or call Marketplace a second time. Read
+        // wrappers such as RepricingDemandCurveReadError keep the contention as their cause.
+        const contention = effectPossible ? null : contentionCause(error);
+        if (contention) throw new ProductRoundContendedBeforeEffects(contention);
         throw error;
       }
     },
@@ -1063,6 +1064,16 @@ async function canRepausePolicyListing(
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505";
+}
+
+/** The legacy session lock contention that caused `error`, directly or through its `cause` chain. */
+function contentionCause(error: unknown): RowLeaseContendedError | null {
+  const seen = new Set<unknown>();
+  for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
+    if (current instanceof RowLeaseContendedError) return current;
+    seen.add(current);
+  }
+  return null;
 }
 
 /**

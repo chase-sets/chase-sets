@@ -171,7 +171,11 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
   }
 
   function harness(
-    options: Readonly<{ commercialTermsResolver?: CommercialTermsResolver; failingSql?: RegExp | undefined }> = {},
+    options: Readonly<{
+      commercialTermsResolver?: CommercialTermsResolver;
+      failingSql?: RegExp | undefined;
+      afterStatement?: (sql: string) => Promise<void>;
+    }> = {},
   ) {
     const eventStore = createPostgresEventStore({ pool });
     const real = createEconomicsServices({
@@ -188,7 +192,9 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       statements.push(sql);
       if (sql.includes("remaining_cents")) basketReads.push({ sql, values });
       if (options.failingSql?.test(sql)) throw new Error("synthetic curve read outage");
-      return next();
+      const result = await next();
+      await options.afterStatement?.(sql);
+      return result;
     });
     const services = createRepricingEngineRuntime({ db, eventStore, economics: { resolve } });
     const curveQueries = () => ({
@@ -225,7 +231,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       statements.length = 0;
       resolve.mockClear();
     };
-    return { eventStore, services, resolve, curveQueries, runLive, reset, basketReads };
+    return { eventStore, services, resolve, curveQueries, runLive, reset, basketReads, gateway };
   }
 
   const expectedRequest = (effectiveAt: string) => ({
@@ -578,6 +584,49 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     expect(
       (await eventStore.readAll()).filter((event) => event.eventType === repricingPolicyEvaluatedEventType),
     ).toEqual([]);
+  });
+
+  it("requeues a round whose goal-curve read meets a previous-release round and runs that trigger after", async () => {
+    await seed();
+    const leaseKey = JSON.stringify(["pricing:product-round", product.catalogItemId, product.productId]);
+    const legacy = await pool.connect();
+    let entered = false;
+    // The old round takes the session lock while this round reads its goal curve, after admission.
+    const { eventStore, services, runLive, gateway } = harness({
+      afterStatement: async (sql) => {
+        if (entered || !sql.includes("pricing_demand_curve_versions")) return;
+        entered = true;
+        await legacy.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [leaseKey]);
+      },
+    });
+    const jobs = async () =>
+      (await pool.query("SELECT status, attempt_count FROM pricing_repricing_evaluation_jobs")).rows;
+    const facts = async () =>
+      (await eventStore.readAll()).filter((event) => event.eventType === repricingPolicyEvaluatedEventType);
+    try {
+      await expect(runLive()).resolves.toBe(0);
+      expect(entered).toBe(true);
+      expect(gateway.applyBulkListingPriceUpdates).not.toHaveBeenCalled();
+      expect(await facts()).toEqual([]);
+      expect((await pool.query("SELECT 1 FROM pricing_repricing_daily_change_budgets")).rows).toEqual([]);
+      expect(await jobs()).toEqual([{ status: "queued", attempt_count: 1 }]);
+      await legacy.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [leaseKey]);
+    } finally {
+      legacy.release();
+    }
+    await pool.query("UPDATE pricing_repricing_evaluation_jobs SET next_eligible_at = now()");
+    await expect(
+      services.processNextEvaluationJob({
+        claimOwnerId: "goal-round-live-after",
+        claimTtlMs: 30_000,
+        marketplaceGatewayForAccount: () => gateway,
+      }),
+    ).resolves.toBe(1);
+    expect(gateway.applyBulkListingPriceUpdates).toHaveBeenCalledOnce();
+    expect(
+      (await facts()).map((event) => (event.payload as RepricingPolicyEvaluatedEvent["data"]).trigger.eventId),
+    ).toEqual(["goal-round"]);
+    expect(await jobs()).toEqual([{ status: "completed", attempt_count: 2 }]);
   });
 
   it("decodes and projects a recorded v1 evaluated event without the goal fields", async () => {
