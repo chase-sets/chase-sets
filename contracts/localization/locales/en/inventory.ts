@@ -53,7 +53,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.importBatches.api.route.ebay.notation":
     "Row {row} has a number in scientific notation. Download the report again and import it without opening it in Excel.",
   "inventory.features.importBatches.api.route.ebay.parent":
-    "Row {row} looks like a listing template parent row. This importer does not accept parent rows yet.",
+    "Row {row} looks like a listing template parent row. Remove that row and import again.",
   "inventory.features.importBatches.api.route.ebay.more": "Additional conflicts not shown: {count}.",
   "inventory.features.importBatches.api.route.ebay.quantity":
     "Row {row} has one certificate but more than one copy. Use a separate row for each graded card.",

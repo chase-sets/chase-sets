@@ -10,7 +10,7 @@
   "api.ebay.slab": "Rows {first} and {second} have the same grader and certificate number. Keep one row for this card.",
   "api.ebay.listing": "Rows {first} and {second} share an eBay listing. Keep one row per item and variation, even across storage locations.",
   "api.ebay.notation": "Row {row} has a number in scientific notation. Download the report again and import it without opening it in Excel.",
-  "api.ebay.parent": "Row {row} looks like a listing template parent row. This importer does not accept parent rows yet.",
+  "api.ebay.parent": "Row {row} looks like a listing template parent row. Remove that row and import again.",
   "api.ebay.more": "Additional conflicts not shown: {count}.",
   "api.ebay.quantity": "Row {row} has one certificate but more than one copy. Use a separate row for each graded card.",
   "page.ebay.conflict": "Check your eBay rows before adding stock",

@@ -7598,7 +7598,7 @@ export const englishTranslations = {
   "inventory.features.importBatches.api.route.ebay.listing": "Rows {first} and {second} share an eBay listing. Keep one row per item and variation, even across storage locations.",
   "inventory.features.importBatches.api.route.ebay.more": "Additional conflicts not shown: {count}.",
   "inventory.features.importBatches.api.route.ebay.notation": "Row {row} has a number in scientific notation. Download the report again and import it without opening it in Excel.",
-  "inventory.features.importBatches.api.route.ebay.parent": "Row {row} looks like a listing template parent row. This importer does not accept parent rows yet.",
+  "inventory.features.importBatches.api.route.ebay.parent": "Row {row} looks like a listing template parent row. Remove that row and import again.",
   "inventory.features.importBatches.api.route.ebay.quantity": "Row {row} has one certificate but more than one copy. Use a separate row for each graded card.",
   "inventory.features.importBatches.api.route.ebay.slab": "Rows {first} and {second} have the same grader and certificate number. Keep one row for this card.",
   "inventory.features.importBatches.api.route.import.batch.not.found": "Import batch not found.",

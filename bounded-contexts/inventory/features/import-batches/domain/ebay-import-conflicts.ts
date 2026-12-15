@@ -36,8 +36,14 @@ function variationKey(values: NormalizedInventoryImportRow["values"]) {
   const details = values.ebayVariationDetails
     .normalize("NFKC")
     .toLowerCase()
-    .split(/[:=]/u)
-    .map((value) => value.trim());
+    .split("|")
+    .map((dimension) =>
+      dimension
+        .split(/[:=]/u)
+        .map((value) => value.trim())
+        .join("="),
+    )
+    .sort();
   return "details:" + JSON.stringify(details);
 }
 
@@ -80,7 +86,7 @@ export function checkEbayImportConflicts(
     const listing = values.ebayItemId.toLowerCase();
     // A template parent can precede or follow its children. Never infer stock from it.
     if (
-      /[;|]/u.test(values.ebayVariationDetails) ||
+      values.ebayVariationDetails.includes(";") ||
       (!values.ebayVariationId && !values.ebayVariationDetails && variedItems.has(listing))
     ) {
       report({ kind: "parent", row: rowNumber });

@@ -77,7 +77,7 @@ describe("eBay inventory import preflight", () => {
     expect(prepareInventoryImportSnapshot({ ...input, csvText }).rows).toHaveLength(3);
   });
 
-  it.each(["", "Size=S;M;L", "Size=S|Color=Red", "Size=S;M;L|Color=Red;Blue"])(
+  it.each(["", "Size=S;M;L", "Size=S;M;L|Color=Red;Blue"])(
     "refuses a possible parent before or after the child: %s",
     (details) => {
       const parent = `101,${details},,,3`;
@@ -93,6 +93,23 @@ describe("eBay inventory import preflight", () => {
       }
     },
   );
+
+  it("accepts distinct multi-dimension children on the same listing", () => {
+    const csvText = [
+      reportHeader,
+      "101,Color=Blue|Size=L,,,1",
+      "101,Color=Red|Size=L,,,1",
+      "101,Size=S|Color=Red,,,1",
+    ].join("\n");
+    expect(prepareInventoryImportSnapshot({ ...input, csvText }).rows).toHaveLength(3);
+  });
+
+  it("detects a duplicate child when its dimensions change order, separators and spacing", () => {
+    const csvText = [reportHeader, "101,Size=L|Color=Blue,,,1", "101,Color = Blue | Size: L,,,1"].join("\n");
+    expect(() => prepareInventoryImportSnapshot({ ...input, csvText })).toThrow(
+      expect.objectContaining({ conflicts: [{ kind: "listing", first: 2, second: 3 }] }),
+    );
+  });
 
   it.each(["Color: Red", "Color=Red", "Color = Red"])("compares variation separators and spacing: %s", (details) => {
     const csvText = [reportHeader, "101,Color:Red,,,1", `101,${details},,,1`].join("\n");
