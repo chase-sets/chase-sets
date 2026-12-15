@@ -40,6 +40,7 @@ export type TcgplayerStagedImportRefusalReason =
   | "missing-completeness-discriminator"
   | "incomplete-readback"
   | "overflow-readback"
+  | "member-projection-mismatch"
   | "authority-unavailable";
 
 /**
