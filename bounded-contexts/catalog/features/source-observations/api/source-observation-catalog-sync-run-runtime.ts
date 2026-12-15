@@ -614,7 +614,8 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
           key,
           legacySessionLockKey: key,
           ttlMs: 30_000,
-          pollIntervalMs: 50,
+          pollIntervalMs: 100,
+          backoff: { maxIntervalMs: 1000, timeoutMs: 5000 },
         },
         async (lease) => {
           const fenced = lease.fencedPool(browserFanout.pool);

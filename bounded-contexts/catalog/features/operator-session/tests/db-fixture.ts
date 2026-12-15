@@ -7,7 +7,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -23,15 +23,13 @@ export const session = (expectedRevision: number, value = "synthetic-operator-co
   browserExpiresAt: null,
 });
 
-export function operatorSessionDatabaseUrls(suffix: string) {
-  return createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], suffix);
-}
-
 export function useOperatorSessionDatabase(suffix: string) {
   let pools: Readonly<Record<"catalog", PgTransactionalPool>>;
+  let provisionedUrl: string;
   beforeAll(async () => {
-    const urls = operatorSessionDatabaseUrls(suffix);
+    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], suffix);
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
+    provisionedUrl = urls.catalog;
     pools = createMultiContextTestPools(urls);
   });
   beforeEach(async () => {
@@ -41,5 +39,7 @@ export function useOperatorSessionDatabase(suffix: string) {
   afterAll(async () => {
     if (pools) await closeMultiContextTestPools(pools);
   });
-  return () => pools.catalog;
+  return Object.assign(() => pools.catalog, {
+    createSingleConnectionPool: () => createPgPool(provisionedUrl, { max: 1, connectionTimeoutMillis: 3000 }),
+  });
 }

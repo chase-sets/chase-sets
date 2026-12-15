@@ -395,29 +395,30 @@ export function createSourceObservationRuntime(
       },
       {
         eventSnapshot: toCatalogSyncRunFanoutEventSnapshot,
-        notificationWaiterPool: deps.notificationWaiterPool,
+        notificationWaiterPool: db === deps.db ? deps.notificationWaiterPool : undefined,
       },
     );
-  const integrationWorkUnitStore = createPostgresDurableJobWorkUnitStore<
-    SourceObservationIntegrationJobPayload,
-    BulkSourceObservationProgress,
-    SourceObservationIntegrationJobResult,
-    SourceObservationIntegrationWorkUnitPayload,
-    SourceObservationIntegrationJobOutcome,
-    SourceObservationIntegrationJob
-  >(
-    deps.db,
-    {
-      jobsTable: "catalog_source_observation_integration_durable_jobs",
-      eventsTable: "catalog_source_observation_integration_job_events",
-      workUnitsTable: "catalog_source_observation_integration_work_units",
-      notifyChannel: "catalog_source_observation_durable_job_events",
-    },
-    {
-      workflowName: "catalog.source-observation-integration",
-      eventSnapshot: toSourceObservationIntegrationJobEventSnapshot,
-    },
-  );
+  const integrationWorkUnitStoreIn = (db: PgQueryable) =>
+    createPostgresDurableJobWorkUnitStore<
+      SourceObservationIntegrationJobPayload,
+      BulkSourceObservationProgress,
+      SourceObservationIntegrationJobResult,
+      SourceObservationIntegrationWorkUnitPayload,
+      SourceObservationIntegrationJobOutcome,
+      SourceObservationIntegrationJob
+    >(
+      db,
+      {
+        jobsTable: "catalog_source_observation_integration_durable_jobs",
+        eventsTable: "catalog_source_observation_integration_job_events",
+        workUnitsTable: "catalog_source_observation_integration_work_units",
+        notifyChannel: "catalog_source_observation_durable_job_events",
+      },
+      {
+        workflowName: "catalog.source-observation-integration",
+        eventSnapshot: toSourceObservationIntegrationJobEventSnapshot,
+      },
+    );
   const providerAdapterRegistry = new ProviderAdapterRegistry([
     createReferenceCardsProviderAdapter(),
     createTcgdexProviderAdapter({
@@ -521,7 +522,7 @@ export function createSourceObservationRuntime(
       profileVersions,
       rolloutControlPolicy,
       integrationJobStore,
-      integrationWorkUnitStore,
+      integrationWorkUnitStore: integrationWorkUnitStoreIn(db),
       promotionReapply,
       scopeSyncState,
       providerImport,

@@ -3,7 +3,12 @@ import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
-import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { RowLeaseContendedError } from "@chase-sets/event-core-postgres/row-lease";
+import {
+  attachRuntimeLifecycleRegistry,
+  createRuntimeLifecycleRegistry,
+} from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { closeMultiContextTestPools } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as catalogModule } from "../../../index";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
@@ -17,7 +22,7 @@ import { createOperatorBackground } from "../domain/extension/background";
 import { operatorOrigins } from "../domain/extension/protocol";
 import { emptyOperatorRecord, operatorRecordKey } from "../domain/extension/record";
 import { createSetNamesObservationDispatcher, setNameRequestHeader } from "../domain/extension/set-names/request";
-import { describeDb, operatorSessionDatabaseUrls, useOperatorSessionDatabase } from "./db-fixture";
+import { describeDb, useOperatorSessionDatabase } from "./db-fixture";
 import { routePath, setNameEntry, setNamePost } from "./set-name-observation-fixture";
 
 const operator = {
@@ -41,8 +46,7 @@ const magicUnit = "tcgplayer:mtg:single-card:source-observation-import";
 const workerTurn = { claimOwnerId: "set-name-test-worker", claimTtlMs: 1 };
 
 describeDb("durable Scope Sync set-name requests", () => {
-  const suffix = "durable_set_name_request";
-  const db = useOperatorSessionDatabase(suffix);
+  const db = useOperatorSessionDatabase("durable_set_name_request");
 
   async function createHarness(beforeQuery: (sql: string) => void | Promise<void> = () => undefined, base = db()) {
     const pool: PgTransactionalPool = {
@@ -58,22 +62,27 @@ describeDb("durable Scope Sync set-name requests", () => {
         };
       },
     };
-    const services = catalogModule.createServices(pool, {
-      catalogOperatorAuthority: {
-        forActor: async () => ({
-          kind: "granted",
-          membershipId: operator.membershipId,
-          roleKey: "platform-admin",
-          rolePermissions: operator.permissions,
-        }),
-        forGrantCreator: async () => ({
-          kind: "granted",
-          membershipId: operator.membershipId,
-          roleKey: "platform-admin",
-          rolePermissions: operator.permissions,
-        }),
+    const lifecycle = createRuntimeLifecycleRegistry();
+    const services = catalogModule.createServices(
+      pool,
+      {
+        catalogOperatorAuthority: {
+          forActor: async () => ({
+            kind: "granted",
+            membershipId: operator.membershipId,
+            roleKey: "platform-admin",
+            rolePermissions: operator.permissions,
+          }),
+          forGrantCreator: async () => ({
+            kind: "granted",
+            membershipId: operator.membershipId,
+            roleKey: "platform-admin",
+            rolePermissions: operator.permissions,
+          }),
+        },
       },
-    });
+      { notificationWaiterPool: attachRuntimeLifecycleRegistry(pool, lifecycle) },
+    );
     await services.providerIntegrationProfiles.seedProfileVersions();
     for (const [id, domain] of [
       [magic, "magic"],
@@ -141,6 +150,7 @@ describeDb("durable Scope Sync set-name requests", () => {
     const count = async (sql: string) => Number((await pool.query<{ count: string }>(sql)).rows[0]!.count);
     return {
       pool,
+      lifecycle,
       services,
       pair,
       adminPost,
@@ -186,17 +196,20 @@ describeDb("durable Scope Sync set-name requests", () => {
   }
 
   it("coalesces four simultaneous browser submissions on one connection", async ({ onTestFinished }) => {
-    const single = createPgPool(operatorSessionDatabaseUrls(suffix).catalog, { max: 1, connectionTimeoutMillis: 3000 });
+    const single = db.createSingleConnectionPool();
     onTestFinished(() => closeMultiContextTestPools({ catalog: single }));
     const h = await createHarness(undefined, single);
+    const liveWaiters = h.lifecycle.size();
+    expect(liveWaiters).toBeGreaterThan(0);
     const runs = await Promise.all(Array.from({ length: 4 }, () => h.enqueue()));
+    expect(h.lifecycle.size()).toBe(liveWaiters);
     expect(new Set(runs.map((run) => run.syncRunId)).size).toBe(1);
     expect(await h.count("SELECT count(*) FROM catalog_set_name_requests")).toBe(1);
     expect(await h.count("SELECT count(*) FROM catalog_sync_fanout_leases")).toBe(0);
   });
 
   it("rolls back a stale child write and resumes the durable parent on retry", async ({ onTestFinished }) => {
-    const single = createPgPool(operatorSessionDatabaseUrls(suffix).catalog, { max: 1, connectionTimeoutMillis: 3000 });
+    const single = db.createSingleConnectionPool();
     onTestFinished(() => closeMultiContextTestPools({ catalog: single }));
     let revoke = true;
     const h = await createHarness(async (sql) => {
@@ -215,6 +228,23 @@ describeDb("durable Scope Sync set-name requests", () => {
     expect(resumed.childJobs[0]?.childJobId).toBeTruthy();
     expect(await h.count(parents)).toBe(1);
     expect(await h.count("SELECT count(*) FROM catalog_set_name_requests")).toBe(1);
+  });
+
+  it("propagates a single child fence refusal instead of persisting a failed child", async () => {
+    let refuse = true;
+    const h = await createHarness((sql) => {
+      if (refuse && sql.includes("INSERT INTO catalog_set_name_requests")) {
+        refuse = false;
+        // The lease remains live: swallowing this refusal would let completion commit a terminal failure.
+        throw new RowLeaseContendedError("catalog_sync_fanout_leases");
+      }
+    });
+    expect((await h.adminPost("runs")).status).toBe(500);
+    expect(refuse).toBe(false);
+    expect(
+      await h.count("SELECT count(*) FROM catalog_source_observation_integration_durable_jobs WHERE status = 'failed'"),
+    ).toBe(0);
+    expect((await h.enqueue()).childJobs[0]?.childJobId).toBeTruthy();
   });
 
   it("coalesces overlapping Admin submissions and commits observations, mapping events, receipt and child together", async () => {
