@@ -11,6 +11,7 @@ import { historicalRow, historyProgress } from "../read-model/history-summary";
 import { readHistory, parseHistoryWork } from "../../connector-client/domain/history-read";
 import { assertConnectorClaim, assertConnectorInbound } from "../../connector-feed/domain/transport";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
+import { mutatedStagedImport } from "../../connector-client/tests/coordinator-mutation-support";
 
 const detail = {
   orderNumber: "SHOP-101",
@@ -173,6 +174,57 @@ describe("paired history reads", () => {
       }
     },
   );
+  it("rechecks pairing after a server check and sends no history read once the connector paused during it", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      const f = await coordinatorFixture();
+      const reads: string[] = [];
+      const coordinator = create({
+        ...f.ports,
+        historyAccess: async () => "granted",
+        wait: async (ms) => f.setNow(f.now() + ms),
+        request: async (req) => {
+          // The heartbeat answers active, but the seller paused the connector while it was in flight.
+          if (req.url.endsWith("/claim") && req.headers.get("X-Channel-Dispatch-Protocol") !== "1") {
+            f.setAuthority("report-only");
+            return Response.json(
+              { reservation: null, pollWindowSeconds: 60 },
+              { headers: { "X-Channel-Connection-State": "active" } },
+            );
+          }
+          if (req.url.endsWith("/claim")) {
+            const answered = Response.json(
+              { reservation: null, pollWindowSeconds: 60 },
+              {
+                headers: {
+                  "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                  "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90_000 }),
+                },
+              },
+            );
+            // The reply took 25 s, so the first read confirms with the server again.
+            f.setNow(f.now() + 25_000);
+            return answered;
+          }
+          if (req.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+          reads.push(new URL(req.url).pathname);
+          return Response.json({ seller: { sellerKey: "private marker" } });
+        },
+      });
+      await coordinator.coordinate({ ...f.input, reason: "work" });
+      return reads;
+    };
+    expect(await run()).toEqual([]);
+    // Checked with the server inside the slot, after the local checks: the read goes out paused.
+    const inSlot = mutatedStagedImport({
+      coordinator: [
+        [
+          "serverAuthority.run(input.connectionId, () => serverActive(input), slot)",
+          "slot(() => serverAuthority.run(input.connectionId, () => serverActive(input), (fresh) => fresh()))",
+        ],
+      ],
+    });
+    expect(await run(inSlot.createConnectorOperationCoordinator)).toContain("/account/auth-detail");
+  });
   it("treats bad history control and a failed admission independently of the stock hold", async () => {
     for (const header of ["not-json", JSON.stringify({ ...work, expiresAt: Date.now() + 90_000 })]) {
       const f = await coordinatorFixture();

@@ -439,10 +439,12 @@ describe("paired market evidence reads", () => {
     provider: (input: Request) => Response,
     create = createConnectorOperationCoordinator,
     options: Readonly<{
-      /** How far each budget wait moves the clock, standing in for a long wait for a slot. */
-      waitMs?: number;
+      /** How far the first budget wait moves the clock, standing in for one long wait for a slot. */
+      firstWaitMs?: number;
+      /** How long the claim's reply takes to arrive after the server answered it. */
+      claimDelayMs?: number;
       /** The server's answer to a heartbeat (a claim without the dispatch protocol). */
-      heartbeat?: () => Response;
+      heartbeat?: (f: Awaited<ReturnType<typeof coordinatorFixture>>) => Response;
       access?: () => "granted" | "required";
       issuedOffsetMs?: number;
     }> = {},
@@ -458,26 +460,29 @@ describe("paired market evidence reads", () => {
     );
     const platform: Request[] = [];
     const reads: Request[] = [];
+    const sentAt: number[] = [];
+    let waits = 0;
     const coordinator = create({
       ...f.ports,
       marketEvidenceAccess: async () => options.access?.() ?? "granted",
-      wait: async (ms) => f.setNow(f.now() + (options.waitMs ?? ms)),
+      wait: async (ms) => f.setNow(f.now() + (waits++ === 0 ? (options.firstWaitMs ?? ms) : ms)),
       request: async (input) => {
         if (new URL(input.url).hostname.endsWith("tcgplayer.com")) {
           reads.push(input);
+          sentAt.push(f.now());
           return provider(input);
         }
         platform.push(input);
         if (input.url.endsWith("/claim") && input.headers.get("X-Channel-Dispatch-Protocol") !== "1")
           return (
-            options.heartbeat?.() ??
+            options.heartbeat?.(f) ??
             Response.json(
               { reservation: null, pollWindowSeconds: 60 },
               { headers: { "X-Channel-Connection-State": "active" } },
             )
           );
-        if (input.url.endsWith("/claim"))
-          return Response.json(
+        if (input.url.endsWith("/claim")) {
+          const answered = Response.json(
             { reservation: null, pollWindowSeconds: 60 },
             {
               headers: {
@@ -486,12 +491,15 @@ describe("paired market evidence reads", () => {
               },
             },
           );
+          f.setNow(f.now() + (options.claimDelayMs ?? 0));
+          return answered;
+        }
         return Response.json({}, { status: 202 });
       },
     });
     const budget = createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} });
     const ready = (endpoints: Parameters<typeof budget.ready>[1]) => budget.ready(f.input.connectionId, endpoints);
-    return { f, issued, coordinator, platform, reads, ready };
+    return { f, issued, coordinator, platform, reads, sentAt, ready };
   }
 
   it("backs off a rate-limited market origin and claims no market request while it cools down", async () => {
@@ -544,13 +552,14 @@ describe("paired market evidence reads", () => {
 
   it("stops every read once the server no longer authorizes the connection after a long budget wait", async () => {
     const revoked = {
-      waitMs: 40_000,
+      firstWaitMs: 40_000,
       heartbeat: () => Response.json({ code: "invalid-credential" }, { status: 401 }),
     };
     const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, revoked);
     await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
     // The session read came right after the claim confirmed the connection. The slot for the
-    // sales read opened 40 s later, so it checked with the server, was refused and read nothing more.
+    // sales read opened 40 s later, with the confirmation stale: it sent nothing, checked with the
+    // server before asking for another slot, was refused and read nothing more.
     expect(paths(m.reads)).toEqual(["/account/auth-detail"]);
     expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/), expect.stringMatching(/\/claim$/)]);
     expect(m.platform[1]!.headers.get("X-Channel-Dispatch-Protocol")).toBeNull();
@@ -558,8 +567,8 @@ describe("paired market evidence reads", () => {
     const unfenced = mutatedStagedImport({
       coordinator: [
         [
-          ".assertFresh(input.connectionId, () => serverActive(input))",
-          ".assertFresh(input.connectionId, async () => true)",
+          ".run(input.connectionId, () => serverActive(input), slot)",
+          ".run(input.connectionId, async () => true, slot)",
         ],
       ],
     });
@@ -573,11 +582,11 @@ describe("paired market evidence reads", () => {
   });
 
   it("keeps reading after a stale confirmation when the server answers active, and checks only when stale", async () => {
-    const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, { waitMs: 40_000 });
+    const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, { firstWaitMs: 40_000 });
     await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
     expect(paths(m.reads)).toEqual(["/account/auth-detail", "/v2/product/101/latestsales", "/v1/product/101/listings"]);
     const heartbeats = m.platform.filter((input) => input.url.endsWith("/claim")).slice(1);
-    expect(heartbeats).toHaveLength(2);
+    expect(heartbeats).toHaveLength(1);
     expect(m.platform.at(-1)!.url).toMatch(/\/ingest$/);
     // Within the bound no check is made.
     const quick = await grantedMarketFixture(healthy);
@@ -603,5 +612,101 @@ describe("paired market evidence reads", () => {
     const control = await grantedMarketFixture(provider, unchecked.createConnectorOperationCoordinator, options);
     await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
     expect(control.platform.at(-1)!.url).toMatch(/\/ingest$/);
+  });
+
+  // The check made inside the budget slot, as before: after the local checks and charged to the slot.
+  const heartbeatInSlot = () =>
+    mutatedStagedImport({
+      coordinator: [
+        [
+          "serverAuthority.run(input.connectionId, () => serverActive(input), slot)",
+          "slot(() => serverAuthority.run(input.connectionId, () => serverActive(input), (fresh) => fresh()))",
+        ],
+      ],
+    });
+  const active = () =>
+    Response.json(
+      { reservation: null, pollWindowSeconds: 60 },
+      { headers: { "X-Channel-Connection-State": "active" } },
+    );
+
+  it("checks with the server before asking for a slot, so a slow check never shortens provider spacing", async () => {
+    // The first slot opens 25 s after the claim, so the listings read needs a check that takes 9 s.
+    const options = {
+      firstWaitMs: 25_000,
+      heartbeat: (f: { now(): number; setNow(value: number): void }) => {
+        f.setNow(f.now() + 9_000);
+        return active();
+      },
+    };
+    const gaps = (sentAt: number[]) => sentAt.slice(1).map((at, index) => at - sentAt[index]!);
+    const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, options);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(paths(m.reads)).toEqual(["/account/auth-detail", "/v2/product/101/latestsales", "/v1/product/101/listings"]);
+    expect(m.platform.filter((input) => input.url.endsWith("/claim"))).toHaveLength(2);
+    expect(Math.min(...gaps(m.sentAt))).toBeGreaterThanOrEqual(10_000);
+    const control = await grantedMarketFixture(healthy, heartbeatInSlot().createConnectorOperationCoordinator, options);
+    await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
+    expect(control.reads).toHaveLength(3);
+    expect(Math.min(...gaps(control.sentAt))).toBeLessThan(10_000);
+  });
+
+  it("rechecks pairing after the server check and reads nothing once the connector paused during it", async () => {
+    // A claim reply that took 25 s needs a check before the first read; the seller pauses meanwhile.
+    const options = {
+      claimDelayMs: 25_000,
+      heartbeat: (f: { setAuthority(value: "report-only"): void }) => {
+        f.setAuthority("report-only");
+        return active();
+      },
+    };
+    const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, options);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(m.reads).toEqual([]);
+    expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/), expect.stringMatching(/\/claim$/)]);
+    const control = await grantedMarketFixture(healthy, heartbeatInSlot().createConnectorOperationCoordinator, options);
+    await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
+    expect(paths(control.reads)).toContain("/account/auth-detail");
+  });
+
+  it("dates a claim's confirmation from when it was sent, not when its reply arrived", async () => {
+    const options = {
+      claimDelayMs: 40_000,
+      heartbeat: () => Response.json({ code: "invalid-credential" }, { status: 401 }),
+    };
+    const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, options);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    // The reply was 40 s old: the connector checked again before the credentialed session read.
+    expect(m.reads).toEqual([]);
+    expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/), expect.stringMatching(/\/claim$/)]);
+    const atReceipt = mutatedStagedImport({
+      coordinator: [
+        [
+          "serverAuthority.confirmed(input.connectionId, claimStarted)",
+          "serverAuthority.confirmed(input.connectionId)",
+        ],
+      ],
+    });
+    const control = await grantedMarketFixture(healthy, atReceipt.createConnectorOperationCoordinator, options);
+    await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
+    expect(paths(control.reads)).toContain("/account/auth-detail");
+  });
+
+  it("takes only a 200 heartbeat as the server's active answer", async () => {
+    const options = {
+      claimDelayMs: 40_000,
+      heartbeat: () =>
+        Response.json(
+          { reservation: null, pollWindowSeconds: 60 },
+          { status: 201, headers: { "X-Channel-Connection-State": "active" } },
+        ),
+    };
+    const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, options);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(m.reads).toEqual([]);
+    const anyOk = mutatedStagedImport({ coordinator: [["if (response.status !== 200) {", "if (!response.ok) {"]] });
+    const control = await grantedMarketFixture(healthy, anyOk.createConnectorOperationCoordinator, options);
+    await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
+    expect(control.reads).toHaveLength(3);
   });
 });
