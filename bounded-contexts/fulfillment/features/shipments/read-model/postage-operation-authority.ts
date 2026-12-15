@@ -115,6 +115,57 @@ export async function findPostageOperationByDigest(
   return result.rows[0] ?? null;
 }
 
+/** Every operation with one of these command keys, for reading a batch's packages at once. */
+export async function findPostageOperationsByDigests(
+  db: PgQueryable,
+  input: Readonly<{
+    tenantId: string;
+    sellerAccountId: string;
+    subjectKind: PostageOperationSubjectKind;
+    keyDigests: readonly string[];
+  }>,
+) {
+  if (!input.keyDigests.length) return [];
+  const result = await db.query<PostageOperationAuthority>(
+    `SELECT ${operationColumns}
+     FROM fulfillment_postage_label_operations AS operation
+     WHERE operation.tenant_id = $1
+       AND operation.seller_account_id = $2
+       AND operation.subject_kind = $3
+       AND operation.key_digest = ANY($4::text[])
+       AND ${resolvedSubjectAuthoritySql("operation")}`,
+    [input.tenantId, input.sellerAccountId, input.subjectKind, input.keyDigests],
+  );
+  return result.rows;
+}
+
+/**
+ * A seller's purchases that still hold a subject's label target: bought, being bought, or not yet
+ * known. Each subject's authority names its tenant, so no tenant is needed to ask.
+ */
+export async function findActivePostagePurchases(
+  db: PgQueryable,
+  input: Readonly<{
+    sellerAccountId: string;
+    subjectKind: PostageOperationSubjectKind;
+    subjectIds: readonly string[];
+  }>,
+) {
+  if (!input.subjectIds.length) return [];
+  const result = await db.query<PostageOperationAuthority>(
+    `SELECT ${operationColumns}
+     FROM fulfillment_postage_label_operations AS operation
+     WHERE operation.seller_account_id = $1
+       AND operation.subject_kind = $2
+       AND operation.subject_id = ANY($3::text[])
+       AND operation.operation_kind = 'purchase-usps-label'
+       AND operation.status IN ('reserved', 'invoking', 'ambiguous', 'provider-succeeded', 'effect-applied')
+       AND ${resolvedSubjectAuthoritySql("operation")}`,
+    [input.sellerAccountId, input.subjectKind, input.subjectIds],
+  );
+  return result.rows;
+}
+
 export async function listStalePostageOperationLocators(
   db: PgQueryable,
   input: Readonly<{
@@ -330,6 +381,40 @@ export async function claimPostageOperationForFinalization(
     [operation.operation_id, operation.tenant_id, operation.lifecycle_generation, token, expiresAt, now.toISOString()],
   );
   return result.rows[0] ?? null;
+}
+
+/** Claims an operation whose outcome is unknown, to check with the provider whether it bought. */
+export async function claimAmbiguousPostageOperation(
+  db: PgQueryable,
+  operation: PostageOperationAuthority,
+  leaseMs = 60_000,
+): Promise<ClaimedPostageOperation | null> {
+  const token = randomUUID();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + leaseMs).toISOString();
+  const result = await db.query<ClaimedPostageOperation>(
+    `UPDATE fulfillment_postage_label_operations
+     SET claim_token = $4,
+         lifecycle_generation = lifecycle_generation + 1,
+         claim_expires_at = $5,
+         updated_at = $6
+     WHERE operation_id = $1 AND tenant_id = $2 AND lifecycle_generation = $3
+       AND status = 'ambiguous'
+       AND (claim_token IS NULL OR claim_expires_at <= $6)
+     RETURNING ${operationColumns}`,
+    [operation.operation_id, operation.tenant_id, operation.lifecycle_generation, token, expiresAt, now.toISOString()],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Gives up a claim without changing the operation, so the next check can claim it at once. */
+export async function releasePostageOperationClaim(db: PgQueryable, claim: ClaimedPostageOperation) {
+  await db.query(
+    `UPDATE fulfillment_postage_label_operations
+     SET claim_token = NULL, claim_expires_at = NULL, updated_at = now()
+     WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3 AND lifecycle_generation = $4`,
+    [claim.operation_id, claim.tenant_id, claim.claim_token, claim.lifecycle_generation],
+  );
 }
 
 export async function transitionPostageOperation(

@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import { publicPolicyRegistry, type PublicPolicyRegistryEntry } from "../domain/policy-registry";
 import { renderPublicPolicyPublicationContracts } from "./compile-policy-publications.mjs";
 import { computePrivacyCitedSourceDigest } from "./privacy-product-truth-inventory.mjs";
-import { privacyProductTruthBindings } from "../domain/privacy-policy-product-truth";
+import { privacyPilotEvidencedFacts, privacyProductTruthBindings } from "../domain/privacy-policy-product-truth";
+import { planPrivacyEvidenceRepin } from "./repin-privacy-evidence";
 
 const integrationsDirectory = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(integrationsDirectory, "../../..");
@@ -184,6 +185,77 @@ function withPublishedSellerArtifact(
       : entry,
   );
 }
+
+describe("pilot privacy evidence repair", () => {
+  const app = "deployables/corten-pilot/marketplace/src/app.rs";
+  const evidence = privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence);
+  const truth = readFileSync(resolve(integrationsDirectory, "../domain/privacy-policy-product-truth.ts"), "utf8");
+  const control = readFileSync(resolve(integrationsDirectory, "../domain/privacy-policy.test.ts"), "utf8");
+  const read = (path: string) => readFileSync(resolve(repoRoot, path), "utf8");
+
+  it("moves each shared template once, preserves both range offsets and updates the exact PWA control", () => {
+    const plan = planPrivacyEvidenceRepin(evidence, truth, control, (path) =>
+      path === app ? "\r\n".repeat(6) + read(path) : read(path),
+    );
+    const shifted = (lines: string) =>
+      lines
+        .split("-")
+        .map((n) => Number(n) + 6)
+        .join("-");
+    // Only the marketplace's app.rs moved; the admin's app.rs evidence stays put.
+    expect(plan.truth).toBe(
+      truth.replace(
+        /(\$\{pilotMarketplace\}\/app\.rs:)(\d+(?:-\d+)?)(?=`)/g,
+        (_, prefix, lines) => prefix + shifted(lines),
+      ),
+    );
+    expect(plan.control).toBe(control.replace(/app\\\.rs:(\d+)/, (_, line) => "app\\.rs:" + shifted(line)));
+    expect(plan.control).not.toBe(control);
+    expect(plan.changes).toHaveLength(new Set(evidence.filter(({ ref }) => ref.startsWith(app))).size + 1);
+  });
+
+  it("moves the Corten admin's evidence under its own template", () => {
+    const site = "deployables/corten-pilot/admin/src/site.rs";
+    const plan = planPrivacyEvidenceRepin(evidence, truth, control, (path) =>
+      path === site ? "\n\n" + read(path) : read(path),
+    );
+    const moved = evidence.filter(({ ref }) => ref.startsWith(site + ":"));
+    expect(moved.length).toBeGreaterThan(0);
+    expect(plan.changes).toHaveLength(moved.length);
+    expect(plan.truth).toBe(
+      truth.replace(
+        /(\$\{pilotAdmin\}\/site\.rs:)(\d+)(?:-(\d+))?(?=`)/g,
+        (_, prefix, first, last) =>
+          prefix +
+          [first, last]
+            .filter(Boolean)
+            .map((n) => Number(n) + 2)
+            .join("-"),
+      ),
+    );
+    expect(plan.control).toBe(control);
+  });
+
+  it("leaves current sources untouched", () => {
+    expect(planPrivacyEvidenceRepin(evidence, truth, control, read)).toEqual({ truth, control, changes: [] });
+  });
+
+  it("reports every missing and ambiguous token, including two occurrences on the same line", () => {
+    const missing = { ref: app + ":3", token: "absent" };
+    const duplicate = { ref: app + ":4", token: "twice" };
+    expect(() => planPrivacyEvidenceRepin([missing, duplicate], "", "", () => "twice twice")).toThrow(
+      /app\.rs:3 \(absent\): missing token\n.*app\.rs:4 \(twice\): ambiguous token/,
+    );
+  });
+
+  it("refuses to guess a new range anchor or move one outside the file", () => {
+    const unknown = { ref: app + ":3-5", token: "new range" };
+    const clipped = { ref: app + ":8-10", token: "stripe_connect(p)" };
+    expect(() => planPrivacyEvidenceRepin([unknown, clipped], "", "", () => "stripe_connect(p)\nnew range")).toThrow(
+      /unknown or invalid range anchor\n.*range outside source/,
+    );
+  });
+});
 
 describe("public policy corpus compiler", () => {
   it("emits one generated metadata module per registry document plus the stable corpus index", async () => {
@@ -708,6 +780,7 @@ describe("public policy corpus compiler", () => {
     });
     expect(readFileSync(citedModule, "utf8")).toBe(original);
     expect(stale.status).not.toBe(0);
+    expect(stale.stderr).toContain("pnpm --filter @chase-sets/public-presence run compile:public-policies --fix");
     const staleModules = `${stale.stdout}${stale.stderr}`
       .split(/\r?\n/)
       .filter((line) => line.includes("stale generated module:"))

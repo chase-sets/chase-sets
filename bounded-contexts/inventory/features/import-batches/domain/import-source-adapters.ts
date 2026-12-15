@@ -63,13 +63,20 @@ function normalizeHeader(value: string) {
     .replace(/[^a-z0-9]+/g, "");
 }
 
-function valueByHeader(row: ImportCsvRow, candidates: readonly string[] | undefined) {
+function valueByHeader(row: ImportCsvRow, candidates: readonly string[] | undefined, ebayDescriptor = false) {
   if (!candidates || candidates.length === 0) {
     return "";
   }
 
   const normalizedCandidates = new Set(candidates.map(normalizeHeader));
-  const entry = Object.entries(row.values).find(([header]) => normalizedCandidates.has(normalizeHeader(header)));
+  const entry = Object.entries(row.values).find(([header, value]) => {
+    if (ebayDescriptor && !value.trim()) return false;
+    const name =
+      ebayDescriptor && /^CDA?:/iu.test(header)
+        ? header.replace(/^CDA?:/iu, "").replace(/(?:-\s*)?\(ID:\s*\d+\)\s*$/iu, "")
+        : header;
+    return normalizedCandidates.has(normalizeHeader(name));
+  });
 
   return clean(entry?.[1]);
 }
@@ -103,7 +110,11 @@ function mappedValue(
 ) {
   const existing = values[mapping.targetKey] ?? row.values[mapping.targetKey] ?? "";
   const copied = mapping.copyFrom ? (values[mapping.copyFrom] ?? "") : "";
-  const fromHeaders = valueByHeader(row, mapping.headers);
+  const fromHeaders = valueByHeader(
+    row,
+    mapping.headers,
+    mapping.targetKey === "ebayGrader" || mapping.targetKey === "ebayCertificate",
+  );
   const fromDefault =
     mapping.defaultFromInput === "defaultStorageLocationId" ? clean(input.defaultStorageLocationId) : "";
   const fromFallback =
