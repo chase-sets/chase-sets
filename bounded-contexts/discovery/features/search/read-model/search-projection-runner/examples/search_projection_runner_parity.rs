@@ -29,7 +29,7 @@ fn endpoint<'a>(
         database_comment: Some(comment),
     })
 }
-async fn probe(data: Value) -> Option<&'static str> {
+async fn probe(data: Value) -> Option<String> {
     let marker = data.get("marker")?.as_str()?;
     if marker.len() != 64 || !marker.bytes().all(|v| v.is_ascii_hexdigit()) {
         return None;
@@ -69,6 +69,29 @@ async fn probe(data: Value) -> Option<&'static str> {
         Error::Drain => "drain unconfirmed",
         _ => "pass refused",
     };
+    // An operator's retry of one blocked stream: its outcome and counts.
+    if let Some(stream) = data.get("retry").and_then(Value::as_str) {
+        return Some(
+            match retry_fenced(ep, "native-search-recovery", aliases, stream).await {
+                Ok(None) => "contended".into(),
+                Ok(Some(Retried { retry, .. })) => {
+                    let state = match retry.state {
+                        BlockedStreamRetryState::Resolved => "resolved",
+                        BlockedStreamRetryState::AlreadyResolved => "already-resolved",
+                        BlockedStreamRetryState::StillBlocked(reason) => match reason {
+                            StillBlocked::Transient => "transient",
+                            StillBlocked::Poison => "poison",
+                            StillBlocked::Deferred => "deferred",
+                            StillBlocked::CascadeIncomplete => "cascade",
+                            StillBlocked::Deadline => "deadline",
+                        },
+                    };
+                    format!("{state} {} {}", retry.inspected, retry.applied)
+                }
+                Err(error) => refusal(error).into(),
+            },
+        );
+    }
     // One leased step of the group's native reset and replay, by its step name;
     // `rebuild` asks for an operator's rebuild instead.
     if data.get("recover").and_then(Value::as_bool) == Some(true) {
@@ -87,22 +110,26 @@ async fn probe(data: Value) -> Option<&'static str> {
                     Recovery::Completed { .. } => "completed",
                 },
                 Err(error) => refusal(error),
-            },
+            }
+            .into(),
         );
     }
-    Some(match run_once(ep, "search-native", aliases).await {
-        Ok(Receipt::Contended) => "contended",
-        Ok(Receipt::Applied {
-            checkpoint,
-            processed,
-        }) if Some(checkpoint) == data["checkpoint"].as_i64()
-            && Some(processed) == data["processed"].as_u64() =>
-        {
-            "matched"
+    Some(
+        match run_once(ep, "search-native", aliases).await {
+            Ok(Receipt::Contended) => "contended",
+            Ok(Receipt::Applied {
+                checkpoint,
+                processed,
+            }) if Some(checkpoint) == data["checkpoint"].as_i64()
+                && Some(processed) == data["processed"].as_u64() =>
+            {
+                "matched"
+            }
+            Ok(_) => "mismatch",
+            Err(error) => refusal(error),
         }
-        Ok(_) => "mismatch",
-        Err(error) => refusal(error),
-    })
+        .into(),
+    )
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
@@ -111,10 +138,10 @@ async fn main() -> io::Result<()> {
     let receipt = if input.len() <= 16384
         && let Ok(v) = serde_json::from_slice(&input)
     {
-        probe(v).await.unwrap_or("fixture refused")
+        probe(v).await.unwrap_or_else(|| "fixture refused".into())
     } else {
-        "fixture refused"
+        "fixture refused".into()
     };
-    serde_json::to_writer(io::stdout().lock(), receipt)?;
+    serde_json::to_writer(io::stdout().lock(), &receipt)?;
     io::stdout().lock().write_all(b"\n")
 }
