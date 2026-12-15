@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import ts from "@chase-sets/typescript-compiler-api";
 import { describe, expect, it } from "vitest";
 
 const scanRoots = ["bounded-contexts", "contracts", "deployables", "infrastructure", "packages", "scripts"];
@@ -60,23 +61,42 @@ describe("platform work-signal primitive guardrail", () => {
   });
 
   // LISTEN on a PgBouncer transaction pool loses notifications and pins a server backend (#12534).
-  it("checks the transaction-pooled marker before every LISTEN and marks pooled URLs where pools are built", () => {
-    const listenFiles = collectWorkSignalPrimitiveFiles().filter((file) =>
-      listenQueryPattern.test(readFileSync(path.resolve(file), "utf8")),
-    );
-    expect(listenFiles.length).toBeGreaterThan(0);
+  it("keeps the exact inventory of LISTEN sites, each owner checking the transaction-pooled marker", () => {
+    const sources = collectSourceFiles().map((file) => ({ file, content: readFileSync(path.resolve(file), "utf8") }));
 
-    for (const file of listenFiles) {
-      const content = readFileSync(path.resolve(file), "utf8");
-      const guard = content.search(/\bisTransactionPooledPgPool\s*\(/);
-      expect(guard, `${file} issues LISTEN without checking isTransactionPooledPgPool`).toBeGreaterThanOrEqual(0);
-      expect(guard, `${file} must check isTransactionPooledPgPool before its first LISTEN`).toBeLessThan(
-        content.search(listenQueryPattern),
-      );
-    }
+    expect(findListenSiteViolations(sources)).toEqual([]);
 
     const pool = readFileSync(path.resolve("infrastructure/event-core-postgres/pool.ts"), "utf8");
     expect(pool).toMatch(/isTransactionPooledDatabaseUrl\(connectionString\)\) markTransactionPooledPgPool\(pool\)/);
+  });
+
+  it("reports a second LISTEN in an approved owner, a new owner and an unguarded owner", () => {
+    const relayFile = "infrastructure/platform-runtime/projection-wake-relay.ts";
+    const relay = readFileSync(path.resolve(relayFile), "utf8");
+    const composite = {
+      file: "infrastructure/platform-runtime/work-signal-composite.ts",
+      content: readFileSync(path.resolve("infrastructure/platform-runtime/work-signal-composite.ts"), "utf8"),
+    };
+
+    expect(
+      findListenSiteViolations([
+        composite,
+        { file: relayFile, content: `${relay}\nawait pool.query("LISTEN review_probe");\n` },
+      ]),
+    ).toEqual([`${relayFile}: 2 LISTEN sites, approved 1`]);
+    expect(
+      findListenSiteViolations([
+        composite,
+        { file: relayFile, content: relay },
+        { file: "infrastructure/platform-runtime/probe.ts", content: "await db.query(`listen ${channel}`);" },
+      ]),
+    ).toEqual(["infrastructure/platform-runtime/probe.ts: 1 LISTEN sites, approved 0"]);
+    expect(
+      findListenSiteViolations([
+        composite,
+        { file: relayFile, content: relay.replaceAll("isTransactionPooledPgPool(", "isDirectPool(") },
+      ]),
+    ).toEqual([`${relayFile}: issues LISTEN without checking isTransactionPooledPgPool`]);
   });
 
   it("gives the API and worker control planes the direct work-signal pool for projection-operation LISTEN", () => {
@@ -116,7 +136,65 @@ function collectWorkSignalPrimitiveFiles() {
     .sort();
 }
 
-const listenQueryPattern = /\bquery\s*\(\s*(?:`|"|')\s*LISTEN\b/;
+// Every literal LISTEN statement, by owner. A new site, or another one in an approved owner, must be added here
+// with a transaction-pooled marker check in front of it.
+const approvedListenSiteCounts = {
+  "infrastructure/platform-runtime/projection-wake-relay.ts": 1,
+  "infrastructure/platform-runtime/work-signal-composite.ts": 1,
+};
+
+function collectSourceFiles() {
+  const files = [];
+  for (const root of scanRoots) {
+    walk(root, files);
+  }
+  return files.sort();
+}
+
+function findListenSiteViolations(sources) {
+  const violations = [];
+  const seen = new Set();
+
+  for (const { file, content } of sources) {
+    const count = countListenLiterals(file, content);
+    const approved = approvedListenSiteCounts[file] ?? 0;
+    if (count > 0 || approved > 0) seen.add(file);
+    if (count !== approved) {
+      violations.push(`${file}: ${count} LISTEN sites, approved ${approved}`);
+    } else if (count > 0 && !/\bisTransactionPooledPgPool\s*\(/.test(content)) {
+      violations.push(`${file}: issues LISTEN without checking isTransactionPooledPgPool`);
+    }
+  }
+  for (const file of Object.keys(approvedListenSiteCounts)) {
+    if (!seen.has(file)) violations.push(`${file}: approved LISTEN owner is missing`);
+  }
+
+  return violations;
+}
+
+// Counts string and template literals whose SQL starts with LISTEN and a channel (any case), so a statement built in
+// a variable or a template still counts. UNLISTEN and a bare "listen" argument (the Stripe CLI) do not.
+function countListenLiterals(file, content) {
+  if (!/[`"']\s*listen\s/i.test(content)) {
+    return 0;
+  }
+
+  let count = 0;
+  const visit = (node) => {
+    const text =
+      ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
+        ? node.text
+        : ts.isTemplateExpression(node)
+          ? node.head.text
+          : null;
+    if (text !== null && /^\s*LISTEN\s/i.test(text)) {
+      count += 1;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, content, ts.ScriptTarget.Latest, false));
+  return count;
+}
 
 function containsWorkSignalPrimitive(content) {
   return workSignalPrimitivePatterns.some((pattern) => pattern.test(content));

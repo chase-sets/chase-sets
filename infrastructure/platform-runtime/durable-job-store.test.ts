@@ -1,4 +1,4 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, getEventListeners } from "node:events";
 import { readFileSync } from "node:fs";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -668,6 +668,41 @@ describe("durable job store", () => {
     await store.stop?.();
   });
 
+  it.each([
+    ["a transaction-pooled pool", () => pooledJobPool()],
+    ["a query-only queryable", () => ({ query: async () => ({ rows: [], rowCount: 0 }) })],
+  ])("retains no abort listeners across repeated waits on one request signal from %s (#12534)", async (_name, db) => {
+    const store = createPostgresDurableJobStore(db() as never, {
+      jobsTable: "pricing_bulk_reprice_jobs",
+      eventsTable: "pricing_bulk_reprice_job_events",
+    });
+    const request = new AbortController();
+
+    for (let wait = 0; wait < 3; wait += 1) {
+      await store.waitForEvents({ jobId: "job_1", signal: request.signal, timeoutMs: 100 });
+    }
+
+    expect(getEventListeners(request.signal, "abort")).toHaveLength(0);
+    await store.stop?.();
+  });
+
+  it("resolves an in-flight pooled event wait promptly when the store stops (#12534)", async () => {
+    const store = createPostgresDurableJobStore(pooledJobPool(), {
+      jobsTable: "pricing_bulk_reprice_jobs",
+      eventsTable: "pricing_bulk_reprice_job_events",
+    });
+    let settled = false;
+    const wait = store.waitForEvents({ jobId: "job_1", timeoutMs: 60_000 }).then(() => {
+      settled = true;
+    });
+
+    await store.stop?.();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(settled).toBe(true);
+    await wait;
+  });
+
   it("uses the configured notification waiter pool for event waits", async () => {
     const queryPoolClient = createJobNotificationClient();
     const waiterPoolClient = createJobNotificationClient();
@@ -944,4 +979,13 @@ function createJobNotificationClient() {
       released = true;
     },
   });
+}
+
+function pooledJobPool(): PgTransactionalPool {
+  return markTransactionPooledPgPool({
+    query: async () => ({ rows: [], rowCount: 0 }),
+    connect: async () => {
+      throw new Error("a transaction-pooled pool must not be checked out for LISTEN");
+    },
+  }) as unknown as PgTransactionalPool;
 }
