@@ -151,7 +151,11 @@ test("extension-deterministic-build-and-thin-root", () => {
     background: { service_worker: "background.js", type: "module" },
     permissions: ["identity", "storage", "alarms"],
     host_permissions: [`${platform.origin}/*`, "https://store.tcgplayer.com/*"],
-    optional_host_permissions: ["https://order-management-api.tcgplayer.com/*", "https://sp-api.tcgplayer.com/*"],
+    optional_host_permissions: [
+      "https://mp-search-api.tcgplayer.com/*",
+      "https://order-management-api.tcgplayer.com/*",
+      "https://sp-api.tcgplayer.com/*",
+    ],
     action: { default_title: "unpaired" },
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'none'" },
   });
