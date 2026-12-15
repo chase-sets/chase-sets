@@ -10912,6 +10912,8 @@ export const englishTranslations = {
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.orders": "From your orders",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.save": "Save shipping terms",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.stale": "Your pricing settings changed. Review the latest terms and try again.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.suggested": "{status}, your orders suggest {threshold}",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.suggestion": "Your orders of {threshold} or more cost about {step} more each to ship. Turn this on to price one cent below it when that earns more.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.threshold": "Shipping threshold ({currency})",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.title": "Pricing near a shipping threshold · {summary}",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.unavailable": "We couldn't load your order shipping costs. Your saved settings still apply.",

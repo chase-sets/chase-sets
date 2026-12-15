@@ -1388,7 +1388,15 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                 })
                 .to_string(),
             None if active.multiple => status.to_owned(),
-            None => t.detail_shipping_none().to_owned(),
+            None => match active.suggested_threshold.as_deref() {
+                Some(amount) => t
+                    .detail_shipping_suggested(crate::text::repricing_msg::DetailShippingSuggested {
+                        status: t.detail_shipping_off(),
+                        threshold: &money(t, amount, Some(&active.currency_code)),
+                    })
+                    .to_string(),
+                None => t.detail_shipping_none().to_owned(),
+            },
         };
         let draft = screen.shipping_refusal.as_ref().filter(|(terms, _)| terms.rule_index == index);
         Some((summary, draft.map_or(active, |(terms, _)| terms), draft.map(|(_, reason)| reason)))
@@ -1501,6 +1509,14 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                 <summary>{t.detail_shipping_title(&summary)}</summary>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
                                 if !terms.multiple {
+                                    if let (Some(threshold), Some(step)) = (&terms.suggested_threshold, &terms.suggested_step) {
+                                        <p class={Strong}>
+                                            {t.detail_shipping_suggestion(crate::text::repricing_msg::DetailShippingSuggestion {
+                                                threshold: &money(t,threshold,Some(&terms.currency_code)),
+                                                step: &money(t,step,Some(&terms.currency_code)),
+                                            })}
+                                        </p>
+                                    }
                                     if let (Some(needed), Some(minimum), Some(maximum)) = (terms.nearby_sales_needed, &terms.nearby_minimum, &terms.nearby_maximum) {
                                         <p class={Strong}>
                                             {t.detail_shipping_nearby(crate::text::repricing_msg::DetailShippingNearby {
@@ -1563,7 +1579,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                         min="0.02"
                                                         step="0.01"
                                                         inputmode="decimal"
-                                                        value={terms.threshold.as_deref().unwrap_or_default()}
+                                                        value={terms.threshold.as_deref().filter(|v| !v.is_empty()).or(terms.suggested_threshold.as_deref()).unwrap_or_default()}
                                                         required
                                                     >
                                                 </label>

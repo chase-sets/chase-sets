@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { netShipping, shippingBands, type ShippingOrder } from "./net-shipping";
+import { netShipping, shippingBands, suggestedShippingThreshold, type ShippingOrder } from "./net-shipping";
 
 const shipmentId = "shipment";
 const sample: ShippingOrder = {
@@ -113,5 +113,50 @@ describe("seller postage evidence", () => {
     expect(shippingBands([...lower, ...upper.slice(1)], 500)).toEqual({ below: 20, above: 19, netCostCents: null });
     expect(shippingBands([...lower.slice(1), ...upper], 500).netCostCents).toBeNull();
     expect(shippingBands([...lower, ...upper], 500)).toEqual({ below: 20, above: 20, netCostCents: [-21, 121] });
+  });
+
+  describe("a suggested threshold from the seller's own orders", () => {
+    // Orders spread evenly from `from` to `to` cents, each costing `cost` plus a little noise.
+    const orders = (count: number, from: number, to: number, cost: (subtotal: number) => number) =>
+      Array.from({ length: count }, (_, i) => {
+        const subtotal = Math.round(from + ((to - from) * i) / Math.max(count - 1, 1));
+        return { subtotal, netCents: cost(subtotal) + ((i % 3) - 1) * 4 };
+      });
+    const letterUnderFive = (subtotal: number) => (subtotal < 500 ? -10 : 95);
+
+    it("finds where a letter becomes a tracked parcel and says how much more it costs", () => {
+      const history = orders(200, 150, 1_500, letterUnderFive);
+      expect(suggestedShippingThreshold(history)).toMatchObject({ thresholdCents: 500, stepCents: 105 });
+      // The seller's own step, wherever it is: not a universal $5.
+      const twenty = orders(200, 600, 6_000, (subtotal) => (subtotal < 2_000 ? 40 : 410));
+      expect(suggestedShippingThreshold(twenty)).toMatchObject({ thresholdCents: 2_000, stepCents: 370 });
+    });
+
+    it("needs enough orders on both sides of the step", () => {
+      const below = orders(20, 250, 499, letterUnderFive);
+      const above = orders(20, 500, 1_000, letterUnderFive);
+      expect(suggestedShippingThreshold([...below, ...above])).toMatchObject({
+        thresholdCents: 500,
+        below: 20,
+        above: 20,
+      });
+      expect(suggestedShippingThreshold([...below.slice(1), ...above])).toBeNull();
+      expect(suggestedShippingThreshold([...below, ...above.slice(1)])).toBeNull();
+      expect(suggestedShippingThreshold([])).toBeNull();
+    });
+
+    it("suggests nothing for a flat cost, a step too small to matter, or noise", () => {
+      expect(suggestedShippingThreshold(orders(200, 150, 1_500, () => 60))).toBeNull();
+      expect(suggestedShippingThreshold(orders(200, 150, 1_500, (subtotal) => (subtotal < 500 ? 0 : 20)))).toBeNull();
+      // A large but inconsistent difference is not a step the seller's terms explain.
+      const noisy = orders(200, 150, 1_500, (subtotal) => (subtotal % 7 < 3 ? -400 : 400));
+      expect(suggestedShippingThreshold(noisy)).toBeNull();
+    });
+
+    it("ignores a cost that falls at a threshold and orders above the scanned range", () => {
+      expect(suggestedShippingThreshold(orders(200, 150, 1_500, (subtotal) => (subtotal < 500 ? 95 : -10)))).toBeNull();
+      const large = orders(200, 150_000, 400_000, (subtotal) => (subtotal < 200_000 ? 0 : 900));
+      expect(suggestedShippingThreshold(large)).toBeNull();
+    });
   });
 });

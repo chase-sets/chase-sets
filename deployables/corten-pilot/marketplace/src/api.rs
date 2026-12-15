@@ -7689,6 +7689,10 @@ pub struct ShippingTerms {
     pub observed_orders: Option<u64>,
     pub observed_below: Option<String>,
     pub observed_above: Option<String>,
+    /// With no threshold yet: where the seller's own orders' shipping cost steps up, and by how
+    /// much per order.
+    pub suggested_threshold: Option<String>,
+    pub suggested_step: Option<String>,
 }
 
 /// A rule: the conditions a listing must meet, and how it is priced (`RepricingRule`). The first

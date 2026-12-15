@@ -7,19 +7,23 @@ import {
 import { z } from "zod";
 import type { RepricingPolicyState, RepricingRule, ReviseRepricingPolicyCommand } from "../domain/domain";
 import { PolicyControlValidationError } from "./runtime";
-import { shippingBands } from "../../market-trades/domain/net-shipping";
+import { shippingBands, suggestedShippingThreshold } from "../../market-trades/domain/net-shipping";
 import { nearbyShippingSamples } from "../domain/guardrails/shipping-threshold-snap";
 import type { ShippingCoverage } from "../../market-trades/read-model/shipping-evidence";
 
 const shipping = (rule: RepricingRule) =>
   rule.directive.guardrails?.find((entry) => entry.kind === "shipping-threshold-snap");
 
+// Orders are read for a rule with one threshold, to learn its costs, and for a rule with none
+// yet, to suggest one from where the seller's own shipping cost steps up.
 export function shippingCurrencies(policy: RepricingPolicyState) {
   return [
     ...new Set(
       policy.rules.flatMap((rule) => {
         const guard = shipping(rule);
-        return rule.directive.currencyCode && guard?.thresholdsCents.length === 1 ? [rule.directive.currencyCode] : [];
+        return rule.directive.currencyCode && (!guard || guard.thresholdsCents.length === 1)
+          ? [rule.directive.currencyCode]
+          : [];
       }),
     ),
   ];
@@ -35,7 +39,9 @@ export function shippingTerms(
     if (!currencyCode) return [];
     const guard = shipping(rule);
     const multiple = !!guard && (guard.thresholdsCents === "founder-usd" || guard.thresholdsCents.length > 1);
-    const evidence = guard && !multiple ? coverage?.(currencyCode) : undefined;
+    const read = multiple ? undefined : coverage?.(currencyCode);
+    const evidence = guard ? read : undefined;
+    const suggestion = !guard && read ? suggestedShippingThreshold(read.observations) : null;
     const estimates =
       !multiple && guard && evidence ? shippingBands(evidence.observations, Number(guard.thresholdsCents[0])) : null;
     const manual = guard && !guard.costSource;
@@ -64,6 +70,12 @@ export function shippingTerms(
                     nearbySalesNeeded: needed,
                     nearbyMinimum: centsToMoneyAmount(nearby.minimum),
                     nearbyMaximum: centsToMoneyAmount(nearby.maximum),
+                  }
+                : {}),
+              ...(suggestion
+                ? {
+                    suggestedThreshold: centsToMoneyAmount(suggestion.thresholdCents),
+                    suggestedStep: centsToSignedMoneyAmount(suggestion.stepCents),
                   }
                 : {}),
               eligibleOrders: evidence?.eligibleOrders,

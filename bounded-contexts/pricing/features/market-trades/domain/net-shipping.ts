@@ -141,19 +141,68 @@ export function netShipping(order: ShippingOrder, seller: string, currency: stri
 }
 
 export type ShippingObservation = NonNullable<ReturnType<typeof netShipping>>;
-export function shippingBands(
-  observations: readonly Pick<ShippingObservation, "subtotal" | "netCents">[],
-  threshold: number,
-) {
+type Observed = Pick<ShippingObservation, "subtotal" | "netCents">;
+
+// The mean net cost in whole cents, keeping its sign.
+function meanCents(orders: readonly Observed[]) {
+  const total = orders.reduce((sum, order) => sum + BigInt(order.netCents), 0n);
+  return Math.sign(Number(total)) * Number(roundRational(total < 0n ? -total : total, orders.length, "nearest"));
+}
+
+export function shippingBands(observations: readonly Observed[], threshold: number) {
   const below = observations.filter((order) => order.subtotal < threshold);
   const above = observations.filter((order) => order.subtotal >= threshold);
-  const mean = (orders: typeof observations) => {
-    const total = orders.reduce((sum, order) => sum + BigInt(order.netCents), 0n);
-    return Math.sign(Number(total)) * Number(roundRational(total < 0n ? -total : total, orders.length, "nearest"));
-  };
   return {
     below: below.length,
     above: above.length,
-    netCostCents: below.length >= 20 && above.length >= 20 ? [mean(below), mean(above)] : null,
+    netCostCents: below.length >= 20 && above.length >= 20 ? [meanCents(below), meanCents(above)] : null,
+  };
+}
+
+/** The largest order subtotal scanned for a suggested threshold: 1,000 in the currency's units. */
+const suggestionCeilingCents = 100_000;
+
+/**
+ * The whole-currency subtotal where the seller's own net shipping cost per order steps up most
+ * clearly, or null when no step stands out. Each candidate compares orders from half the
+ * threshold up to it with orders from it up to twice it, the same window the snap guardrail
+ * reads nearby sales from. A step must rest on `minimum` orders on each side, be at least
+ * `minimumStepCents`, and be at least three standard errors, so noise and a smooth rise in
+ * cost with order value suggest nothing. The clearest step wins; ties keep the larger step,
+ * then the lower threshold.
+ */
+export function suggestedShippingThreshold(observations: readonly Observed[], minimum = 20, minimumStepCents = 25) {
+  const orders = observations.filter(
+    (order) => Number.isSafeInteger(order.subtotal) && order.subtotal > 0 && Number.isSafeInteger(order.netCents),
+  );
+  const highest = Math.min(
+    orders.reduce((max, order) => Math.max(max, order.subtotal), 0),
+    suggestionCeilingCents,
+  );
+  const spread = (side: readonly Observed[], mean: number) =>
+    side.reduce((sum, order) => sum + (order.netCents - mean) ** 2, 0) / (side.length - 1) / side.length;
+  let best: { thresholdCents: number; step: number; score: number; below: Observed[]; above: Observed[] } | null = null;
+  for (let threshold = 100; threshold <= highest; threshold += 100) {
+    const low = Math.ceil(threshold / 2);
+    const below = orders.filter((order) => order.subtotal >= low && order.subtotal < threshold);
+    const above = orders.filter((order) => order.subtotal >= threshold && order.subtotal <= threshold * 2);
+    if (below.length < minimum || above.length < minimum) continue;
+    const [belowMean, aboveMean] = [below, above].map(
+      (side) => side.reduce((sum, order) => sum + order.netCents, 0) / side.length,
+    ) as [number, number];
+    const step = aboveMean - belowMean;
+    const error = Math.sqrt(spread(below, belowMean) + spread(above, aboveMean));
+    if (step < minimumStepCents || step < 3 * error) continue;
+    const score = error === 0 ? Number.POSITIVE_INFINITY : step / error;
+    if (!best || score > best.score || (score === best.score && step > best.step))
+      best = { thresholdCents: threshold, step, score, below, above };
+  }
+  if (!best) return null;
+  const { thresholdCents, below, above } = best;
+  return {
+    thresholdCents,
+    stepCents: meanCents(above) - meanCents(below),
+    below: below.length,
+    above: above.length,
   };
 }
