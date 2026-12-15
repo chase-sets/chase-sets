@@ -107,13 +107,12 @@ function reviewApi() {
       });
     if (req.method === "GET" && url.pathname === root + "/items") {
       if (url.searchParams.get("group") === "awaiting-form") {
-        // The first page starts a look; the list has one page, so a look continued past it is none.
-        const continued = url.searchParams.get("look");
-        if (url.searchParams.has("cursor"))
-          return json({ items: [], nextCursor: null, look: continued && looks.has(continued) ? continued : null });
-        const look = randomUUID();
+        // The API finds the seller's look itself; the list has one page, so its first page completes it.
+        expect(url.searchParams.has("look")).toBe(false);
+        if (url.searchParams.has("cursor")) return json({ items: [], nextCursor: null, look: null });
+        const look = [...looks][0] ?? randomUUID();
         looks.add(look);
-        return json({ items: awaiting(), nextCursor: null, look });
+        return json({ items: awaiting(), nextCursor: null, look, lookComplete: true });
       }
       if (url.searchParams.get("group") === "excluded")
         return json({
@@ -237,9 +236,9 @@ async function answerRawCardsInOneTap(page: Page) {
       { path: root + "/tcgplayer/form", body: { assertion: "all-raw", revision: 4, look: null } },
     ]);
     // Listings Chase Sets can't link stay folded until asked for, in the seller's words.
-    await expect(page.getByText("This printing isn't in the Chase Sets catalog for this card yet.")).toHaveCount(0);
+    await expect(page.getByText("This printing isn't in the Chase Sets catalog for this item yet.")).toHaveCount(0);
     await page.getByRole("link", { name: "Show listings we can't link yet (1)" }).click();
-    await expect(page.getByText("This printing isn't in the Chase Sets catalog for this card yet.")).toBeVisible();
+    await expect(page.getByText("This printing isn't in the Chase Sets catalog for this item yet.")).toBeVisible();
     await expect(page.getByText("printing-not-in-catalog")).toHaveCount(0);
   });
 }

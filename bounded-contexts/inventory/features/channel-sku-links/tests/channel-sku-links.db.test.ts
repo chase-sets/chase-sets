@@ -576,7 +576,6 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           actorId,
           limit,
           cursor: page.nextCursor,
-          look: page.look ?? null,
         });
         shown.push(...page.items.map((item) => item.skuId));
       }
@@ -787,8 +786,9 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           revision: 2,
           look: look ?? null,
         });
-      // Without a look nothing is confirmed.
+      // Without a look nothing is confirmed, and an id that is not a look is none.
       expect(await confirm("usr_1", null)).toEqual({ kind: "refused", reason: "unseen" });
+      expect(await confirm("usr_1", "not-a-look")).toEqual({ kind: "refused", reason: "unseen" });
       // A first manager looks through the list a page at a time.
       const first = await lookThrough(service, "usr_1", 1);
       expect(first.shown).toEqual(skus);
@@ -800,7 +800,6 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         actorId: "usr_2",
         limit: 1,
         cursor: "7002002",
-        look: first.look,
       });
       expect(lastPage.items.map((item) => item.skuId)).toEqual(["7002003"]);
       expect(lastPage.look).toBeNull();
@@ -818,7 +817,6 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         actorId: "usr_2",
         limit: 1,
         cursor: "7002002",
-        look: started.look,
       });
       expect(skipped.look).toBeNull();
       expect(await confirm("usr_2", started.look)).toEqual({ kind: "refused", reason: "unseen" });
@@ -852,7 +850,9 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       });
       const looked = await lookThrough(service, "usr_1", 20);
       expect(looked.shown).toContain("7002004");
-      // The first manager's earlier look is replaced by their new one; the new one, complete, confirms.
+      // Reading the list from its first page again adds to the first manager's look rather than
+      // replacing it; it now shows 7002004 too, and confirms what it showed.
+      expect(looked.look).toBe(first.look);
       await service.noteListedSkus({
         accountId: "acc_seller",
         connectionId: "conn_1",
@@ -873,7 +873,6 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           },
         ],
       });
-      expect(await confirm("usr_1", first.look)).toEqual({ kind: "refused", reason: "unseen" });
       expect(await confirm("usr_1", looked.look)).toEqual({ kind: "saved", revision: 3, moved: 5 });
       // What the look showed is raw; 7002005, held after it, waits in Needs you by itself.
       expect(
@@ -964,6 +963,124 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         expect(review.needsYou.items.map((item) => [item.skuId, item.reason])).toEqual([["7002001", "choose-form"]]);
       },
     );
+
+    it("keeps a reviewer's progress when they read a page again or reload the first, until the look expires", async () => {
+      const service = links();
+      await listAndEnrich(service);
+      await service.setFormAssertion({
+        accountId: "acc_seller",
+        actorId: "usr_1",
+        assertion: "some-graded",
+        revision: 0,
+      });
+      const read = (cursor: string | null) =>
+        service.readReviewItems({
+          accountId: "acc_seller",
+          group: "awaiting-form",
+          actorId: "usr_1",
+          limit: 1,
+          cursor,
+        });
+      const first = await read(null);
+      expect(first).toMatchObject({ nextCursor: "7002001", lookComplete: false });
+      // A hover or Back reads the first page again, then the seller pages on: the same look throughout.
+      // (A page size that divides the list ends with an empty page, which reaches the end.)
+      for (const cursor of [null, "7002001", null, "7002001", "7002002", "7002003"]) {
+        const page = await read(cursor);
+        expect(page.look).toBe(first.look);
+        expect(page.lookComplete).toBe(cursor === "7002003");
+      }
+      // Reloading the review from its first page after reaching the end keeps the look complete.
+      expect(await read(null)).toMatchObject({ look: first.look, lookComplete: true });
+      expect(await read("7002001")).toMatchObject({ look: first.look, lookComplete: true });
+
+      // A day after its last page the look has expired: it confirms nothing, and the first page starts a new one.
+      clock += 25 * 60 * 60 * 1000;
+      const confirm = (look: string | null | undefined) =>
+        service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "raw-except-marked",
+          revision: 2,
+          look: look ?? null,
+        });
+      expect(await confirm(first.look)).toEqual({ kind: "refused", reason: "unseen" });
+      expect(await read("7002001")).toMatchObject({ look: null });
+      const again = await lookThrough(service, "usr_1", 1);
+      expect(again.look).not.toBe(first.look);
+      expect(
+        Number(
+          (await pools.inventory.query("SELECT count(*) AS n FROM inventory_channel_sku_review_looks")).rows[0]!.n,
+        ),
+      ).toBe(1);
+      expect(await confirm(again.look)).toEqual({ kind: "saved", revision: 3, moved: 3 });
+    });
+
+    it("includes a set-aside listing again only under the statement as it commits, never stranding it", async () => {
+      const service = links();
+      await listAndEnrich(service);
+      await service.setFormAssertion({
+        accountId: "acc_seller",
+        actorId: "usr_1",
+        assertion: "some-graded",
+        revision: 0,
+      });
+      const [aside] = (await service.readReviewItems({ accountId: "acc_seller", group: "awaiting-form" })).items;
+      await service.setIgnored({
+        accountId: "acc_seller",
+        skuId: aside!.skuId,
+        revision: aside!.revision,
+        ignored: true,
+      });
+      const { revision } = (
+        await pools.inventory.query<{ revision: string }>(
+          "SELECT revision FROM inventory_channel_sku_links WHERE account_id = 'acc_seller' AND sku_id = $1",
+          [aside!.skuId],
+        )
+      ).rows[0]!;
+      // A raw statement is being made while the seller includes the listing again: the inclusion
+      // waits for it and then asks about the listing by itself, rather than leaving it on a question
+      // that was already answered.
+      const client = await pools.inventory.connect();
+      let including: Promise<unknown> | null = null;
+      let settled = false;
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `SELECT 1 FROM inventory_channel_sku_form_assertions WHERE account_id = 'acc_seller' FOR UPDATE`,
+        );
+        including = service.setIgnored({
+          accountId: "acc_seller",
+          skuId: aside!.skuId,
+          revision: Number(revision),
+          ignored: false,
+        });
+        void including.then(
+          () => (settled = true),
+          () => (settled = true),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(settled).toBe(false);
+        await client.query(
+          `UPDATE inventory_channel_sku_form_assertions
+           SET assertion = 'all-raw', asserted_at = $1, asserted_by = 'usr_2', revision = revision + 1
+           WHERE account_id = 'acc_seller'`,
+          [now()],
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+      expect(await including!).toMatchObject({ kind: "saved", ignored: false });
+      expect(await linkRow(aside!.skuId)).toMatchObject({
+        state: "needs-you",
+        reason: "choose-form",
+        raw_candidate: null,
+      });
+    });
 
     it("lets the seller mark the slabs and then confirm the rest are raw in one step", async () => {
       const service = links();

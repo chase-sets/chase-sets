@@ -18,7 +18,6 @@ import {
   type ChannelSkuResolution,
 } from "../domain/resolution";
 import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
-import { continuesChannelSkuReviewLook } from "../domain/review-look";
 import {
   claimDueChannelSkuLinks,
   countChannelSkuLinks,
@@ -26,10 +25,8 @@ import {
   holdsGradedChannelSkuUnit,
   listChannelSkuLinks,
   openChannelSkuLinks,
-  continueChannelSkuReviewLook,
   readChannelSkuFormAssertion,
-  readChannelSkuReviewLook,
-  startChannelSkuReviewLook,
+  recordChannelSkuReviewLookPage,
   readChannelSkuLink,
   readMatchedChannelSkuLinks,
   setChannelSkuFormAssertion,
@@ -99,11 +96,16 @@ export type ChannelSkuFormStatement = Readonly<{
   revision: number;
   awaiting: number;
 }>;
-/** A page of one review list. `look` is the reviewer's look through the awaiting list, when this page continues it. */
+/**
+ * A page of one review list. On the awaiting list, `look` is the reviewer's look this page was
+ * recorded in (null when it continues none), and `lookComplete` whether that look has now shown
+ * them every page, which "the rest are raw" needs.
+ */
 export type ChannelSkuReviewPage = Readonly<{
   items: readonly ChannelSkuReviewItem[];
   nextCursor: string | null;
   look?: string | null;
+  lookComplete?: boolean;
 }>;
 
 export type ChannelSkuReview = Readonly<{
@@ -271,10 +273,11 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
   }
 
   /**
-   * A page of one review list. For the listings held on the form question, a reviewer's page also
-   * records what they were shown in their look (`domain/review-look.ts`): the first page starts
-   * one, and the next page (or the latest again) continues it. `look` is null when the page does
-   * not continue the reviewer's own look in order, so they start again from the first page.
+   * A page of one review list. For the listings held on the form question, a reviewer's page is
+   * also recorded in their look (`domain/review-look.ts`): the first page starts it or adds to it,
+   * and a page after a listing it already showed them adds to it, so paging, Back and reading a page
+   * again never cost them their progress. `look` is null when the page continues nothing (another
+   * reviewer's link, or a page skipped ahead to), so they start again from the first page.
    */
   async function readReviewItems(
     input: Readonly<{
@@ -284,14 +287,11 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       limit?: number;
       /** The reviewer, for the awaiting list's look; none, and no look is kept. */
       actorId?: string | null;
-      look?: string | null;
     }>,
   ): Promise<ChannelSkuReviewPage> {
     const limit = Math.min(Math.max(Math.trunc(input.limit ?? 20), 1), MAX_PAGE);
     const after = input.cursor ?? null;
     if (after !== null && !SKU_ID.test(after)) invalid("Channel SKU review cursor is invalid.");
-    const lookId = input.look ?? null;
-    if (lookId !== null && !LOOK_ID.test(lookId)) invalid("Channel SKU review look is invalid.");
     // Read before the page: a statement changed in between makes the look stale, never wider.
     const statement =
       input.group === "awaiting-form" && input.actorId
@@ -301,26 +301,17 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     const items = await Promise.all(rows.map(reviewItem));
     const nextCursor = rows.length === limit ? rows[rows.length - 1]!.skuId : null;
     if (!statement || !input.actorId) return { items, nextCursor };
-    const seen = Object.fromEntries(rows.map((row) => [row.skuId, row.revision]));
-    const scope = {
-      accountId: input.accountId,
-      actorId: input.actorId,
-      assertionRevision: Math.max(statement.revision, 1),
-    };
-    const at = now();
-    if (after === null) {
-      const started = randomUUID();
-      await startChannelSkuReviewLook(deps.db, { ...scope, lookId: started, seen, nextCursor, now: at });
-      return { items, nextCursor, look: started };
-    }
-    const current = lookId
-      ? await readChannelSkuReviewLook(deps.db, { accountId: input.accountId, lookId, now: at })
-      : null;
-    const continued =
-      current !== null &&
-      continuesChannelSkuReviewLook(current, scope, after) &&
-      (await continueChannelSkuReviewLook(deps.db, { look: current, cursor: after, seen, nextCursor, now: at }));
-    return { items, nextCursor, look: continued ? current.lookId : null };
+    const look = await recordChannelSkuReviewLookPage(deps.db, {
+      scope: {
+        accountId: input.accountId,
+        actorId: input.actorId,
+        assertionRevision: Math.max(statement.revision, 1),
+      },
+      page: { cursor: after, seen: Object.fromEntries(rows.map((row) => [row.skuId, row.revision])), nextCursor },
+      lookId: randomUUID(),
+      now: now(),
+    });
+    return { items, nextCursor, look: look?.lookId ?? null, lookComplete: look !== null && look.nextCursor === null };
   }
 
   return {
@@ -537,8 +528,8 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         return { kind: "refused", reason: "invalid" } as const;
       if (!Number.isSafeInteger(input.revision) || input.revision < 0)
         return { kind: "refused", reason: "invalid" } as const;
-      const lookId = input.look ?? null;
-      if (lookId !== null && !LOOK_ID.test(lookId)) return { kind: "refused", reason: "invalid" } as const;
+      // A look id that is not one names no look: "the rest are raw" is then refused as unseen.
+      const lookId = input.look && LOOK_ID.test(input.look) ? input.look : null;
       if (!input.actorId) invalid("A seller is required to answer for their listings.");
       const result = await setChannelSkuFormAssertion(deps.db, {
         accountId: input.accountId,

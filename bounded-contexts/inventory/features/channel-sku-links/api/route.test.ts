@@ -104,12 +104,18 @@ describe("channel SKU review HTTP route", () => {
       cursor: "7001003",
       limit: 5,
       actorId: "usr-synthetic",
-      look: null,
     });
-    // The awaiting list carries the reviewer and the look they are continuing.
-    await routes.request("/channel-skus/items?group=awaiting-form&cursor=7002002&look=lk");
-    expect(readReviewItems).toHaveBeenLastCalledWith(
-      expect.objectContaining({ group: "awaiting-form", cursor: "7002002", actorId: "usr-synthetic", look: "lk" }),
-    );
+    // The awaiting list carries the reviewer, whose own look it records; an address naming a look,
+    // well formed or not, names nothing.
+    for (const look of ["4f1c2b9e-0a3d-4c5e-8f7a-1b2c3d4e5f60", "not-a-look"]) {
+      const read = await routes.request(`/channel-skus/items?group=awaiting-form&cursor=7002002&look=${look}`);
+      expect(read.status).toBe(200);
+      expect(readReviewItems).toHaveBeenLastCalledWith({
+        accountId: "account-synthetic",
+        group: "awaiting-form",
+        cursor: "7002002",
+        actorId: "usr-synthetic",
+      });
+    }
   });
 });

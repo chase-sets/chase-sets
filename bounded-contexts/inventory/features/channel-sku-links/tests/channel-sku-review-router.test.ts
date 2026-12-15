@@ -58,6 +58,7 @@ describe("channel SKU form answer through the mounted Inventory router", () => {
     setFormAssertion.mockResolvedValueOnce({ kind: "refused", reason: "changed" });
     const stale = await post(app, { assertion: null, revision: 1 });
     expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: { code: "channel_sku_refused" }, reason: "changed" });
     expect(setFormAssertion).toHaveBeenLastCalledWith({
       accountId: "acc_synthetic",
       actorId: "usr_synthetic",
@@ -74,7 +75,8 @@ describe("channel SKU form answer through the mounted Inventory router", () => {
       look: "4f1c2b9e-0a3d-4c5e-8f7a-1b2c3d4e5f60",
     });
     expect(unseen.status).toBe(409);
-    expect(await unseen.json()).toMatchObject({ reason: "unseen" });
+    // Its own code, so the page can say what to do rather than that something changed.
+    expect(await unseen.json()).toEqual({ error: { code: "channel_sku_unseen" }, reason: "unseen" });
     expect(setFormAssertion).toHaveBeenLastCalledWith(
       expect.objectContaining({ assertion: "raw-except-marked", look: "4f1c2b9e-0a3d-4c5e-8f7a-1b2c3d4e5f60" }),
     );

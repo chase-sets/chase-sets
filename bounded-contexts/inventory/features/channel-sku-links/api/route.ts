@@ -27,9 +27,9 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
         group,
         cursor: c.req.query("cursor") ?? null,
         ...(limit ? { limit: Number(limit) } : {}),
-        // The awaiting list keeps this reviewer's look, which "the rest are raw" answers with.
+        // The awaiting list records this reviewer's look, which "the rest are raw" answers with.
+        // The look is the reviewer's own, found by who they are: an address never names one.
         actorId: c.get("context")?.audit.performedByUserId || null,
-        look: c.req.query("look") ?? null,
       }),
     );
   });
@@ -52,8 +52,16 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
       look: input.look ?? null,
     });
     if (result.kind === "saved") return c.json(result);
-    // `unseen`: the look is not this reviewer's complete look under this statement; they look again.
-    return c.json({ ...refused, reason: result.reason }, result.reason === "invalid" ? 400 : 409);
+    if (result.reason === "invalid") return c.json({ ...refused, reason: result.reason }, 400);
+    // `unseen`: the look is not this reviewer's complete look under this statement, so the page asks
+    // them to page through to the end; `changed`: the statement moved on, so it shows it as it is now.
+    return c.json(
+      {
+        error: { code: result.reason === "unseen" ? "channel_sku_unseen" : "channel_sku_refused" },
+        reason: result.reason,
+      },
+      409,
+    );
   });
 
   app.post("/tcgplayer/:skuId/answer", async (c) => {

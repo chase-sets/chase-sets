@@ -78,9 +78,11 @@ const channelSkuFormAssertionTable = `CREATE TABLE IF NOT EXISTS inventory_chann
 
 /**
  * A reviewer's look through the SKUs held on the form question (`domain/review-look.ts`): the
- * pages they were shown, in order, and each SKU's revision as shown, under one form statement
- * revision. "The rest are raw" confirms only what its look shows. One look per reviewer and
- * account; a look is removed when it is used, replaced, or a day old.
+ * pages they were shown, in order from the first, and each SKU's revision as shown, under one form
+ * statement revision. "The rest are raw" confirms only what its look shows. One look per reviewer
+ * and account. A look expires a day after the last page it recorded: an expired look is never read,
+ * and the account's expired looks are deleted whenever one of its reviewers' looks is written. A
+ * look is also deleted once an answer uses it.
  */
 const channelSkuReviewLookTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_review_looks (
   look_id text PRIMARY KEY,
@@ -89,7 +91,6 @@ const channelSkuReviewLookTable = `CREATE TABLE IF NOT EXISTS inventory_channel_
   provider_key text NOT NULL CHECK (provider_key = 'tcgplayer'),
   assertion_revision bigint NOT NULL CHECK (assertion_revision >= 1),
   seen jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(seen) = 'object'),
-  page_cursor text NULL,
   next_cursor text NULL,
   started_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,

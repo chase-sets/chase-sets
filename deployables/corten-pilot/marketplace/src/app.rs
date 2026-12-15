@@ -729,8 +729,10 @@ pub mod url {
         }
 
         /// The TCGplayer listings Chase Sets needs the seller for (see `sku_review`); answers post to it.
+        /// Reading a page of it records it in the seller's look through the slabs list, so only a
+        /// click reads it: a hover never prefetches one.
         #[derive(Clone, Debug, Default)]
-        #[route("/account/inventory/tcgplayer-listings", get = crate::sku_review::page, post = crate::sku_review::act)]
+        #[route("/account/inventory/tcgplayer-listings", prefetch = false, get = crate::sku_review::page, post = crate::sku_review::act)]
         pub struct SkuReview {
             #[route(query)]
             pub place: crate::sku_review::Place,

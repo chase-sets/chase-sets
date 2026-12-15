@@ -27,9 +27,9 @@ use crate::{
 };
 
 /// What the page's address asks for. `show=held` opens the listings Chase Sets cannot stock. Each
-/// list turns its own pages: `needs` (Needs you), `slabs` (the listings to mark) and `held`.
-/// `look` is the seller's look through the listings to mark, which the API keeps: it is only ever
-/// the one the API returned for the page drawn, never one an address brings along.
+/// list turns its own pages: `needs` (Needs you), `slabs` (the listings to mark) and `held`. The
+/// seller's look through the listings to mark is the API's, found by who they are, so no address
+/// carries one.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Place {
@@ -37,7 +37,6 @@ pub struct Place {
     pub needs: Option<String>,
     pub slabs: Option<String>,
     pub held: Option<String>,
-    pub look: Option<String>,
 }
 
 impl Place {
@@ -46,9 +45,10 @@ impl Place {
     }
 }
 
-/// The page's forms: `intent` is `form` (with `assertion`, empty to change the answer),
-/// `answer` (with `sku` and `option`), `ignore` or `include` (with `sku`); `revision` is the
-/// one the page read. The other fields keep the lists the seller had open (see `Place`).
+/// The page's forms: `intent` is `form` (with `assertion`, empty to change the answer, and for
+/// "the rest are raw" the `look` the API returned with the page), `answer` (with `sku` and
+/// `option`), `ignore` or `include` (with `sku`); `revision` is the one the page read. The
+/// other fields keep the lists the seller had open (see `Place`).
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct ReviewInput {
@@ -70,6 +70,8 @@ pub enum Notice {
     Saved,
     /// Someone or something changed it first: the page is drawn as it is now.
     Changed,
+    /// "The rest are raw" before the seller's look reached the list's last page.
+    Unseen,
     Refused,
 }
 
@@ -94,7 +96,12 @@ impl ReviewScreen {
     /// "The rest are raw" covers only listings the seller has seen: it is offered once the API says
     /// their own look went from the first page of the list to its last.
     pub fn seen_every_slab(&self) -> bool {
-        self.place.look.is_some() && self.slabs.as_ref().is_some_and(|page| page.next_cursor.is_none())
+        self.slabs.as_ref().is_some_and(|page| page.look.is_some() && page.look_complete)
+    }
+
+    /// The seller's look the slabs page was recorded in, which "the rest are raw" answers with.
+    pub fn look(&self) -> Option<&str> {
+        self.slabs.as_ref().and_then(|page| page.look.as_deref())
     }
 }
 
@@ -124,7 +131,7 @@ async fn show(
     };
     let mut place = Place { show: asked.show.clone().filter(|_| asked.held_open()), ..Place::default() };
     let needs = match asked.needs.as_deref().filter(|_| review.counts.needs_you > 0) {
-        Some(after) => match caller.channel_sku_items(Group::NeedsYou, Some(after), None).await {
+        Some(after) => match caller.channel_sku_items(Group::NeedsYou, Some(after)).await {
             Ok(page) => {
                 place.needs = Some(after.to_owned());
                 page
@@ -134,14 +141,13 @@ async fn show(
         None => review.needs_you.clone(),
     };
     // While the seller is marking slabs, the listings waiting on that answer are the page's work.
-    // Their first page starts the look "the rest are raw" covers and a later page continues it; the
-    // API decides, so a page that does not continue the seller's own look carries none.
+    // Each page read is recorded in the seller's look, which "the rest are raw" covers; the API
+    // decides, so a page that continues no look of theirs carries none.
     let slabs = if review.form.assertion.as_deref() == Some("some-graded") {
         let after = asked.slabs.as_deref();
-        match caller.channel_sku_items(Group::AwaitingForm, after, asked.look.as_deref()).await {
+        match caller.channel_sku_items(Group::AwaitingForm, after).await {
             Ok(page) => {
                 place.slabs = after.map(str::to_owned);
-                place.look = page.look.clone();
                 Some(page)
             }
             Err(error) => return read_failed(req, Some(viewer), error, None),
@@ -150,7 +156,7 @@ async fn show(
         None
     };
     let held = if place.show.is_some() && review.counts.excluded > 0 {
-        match caller.channel_sku_items(Group::Excluded, asked.held.as_deref(), None).await {
+        match caller.channel_sku_items(Group::Excluded, asked.held.as_deref()).await {
             Ok(page) => {
                 place.held = asked.held.clone();
                 Some(page)
@@ -162,7 +168,7 @@ async fn show(
     };
     let screen = ReviewScreen { review, needs, slabs, held, can_manage: viewer.actor.can(MANAGE), place, notice };
     let status = match notice {
-        Some(Notice::Changed) => StatusCode::CONFLICT,
+        Some(Notice::Changed | Notice::Unseen) => StatusCode::CONFLICT,
         Some(Notice::Refused) => StatusCode::UNPROCESSABLE_ENTITY,
         _ => StatusCode::OK,
     };
@@ -188,13 +194,7 @@ pub(crate) async fn act(
     let place = if input.intent == "form" {
         Place { show: kept(&input.show), ..Place::default() }
     } else {
-        Place {
-            show: kept(&input.show),
-            needs: kept(&input.needs),
-            slabs: kept(&input.slabs),
-            held: kept(&input.held),
-            look: kept(&input.look),
-        }
+        Place { show: kept(&input.show), needs: kept(&input.needs), slabs: kept(&input.slabs), held: kept(&input.held) }
     };
     let Some(answer) = answer(&input) else {
         return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
@@ -203,6 +203,7 @@ pub(crate) async fn act(
     let notice = match caller.answer_channel_sku(&answer).await {
         Ok(()) => Notice::Saved,
         Err(error) => match error.status() {
+            Some(StatusCode::CONFLICT) if error.code() == Some("channel_sku_unseen") => Notice::Unseen,
             Some(StatusCode::CONFLICT) => Notice::Changed,
             Some(StatusCode::BAD_REQUEST) => Notice::Refused,
             Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),

@@ -1,6 +1,6 @@
 /**
- * A reviewer's look through the TCGplayer listings held on the account-level form question
- * (#12490). "The rest are raw" may confirm only what this reviewer was shown, so the server keeps
+ * A reviewer's look through the TCGplayer listings held on the account-level form question.
+ * "The rest are raw" may confirm only what this reviewer was shown, so the server keeps
  * the look: every page it showed them, in order from the first, each SKU at the revision shown,
  * under the form statement revision it was read against. The answer names the look; a client
  * timestamp or another reviewer's link proves nothing.
@@ -11,16 +11,24 @@ export type ChannelSkuReviewLook = Readonly<{
   actorId: string;
   /** The form statement revision the look was read under. */
   assertionRevision: number;
-  /** Each SKU shown, at the link revision it was shown at. */
+  /** Each SKU shown, at the link revision it was last shown at. */
   seen: Readonly<Record<string, number>>;
-  /** The cursor the latest page was read from; null for the first page. */
-  pageCursor: string | null;
-  /** The cursor the next page must be read from; null once the last page was shown. */
+  /**
+   * The cursor the page after everything shown is read from; null once the list's last page was
+   * shown. What the look covers is always one unbroken run from the first page to here.
+   */
   nextCursor: string | null;
 }>;
 
 /** Who is looking, and under which form statement. */
 export type ChannelSkuReviewLookScope = Readonly<{ accountId: string; actorId: string; assertionRevision: number }>;
+
+/** One page of the held list as it was shown: read after `cursor` (null for the first page). */
+export type ChannelSkuReviewPageShown = Readonly<{
+  cursor: string | null;
+  seen: Readonly<Record<string, number>>;
+  nextCursor: string | null;
+}>;
 
 function owns(look: ChannelSkuReviewLook, scope: ChannelSkuReviewLookScope): boolean {
   return (
@@ -30,18 +38,47 @@ function owns(look: ChannelSkuReviewLook, scope: ChannelSkuReviewLookScope): boo
   );
 }
 
+/** The list's order: SKU ids are digits, read shortest first, then by text (as the list query sorts). */
+function later(a: string, b: string): string {
+  return a.length !== b.length ? (a.length > b.length ? a : b) : a > b ? a : b;
+}
+
 /**
- * Whether reading the page after `cursor` continues this reviewer's look: the next page in order,
- * or the latest page again (after an answer redraws it). Skipping ahead, another reviewer's look
- * or a statement that changed since starts nothing; the reviewer starts again from the first page.
+ * Whether a page read after `cursor` continues this reviewer's look: the first page, or a page that
+ * starts right after a listing the look already showed them (the next page, or any page again, as
+ * Back, a redraw after an answer or a reload reads it). Skipping ahead, another reviewer's look or a
+ * statement that changed since continues nothing.
  */
 export function continuesChannelSkuReviewLook(
   look: ChannelSkuReviewLook | null,
   scope: ChannelSkuReviewLookScope,
-  cursor: string,
+  cursor: string | null,
 ): boolean {
   if (!look || !owns(look, scope)) return false;
-  return cursor === look.nextCursor || (look.pageCursor !== null && cursor === look.pageCursor);
+  return cursor === null || Object.hasOwn(look.seen, cursor);
+}
+
+/**
+ * The reviewer's look once `page` was shown to them. A page that continues their look adds to it,
+ * and never takes back how far it reached: reading the first page or an earlier page again keeps
+ * their progress. Without a look of theirs under this statement, only the first page starts one
+ * (as `lookId`). Null when the page continues nothing; the reviewer's look stays as it was.
+ */
+export function recordChannelSkuReviewPage(
+  look: ChannelSkuReviewLook | null,
+  scope: ChannelSkuReviewLookScope,
+  page: ChannelSkuReviewPageShown,
+  lookId: string,
+): ChannelSkuReviewLook | null {
+  if (look && owns(look, scope)) {
+    if (!continuesChannelSkuReviewLook(look, scope, page.cursor)) return null;
+    // The page starts inside what the look covers, so together they are still one unbroken run.
+    const nextCursor =
+      look.nextCursor === null || page.nextCursor === null ? null : later(look.nextCursor, page.nextCursor);
+    return { ...look, seen: { ...look.seen, ...page.seen }, nextCursor };
+  }
+  if (page.cursor !== null) return null;
+  return { lookId, ...scope, seen: page.seen, nextCursor: page.nextCursor };
 }
 
 /** Whether this reviewer was shown every page of the held list, in order, under this statement. */

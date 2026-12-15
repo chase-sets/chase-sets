@@ -30,7 +30,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
         .as_ref()
         .and_then(|page| page.next_cursor.clone())
         .map(|after| at(Place { slabs: Some(after), ..place.clone() }));
-    let slabs_start = at(Place { slabs: None, look: None, ..place.clone() });
+    let slabs_start = at(Place { slabs: None, ..place.clone() });
     let held_more = screen
         .held
         .as_ref()
@@ -67,6 +67,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                 match screen.notice {
                     Some(Notice::Saved) => { <p class={Saved}>{t.sku_review_saved()}</p> }
                     Some(Notice::Changed) => { <p class={Warning}>{t.sku_review_changed()}</p> }
+                    Some(Notice::Unseen) => { <p class={Warning}>{t.sku_review_unseen()}</p> }
                     Some(Notice::Refused) => { <p class={Warning}>{t.sku_review_refused()}</p> }
                     None => {}
                 }
@@ -110,7 +111,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                         } else {
                             <p class={Muted}>
                                 {t.sku_review_slabs_look_first()}
-                                if place.look.is_none() {
+                                if screen.look().is_none() {
                                     {" "}
                                     <a href={&slabs_start}>{t.sku_review_slabs_from_start()}</a>
                                 }
@@ -161,7 +162,6 @@ fn Keep<'a>(place: &'a Place) -> impl Render {
         if let Some(needs) = &place.needs { <input type="hidden" name={f.needs} value={needs}> }
         if let Some(slabs) = &place.slabs { <input type="hidden" name={f.slabs} value={slabs}> }
         if let Some(held) = &place.held { <input type="hidden" name={f.held} value={held}> }
-        if let Some(look) = &place.look { <input type="hidden" name={f.look} value={look}> }
     }
 }
 
@@ -175,6 +175,9 @@ fn FormAnswer<'a>(screen: &'a ReviewScreen, assertion: &'a str, primary: bool, l
             <input type="hidden" name={f.intent} value="form">
             <input type="hidden" name={f.assertion} value={assertion}>
             <input type="hidden" name={f.revision} value={screen.review.form.revision.to_string()}>
+            if let Some(look) = screen.look().filter(|_| assertion == "raw-except-marked") {
+                <input type="hidden" name={f.look} value={look}>
+            }
             <Keep place={&screen.place} />
             <button type="submit" class={Button {variant,size:ButtonSize::Md}}>{label}</button>
         </form>

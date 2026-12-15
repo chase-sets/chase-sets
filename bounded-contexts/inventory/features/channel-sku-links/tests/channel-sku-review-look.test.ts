@@ -3,6 +3,7 @@ import {
   completesChannelSkuReviewLook,
   continuesChannelSkuReviewLook,
   partitionHeldChannelSkus,
+  recordChannelSkuReviewPage,
   type ChannelSkuReviewLook,
 } from "../domain/review-look";
 
@@ -11,19 +12,23 @@ const look = (over: Partial<ChannelSkuReviewLook> = {}): ChannelSkuReviewLook =>
   lookId: "look_1",
   ...scope,
   seen: { "7002001": 1, "7002002": 1 },
-  pageCursor: null,
   nextCursor: "7002002",
   ...over,
 });
+/** A page of one listing each, as the held list shows it with a page size of one. */
+const page = (cursor: string | null, sku: string, last = false) => ({
+  cursor,
+  seen: { [sku]: 1 },
+  nextCursor: last ? null : sku,
+});
 
 describe("a reviewer's look through the listings held on the form question", () => {
-  it("continues only the reviewer's own look, page by page from the first, under the same statement", () => {
+  it("continues only the reviewer's own look, from a listing it showed them, under the same statement", () => {
     expect(continuesChannelSkuReviewLook(look(), scope, "7002002")).toBe(true);
-    // The latest page again, as an answer redraws it.
-    expect(continuesChannelSkuReviewLook(look({ pageCursor: "7002002", nextCursor: null }), scope, "7002002")).toBe(
-      true,
-    );
-    // Another manager's link to the last page, a skipped page, a changed statement or no look start nothing.
+    // A page again (Back, or a redraw after an answer), and the first page again.
+    expect(continuesChannelSkuReviewLook(look(), scope, "7002001")).toBe(true);
+    expect(continuesChannelSkuReviewLook(look(), scope, null)).toBe(true);
+    // Another manager's link to the last page, a skipped page, a changed statement or no look continue nothing.
     expect(continuesChannelSkuReviewLook(look(), { ...scope, actorId: "usr_2" }, "7002002")).toBe(false);
     expect(continuesChannelSkuReviewLook(look(), { ...scope, accountId: "acc_other" }, "7002002")).toBe(false);
     expect(continuesChannelSkuReviewLook(look(), scope, "7002004")).toBe(false);
@@ -31,13 +36,51 @@ describe("a reviewer's look through the listings held on the form question", () 
     expect(continuesChannelSkuReviewLook(null, scope, "7002002")).toBe(false);
   });
 
+  it("never costs the reviewer their progress when they read the first page or an earlier page again", () => {
+    let current = recordChannelSkuReviewPage(null, scope, page(null, "7002001"), "look_1")!;
+    current = recordChannelSkuReviewPage(current, scope, page("7002001", "7002002"), "look_2")!;
+    // A hover, Back or "Check again" reads the first page again: the same look, as far as it reached.
+    const again = recordChannelSkuReviewPage(current, scope, page(null, "7002001"), "look_3")!;
+    expect(again).toMatchObject({ lookId: "look_1", nextCursor: "7002002" });
+    expect(recordChannelSkuReviewPage(again, scope, page("7002001", "7002002"), "look_4")).toMatchObject({
+      lookId: "look_1",
+      nextCursor: "7002002",
+    });
+    const done = recordChannelSkuReviewPage(again, scope, page("7002002", "7002003", true), "look_5")!;
+    expect(completesChannelSkuReviewLook(done, scope)).toBe(true);
+    // Once complete, reading any page again keeps it complete.
+    for (const read of [page(null, "7002001"), page("7002001", "7002002")])
+      expect(completesChannelSkuReviewLook(recordChannelSkuReviewPage(done, scope, read, "look_6"), scope)).toBe(true);
+    expect(done.seen).toEqual({ "7002001": 1, "7002002": 1, "7002003": 1 });
+  });
+
+  it("starts a look only from the first page, and leaves a look as it was for a page it cannot continue", () => {
+    expect(recordChannelSkuReviewPage(null, scope, page("7002002", "7002003", true), "look_1")).toBeNull();
+    expect(recordChannelSkuReviewPage(look(), scope, page("7002003", "7002004", true), "look_2")).toBeNull();
+    // Another reviewer's look, or one under an older statement, is not theirs: the first page starts their own.
+    expect(
+      recordChannelSkuReviewPage(look({ assertionRevision: 1 }), scope, page(null, "7002001"), "look_3"),
+    ).toMatchObject({ lookId: "look_3", seen: { "7002001": 1 }, nextCursor: "7002001" });
+    expect(
+      recordChannelSkuReviewPage(look({ actorId: "usr_2" }), scope, page("7002002", "7002003", true), "look_4"),
+    ).toBeNull();
+  });
+
   it("is complete only for its reviewer, under its statement, once the last page was shown", () => {
-    const done = look({ pageCursor: "7002002", nextCursor: null });
+    const done = look({ nextCursor: null });
     expect(completesChannelSkuReviewLook(done, scope)).toBe(true);
     expect(completesChannelSkuReviewLook(look(), scope)).toBe(false);
     expect(completesChannelSkuReviewLook(done, { ...scope, actorId: "usr_2" })).toBe(false);
     expect(completesChannelSkuReviewLook(done, { ...scope, assertionRevision: 3 })).toBe(false);
     expect(completesChannelSkuReviewLook(null, scope)).toBe(false);
+  });
+
+  it("orders SKUs as the list does, shortest first, so a longer id is further on", () => {
+    const short = look({ seen: { "999": 1 }, nextCursor: "999" });
+    expect(recordChannelSkuReviewPage(short, scope, page("999", "1000"), "x")!.nextCursor).toBe("1000");
+    expect(recordChannelSkuReviewPage(look({ nextCursor: "1000" }), scope, page(null, "999"), "x")!.nextCursor).toBe(
+      "1000",
+    );
   });
 });
 
