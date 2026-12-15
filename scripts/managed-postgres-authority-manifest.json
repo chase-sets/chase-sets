@@ -3518,63 +3518,63 @@
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Smoke check#18",
+      "stepAnchor": "name:Smoke check#19",
       "secretName": "PLATFORM_ADMIN_EMAIL",
       "purpose": "test-credentials"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Smoke check#18",
+      "stepAnchor": "name:Smoke check#19",
       "secretName": "PLATFORM_ADMIN_PASSWORD",
       "purpose": "test-credentials"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#19",
+      "stepAnchor": "name:Stripe money smoke#20",
       "secretName": "PLATFORM_ADMIN_EMAIL",
       "purpose": "test-credentials"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#19",
+      "stepAnchor": "name:Stripe money smoke#20",
       "secretName": "PLATFORM_ADMIN_PASSWORD",
       "purpose": "test-credentials"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#19",
+      "stepAnchor": "name:Stripe money smoke#20",
       "secretName": "STRIPE_CONNECT_WEBHOOK_SECRET",
       "purpose": "marketplace-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#19",
+      "stepAnchor": "name:Stripe money smoke#20",
       "secretName": "STRIPE_PUBLISHABLE_KEY",
       "purpose": "marketplace-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#19",
+      "stepAnchor": "name:Stripe money smoke#20",
       "secretName": "STRIPE_SECRET_KEY",
       "purpose": "marketplace-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#19",
+      "stepAnchor": "name:Stripe money smoke#20",
       "secretName": "STRIPE_WEBHOOK_SECRET",
       "purpose": "marketplace-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#19",
+      "stepAnchor": "name:Stripe money smoke#20",
       "secretName": "STRIPE_WEBHOOK_SECRET",
       "purpose": "marketplace-ops"
     },
