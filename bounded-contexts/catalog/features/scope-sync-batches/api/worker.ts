@@ -1,5 +1,5 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { RowLeaseLostError } from "@chase-sets/event-core-postgres/row-lease";
+import { RowLeaseLostError, RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
 import type { CatalogSyncRun } from "../../source-observations/api/runtime";
 import { sourceObservationImportFailureDiagnostic } from "../../source-observations/api/source-observation-import-failure-diagnostic";
 import { setNameRequestFailures } from "../../source-observations/api/source-observation-set-name-requests";
@@ -74,8 +74,9 @@ export function createScopeSyncBatchWorker(deps: {
         });
       }
     } catch (error) {
-      // Reclaiming a running unit keeps its attempt count and therefore its dispatch key.
-      if (error instanceof RowLeaseLostError) throw error;
+      // Let the integration job pass run. The expired claim can be reclaimed
+      // with the same attempt count and dispatch key.
+      if (error instanceof RowLeaseLostError || error instanceof RowLeaseWaitTimeoutError) return;
       await deps.repository.recordTerminal({
         claim,
         state: "failed",

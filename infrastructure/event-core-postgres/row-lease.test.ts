@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RowLeaseContendedError,
   RowLeaseLostError,
+  RowLeaseWaitTimeoutError,
   rowLeaseTableSql,
   tryWithRowLease,
   withRowLease,
@@ -410,7 +411,7 @@ describe("row leases", () => {
       },
       work,
     );
-    const refusal = expect(waiting).rejects.toBeInstanceOf(RowLeaseLostError);
+    const refusal = expect(waiting).rejects.toBeInstanceOf(RowLeaseWaitTimeoutError);
     await vi.advanceTimersByTimeAsync(1199);
     // Probes at 0, 100, 300, 700 and 1100ms, never again at the deadline.
     expect(lease.kinds()).toEqual(Array(5).fill("INSERT"));
@@ -421,8 +422,8 @@ describe("row leases", () => {
     expect(lease.holder()).toBe("other-holder");
   });
 
-  it("releases an acquisition that arrives after the wait deadline without starting work", async () => {
-    const lease = leaseDb({ acquireMs: 1201 });
+  it.each(["ok", "fail"] as const)("keeps a late acquisition retryable when release is %s", async (release) => {
+    const lease = leaseDb({ acquireMs: 1201, release });
     const work = vi.fn();
     await expect(
       withRowLease(
@@ -434,9 +435,10 @@ describe("row leases", () => {
         },
         work,
       ),
-    ).rejects.toBeInstanceOf(RowLeaseLostError);
+    ).rejects.toBeInstanceOf(RowLeaseWaitTimeoutError);
     expect(work).not.toHaveBeenCalled();
-    expect(lease.holder()).toBeNull();
+    if (release === "ok") expect(lease.holder()).toBeNull();
+    else expect(lease.holder()).not.toBeNull();
     expect(lease.kinds()).toEqual(["INSERT", "DELETE"]);
   });
 
