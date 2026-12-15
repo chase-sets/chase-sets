@@ -21,6 +21,9 @@ describe("switching inventory tools", () => {
       expect.objectContaining({ reason: "portal-header" }),
     );
     expect(() => parseLedger(portalHeader + "\n")).toThrow(expect.objectContaining({ reason: "portal-empty" }));
+    expect(() => parseLedger(ledgerHeader + "\n" + (row + "\n").repeat(1001))).toThrow(
+      expect.objectContaining({ reason: "ledger-limit" }),
+    );
   });
   it("requires a catalog match even for sold-out portal SKUs and reports a known empty target as zero", () => {
     const { records } = parseLedger(portalHeader + "\n" + portalRow);
@@ -31,6 +34,20 @@ describe("switching inventory tools", () => {
     expect(compareLedger(records, [target], 0).differences).toMatchObject([
       { reason: "quantity", available: 0, expected: 4, item: null },
     ]);
+  });
+  it("keeps stocked discrepancies above a single bounded group of sold-out SKUs without links", () => {
+    const card = parseLedger(portalHeader + "\n" + portalRow).records[0]!;
+    const sold = Array.from({ length: 60 }, (_, index) => ({ ...card, quantity: 0, sku: String(100 + index) }));
+    const alias = { item: null, location: "", available: 0, skus: ["500", "501"] };
+    const rows = [...sold, ...alias.skus.map((sku) => ({ ...card, quantity: 0, sku })), card];
+    expect(compareLedger(rows, [alias], 0)).toMatchObject({
+      differenceCount: 63,
+      differences: [{ sku: "12345" }, { sku: "500" }, { sku: "501" }],
+      soldOutUnlinked: { count: 60, examples: ["100", "101", "102", "103", "104"] },
+      units: { expected: 4, unresolved: 61 },
+      next: null,
+    });
+    expect(compareLedger(sold, [], 0)).toMatchObject({ differenceCount: 60, differences: [], next: null });
   });
   it("preserves the provider SKU and current balance, never applying pending edits or retaining seller notes", () => {
     const file = portalHeader + "\r\n" + portalRow;

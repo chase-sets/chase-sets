@@ -174,8 +174,8 @@ function snapshot(headers: string[], rows: ImportCsvRow[]): LedgerChunk {
 export function parseLedger(text: string): LedgerChunk {
   const { rows, headers } = parseImportCsvWithHeaders(text);
   if (headers.some((name) => name.toLowerCase() === "tcgplayer id")) return snapshot(headers, rows);
-  if (Buffer.byteLength(text) > 1048576) throw new LedgerInputError(1, "ledger-limit");
-  if (!rows.length || rows.length > 1000) invalid();
+  if (Buffer.byteLength(text) > 1048576 || rows.length > 1000) throw new LedgerInputError(1, "ledger-limit");
+  if (!rows.length) invalid();
   const run = checked(rows[0]!.rowNumber, "export", () => envelope(rows[0]!.values));
   if (rows.length > run.records || run.source === "example") throw new LedgerInputError(2, "export");
   const ids = new Set<string>();
@@ -246,6 +246,7 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
   const prices = { unpriced: 0, unverified: 0 };
   const groups = new Map<string, Group & { expected: number; available: number; differences: number }>();
   const differences: Difference[] = [];
+  const soldOutUnlinked = { count: 0, examples: [] as string[] };
   const consumed = new Set<Holding>();
   function group(dimensions: Group) {
     const key = JSON.stringify(dimensions);
@@ -283,6 +284,11 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
       continue;
     }
     totals.differences++;
+    if (row.sourceCard && reason === "unresolved" && quantity === 0) {
+      soldOutUnlinked.count++;
+      if (soldOutUnlinked.examples.length < 5) soldOutUnlinked.examples.push(sku);
+      continue;
+    }
     differences.push({
       ...card(item, row.sourceCard),
       reason,
@@ -313,10 +319,14 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
       currency: null,
     });
   }
+  // Prioritize differences that affect stock before slicing into pages.
+  const affectsStock = (row: Difference) => Number(Boolean(row.expected || row.available));
+  differences.sort((a, b) => affectsStock(b) - affectsStock(a));
   return {
     units,
     prices,
-    differenceCount: differences.length,
+    soldOutUnlinked,
+    differenceCount: differences.length + soldOutUnlinked.count,
     groups: [...groups.values()].slice(groupOffset, groupOffset + 25),
     groupCount: groups.size,
     differences: differences.slice(offset, offset + 25),

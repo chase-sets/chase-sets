@@ -69,6 +69,7 @@ struct History {
 #[serde(rename_all = "camelCase")]
 struct Comparison {
     units: Units,
+    sold_out_unlinked: Option<SoldOutUnlinked>,
     difference_count: u64,
     differences: Vec<Difference>,
     groups: Vec<Group>,
@@ -78,6 +79,11 @@ struct Comparison {
     group_offset: u32,
     next_group: Option<u32>,
     previous_group: Option<u32>,
+}
+#[derive(Deserialize)]
+struct SoldOutUnlinked {
+    count: u64,
+    examples: Vec<String>,
 }
 #[derive(Deserialize)]
 struct Units {
@@ -205,7 +211,7 @@ pub(crate) async fn upload(
         p.files.into_iter().find(|file| file.field == f.file.as_str() && !file.bytes.is_empty()).map(|file| (attempt, file.bytes))
     });
     let t: Pilot = req.t();
-    let mut outcome = Err(if too_large { t.ledger_portal_limit() } else { t.ledger_invalid() }.to_owned());
+    let mut outcome = Err(if too_large { t.ledger_upload_limit() } else { t.ledger_invalid() }.to_owned());
     let mut place = Place::default();
     if let Some((attempt, bytes)) = file {
         let caller = config.platform.caller(&headers, config.proto, None);
@@ -224,7 +230,7 @@ pub(crate) async fn upload(
                 }
                 Err(error) => return read_failed(&req, Some(&viewer), error.into(), None),
             },
-            Ok(r) if r.status() == StatusCode::PAYLOAD_TOO_LARGE => outcome = Err(t.ledger_portal_limit().to_owned()),
+            Ok(r) if r.status() == StatusCode::PAYLOAD_TOO_LARGE => outcome = Err(t.ledger_upload_limit().to_owned()),
             Ok(r) if matches!(r.status().as_u16(), 400 | 409 | 415) => {
                 if let Ok(refusal) = r.json::<Refusal>().await {
                     outcome = Err(problem(t, refusal.error));
@@ -434,6 +440,13 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                             {price(t,row)}
                         </div>
                     </article>
+                }
+                if let Some(group) = c.sold_out_unlinked.as_ref().filter(|g|g.count>0) {
+                    <details class={Panel}>
+                        <summary>{t.ledger_unlinked_sold(t.number(group.count))}</summary>
+                        <p>{t.ledger_unlinked_note()}</p>
+                        <p>{t.ledger_unlinked_examples(&group.examples.join(", "))}</p>
+                    </details>
                 }
                 <details class={Panel} open={c.group_offset>0}>
                     <summary>{if portal {t.ledger_portal_totals()}else{t.ledger_totals()}}</summary>

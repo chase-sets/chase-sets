@@ -241,7 +241,12 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
     const unknown = await importFile(line.replace("12345", "99999").replace("6,-2", "0,0"));
     expect(await read(unknown.run)).toMatchObject({
       status: "review",
-      comparison: { units: { unresolved: 1 }, differences: [{ reason: "unresolved", available: null }] },
+      comparison: {
+        units: { unresolved: 1 },
+        differenceCount: 1,
+        differences: [],
+        soldOutUnlinked: { count: 1, examples: ["99999"] },
+      },
     });
     expect(await importFile(line)).toEqual(saved);
     expect(await read(null)).toMatchObject({ run: saved.run });
