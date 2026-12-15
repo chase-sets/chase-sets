@@ -20,6 +20,7 @@ describe("extension-popup-less-contract", () => {
       "https://sp-api.tcgplayer.com/*",
     ]);
     const fixture = chromeFixture();
+    const onSessionChange = vi.fn();
     let title = "unpaired";
     const permissions = { contains: vi.fn(async () => false), request: vi.fn(async () => true) };
     fixture.chrome.action.setTitle.mockImplementation(async (input) => {
@@ -27,6 +28,10 @@ describe("extension-popup-less-contract", () => {
     });
     vi.stubGlobal("chrome", {
       ...fixture.chrome,
+      storage: {
+        ...fixture.chrome.storage,
+        session: { ...fixture.session, onChanged: { addListener: onSessionChange } },
+      },
       runtime: { ...fixture.chrome.runtime, getURL: (path: string) => "chrome-extension://test/" + path },
       permissions,
       action: { ...fixture.chrome.action, getTitle: async () => title },
@@ -76,6 +81,13 @@ describe("extension-popup-less-contract", () => {
     expect(title).toBe("Allow Chase Sets to read your TCGplayer orders");
     await fixture.click();
     await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledTimes(2));
+    expect(permissions.request).toHaveBeenCalledTimes(2);
+    // A retry on the extension page grants access while the worker is still warm.
+    await fixture.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
+    for (const [changed] of onSessionChange.mock.calls) changed({ orderHistoryPrompt: { oldValue: true } });
+    await fixture.click();
+    await vi.waitFor(() => expect(original).toHaveBeenCalledOnce());
+    expect(fixture.chrome.tabs.create).toHaveBeenCalledTimes(2);
     expect(permissions.request).toHaveBeenCalledTimes(2);
   });
   it("shows the Staged hold without exposing the connection or raw export", async () => {

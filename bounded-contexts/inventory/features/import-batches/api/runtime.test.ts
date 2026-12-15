@@ -2531,6 +2531,9 @@ describe("inventory import batch runtime", () => {
     expect(stagedInputDelete?.sql).toContain("LIMIT $2");
     expect(stagedInputDelete?.sql).toContain("status IN ('queued', 'running')");
     expect(stagedInputDelete?.values[1]).toBe(17);
+    expect(calls.findIndex((call) => call.sql.includes("DELETE FROM inventory_switch_runs"))).toBeGreaterThan(
+      calls.indexOf(stagedInputDelete!),
+    );
     const genericPrune = calls.find((call) => call.sql.includes("job_kind <> ALL($3::text[])"));
     expect(genericPrune?.values[2]).toContain("commit");
     const commitPrune = calls.find(

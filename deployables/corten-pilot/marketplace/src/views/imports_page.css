@@ -137,6 +137,13 @@
 .notice p {
   margin: 0;
 }
+.conflicts {
+  padding-inline-start: var(--space-4);
+}
+.card:has(option[value="ebay-csv"]:checked) .native-hint,
+.card:not(:has(option[value="ebay-csv"]:checked)) .ebay-hint {
+  display: none;
+}
 
 .card {
   display: grid;

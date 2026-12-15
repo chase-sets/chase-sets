@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   createAgentGrantRateLimiter,
   createInMemoryAgentGrantSpendPolicy,
+  createPostgresAgentGrantConsentDirectory,
+  createPostgresAgentGrantSpendPolicy,
   decideAgentGrantSpend,
   HANDOFF_ONLY_SPENDING_MANDATE,
   type AgentSpendingMandate,
@@ -16,6 +18,43 @@ const AUTONOMOUS_MANDATE: AgentSpendingMandate = {
 };
 
 describe("agent guardrails", () => {
+  it.each([false, true])(
+    "reads the mandate after the grant lock on the held client unless replaying (replay: %s)",
+    async (replay) => {
+      const statements: string[] = [];
+      const client = {
+        async query<Row>(sql: string) {
+          statements.push(sql);
+          const previous = replay && sql.includes("SELECT operation_id");
+          return { rows: previous ? [{ operation_id: "op_1" } as Row] : [] };
+        },
+        release() {},
+      };
+      const pool = {
+        connect: async () => client,
+        query: async () => {
+          throw new Error("unexpected second checkout");
+        },
+      };
+      const directory = createPostgresAgentGrantConsentDirectory(pool);
+      const policy = createPostgresAgentGrantSpendPolicy(pool, { mandateResolver: directory.resolveMandate });
+      const decision = await policy.authorize({
+        grantId: "auth_1",
+        accountId: "acc_1",
+        operation: "complete_checkout",
+        operationId: "op_1",
+        amountCents: 500,
+        rail: "stored-pm",
+        humanPresent: false,
+        humanNotPresentAuthorized: true,
+      });
+      expect(decision.allowed).toBe(replay);
+      expect(statements[1]).toContain("pg_advisory_xact_lock");
+      expect(statements[2]).toContain("SELECT operation_id");
+      expect(statements[3]).toContain(replay ? "COMMIT" : "FROM platform_agent_grant_spending_mandates");
+    },
+  );
+
   it("rate limits writes by agent grant instead of only account", () => {
     const limiter = createAgentGrantRateLimiter({ max: 1, windowMs: 60_000 });
 

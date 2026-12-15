@@ -182,8 +182,29 @@ export const inventoryImportSourceProfiles = [
     values: [
       defaultStorage,
       acquisitionOccurredAt,
-      { targetKey: "ebayItemId", headers: ["Item ID", "ItemId", "Listing ID", "ListingId"] },
+      { targetKey: "ebayItemId", headers: ["Item ID", "ItemId", "Listing ID", "ListingId", "Item number"] },
       { targetKey: "ebayVariationId", headers: ["Variation ID", "VariationId"] },
+      { targetKey: "ebayVariationDetails", headers: ["Variation details"] },
+      {
+        targetKey: "ebayGrader",
+        headers: [
+          "Professional Grader",
+          "C:Professional Grader",
+          "CD:Professional Grader",
+          "Grading Company",
+          "Grader",
+        ],
+      },
+      {
+        targetKey: "ebayCertificate",
+        headers: [
+          "Certification Number",
+          "C:Certification Number",
+          "CDA:Certification Number",
+          "Certificate Number",
+          "Cert Number",
+        ],
+      },
       { targetKey: "sellerSku", headers: ["Custom label", "Custom Label", "SKU", "Seller SKU", "Inventory SKU"] },
       { targetKey: "ebayEpid", headers: ["ePID", "EPID", "Product ID", "Catalog Product ID"] },
       { targetKey: "gtin", headers: ["GTIN", "EAN", "ISBN"] },
