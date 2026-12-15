@@ -7,12 +7,16 @@ const instant = z.iso.datetime({ offset: true });
 /**
  * The most conservative view of every checked Scrydex usage observation retained
  * for the latest known billing period: the lowest allowance and remaining balance,
- * and the highest consumption and overage. Each API replica stamps its own cached
- * observation with its own clock, so observation order is not provider order and
- * never decides which balance is true. A row from an earlier period never counts;
- * a row without a period counts toward the latest known one. A failed usage read
- * newer than the newest checked one closes authority until a checked read strictly
- * newer than that failure.
+ * and the highest consumption and overage. Each API replica stamps its own reads
+ * with its own clock, so observation order is not provider order and never decides
+ * which balance is true; within a period usage only grows, so the conservative
+ * aggregate is order-free. A period counts as a new one only when it starts at or
+ * after the held period's end; an overlapping period merges into the held one and
+ * never resets it, and a period that ends by the held start is ignored. A row
+ * without a period counts toward the latest known one. Overage is held whether or
+ * not the read reported an allowance (Scrydex omits it once overage starts). A
+ * failed usage read newer than the newest checked one closes authority until a
+ * checked read strictly newer than that failure.
  */
 export const scrydexUsageAuthoritySchema = z
   .object({
@@ -63,29 +67,27 @@ export function foldScrydexUsage(
     observation.attemptState !== "checked" ||
     observedAt === null ||
     remaining === null ||
-    allowance === null ||
-    remaining > allowance
+    (allowance !== null && remaining > allowance)
   )
     return { ...held, failedAt: newest(held.failedAt, attemptedAt) };
   const period = observation.billingPeriod ?? null;
   const overage = period?.overageCreditsConsumed ?? 0;
+  const consumed = allowance === null ? null : allowance - remaining;
   if (period && held.period) {
-    const start = Date.parse(period.startsAt);
-    const heldStart = Date.parse(held.period.startsAt);
-    if (start < heldStart) return held;
-    if (start > heldStart)
+    if (Date.parse(period.endsAt) <= Date.parse(held.period.startsAt)) return held;
+    if (Date.parse(period.startsAt) >= Date.parse(held.period.endsAt))
       return {
         period: { startsAt: period.startsAt, endsAt: period.endsAt },
         allowance,
         remaining,
-        consumed: allowance - remaining,
+        consumed,
         overage,
         checkedAt: observedAt,
         failedAt: held.failedAt,
       };
   }
-  // The same period, or the first period learned for periodless evidence. An
-  // earlier reported end is the more conservative one.
+  // The same or an overlapping period, or the first period learned for periodless
+  // evidence. The held start stays and the earlier reported end is the conservative one.
   const merged = held.period
     ? period && Date.parse(period.endsAt) < Date.parse(held.period.endsAt)
       ? { startsAt: held.period.startsAt, endsAt: period.endsAt }
@@ -93,9 +95,9 @@ export function foldScrydexUsage(
     : period && { startsAt: period.startsAt, endsAt: period.endsAt };
   return {
     period: merged,
-    allowance: least(held.allowance, allowance),
+    allowance: allowance === null ? held.allowance : least(held.allowance, allowance),
     remaining: least(held.remaining, remaining),
-    consumed: most(held.consumed, allowance - remaining),
+    consumed: consumed === null ? held.consumed : most(held.consumed, consumed),
     overage: Math.max(held.overage, overage),
     checkedAt: newest(held.checkedAt, observedAt),
     failedAt: held.failedAt,
@@ -114,11 +116,12 @@ export function scrydexUsageAuthorityView(held: ScrydexUsageAuthority | null) {
     held !== null &&
     held.checkedAt !== null &&
     (held.failedAt === null || Date.parse(held.checkedAt) > Date.parse(held.failedAt));
+  // Any overage stops paid spend for the period, whatever else was reported.
   const bound =
     held?.allowance == null || held.remaining === null || held.consumed === null
       ? null
       : Math.min(held.remaining, held.allowance - held.consumed);
-  const balance = bound === null || bound < 0 ? null : held!.overage > 0 ? 0 : bound;
+  const balance = held && held.overage > 0 ? 0 : bound === null || bound < 0 ? null : bound;
   return {
     open,
     balance: open ? balance : null,

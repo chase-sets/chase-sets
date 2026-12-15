@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ProviderUsageSnapshot } from "../../source-observations/api/provider-adapters/provider-adapter";
@@ -62,6 +61,8 @@ const usageSchema = z
     observedAt: z.iso.datetime({ offset: true }).nullable(),
     attemptState: z.enum(["checked", "unavailable", "not-configured"]),
     billingPeriod: scrydexBillingPeriodSchema.nullable().optional(),
+    // When the read was sent; rows retained before it was recorded fall back to recording time.
+    attemptedAt: z.iso.datetime({ offset: true }).optional(),
   })
   .strict();
 type Row = { event_id: string; payload: unknown; recorded_at: Date | string };
@@ -181,34 +182,44 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
   }
   const allocationActive = (allocation: Allocation, at: string) =>
     allocation.endedAt === null && Date.parse(allocation.expiresAt) >= Date.parse(at);
-  /** The retained usage authority; null when none was retained or it is unreadable, which closes authority. */
+  /** Folds the usage history rows after `position` into `held`, in history order. */
+  async function foldUsageAfter(target: PgQueryable, held: ScrydexUsageAuthority, position: string) {
+    const rows = await target.query<Row & { position: string }>(
+      `SELECT position::text AS position,event_id,payload,recorded_at FROM catalog_scope_sync_count_history
+      WHERE account_slot=$1 AND event_kind='usage' AND position > $2::bigint ORDER BY position`,
+      [slot, position],
+    );
+    return rows.rows.reduce(
+      ({ authority }, row) => {
+        const usage = usageSchema.safeParse(row.payload);
+        // A row retained without its attempt time is dated when it was recorded.
+        const attemptedAt = (usage.success && usage.data.attemptedAt) || new Date(row.recorded_at).toISOString();
+        return {
+          authority: foldScrydexUsage(
+            authority,
+            usage.success
+              ? usage.data
+              : { attemptState: "unavailable", remainingCredits: null, totalCredits: null, observedAt: null },
+            attemptedAt,
+          ),
+          foldedThrough: row.position,
+        };
+      },
+      { authority: held, foldedThrough: position },
+    );
+  }
+  /**
+   * The retained usage authority caught up with any history it has not folded yet;
+   * null when none was retained or it is unreadable, which closes authority.
+   */
   async function usageAuthority(target: PgQueryable): Promise<ScrydexUsageAuthority | null> {
-    const rows = await target.query<{ payload: unknown }>(
-      "SELECT payload FROM catalog_scope_sync_count_usage_authority WHERE account_slot=$1",
+    const rows = await target.query<{ payload: unknown; folded_through: string }>(
+      "SELECT payload,folded_through::text AS folded_through FROM catalog_scope_sync_count_usage_authority WHERE account_slot=$1",
       [slot],
     );
     const parsed = scrydexUsageAuthoritySchema.safeParse(rows.rows[0]?.payload);
-    return parsed.success ? parsed.data : null;
-  }
-  /** Folds every retained usage row in order, for a slot whose authority predates the summary row. */
-  async function replayUsageAuthority(target: PgQueryable): Promise<ScrydexUsageAuthority> {
-    const rows = await target.query<Row>(
-      `SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history
-      WHERE account_slot=$1 AND event_kind='usage' ORDER BY position`,
-      [slot],
-    );
-    return rows.rows.reduce((held, row) => {
-      const usage = usageSchema.safeParse(row.payload);
-      const recordedAt = new Date(row.recorded_at).toISOString();
-      // A retained row does not carry its attempt time, so a failure is dated when it was recorded.
-      return foldScrydexUsage(
-        held,
-        usage.success
-          ? usage.data
-          : { attemptState: "unavailable", remainingCredits: null, totalCredits: null, observedAt: null },
-        recordedAt,
-      );
-    }, emptyScrydexUsageAuthority);
+    if (!parsed.success) return null;
+    return (await foldUsageAfter(target, parsed.data, rows.rows[0]!.folded_through)).authority;
   }
   async function ledger(target: PgQueryable = db) {
     const usage = await usageAuthority(target);
@@ -749,31 +760,36 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
         attemptState: snapshot.attemptState,
         billingPeriod: snapshot.billingPeriod ?? null,
       });
-      const payload = parsed.success
-        ? parsed.data
-        : { remainingCredits: null, totalCredits: null, observedAt: null, attemptState: "unavailable" as const };
-      const attemptedAt =
-        snapshot.attemptedAt && z.iso.datetime({ offset: true }).safeParse(snapshot.attemptedAt).success
-          ? snapshot.attemptedAt
-          : now();
+      const payload = {
+        ...(parsed.success
+          ? parsed.data
+          : { remainingCredits: null, totalCredits: null, observedAt: null, attemptState: "unavailable" as const }),
+        attemptedAt:
+          snapshot.attemptedAt && z.iso.datetime({ offset: true }).safeParse(snapshot.attemptedAt).success
+            ? snapshot.attemptedAt
+            : now(),
+      };
+      // The adapter retains each provider read once, so every row is kept: a repeated
+      // failure is a new failure with its own attempt time.
       await withPgTransaction(db, async (tx) => {
         await lockCountHeadroom(tx, slot);
-        const stored = await usageAuthority(tx);
-        const next = foldScrydexUsage(stored ?? (await replayUsageAuthority(tx)), payload, attemptedAt);
-        if (!stored || !isDeepStrictEqual(stored, next))
-          await tx.query(
-            `INSERT INTO catalog_scope_sync_count_usage_authority (account_slot,payload,updated_at)
-          VALUES ($1,$2::jsonb,$3::timestamptz)
-          ON CONFLICT (account_slot) DO UPDATE SET payload=EXCLUDED.payload,updated_at=EXCLUDED.updated_at`,
-            [slot, JSON.stringify(next), now()],
-          );
-        const current = await tx.query<Row>(
-          "SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history WHERE account_slot=$1 AND event_kind='usage' ORDER BY position DESC LIMIT 1",
+        await append("usage", payload, {}, tx);
+        const stored = await tx.query<{ payload: unknown; folded_through: string }>(
+          "SELECT payload,folded_through::text AS folded_through FROM catalog_scope_sync_count_usage_authority WHERE account_slot=$1",
           [slot],
         );
-        const old = usageSchema.safeParse(current.rows[0]?.payload);
-        if (!old.success || countFingerprint(old.data) !== countFingerprint(payload))
-          await append("usage", payload, {}, tx);
+        // An unreadable or missing summary is rebuilt from the whole history.
+        const held = scrydexUsageAuthoritySchema.safeParse(stored.rows[0]?.payload);
+        const next = held.success
+          ? await foldUsageAfter(tx, held.data, stored.rows[0]!.folded_through)
+          : await foldUsageAfter(tx, emptyScrydexUsageAuthority, "0");
+        await tx.query(
+          `INSERT INTO catalog_scope_sync_count_usage_authority (account_slot,payload,folded_through,updated_at)
+          VALUES ($1,$2::jsonb,$3::bigint,$4::timestamptz)
+          ON CONFLICT (account_slot) DO UPDATE SET payload=EXCLUDED.payload,folded_through=EXCLUDED.folded_through,
+            updated_at=EXCLUDED.updated_at`,
+          [slot, JSON.stringify(next.authority), next.foldedThrough, now()],
+        );
       });
     },
   };

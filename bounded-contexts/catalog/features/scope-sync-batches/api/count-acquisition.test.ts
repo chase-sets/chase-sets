@@ -228,7 +228,8 @@ describe("AC4/AC6 retained count evidence", () => {
         return { rows: debit ? [{ ...debit, quote_id: quote.quoteId, count_kind: "cards", result: null }] : [] };
       if (sql.includes("event_kind='quoted'")) return { rows: [{ payload: { quote, owner: "synthetic" } }] };
       if (sql.includes("event_kind='approved'")) return { rows: [{ event_id: "synthetic-approval" }] };
-      if (sql.includes("FROM catalog_scope_sync_count_usage_authority")) return { rows: [{ payload: usage }] };
+      if (sql.includes("FROM catalog_scope_sync_count_usage_authority"))
+        return { rows: [{ payload: usage, folded_through: "0" }] };
       if (sql.includes("AS reserved")) return { rows: [{ debits: "0", reserved: "0" }] };
       if (sql.includes("AS aggregate")) return { rows: [{ aggregate: "0", per_set: "0", per_kind: "0" }] };
       return { rows: [] };

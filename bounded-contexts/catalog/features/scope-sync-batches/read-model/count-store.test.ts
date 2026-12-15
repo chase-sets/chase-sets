@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -28,9 +27,11 @@ describe("count billing-period ledger query", () => {
               },
               periodAt,
             ),
+            folded_through: "1",
           },
         ],
       })
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ debits: "0", reserved: "0" }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ credits: "2", uncertain: "0" }] });
@@ -43,7 +44,6 @@ describe("count billing-period ledger query", () => {
             "createCountStore",
             {
               randomUUID,
-              isDeepStrictEqual,
               z,
               withPgTransaction,
               ...acquisition,
@@ -53,7 +53,7 @@ describe("count billing-period ledger query", () => {
           )
         : createCountStore;
     const ledger = await createStore(pool, "synthetic-slot", () => periodAt).periodLedger("synthetic-current-run");
-    const [sql, values] = query.mock.calls[3]!;
+    const [sql, values] = query.mock.calls[4]!;
     expect(sql.replace(/\s+/g, " ")).toContain(
       "((s->>'debitedAt')::timestamptz > $2::timestamptz OR (s->>'status' IS NULL AND (s->>'debitedAt')::timestamptz >= $4::timestamptz))",
     );
@@ -64,6 +64,6 @@ describe("count billing-period ledger query", () => {
       syntheticPeriod.startsAt,
     ]);
     expect(ledger.durableCredits).toBe(2);
-    expect(query).toHaveBeenCalledTimes(4);
+    expect(query).toHaveBeenCalledTimes(5);
   });
 });

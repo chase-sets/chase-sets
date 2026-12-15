@@ -17,10 +17,13 @@ export const catalogCountHistoryTableSchemaSql = `CREATE TABLE IF NOT EXISTS cat
 );`;
 
 // One conservative usage authority per account slot, rewritten under the headroom lock
-// in the same transaction that retains each usage observation.
+// in the same transaction that retains each usage observation. `folded_through` is the
+// last usage history position folded in; readers and writers fold any later rows, such
+// as those an older replica appended during a rolling deploy.
 export const catalogCountUsageAuthorityTableSchemaSql = `CREATE TABLE IF NOT EXISTS catalog_scope_sync_count_usage_authority (
   account_slot text PRIMARY KEY,
   payload jsonb NOT NULL,
+  folded_through bigint NOT NULL,
   updated_at timestamptz NOT NULL
 );`;
 

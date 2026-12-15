@@ -75,6 +75,35 @@ describe("Scrydex usage authority", () => {
     ).toMatchObject({ open: true, balance: 0 });
   });
 
+  it("holds overage the adapter reports without an allowance", () => {
+    // Scrydex omits the allowance once overage starts: consumed plus remaining no longer equals it.
+    const overage = (second: number): ScrydexUsageObservation => ({
+      ...checked(second, 0, 123, { ...current, overageCreditsConsumed: 9 }),
+      totalCredits: null,
+    });
+    const held = fold([checked(1, 123), 1], [overage(2), 2]);
+    expect(held).toMatchObject({ overage: 9, allowance: 123, remaining: 0, checkedAt: t(2), failedAt: null });
+    const before = view([checked(1, 123), 1]);
+    expect(scrydexUsageAuthorityView(held)).toMatchObject({ open: true, balance: 0 });
+    expect(scrydexUsageAuthorityView(held).fingerprint).not.toBe(before.fingerprint);
+    // Even stamped before the healthy read, and even with nothing else retained.
+    expect(view([checked(5, 123), 5], [overage(1), 1])).toMatchObject({ balance: 0 });
+    expect(view([overage(1), 1])).toMatchObject({ open: true, balance: 0 });
+  });
+
+  it("resets only for a successor period and merges an overlapping one", () => {
+    const shifted = { ...current, startsAt: "2026-12-01T00:00:00.001Z" };
+    expect(view([checked(1, 0), 1], [checked(2, 50_000, 50_000, shifted), 2])).toMatchObject({ balance: 0 });
+    const early = { ...previous, endsAt: "2026-12-01T00:00:00.001Z" };
+    expect(view([checked(1, 0), 1], [checked(2, 50_000, 50_000, early), 2])).toMatchObject({ balance: 0 });
+    expect(fold([checked(1, 0), 1], [checked(2, 50_000, 50_000, early), 2]).period).toEqual({
+      startsAt: current.startsAt,
+      endsAt: early.endsAt,
+    });
+    const next = { startsAt: current.endsAt, endsAt: "2027-02-01T00:00:00.000Z", overageCreditsConsumed: 0 };
+    expect(view([checked(1, 0), 1], [checked(2, 50_000, 50_000, next), 2])).toMatchObject({ balance: 50_000 });
+  });
+
   it("closes on a failure until a strictly newer check", () => {
     expect(view([checked(1, 123), 1], [failed, 5], [checked(4, 123), 4])).toMatchObject({ open: false });
     expect(view([checked(1, 123), 1], [failed, 5], [checked(5, 123), 5])).toMatchObject({ open: false });

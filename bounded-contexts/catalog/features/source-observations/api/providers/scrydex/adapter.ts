@@ -707,11 +707,9 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
       ];
     },
     async getUsageSnapshot() {
-      const snapshot = scrydexUsageSnapshot(
+      return scrydexUsageSnapshot(
         scrydexCredentialState(options).configured ? await usageObservations.read("bootstrap") : null,
       );
-      await options.onUsageObserved?.(snapshot);
-      return snapshot;
     },
   };
 }
@@ -1968,7 +1966,9 @@ async function getScrydexUsageReadiness(
 // immutable credentials and endpoints, so its slot is the provider/environment key.
 // Concurrent readers join the in-flight read, and at most one usage request is sent
 // per freshness window, whether the latest attempt succeeded or failed. Import
-// planning deliberately reads usage live and never consumes this cache.
+// planning deliberately reads usage live and never consumes this cache. Each provider
+// read is retained once, when it completes, stamped with its own attempt and response
+// times; a cache hit is not new evidence and is never retained again.
 function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdapterOptions) {
   const now = options.now ?? (() => new Date());
   let latest: ScrydexUsageObservation | null = null;
@@ -1985,6 +1985,7 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
           ? { observedAt: now().toISOString(), readiness }
           : (latest?.lastChecked ?? null),
     };
+    await options.onUsageObserved?.(scrydexUsageSnapshot(latest));
     return latest;
   }
 

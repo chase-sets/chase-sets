@@ -194,10 +194,12 @@ describe("closed count capture on PostgreSQL", () => {
         ...usage(100, f.clock.now),
         billingPeriod: { startsAt, endsAt: "2027-01-01T00:00:00.000Z", overageCreditsConsumed: 0 },
       });
-    // Retained periods only move forward, so the boundary is checked at the start, then just after.
     await retain("2026-10-13T08:02:00.000Z");
     expect((await f.countStore.periodLedger("synthetic-next-run")).durableCredits).toBe(1);
     expect((await f.countStore.periodLedger(run.runId)).durableCredits).toBe(0);
+    // An overlapping period never replaces the held one, so clear retained usage to check just after the start.
+    await pools.catalog.query("DELETE FROM catalog_scope_sync_count_history WHERE event_kind='usage'");
+    await pools.catalog.query("DELETE FROM catalog_scope_sync_count_usage_authority");
     await retain("2026-10-13T08:02:00.001Z");
     expect((await f.countStore.periodLedger("synthetic-next-run")).durableCredits).toBe(0);
     expect(f.fetch).not.toHaveBeenCalled();
