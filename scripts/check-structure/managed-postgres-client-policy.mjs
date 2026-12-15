@@ -108,7 +108,7 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 // sends, separately from the files that open and drive the connection.
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
-  owner: "123f12297540cbdac2a8dbfb8d79f395e033dc2738d1260252b73159dcd407e2",
+  owner: "2b387f9b88e9116984fcbe57e4f0f419224de9f08bc76f8bd01a2bfa117f9052",
   readers: [
     {
       manifest: "98f1caba62aaaf7f4c1b6ae7f3039aafaf1e9828fea19c5dcb22939d2a4162ec",
@@ -215,7 +215,7 @@ const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
   manifest: "95636b7496a24c923b0947efb739bf787d051ab36a7238f594bc2e3ef9ebb15a",
   statements: {
-    "src/recovery.rs": "473b908d33786e6126a6d653c1f7345d1f4df02df0da71319ff9edcee65beeb0",
+    "src/recovery.rs": "e3d4965bb43ad7c737d7f43e374765867ceb268f6f828a54e1c5c91571b83df1",
     "src/lib.rs": "968f1c52f413655480e1b46f6fcc09e0dc5fd49841325e31023b0362a0873126",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",

@@ -421,6 +421,8 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   urls: config.discoveryCategoryHostUrls,
   control: pools.control,
   logger,
+  // A development stack runs the host it built, against its own TLS Postgres.
+  ...(config.discoveryLocalHost ? { local: config.discoveryLocalHost } : {}),
   // Default off. When native, the same host also serves the search-item group on
   // its own socket, with the alias setting this worker's TypeScript projection
   // would apply. A dispatcher that refuses at boot leaves search on TypeScript.
