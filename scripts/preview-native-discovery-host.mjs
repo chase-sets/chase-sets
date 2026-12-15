@@ -18,11 +18,26 @@ export function assessNativeDiscoveryHost(status) {
   if (search.mode !== "native") return { failed: `the search host mode is ${String(search.mode)}` };
   if (search.fallback) return { failed: "the search projection fell back to TypeScript" };
   if (category.running !== true) return { done: false, reason: "the category host is not running yet" };
+  // A host restarting in a loop can still be up when polled; a started preview has no reason to restart.
+  if (category.restarts !== 0) return { failed: `the category host restarted ${String(category.restarts)} times` };
   return { done: true };
 }
 
 function kubectlJson(args) {
-  return JSON.parse(execFileSync("kubectl", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  return JSON.parse(
+    execFileSync("kubectl", ["--request-timeout=15s", ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+    }),
+  );
+}
+
+// The failure's kind and exit status only; kubectl's own output can quote the response body.
+function describeFailure(error) {
+  if (error.code === "ETIMEDOUT") return "timed out";
+  if (typeof error.status === "number") return `kubectl exited ${error.status}`;
+  return error instanceof SyntaxError ? "unreadable JSON" : "unavailable";
 }
 
 function readyWorkerPod(namespace, release) {
@@ -56,24 +71,32 @@ async function main(argv) {
   if (!namespace || !release) throw new Error("--namespace and --release are required.");
   let last = "no ready worker pod";
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const pod = readyWorkerPod(namespace, release);
+    let pod;
+    try {
+      pod = readyWorkerPod(namespace, release);
+      if (!pod) last = "no ready worker pod";
+    } catch (error) {
+      last = `worker pod lookup ${describeFailure(error)}`;
+    }
     if (pod) {
+      let status;
       try {
-        const status = kubectlJson([
+        status = kubectlJson([
           "get",
           "--raw",
           `/api/v1/namespaces/${namespace}/pods/${pod}:${port}/proxy/internal/workers/status`,
         ]);
+      } catch (error) {
+        last = `${pod}: worker status ${describeFailure(error)}`;
+      }
+      if (status) {
         const verdict = assessNativeDiscoveryHost(status);
-        if (verdict.failed) throw Object.assign(new Error(`${pod}: ${verdict.failed}`), { verdict: true });
+        if (verdict.failed) throw new Error(`${pod}: ${verdict.failed}`);
         if (verdict.done) {
           console.log(`${pod}: the Discovery category and search projections run on the native host.`);
           return;
         }
         last = `${pod}: ${verdict.reason}`;
-      } catch (error) {
-        if (error.verdict) throw error;
-        last = `${pod}: worker status unavailable`;
       }
     }
     if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, delayMs));

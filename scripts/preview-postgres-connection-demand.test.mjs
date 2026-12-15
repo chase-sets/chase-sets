@@ -86,6 +86,22 @@ describe("preview Postgres connection demand (#10022)", () => {
     expect(demand).toBe(phaseDemand.runtime);
   });
 
+  it("counts the native Discovery host's direct sessions beside the worker's pools", () => {
+    const { inventory } = previewPostgresDemand();
+    const host = inventory.filter((row) => row.reason === "native Discovery host sessions");
+    expect(host.map(({ process, phase, max, pool }) => ({ process, phase, max, pool }))).toEqual([
+      { process: "platform-worker", phase: "runtime", max: 2, pool: "cs_preview_catalog@chase_sets_preview_catalog" },
+      {
+        process: "platform-worker",
+        phase: "runtime",
+        max: 2,
+        pool: "cs_preview_discovery@chase_sets_preview_discovery",
+      },
+      { process: "platform-worker", phase: "runtime", max: 2, pool: "cs_preview_control@chase_sets_preview_control" },
+    ]);
+    expect(sum(host)).toBe(6);
+  });
+
   it("raises demand for a distinct pool or a larger rendered maximum, not for an alias", () => {
     const baseline = previewPostgresDemand();
     const added = previewPostgresDemand({

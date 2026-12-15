@@ -28,5 +28,8 @@ describe("preview native Discovery host check", () => {
       "the search host mode is off",
     );
     expect(assessNativeDiscoveryHost({}).failed).toBe("the worker reports no Discovery host status");
+    expect(
+      assessNativeDiscoveryHost({ ...live, discoveryCategoryHost: { mode: "native", running: true, restarts: 2 } }),
+    ).toEqual({ failed: "the category host restarted 2 times" });
   });
 });

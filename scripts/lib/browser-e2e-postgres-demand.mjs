@@ -9,6 +9,8 @@ import { resolveWorktreeSandbox, getContextDatabaseEnvName } from "./sandbox.mjs
 import { buildPreviewPostgresConnectionSnapshotCommands } from "../platform-kubernetes-deployment.mjs";
 import { buildPlatformSecretBundle, collectPlatformSecretKeys } from "../platform-kubernetes-secret.mjs";
 import {
+  doksWorkerCategoryHostEnv,
+  doksWorkerSearchHostEnv,
   isDatabaseSecretKey,
   platformHelmPreviewPostgresName,
   runtimeValuesRelativePath,
@@ -376,6 +378,16 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
         throw new Error(`Preview deploy overrides a connection demand input: ${file}: ${name}`);
       }
     }
+  }
+  // values.preview.yaml replaces the worker env with the base env plus the native Discovery host's
+  // entries (buildPlatformHelmPreviewValues); apply the same entries to the base render here.
+  const hostEnv = [...doksWorkerCategoryHostEnv, ...doksWorkerSearchHostEnv];
+  const previewWorker = values.components?.["platform-worker"];
+  if (previewWorker) {
+    previewWorker.env = [
+      ...(previewWorker.env ?? []).filter((entry) => !hostEnv.some((hostEntry) => hostEntry.name === entry.name)),
+      ...hostEnv,
+    ];
   }
   const envOverrides = { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: "preview" };
   const secretKeys = collectPlatformSecretKeys(values, { deploymentEnvironment: "preview" });
