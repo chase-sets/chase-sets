@@ -61,27 +61,47 @@ async fn probe(data: Value) -> Option<&'static str> {
         })
     };
     let step = data.get("step").and_then(Value::as_str).unwrap_or("run");
-    if step == "recover" {
-        return Some(match recover_fenced(endpoints()?, "picker-native").await {
-            Ok(None) => "contended",
-            Ok(Some(Recovered {
-                step: Recovery::Current,
-                ..
-            })) => "current",
-            Ok(Some(Recovered {
-                step: Recovery::Reset,
-                ..
-            })) => "reset",
-            Ok(Some(Recovered {
-                step: Recovery::Replayed { .. },
-                ..
-            })) => "replayed",
-            Ok(Some(Recovered {
-                step: Recovery::Completed { .. },
-                ..
-            })) => "completed",
-            Err(_) => "recovery refused",
-        });
+    if let Some(stream) = data.get("retry").and_then(Value::as_str) {
+        return Some(
+            match retry_fenced(endpoints()?, "picker-native", stream).await {
+                Ok(None) => "contended",
+                Ok(Some(Retried { retry, .. })) => match retry.state {
+                    BlockedStreamRetryState::Resolved => "resolved",
+                    BlockedStreamRetryState::AlreadyResolved => "already resolved",
+                    BlockedStreamRetryState::StillBlocked(_) => "still blocked",
+                },
+                Err(_) => "retry refused",
+            },
+        );
+    }
+    let request = match step {
+        "recover" => Some(Request::Recover),
+        "rebuild" => Some(Request::Rebuild),
+        _ => None,
+    };
+    if let Some(request) = request {
+        return Some(
+            match recover_fenced(endpoints()?, "picker-native", request).await {
+                Ok(None) => "contended",
+                Ok(Some(Recovered {
+                    step: Recovery::Current,
+                    ..
+                })) => "current",
+                Ok(Some(Recovered {
+                    step: Recovery::Reset,
+                    ..
+                })) => "reset",
+                Ok(Some(Recovered {
+                    step: Recovery::Replayed { .. },
+                    ..
+                })) => "replayed",
+                Ok(Some(Recovered {
+                    step: Recovery::Completed { .. },
+                    ..
+                })) => "completed",
+                Err(_) => "recovery refused",
+            },
+        );
     }
     Some(match run_once(endpoints()?, "picker-native").await {
         Ok(Receipt::Contended) => "contended",

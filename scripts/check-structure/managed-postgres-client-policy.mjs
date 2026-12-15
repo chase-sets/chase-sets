@@ -349,10 +349,10 @@ const pickerWriter = {
     "../saved-list-picker-projection/src/lib.rs": "9d543e6d62da084cb972ebfdf34eaa863db9144600c573d22d278e15e540262b",
   },
   consumers: {
-    "examples/picker_projection_runner_parity.rs": "092012394651cb3a4bbc1b800af34c08634ef81aac8a9a5bc3f3b8f7319d2612",
+    "examples/picker_projection_runner_parity.rs": "d7df4229b19c23e0098e220d054d0f7a40a9d65e6c0db0053c052956cd70229d",
     "src/envelope.rs": "08c93aa9edd7299d6f710dd2def1811aba470aaa53af04c241f98c9264cc6863",
     "src/lib.rs": "f7caced7dcf1a074cd04988c25dd141da1ac5ceeba4f309f58bef3680e092e0b",
-    "src/postgres.rs": "91423a875cc5dc82fe03eff59026ed67fd8598a3b36637e9d2627ae4fb873c5a",
+    "src/postgres.rs": "4d02dd1e573735814489b4ec264062c919a15dcf5557c863d5ffc08015a2e113",
   },
 };
 const rustDriver =

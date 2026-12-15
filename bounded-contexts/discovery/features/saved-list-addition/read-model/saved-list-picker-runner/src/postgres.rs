@@ -5,7 +5,8 @@ use crate::{
 use bytes::BytesMut;
 use chase_sets_discovery_saved_list_picker_projection::Bind;
 pub use chase_sets_projection_runner::postgres::{
-    Applied, Endpoint, Error, Receipt, Recovered, Recovery,
+    Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, Receipt, Recovered,
+    Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
@@ -44,15 +45,26 @@ pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<
 pub async fn recover_fenced(
     endpoints: Endpoints<'_>,
     owner: &str,
+    request: Request,
 ) -> Result<Option<Recovered>, Error> {
-    postgres::recover_fenced(Picker, endpoints.into(), owner).await
+    postgres::recover_fenced(Picker, endpoints.into(), owner, request).await
+}
+
+/// An operator's retry of one blocked stream (see `retry_fenced`).
+pub async fn retry_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_fenced(Picker, endpoints.into(), owner, stream).await
 }
 
 type DriverError = Box<dyn std::error::Error + Sync + Send>;
 
 /// A timestamp the incumbent binds as the fact's own string. Sent in text
-/// format, PostgreSQL parses it exactly as it parses the incumbent's bind,
-/// in the same session time zone; no client-side parser can disagree.
+/// format, PostgreSQL parses it exactly as it parses the incumbent's bind;
+/// no client-side parser can disagree. A string without an offset reads in the
+/// session time zone, which neither runner sets (stored facts carry `Z`).
 #[derive(Debug)]
 struct TextTimestamp<'a>(&'a str);
 

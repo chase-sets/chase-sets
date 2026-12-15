@@ -92,12 +92,13 @@ fn every_subscribed_fact_plans_one_statement_and_keeps_bigint_identity() {
 
 #[test]
 fn refuses_what_the_incumbent_bind_would_reject() {
-    // A version outside int4 fails the incumbent's list_version bind.
+    // A version outside int4 fails the incumbent's list_version bind, and a
+    // fractional quantity fails its int4 bind.
     assert!(envelope::event(&fact(EVENT_TYPES[0], i64::from(i32::MAX) + 1, json!({}))).is_err());
     let f = fact(
         "collections.saved-list.line-added",
         3,
-        json!({"lineId": "line", "addedAt": "now", "trackedQuantity": "2"}),
+        json!({"lineId": "line", "addedAt": "now", "trackedQuantity": 2.5}),
     );
     let event = envelope::event(&f).unwrap();
     assert!(envelope::statement(&event).is_err());

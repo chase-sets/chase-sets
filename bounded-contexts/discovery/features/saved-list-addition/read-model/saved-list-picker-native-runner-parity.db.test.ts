@@ -194,7 +194,12 @@ async function checkpoint(db: PgQueryable) {
   return rows[0];
 }
 async function rows(db: PgQueryable) {
-  return (await db.query("SELECT * FROM discovery_saved_list_picker ORDER BY list_id")).rows;
+  // Timestamps as the server renders them, to the microsecond.
+  return (
+    await db.query(
+      "SELECT list_id,owner_account_id,title,lifecycle,line_count,tracked_unit_count,line_quantities,list_version,created_at::text AS created_at,changed_at::text AS changed_at FROM discovery_saved_list_picker ORDER BY list_id",
+    )
+  ).rows;
 }
 async function ledger(db: PgQueryable) {
   return (
@@ -220,11 +225,43 @@ async function quarantine(db: PgQueryable) {
   };
 }
 
+// Every deterministic column. Only error_message differs by design: the native
+// runner records a fixed rejection, the incumbent PostgreSQL's message.
+async function quarantineDetail(db: PgQueryable) {
+  return {
+    blocked: (
+      await db.query(
+        "SELECT stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,deferred_event_count,state FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+        [key],
+      )
+    ).rows,
+    poison: (
+      await db.query(
+        "SELECT event_id,projection_name,projection_kind,target_context_name,source_context_name,projection_revision,subscription_version,stream_id,stream_version,event_type,global_position,failure_kind,state,retry_count FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
+        [key],
+      )
+    ).rows,
+  };
+}
+async function generation(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [identity],
+    )
+  ).rows[0];
+}
+
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
   work: (
-    probe: (input: { checkpoint?: number; processed?: number; step?: "recover" }) => Promise<string>,
+    probe: (input: {
+      checkpoint?: number;
+      processed?: number;
+      step?: "recover" | "rebuild";
+      retry?: string;
+    }) => Promise<string>,
   ) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "picker-runner-"));
@@ -245,7 +282,12 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      const probe = async (input: { checkpoint?: number; processed?: number; step?: "recover" }) => {
+      const probe = async (input: {
+        checkpoint?: number;
+        processed?: number;
+        step?: "recover" | "rebuild";
+        retry?: string;
+      }) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -319,7 +361,7 @@ it.skipIf(!config)(
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
-        expect(await quarantine(native)).toEqual(await quarantine(inc));
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
       }
 
       await withProbe(config, fixture.passwords, async (probe) => {
@@ -349,7 +391,7 @@ it.skipIf(!config)(
         await append("b", "created", {
           ownerAccountId: "acc_owner",
           title: "Second",
-          createdAt: "2026-02-01T00:00:00Z",
+          createdAt: "2026-02-01T00:00:00.123456Z",
         });
         await append("b", "archived", { archivedAt: "2026-02-02T00:00:00Z" });
         // Facts outside the subscription advance the horizon only.
@@ -423,22 +465,41 @@ it.skipIf(!config)(
         expect(await rows(native)).toEqual(await rows(inc));
         console.info("d: lost marker reset and replay to identical rows, settled at revision 1");
 
-        // A fact the incumbent's bind rejects (a missing title violates NOT NULL;
-        // a fractional quantity is no integer) quarantines its stream on both,
-        // while the other stream keeps moving.
+        // An operator's rebuild resets even a current group and replays it to the same rows.
+        const rebuilt: string[] = [await probe({ step: "rebuild" })];
+        for (let i = 0; i < 6 && !["completed", "current"].includes(rebuilt.at(-1) ?? ""); i++)
+          rebuilt.push(await probe({ step: "recover" }));
+        expect(rebuilt[0]).toBe("reset");
+        expect(rebuilt.at(-1), rebuilt.join(",")).toBe("completed");
+        expect(await rows(native)).toEqual(settled);
+        expect(await probe({ checkpoint: head, processed: 0 })).toBe("matched");
+        console.info("d2: operator rebuild of a current group replays to identical rows");
+
+        // A missing title (NOT NULL) and a fractional quantity (int4) fail the
+        // incumbent's bind in PostgreSQL and the native plan before any SQL; an
+        // impossible date passes the plan and fails in PostgreSQL on both (22008).
+        // Each quarantines its stream on both, while another stream keeps moving.
         await append("c", "created", { ownerAccountId: "acc_owner", createdAt: "2026-03-01T00:00:00Z" });
         const poisoned = head;
         await append("c", "line-added", { lineId: "l", trackedQuantity: 1, addedAt: "2026-03-02T00:00:00Z" });
         await append("a", "line-added", { lineId: "l3", trackedQuantity: 2.5, addedAt: "2026-03-03T00:00:00Z" });
         const fractional = head;
+        await append("d", "created", {
+          ownerAccountId: "acc_owner",
+          title: "Dated",
+          createdAt: "2026-03-01T00:00:00Z",
+        });
+        await append("d", "line-added", { lineId: "l", trackedQuantity: 1, addedAt: "2026-02-30T00:00:00Z" });
+        const impossible = head;
         await append("b", "details-changed", { title: "Still moving", changedAt: "2026-03-04T00:00:00Z" });
-        expect(await probe({ checkpoint: head, processed: 4 })).toBe("matched");
+        expect(await probe({ checkpoint: head, processed: 6 })).toBe("matched");
         await ts();
         await parity();
         expect(await quarantine(native)).toEqual({
           blocked: [
             { state: "blocked", stream_id: "collections.saved-list-a", deferred_event_count: 0 },
             { state: "blocked", stream_id: "collections.saved-list-c", deferred_event_count: 1 },
+            { state: "blocked", stream_id: "collections.saved-list-d", deferred_event_count: 0 },
           ],
           poison: [
             {
@@ -453,19 +514,56 @@ it.skipIf(!config)(
               stream_id: "collections.saved-list-a",
               global_position: String(fractional),
             },
+            {
+              state: "blocked",
+              failure_kind: "poison",
+              stream_id: "collections.saved-list-d",
+              global_position: String(impossible),
+            },
           ],
         });
         expect((await rows(native)).find((r) => r.list_id === "b")).toMatchObject({ title: "Still moving" });
-        console.info("b: NOT NULL and integer bind rejections quarantine the same streams with the same deferrals");
+        console.info("b: NOT NULL, int4 and date rejections quarantine the same streams with the same deferrals");
 
-        // Like the incumbent, recovery completes no rebuild while a stream is blocked.
-        await native.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+        // An operator's retry re-applies the same fact, which still fails, so the stream stays blocked.
+        const quarantined = await quarantine(native);
+        expect(await probe({ retry: "collections.saved-list-c" })).toBe("still blocked");
+        expect(await probe({ retry: "collections.saved-list-none" })).toBe("already resolved");
+        expect((await quarantine(native)).blocked).toEqual(quarantined.blocked);
+        expect(await rows(native)).toEqual(await rows(inc));
+
+        // A lost marker while streams are blocked: both engines reset, replay
+        // (quarantining the same facts again) and complete no rebuild.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         const blockedSteps: string[] = [];
         for (let i = 0; i < 6 && !["completed", "current", "recovery refused"].includes(blockedSteps.at(-1) ?? ""); i++)
           blockedSteps.push(await probe({ step: "recover" }));
-        expect(blockedSteps.at(-1), blockedSteps.join(",")).toBe("recovery refused");
-        expect((await rows(native)).find((r) => r.list_id === "b")).toMatchObject({ title: "Still moving" });
-        console.info("e: " + blockedSteps.join(",") + " with blocked streams: no completion");
+        let incumbentRebuild = "completed";
+        await leased(otherControl, "picker-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          incumbentRebuild = error instanceof Error ? error.constructor.name : "rejected";
+        });
+        // The group stays rebuilding on both until an operator resolves the streams.
+        const stalled = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
+        expect(blockedSteps).toEqual(["reset", "recovery refused"]);
+        expect(incumbentRebuild).toBe("Error");
+        expect(await generation(native)).toEqual(stalled);
+        expect(await generation(inc)).toEqual(stalled);
+        // Only the native side took the operator retry above, which counts on its poison row.
+        const withoutRetries = async (db: PgQueryable) => {
+          const detail = await quarantineDetail(db);
+          return { ...detail, poison: detail.poison.map(({ retry_count: _, ...row }) => row) };
+        };
+        expect(await withoutRetries(native)).toEqual(await withoutRetries(inc));
+        expect((await quarantineDetail(native)).poison.map((row) => [row.stream_id, row.retry_count])).toEqual([
+          ["collections.saved-list-c", 1],
+          ["collections.saved-list-a", 0],
+          ["collections.saved-list-d", 0],
+        ]);
+        expect(await rows(native)).toEqual(await rows(inc));
+        console.info("e: " + blockedSteps.join(",") + " with blocked streams");
       });
     } finally {
       await closeMultiContextTestPools(pools);
