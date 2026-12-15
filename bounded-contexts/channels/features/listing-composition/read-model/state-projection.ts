@@ -104,6 +104,29 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
         ],
       );
     },
+    "channels.channel-listing.existing-linked": async (event) => {
+      const data = record(event.data);
+      await db.query(
+        `INSERT INTO channels_channel_listing_links
+          (connection_id,listing_id,channel_listing_id,external_listing_id,external_offer_id,
+           publish_state,blocking_reason_codes,updated_at,last_stream_version)
+         VALUES ($1,$2,$3,$4,$5,'blocked','["provider-scope-not-current"]'::jsonb,$6,$7)
+         ON CONFLICT (connection_id,listing_id) DO UPDATE SET
+           external_listing_id=EXCLUDED.external_listing_id,external_offer_id=EXCLUDED.external_offer_id,
+           publish_state='blocked',blocking_reason_codes=EXCLUDED.blocking_reason_codes,
+           updated_at=EXCLUDED.updated_at,last_stream_version=EXCLUDED.last_stream_version
+         WHERE channels_channel_listing_links.last_stream_version < EXCLUDED.last_stream_version`,
+        [
+          data.connectionId,
+          data.listingId,
+          data.channelListingId,
+          data.externalListingId,
+          data.externalOfferId,
+          event.timing.recordedAt,
+          event.streamVersion,
+        ],
+      );
+    },
     "channels.channel-listing.publication-blocked": async (event) => {
       const data = record(event.data);
       await db.query(

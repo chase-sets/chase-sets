@@ -276,6 +276,7 @@
         "channels.connection.paused": "<function>",
         "channels.connection.resumed": "<function>",
         "channels.connection.disconnected": "<function>",
+        "channels.ebay-listing-scan.completed": "<function>",
         "channels.channel-publication-configuration.settings-replaced": "<function>",
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
         "channels.channel-publication-configuration.mapping-review-decided": "<function>",
@@ -302,7 +303,8 @@
         "channels.channel-listing.desired-state-changed",
         "channels.channel-listing-reconciliation.run-enqueued",
         "channels.channel-listing-reconciliation.chunk-drained",
-        "channels.channel-listing-reconciliation.run-settled"
+        "channels.channel-listing-reconciliation.run-settled",
+        "channels.ebay-listing-scan.completed"
       ],
       "streamPrefixes": "<undefined>",
       "order": 63
@@ -483,6 +485,7 @@
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
         "channels.channel-publication-configuration.mapping-review-decided": "<function>",
         "channels.channel-listing.desired-state-changed": "<function>",
+        "channels.channel-listing.existing-linked": "<function>",
         "channels.channel-listing.publication-blocked": "<function>",
         "channels.channel-listing.publication-recorded": "<function>",
         "channels.channel-listing-reconciliation.run-enqueued": "<function>",
@@ -505,6 +508,7 @@
         "channels.channel-publication-configuration.mapping-candidate-recorded",
         "channels.channel-publication-configuration.mapping-review-decided",
         "channels.channel-listing.desired-state-changed",
+        "channels.channel-listing.existing-linked",
         "channels.channel-listing.publication-blocked",
         "channels.channel-listing.publication-recorded",
         "channels.channel-listing-reconciliation.run-enqueued",
@@ -720,6 +724,7 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.connection.connected": "<function>",
+        "channels.ebay-listing-scan.completed": "<function>",
         "channels.connection.activated": "<function>",
         "channels.connection.paused": "<function>",
         "channels.connection.resumed": "<function>",
@@ -744,7 +749,8 @@
         "channels.channel-listing.desired-state-changed",
         "channels.channel-listing-reconciliation.run-enqueued",
         "channels.channel-listing-reconciliation.chunk-drained",
-        "channels.channel-listing-reconciliation.run-settled"
+        "channels.channel-listing-reconciliation.run-settled",
+        "channels.ebay-listing-scan.completed"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
@@ -872,6 +878,7 @@
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
         "channels.channel-publication-configuration.mapping-review-decided": "<function>",
         "channels.channel-listing.desired-state-changed": "<function>",
+        "channels.channel-listing.existing-linked": "<function>",
         "channels.channel-listing.publication-blocked": "<function>",
         "channels.channel-listing.publication-recorded": "<function>",
         "channels.channel-listing-reconciliation.run-enqueued": "<function>",
@@ -888,6 +895,7 @@
         "channels.channel-publication-configuration.mapping-candidate-recorded",
         "channels.channel-publication-configuration.mapping-review-decided",
         "channels.channel-listing.desired-state-changed",
+        "channels.channel-listing.existing-linked",
         "channels.channel-listing.publication-blocked",
         "channels.channel-listing.publication-recorded",
         "channels.channel-listing-reconciliation.run-enqueued",

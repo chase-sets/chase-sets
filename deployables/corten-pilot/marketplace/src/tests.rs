@@ -23277,6 +23277,28 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
 /// generation the connection holds activates it; any other is a `generation-conflict`.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
+    if rest == "connections/conn_active/listing-matches" {
+        if body.contains("stale") {
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
+        }
+        let chosen = body.contains("choice-b");
+        let options = if chosen {
+            json!([])
+        } else {
+            json!([
+                {"key":"choice-a","title":"Pikachu · Base Set","subtitle":"Near mint · Binder","priceUsd":"12.00","quantity":1},
+                {"key":"choice-b","title":"Pikachu · Base Set","subtitle":"Near mint · Display case","priceUsd":"14.00","quantity":1}
+            ])
+        };
+        return Some(Json(json!({
+            "found":3, "needsAccess":false, "linked":if chosen {2} else {1}, "exact":0, "needsReview":if chosen {0} else {1}, "untouched":1,
+            "rows":[
+                {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options},
+                {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
+                {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]}
+            ]
+        })).into_response());
+    }
     let refused = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "stale-authorization" } }))).into_response();
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/setup")) {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
@@ -23877,6 +23899,26 @@ async fn ebays_return_commits_consent_or_says_it_was_declined_or_failed() {
         let (_, headers, _) = pilot.send(get(&format!("/channels/ebay/declined?{refused}"), Some("channeler"))).await;
         assert_eq!(headers[header::LOCATION], failed, "{refused}");
     }
+}
+
+#[tokio::test]
+async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scripts() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/listings";
+    let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
+    assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
+    let (status, headers, saved) = pilot.send(post(path, "channeler", "choices=choice-b&choices=", true)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(headers.contains_key("corten-patch") && !saved.contains("Confirm matches"), "{saved}");
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.body == r#"{"choices":["choice-b"]}"#));
+    let (status, _, refused) = pilot.send(post(path, "channeler", "choices=stale", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(refused.contains("Check listings again") && !refused.contains("Confirm matches"));
+    let (status, _, _) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

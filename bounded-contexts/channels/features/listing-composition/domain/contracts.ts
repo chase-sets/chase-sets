@@ -292,7 +292,22 @@ export type ChannelListingPublicationRecordedEvent = DomainEvent<
   }>
 >;
 
+export type ChannelExistingListingLinked = DomainEvent<
+  "channels.channel-listing.existing-linked",
+  Readonly<{
+    connectionId: string;
+    bindingId: string;
+    channelListingId: string;
+    listingId: string;
+    inventoryItemId: string;
+    externalListingId: string;
+    externalOfferId: string;
+    variation: string;
+  }>
+>;
+
 export type ChannelListingEvent =
+  | ChannelExistingListingLinked
   | ChannelListingDesiredStateChangedEvent
   | ChannelListingPublicationBlockedEvent
   | ChannelListingPublicationRecordedEvent;
