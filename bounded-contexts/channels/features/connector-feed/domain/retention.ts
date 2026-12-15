@@ -4,7 +4,7 @@ import { sellerMarketEvidenceRequestRetentionSeconds } from "./seller-market-evi
 const DAY_SECONDS = 86_400;
 
 /**
- * Seller market evidence (#12496) is not a connector inbound payload: it is answered
+ * Seller market evidence is not a connector inbound payload: it is answered
  * against a Chase Sets request and published as a reduced event. Every place it or its
  * seller link lives is declared here with how long it may stay.
  * - "window": swept that many elapsed seconds after `clock`, and deleted at once on
