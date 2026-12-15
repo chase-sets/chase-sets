@@ -1,4 +1,30 @@
 {{- if .Values.previewPostgres.enabled }}
+{{- /*
+  This release's own CA and server certificate, issued at each install and
+  upgrade with the database itself (both are recreated hooks). The server serves
+  TLS beside its existing plaintext sessions; the native Discovery host connects
+  verified against this CA, for this Service's names only.
+*/ -}}
+{{- $previewHost := include "chase-sets-platform.previewPostgresName" . }}
+{{- $ca := genCA (printf "%s-ca" $previewHost) 30 }}
+{{- $names := list $previewHost (printf "%s.%s" $previewHost .Release.Namespace) (printf "%s.%s.svc" $previewHost .Release.Namespace) (printf "%s.%s.svc.cluster.local" $previewHost .Release.Namespace) }}
+{{- $server := genSignedCert $previewHost nil $names 30 $ca }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "chase-sets-platform.previewPostgresTlsName" . }}
+  labels:
+{{ include "chase-sets-platform.labels" (dict "root" . "name" "preview-postgres") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-45"
+    "helm.sh/hook-delete-policy": before-hook-creation
+type: Opaque
+data:
+  ca.crt: {{ $ca.Cert | b64enc | quote }}
+  tls.crt: {{ $server.Cert | b64enc | quote }}
+  tls.key: {{ $server.Key | b64enc | quote }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -28,6 +54,9 @@ spec:
 {{ toYaml . | nindent 8 }}
       {{- end }}
 {{ include "chase-sets-platform.previewStackAffinity" . | nindent 6 }}
+      # The server key is root-owned and group-readable by postgres (gid 999), which Postgres accepts.
+      securityContext:
+        fsGroup: 999
       containers:
         - name: postgres
           image: {{ printf "%s:%s" .Values.previewPostgres.image.repository .Values.previewPostgres.image.tag | quote }}
@@ -38,6 +67,12 @@ spec:
             - "-c"
             - {{ printf "%s=%d" $name (int $value) | quote }}
           {{- end }}
+            - "-c"
+            - "ssl=on"
+            - "-c"
+            - "ssl_cert_file=/var/run/postgres-tls/tls.crt"
+            - "-c"
+            - "ssl_key_file=/var/run/postgres-tls/tls.key"
           ports:
             - name: postgres
               containerPort: {{ .Values.previewPostgres.service.port }}
@@ -61,6 +96,9 @@ spec:
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql
+            - name: postgres-tls
+              mountPath: /var/run/postgres-tls
+              readOnly: true
           {{- with .Values.previewPostgres.resources }}
           resources:
 {{ toYaml . | nindent 12 }}
@@ -69,6 +107,16 @@ spec:
         - name: postgres-data
           emptyDir:
 {{ toYaml .Values.previewPostgres.storage.emptyDir | nindent 12 }}
+        - name: postgres-tls
+          secret:
+            secretName: {{ include "chase-sets-platform.previewPostgresTlsName" . | quote }}
+            # 0640, written in decimal so every YAML parser reads the same mode.
+            defaultMode: 416
+            items:
+              - key: "tls.crt"
+                path: "tls.crt"
+              - key: "tls.key"
+                path: "tls.key"
 ---
 apiVersion: v1
 kind: Service
