@@ -25669,7 +25669,8 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     assert!(problems.contains(r#"name="step" value="check""#) && problems.contains(&format!(r#"name="record" value="{a}""#)));
     assert!(shown.contains("Review 1 more label") && !shown.contains("Keep this page open"), "a finished batch stops");
 
-    let (_, _, checked) = pilot.send(post(uri, "shipper", &format!("{}&step=check&record={a}", confirm('c')), true)).await;
+    let check = format!("{}&record={a}", confirm('c').replace("step=buy", "step=check"));
+    let (_, _, checked) = pilot.send(post(uri, "shipper", &check, true)).await;
     assert!(text(&checked).contains("All 2 labels are bought."), "{checked}");
 
     let (status, _, changed) = pilot.send(post(uri, "shipper", &confirm('0'), false)).await;
