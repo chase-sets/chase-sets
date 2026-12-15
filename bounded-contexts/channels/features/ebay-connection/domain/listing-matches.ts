@@ -163,7 +163,7 @@ export function matchEbayListings(
     const available = candidates.filter(
       (item) => !active.some((link) => link.listingId === item.listingId || link.inventoryItemId === item.itemId),
     );
-    const dismissal = digest([offer, identity.map((item) => [item.listingId, item.itemId, item.revision])]);
+    const dismissal = digest([offer, identity.map((item) => [item.listingId, item.itemId])]);
     return { offer, base, duplicate, identity, candidates, previousLink, matched, available, dismissal };
   });
   const assigned: Assignment[] = [];
@@ -176,7 +176,7 @@ export function matchEbayListings(
     pending = 0;
   const visible = rows.map((row) => {
     const { offer, base, duplicate, identity, candidates, previousLink, matched, available, dismissal } = row;
-    const display = (status: string) => ({ ...base, status, choices: [] });
+    const display = (status: string) => ({ ...base, status, choices: [], leaveKey: null });
     const hold = () => {
       for (const item of candidates.length ? candidates : identity) heldItems.add(item.itemId);
       if (!identity.length && offer.product) heldProducts.add(offer.product);
@@ -187,21 +187,33 @@ export function matchEbayListings(
       }
     };
     if (scope.writable && !offer.product && !identity.length && !previousLink) {
-      if (
-        (command.intent === "review" && command.confirmUnknown) ||
-        (sameConnection && prior.dismissed.includes(dismissal))
-      ) {
+      if ((command.intent === "review" && command.confirmUnknown) || prior?.dismissed.includes(dismissal)) {
         dismissed.push(dismissal);
         return display("unmatched");
       }
       unidentified = true;
       return display("unknown");
     }
+    // Once the seller manages this identity, price and stock changes are
+    // updates to publish, not reasons to rematch it as a new offer.
+    if (
+      scope.writable &&
+      !duplicate &&
+      offer.supported &&
+      previousLink?.managed &&
+      previousLink.connectionId === scope.connectionId &&
+      previousLink.externalOfferId === offer.offerId &&
+      previousLink.externalListingId === offer.listingId &&
+      previousLink.variation === offer.variation
+    ) {
+      assigned.push(previousLink);
+      return display("managed");
+    }
     if (!scope.writable || duplicate || !offer.supported || (previousLink && !matched)) {
       hold();
       return display(duplicate ? "duplicate" : "unsupported");
     }
-    if (!previousLink && sameConnection && prior.dismissed.includes(dismissal)) {
+    if (!previousLink && prior?.dismissed.includes(dismissal)) {
       dismissed.push(dismissal);
       return display("unmatched");
     }
@@ -213,15 +225,17 @@ export function matchEbayListings(
     if (chosen.length > 1) throw new EbaySetupError("invalid-selection");
     const pick = matched ?? (unique ? available[0] : chosen[0]?.item);
     if (!pick) {
-      if (command.intent === "review") {
+      const leaveKey = digest([snapshot, offer.offerId, "leave-unmatched", dismissal]);
+      if (selected.delete(leaveKey)) {
         dismissed.push(dismissal);
         return display("unmatched");
       }
       hold();
 
-      if (!choices.length) return display("unmatched");
+      if (!choices.length) return { ...display("unmatched"), leaveKey };
       return {
         ...base,
+        leaveKey,
         status: "review",
         choices: choices.map(({ item, key }) => ({
           key,
@@ -298,11 +312,7 @@ export function matchEbayListings(
       rows: visible,
       proof,
       held: unidentified || heldItems.size > 0 || heldProducts.size > 0,
-      canReview:
-        scope.writable &&
-        (needsReview > 0 ||
-          unknown > 0 ||
-          rows.some((r, i) => visible[i]?.status === "unmatched" && !dismissed.includes(r.dismissal))),
+      canReview: scope.writable && (unknown > 0 || visible.some((row) => row.leaveKey !== null)),
     },
   };
 }

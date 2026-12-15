@@ -3820,6 +3820,7 @@ export const englishTranslations = {
   "channels.ebay.matches.held": "Left unchanged",
   "channels.ebay.matches.incomplete": "We couldn’t check every eBay listing. We kept your previous matches. Try again.",
   "channels.ebay.matches.intro": "Match listings to your inventory without adding stock or changing anything on eBay.",
+  "channels.ebay.matches.later": "Decide later",
   "channels.ebay.matches.linked": "Linked",
   "channels.ebay.matches.manage": "Manage {count} matched listings with Chase Sets",
   "channels.ebay.matches.managed": "Managed by Chase Sets",

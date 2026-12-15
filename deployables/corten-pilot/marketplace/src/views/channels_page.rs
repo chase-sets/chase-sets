@@ -601,7 +601,7 @@ pub fn EbayMatchesPage<'a>(
                                 </div>
                             }
                             <label class={Row}>
-                                <input type="checkbox" name={f.confirm_unknown} value="yes" checked>
+                                <input type="checkbox" name={f.confirm_unknown} value="yes">
                                 <span class={Strong}>{t.ebay_matches_not_ours()}</span>
                             </label>
                         }
@@ -609,12 +609,13 @@ pub fn EbayMatchesPage<'a>(
                             <h2 class={PartTitle}>{t.ebay_matches_review()}</h2>
                             <p class={Muted}>{t.ebay_matches_choose()}</p>
                         }
-                        for row in screen.rows.iter().filter(|r| r.status == "review") {
+                        for row in screen.rows.iter().filter(|r| r.leave_key.is_some()) {
                             <label class={Card}>
                                 <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                 <OfferFacts t={t} row={row} />
                                 <select class={Control} name={f.choices}>
-                                    <option value="">{t.ebay_matches_skip()}</option>
+                                    <option value="">{t.ebay_matches_later()}</option>
+                                    <option value={row.leave_key.as_deref().unwrap_or_default()}>{t.ebay_matches_skip()}</option>
                                     for choice in &row.choices {
                                         <option value={&choice.key}>
                                             {&choice.title}
@@ -648,7 +649,7 @@ pub fn EbayMatchesPage<'a>(
                     </form>
                 }
                 <div class={Cards}>
-                    for row in screen.rows.iter().filter(|r| r.status != "review" && r.status != "unknown") {
+                    for row in screen.rows.iter().filter(|r| r.leave_key.is_none() && r.status != "unknown") {
                         <section class={Card}>
                             <div class={Row}>
                                 match row.status.as_str() {

@@ -54,6 +54,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.unknown": "Listing details unavailable",
   "channels.ebay.matches.choose": "Choose matching stock, or leave a listing unmatched if it’s separate stock.",
   "channels.ebay.matches.skip": "Leave unmatched",
+  "channels.ebay.matches.later": "Decide later",
   "channels.ebay.matches.confirm": "Confirm matches",
   "channels.ebay.matches.quantity": "Quantity: {count}",
   "channels.ebay.matches.certificate": "Certificate: {number}",

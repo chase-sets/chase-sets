@@ -23300,7 +23300,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "proof":"snapshot","quantityChanges":0,"priceChanges":1,"unknown":if chosen {0} else {1},"held":!chosen,
             "canReview":!chosen,"needsReview":if chosen {0} else {1}, "untouched":2,
             "rows":[
-                {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options},
+                {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options,"leaveKey":if chosen {None} else {Some("skip-pikachu")}},
                 {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
                 {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]},
                 {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"choices":[]}
@@ -23917,6 +23917,12 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
     assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert!(
+        html.contains(r#"<option value="">Decide later</option>"#)
+            && html.contains(r#"<option value="skip-pikachu">Leave unmatched</option>"#),
+        "{html}"
+    );
+    assert!(!html.contains(r#"value="yes" checked"#));
     assert!(
         html.contains("Manage 1 matched listing with Chase Sets")
             && html.contains("Price changes: 1")

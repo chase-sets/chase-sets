@@ -95,6 +95,26 @@ describe("existing eBay listing matches", () => {
       externalOfferId: null,
     });
   });
+  it("keeps a managed offer current after another sale changes stock from two to one", () => {
+    const pair = [{ ...offer, quantity: 2 }],
+      stock = [{ ...item, quantity: 2 }];
+    const approved = manage(match(pair, stock).scan, pair, stock);
+    const next = scan(pair, [item], approved.scan);
+    expect(next.screen).toMatchObject({ linked: 1, pending: 0, held: false, rows: [{ status: "managed" }] });
+    expect(next.scan.assigned).toEqual(approved.scan.assigned);
+  });
+  it("refuses an older tab's approval even when a second tab already scanned the new price", () => {
+    const first = match([offer], [item]);
+    const changed = [{ ...offer, priceUsd: "19.00" }];
+    const latest = scan(changed, [item], first.scan);
+    expect(() =>
+      matchEbayListings(scope, changed, [item], latest.scan, {
+        intent: "manage",
+        choices: [],
+        proof: first.screen.proof,
+      }),
+    ).toThrow("generation-conflict");
+  });
   it("retains the original physical choice across reconnect but never carries over management", () => {
     const first = match([offer], [item, second]);
     const linked = match([offer], [item, second], [first.screen.rows[0]!.choices[1]!.key]);
@@ -110,9 +130,13 @@ describe("existing eBay listing matches", () => {
     ).toBe(1);
   });
   it("honors Leave unmatched on rescan and requests the seller's bulk decision for unknown SKUs", async () => {
-    const left = match([offer], [item, second], []);
+    const untouched = match([offer], [item, second], []);
+    expect(untouched.scan.heldItems).toEqual(["item", "item-2"]);
+    const left = match([offer], [item, second], [untouched.screen.rows[0]!.leaveKey!]);
     expect(left.scan).toMatchObject({ assigned: [], heldItems: [], heldProducts: [] });
     expect(scan([offer], [item, second], left.scan).screen.needsReview).toBe(0);
+    const reconnect = { ...scope, connectionId: "new", setupGeneration: 1 };
+    expect(scan([offer], [item, second], left.scan, reconnect).screen.needsReview).toBe(0);
     const unknown = { ...offer, product: null };
     const check = match([unknown], [item]);
     expect(check.scan.unidentified).toBe(true);
@@ -127,6 +151,8 @@ describe("existing eBay listing matches", () => {
     const resolved = match([unknown], [item], []);
     expect(resolved.scan.unidentified).toBe(false);
     expect(scan([unknown], [item], resolved.scan).scan.unidentified).toBe(false);
+    expect(scan([unknown], [item], resolved.scan, reconnect).scan.unidentified).toBe(false);
+    expect(scan([unknown], [item], resolved.scan, { ...reconnect, bindingId: "other" }).scan.unidentified).toBe(true);
     const [sku] = await discover({ ...items, inventoryItems: [{ ...inventory, product: {} }] }, offers);
     expect(match([sku!], [{ ...item, itemId: inventory.sku }]).screen.linked).toBe(1);
   });
@@ -182,8 +208,12 @@ describe("existing eBay listing matches", () => {
     expect(one.screen.needsReview).toBe(2);
     expect(match([offer, other], [item], [one.screen.rows[1]!.choices[0]!.key]).screen).toMatchObject({
       linked: 1,
-      untouched: 1,
+      needsReview: 1,
     });
+    const partial = match([offer, other], [item, second], [keys[0]!]);
+    expect(partial.screen.needsReview).toBe(1);
+    expect(partial.scan.heldItems).toContain("item-2");
+    expect(partial.scan.dismissed).toEqual([]);
   });
 
   it("refuses replay under another binding, grant, setup, revision or offer and rejects hand-written authorities", () => {

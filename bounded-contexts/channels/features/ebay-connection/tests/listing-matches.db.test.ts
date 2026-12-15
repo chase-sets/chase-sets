@@ -152,6 +152,32 @@ describe("committed existing offer links", () => {
     expect(await scope("listing-a")).toBe("current");
     await append({});
     expect(await scope("listing-b")).toBe("current");
+    const connectionStream = "channels.connection-" + connectionId;
+    const versionBefore = (await readCompleteStream(r.eventStore, { streamId: connectionStream })).length;
+    for (const move of [
+      () => append({}),
+      () =>
+        r.eventStore.appendToStream({
+          streamId: connectionStream,
+          expectedVersion: versionBefore,
+          context: context(),
+          events: [
+            { eventType: "channels.connection.paused", payload: { connectionId } },
+            { eventType: "channels.connection.resumed", payload: { connectionId } },
+          ],
+        }),
+    ]) {
+      const moved = createEbayListingMatches({
+        eventStore: r.eventStore,
+        ebayConnection: r.service,
+        read: async () => {
+          await move();
+          return { total: 0 };
+        },
+      });
+      await expect(moved(target, command)).rejects.toThrow("generation-conflict");
+      expect(await readCompleteStream(r.eventStore, { streamId })).toHaveLength(1);
+    }
     const attempts = await Promise.allSettled([matches(target, command), matches(target, command)]);
     expect(attempts.every((a) => a.status === "fulfilled")).toBe(true);
     const events = await readCompleteStream(r.eventStore, { streamId });

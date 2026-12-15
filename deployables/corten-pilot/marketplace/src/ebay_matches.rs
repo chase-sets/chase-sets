@@ -41,6 +41,7 @@ pub struct Listing {
     pub quantity: Option<i64>,
     pub certificate: Option<String>,
     pub status: String,
+    pub leave_key: Option<String>,
     pub choices: Vec<Choice>,
 }
 
