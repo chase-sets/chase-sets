@@ -8,7 +8,7 @@ import { BRIEF_MAX_BYTES, lintBrief, main, parseSupersedesSection } from "./brie
 import {
   ISSUE_READINESS_RULES,
   PROSPECTIVE_ISSUE_READINESS_RUN_SCHEMA_VERSION,
-  consumeIssueReadinessReceipt,
+  validateIssueReadinessReceipt,
   main as readinessMain,
 } from "./issue-readiness.mjs";
 
@@ -1538,21 +1538,8 @@ describe("product pre-registration preflight", () => {
     }
     expect(bypasses.find(([name]) => name === "exit-0-only acceptance")[2].readiness.exitCode).toBe(0);
 
-    // A prospective record is never a dispatch receipt.
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: readyRun.readiness.record,
-        currentRevision: {
-          repository: "chase-sets/chase-sets",
-          number: 1,
-          nodeId: null,
-          updatedAt: null,
-          milestone: committedOutcome,
-        },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_MALFORMED" });
+    // A prospective record is not a receipt for an existing issue.
+    expect(validateIssueReadinessReceipt(readyRun.readiness.record)).toContain("schema-version");
   });
 
   it("planning refuses incomplete prospective readiness proof", () => {

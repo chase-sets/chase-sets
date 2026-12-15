@@ -7,9 +7,6 @@ import { isExecutableOutcome, readOutcomePolicy } from "./milestone-policy.mjs";
 export const ISSUE_READINESS_SCHEMA_VERSION = "issue-readiness/v1";
 export const ISSUE_READINESS_RUN_SCHEMA_VERSION = "issue-readiness-run/v1";
 export const PROSPECTIVE_ISSUE_READINESS_RUN_SCHEMA_VERSION = "prospective-issue-readiness-run/v1";
-export const COMMENT_MARKER = "<!-- chase-sets:issue-readiness:v1 -->";
-export const RECEIPT_START_MARKER = "<!-- chase-sets:issue-readiness-receipt:start -->";
-export const RECEIPT_END_MARKER = "<!-- chase-sets:issue-readiness-receipt:end -->";
 
 export const ISSUE_READINESS_RULES = Object.freeze([
   Object.freeze({ id: "ready-00-placed-classified", standardItem: 0 }),
@@ -74,7 +71,6 @@ export function controllerTreeFootprintPaths(footprint) {
 
 const API_ORIGIN = "https://api.github.com";
 const API_VERSION = "2022-11-28";
-const BOT_LOGIN = "github-actions[bot]";
 const MAX_PAGES = 100;
 const MAX_ITEMS = 10_000;
 const MAX_DEPENDENCIES = 200;
@@ -421,7 +417,7 @@ function projectDependency(raw) {
   };
 }
 
-export function projectComment(raw) {
+function projectComment(raw) {
   if (
     !raw ||
     !nonNegativeInteger(raw.id) ||
@@ -1397,147 +1393,6 @@ export function validateIssueReadinessReceipt(receipt) {
     }
   }
   return [...new Set(errors)];
-}
-
-export function extractReceipt(commentBody) {
-  if (typeof commentBody !== "string") return null;
-  const start = commentBody.indexOf(RECEIPT_START_MARKER);
-  const end = commentBody.indexOf(RECEIPT_END_MARKER);
-  if (start === -1 || end <= start) return null;
-  const block = commentBody.slice(start + RECEIPT_START_MARKER.length, end);
-  const match = block.match(/```json\s*([\s\S]*?)\s*```/);
-  if (!match) return null;
-  try {
-    const receipt = JSON.parse(match[1]);
-    return validateIssueReadinessReceipt(receipt).length === 0 && receipt.status !== "unknown" ? receipt : null;
-  } catch {
-    return null;
-  }
-}
-
-function receiptBlock(receipt) {
-  return [RECEIPT_START_MARKER, "```json", JSON.stringify(receipt, null, 2), "```", RECEIPT_END_MARKER].join("\n");
-}
-
-export function renderIssueReadinessComment(receipt, previousVerifiedReceipt = null) {
-  const revision = receipt.subject.updatedAt ?? "unavailable";
-  if (receipt.status === "unknown") {
-    return [
-      COMMENT_MARKER,
-      "### Issue Readiness",
-      "",
-      "**Current structural evaluation: unknown. No current `ready` claim is published.**",
-      "",
-      `Safe reason codes: ${receipt.reasonCodes.map((code) => `\`${code}\``).join(", ") || "`AUTHORITY_UNKNOWN`"}.  `,
-      `Attempted subject revision: \`${revision}\`.  `,
-      "Claim boundary: structural facts only; prose quality remains the planning pressure test.",
-      "",
-      ...(previousVerifiedReceipt
-        ? [
-            "Last verified receipt (historical evidence only; **not current**):",
-            "",
-            receiptBlock(previousVerifiedReceipt),
-          ]
-        : ["Last verified receipt: none."]),
-    ].join("\n");
-  }
-  const passCount = receipt.checkedRules.filter((entry) => entry.status === "pass").length;
-  return [
-    COMMENT_MARKER,
-    "### Issue Readiness",
-    "",
-    `Structural evaluation at the bound revision: **${receipt.status}**.`,
-    "",
-    `Subject revision: \`${revision}\`.  `,
-    `Rules passed: ${passCount}/${receipt.checkedRules.length}.  `,
-    "Claim boundary: structural facts only; prose quality remains the planning pressure test.",
-    "",
-    receiptBlock(receipt),
-  ].join("\n");
-}
-
-export function stableBotComments(comments) {
-  return comments.filter(
-    (comment) =>
-      comment.author.login === BOT_LOGIN && comment.author.type === "Bot" && comment.body.includes(COMMENT_MARKER),
-  );
-}
-
-export function sameMilestoneRevision(receiptMilestone, currentMilestone) {
-  if (receiptMilestone === null || currentMilestone === null) return receiptMilestone === currentMilestone;
-  return (
-    currentMilestone !== undefined &&
-    typeof currentMilestone === "object" &&
-    !Array.isArray(currentMilestone) &&
-    receiptMilestone.id === currentMilestone.id &&
-    receiptMilestone.number === currentMilestone.number &&
-    receiptMilestone.title === currentMilestone.title &&
-    receiptMilestone.description === currentMilestone.description &&
-    receiptMilestone.state === currentMilestone.state
-  );
-}
-
-export function consumeIssueReadinessReceipt({
-  receipt,
-  currentRevision,
-  trustedCheckerSha,
-  semanticPressureTest = "not-run",
-}) {
-  if (receipt == null) {
-    return { decision: "reject", reasonCode: "RECEIPT_MISSING", structuralStatus: "missing" };
-  }
-  if (validateIssueReadinessReceipt(receipt).length > 0) {
-    return { decision: "reject", reasonCode: "RECEIPT_MALFORMED", structuralStatus: "unknown" };
-  }
-  if (
-    !/^[a-f0-9]{40}$/i.test(String(trustedCheckerSha ?? "")) ||
-    receipt.provenance.checkerSha !== String(trustedCheckerSha).toLowerCase()
-  ) {
-    return {
-      decision: "reject",
-      reasonCode: "CHECKER_PROVENANCE_MISMATCH",
-      structuralStatus: receipt.status,
-    };
-  }
-  if (
-    !currentRevision ||
-    receipt.subject.repository !== currentRevision.repository ||
-    receipt.subject.number !== currentRevision.number ||
-    receipt.subject.nodeId !== currentRevision.nodeId ||
-    receipt.subject.updatedAt !== currentRevision.updatedAt ||
-    !sameMilestoneRevision(receipt.facts.milestone, currentRevision.milestone)
-  ) {
-    return { decision: "reject", reasonCode: "RECEIPT_STALE", structuralStatus: receipt.status };
-  }
-  if (receipt.status === "unknown") {
-    return { decision: "reject", reasonCode: "RECEIPT_UNKNOWN", structuralStatus: receipt.status };
-  }
-  if (receipt.status === "not-ready") {
-    return {
-      decision: "dispatch-planning-repair",
-      reasonCode: "STRUCTURAL_NOT_READY",
-      structuralStatus: receipt.status,
-    };
-  }
-  if (semanticPressureTest === "fail") {
-    return {
-      decision: "dispatch-planning-repair",
-      reasonCode: "SEMANTIC_PRESSURE_TEST_FAILED",
-      structuralStatus: receipt.status,
-    };
-  }
-  if (semanticPressureTest !== "pass") {
-    return {
-      decision: "reject",
-      reasonCode: "SEMANTIC_PRESSURE_TEST_MISSING",
-      structuralStatus: receipt.status,
-    };
-  }
-  return {
-    decision: "dispatch-implementation",
-    reasonCode: "READY_RECEIPT_CURRENT",
-    structuralStatus: receipt.status,
-  };
 }
 
 function normalizeCheckerSha(value) {

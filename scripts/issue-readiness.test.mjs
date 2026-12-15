@@ -7,12 +7,10 @@ import { gunzipSync } from "node:zlib";
 import { parse as parseYaml } from "yaml";
 import { describe, expect, it } from "vitest";
 import {
-  COMMENT_MARKER,
   ISSUE_READINESS_RULES,
   ISSUE_READINESS_SCHEMA_VERSION,
   PROSPECTIVE_ISSUE_READINESS_RUN_SCHEMA_VERSION,
   CONTROLLER_TREE_PATHS,
-  consumeIssueReadinessReceipt,
   controllerTreeFootprintPaths,
   evaluateProspectiveIssueReadiness,
   main,
@@ -720,7 +718,7 @@ describe("predecessor-recorded structural scanner oracle", () => {
     const acceptedOwned = withInjectedBytes(
       withInjectedBytes(ownedEntries, targetPath, "manifest"),
       targetPath,
-      COMMENT_MARKER,
+      "<!-- chase-sets:issue-readiness:v1 -->",
     );
     expect(vocabularyViolations(trackedEntries, acceptedOwned)).toEqual([]);
   }, 120_000);
@@ -952,6 +950,14 @@ describe("issue-readiness/v1 receipt and rule contract", () => {
     expect(validateIssueReadinessReceipt(result.receipt)).toEqual([]);
     expect(harness.errors).toEqual([]);
     expect(harness.requests.filter(({ url }) => url.endsWith(`/issues/${ISSUE_NUMBER}`))).toHaveLength(2);
+  });
+
+  it("rejects legacy receipts that do not bind milestone identity and description", async () => {
+    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
+    const { number, title, state } = receipt.facts.milestone;
+    const legacyReceipt = { ...receipt, facts: { ...receipt.facts, milestone: { number, title, state } } };
+
+    expect(validateIssueReadinessReceipt(legacyReceipt)).toContain("facts");
   });
 
   it("keeps the JSON schema rule IDs exact and versioned", () => {
@@ -1556,28 +1562,13 @@ describe("prospective issue readiness", () => {
     });
   });
 
-  it("advisory facts stay off the consumed receipt", async () => {
+  it("advisory facts stay off the structural receipt", async () => {
     const { result, harness } = await runScenario(fixtureScenario("ready"));
     const retrospectiveRecord = JSON.parse(harness.logs.at(-1));
-    const currentRevision = {
-      repository: REPOSITORY,
-      number: ISSUE_NUMBER,
-      nodeId: ISSUE_NODE_ID,
-      updatedAt: UPDATED_AT,
-      milestone: MILESTONE,
-    };
 
     expect(retrospectiveRecord).not.toHaveProperty("decompositionFacts");
     expect(result.receipt).not.toHaveProperty("decompositionFacts");
     expect(validateIssueReadinessReceipt(result.receipt)).toEqual([]);
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: result.receipt,
-        currentRevision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "dispatch-implementation", reasonCode: "READY_RECEIPT_CURRENT" });
   });
 
   it("verification command inventory reuses the ready-04 parser", () => {
@@ -1673,179 +1664,6 @@ describe("prospective issue readiness", () => {
       { index: 3, status: "fail", reasonCode: "EVIDENCE_POINTER_UNRECOGNIZED" },
       ...entries.slice(3).map((_, index) => ({ index: index + 4, status: "pass", reasonCode: null })),
     ]);
-  });
-});
-
-describe("runnable-set receipt consumer", () => {
-  it("rejects missing, stale, and unknown receipts; routes current not-ready to planning repair", async () => {
-    const ready = (await runScenario(fixtureScenario("ready"))).result.receipt;
-    const notReady = (await runScenario(fixtureScenario("narrative-commands"))).result.receipt;
-    const unknown = (await runScenario(fixtureScenario("count-mismatch"))).result.receipt;
-    const revision = {
-      repository: REPOSITORY,
-      number: ISSUE_NUMBER,
-      nodeId: ISSUE_NODE_ID,
-      updatedAt: UPDATED_AT,
-      milestone: MILESTONE,
-    };
-
-    expect(
-      consumeIssueReadinessReceipt({ receipt: null, currentRevision: revision, trustedCheckerSha: CHECKER_SHA }),
-    ).toMatchObject({
-      decision: "reject",
-      reasonCode: "RECEIPT_MISSING",
-    });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: { ...ready, checkedRules: [] },
-        currentRevision: revision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_MALFORMED" });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: ready,
-        currentRevision: revision,
-        trustedCheckerSha: "b".repeat(40),
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "CHECKER_PROVENANCE_MISMATCH" });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: ready,
-        currentRevision: { ...revision, updatedAt: "2026-07-29T19:05:00.000Z" },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_STALE" });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: unknown,
-        currentRevision: revision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_UNKNOWN" });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: notReady,
-        currentRevision: revision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "dispatch-planning-repair", reasonCode: "STRUCTURAL_NOT_READY" });
-  });
-
-  it("rejects legacy receipts that do not bind milestone identity and description", async () => {
-    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
-    const legacyReceipt = {
-      ...receipt,
-      facts: {
-        ...receipt.facts,
-        milestone: {
-          number: receipt.facts.milestone.number,
-          title: receipt.facts.milestone.title,
-          state: receipt.facts.milestone.state,
-        },
-      },
-    };
-
-    expect(validateIssueReadinessReceipt(legacyReceipt)).toContain("facts");
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: legacyReceipt,
-        currentRevision: {
-          repository: REPOSITORY,
-          number: ISSUE_NUMBER,
-          nodeId: ISSUE_NODE_ID,
-          updatedAt: UPDATED_AT,
-          milestone: MILESTONE,
-        },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_MALFORMED" });
-  });
-
-  it.each([
-    ["identity", { ...MILESTONE, id: "MI_changed" }],
-    [
-      "description",
-      {
-        ...MILESTONE,
-        description: '<!-- outcome: {"version":1,"track":"commerce","order":100,"status":"candidate"} -->',
-      },
-    ],
-    ["state", { ...MILESTONE, state: "closed" }],
-  ])("rejects a ready receipt after milestone %s changes with stable issue updatedAt", async (_field, milestone) => {
-    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
-
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt,
-        currentRevision: {
-          repository: REPOSITORY,
-          number: ISSUE_NUMBER,
-          nodeId: ISSUE_NODE_ID,
-          updatedAt: UPDATED_AT,
-          milestone,
-        },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toEqual({ decision: "reject", reasonCode: "RECEIPT_STALE", structuralStatus: "ready" });
-  });
-
-  it("rejects a caller that omits current milestone authority", async () => {
-    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
-
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt,
-        currentRevision: {
-          repository: REPOSITORY,
-          number: ISSUE_NUMBER,
-          nodeId: ISSUE_NODE_ID,
-          updatedAt: UPDATED_AT,
-        },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toEqual({ decision: "reject", reasonCode: "RECEIPT_STALE", structuralStatus: "ready" });
-  });
-
-  it("keeps semantic pressure-test rejection representable beside a structurally ready receipt", async () => {
-    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
-    const currentRevision = {
-      repository: REPOSITORY,
-      number: ISSUE_NUMBER,
-      nodeId: ISSUE_NODE_ID,
-      updatedAt: UPDATED_AT,
-      milestone: MILESTONE,
-    };
-
-    expect(receipt.status).toBe("ready");
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt,
-        currentRevision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "fail",
-      }),
-    ).toEqual({
-      decision: "dispatch-planning-repair",
-      reasonCode: "SEMANTIC_PRESSURE_TEST_FAILED",
-      structuralStatus: "ready",
-    });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt,
-        currentRevision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "dispatch-implementation", reasonCode: "READY_RECEIPT_CURRENT" });
   });
 });
 
