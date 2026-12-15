@@ -8,7 +8,6 @@ import type {
   PostageProviderWebhookEvent,
   PostageProviderWebhookGateway,
   PostageProviderMode,
-  PurchaseUspsLabelRequest,
 } from "@chase-sets/postage-labels";
 import { PostageLabelProviderError, PostageRateChangedError } from "@chase-sets/postage-labels";
 
@@ -341,7 +340,8 @@ export function createEasyPostPostageLabelProvider(
   }
 
   async function createRatedShipment(
-    request: Omit<PurchaseUspsLabelRequest, "idempotencyKey"> & Readonly<{ idempotencyKey: string | null }>,
+    request: Omit<Parameters<PostageLabelProvider["purchaseUspsLabel"]>[0], "idempotencyKey"> &
+      Readonly<{ idempotencyKey: string | null }>,
   ) {
     const shipment = await easyPostRequest<EasyPostShipment>("/shipments", {
       method: "POST",
