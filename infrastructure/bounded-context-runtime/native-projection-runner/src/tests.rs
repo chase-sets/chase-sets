@@ -101,3 +101,100 @@ fn validates_derived_keys_and_compiles_only_typed_limits() {
     replay.lease = "projection-group:fixture'.fixture-projection";
     assert!(replay.generation_sql().is_none());
 }
+
+#[test]
+fn recovery_resets_replays_or_refuses_like_the_incumbent() {
+    use recovery::{Generation, GroupState, Step, decide};
+    let state =
+        |s: &str, rebuilding: Option<i64>, target: Option<i32>, revision: Option<i32>| GroupState {
+            generation: Some(Generation {
+                state: s.into(),
+                rebuilding,
+                target_revision: target,
+                started_at: rebuilding.map(|_| "2026-12-15 00:00:00+00".into()),
+            }),
+            revision,
+        };
+    let healthy = state("active", None, None, Some(2));
+    assert_eq!(decide(2, &healthy, false), Step::Current);
+    // A crash-truncated recovery marker, an older or missing revision.
+    assert_eq!(decide(2, &healthy, true), Step::Reset);
+    assert_eq!(
+        decide(2, &state("failed", None, Some(2), Some(2)), true),
+        Step::Refuse
+    );
+    assert_eq!(
+        decide(2, &state("active", None, None, Some(1)), false),
+        Step::Reset
+    );
+    assert_eq!(
+        decide(2, &state("active", None, None, None), false),
+        Step::Reset
+    );
+    // This revision's unfinished rebuild continues; an older one, or one a
+    // crash interrupted (its recovery marker truncated), restarts.
+    assert_eq!(
+        decide(2, &state("rebuilding", Some(7), Some(2), Some(2)), false),
+        Step::Replay(7)
+    );
+    assert_eq!(
+        decide(2, &state("rebuilding", Some(7), Some(2), Some(2)), true),
+        Step::Reset
+    );
+    assert_eq!(
+        decide(2, &state("rebuilding", Some(7), Some(2), Some(1)), false),
+        Step::Replay(7)
+    );
+    assert_eq!(
+        decide(2, &state("rebuilding", Some(7), Some(1), Some(1)), false),
+        Step::Reset
+    );
+    // Never another build's newer revision, an untargeted rebuild or an unbootstrapped group.
+    assert_eq!(
+        decide(2, &state("active", None, None, Some(3)), false),
+        Step::Refuse
+    );
+    assert_eq!(
+        decide(2, &state("rebuilding", Some(7), Some(3), Some(2)), false),
+        Step::Refuse
+    );
+    assert_eq!(
+        decide(2, &state("rebuilding", Some(7), None, Some(2)), false),
+        Step::Refuse
+    );
+    assert_eq!(
+        decide(2, &state("rebuilding", None, Some(2), Some(2)), false),
+        Step::Refuse
+    );
+    assert_eq!(
+        decide(2, &state("active", Some(7), None, Some(2)), false),
+        Step::Refuse
+    );
+    assert_eq!(
+        decide(2, &state("unknown", None, None, Some(2)), false),
+        Step::Refuse
+    );
+    assert_eq!(
+        decide(
+            2,
+            &GroupState {
+                generation: None,
+                revision: Some(2)
+            },
+            true
+        ),
+        Step::Refuse
+    );
+    assert_eq!(decide(u32::MAX, &healthy, false), Step::Refuse);
+}
+
+#[test]
+fn rebuilding_generation_is_fenced_on_this_revision() {
+    assert_eq!(
+        fixture().rebuilding_generation_sql().unwrap(),
+        "SELECT g.rebuilding_generation FROM event_projection_group_generations g WHERE g.target_context_name='fixture' AND g.projection_name='fixture-projection' AND g.state='rebuilding' AND g.target_projection_revision=2 AND g.started_at=$1::text::timestamptz FOR SHARE OF g"
+    );
+    let mut replay = fixture();
+    replay.projection = "fixture'";
+    assert!(replay.rebuilding_generation_sql().is_none());
+}
