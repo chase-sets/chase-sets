@@ -38,6 +38,39 @@ export class PostageLabelProviderError extends Error {
   }
 }
 
+/**
+ * A purchase the provider refused before buying because the rate for the requested service is
+ * above the price the seller reviewed. Nothing was bought, so a fresh review may buy again.
+ */
+export class PostageRateChangedError extends PostageLabelProviderError {
+  readonly quotedAmountCents: number;
+  readonly currentAmountCents: number | null;
+
+  constructor(input: {
+    message: string;
+    quotedAmountCents: number;
+    currentAmountCents: number | null;
+    providerName?: string | null;
+    providerMode?: PostageProviderMode | null;
+  }) {
+    super({ kind: "validation", ...input });
+    this.name = "postage_rate_changed";
+    this.quotedAmountCents = input.quotedAmountCents;
+    this.currentAmountCents = input.currentAmountCents;
+  }
+}
+
+/**
+ * A purchase refused before buying because the provider, or the shipment it holds, is not in test
+ * mode. Only test labels can be bought this way, so nothing was bought and no money was spent.
+ */
+export class PostageLiveModeError extends PostageLabelProviderError {
+  constructor(input: { message: string; providerName?: string | null; providerMode?: PostageProviderMode | null }) {
+    super({ kind: "validation", ...input });
+    this.name = "postage_live_mode_refused";
+  }
+}
+
 export type PostageAddress = Readonly<{
   name: string;
   company?: string | null;
@@ -88,6 +121,53 @@ export type PurchaseUspsLabelRequest = Readonly<{
   sender: PostageAddress;
   recipient: PostageAddress;
   package: PostagePackage;
+}>;
+
+/** An uncharged rate for the label a purchase with the same request would buy. */
+export type QuoteUspsLabelRequest = Omit<PurchaseUspsLabelRequest, "idempotencyKey">;
+
+/** One package's provider shipment, created before anything is bought. */
+export type CreateUspsShipmentRequest = QuoteUspsLabelRequest & Readonly<{ idempotencyKey: string }>;
+
+export type CreatedPostageShipment = Readonly<{
+  providerName: string;
+  providerMode: PostageProviderMode;
+  providerShipmentId: string;
+}>;
+
+export type BuyUspsShipmentRequest = Readonly<{
+  providerShipmentId: string;
+  serviceLevel: string;
+  insuranceAmount?: string | null;
+  /**
+   * The reviewed price. A rate in another currency, above it, or not a whole number of cents is
+   * refused before buying.
+   */
+  maxPostage: Readonly<{ amountCents: number; currency: string }>;
+}>;
+
+/** A bought label. A letter, or a label whose tracking is not back yet, has no tracking number. */
+export type BoughtPostageLabel = Readonly<{
+  providerName: string;
+  providerMode: PostageProviderMode;
+  providerShipmentId: string;
+  providerLabelId: string;
+  carrierName: string;
+  serviceLevel: string;
+  labelDocumentUrl: string | null;
+  trackingIdentifier: string | null;
+  postageAmountCents: number | null;
+  postageCurrency: string | null;
+  purchasedAt: string;
+}>;
+
+export type PostageQuote = Readonly<{
+  providerName: string;
+  providerMode: PostageProviderMode;
+  carrierName: string;
+  serviceLevel: string;
+  postageAmountCents: number;
+  postageCurrency: string;
 }>;
 
 export type RecoverPurchasedPostageLabelRequest = Readonly<{
@@ -158,6 +238,17 @@ export interface PostageLabelProvider {
   readonly providerName: string;
   readonly providerMode: PostageProviderMode;
   verifyAddress?(request: VerifyPostageAddressRequest): Promise<AddressVerificationResult>;
+  /** Rate discovery only: never buys and never charges. */
+  quoteUspsLabel?(request: QuoteUspsLabelRequest): Promise<PostageQuote>;
+  /** Creates one package's shipment and buys nothing. Refuses unless provider and shipment are in test mode. */
+  createUspsShipment?(request: CreateUspsShipmentRequest): Promise<CreatedPostageShipment>;
+  /**
+   * Buys that shipment's label. The provider never buys one shipment twice: a shipment that is
+   * already bought answers with its label. Refuses before buying unless the shipment is in test mode.
+   */
+  buyUspsShipment?(request: BuyUspsShipmentRequest): Promise<BoughtPostageLabel>;
+  /** The shipment's label if it has one, with or without tracking; null while it has none. */
+  retrieveUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<BoughtPostageLabel | null>;
   purchaseUspsLabel(request: PurchaseUspsLabelRequest): Promise<PurchasedPostageLabel>;
   recoverPurchasedUspsLabel?(request: RecoverPurchasedPostageLabelRequest): Promise<PurchasedPostageLabel | null>;
   voidLabel(
