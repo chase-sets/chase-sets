@@ -108,7 +108,7 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 // sends, separately from the files that open and drive the connection.
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
-  owner: "123f12297540cbdac2a8dbfb8d79f395e033dc2738d1260252b73159dcd407e2",
+  owner: "2b387f9b88e9116984fcbe57e4f0f419224de9f08bc76f8bd01a2bfa117f9052",
   readers: [
     {
       manifest: "98f1caba62aaaf7f4c1b6ae7f3039aafaf1e9828fea19c5dcb22939d2a4162ec",

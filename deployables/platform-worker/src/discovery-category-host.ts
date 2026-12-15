@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DiscoveryLocalHost } from "./config";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
@@ -211,6 +212,7 @@ export function categoryHostEnvironment(
   targets: ReturnType<typeof categoryHostTargets>,
   inherited: Readonly<Record<string, string | undefined>> = process.env,
   search?: Readonly<{ socket: string; aliases: boolean }>,
+  local?: DiscoveryLocalHost,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -220,6 +222,11 @@ export function categoryHostEnvironment(
   for (const name of TRUST_ENVIRONMENT) {
     const value = inherited[name];
     if (value !== undefined) env[name] = value;
+  }
+  // The host trusts the development CA only for these environments and localhost.
+  if (local) {
+    env.DEPLOYMENT_ENVIRONMENT = local.deploymentEnvironment;
+    env.CHASE_SETS_DEV_POSTGRES_CA = local.ca;
   }
   for (const [name, target] of [
     ["CATALOG", targets.catalog],
@@ -233,6 +240,9 @@ export function categoryHostEnvironment(
   }
   return env;
 }
+
+/** What a host built without an image build id attests; only a development stack runs one. */
+export const LOCAL_HOST_BUILD = "unversioned";
 
 /** Only an image build id is accepted; a local "unversioned" host never serves a deployed worker. */
 export async function readDeployedCategoryHostBuild(path = DISCOVERY_CATEGORY_HOST_BUILD_FILE, read = readFile) {
@@ -256,6 +266,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   readyTimeoutMs?: number;
   /** Also serve the search-item projection, with this alias setting. */
   search?: Readonly<{ aliases: boolean }>;
+  /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
+  local?: DiscoveryLocalHost;
 }>;
 
 /**
@@ -265,14 +277,14 @@ export type DiscoveryCategoryHostOptions = Readonly<{
  */
 export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostOptions) {
   const targets = categoryHostTargets(options.urls);
-  const build = await readDeployedCategoryHostBuild(options.buildFile);
-  const binary = options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
+  const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
+  const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
   // mkdtemp creates the directory 0700 for this uid, which the host requires.
   const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
   const socket = join(directory, "host.sock");
   const search = options.search && { socket: join(directory, "search.sock"), aliases: options.search.aliases };
-  const env = categoryHostEnvironment(socket, targets, options.environment, search);
+  const env = categoryHostEnvironment(socket, targets, options.environment, search, options.local);
   // The host binds both sockets or neither, so it is ready only once every one exists.
   const sockets = search ? [socket, search.socket] : [socket];
   const bound = async () => {
@@ -973,6 +985,8 @@ export async function startDiscoveryCategoryNative(
      * TypeScript projection would apply. Category must be native for this.
      */
     search?: Readonly<{ aliases: boolean }>;
+    /** A development stack's own host and CA; absent for every deployed worker. */
+    local?: DiscoveryLocalHost;
     /** Test seams only; deployed wiring uses the image paths. */
     launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
       Readonly<{ readyTimeoutMs?: number }>;
@@ -989,7 +1003,11 @@ export async function startDiscoveryCategoryNative(
   // Log the stage, never an error message: some can echo a configured URL.
   let stage: "host" | "dispatcher" | "ready" = "host";
   try {
-    const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}) };
+    const launch = {
+      ...input.launch,
+      ...(input.search ? { search: input.search } : {}),
+      ...(input.local ? { local: input.local } : {}),
+    };
     host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });
     stage = "dispatcher";
     const dispatch = createDiscoveryCategoryDispatch({
