@@ -8,7 +8,7 @@ import {
   type InventoryImportBatchJob,
 } from "./runtime";
 import type { ImportCsvRow } from "../domain/csv";
-import { EbayImportConflict } from "../domain/ebay-import-conflicts";
+import { EbayImportConflict, type EbayRowConflict } from "../domain/ebay-import-conflicts";
 import { listInventoryImportSourceProfiles, type InventoryImportSourceKey } from "../domain/import-source-profiles";
 import type { InventoryImportQuantityMode } from "../domain/import-source-adapters";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
@@ -20,6 +20,25 @@ import { withInventoryMutationAttempt } from "../../../support/runtime-support/m
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } from "../domain/row-resolve-conflict";
+
+function ebayProblem(conflict: EbayRowConflict) {
+  switch (conflict.kind) {
+    case "notation":
+      return t("inventory.features.importBatches.api.route.ebay.notation", { row: conflict.row });
+    case "quantity":
+      return t("inventory.features.importBatches.api.route.ebay.quantity", { row: conflict.row });
+    case "slab":
+      return t("inventory.features.importBatches.api.route.ebay.slab", {
+        first: conflict.first,
+        second: conflict.second,
+      });
+    case "listing":
+      return t("inventory.features.importBatches.api.route.ebay.listing", {
+        first: conflict.first,
+        second: conflict.second,
+      });
+  }
+}
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : t("inventory.features.importBatches.api.route.request.failed");
@@ -236,20 +255,20 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
       );
     } catch (error) {
       if (error instanceof EbayImportConflict) {
-        const conflict = error.conflict;
-        const message =
-          conflict.kind === "quantity"
-            ? t("inventory.features.importBatches.api.route.ebay.quantity", { row: conflict.row })
-            : conflict.kind === "slab"
-              ? t("inventory.features.importBatches.api.route.ebay.slab", {
-                  first: conflict.first,
-                  second: conflict.second,
-                })
-              : t("inventory.features.importBatches.api.route.ebay.listing", {
-                  first: conflict.first,
-                  second: conflict.second,
-                });
-        return c.json({ error: { code: "ebay_import_conflict", message } }, 400);
+        const messages = error.conflicts.map(ebayProblem);
+        const remaining = error.total - messages.length;
+        if (remaining) messages.push(t("inventory.features.importBatches.api.route.ebay.more", { count: remaining }));
+        return c.json(
+          {
+            error: {
+              code: "ebay_import_conflict",
+              message: messages.join("\n"),
+              total: error.total,
+              conflicts: error.conflicts,
+            },
+          },
+          400,
+        );
       }
       return c.json(
         {

@@ -49,14 +49,17 @@ export const inventoryEnglishTranslations = {
   "inventory.features.importBatches.api.route.ebay.slab":
     "Rows {first} and {second} have the same grader and certificate number. Keep one row for this card.",
   "inventory.features.importBatches.api.route.ebay.listing":
-    "Rows {first} and {second} share an eBay listing. Keep one row per listing or include a distinct Variation ID for each option.",
+    "Rows {first} and {second} share an eBay listing. Keep one row per item and variation, even across storage locations.",
+  "inventory.features.importBatches.api.route.ebay.notation":
+    "Row {row} has a rounded item number. Format the Item number column as text and restore the original number.",
+  "inventory.features.importBatches.api.route.ebay.more": "Additional conflicts not shown: {count}.",
   "inventory.features.importBatches.api.route.ebay.quantity":
     "Row {row} has one certificate but more than one copy. Use a separate row for each graded card.",
   "inventory.features.importBatches.ui.importBatchPage.ebay.conflict": "Check your eBay rows before adding stock",
   "inventory.features.importBatches.ui.importBatchPage.ebay.review": "Review pasted rows",
   "inventory.features.importBatches.ui.importBatchPage.ebay.replace": "Choose corrected file",
   "inventory.features.importBatches.ui.importBatchPage.ebay.hint":
-    "Use Item ID and, for variations, Variation ID. Include Professional Grader and Certification Number to check for repeated graded cards. This import does not change listings on eBay.",
+    "Use Item number and Variation details (or Item ID and Variation ID). Include Professional Grader and Certification Number to check for repeated graded cards. This import does not change listings on eBay.",
   "inventory.features.importBatches.api.route.import.row.page.invalid": "Import row page is invalid.",
   "inventory.features.inventoryItems.api.route.units.committed.to.open.orders":
     "{count} units are committed to open orders.",

@@ -1,10 +1,15 @@
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import type { NormalizedInventoryImportRow } from "./import-source-adapters";
 
-type Conflict = { kind: "listing" | "slab"; first: number; second: number } | { kind: "quantity"; row: number };
+export type EbayRowConflict =
+  | { kind: "listing" | "slab"; first: number; second: number }
+  | { kind: "quantity" | "notation"; row: number };
 
 export class EbayImportConflict extends InventoryDomainError {
-  constructor(public readonly conflict: Conflict) {
+  constructor(
+    public readonly conflicts: readonly EbayRowConflict[],
+    public readonly total: number,
+  ) {
     super("Conflicting eBay import rows.");
   }
 }
@@ -13,10 +18,34 @@ export class EbayImportConflict extends InventoryDomainError {
 // listing, grade or SKU. Keep significant leading zeroes and ignore placeholders.
 function slabIdentity(row: NormalizedInventoryImportRow) {
   const grader = row.values.ebayGrader.normalize("NFKC").trim().toUpperCase().replace(/\s+/gu, " ");
-  const certificate = row.values.ebayCertificate.normalize("NFKC").toUpperCase().replace(/\s+/gu, "");
-  if (!grader || !/\d/u.test(certificate) || !/^[A-Z0-9-]+$/u.test(certificate)) return null;
-  const abbreviation = /\((PSA|BGS|CGC|SGC)\)$/u.exec(grader)?.[1];
-  return JSON.stringify([abbreviation ?? grader, certificate]);
+  const certificate = row.values.ebayCertificate
+    .normalize("NFKC")
+    .toUpperCase()
+    .replace(/\s+/gu, "")
+    .replace(/^#/u, "");
+  if (!grader || !/\d/u.test(certificate) || /^0+$/u.test(certificate) || !/^[A-Z0-9-]+$/u.test(certificate))
+    return null;
+  const abbreviation = /\((PSA|BGS|CGC|SGC|TAG)\)$/u.exec(grader)?.[1];
+  const company = grader === "TECHNICAL AUTHENTICATION & GRADING" ? "TAG" : (abbreviation ?? grader);
+  return JSON.stringify([company, certificate]);
+}
+
+function variationKey(values: NormalizedInventoryImportRow["values"]) {
+  if (values.ebayVariationId) return "id:" + values.ebayVariationId.toLowerCase();
+  if (!values.ebayVariationDetails) return "";
+  const details = values.ebayVariationDetails
+    .normalize("NFKC")
+    .toLowerCase()
+    .split(/[;|]/u)
+    .map((part) =>
+      part
+        .split("=")
+        .map((value) => value.trim())
+        .join("="),
+    )
+    .filter(Boolean)
+    .sort();
+  return details.length ? "details:" + JSON.stringify(details) : "";
 }
 
 // Check the whole new file before splitting it into work pages. Never select a
@@ -27,25 +56,36 @@ export function checkEbayImportConflicts(
 ) {
   const slabs = new Map<string, number>();
   const listings = new Map<string, Map<string, number>>();
+  const conflicts: EbayRowConflict[] = [];
+  let total = 0;
+  function report(conflict: EbayRowConflict) {
+    total++;
+    if (conflicts.length < 20) conflicts.push(conflict);
+  }
   for (const row of rows) {
     const { values } = row;
     const rowNumber = sourceRowNumbers[row.rowNumber - 1] ?? row.rowNumber;
     const slab = slabIdentity(row);
     if (slab) {
-      if (Number(values.totalQuantity) > 1) throw new EbayImportConflict({ kind: "quantity", row: rowNumber });
+      if (Number(values.totalQuantity) > 1) report({ kind: "quantity", row: rowNumber });
       const first = slabs.get(slab);
-      if (first !== undefined) throw new EbayImportConflict({ kind: "slab", first, second: rowNumber });
-      slabs.set(slab, rowNumber);
+      if (first !== undefined) report({ kind: "slab", first, second: rowNumber });
+      else slabs.set(slab, rowNumber);
     }
 
     const listing = values.ebayItemId.toLowerCase();
     if (!listing) continue;
-    const variation = values.ebayVariationId.toLowerCase();
+    if (/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)e[+-]?\d+$/u.test(listing)) {
+      report({ kind: "notation", row: rowNumber });
+      continue;
+    }
+    const variation = variationKey(values);
     const variants = listings.get(listing) ?? new Map<string, number>();
     // An unspecified variation overlaps every row under that listing.
     const first = variation ? (variants.get(variation) ?? variants.get("")) : variants.values().next().value;
-    if (first !== undefined) throw new EbayImportConflict({ kind: "listing", first, second: rowNumber });
-    variants.set(variation, rowNumber);
+    if (first !== undefined) report({ kind: "listing", first, second: rowNumber });
+    if (!variants.has(variation)) variants.set(variation, rowNumber);
     listings.set(listing, variants);
   }
+  if (total) throw new EbayImportConflict(conflicts, total);
 }
