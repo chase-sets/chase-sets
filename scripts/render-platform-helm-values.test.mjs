@@ -1409,11 +1409,19 @@ spec:
     const previewTlsSecret = previewPostgresTemplate.split(/^---$/m)[0];
     expect(previewTlsSecret).toMatch(/^kind: Secret$/m);
     expect(previewTlsSecret).toContain("{{- if .Values.previewPostgres.enabled }}");
-    expect([...previewTlsSecret.matchAll(/^ {2}([\w.]+): (.+)$/gm)].filter(([, key]) => key.includes("."))).toEqual([
-      expect.arrayContaining(["ca.crt", "{{ $ca.Cert | b64enc | quote }}"]),
-      expect.arrayContaining(["tls.crt", "{{ $server.Cert | b64enc | quote }}"]),
-      expect.arrayContaining(["tls.key", "{{ $server.Key | b64enc | quote }}"]),
-    ]);
+    // Its whole payload is Helm-generated material: no stringData and no values-sourced entry.
+    expect(previewTlsSecret.slice(previewTlsSecret.indexOf("\ndata:\n"))).toBe(
+      [
+        "",
+        "data:",
+        "  ca.crt: {{ $ca.Cert | b64enc | quote }}",
+        "  tls.crt: {{ $server.Cert | b64enc | quote }}",
+        "  tls.key: {{ $server.Key | b64enc | quote }}",
+        "",
+      ].join("\n"),
+    );
+    expect(previewTlsSecret).not.toContain("stringData");
+    expect(previewTlsSecret.match(/\.Values\.[\w.]+/g)).toEqual([".Values.previewPostgres.enabled"]);
     expect(chartText.replace(previewTlsSecret, "")).not.toMatch(/^kind: Secret$/m);
     expect(readFileSync(path.join(repoRoot, chartValuesRelativePath), "utf8")).toContain("doksIngress:");
     expect(chartText).toContain(".Values.doksIngress");

@@ -190,9 +190,10 @@ export const doksStagingWorkerScalerEnv = [
 ];
 
 // Every DOKS environment (staging, production and previews) runs the Discovery
-// category projection on the native Rust host. The host reaches its three databases on direct app-role sessions,
-// never the pooled query URLs. One fleet-wide admission bounds them, and each
-// starting worker's direct Settlement bootstrap session, to one holder at a time.
+// category projection on the native Rust host. The host reaches its three
+// databases on direct app-role sessions, never the pooled query URLs. One
+// fleet-wide admission bounds them, and each starting worker's direct Settlement
+// bootstrap session, to one holder at a time.
 export const doksWorkerCategoryHostEnv = [
   { name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" },
   ...[

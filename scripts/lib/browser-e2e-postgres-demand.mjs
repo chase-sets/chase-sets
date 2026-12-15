@@ -17,6 +17,7 @@ import {
 const apiPoolsPath = "deployables/platform-api/src/database-pools.ts";
 const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
+const nativeHostSessionsPath = "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs";
 const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
   "deployables/platform-api/src",
@@ -551,6 +552,20 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
       hold(name, "runtime", constructedAt(workerPoolsPath), "settlement schema bootstrap beside the worker pools", () =>
         worker.createSettlementBootstrapPool(config),
       );
+      if (env.WORKER_DISCOVERY_CATEGORY_HOST === "native") {
+        // The native Discovery host beside the worker's pools: one direct session per binding (Catalog,
+        // Discovery, control) for each of its two services' single pass in flight, as in a dev stack.
+        for (const key of [
+          "BOOTSTRAP_DATABASE_URL_CATALOG",
+          "BOOTSTRAP_DATABASE_URL_DISCOVERY",
+          "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+        ]) {
+          if (!env[key]) throw new Error(`Preview native Discovery host has no ${key}.`);
+          hold(name, "runtime", nativeHostSessionsPath, "native Discovery host sessions", () =>
+            createPgPool(env[key], { max: 2 }),
+          );
+        }
+      }
       useEnv(env);
       if (configSchema.getBooleanEnv("WORKER_PROJECTION_WAKE_RELAY_ENABLED", true)) {
         for (const contextName of workerContexts) {
