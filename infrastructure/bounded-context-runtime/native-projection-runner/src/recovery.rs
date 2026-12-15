@@ -7,7 +7,7 @@
 //! and saves the revision. Each statement matches the incumbent's.
 
 /// The group's generation row, locked for the reset decision.
-pub const GENERATION: &str = "SELECT state, rebuilding_generation, target_projection_revision FROM event_projection_group_generations WHERE target_context_name = $1 AND projection_name = $2 FOR UPDATE";
+pub const GENERATION: &str = "SELECT state, rebuilding_generation, target_projection_revision, started_at::text FROM event_projection_group_generations WHERE target_context_name = $1 AND projection_name = $2 FOR UPDATE";
 /// The revision the group last finished at.
 pub const REVISION: &str = "SELECT projection_revision FROM event_projection_group_revisions WHERE target_context_name = $1 AND projection_name = $2 FOR UPDATE";
 /// `startProjectionGroupGenerationRebuild`, without an operation id.
@@ -24,8 +24,9 @@ pub const RESOLVE_BLOCKED: &str = "UPDATE event_projection_blocked_streams SET s
 pub const RESOLVE_POISON: &str = "UPDATE event_projection_poison_events SET state = 'resolved', resolved_at = now(), last_seen_at = now() WHERE projection_key = $1 AND state IN ('blocked', 'retrying')";
 /// The incumbent completes no rebuild while a stream is blocked.
 pub const BLOCKED: &str = "SELECT COUNT(*) FROM event_projection_blocked_streams WHERE projection_key = $1 AND state IN ('blocked', 'retrying')";
-/// `settleProjectionGroupGeneration` for a rebuild token (replay-only groups).
-pub const SETTLE: &str = "UPDATE event_projection_group_generations AS generation SET active_generation = generation.rebuilding_generation, rebuilding_generation = NULL, state = 'active', cutover_at = now(), updated_at = now() WHERE generation.target_context_name = $1 AND generation.projection_name = $2 AND generation.state = 'rebuilding' AND generation.rebuilding_generation = $3 AND generation.target_projection_revision = $4";
+/// `settleProjectionGroupGeneration` for a rebuild token (replay-only groups):
+/// the rebuilding generation and its start time.
+pub const SETTLE: &str = "UPDATE event_projection_group_generations AS generation SET active_generation = generation.rebuilding_generation, rebuilding_generation = NULL, state = 'active', cutover_at = now(), updated_at = now() WHERE generation.target_context_name = $1 AND generation.projection_name = $2 AND generation.state = 'rebuilding' AND generation.rebuilding_generation = $3 AND generation.started_at = $5::text::timestamptz AND generation.target_projection_revision = $4";
 /// `saveProjectionGroupRevision`.
 pub const SAVE_REVISION: &str = "INSERT INTO event_projection_group_revisions (target_context_name, projection_name, projection_revision, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (target_context_name, projection_name) DO UPDATE SET projection_revision = EXCLUDED.projection_revision, updated_at = EXCLUDED.updated_at";
 
@@ -40,6 +41,8 @@ pub struct Generation {
     pub state: String,
     pub rebuilding: Option<i64>,
     pub target_revision: Option<i32>,
+    /// The rebuild token's start time; with the generation it names one rebuild.
+    pub started_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +61,10 @@ pub enum Step {
 /// the revision this build replays. Never resets a newer revision another build
 /// serves or rebuilds; restarts an interrupted rebuild toward an older one. A
 /// rebuild left `failed` is refused, as the worker's dispatcher refuses it: it
-/// needs a handback and an operator's repair.
+/// needs a handback and an operator's repair. A crash during a rebuild (its
+/// recovery marker gone) restarts the rebuild, as the incumbent's runner does.
+/// A missing revision row resets too: harmless for a replay-only group, and the
+/// dispatcher refuses that state before asking for recovery.
 pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Step {
     let Ok(own) = i32::try_from(revision) else {
         return Step::Refuse;
@@ -75,6 +81,7 @@ pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Ste
         generation.target_revision,
     ) {
         ("rebuilding", Some(_), Some(target)) if target > own => Step::Refuse,
+        ("rebuilding", Some(_), Some(target)) if target == own && recovery_required => Step::Reset,
         ("rebuilding", Some(rebuilding), Some(target)) if target == own => Step::Replay(rebuilding),
         ("rebuilding", Some(_), Some(_)) => Step::Reset,
         ("active", None, _) if recovery_required || state.revision != Some(own) => Step::Reset,

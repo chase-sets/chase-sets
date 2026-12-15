@@ -215,8 +215,8 @@ const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
   manifest: "95636b7496a24c923b0947efb739bf787d051ab36a7238f594bc2e3ef9ebb15a",
   statements: {
-    "src/recovery.rs": "5cc40476344ae587903125d708cd672ea34b6663991cf4ccb9f635b8187b04e0",
-    "src/lib.rs": "8083379a7685b80939c41adde893c2d46e3671aa0765a6605bfb80e0071a1c99",
+    "src/recovery.rs": "fc360dd9f373eca8582ab0e49abb1cf783eff4c2b1d6fd3a1eed8f9f8b1eace2",
+    "src/lib.rs": "968f1c52f413655480e1b46f6fcc09e0dc5fd49841325e31023b0362a0873126",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
     "../../event-core-postgres/native-read-model/src/lib.rs":
@@ -253,11 +253,11 @@ const projectionRunner = {
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
   },
   consumers: {
-    "src/postgres/recovery.rs": "911e7c2cf487bcecf62c78f9e1919077437baaaf5591dc1e7925958006d91b46",
+    "src/postgres/recovery.rs": "066d7acae1da0ed18a2bc0018a39182d43e37ca2b9111483030af730a63c0168",
     "src/pass.rs": "35baaabdecc94d4d3fb146b6a54a480d637021e4cc5034003367ba5758e8c701",
     "src/postgres.rs": "23a0109391047b004d920981cab2181711db4a1bf30dabb34385804478401655",
     "src/postgres/source.rs": "89ff778b1734c25c848ff12b36986100f2a935bceb4b90285586c01c20313f2f",
-    "src/postgres/target.rs": "f4cc54e9e7f48363c053274d98d9dd2b5802b60def17183e35359ab7a1ef7faa",
+    "src/postgres/target.rs": "cc4e0364b3d08f7e2ef248dd15ada0c68f7392af92d806a3cb5d1def418c1822",
     "src/postgres/lease.rs": "aa5ab73bf3cc8016660244b19fdca4cf273cc0318667ee840014d95abb965f86",
     "src/postgres/handler.rs": "86236506b2245ffa3f6372868dce62365569798341cabc6a98cb0ac774e131dd",
   },

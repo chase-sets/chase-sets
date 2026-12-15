@@ -5,7 +5,7 @@ use crate::{
 };
 use chase_sets_bounded_context_runtime::{CheckpointRecoveryRow, load_checkpoint_recovery_state};
 use chase_sets_platform_runtime::WorkerLeaseWork;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio_postgres::types::ToSql;
 
 /// What one leased recovery call did.
@@ -54,8 +54,8 @@ pub async fn recover_fenced<P: Projection>(
                     step,
                 }))
             };
-            let step = match prepare::<P>(&session, active, token).await {
-                Ok(step) => step,
+            let (step, started_at) = match prepare::<P>(&session, active, token).await {
+                Ok(prepared) => prepared,
                 Err(Error::Drain) => return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
@@ -65,19 +65,27 @@ pub async fn recover_fenced<P: Projection>(
                 Step::Refuse => return WorkerLeaseWork::Drained(Err(Error::Generation)),
                 Step::Replay(generation) => generation,
             };
-            let mut target = match Target::rebuilding(session, active, projection, generation).await
-            {
-                Ok(t) => t,
-                Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+            let Some(started_at) = started_at else {
+                return WorkerLeaseWork::Drained(Err(Error::Generation));
             };
-            // Replay passes back to back on these sessions for half the pass
-            // deadline, leaving the rest for the last pass and the settle.
+            let mut target =
+                match Target::rebuilding(session, active, projection, generation, started_at).await
+                {
+                    Ok(t) => t,
+                    Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+                };
+            // Replay passes back to back on these sessions while another pass and
+            // the settle (bounded by the longest pass so far) still fit inside
+            // the pass deadline, and for at most half of it.
             let started = Instant::now();
             let r = tokio::time::timeout(config.pass_timeout, async {
                 let mut total = 0u64;
+                let mut longest = Duration::ZERO;
                 loop {
+                    let began = Instant::now();
                     let (receipt, idle) =
                         pass(source, &mut target, owner_id, token, active).await?;
+                    longest = longest.max(began.elapsed());
                     let super::Receipt::Applied {
                         checkpoint,
                         processed,
@@ -90,7 +98,10 @@ pub async fn recover_fenced<P: Projection>(
                         target.settle_rebuild().await?;
                         return Ok(Recovery::Completed { checkpoint });
                     }
-                    if started.elapsed() >= config.pass_timeout / 2 {
+                    let elapsed = started.elapsed();
+                    if elapsed >= config.pass_timeout / 2
+                        || elapsed.saturating_add(longest.saturating_mul(2)) >= config.pass_timeout
+                    {
                         return Ok(Recovery::Replayed {
                             checkpoint,
                             processed: total,
@@ -110,13 +121,14 @@ pub async fn recover_fenced<P: Projection>(
 }
 
 /// Reads the locked generation row, revision and recovery marker, and performs
-/// a reset in the same transaction when one is due. Every other step leaves the
+/// a reset in the same transaction when one is due. Returns the step and the
+/// generation row's start time, which fences a replay on this one rebuild. Every other step leaves the
 /// database unchanged. `Error::Drain` means the outcome is uncertain.
 async fn prepare<P: Projection>(
     session: &Session,
     active: &dyn Fn() -> bool,
     token: i64,
-) -> Result<Step, Error> {
+) -> Result<(Step, Option<String>), Error> {
     let config = P::REPLAY;
     let client = session.db.client();
     if !active() {
@@ -139,6 +151,7 @@ async fn prepare<P: Projection>(
                     state: row.try_get(0)?,
                     rebuilding: row.try_get(1)?,
                     target_revision: row.try_get(2)?,
+                    started_at: row.try_get(3)?,
                 })
             })
             .transpose()
@@ -169,6 +182,7 @@ async fn prepare<P: Projection>(
             .await
             .map_err(|_| Error::Recovery)?
             .recovery_required;
+        let started_at = generation.as_ref().and_then(|g| g.started_at.clone());
         let step = recovery::decide(
             config.revision,
             &GroupState {
@@ -180,12 +194,12 @@ async fn prepare<P: Projection>(
         if step == Step::Reset {
             reset::<P>(session, &lease, token).await?;
         }
-        Ok(step)
+        Ok((step, started_at))
     }
     .await;
     // Commit only a reset; every other step read under locks it now releases.
     let end = match &r {
-        Ok(Step::Reset) => "COMMIT",
+        Ok((Step::Reset, _)) => "COMMIT",
         _ => "ROLLBACK",
     };
     let ended = match (end, active()) {
@@ -233,6 +247,8 @@ async fn reset<P: Projection>(
         .map_err(|_| Error::Database)?
         .try_get(0)
         .map_err(|_| Error::Database)?;
+    // A newer fence wrote the checkpoint: this holder lost the lease. The host
+    // retires on a lost lease, as it does for a pass.
     if remains {
         return Err(Error::Lease);
     }

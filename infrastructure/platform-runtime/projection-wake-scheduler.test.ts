@@ -408,6 +408,55 @@ describe("delegated projection wakes", () => {
     await expect(recover(new AbortController().signal)).rejects.toThrow("handback required");
     expect(f.port.recover).toHaveBeenCalledTimes(calls);
   });
+  it("clears readiness on a native reset, records it once recovered, and fails a recovery that leaves the group unrecovered", async () => {
+    const f = selectedProjection();
+    const step = (s: "reset" | "replayed" | "completed" | "current") => async () => ({
+      kind: "recovery" as const,
+      ownerId: "native-category-" + "a".repeat(32),
+      fencingToken: ++f.state.token,
+      step: s,
+    });
+    const cleared: (readonly string[])[] = [];
+    const workSignalStore = {
+      ...f.store.store,
+      clearCheckpointReadiness: async (input: Readonly<{ checkpointKeys: readonly string[] }>) => {
+        cleared.push(input.checkpointKeys);
+        return input.checkpointKeys.length;
+      },
+    };
+    const recover = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore });
+    f.port.recover
+      .mockImplementationOnce(step("reset"))
+      .mockImplementationOnce(step("replayed"))
+      .mockImplementationOnce(step("completed"));
+    expect(await recover(new AbortController().signal)).toBe(true);
+    expect(cleared).toEqual([[f.binding.checkpointKey]]);
+    expect(f.store.readiness.map((r) => r.checkpointKey)).toEqual([f.binding.checkpointKey]);
+    // A host that reports the group recovered while it still needs recovery fails
+    // the call, so the pump backs off or falls back; readiness is not recorded.
+    f.state.recovery = true;
+    f.port.recover.mockImplementationOnce(step("completed"));
+    await expect(recover(new AbortController().signal)).rejects.toThrow("left the group unrecovered");
+    f.state.recovery = false;
+    f.state.rebuilding = 1;
+    f.port.recover.mockImplementationOnce(step("current"));
+    await expect(recover(new AbortController().signal)).rejects.toThrow("left the group unrecovered");
+    f.state.rebuilding = undefined;
+    expect(f.store.readiness).toHaveLength(1);
+    // One reset per call: a second means the replay itself keeps failing.
+    f.port.recover.mockImplementationOnce(step("reset")).mockImplementationOnce(step("reset"));
+    await expect(recover(new AbortController().signal)).rejects.toThrow("reset twice");
+    expect(cleared).toHaveLength(2);
+    // Readiness is best-effort: a failing store never fails the recovery.
+    workSignalStore.clearCheckpointReadiness = async () => {
+      throw new Error("store down");
+    };
+    workSignalStore.recordCheckpointReady = async () => {
+      throw new Error("store down");
+    };
+    f.port.recover.mockImplementationOnce(step("reset")).mockImplementationOnce(step("completed"));
+    expect(await recover(new AbortController().signal)).toBe(true);
+  });
   it("reports native contention, and falls back to TypeScript only when a native step fails", async () => {
     const f = selectedProjection();
     const fallback = vi.fn(async () => true);

@@ -86,9 +86,9 @@ impl Replay {
     }
 
     /// The generation a leased recovery replays into: this revision's unfinished
-    /// rebuild. Readers keep the rows the replay refills in place.
+    /// rebuild that started at `$1`. Readers keep the rows the replay refills in place.
     pub fn rebuilding_generation_sql(&self) -> Option<String> {
-        self.valid().then(|| format!("SELECT g.rebuilding_generation FROM event_projection_group_generations g WHERE g.target_context_name='{}' AND g.projection_name='{}' AND g.state='rebuilding' AND g.target_projection_revision={} FOR SHARE OF g", self.target, self.projection, self.revision))
+        self.valid().then(|| format!("SELECT g.rebuilding_generation FROM event_projection_group_generations g WHERE g.target_context_name='{}' AND g.projection_name='{}' AND g.state='rebuilding' AND g.target_projection_revision={} AND g.started_at=$1::text::timestamptz FOR SHARE OF g", self.target, self.projection, self.revision))
     }
 
     pub fn begin_sql(&self) -> String {

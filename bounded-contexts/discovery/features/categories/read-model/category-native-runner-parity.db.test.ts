@@ -380,8 +380,39 @@ it.skipIf(!config?.host)(
             clock += IDLE_HOST_PASS_INTERVAL_MS;
             expect(await dispatch.pass()).toMatchObject({ kind: "applied", processed: 0 });
             // A second crash recovers entirely on the host: reset, replay and settle.
+            // The pump's recovery, as main.ts wires it, clears readiness on the reset
+            // and records it once healthy: the stale higher position seeded here
+            // survives only if the clear is skipped, since readiness never lowers.
+            const readiness = async () =>
+              (
+                await control.query<{ ready_position: string }>(
+                  "SELECT ready_position::text FROM platform_projection_checkpoint_readiness WHERE checkpoint_key=$1",
+                  [binding.checkpointKey],
+                )
+              ).rows.map((row) => row.ready_position);
+            const staleReady = String(BigInt(stable!.pos) + 1000n);
+            await signals.recordCheckpointReady({ ...target, readyPosition: staleReady });
+            expect(await readiness()).toEqual([staleReady]);
+            const generationNumber = async () => BigInt((await generationOf()).active_generation);
             await crash();
             await expect(dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+            const recoverWithReadiness = createNativeProjectionDispatchRecovery(dispatch, { workSignalStore: signals });
+            expect(await recoverWithReadiness(AbortSignal.timeout(60_000))).toBe(true);
+            expect(await data(native)).toEqual(recovered);
+            await untouched(native);
+            expect(await checkpoint(native)).toMatchObject({ pos: stable!.pos, marker: stable!.pos, owner });
+            expect(await readiness()).toEqual([stable!.pos]);
+            expect(await generationNumber()).toBe(BigInt(finished.active_generation) + 1n);
+            // A crash right after a reset leaves no checkpoint, so recovery continues
+            // that rebuild from the start in the same generation (a crash after replay
+            // progress restarts it instead; see the runner's decide table).
+            await crash();
+            expect(await dispatch.exclusive(() => dispatch.recoverStep(AbortSignal.timeout(30_000)))).toMatchObject({
+              kind: "recovery",
+              step: "reset",
+            });
+            expect((await generationOf()).state).toBe("rebuilding");
+            await crash();
             expect(await recoverNatively(AbortSignal.timeout(60_000))).toBe(true);
             expect(await data(native)).toEqual(recovered);
             await untouched(native);
@@ -389,7 +420,7 @@ it.skipIf(!config?.host)(
             expect(recoveredBy).toMatchObject({ pos: stable!.pos, marker: stable!.pos, owner });
             const after = await generationOf();
             expect(after.state).toBe("active");
-            expect(BigInt(after.active_generation)).toBeGreaterThan(BigInt(finished.active_generation));
+            expect(BigInt(after.active_generation)).toBe(BigInt(finished.active_generation) + 2n);
             // Healthy again: a further step reports the group current and changes nothing.
             expect(await dispatch.exclusive(() => dispatch.recoverStep(AbortSignal.timeout(30_000)))).toMatchObject({
               kind: "recovery",

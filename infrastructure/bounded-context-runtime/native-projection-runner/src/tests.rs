@@ -111,6 +111,7 @@ fn recovery_resets_replays_or_refuses_like_the_incumbent() {
                 state: s.into(),
                 rebuilding,
                 target_revision: target,
+                started_at: rebuilding.map(|_| "2026-12-15 00:00:00+00".into()),
             }),
             revision,
         };
@@ -130,9 +131,18 @@ fn recovery_resets_replays_or_refuses_like_the_incumbent() {
         decide(2, &state("active", None, None, None), false),
         Step::Reset
     );
-    // This revision's unfinished rebuild continues; an older one restarts.
+    // This revision's unfinished rebuild continues; an older one, or one a
+    // crash interrupted (its recovery marker truncated), restarts.
+    assert_eq!(
+        decide(2, &state("rebuilding", Some(7), Some(2), Some(2)), false),
+        Step::Replay(7)
+    );
     assert_eq!(
         decide(2, &state("rebuilding", Some(7), Some(2), Some(2)), true),
+        Step::Reset
+    );
+    assert_eq!(
+        decide(2, &state("rebuilding", Some(7), Some(2), Some(1)), false),
         Step::Replay(7)
     );
     assert_eq!(
@@ -182,7 +192,7 @@ fn recovery_resets_replays_or_refuses_like_the_incumbent() {
 fn rebuilding_generation_is_fenced_on_this_revision() {
     assert_eq!(
         fixture().rebuilding_generation_sql().unwrap(),
-        "SELECT g.rebuilding_generation FROM event_projection_group_generations g WHERE g.target_context_name='fixture' AND g.projection_name='fixture-projection' AND g.state='rebuilding' AND g.target_projection_revision=2 FOR SHARE OF g"
+        "SELECT g.rebuilding_generation FROM event_projection_group_generations g WHERE g.target_context_name='fixture' AND g.projection_name='fixture-projection' AND g.state='rebuilding' AND g.target_projection_revision=2 AND g.started_at=$1::text::timestamptz FOR SHARE OF g"
     );
     let mut replay = fixture();
     replay.projection = "fixture'";

@@ -19,6 +19,8 @@ pub(crate) struct Target<'a, P> {
     deadline: Option<Instant>,
     state: State,
     generation: i64,
+    /// The rebuild's start time a recovery target is fenced on, with its generation.
+    started_at: Option<String>,
     active: &'a dyn Fn() -> bool,
     /// Fan-out items refreshed so far in this pass, across its transactions.
     pass_refreshed: u32,
@@ -30,20 +32,28 @@ impl<'a, P: Projection> Target<'a, P> {
         projection: P,
     ) -> Result<Self, Error> {
         let generation_sql = P::REPLAY.generation_sql().ok_or(Error::Identity)?;
-        Self::open(session, active, projection, generation_sql).await
+        Self::open(session, active, projection, generation_sql, None).await
     }
-    /// A target fenced on this revision's unfinished rebuild, `generation`,
-    /// instead of the active one.
+    /// A target fenced on this revision's unfinished rebuild, `generation`
+    /// started at `started_at`, instead of the active one.
     pub(super) async fn rebuilding(
         session: Session,
         active: &'a dyn Fn() -> bool,
         projection: P,
         generation: i64,
+        started_at: String,
     ) -> Result<Self, Error> {
         let generation_sql = P::REPLAY
             .rebuilding_generation_sql()
             .ok_or(Error::Identity)?;
-        let target = Self::open(session, active, projection, generation_sql).await?;
+        let target = Self::open(
+            session,
+            active,
+            projection,
+            generation_sql,
+            Some(started_at),
+        )
+        .await?;
         if target.generation != generation {
             return Err(Error::Generation);
         }
@@ -54,8 +64,9 @@ impl<'a, P: Projection> Target<'a, P> {
         active: &'a dyn Fn() -> bool,
         projection: P,
         generation_sql: String,
+        started_at: Option<String>,
     ) -> Result<Self, Error> {
-        let generation = Self::generation(&session, &generation_sql).await?;
+        let generation = Self::generation(&session, &generation_sql, started_at.as_deref()).await?;
         Ok(Self {
             session,
             projection,
@@ -64,13 +75,18 @@ impl<'a, P: Projection> Target<'a, P> {
             deadline: None,
             state: State::Idle,
             generation,
+            started_at,
             active,
             pass_refreshed: 0,
         })
     }
-    async fn generation(s: &Session, sql: &str) -> Result<i64, Error> {
+    async fn generation(s: &Session, sql: &str, started_at: Option<&str>) -> Result<i64, Error> {
+        let fence: Vec<&(dyn ToSql + Sync)> = match &started_at {
+            Some(at) => vec![at],
+            None => vec![],
+        };
         s.db.client()
-            .query_opt(sql, &[])
+            .query_opt(sql, &fence)
             .await
             .map_err(|_| Error::Generation)?
             .and_then(|r| r.try_get(0).ok())
@@ -133,7 +149,14 @@ impl<'a, P: Projection> Target<'a, P> {
             .await
             .map_err(|_| Error::Drain)?;
         self.state = State::Open;
-        if Self::generation(&self.session, &self.generation_sql).await? != self.generation {
+        if Self::generation(
+            &self.session,
+            &self.generation_sql,
+            self.started_at.as_deref(),
+        )
+        .await?
+            != self.generation
+        {
             return Err(Error::Generation);
         }
         if load_checkpoint_recovery_state(P::REPLAY.checkpoint, async |s, k| {
@@ -185,6 +208,7 @@ impl<'a, P: Projection> Target<'a, P> {
     pub(super) async fn settle_rebuild(&mut self) -> Result<(), Error> {
         let config = P::REPLAY;
         let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
+        let started_at = self.started_at.clone().ok_or(Error::State)?;
         let r = async {
             self.start().await?;
             self.guard()?;
@@ -208,6 +232,7 @@ impl<'a, P: Projection> Target<'a, P> {
                         &config.projection,
                         &self.generation,
                         &revision,
+                        &started_at,
                     ],
                 )
                 .await?;

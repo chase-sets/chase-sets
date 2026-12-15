@@ -575,6 +575,7 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   return {
     recover: native
       ? createNativeProjectionDispatchRecovery(dispatch, {
+          workSignalStore,
           fallback: typescript,
           onFallback: (cause) =>
             logger.error("Native projection group recovery failed; recovering it in TypeScript.", {

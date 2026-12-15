@@ -534,18 +534,25 @@ export function createProjectionDispatchRecovery(
  * Recovers a natively hosted group on its host: repeats leased reset-and-replay
  * steps until the host reports the group current or its rebuild completed, and
  * false when another holder has the lease. Serialized with this worker's passes.
- * While the TypeScript runner still exists, a failed native step falls back to
- * it (`fallback`, createProjectionDispatchRecovery), which finishes a rebuild the
- * host started, since both settle the same generation.
+ * Like the TypeScript runner, a reset clears the group's checkpoint readiness and
+ * a finished recovery records it again (both best-effort). A recovery that still
+ * leaves the group needing one, or resets it twice, fails. While the TypeScript
+ * runner still exists, a failed native step falls back to it (`fallback`,
+ * createProjectionDispatchRecovery), which finishes a rebuild the host started,
+ * since both settle the same generation.
  */
 export function createNativeProjectionDispatchRecovery(
   dispatch: ProjectionDispatch,
   options: Readonly<{
     fallback?: (signal: AbortSignal) => Promise<boolean>;
     onFallback?: (cause: unknown) => void;
+    workSignalStore?: Pick<PostgresWorkSignalStore, "recordCheckpointReady" | "clearCheckpointReadiness">;
   }> = {},
 ) {
   if (!dispatch.recoversNatively) throw new Error("Projection host does not recover its group.");
+  const { group } = dispatch;
+  const store = options.workSignalStore;
+  const record = store ? createCheckpointReadinessRecorder(store) : undefined;
   return async (signal: AbortSignal): Promise<boolean> => {
     try {
       return await dispatch.exclusive(() => recover(signal));
@@ -556,6 +563,7 @@ export function createNativeProjectionDispatchRecovery(
     }
   };
   async function recover(signal: AbortSignal): Promise<boolean> {
+    let resets = 0;
     for (;;) {
       if (signal.aborted) throw new Error("Native projection group recovery stopped.");
       const reply = await dispatch.recoverStep(signal);
@@ -563,8 +571,43 @@ export function createNativeProjectionDispatchRecovery(
         if (reply.kind === "contended") return false;
         throw new Error("Native projection group recovery step failed; handback required.");
       }
-      if (reply.step === "current" || reply.step === "completed") return true;
+      if (reply.step === "reset") {
+        if (++resets > 1) throw new Error("Native projection group recovery reset twice; handback required.");
+        try {
+          await store?.clearCheckpointReadiness({
+            checkpointKeys: group.subscriptionRunners.map((runner) => runner.checkpointKey),
+          });
+        } catch {
+          // Best-effort, as for the TypeScript runner: the readiness TTL reaps it.
+        }
+      }
+      if (reply.step === "current" || reply.step === "completed") return settled(signal);
     }
+  }
+  // The dispatcher's own health read, still inside exclusive(): a group the host
+  // reports recovered must no longer need recovery before passes resume.
+  async function settled(signal: AbortSignal): Promise<true> {
+    const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
+    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
+    if (signal.aborted) throw new Error("Native projection group recovery stopped.");
+    const token = revision.revisionSyncToken;
+    const status = group.getStatus();
+    if (
+      !token ||
+      !("activeGeneration" in token) ||
+      !projectionRecoveryOwned(revision, dispatch.binding.projectionRevision) ||
+      revision.storedProjectionRevision !== dispatch.binding.projectionRevision ||
+      revision.revisionStale ||
+      revision.recoveryRequired ||
+      status.recoveryRequired
+    )
+      throw new Error("Native projection group recovery left the group unrecovered; handback required.");
+    try {
+      await record?.(status);
+    } catch {
+      // Readiness recording is best-effort and must never fail the recovery.
+    }
+    return true;
   }
 }
 
