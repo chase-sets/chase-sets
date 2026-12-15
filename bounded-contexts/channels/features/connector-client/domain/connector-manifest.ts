@@ -3,7 +3,7 @@ import { TCGPLAYER_CONNECTOR_EXTENSION_KEY } from "./identity";
 export const connectorPermissions = ["identity", "storage", "alarms"] as const;
 export type ConnectorManifestInput = Readonly<{
   platformOrigin: string;
-  hostRegistry: readonly Readonly<{ origin: string; capture: string }>[];
+  hostRegistry: readonly Readonly<{ origin: string; capture: string; optional?: true }>[];
   permissionRegistry: readonly string[];
 }>;
 
@@ -35,12 +35,18 @@ export function buildConnectorManifest(input: ConnectorManifestInput) {
     input.permissionRegistry.some((permission) => !connectorPermissions.includes(permission as never))
   )
     throw new Error("connector-manifest-permission-refused");
-  const hosts = input.hostRegistry.map((entry) => {
-    exactKeys(entry, ["origin", "capture"]);
+  const optionalHosts: string[] = [];
+  const hosts = input.hostRegistry.flatMap((entry) => {
+    exactKeys(entry, entry.optional === true ? ["origin", "capture", "optional"] : ["origin", "capture"]);
     const capture = new URL(entry.capture);
     if (capture.protocol !== "https:" || capture.username || capture.password)
       throw new Error("connector-manifest-capture-refused");
-    return origin(entry.origin);
+    const host = origin(entry.origin);
+    if (entry.optional) {
+      optionalHosts.push(host);
+      return [];
+    }
+    return [host];
   });
   return {
     manifest_version: 3,
@@ -50,6 +56,9 @@ export function buildConnectorManifest(input: ConnectorManifestInput) {
     background: { service_worker: "background.js", type: "module" },
     permissions: [...connectorPermissions],
     host_permissions: [...new Set([platformOrigin, ...hosts])].sort().map((host) => `${host}/*`),
+    ...(optionalHosts.length
+      ? { optional_host_permissions: [...new Set(optionalHosts)].sort().map((host) => host + "/*") }
+      : {}),
     action: { default_title: "unpaired" },
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'none'" },
   } as const;

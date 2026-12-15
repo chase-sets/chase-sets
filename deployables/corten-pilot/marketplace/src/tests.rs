@@ -542,6 +542,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
             "merchant" => actor(&["orders.view", "orders.manage", "listings.view"]),
+            "history_seller" => actor(&["orders.view","orders.manage","listings.view","channels.view","channels.manage"]),
             "looker" => actor(&["orders.view"]),
             // The account's shipments, as a buyer and as the seller who sends them.
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
@@ -714,6 +715,15 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if let Some(answer) = notification_center(session, &method, uri.path(), &headers, &body) {
         return answer;
+    }
+    if uri.path() == "/api/channels/order-history" && method == Method::GET {
+        return Json(json!({
+            "history":{"status":"importing","checked":31,"total":50,"percent":62},
+            "count":2,"items":[
+                {"orderNumber":"SHOP-312","soldAt":"2026-12-12T12:00:00Z","status":"delivered","quantity":3,"gross":"28.35","itemTotal":"27.00","shipping":"1.35","fees":"3.75","refund":"4.50"},
+                {"orderNumber":"SHOP-294","soldAt":"2026-12-06T12:00:00Z","status":"cancelled","quantity":1,"gross":"9.00","itemTotal":"9.00","shipping":"0.00","fees":"0.00","refund":"9.00"}
+            ],"next":null,"previous":null
+        })).into_response();
     }
     // Before Ordering's, whose sales path is a prefix of the seller's shipments.
     if uri.path() == "/api/marketplace/account/sales/channel-picks/ready" && method == Method::GET {
@@ -9195,6 +9205,22 @@ fn center_writes(pilot: &Pilot) -> Vec<(String, String, String)> {
             (c.path.trim_start_matches(SELLER_SHIPMENTS).to_owned(), attempt, c.body)
         })
         .collect()
+}
+
+#[tokio::test]
+async fn imported_order_history_is_read_only_and_counts_observed_orders() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/history";
+    let (status, _, page) = pilot.send(get(uri, Some("history_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let copy = text(&page);
+    for fact in
+        ["Checked 31 of 50", "62%", "SHOP-312", "$4.50", "Cancelled", "never change your stock", "Add older orders from a CSV"]
+    {
+        assert!(copy.contains(fact), "{fact}: {copy}");
+    }
+    assert!(!page.contains("/cancel") && !page.contains("Start packing"));
+    assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

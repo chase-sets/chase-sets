@@ -21,6 +21,8 @@ import {
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as channelsModule } from "../../../index";
 import { createTcgplayerOrderRuntime } from "../api/runtime";
+import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
+import { historySummary } from "../read-model/history-summary";
 import {
   composeTcgplayerOrderInbound,
   type TcgplayerOrderObservation,
@@ -92,6 +94,74 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await seed();
   });
   afterAll(async () => closeMultiContextTestPools(pools));
+  it("fences rolling history and immutable revisions, never creates a sale, and yields to late live intake", async () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const seller = "a".repeat(64);
+    const db = pools.channels;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number) => withPgTransaction(db, (tx) => claimHistory(tx, scope, "granted", at(seconds)));
+    const snapshot = await effects();
+    const page = await claim(0);
+    expect(page?.orderNumber).toBeNull();
+    expect(await claim(1)).toBeNull();
+    await withPgTransaction(db, (tx) =>
+      settleHistory(
+        tx,
+        scope,
+        page!.lease,
+        { kind: "page", seller, references: [order.orderNumber], total: 1 },
+        at(12),
+      ),
+    );
+    expect(await claim(21)).toBeNull();
+    const work = await claim(23);
+    expect(work?.orderNumber).toBe(order.orderNumber);
+    const history = {
+      orderNumber: order.orderNumber,
+      soldAt: order.soldAt,
+      status: "delivered" as const,
+      lines: [...order.lines, ...order.lines],
+      gross: 4000,
+      shipping: 0,
+      fees: 450,
+      refund: 125,
+    };
+    const deliver = () =>
+      withPgTransaction(db, (tx) =>
+        settleHistory(tx, scope, work!.lease, { kind: "detail", seller, order: history }, at(35)),
+      );
+    await deliver();
+    await expect(deliver()).rejects.toThrow("conflict");
+    expect(await recordHistory(db, scope.accountId, history, at(40), crypto.randomUUID())).toBe(0);
+    expect(
+      await recordHistory(
+        db,
+        scope.accountId,
+        { ...history, status: "cancelled", refund: 4000 },
+        at(45),
+        crypto.randomUUID(),
+      ),
+    ).toBe(1);
+    expect(await recordHistory(db, scope.accountId, history, at(46), null)).toBe(0);
+    expect((await db.query("SELECT revision FROM channel_order_history_revisions ORDER BY revision")).rows).toEqual([
+      { revision: 1 },
+      { revision: 2 },
+    ]);
+    expect(await historySummary(db, scope.accountId, 0)).toMatchObject({
+      count: 1,
+      items: [{ quantity: 4, refund: "40.00", status: "cancelled" }],
+    });
+    expect((await historySummary(db, "another-account", 0)).count).toBe(0);
+    expect(await effects()).toEqual(snapshot);
+    expect(await sales()).toHaveLength(0);
+    await admit(order);
+    await runtime().interpretConnection(scope.connectionId);
+    expect(await sales()).toHaveLength(1);
+    expect((await historySummary(db, scope.accountId, 0)).count).toBe(0);
+    await recordHistory(db, scope.accountId, history, at(60), crypto.randomUUID());
+    expect((await historySummary(db, scope.accountId, 0)).count).toBe(0);
+    expect(await sales()).toHaveLength(1);
+  });
   it("claims one exact founder page, survives lost post/report, and commits stock and sale economics exactly once", async () => {
     const startedAt = Date.now();
     vi.useFakeTimers({ toFake: ["Date"] });

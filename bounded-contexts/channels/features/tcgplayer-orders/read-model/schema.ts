@@ -52,7 +52,30 @@ const indexes = [
   `CREATE INDEX IF NOT EXISTS channel_order_attention_open_idx ON channel_order_attention (account_id,connection_id,order_reference,reason)
     WHERE resolved_at IS NULL`,
 ] as const;
-export const tcgplayerOrdersSchemaSql = [decoder, ...tables, ...indexes].join(";\n") + ";";
+const historyTables = [
+  `CREATE TABLE IF NOT EXISTS channel_order_history_scans (
+    connection_id text PRIMARY KEY, account_id text NOT NULL, scan_id uuid NOT NULL,
+    seller text, pending text[] NOT NULL DEFAULT '{}', page_offset integer NOT NULL DEFAULT 0,
+    total integer, checked integer NOT NULL DEFAULT 0, status text NOT NULL,
+    due_at timestamptz NOT NULL, lease uuid, pairing_id text, last_attempt timestamptz NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS channel_order_history (
+    account_id text NOT NULL, order_number text NOT NULL, sold_at timestamptz NOT NULL,
+    revision integer NOT NULL, source text NOT NULL, facts jsonb NOT NULL, last_scan uuid,
+    PRIMARY KEY (account_id, order_number)
+  )`,
+  `CREATE INDEX IF NOT EXISTS channel_order_history_seller_idx
+    ON channel_order_history (account_id, sold_at DESC, order_number)`,
+  `CREATE TABLE IF NOT EXISTS channel_order_history_revisions (
+    account_id text NOT NULL, order_number text NOT NULL, revision integer NOT NULL,
+    source text NOT NULL, facts jsonb NOT NULL, observed_at timestamptz NOT NULL,
+    PRIMARY KEY (account_id, order_number, revision)
+  )`,
+];
+const historyOverlap =
+  "IF NOT EXISTS channel_order_observations_history_idx ON channel_order_observations (account_id,order_reference) WHERE order_reference IS NOT NULL";
+export const tcgplayerOrdersSchemaSql =
+  [decoder, ...tables, ...indexes, ...historyTables, `CREATE INDEX ${historyOverlap}`].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261008_channels_tcgplayer_orders",
@@ -78,5 +101,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
       ON channel_order_observations (connection_id,received_at,sequence)
       WHERE record->>'kind'='order' OR order_reference IS NOT NULL`,
     ],
+  },
+  {
+    migrationId: "20261214_channels_order_history",
+    description: "Store address-free rolling observations and immutable revisions separately from live sales.",
+    statements: [...historyTables, `CREATE INDEX CONCURRENTLY ${historyOverlap}`],
   },
 ];

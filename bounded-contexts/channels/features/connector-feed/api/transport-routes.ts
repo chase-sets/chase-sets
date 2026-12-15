@@ -172,6 +172,8 @@ function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["cl
   const { reservation, pollWindowSeconds } = result;
   if (!reservation) {
     const response = Response.json({ reservation: null, pollWindowSeconds });
+    if ("history" in result && result.history)
+      response.headers.set("X-Channel-History", JSON.stringify(result.history));
     if ("inventoryHold" in result && result.inventoryHold)
       response.headers.set("X-Channel-Inventory-Hold", result.inventoryHold);
     if ("providerWindow" in result && result.providerWindow)

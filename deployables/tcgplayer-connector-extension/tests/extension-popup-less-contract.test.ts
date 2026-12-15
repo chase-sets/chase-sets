@@ -1,11 +1,55 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chromeAction } from "../src/adapters/chrome-action";
+import { chromeAction, historyAccess } from "../src/adapters/chrome-action";
+import { buildConnectorManifest } from "@chase-sets/channels/client";
+import { connectorHostRegistry } from "../src/host-registry";
 import { chromeStorage } from "../src/adapters/chrome-storage";
 import { chromeSession } from "../src/adapters/chrome-session";
 import { chromeFixture } from "./chrome-test-support";
 
 afterEach(() => vi.unstubAllGlobals());
 describe("extension-popup-less-contract", () => {
+  it("does not disable an installed connector: order access is optional and requested only on the paired seller's click", async () => {
+    const manifest = buildConnectorManifest({
+      platformOrigin: "https://platform.example",
+      hostRegistry: connectorHostRegistry,
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    expect(manifest.host_permissions).toEqual(["https://platform.example/*", "https://store.tcgplayer.com/*"]);
+    expect(manifest.optional_host_permissions).toEqual([
+      "https://order-management-api.tcgplayer.com/*",
+      "https://sp-api.tcgplayer.com/*",
+    ]);
+    const fixture = chromeFixture();
+    let title = "unpaired";
+    const permissions = { contains: vi.fn(async () => false), request: vi.fn(async () => true) };
+    fixture.chrome.action.setTitle.mockImplementation(async (input) => {
+      title = (input as { title: string }).title;
+    });
+    vi.stubGlobal("chrome", {
+      ...fixture.chrome,
+      permissions,
+      action: { ...fixture.chrome.action, getTitle: async () => title },
+    });
+    const original = vi.fn(async () => {});
+    const action = chromeAction();
+    action.onClicked(original);
+    await action.setTitle({
+      state: "paired-idle",
+      connectionId: "synthetic",
+      pauseReason: null,
+      pollWindowSeconds: 60,
+      pollWindowClamped: false,
+    });
+    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders");
+    expect(await historyAccess()).toBe("required");
+    expect(permissions.request).not.toHaveBeenCalled();
+    await fixture.click();
+    await vi.waitFor(() => expect(permissions.request).toHaveBeenCalledTimes(1));
+    expect(permissions.request).toHaveBeenCalledWith({
+      origins: expect.arrayContaining(manifest.optional_host_permissions!),
+    });
+    expect(original).not.toHaveBeenCalled();
+  });
   it("shows the Staged hold without exposing the connection or raw export", async () => {
     const fixture = chromeFixture();
     vi.stubGlobal("chrome", fixture.chrome);

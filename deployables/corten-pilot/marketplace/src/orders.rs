@@ -68,6 +68,7 @@ impl Paging {
 pub struct ListScreen {
     pub side: Side,
     pub orders: OrderList,
+    pub may_view_history: bool,
 }
 
 impl ListScreen {
@@ -202,7 +203,11 @@ async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, 
         Ok(orders) => orders,
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let screen = ListScreen { side, orders };
+    let screen = ListScreen {
+        side,
+        orders,
+        may_view_history: matches!(side, Side::Seller) && viewer.actor.can(crate::app::CHANNELS_VIEW),
+    };
     let t: OrdersMsg = req.t();
     let (title, description) = match side {
         Side::Buyer => (t.purchases_purchases_marketplace(), t.purchases_track_purchases_and_drill_into_each()),

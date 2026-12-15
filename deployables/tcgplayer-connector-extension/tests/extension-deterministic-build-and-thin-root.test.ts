@@ -18,8 +18,8 @@ function assertThinRoot(worker: string) {
   expect(worker).toContain("const alarms = chromeAlarms();");
   expect(worker).toContain("const database = chromeIndexedDB();");
   expect(worker).toContain("coordinate: coordinator.coordinate,");
-  expect(worker).toContain(
-    "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock })",
+  expect(worker.replace(/\s+/g, " ")).toMatch(
+    /createConnectorOperationCoordinator\(\{ \.\.\.database, executors, platformOrigin, request, clock, historyAccess,? \}\)/,
   );
   for (const adapter of ["Storage", "Identity", "Action", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
   expect(worker.match(/\bawait\b/g)).toBeNull();

@@ -7,14 +7,20 @@ import {
 export function connectorTransport(
   input: Parameters<typeof buildConnectorManifest>[0],
 ): ConnectorBackgroundPorts["transport"]["request"] {
-  const allowed = new Set(buildConnectorManifest(input).host_permissions.map((host) => host.slice(0, -2)));
+  const manifest = buildConnectorManifest(input);
+  const allowed = new Set(manifest.host_permissions.map((host) => host.slice(0, -2)));
   return async (request) => {
     const url = new URL(request.url);
     // Only a registered provider GET matching the Channels live-export authority may observe a redirect unfollowed.
     const redirect =
       request.redirect === "error" ||
       (request.redirect === "manual" && url.origin !== input.platformOrigin && isLiveExportAuthorityRequest(request));
-    if (!allowed.has(url.origin) || url.username || url.password || !redirect)
+    const optional =
+      manifest.optional_host_permissions?.includes(url.origin + "/*") &&
+      request.credentials === "include" &&
+      !request.headers.has("authorization") &&
+      (await chrome.permissions.contains({ origins: [url.origin + "/*"] }));
+    if ((!allowed.has(url.origin) && !optional) || url.username || url.password || !redirect)
       throw new Error("connector-transport-origin-refused");
     return fetch(request);
   };

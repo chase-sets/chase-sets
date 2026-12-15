@@ -10,7 +10,7 @@ import { chromeStorage } from "./adapters/chrome-storage";
 import { chromeSession } from "./adapters/chrome-session";
 import { chromeAlarms } from "./adapters/chrome-alarms";
 import { chromeIdentity } from "./adapters/chrome-identity";
-import { chromeAction } from "./adapters/chrome-action";
+import { chromeAction, historyAccess } from "./adapters/chrome-action";
 import { chromeRuntime } from "./adapters/chrome-runtime";
 import { chromeIndexedDB } from "./adapters/chrome-indexeddb";
 import { connectorTransport } from "./adapters/connector-transport";
@@ -36,7 +36,14 @@ export function composeConnectorBackground({
     scheduleDeadline: (when) => alarms.create("connector-retention-deadline", { when }),
   });
   const executors = register({ retentionStore, request, clock });
-  const coordinator = createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock });
+  const coordinator = createConnectorOperationCoordinator({
+    ...database,
+    executors,
+    platformOrigin,
+    request,
+    clock,
+    historyAccess,
+  });
   const background = createConnectorBackground({
     storage: chromeStorage(),
     session,

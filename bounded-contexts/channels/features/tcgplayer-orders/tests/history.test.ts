@@ -1,0 +1,193 @@
+import { describe, it, expect, vi } from "vitest";
+import { coordinatorFixture } from "../../connector-client/tests/coordinator-test-support";
+import { createConnectorOperationCoordinator } from "../../connector-client/domain/operation-coordinator";
+import { assertHistoryResult, historicalDetail, type HistoryWork } from "../domain/history";
+import { historyHeader, parseHistoryFile } from "../domain/history-file";
+import { historicalRow, historyProgress } from "../read-model/history-summary";
+import { readHistory, parseHistoryWork } from "../../connector-client/domain/history-read";
+import { assertConnectorClaim, assertConnectorInbound } from "../../connector-feed/domain/transport";
+import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
+
+const detail = {
+  orderNumber: "SHOP-101",
+  createdAt: "2026-09-01T10:00:00Z",
+  status: "Shipped - Delivered",
+  products: [
+    { quantity: 1, skuId: 55, unitPrice: 5.25, productId: 33 },
+    { quantity: 2, skuId: 55, unitPrice: 4, productId: 33 },
+    { quantity: 1, unitPrice: 0.25 },
+  ],
+  shippingAddress: { name: "private marker" },
+  buyerName: "private marker",
+  refunds: [{ amount: 1.25, note: "private marker" }],
+  transaction: { grossAmount: 15, feeAmount: 2, shippingAmount: 1.5 },
+};
+const order = historicalDetail(detail);
+const seller = "a".repeat(64);
+const work: HistoryWork = {
+  offset: 0,
+  seller: null,
+  orderNumber: null,
+  lease: "5ee47683-07ef-4c59-8c36-1bab01ca197a",
+  expiresAt: 90_000,
+};
+const csv = [
+  historyHeader,
+  "SHOP-1,2026-08-02T20:30:40Z,completed,101,1,1.01",
+  "SHOP-1,2026-08-02T20:30:40Z,completed,101,2,2.02",
+  "SHOP-2,2026-07-01T10:00:00Z,cancelled,,1,4.25",
+].join("\r\n");
+describe("address-free history", () => {
+  it("preserves sold-out and duplicate SKU rows, refund evidence and exact item totals without adding stock instructions", () => {
+    expect(JSON.stringify(order)).not.toContain("private marker");
+    expect(order.lines[2]).toMatchObject({ productId: null, skuId: null });
+    expect(historicalRow(order, 2)).toMatchObject({
+      quantity: 4,
+      itemTotal: "13.50",
+      gross: "15.00",
+      fees: "2.00",
+      shipping: "1.50",
+      refund: "1.25",
+      revision: 2,
+    });
+    expect(historicalDetail({ ...detail, status: "Canceled", refunds: [{ amount: 15 }] })).toMatchObject({
+      status: "cancelled",
+      refund: 1500,
+      lines: order.lines,
+    });
+    expect(() =>
+      assertConnectorInbound(
+        { inboundKind: "order-history/v1", lease: work.lease, result: { kind: "detail", seller, order } },
+        connectorPolicyDefaults,
+      ),
+    ).toThrow();
+  });
+  it("refuses unreviewed fields and bounds history at both ends of the wire", () => {
+    for (const result of [
+      { kind: "detail", seller, order: { ...order, address: "bad" } },
+      { kind: "detail", seller, order: { ...order, lines: [{ ...order.lines[0], buyer: "bad" }] } },
+      { kind: "page", seller, total: 30, references: Array(26).fill("ORDER") },
+      { kind: "page", seller, total: 1, references: ["../other"] },
+      { kind: "sign-in", error: "raw error" },
+    ])
+      expect(() => assertHistoryResult(result)).toThrow();
+    expect(() => parseHistoryWork({ ...work, orderNumber: "a/b" })).toThrow();
+    expect(() => assertConnectorClaim({ history: true })).toThrow();
+  });
+  it("takes files as whole orders and refuses mixed status, unknown columns, unzoned dates and fractional cents", () => {
+    const orders = parseHistoryFile(csv);
+    expect(orders).toHaveLength(2);
+    expect(historicalRow(orders[0]!, 1)).toMatchObject({ quantity: 3, itemTotal: "5.05", gross: null });
+    expect(orders[1]).toMatchObject({ status: "cancelled", lines: [{ skuId: null }] });
+    for (const value of [
+      csv.replace("completed", "shipped"),
+      csv.replace("USD", "USD,Buyer"),
+      csv.replace("40Z", "40"),
+      csv.replace("2.02", "2.029"),
+      csv.replace("1.01", "-1.01"),
+    ])
+      expect(() => parseHistoryFile(value)).toThrow();
+  });
+  it("does not claim a percentage when the denominator is unknown, drifting or stale", () => {
+    const scan = { status: "importing", checked: 31, total: 50, last_attempt: null };
+    expect(historyProgress(scan).percent).toBe(62);
+    for (const mutation of [{ total: null }, { total: 0 }, { total: 29 }, { status: "drift" }, { status: "waiting" }])
+      expect(historyProgress({ ...scan, ...mutation }).percent).toBeNull();
+    expect(historyProgress({ ...scan, status: "permission" }).nextAction).toBe("allow");
+  });
+});
+describe("paired history reads", () => {
+  it("runs only on a permitted idle work poll and posts a separate history result, not a sale", async () => {
+    const f = await coordinatorFixture();
+    let access: "required" | "granted" = "required";
+    const requests: Request[] = [];
+    const coordinator = createConnectorOperationCoordinator({
+      ...f.ports,
+      historyAccess: async () => access,
+      wait: async () => {},
+      request: async (request) => {
+        requests.push(request);
+        if (request.url.endsWith("/claim")) {
+          return Response.json(
+            { reservation: null, pollWindowSeconds: 60 },
+            {
+              headers: {
+                "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90000 }),
+              },
+            },
+          );
+        }
+        if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+        return request.url.includes("auth-detail")
+          ? Response.json({ seller: { sellerKey: "private marker" } })
+          : Response.json({ orders: [detail], totalOrders: 1 });
+      },
+    });
+    await coordinator.coordinate({ ...f.input, reason: "boot" });
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(requests).toHaveLength(2);
+    expect(await requests[0]!.json()).not.toHaveProperty("history");
+    expect(await requests[1]!.json()).toMatchObject({ history: "required" });
+    access = "granted";
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
+    expect(requests).toHaveLength(6);
+    const last = requests[5]!;
+    expect(last.url).toMatch(/\/ingest$/);
+    const body = await last.json();
+    expect(body).toMatchObject({
+      inboundKind: "order-history/v1",
+      lease: work.lease,
+      result: { kind: "page", references: [detail.orderNumber] },
+    });
+    expect(JSON.stringify(body)).not.toContain("private marker");
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+  });
+  function fixture(next: unknown) {
+    const request = vi.fn(async (req: Request) =>
+      req.url.includes("auth-detail")
+        ? Response.json({ seller: { sellerKey: "private marker" } })
+        : Response.json(next),
+    );
+    const wait = vi.fn(async () => {});
+    return { request, wait, now: () => 0, permitted: async () => true };
+  }
+  it("only sends the seller key to the browser's list read, spaces the reads, strips addresses and sends no platform bearer", async () => {
+    const ports = fixture({ orders: [{ ...detail }], totalOrders: 1 });
+    const page = await readHistory(work, "connection", ports);
+    expect(page).toMatchObject({ kind: "page", references: ["SHOP-101"], total: 1 });
+    expect(JSON.stringify(page)).not.toContain("private marker");
+    expect(ports.wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
+    const search = ports.request.mock.calls[1]![0];
+    expect(search.method).toBe("POST");
+    expect(await search.json()).toMatchObject({
+      searchRange: "LastThreeMonths",
+      filters: { sellerKey: "private marker" },
+      size: 25,
+      from: 0,
+    });
+    for (const [req] of ports.request.mock.calls) {
+      expect(req.credentials).toBe("include");
+      expect(req.redirect).toBe("error");
+      expect(req.headers.has("authorization")).toBe(false);
+    }
+    if (page.kind !== "page") throw new Error();
+    const result = await readHistory(
+      { ...work, orderNumber: detail.orderNumber, seller: page.seller },
+      "connection",
+      fixture(detail),
+    );
+    expect(result).toEqual({ kind: "detail", seller: page.seller, order });
+    expect(JSON.stringify(result)).not.toContain("private marker");
+  });
+  it("stops on lost permission, changed seller, mixed identity and login failures", async () => {
+    const ports = fixture(detail);
+    await readHistory(work, "connection", { ...ports, permitted: async () => false });
+    expect(ports.request).not.toHaveBeenCalled();
+    expect(await readHistory({ ...work, seller }, "connection", ports)).toEqual({ kind: "wrong-seller" });
+    expect(ports.request).toHaveBeenCalledTimes(1);
+    expect(await readHistory({ ...work, orderNumber: "OTHER" }, "connection", ports)).toEqual({ kind: "unavailable" });
+    ports.request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect(await readHistory(work, "connection", ports)).toEqual({ kind: "sign-in" });
+  });
+});

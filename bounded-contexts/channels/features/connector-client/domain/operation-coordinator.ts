@@ -4,6 +4,7 @@ import {
   OUTBOUND_CLAIM_LEASE_MAX_MS,
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
+import { parseHistoryWork, readHistory } from "./history-read";
 import {
   stagedHoldReasons,
   type ClaimedOperationReservation,
@@ -69,6 +70,7 @@ export type CoordinatorResult = Readonly<{
   inventoryClear?: true;
 }>;
 type Ports = Readonly<{
+  historyAccess?(): Promise<"granted" | "required" | undefined>;
   indexedDB: IDBFactory;
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
@@ -1065,7 +1067,15 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         }
         const available = await journal.capacity(input.connectionId);
         if ((await authority(input)) !== "paired-idle") break;
+        const history =
+          input.reason === "work" &&
+          available &&
+          count === 0 &&
+          !state.reservations.some((row) => row.phase !== "acked")
+            ? await ports.historyAccess?.()
+            : undefined;
         const response = await request(input, "claim", {
+          ...(history ? { history } : {}),
           ...(available && capabilities.length ? { capabilities } : {}),
           ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
           ...(available < journalLimit ? { maxOperations: available } : {}),
@@ -1084,6 +1094,28 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const time = serverTime(response);
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
+          const workHeader = response.headers.get("X-Channel-History");
+          if (history === "granted" && workHeader && time) {
+            const work = parseHistoryWork(JSON.parse(workHeader));
+            const elapsed = ports.clock.monotonic ?? ports.clock.now;
+            const start = elapsed();
+            const result = await readHistory(work, input.connectionId, {
+              request: ports.request,
+              wait,
+              now: () => Date.parse(time) + elapsed() - start,
+              permitted: async () =>
+                (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
+            });
+            if ((await authority(input)) === "paired-idle") {
+              const admitted = await request(
+                input,
+                "ingest",
+                { inboundKind: "order-history/v1", lease: work.lease, result },
+                AbortSignal.timeout(10_000),
+              );
+              if (!admitted.ok) return { outcome: admitted.status === 401 ? "invalid-credential" : "unknown" };
+            }
+          }
           const inventory = response.headers.get("X-Channel-Inventory-Hold");
           if (inventory === "none") inventoryClear = true;
           else if (inventory !== null) {
