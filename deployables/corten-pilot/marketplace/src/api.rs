@@ -10105,6 +10105,24 @@ const CHANNEL_CONNECTIONS: &str = "/api/channels/connections";
 const CHANNEL_PUBLICATION: &str = "/api/channels/publication";
 const CHANNELS: &str = "channels";
 
+/// Channels groups current holds by reason. Only seller-facing text and counts cross this boundary.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventorySyncHold {
+    pub held_listings: u64,
+    pub summary: String,
+    pub next_action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconnect_id: Option<String>,
+    #[serde(default)]
+    pub review_listings: bool,
+}
+
+#[derive(Deserialize)]
+struct InventorySyncHolds {
+    items: Vec<InventorySyncHold>,
+}
+
 /// A connection as Channels shows it (`PublicChannelConnection`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -10459,6 +10477,7 @@ impl EbayCalls for Caller<'_> {
 
 /// The channel screens' calls.
 pub trait ChannelCalls {
+    async fn inventory_sync_holds(&self) -> Result<Vec<InventorySyncHold>, ApiError>;
     /// A page of connections, of one status (`None`: Channels' default, every one not
     /// disconnected), from `cursor`.
     async fn channel_connections(&self, status: Option<&str>, cursor: Option<&str>) -> Result<ChannelConnectionPage, ApiError>;
@@ -10492,6 +10511,10 @@ pub trait ChannelCalls {
 }
 
 impl ChannelCalls for Caller<'_> {
+    async fn inventory_sync_holds(&self) -> Result<Vec<InventorySyncHold>, ApiError> {
+        Ok(self.read::<InventorySyncHolds>(&format!("{CHANNEL_CONNECTIONS}/sync/holds"), CHANNELS).await?.items)
+    }
+
     async fn channel_connections(&self, status: Option<&str>, cursor: Option<&str>) -> Result<ChannelConnectionPage, ApiError> {
         let mut query = Vec::new();
         if let Some(cursor) = cursor {
