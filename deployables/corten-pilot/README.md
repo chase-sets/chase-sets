@@ -16,10 +16,10 @@ browser suites when selected by change scope. The separate
 
 ## Owner
 
-Todd Skelton owns the pilot. Its work runs in a dedicated Codex task (the "Corten pilot" thread)
-alongside the Corten framework's own task, not through the delivery loop. Lanes do not pick up
-pilot work. If a delivery change makes a pilot check fail, note it on the PR and coordinate the
-fix with the pilot task. Where a problem goes:
+Todd Skelton owns the pilot. The Corten port task owns its platform pieces; product lanes may
+change its screens in their own PRs ([AGENTS.md](AGENTS.md) lists what stays with the port task).
+If a change elsewhere makes a pilot check fail, note it on the PR and coordinate the fix with the
+port task. Where a problem goes:
 
 1. Corten lacks something another app would also hit: an issue in
    [corten-run/corten](https://github.com/corten-run/corten/issues), one gap per issue, with the
