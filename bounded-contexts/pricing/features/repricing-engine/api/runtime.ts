@@ -405,9 +405,9 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       result.spiralBreakerTrips.forEach((trip) => input.onSpiralBreakerTrip?.(trip));
       return 1;
     } catch (error) {
-      if (error instanceof ProductRoundAdmissionContended) {
-        // Nothing was written, so the same trigger returns to the queue with the store's retry backoff instead of
-        // failing; enqueue dedupes by trigger, so failing it would drop the trigger for good. An unreleased claim
+      if (error instanceof ProductRoundContendedBeforeEffects) {
+        // The round changed nothing, so the same trigger returns to the queue with the store's retry backoff instead
+        // of failing; enqueue dedupes by trigger, so failing it would drop the trigger for good. An unreleased claim
         // expires and the job is claimed again, so contention never marks it failed.
         const released = await jobStore
           .releaseClaim({
@@ -474,34 +474,41 @@ async function executeProductRound(
     },
     async (lease) => {
       await afterAdmission();
-      // Every round write commits only while this round still owns the lease. Fenced transactions also refuse
-      // while a previous-release round visibly holds the product's session lock (best effort, not exclusion; see
-      // legacySessionLockKey), and this empty one does so before any write or Marketplace call.
+      // Every round write commits only while this round still owns the lease. Fenced transactions and confirmations
+      // also refuse while a previous-release round visibly holds the product's session lock (best effort, not
+      // exclusion; see legacySessionLockKey); this empty transaction does so before any read.
       const db = lease.fencedPool(deps.db);
-      try {
-        await withPgTransaction(db, async () => undefined);
-      } catch (error) {
-        if (error instanceof RowLeaseContendedError) throw new ProductRoundAdmissionContended(error);
-        throw error;
-      }
+      let effectPossible = false;
       const throwIfLeaseLost = () => {
         input.throwIfLeaseLost?.();
         lease.throwIfLost();
       };
-      return executeAdmittedProductRound(
-        { ...deps, db },
-        factCodec,
-        job,
-        {
-          ...input,
-          throwIfLeaseLost,
-          confirmLease: async () => {
-            throwIfLeaseLost();
-            await lease.confirm();
+      try {
+        await withPgTransaction(db, async () => undefined);
+        return await executeAdmittedProductRound(
+          { ...deps, db },
+          factCodec,
+          job,
+          {
+            ...input,
+            throwIfLeaseLost,
+            confirmLease: async () => {
+              throwIfLeaseLost();
+              await lease.confirm();
+            },
+            markEffectPossible: () => {
+              effectPossible = true;
+            },
           },
-        },
-        policy,
-      );
+          policy,
+        );
+      } catch (error) {
+        // Until a write commits or a Marketplace call starts, the round has changed nothing, so the same trigger
+        // can run again later; afterwards a retry would reserve budget or call Marketplace a second time.
+        if (error instanceof RowLeaseContendedError && !effectPossible)
+          throw new ProductRoundContendedBeforeEffects(error);
+        throw error;
+      }
     },
   );
 }
@@ -515,6 +522,8 @@ async function executeAdmittedProductRound(
     throwIfLeaseLost?: () => void;
     /** Confirms the product lease on the server; awaited immediately before each Marketplace call and fact append. */
     confirmLease?: () => Promise<void>;
+    /** Called once a round write has committed or immediately before a Marketplace call. */
+    markEffectPossible?: () => void;
     afterRoundPlanned?: () => Promise<void>;
   }>,
   policy: RepricingEnginePolicyValue,
@@ -582,6 +591,7 @@ async function executeAdmittedProductRound(
       first.listing.maxChangesPerDay,
       eligible.length,
     );
+    if (eligible.length > 0) input.markEffectPossible?.();
     const allowedIds = new Set(eligible.slice(0, reserved).map((entry) => entry.listing.listingId));
     plans.push({
       policyId,
@@ -638,6 +648,7 @@ async function executeAdmittedProductRound(
       if (entry.evaluation.action === "pause") {
         if (entry.listing.listingStatus === "paused") {
           await resetPolicyPauseInputAvailability(deps.db, entry.listing.listingId, nowIso);
+          input.markEffectPossible?.();
           continue;
         }
         if (!(await canRepausePolicyListing(deps.db, entry.listing.listingId, nowIso, policy.repauseCooldownHours))) {
@@ -645,6 +656,7 @@ async function executeAdmittedProductRound(
           continue;
         }
         await input.confirmLease?.();
+        input.markEffectPossible?.();
         await gateway.pauseListing(entry.listing.listingId, {
           reason: "policy-input-missing",
           idempotencyKey: buildMarketplaceMutationIdempotencyKey(
@@ -699,6 +711,7 @@ async function executeAdmittedProductRound(
       continue;
     }
     await input.confirmLease?.();
+    input.markEffectPossible?.();
     try {
       const result = await input.marketplaceGatewayForAccount(accountId).applyBulkListingPriceUpdates({ updates });
       result.items.forEach((outcome) => outcomesByListingId.set(outcome.listingId, outcome));
@@ -842,17 +855,19 @@ async function executeAdmittedProductRound(
       0n,
     );
   const direction = netChange > 0n ? "up" : netChange < 0n ? "down" : null;
-  const trip =
-    !frozenUntil && (facts.length > 0 || (round.listings.length === 0 && productState !== null))
-      ? await recordProductRoundDirection(
-          deps.db,
-          job.payload,
-          direction,
-          policy,
-          new Date().toISOString(),
-          deps.pricingPredicateConsumerPool,
-        )
-      : null;
+  const recordsDirection = !frozenUntil && (facts.length > 0 || (round.listings.length === 0 && productState !== null));
+  // The direction record commits more than one statement, so it counts as an effect before it starts.
+  if (recordsDirection) input.markEffectPossible?.();
+  const trip = recordsDirection
+    ? await recordProductRoundDirection(
+        deps.db,
+        job.payload,
+        direction,
+        policy,
+        new Date().toISOString(),
+        deps.pricingPredicateConsumerPool,
+      )
+    : null;
   for (const { streamId, fact } of facts) {
     const retainedFact: RepricingPolicyEvaluatedEvent = trip
       ? {
@@ -880,6 +895,7 @@ async function executeAdmittedProductRound(
           context: REPRICING_SYSTEM_CONTEXT,
         }),
       );
+      input.markEffectPossible?.();
     } catch (error) {
       if (!isConcurrencyConflict(error)) {
         throw error;
@@ -1049,15 +1065,18 @@ function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505";
 }
 
-/** Carries a lease confirmation failure, transient or not, past the Marketplace command error handling. */
-/** A previous-release round visibly held the product's session lock when this round was admitted, before any write. */
-class ProductRoundAdmissionContended extends Error {
+/**
+ * A previous-release round visibly held the product's session lock before this round committed a write or started a
+ * Marketplace call.
+ */
+class ProductRoundContendedBeforeEffects extends Error {
   constructor(readonly contention: RowLeaseContendedError) {
     super(contention.message);
-    this.name = "ProductRoundAdmissionContended";
+    this.name = "ProductRoundContendedBeforeEffects";
   }
 }
 
+/** Carries a lease confirmation failure, transient or not, past the Marketplace command error handling. */
 class LeaseConfirmationFailure extends Error {
   constructor(readonly failure: unknown) {
     super("Product round lease confirmation failed.");
