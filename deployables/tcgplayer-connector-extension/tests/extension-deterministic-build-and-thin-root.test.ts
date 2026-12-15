@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { connectorViteConfig } from "../vite.config";
+import { connectorManifestInput, connectorViteConfig } from "../vite.config";
 
 const root = resolve(import.meta.dirname, "..");
 const read = (file: string) => readFileSync(resolve(root, file), "utf8");
@@ -76,7 +76,12 @@ describe("extension-deterministic-build-and-thin-root", () => {
     const worker = { type: "chunk", code: "const safe = true;", imports: [], dynamicImports: [], modules: {} };
     run({ "background.js": worker });
     expect(emitted).toMatchObject([
-      { fileName: "order-access.html" },
+      {
+        fileName: "order-access.html",
+        source: expect.stringContaining(
+          `href="${connectorManifestInput().platformOrigin}/account/channels">Go to Chase Sets</a>`,
+        ),
+      },
       { fileName: "order-access.js" },
       { fileName: "manifest.json" },
     ]);
