@@ -612,6 +612,207 @@ describe("EasyPost postage adapter", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("quotes a USPS rate from an unbought shipment without a reference or a buy", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toMatch(/\/shipments$/);
+      expect(JSON.parse(String(init?.body)).shipment).not.toHaveProperty("reference");
+      return Response.json({
+        id: "shp_quote_1",
+        mode: "test",
+        rates: [
+          { id: "rate_g", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.71", currency: "USD" },
+          { id: "rate_p", carrier: "USPS", service: "PRIORITY", rate: "9.85", currency: "USD" },
+        ],
+      });
+    });
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    const { idempotencyKey: _unused, ...request } = sampleRequest;
+
+    await expect(provider.quoteUspsLabel!(request)).resolves.toEqual({
+      providerName: "easypost",
+      providerMode: "test",
+      carrierName: "USPS",
+      serviceLevel: "USPS_GROUND_ADVANTAGE",
+      postageAmountCents: 471,
+      postageCurrency: "USD",
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("never quotes with a live key, and refuses a quote whose shipment is not in test mode", async () => {
+    const { idempotencyKey: _unused, ...request } = sampleRequest;
+    const shipment = (mode?: string) =>
+      Response.json({
+        id: "shp_quote_2",
+        ...(mode ? { mode } : {}),
+        rates: [{ id: "rate_g", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.71", currency: "USD" }],
+      });
+    const live = vi.fn(async () => shipment("production"));
+    const production = createEasyPostPostageLabelProvider({
+      apiKey: "EZAK",
+      mode: "production",
+      fetch: live as typeof globalThis.fetch,
+    });
+    await expect(production.quoteUspsLabel!(request)).rejects.toMatchObject({ name: "postage_live_mode_refused" });
+    expect(live).not.toHaveBeenCalled();
+    for (const mode of ["production", undefined]) {
+      const sandbox = createEasyPostPostageLabelProvider({
+        apiKey: "EZTK_test",
+        fetch: (async () => shipment(mode)) as typeof globalThis.fetch,
+      });
+      await expect(sandbox.quoteUspsLabel!(request)).rejects.toMatchObject({ name: "postage_live_mode_refused" });
+    }
+  });
+
+  describe("shipments bought by id", () => {
+    type Shipment = { id: string; mode?: string; rates: unknown[]; postage_label?: unknown; tracking_code?: string };
+    /** EasyPost as documented: a shipment is bought at most once, and buying it again is refused. */
+    function easyPost(rate: { rate: string; currency: string }, mode: string | undefined = "test") {
+      const shipments = new Map<string, Shipment>();
+      const calls: string[] = [];
+      let charges = 0;
+      let tracking = true;
+      const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url.pathname}`);
+        if (method === "POST" && url.pathname.endsWith("/shipments")) {
+          const id = `shp_${shipments.size + 1}`;
+          const shipment: Shipment = {
+            id,
+            ...(mode ? { mode } : {}),
+            rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", ...rate }],
+          };
+          shipments.set(id, shipment);
+          return Response.json(shipment);
+        }
+        const id = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const shipment = shipments.get(id);
+        if (!shipment) return Response.json({ error: { code: "NOT_FOUND", message: "Not found" } }, { status: 404 });
+        if (method === "GET") return Response.json(shipment);
+        if (shipment.postage_label)
+          return Response.json(
+            { error: { code: "SHIPMENT.POSTAGE.EXISTS", message: "Postage has already been purchased" } },
+            { status: 422 },
+          );
+        charges++;
+        shipment.postage_label = { id: `pl_${id}`, label_pdf_url: `https://labels.easypost.test/${id}.pdf` };
+        if (tracking) shipment.tracking_code = "9400100000000000000000";
+        Object.assign(shipment, { selected_rate: shipment.rates[0] });
+        return Response.json(shipment);
+      });
+      return {
+        fetch: fetch as typeof globalThis.fetch,
+        shipments,
+        calls,
+        charges: () => charges,
+        loseTracking: () => void (tracking = false),
+      };
+    }
+    const create = sampleRequest;
+    const usd = (amountCents: number) => ({ amountCents, currency: "USD" });
+    const buys = (calls: readonly string[]) => calls.filter((call) => call.endsWith("/buy")).length;
+
+    it("refuses a live key before any request, and creates a test shipment without buying it", async () => {
+      const live = easyPost({ rate: "1.00", currency: "USD" }, "production");
+      const production = createEasyPostPostageLabelProvider({ apiKey: "EZAK", mode: "production", fetch: live.fetch });
+      await expect(production.createUspsShipment!(create)).rejects.toMatchObject({ name: "postage_live_mode_refused" });
+      expect(live.calls).toEqual([]);
+
+      const sandbox = easyPost({ rate: "1.00", currency: "USD" });
+      const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK", fetch: sandbox.fetch });
+      await expect(provider.createUspsShipment!(create)).resolves.toEqual({
+        providerName: "easypost",
+        providerMode: "test",
+        providerShipmentId: "shp_1",
+      });
+      expect(sandbox.calls).toEqual(["POST /v2/shipments"]);
+    });
+
+    it.each([["production"], [undefined]])("refuses before /buy when the shipment reports mode %s", async (mode) => {
+      const sandbox = easyPost({ rate: "1.00", currency: "USD" }, mode);
+      const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK", fetch: sandbox.fetch });
+      sandbox.shipments.set("shp_x", { id: "shp_x", ...(mode ? { mode } : {}), rates: [] });
+      await expect(
+        provider.buyUspsShipment!({
+          providerShipmentId: "shp_x",
+          serviceLevel: "USPS_GROUND_ADVANTAGE",
+          maxPostage: usd(100),
+        }),
+      ).rejects.toMatchObject({ name: "postage_live_mode_refused" });
+      expect(buys(sandbox.calls)).toBe(0);
+    });
+
+    it.each([
+      ["EUR 1.00", { rate: "1.00", currency: "EUR" }],
+      ["USD 1.005", { rate: "1.005", currency: "USD" }],
+      ["USD 1.01", { rate: "1.01", currency: "USD" }],
+      ["USD 1e0", { rate: "1e0", currency: "USD" }],
+    ])("refuses %s against a reviewed USD 1.00 before /buy", async (_name, rate) => {
+      const sandbox = easyPost(rate);
+      const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK", fetch: sandbox.fetch });
+      const { providerShipmentId } = await provider.createUspsShipment!(create);
+      await expect(
+        provider.buyUspsShipment!({ providerShipmentId, serviceLevel: "USPS_GROUND_ADVANTAGE", maxPostage: usd(100) }),
+      ).rejects.toMatchObject({ name: "postage_rate_changed", quotedAmountCents: 100 });
+      expect(buys(sandbox.calls)).toBe(0);
+      expect(sandbox.charges()).toBe(0);
+    });
+
+    it("buys a shipment once; buying it again answers with the label already bought", async () => {
+      const sandbox = easyPost({ rate: "1.00", currency: "USD" });
+      const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK", fetch: sandbox.fetch });
+      const { providerShipmentId } = await provider.createUspsShipment!(create);
+      const buy = { providerShipmentId, serviceLevel: "USPS_GROUND_ADVANTAGE", maxPostage: usd(100) };
+      const first = await provider.buyUspsShipment!(buy);
+      expect(first).toMatchObject({
+        providerShipmentId,
+        postageAmountCents: 100,
+        postageCurrency: "USD",
+        trackingIdentifier: "9400100000000000000000",
+        labelDocumentUrl: `https://labels.easypost.test/${providerShipmentId}.pdf`,
+      });
+      // A shipment that already has a label is answered from it without another /buy.
+      await expect(provider.buyUspsShipment!(buy)).resolves.toMatchObject({ providerLabelId: first.providerLabelId });
+      expect(buys(sandbox.calls)).toBe(1);
+      // Two buys racing past that read meet EasyPost's refusal and still return the one label.
+      sandbox.shipments.set("shp_race", {
+        id: "shp_race",
+        mode: "test",
+        rates: sandbox.shipments.get(providerShipmentId)!.rates,
+      });
+      const race = { ...buy, providerShipmentId: "shp_race" };
+      const raced = await Promise.all([provider.buyUspsShipment!(race), provider.buyUspsShipment!(race)]);
+      expect(raced[0].providerLabelId).toBe(raced[1].providerLabelId);
+      expect(sandbox.charges()).toBe(2);
+    });
+
+    it("reads a label without tracking as bought, an unbought shipment as null, and fails on a missing one", async () => {
+      const sandbox = easyPost({ rate: "1.00", currency: "USD" });
+      const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK", fetch: sandbox.fetch });
+      const { providerShipmentId } = await provider.createUspsShipment!(create);
+      await expect(provider.retrieveUspsShipment!({ providerShipmentId })).resolves.toBeNull();
+      sandbox.loseTracking();
+      await provider.buyUspsShipment!({
+        providerShipmentId,
+        serviceLevel: "USPS_GROUND_ADVANTAGE",
+        maxPostage: usd(100),
+      });
+      await expect(provider.retrieveUspsShipment!({ providerShipmentId })).resolves.toMatchObject({
+        providerShipmentId,
+        trackingIdentifier: null,
+        labelDocumentUrl: expect.stringContaining(providerShipmentId),
+      });
+      // Not found is not "not bought": the caller keeps checking.
+      await expect(provider.retrieveUspsShipment!({ providerShipmentId: "shp_missing" })).rejects.toMatchObject({
+        name: "postage_provider_error",
+      });
+    });
+  });
+
   it("verifies EasyPost webhook HMAC signatures", () => {
     const rawBody = JSON.stringify({ id: "evt_1" });
     const timestamp = "Tue, 19 Aug 2025 20:37:09 -0000";
