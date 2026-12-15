@@ -6,6 +6,7 @@ import type { PricingApiEnv } from "../../../api";
 import type { RepricingEngineServices } from "./runtime";
 import type { RepricingDryRunBody } from "./dry-run";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
+import { withShippingBenefit } from "./shipping-benefit";
 
 type Services = Pick<
   RepricingEngineServices,
@@ -60,9 +61,12 @@ export function createRepricingDryRunRoutes(services: Services) {
     const limit = parseLimit(c.req.query("limit"), 100);
     const outcome = parseOutcome(c.req.query("outcome"));
     if (limit === null || outcome === null) return c.json({ error: { code: "validation_failed" } }, 400);
-    return c.json(
-      await services.listDryRunTraces(accountId, dryRunId, { outcome, after: c.req.query("after"), limit }),
-    );
+    const traces = await services.listDryRunTraces(accountId, dryRunId, {
+      outcome,
+      after: c.req.query("after"),
+      limit,
+    });
+    return c.json(traces.map(withShippingBenefit));
   });
   app.get("/:dryRunId/events", async (c) => {
     const accountId = c.get("actor")!.accountId;

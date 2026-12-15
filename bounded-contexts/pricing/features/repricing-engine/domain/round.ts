@@ -1,6 +1,7 @@
 import { pricingGoalDefinitions, resolvePricingGoal, type RepricingRule } from "../../repricing-policies/domain/domain";
 import { validateParameters, type PricingGoalDefinition } from "../../repricing-policies/domain/goals/registry";
 import type { PortfolioListing } from "../../repricing-policies/domain/portfolio/portfolio";
+import { usesShippingThreshold } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import {
   evaluateRepricingListing,
   matchRepricingRule,
@@ -165,12 +166,14 @@ export function evaluateShadowGoals(
   });
 }
 
-/** A curve-objective anchor or any guardrail reads the product's Demand Curve. */
+/** A curve-objective anchor or any enabled guardrail reads the product's Demand Curve. */
 export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
   return rules.some(
     (rule) =>
       rule.directive.anchorChain.some((anchor) => anchor.source === "curve-objective") ||
-      (rule.directive.guardrails?.length ?? 0) > 0,
+      rule.directive.guardrails?.some(
+        (guard) => guard.kind !== "shipping-threshold-snap" || usesShippingThreshold(guard),
+      ),
   );
 }
 
@@ -191,7 +194,7 @@ export function requiresGoalEconomics(
 }
 
 function holdsEconomicsGoal(rule: RepricingRule): boolean {
-  if (rule.directive.guardrails?.some((entry) => entry.kind === "shipping-threshold-snap")) return true;
+  if (rule.directive.guardrails?.some(usesShippingThreshold)) return true;
   return rule.directive.anchorChain.some((anchor) => {
     if (anchor.source !== "curve-objective") return false;
     const goal = resolvePricingGoal(anchor.goalId, anchor.goalVersion);
