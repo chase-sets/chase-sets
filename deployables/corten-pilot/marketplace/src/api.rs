@@ -7546,6 +7546,7 @@ pub struct RepricingTrace {
 pub struct ShippingBenefit {
     pub threshold: String,
     pub estimated_gain: Option<String>,
+    pub reason: String,
 }
 
 /// A policy a scope would overlap, and how many listings (`RepricingScopePreview`).

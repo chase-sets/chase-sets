@@ -40,7 +40,7 @@ const amount = z.string().trim().min(1).max(16);
 export const shippingEdit = z.strictObject({
   revision: z.number().int().positive(),
   ruleIndex: z.number().int().nonnegative(),
-  enabled: z.boolean().default(true),
+  enabled: z.boolean(),
   threshold: amount.optional(),
   costBelow: amount.optional(),
   costAbove: amount.optional(),
@@ -68,7 +68,7 @@ export function reviseShippingTerms(
       thresholdsCents: [Number(threshold)],
       netCostCents: [Number(below), Number(above)],
       minimumSamples: prior?.minimumSamples ?? 20,
-      rangeBps: prior?.rangeBps ?? 10_000,
+      rangeBps: prior?.rangeBps ?? 1000,
     };
   }
   if (!guard) throw new PolicyControlValidationError();

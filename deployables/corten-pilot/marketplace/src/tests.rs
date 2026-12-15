@@ -15390,15 +15390,29 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 priced["trace"]["currentPriceAmount"] = json!("5.10");
                 priced["trace"]["targetPriceAmount"] = json!("4.99");
                 priced["trace"]["clamps"] = json!({});
-                priced["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.42"});
-                page(vec![priced], Value::Null)
+                priced["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.42","reason":"shipping"});
+                let mut faster = row("lst_4", "changed", Value::Null, 0);
+                faster["trace"]["currentPriceAmount"] = json!("5.20");
+                faster["trace"]["targetPriceAmount"] = json!("4.99");
+                faster["trace"]["clamps"] = json!({});
+                faster["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.08","reason":"faster-sale"});
+                page(vec![priced, faster], Value::Null)
             } else if query.contains("filter=floor-binding") {
                 page(vec![row("lst_1", "changed", Value::Null, 0)], Value::Null)
             } else {
                 page(vec![row("lst_1", "changed", Value::Null, 0), row("lst_2", "skipped", json!("budget-exhausted"), 3)], json!("lst_2"))
             }
         }
-        ("POST", "/pol_1/shipping-terms") => configured(headers, StatusCode::OK, "42", json!({ "policyId": "pol_1" })),
+        ("POST", "/pol_1/shipping-terms") => {
+            let sent: Value = serde_json::from_str(body).ok()?;
+            if sent["revision"] == 3 {
+                refusal(StatusCode::CONFLICT, "concurrency_conflict", "Stale.")
+            } else if sent["threshold"] == "6.123" {
+                refusal(StatusCode::BAD_REQUEST, "validation_failed", "Invalid threshold.")
+            } else {
+                configured(headers, StatusCode::OK, "42", json!({ "policyId": "pol_1" }))
+            }
+        }
         ("POST", "/pol_1/pause") => configured(headers, StatusCode::OK, "42", json!({ "policyId": "pol_1" })),
         ("POST", "/pol_1/delete") => configured(headers, StatusCode::OK, "44", json!({ "policyId": "pol_1" })),
         ("POST", "/pol_2/resume") => configured(headers, StatusCode::OK, "43", json!({ "policyId": "pol_2" })),
@@ -16103,7 +16117,9 @@ async fn shipping_terms_show_the_gain_and_save_with_or_without_scripting() {
     let pilot = Pilot::new().await;
     let page = "/account/desk/repricing/pol_1";
     let (_, _, html) = pilot.send(get(&format!("{page}?after=lst_2"), Some("pricer"))).await;
+    assert!(text(&html).contains("On, $5.00 threshold"));
     assert!(text(&html).contains("Estimated $0.42 more after shipping, just under your $5.00 threshold."), "{html}");
+    assert!(text(&html).contains("Estimated $0.08 more overall (sells faster), just under your $5.00 threshold."));
     assert!(html.contains("Save shipping terms") && html.contains(r#"name="shippingEnabled" value="yes" checked"#));
     let (_, _, reader) = pilot.send(get(page, Some("price_reader"))).await;
     assert!(!reader.contains("Save shipping terms"));
@@ -16126,6 +16142,34 @@ async fn shipping_terms_show_the_gain_and_save_with_or_without_scripting() {
             "ruleIndex": 0, "revision": 1, "enabled": enabled, "threshold": "5.00", "costBelow": "0.00", "costAbove": "0.53"
         }))
     );
+}
+
+#[tokio::test]
+async fn shipping_terms_keep_the_posted_values_and_refusal_in_the_open_form() {
+    let pilot = Pilot::new().await;
+    for (revision, threshold, reason) in
+        [(1, "6.123", "Check your shipping threshold"), (3, "7.00", "Your pricing settings changed")]
+    {
+        let values = format!(
+            "intent=shipping-terms&shippingRevision={revision}&shippingRule=0&threshold={threshold}&costBelow=0.11&costAbove=1.07"
+        );
+        let mut request = post("/account/desk/repricing/pol_1", "pricer", &values, false);
+        if revision == 3 {
+            request.headers_mut().insert("corten", "action".parse().unwrap());
+        }
+        let (status, headers, page) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(headers.contains_key("corten-patch"), revision == 3);
+        let details =
+            page.split("<details").find(|part| part.contains("Save shipping terms")).unwrap().split("</details>").next().unwrap();
+        assert!(details.split('>').next().unwrap().contains("open"), "{details}");
+        assert!(details.contains(reason) && details.contains(r#"role="alert""#), "{details}");
+        assert!(!details.contains(" checked"), "{details}");
+        for amount in [threshold, "0.11", "1.07"] {
+            assert!(details.contains(&format!(r#"value="{amount}""#)), "{details}");
+        }
+        assert!(text(details).contains("On, $5.00 threshold"));
+    }
 }
 
 #[tokio::test]

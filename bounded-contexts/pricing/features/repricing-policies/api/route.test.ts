@@ -177,13 +177,28 @@ describe("account policy controls", () => {
     expect(update.rules[0]).toEqual(first);
     expect(update.rules[1]!.directive.guardrails).toEqual([floor, { ...bands, enabled: false }]);
     expect(() => reviseShippingTerms(policy, { ...edit, threshold: "5.00", costBelow: "0", costAbove: "1" })).toThrow();
+    const custom = { ...bands, thresholdsCents: [500], netCostCents: [0, 50] };
+    const single = { ...rule, directive: { ...rule.directive, guardrails: [floor, custom] } };
+    const revised = reviseShippingTerms(
+      { ...policy, rules: [first, single] },
+      {
+        ...edit,
+        threshold: "7.00",
+        costBelow: "0",
+        costAbove: "1.06",
+      },
+    );
+    expect(revised.rules[1]!.directive.guardrails).toEqual([
+      floor,
+      { ...custom, enabled: false, thresholdsCents: [700], netCostCents: [0, 106] },
+    ]);
   });
   it("revises only the seller's shipping terms and retains them across opt-out and reactivation", async () => {
     const { app, services } = await fixture(createConfigurationPoolFixture());
     const api = app();
     const policy = "/policies/rpp_synthetic_7911";
     const path = policy + "/shipping-terms";
-    const terms = { revision: 1, ruleIndex: 0, threshold: "5.00", costBelow: "0.00", costAbove: "0.65" };
+    const terms = { revision: 1, ruleIndex: 0, enabled: true, threshold: "5.00", costBelow: "0.00", costAbove: "0.65" };
     expect(await (await api.request(policy)).json()).toMatchObject({
       shippingTerms: [{ enabled: true, threshold: "", currencyCode: "USD", revision: 1 }],
     });
@@ -200,12 +215,19 @@ describe("account policy controls", () => {
     const save = () => api.request(path, post(terms, "shipping-first"));
     expect((await save()).status).toBe(200);
     expect((await save()).status).toBe(200);
+    expect((await api.request(path, post({ ...terms, costAbove: "2.00" }, "shipping-first"))).status).toBe(409);
     expect((await api.request(path, post({ ...terms, costAbove: "2.00" }, "shipping-stale"))).status).toBe(409);
     for (const [revision, enabled] of [
       [2, false],
       [3, true],
     ] as const) {
       const update = { revision, ruleIndex: 0, enabled };
+      if (revision === 3) {
+        expect((await api.request(path, post({ revision, ruleIndex: 0 }, "missing-choice"))).status).toBe(400);
+        expect(await (await api.request(policy)).json()).toMatchObject({
+          shippingTerms: [{ enabled: false, revision }],
+        });
+      }
       expect((await api.request(path, post(update, "shipping-" + revision))).status).toBe(200);
       expect(await (await api.request(policy)).json()).toMatchObject({
         shippingTerms: [{ ...terms, revision: revision + 1, enabled }],
@@ -220,6 +242,7 @@ describe("account policy controls", () => {
             thresholdsCents: [500],
             netCostCents: [0, 65],
             minimumSamples: 20,
+            rangeBps: 1000,
           },
         ],
       });

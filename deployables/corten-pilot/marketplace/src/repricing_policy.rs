@@ -43,7 +43,7 @@ use serde_json::{Value, json};
 use crate::{
     api::{
         ApiError, ConfigurationReceipt, Configured, PricingRefusal, RepricingActivityPage, RepricingCalls as _,
-        RepricingCategory, RepricingHalt, RepricingPolicy, RepricingPrerequisites, RepricingScopePreview,
+        RepricingCategory, RepricingHalt, RepricingPolicy, RepricingPrerequisites, RepricingScopePreview, ShippingTerms,
     },
     app::{PRICING_MANAGE, Shared, read_failed, sign_in, url},
     auth::{PricingManager, Viewer},
@@ -448,6 +448,7 @@ pub struct PolicyScreen {
     pub filter: Option<&'static str>,
     /// What a write was refused for.
     pub refusal: Option<Vec<String>>,
+    pub shipping_refusal: Option<(ShippingTerms, String)>,
     /// A write's request Pricing did not install.
     pub requested: Option<ConfigurationReceipt>,
     /// The policy's and the halt's last requests, while Pricing has not installed them.
@@ -461,6 +462,11 @@ pub struct PolicyScreen {
 #[derive(Id)]
 struct PolicyContentId;
 
+enum PolicyRefusal<'a> {
+    Page(Vec<String>),
+    Shipping(&'a PolicyForm, String),
+}
+
 /// The page at `place`, with what a write was refused for, or its request Pricing did not install.
 #[allow(clippy::too_many_arguments)]
 async fn render(
@@ -470,7 +476,7 @@ async fn render(
     headers: &HeaderMap,
     id: &str,
     place: &Place,
-    refusal: Option<Vec<String>>,
+    refusal: Option<PolicyRefusal<'_>>,
     requested: Option<ConfigurationReceipt>,
     revise: Option<Revise>,
     status: StatusCode,
@@ -540,6 +546,25 @@ async fn render(
     } else {
         None
     };
+    let (refusal, shipping_refusal) = match refusal {
+        Some(PolicyRefusal::Page(details)) => (Some(details), None),
+        Some(PolicyRefusal::Shipping(form, reason)) => {
+            match policy.shipping_terms.iter().find(|terms| Some(terms.rule_index) == form.shipping_rule) {
+                Some(terms) => {
+                    let draft = ShippingTerms {
+                        enabled: form.shipping_enabled.as_deref() == Some("yes"),
+                        threshold: form.threshold.clone(),
+                        cost_below: form.cost_below.clone(),
+                        cost_above: form.cost_above.clone(),
+                        ..terms.clone()
+                    };
+                    (None, Some((draft, reason)))
+                }
+                None => (Some(vec![reason]), None),
+            }
+        }
+        None => (None, None),
+    };
     let screen = PolicyScreen {
         id: id.to_owned(),
         policy,
@@ -549,6 +574,7 @@ async fn render(
         activity,
         filter,
         refusal,
+        shipping_refusal,
         requested,
         requests,
         manage,
@@ -652,7 +678,7 @@ pub(crate) async fn write(
                         &headers,
                         &id,
                         &Place::default(),
-                        Some(vec![reason.to_owned()]),
+                        Some(PolicyRefusal::Shipping(&form, reason.to_owned())),
                         None,
                         None,
                         StatusCode::UNPROCESSABLE_ENTITY,
@@ -681,7 +707,7 @@ pub(crate) async fn write(
             answered => answered,
         },
         _ => {
-            let refusal = Some(vec![t.route_unknown_action().to_owned()]);
+            let refusal = Some(PolicyRefusal::Page(vec![t.route_unknown_action().to_owned()]));
             let place = Place::default();
             return render(&req, &viewer, &config, &headers, &id, &place, refusal, None, None, StatusCode::UNPROCESSABLE_ENTITY)
                 .await;
@@ -694,8 +720,19 @@ pub(crate) async fn write(
         }
         Err(refused) => match messages(&req, refused, t.route_action_failed()) {
             Ok(details) => {
-                render(&req, &viewer, &config, &headers, &id, &place, Some(details), None, None, StatusCode::UNPROCESSABLE_ENTITY)
-                    .await
+                render(
+                    &req,
+                    &viewer,
+                    &config,
+                    &headers,
+                    &id,
+                    &place,
+                    Some(PolicyRefusal::Page(details)),
+                    None,
+                    None,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                )
+                .await
             }
             Err(answer) => *answer,
         },
@@ -716,7 +753,7 @@ async fn editor(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     };
     let Some(mut revise) = Revise::posted(form, &facts, t) else {
         // A post without a body the editor can read opens the editor at the policy again.
-        let refusal = Some(vec![t.editor_validation_failed().to_owned()]);
+        let refusal = Some(PolicyRefusal::Page(vec![t.editor_validation_failed().to_owned()]));
         return render(req, viewer, config, headers, id, &Place::edit(), refusal, None, None, StatusCode::UNPROCESSABLE_ENTITY)
             .await;
     };

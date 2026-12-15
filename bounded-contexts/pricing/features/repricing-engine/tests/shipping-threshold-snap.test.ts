@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resolvedGoalEconomics } from "../../repricing-policies/tests/fixtures/goal-economics";
-import type { RepricingRuleDirective } from "../../repricing-policies/domain/domain";
+import { initialRepricingPolicyState, type RepricingRuleDirective } from "../../repricing-policies/domain/domain";
+import { reviseShippingTerms } from "../../repricing-policies/api/shipping-terms";
+import { loadRepricingRoundInputs } from "../read-model/queries";
+import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../domain/policy";
 import { validateRepricingDryRunBody } from "../api/dry-run";
 import { withShippingBenefit } from "../api/shipping-benefit";
 import { evaluateRepricingListing, type RepricingMarketInputSnapshot } from "../domain/evaluate";
@@ -72,10 +75,101 @@ const evaluate = (
   );
 
 describe("seller shipping thresholds", () => {
+  it("never drops an $11.50 policy price to $5.99 on new $6 terms even if it would sell much faster", () => {
+    const { rules } = reviseShippingTerms(
+      { ...initialRepricingPolicyState, ...dryRunBody, name: "Standard" },
+      { revision: 1, ruleIndex: 0, enabled: true, threshold: "6.00", costBelow: "0", costAbove: "1" },
+    );
+    const points = curve.points.map((point, i) => ({
+      ...point,
+      priceAmount: i ? "11.50" : "5.99",
+      medianSellDays: i ? 100 : 1,
+    }));
+    const inputs = { demandCurve: { ...curve, points }, economics: resolvedGoalEconomics(typicalFeeTerms, 0.05) };
+    expect(evaluate("11.50", inputs, { guardrails: [{ ...settings, rangeBps: 10_000 }] }).targetPriceAmount).toBe(
+      "5.99",
+    );
+    expect(evaluate("11.50", inputs, rules[0]!.directive).targetPriceAmount).toBe("11.50");
+  });
+  it("distinguishes faster sales from shipping savings and never rounds sub-cent gains up", () => {
+    const points = curve.points.map((point, i) => ({ ...point, medianSellDays: i ? 100 : 1 }));
+    const inputs = { demandCurve: { ...curve, points }, economics: resolvedGoalEconomics(typicalFeeTerms, 0.05) };
+    const faster = evaluate("6.60", inputs, { guardrails: [{ ...settings, netCostCents: [0, 0] }] });
+    expect(withShippingBenefit(traceFromEvaluation(faster, "changed", null))).toMatchObject({
+      shippingBenefit: { reason: "faster-sale" },
+    });
+    expect(withShippingBenefit(traceFromEvaluation(evaluate("6.60", inputs), "changed", null))).toMatchObject({
+      shippingBenefit: { reason: "both" },
+    });
+    const small = evaluate("6.10", {
+      shippingBaskets: {
+        ...baskets(),
+        samples: [
+          { unitCents: 600, remainingCents: 0, units: 23 },
+          { unitCents: 600, remainingCents: 1, units: 177 },
+        ],
+      },
+    });
+    expect(withShippingBenefit(traceFromEvaluation(small, "changed", null))).toMatchObject({
+      shippingBenefit: { reason: "shipping", estimatedGain: null },
+    });
+  });
+  it("reads the curve for another guard but no economics, shipping evidence or baskets for a disabled comparison", async () => {
+    const rule = directive({
+      guardrails: [
+        { ...settings, enabled: false },
+        { kind: "market-evidence-floor", percentOfEstimate: 75 },
+      ],
+    });
+    const listing = goalListing(rule);
+    expect(readsDemandCurve(listing.rules)).toBe(true);
+    const snapshot = goalSnapshot({ marketEstimate: { amount: "6.10", currencyCode: "USD", freshUntil } });
+    const evidence = vi.fn(() => baskets());
+    const result = evaluateRepricingListing(listing, {
+      ...snapshot,
+      get shippingBaskets() {
+        return evidence();
+      },
+    });
+    expect(result.targetPriceAmount).toBe("6.10");
+    expect(evidence).not.toHaveBeenCalled();
+    const query = vi.fn(async (_sql: string) => ({ rows: [] }));
+    const resolve = vi.fn(async () => {
+      throw new Error("unexpected economics read");
+    });
+    const product = { catalogItemId: snapshot.catalogItemId, productId: snapshot.productId };
+    await loadRepricingRoundInputs(
+      { query },
+      {
+        product,
+        capturedAt: snapshot.capturedAt,
+        policy: REPRICING_ENGINE_LAUNCH_POLICY_VALUE,
+        economics: { resolve },
+        capturedAsks: [],
+        ownAuthority: {
+          ...listing,
+          ...product,
+          inventoryItemId: "inv_goal",
+          priceAmount: listing.currentPriceAmount,
+          priceCurrencyCode: "USD",
+          listingVersion: 1,
+          listingStatus: "active",
+          pauseReason: null,
+          policyId: "policy_goal",
+          policyRevision: "1",
+          maxChangesPerDay: 10,
+          costBasisCurrencyCode: null,
+          economics: null,
+        },
+      },
+    );
+    expect(resolve).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => sql.includes("WITH candidates AS MATERIALIZED"))).toBe(false);
+  });
   it("uses entered terms by default, but never calculates a benefit after opt-out", () => {
     const trace = traceFromEvaluation(evaluate("6.10"), "changed", null);
     expect(withShippingBenefit(trace)).toMatchObject({
-      shippingBenefit: { threshold: "6.00", estimatedGain: "0.89" },
+      shippingBenefit: { threshold: "6.00", estimatedGain: "0.89", reason: "shipping" },
     });
     const guardrails = [{ ...settings, enabled: false }];
     const disabled = evaluate("6.10", {}, { guardrails });

@@ -84,14 +84,22 @@ fn money(t: RepricingMsg, amount: &str, currency: Option<&str>) -> String {
 fn shipping_benefit(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&str>) -> Option<String> {
     let benefit = trace.shipping_benefit.as_ref()?;
     let threshold = money(t, &benefit.threshold, currency);
+    let source = match benefit.reason.as_str() {
+        "faster-sale" => t.activity_shipping_faster(),
+        "both" => t.activity_shipping_both(),
+        _ => t.activity_shipping_cost(),
+    };
     Some(match &benefit.estimated_gain {
         Some(gain) => t
             .activity_shipping_gain(crate::text::repricing_msg::ActivityShippingGain {
                 gain: &money(t, gain, currency),
+                source,
                 threshold: &threshold,
             })
             .to_string(),
-        None => t.activity_shipping_small(&threshold).to_string(),
+        None => t
+            .activity_shipping_small(crate::text::repricing_msg::ActivityShippingSmall { source, threshold: &threshold })
+            .to_string(),
     })
 }
 
@@ -1369,6 +1377,22 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
     let f = PolicyForm::FIELDS;
     let cap = policy.max_changes_per_day.map_or_else(|| t.detail_field_cap_none().to_owned(), |cap| count(t, cap));
     let updated = policy.updated_at.as_deref().map(|at| when(t, at)).unwrap_or_default();
+    let shipping = |index| {
+        let active = policy.shipping_terms.iter().find(|terms| terms.rule_index == index)?;
+        let status = if active.enabled { t.detail_shipping_on() } else { t.detail_shipping_off() };
+        let summary = match active.threshold.as_deref().filter(|v| !v.is_empty()) {
+            Some(amount) => t
+                .detail_shipping_at(crate::text::repricing_msg::DetailShippingAt {
+                    status,
+                    threshold: &money(t, amount, Some(&active.currency_code)),
+                })
+                .to_string(),
+            None if active.multiple => status.to_owned(),
+            None => t.detail_shipping_none().to_owned(),
+        };
+        let draft = screen.shipping_refusal.as_ref().filter(|(terms, _)| terms.rule_index == index);
+        Some((summary, draft.map_or(active, |(terms, _)| terms), draft.map(|(_, reason)| reason)))
+    };
     let settings = [
         (t.detail_field_status(), label.to_owned()),
         (t.detail_field_scope(), scope(t, policy.scope.as_ref())),
@@ -1472,15 +1496,9 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                 </div>
                             }
                         </dl>
-                        if let Some(terms) = policy.shipping_terms.iter().find(|terms| terms.rule_index == index) {
-                            <details class={Shipping}>
-                                <summary>
-                                    {t.detail_shipping_title()}
-                                    " · "
-                                    {if !terms.multiple && terms.threshold.as_deref().is_none_or(str::is_empty) {
-                                        t.detail_shipping_none()
-                                    } else if terms.enabled { t.detail_shipping_on() } else { t.detail_shipping_off() }}
-                                </summary>
+                        if let Some((summary, terms, error)) = shipping(index) {
+                            <details class={Shipping} open={error.is_some()}>
+                                <summary>{t.detail_shipping_title(&summary)}</summary>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
                                 if screen.manage && deletable {
                                     <form class={Tight} method="post" action={&here} data-patch>
@@ -1488,6 +1506,9 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                         <input type="hidden" name={f.intent} value="shipping-terms">
                                         <input type="hidden" name={f.shipping_revision} value={terms.revision.to_string()}>
                                         <input type="hidden" name={f.shipping_rule} value={index.to_string()}>
+                                        if let Some(reason) = error {
+                                            <p class={Banner} data-tone="danger" role="alert">{reason}</p>
+                                        }
                                         <label class={Check}>
                                             <input type="checkbox" name={f.shipping_enabled} value="yes" checked={terms.enabled}>
                                             <span>{t.detail_shipping_enabled()}</span>
@@ -1497,7 +1518,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                         } else {
                                             <div class={ShippingAmounts}>
                                                 <label class={Field}>
-                                                    <span>{t.detail_shipping_threshold()}" ("{&terms.currency_code}")"</span>
+                                                    <span>{t.detail_shipping_threshold(&terms.currency_code)}</span>
                                                     <input
                                                         class={Input}
                                                         name={f.threshold}
