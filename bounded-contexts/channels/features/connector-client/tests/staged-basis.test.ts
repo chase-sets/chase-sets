@@ -76,7 +76,6 @@ async function fixture(rows = records, invalidTargets = false) {
     oversizedAuthority: false,
     reportFailure: false,
     inventoryHold: null as string | null,
-    signedIn: false,
   };
   const windows: { phase: string; cooldownMs: number }[] = [];
   const wait = async (ms: number) => f.advance(ms - Number(settings.earlyWake));
@@ -98,15 +97,7 @@ async function fixture(rows = records, invalidTargets = false) {
     ...f.executor,
     prepare,
     dispatchOnce,
-    stagedBasis: {
-      url,
-      inspect: () => settings.proof,
-      takeSignInRecovery: () => {
-        const recovered = settings.signedIn;
-        settings.signedIn = false;
-        return recovered;
-      },
-    },
+    stagedBasis: { url, inspect: () => settings.proof },
   };
   const request = vi.fn(async (req: Request) => {
     if (req.url === url) return fetch(req);
@@ -174,23 +165,48 @@ describe("automatic Staged reservation preparation", () => {
     await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toBeUndefined();
   });
-  it("restores the badge from empty claims and sends only a newly observed sign-in event", async () => {
+  it("restores the badge from empty claims and sends a recovery only after a signed-in readback", async () => {
     const f = await fixture();
+    const recovered = () =>
+      f.request.mock.calls
+        .filter(([request]) => request.url.endsWith("/claim"))
+        .map(([request]) => request.headers.get("X-Channel-Sign-In-Recovered"));
     f.settings.inventoryHold = "signIn:3";
     expect((await f.run()).stagedHold).toMatchObject({
       heldListings: 3,
       nextAction: "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
     });
     f.settings.inventoryHold = "none";
-    f.settings.signedIn = true;
     expect((await f.run()).inventoryClear).toBe(true);
-    await f.run();
-    expect(f.request.mock.calls.map(([request]) => request.headers.get("X-Channel-Sign-In-Recovered"))).toEqual([
-      null,
-      "1",
-      null,
-    ]);
+    expect(recovered()).toEqual([null, null]);
     expect(calls).toEqual([]);
+    // The hold is gone, but this connection was last seen signed out: the next
+    // successful readback is the seller-local recovery, sent once on a later claim.
+    const before = recovered().length;
+    f.settings.inventoryHold = null;
+    await f.run();
+    expect(calls).toHaveLength(1);
+    f.settings.inventoryHold = "none";
+    await f.run();
+    await f.run();
+    const after = recovered().slice(before);
+    expect(after[0]).toBeNull();
+    expect(after.filter((value) => value === "1")).toHaveLength(1);
+    expect(after.at(-1)).toBeNull();
+  });
+  it("arms a recovery from a signed-out readback and never sends one without a later signed-in read", async () => {
+    const f = await fixture();
+    status = 401;
+    const held = await f.run();
+    expect(held.stagedHold?.nextAction).toContain("Sign in to TCGplayer");
+    f.settings.inventoryHold = "none";
+    await f.run();
+    await f.run();
+    expect(
+      f.request.mock.calls
+        .filter(([request]) => request.url.endsWith("/claim"))
+        .every(([request]) => request.headers.get("X-Channel-Sign-In-Recovered") === null),
+    ).toBe(true);
   });
   it.each(["", "signIn", "signIn:0", "signIn:01", "unknown:1", "signIn:1:extra", "signIn:2147483648", "signIn:1.5"])(
     "refuses malformed inventory status %j",

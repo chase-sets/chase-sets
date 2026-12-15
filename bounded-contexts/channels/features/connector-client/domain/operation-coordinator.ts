@@ -6,6 +6,7 @@ import {
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
+import { createSellerSignIn } from "./seller-sign-in";
 import {
   stagedHoldReasons,
   type ClaimedOperationReservation,
@@ -93,6 +94,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     },
   };
   const historyCache: HistoryCache = {};
+  const signIn = createSellerSignIn();
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -217,9 +219,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             Authorization: `Bearer ${input.accessToken}`,
             ...(action === "report" ? { "X-Channel-Server-Time": "requested" } : {}),
             ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
-            ...(action === "claim" && ports.executors.some((executor) => executor.stagedBasis?.takeSignInRecovery?.())
-              ? { "X-Channel-Sign-In-Recovered": "1" }
-              : {}),
+            ...(action === "claim" && signIn.take(input.connectionId) ? { "X-Channel-Sign-In-Recovered": "1" } : {}),
           },
           body: typeof body === "string" ? body : canonicalJson(body),
           ...(signal ? { signal } : {}),
@@ -864,6 +864,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       const basis = await prepareStagedBasis({
         ...stagedPorts,
         reader: executor.stagedBasis,
+        signedIn: (value) => signIn.observe(input.connectionId, value),
         remainingMs: () =>
           Date.parse(reservation.leaseExpiresAt) - ports.clock.now() - executor.dispatchDeadlineMs - 30_000,
         signal: AbortSignal.timeout(executor.dispatchDeadlineMs),
@@ -1199,6 +1200,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>
                     (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
+                  signedIn: (value) => signIn.observe(input.connectionId, value),
                 },
                 historyCache,
               );
@@ -1222,6 +1224,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             const reason = stagedHoldReasons.find((item) => item === code);
             if (!reason || extra !== undefined || !count || !/^[1-9]\d{0,9}$/.test(count) || Number(count) > 2147483647)
               return refuse();
+            if (reason === "signIn") signIn.held(input.connectionId);
             restoredHold = stagedHold(reason, Number(count));
             break;
           }

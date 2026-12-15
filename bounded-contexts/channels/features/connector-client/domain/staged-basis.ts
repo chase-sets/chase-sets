@@ -17,9 +17,6 @@ import {
 // schema and independent completeness discriminator, never a count inferred from CSV.
 export type StagedBasisReader = Readonly<{
   url: string;
-  // Fixture only: the released extension has no live sign-in event. A future
-  // qualified adapter may consume a seller-local event, never credentials.
-  takeSignInRecovery?(): boolean;
   inspect(headers: Headers): Readonly<{
     connectionId: string;
     pairingId: string;
@@ -80,6 +77,8 @@ type Ports = Readonly<{
   fence(): Promise<boolean>;
   wait(ms: number, signal: AbortSignal): Promise<void>;
   monotonic(): number;
+  /** Seller-local sign-in evidence from the readback: never the session, only signed in or out. */
+  signedIn?(signedIn: boolean): void;
 }>;
 
 async function boundedText(response: Response, maxBytes: number): Promise<string | null> {
@@ -242,6 +241,7 @@ async function read(ports: Ports) {
   const { reservation } = ports.unit;
   if (response.status === 401) {
     await response.body?.cancel().catch(() => {});
+    ports.signedIn?.(false);
     return held("signIn");
   }
   if (!response.body) return incomplete();
@@ -261,6 +261,7 @@ async function read(ports: Ports) {
     if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1) return incomplete();
     const csv = await boundedText(response, limits.maxBytes);
     if (csv === null) return overflow();
+    ports.signedIn?.(true);
     return { kind: "read" as const, csv, proof };
   } finally {
     if (!response.body.locked) await response.body.cancel().catch(() => {});

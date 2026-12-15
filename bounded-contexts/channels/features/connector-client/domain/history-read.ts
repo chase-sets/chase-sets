@@ -12,6 +12,8 @@ type Ports = {
   request(request: Request): Promise<Response>;
   permitted(): Promise<boolean>;
   now(): number;
+  /** Seller-local sign-in evidence: never the session, only signed in or out. */
+  signedIn?(signedIn: boolean): void;
 };
 const origin = "https://order-management-api.tcgplayer.com/orders/";
 class SignIn extends Error {}
@@ -90,6 +92,7 @@ export async function readHistory(
       !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "")
     )
       invalid();
+    ports.signedIn?.(true);
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let bytes = 0;
@@ -154,6 +157,7 @@ export async function readHistory(
     if (error instanceof Missing) return { kind: "missing" };
     if (error instanceof Unreadable) return { kind: "unreadable" };
     delete cache.current;
+    if (error instanceof SignIn) ports.signedIn?.(false);
     return { kind: error instanceof SignIn ? "sign-in" : "unavailable" };
   }
 }

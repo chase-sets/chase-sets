@@ -246,6 +246,48 @@ describe("paired history reads", () => {
     expect(JSON.stringify(body)).not.toContain("private marker");
     expect(f.dispatchOnce).not.toHaveBeenCalled();
   });
+  it("sends one sign-in recovery on the claim after a signed-out history read is followed by a signed-in one", async () => {
+    const f = await coordinatorFixture();
+    let session = 401;
+    const claims: (string | null)[] = [];
+    const coordinator = createConnectorOperationCoordinator({
+      ...f.ports,
+      historyAccess: async () => "granted",
+      wait: async (ms: number) => f.setNow(f.now() + ms),
+      request: async (request) => {
+        if (request.url.endsWith("/claim")) {
+          claims.push(request.headers.get("X-Channel-Sign-In-Recovered"));
+          return Response.json(
+            { reservation: null, pollWindowSeconds: 60 },
+            {
+              headers: {
+                "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90000 }),
+              },
+            },
+          );
+        }
+        if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+        if (request.url.includes("auth-detail"))
+          return session === 200
+            ? Response.json({ seller: { sellerKey: "private marker" } })
+            : new Response(null, { status: session });
+        return Response.json({ orders: [detail], totalOrders: 1 });
+      },
+    });
+    const poll = async () => {
+      f.setNow(f.now() + 60_000);
+      return coordinator.coordinate({ ...f.input, reason: "work" });
+    };
+    await poll();
+    await poll();
+    expect(claims).toEqual([null, null]);
+    session = 200;
+    await poll();
+    await poll();
+    await poll();
+    expect(claims).toEqual([null, null, null, "1", null]);
+  });
   function fixture(next: unknown) {
     const request = vi.fn(async (req: Request) =>
       req.url.includes("auth-detail")
