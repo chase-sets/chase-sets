@@ -39,8 +39,8 @@ const form = choose("Form", [
 ]);
 
 // Only the API is a stand-in. Like Inventory's channel SKU links, it keeps one account-level form
-// answer by revision, refuses a stale one, and holds the waiting listings on that one answer until
-// the seller says they are raw cards.
+// answer by revision, refuses a stale one, holds the waiting listings on that one answer until the
+// seller says they are raw cards, and confirms "the rest are raw" only for a look it handed out.
 function reviewApi() {
   let assertion: string | null = null;
   let revision = 4;
@@ -52,6 +52,7 @@ function reviewApi() {
   ];
   const slabs: string[] = [];
   const writes: Write[] = [];
+  const looks = new Set<string>();
   const awaiting = () =>
     waiting.map((sku) => ({
       skuId: sku.skuId,
@@ -104,7 +105,11 @@ function reviewApi() {
         },
       });
     if (req.method === "GET" && url.pathname === root + "/items") {
-      if (url.searchParams.get("group") === "awaiting-form") return json({ items: awaiting(), nextCursor: null });
+      if (url.searchParams.get("group") === "awaiting-form") {
+        const readAt = new Date().toISOString();
+        looks.add(readAt);
+        return json({ items: awaiting(), nextCursor: null, readAt });
+      }
       if (url.searchParams.get("group") === "excluded")
         return json({
           items: [
@@ -127,6 +132,8 @@ function reviewApi() {
     writes.push({ path: url.pathname, body });
     if (url.pathname === root + "/tcgplayer/form") {
       if (body.revision !== revision) return json({ error: { code: "channel_sku_refused" }, reason: "changed" }, 409);
+      if (body.assertion === "raw-except-marked" && !looks.has(String(body.seenSince)))
+        return json({ error: { code: "channel_sku_refused" }, reason: "unseen" }, 409);
       assertion = (body.assertion as string | null) ?? null;
       revision++;
       if (assertion === "all-raw" || assertion === "raw-except-marked") {
@@ -221,7 +228,9 @@ async function answerRawCardsInOneTap(page: Page) {
     await expect(page.getByText("Saved.")).toBeVisible();
     await expect(page.getByText("Are your TCGplayer listings raw cards?")).toHaveCount(0);
     await expect(page.getByText("You said your TCGplayer listings are raw cards.")).toBeVisible();
-    expect(writes).toEqual([{ path: root + "/tcgplayer/form", body: { assertion: "all-raw", revision: 4 } }]);
+    expect(writes).toEqual([
+      { path: root + "/tcgplayer/form", body: { assertion: "all-raw", revision: 4, seenSince: null } },
+    ]);
     // Listings Chase Sets can't stock stay folded until asked for, in the seller's words.
     await expect(page.getByText("This printing isn't in the Chase Sets catalog for this card yet.")).toHaveCount(0);
     await page.getByRole("link", { name: "Show listings we can't stock yet (1)" }).click();
@@ -243,10 +252,13 @@ async function markSlabsThenConfirmTheRest(page: Page) {
     await expect(
       page.getByText("You said your TCGplayer listings are raw cards, except the slabs you marked."),
     ).toBeVisible();
-    expect(writes).toEqual([
-      { path: root + "/tcgplayer/form", body: { assertion: "some-graded", revision: 4 } },
+    expect(writes).toMatchObject([
+      { path: root + "/tcgplayer/form", body: { assertion: "some-graded", revision: 4, seenSince: null } },
       { path: root + "/tcgplayer/7002001/answer", body: { optionId: "opt_graded", revision: 3 } },
-      { path: root + "/tcgplayer/form", body: { assertion: "raw-except-marked", revision: 5 } },
+      {
+        path: root + "/tcgplayer/form",
+        body: { assertion: "raw-except-marked", revision: 5, seenSince: expect.stringMatching(/^\d{4}-/) },
+      },
     ]);
   });
 }

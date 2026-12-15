@@ -6,7 +6,7 @@ use corten::prelude::*;
 use platform::ui::button::{Button, ButtonSize, ButtonVariant};
 
 use crate::{
-    api::{ChannelSkuAction as Action, ChannelSkuGroup as Group, ChannelSkuItem as Item, ChannelSkuItemPage as ItemPage},
+    api::{ChannelSkuAction as Action, ChannelSkuItem as Item, ChannelSkuItemPage as ItemPage},
     app::url,
     sku_review::{Notice, Place, ReviewInput, ReviewScreen},
     text::Pilot,
@@ -21,12 +21,32 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     let counts = &review.counts;
     let assertion = review.form.assertion.as_deref();
     let raw_default = matches!(assertion, Some("all-raw" | "raw-except-marked"));
-    let held = url::SkuReview { place: Place { show: Some("held".to_owned()), after: None } };
+    let place = &screen.place;
+    let at = |place: Place| url::SkuReview { place };
+    let held_open = at(Place { show: Some("held".to_owned()), held: None, ..place.clone() });
+    let needs_more = screen.needs.next_cursor.clone().map(|after| at(Place { needs: Some(after), ..place.clone() }));
+    let slabs_more = screen
+        .slabs
+        .as_ref()
+        .and_then(|page| page.next_cursor.clone())
+        .map(|after| at(Place { slabs: Some(after), ..place.clone() }));
+    let slabs_start = at(Place { slabs: None, since: None, ..place.clone() });
+    let held_more = screen
+        .held
+        .as_ref()
+        .and_then(|page| page.next_cursor.clone())
+        .map(|after| at(Place { held: Some(after), ..place.clone() }));
     html! {
         <section id={SkuReviewId} class={Page}>
             <div class={Tools}><a href={url::Inventory::default()}>{t.sku_review_back()}</a></div>
             <h1 class={Title}>{t.sku_review_title()}</h1>
-            <p class={Muted}>{status(t, &review.status)}</p>
+            <p class={Muted}>
+                {status(t, &review.status)}
+                if review.status == "matching" {
+                    {" "}
+                    <a href={at(place.clone())}>{t.sku_review_refresh()}</a>
+                }
+            </p>
             <dl class={Counts}>
                 <div>
                     <dt>{t.sku_review_stocked()}</dt>
@@ -72,39 +92,49 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     }
                 </section>
             }
-            if assertion == Some("some-graded") {
+            if let Some(slabs) = &screen.slabs {
                 <section class={Card} aria-labelledby="sku-review-slabs">
                     <h2 id="sku-review-slabs" class={CardTitle}>{t.sku_review_slabs_title()}</h2>
                     <p>{t.sku_review_slabs_hint()}</p>
+                    <Items t={t} screen={screen} page={slabs} more={slabs_more.as_ref()} />
                     if screen.can_manage {
-                        <div class={Actions}>
-                            <FormAnswer
-                                screen={screen}
-                                assertion="raw-except-marked"
-                                primary={true}
-                                label={t.sku_review_slabs_done()}
-                            />
-                        </div>
-                    }
-                    if let (Some(Group::AwaitingForm), Some(list)) = (screen.group, &screen.list) {
-                        <Items t={t} screen={screen} page={list} />
+                        if screen.seen_every_slab() {
+                            <div class={Actions}>
+                                <FormAnswer
+                                    screen={screen}
+                                    assertion="raw-except-marked"
+                                    primary={true}
+                                    label={t.sku_review_slabs_done()}
+                                />
+                            </div>
+                        } else {
+                            <p class={Muted}>
+                                {t.sku_review_slabs_look_first()}
+                                if place.since.is_none() {
+                                    {" "}
+                                    <a href={&slabs_start}>{t.sku_review_slabs_from_start()}</a>
+                                }
+                            </p>
+                        }
                     }
                 </section>
             }
-            if !review.needs_you.items.is_empty() {
+            if !screen.needs.items.is_empty() {
                 <section aria-labelledby="sku-review-needs-you">
                     <h2 id="sku-review-needs-you" class={PartTitle}>{t.sku_review_needs_you()}</h2>
-                    <Items t={t} screen={screen} page={&review.needs_you} />
+                    <Items t={t} screen={screen} page={&screen.needs} more={needs_more.as_ref()} />
                 </section>
             }
             if counts.excluded > 0 {
                 <section aria-labelledby="sku-review-held">
-                    if let (Some(Group::Excluded), Some(list)) = (screen.group, &screen.list) {
+                    if let Some(held) = &screen.held {
                         <h2 id="sku-review-held" class={PartTitle}>{t.sku_review_held_title()}</h2>
                         <p class={Muted}>{t.sku_review_held_hint()}</p>
-                        <Items t={t} screen={screen} page={list} />
+                        <Items t={t} screen={screen} page={held} more={held_more.as_ref()} />
                     } else {
-                        <p id="sku-review-held"><a href={&held}>{t.sku_review_held_show(&counts.excluded.to_string())}</a></p>
+                        <p id="sku-review-held">
+                            <a href={&held_open}>{t.sku_review_held_show(&counts.excluded.to_string())}</a>
+                        </p>
                     }
                 </section>
             }
@@ -122,13 +152,16 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     }
 }
 
-/// The hidden fields every form sends: the list the seller has open stays open.
+/// The hidden fields every form sends: the lists the seller has open stay where they were.
 #[component(css = SkuReviewPage)]
 fn Keep<'a>(place: &'a Place) -> impl Render {
     let f = ReviewInput::FIELDS;
     html! {
         if let Some(show) = &place.show { <input type="hidden" name={f.show} value={show}> }
-        if let Some(after) = &place.after { <input type="hidden" name={f.after} value={after}> }
+        if let Some(needs) = &place.needs { <input type="hidden" name={f.needs} value={needs}> }
+        if let Some(slabs) = &place.slabs { <input type="hidden" name={f.slabs} value={slabs}> }
+        if let Some(held) = &place.held { <input type="hidden" name={f.held} value={held}> }
+        if let Some(since) = &place.since { <input type="hidden" name={f.since} value={since}> }
     }
 }
 
@@ -148,20 +181,17 @@ fn FormAnswer<'a>(screen: &'a ReviewScreen, assertion: &'a str, primary: bool, l
     }
 }
 
-/// A page of listings, each with why it is not stocked and what the seller can do.
+/// A page of listings, each with why it is not stocked and what the seller can do, and the link to
+/// this list's next page.
 #[component(css = SkuReviewPage)]
-fn Items<'a>(t: Pilot, screen: &'a ReviewScreen, page: &'a ItemPage) -> impl Render {
-    let more = page
-        .next_cursor
-        .as_ref()
-        .map(|after| url::SkuReview { place: Place { show: screen.place.show.clone(), after: Some(after.clone()) } });
+fn Items<'a>(t: Pilot, screen: &'a ReviewScreen, page: &'a ItemPage, more: Option<&'a url::SkuReview>) -> impl Render {
     html! {
         <ul class={List}>
             for item in &page.items {
                 <li class={Listing}><Entry t={t} screen={screen} item={item} /></li>
             }
         </ul>
-        if let Some(more) = &more { <p><a href={more}>{t.sku_review_more()}</a></p> }
+        if let Some(more) = more { <p><a href={more}>{t.sku_review_more()}</a></p> }
     }
 }
 

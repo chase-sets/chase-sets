@@ -457,6 +457,11 @@ export async function writeChannelSkuResolutionUnderAssertion(
  * (`choose-form`) and loses any raw Product. Leaving a raw statement puts every link it
  * matched back on the account-level question. Each
  * moved link gets a fresh claim generation, so no in-flight enrichment answer can land on it.
+ *
+ * `raw-except-marked` confirms SKUs only the seller has looked at: it is refused (`unseen`) when
+ * a SKU held on the question changed after `seenSince`, the time the seller's look at the list
+ * began. New SKUs are held on the question only under this statement's lock, so none can slip in
+ * between the check and the confirmation.
  */
 export async function setChannelSkuFormAssertion(
   pool: PgTransactionalPool,
@@ -465,14 +470,52 @@ export async function setChannelSkuFormAssertion(
     assertion: ChannelSkuFormAssertion | null;
     expectedRevision: number;
     actorId: string;
+    /** For `raw-except-marked`: when the seller began looking through the SKUs held on the question. */
+    seenSince?: string | null;
     now: string;
   }>,
-): Promise<Readonly<{ kind: "saved"; revision: number; moved: number }> | Readonly<{ kind: "refused" }>> {
+): Promise<
+  | Readonly<{ kind: "saved"; revision: number; moved: number }>
+  | Readonly<{ kind: "refused"; reason: "changed" | "unseen" }>
+> {
   return withPgTransaction(pool, async (db) => {
     const current = await lockChannelSkuFormAssertion(db, input.accountId, "update", input.now);
-    if (!sameAssertion(current, input.expectedRevision)) return { kind: "refused" } as const;
+    if (!sameAssertion(current, input.expectedRevision)) return { kind: "refused", reason: "changed" } as const;
+    if (input.assertion === "raw-except-marked" && !input.seenSince)
+      return { kind: "refused", reason: "unseen" } as const;
     const wasRaw = current.assertion === "all-raw" || current.assertion === "raw-except-marked";
     const nowRaw = input.assertion === "all-raw" || input.assertion === "raw-except-marked";
+    const affected = nowRaw === wasRaw ? (nowRaw ? "confirmed-raw" : null) : nowRaw ? "held-on-form" : "confirmed-raw";
+    const condition =
+      affected === "held-on-form"
+        ? "state = 'needs-you' AND reason = 'confirm-raw-listings'"
+        : "state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'";
+    const skuIds =
+      affected === null
+        ? []
+        : sortedSkuIds(
+            (
+              await db.query<{ sku_id: string }>(
+                `SELECT sku_id FROM inventory_channel_sku_links
+                 WHERE account_id = $1 AND provider_key = 'tcgplayer' AND ${condition}`,
+                [input.accountId],
+              )
+            ).rows.map((row) => row.sku_id),
+          );
+    if (skuIds.length > 0) await lockChannelSkuFences(db, input.accountId, skuIds);
+    if (input.assertion === "raw-except-marked") {
+      // Checked with the held rows locked and before anything changes, so a refusal changes
+      // nothing and no SKU can be included again between the check and the confirmation.
+      const held = await db.query<{ fresh: boolean }>(
+        `SELECT (NOT ignored AND updated_at > $2::timestamptz) AS fresh FROM inventory_channel_sku_links
+         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND state = 'needs-you'
+           AND reason = 'confirm-raw-listings'
+         ORDER BY length(sku_id), sku_id
+         FOR UPDATE`,
+        [input.accountId, input.seenSince],
+      );
+      if (held.rows.some((row) => row.fresh)) return { kind: "refused", reason: "unseen" } as const;
+    }
     const updated = await db.query<{ revision: string }>(
       `UPDATE inventory_channel_sku_form_assertions
        SET assertion = $2, asserted_at = CASE WHEN $2::text IS NULL THEN NULL ELSE $3::timestamptz END,
@@ -482,20 +525,7 @@ export async function setChannelSkuFormAssertion(
       [input.accountId, input.assertion, input.now, input.actorId],
     );
     const revision = Number(updated.rows[0]!.revision);
-    const affected = nowRaw === wasRaw ? (nowRaw ? "confirmed-raw" : null) : nowRaw ? "held-on-form" : "confirmed-raw";
-    if (affected === null) return { kind: "saved", revision, moved: 0 } as const;
-    const condition =
-      affected === "held-on-form"
-        ? "state = 'needs-you' AND reason = 'confirm-raw-listings'"
-        : "state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'";
-    const skus = await db.query<{ sku_id: string }>(
-      `SELECT sku_id FROM inventory_channel_sku_links
-       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND ${condition}`,
-      [input.accountId],
-    );
-    const skuIds = sortedSkuIds(skus.rows.map((row) => row.sku_id));
-    if (skuIds.length === 0) return { kind: "saved", revision, moved: 0 } as const;
-    await lockChannelSkuFences(db, input.accountId, skuIds);
+    if (affected === null || skuIds.length === 0) return { kind: "saved", revision, moved: 0 } as const;
     if (affected === "held-on-form") {
       // Stock can change after a SKU was enriched, so a cached raw Product is never promoted
       // without rechecking, under the fences, that nothing suggests this SKU is a slab.

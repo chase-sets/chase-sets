@@ -9854,6 +9854,10 @@ pub struct ChannelSkuItemPage {
     #[serde(default)]
     pub items: Vec<ChannelSkuItem>,
     pub next_cursor: Option<String>,
+    /// When the API began reading this page; the first page of the awaiting list starts the seller's
+    /// look through it (`ChannelSkuAnswer::Form::seen_since`).
+    #[serde(default)]
+    pub read_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -9891,11 +9895,12 @@ struct ChannelSkuReviewBody {
     review: ChannelSkuReview,
 }
 
-/// A list of listings the review reads on demand: the ones waiting on the form answer, or the ones
-/// Chase Sets cannot stock.
+/// A list of listings the review reads on demand: the ones that need the seller (after the first
+/// page the summary carries), the ones waiting on the form answer, or the ones Chase Sets cannot stock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChannelSkuGroup {
+    NeedsYou,
     AwaitingForm,
     Excluded,
 }
@@ -9903,6 +9908,7 @@ pub enum ChannelSkuGroup {
 impl ChannelSkuGroup {
     fn param(self) -> &'static str {
         match self {
+            ChannelSkuGroup::NeedsYou => "needs-you",
             ChannelSkuGroup::AwaitingForm => "awaiting-form",
             ChannelSkuGroup::Excluded => "excluded",
         }
@@ -9912,8 +9918,10 @@ impl ChannelSkuGroup {
 /// One answer, with the revision the page read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChannelSkuAnswer {
-    /// The account-level form answer; `None` takes it back.
-    Form { assertion: Option<String>, revision: u64 },
+    /// The account-level form answer; `None` takes it back. `raw-except-marked` carries when the
+    /// seller began looking through the awaiting list, and the API refuses it (409) when a listing was
+    /// held on the question after that.
+    Form { assertion: Option<String>, revision: u64, seen_since: Option<String> },
     /// The option for the question a listing asks.
     Choose { sku: String, option_id: String, revision: u64 },
     /// Stop stocking a listing, or stock it again.
@@ -9946,9 +9954,10 @@ impl ChannelSkuReviews for Caller<'_> {
 
     async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError> {
         let (path, body) = match answer {
-            ChannelSkuAnswer::Form { assertion, revision } => {
-                (format!("{CHANNEL_SKUS}/tcgplayer/form"), serde_json::json!({ "assertion": assertion, "revision": revision }))
-            }
+            ChannelSkuAnswer::Form { assertion, revision, seen_since } => (
+                format!("{CHANNEL_SKUS}/tcgplayer/form"),
+                serde_json::json!({ "assertion": assertion, "revision": revision, "seenSince": seen_since }),
+            ),
             ChannelSkuAnswer::Choose { sku, option_id, revision } => (
                 format!("{CHANNEL_SKUS}/tcgplayer/{}/answer", segment(sku)),
                 serde_json::json!({ "optionId": option_id, "revision": revision }),

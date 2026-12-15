@@ -52,6 +52,7 @@ describe("channel SKU form answer through the mounted Inventory router", () => {
       actorId: "usr_synthetic",
       assertion: "all-raw",
       revision: 1,
+      seenSince: null,
     });
 
     setFormAssertion.mockResolvedValueOnce({ kind: "refused", reason: "changed" });
@@ -62,6 +63,21 @@ describe("channel SKU form answer through the mounted Inventory router", () => {
       actorId: "usr_synthetic",
       assertion: null,
       revision: 1,
+      seenSince: null,
     });
+
+    // The rest are raw only for what the seller looked through; a newer held SKU is refused.
+    setFormAssertion.mockResolvedValueOnce({ kind: "refused", reason: "unseen" });
+    const unseen = await post(app, {
+      assertion: "raw-except-marked",
+      revision: 2,
+      seenSince: "2026-12-15T12:00:00.000Z",
+    });
+    expect(unseen.status).toBe(409);
+    expect(await unseen.json()).toMatchObject({ reason: "unseen" });
+    expect(setFormAssertion).toHaveBeenLastCalledWith(
+      expect.objectContaining({ assertion: "raw-except-marked", seenSince: "2026-12-15T12:00:00.000Z" }),
+    );
+    expect((await post(app, { assertion: "raw-except-marked", revision: 2, seenSince: 5 })).status).toBe(400);
   });
 });

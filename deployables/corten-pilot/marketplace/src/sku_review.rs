@@ -26,24 +26,28 @@ use crate::{
     views::{Layout, SkuReviewPage},
 };
 
-/// What the page's address asks for: `show=held` opens the listings Chase Sets cannot stock,
-/// and `after` turns that list's page.
+/// What the page's address asks for. `show=held` opens the listings Chase Sets cannot stock. Each
+/// list turns its own pages: `needs` (Needs you), `slabs` (the listings to mark) and `held`.
+/// `since` is when the seller began looking through the listings to mark, from its first page.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Place {
     pub show: Option<String>,
-    pub after: Option<String>,
+    pub needs: Option<String>,
+    pub slabs: Option<String>,
+    pub held: Option<String>,
+    pub since: Option<String>,
 }
 
 impl Place {
-    fn held(&self) -> bool {
+    fn held_open(&self) -> bool {
         self.show.as_deref() == Some("held")
     }
 }
 
 /// The page's forms: `intent` is `form` (with `assertion`, empty to change the answer),
 /// `answer` (with `sku` and `option`), `ignore` or `include` (with `sku`); `revision` is the
-/// one the page read. `show` and `after` keep the list the seller had open.
+/// one the page read. The other fields keep the lists the seller had open (see `Place`).
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct ReviewInput {
@@ -53,7 +57,10 @@ pub struct ReviewInput {
     pub sku: String,
     pub option: String,
     pub show: String,
-    pub after: String,
+    pub needs: String,
+    pub slabs: String,
+    pub held: String,
+    pub since: String,
 }
 
 /// What the page says about the seller's last answer.
@@ -68,13 +75,26 @@ pub enum Notice {
 #[derive(Serialize, ToJson)]
 pub struct ReviewScreen {
     pub review: ChannelSkuReview,
-    pub list: Option<ChannelSkuItemPage>,
-    pub group: Option<Group>,
+    /// The page of Needs you the address turned to, or the summary's first page.
+    pub needs: ChannelSkuItemPage,
+    /// The listings to mark while the seller says some are slabs.
+    pub slabs: Option<ChannelSkuItemPage>,
+    /// The listings Chase Sets cannot stock, once the seller opens them.
+    pub held: Option<ChannelSkuItemPage>,
     pub can_manage: bool,
+    /// Only the cursors of the lists on the page, so a list that closes starts again at its top.
     #[serde(skip)]
     pub place: Place,
     #[serde(skip)]
     pub notice: Option<Notice>,
+}
+
+impl ReviewScreen {
+    /// "The rest are raw" covers only listings the seller has seen: it is offered once they have
+    /// looked from the first page of the list to its last.
+    pub fn seen_every_slab(&self) -> bool {
+        self.place.since.is_some() && self.slabs.as_ref().is_some_and(|page| page.next_cursor.is_none())
+    }
 }
 
 pub(crate) async fn page(
@@ -87,13 +107,13 @@ pub(crate) async fn page(
     show(&req, &viewer, &config, &headers, route.place, None).await
 }
 
-/// The review, with the list the form answer or the address opens, and what the last answer did.
+/// The review, with each list at the page the address turned it to, and what the last answer did.
 async fn show(
     req: &Req,
     viewer: &Viewer,
     config: &Shared,
     headers: &HeaderMap,
-    place: Place,
+    asked: Place,
     notice: Option<Notice>,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
@@ -101,22 +121,44 @@ async fn show(
         Ok(review) => review,
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
+    let mut place = Place { show: asked.show.clone().filter(|_| asked.held_open()), ..Place::default() };
+    let needs = match asked.needs.as_deref().filter(|_| review.counts.needs_you > 0) {
+        Some(after) => match caller.channel_sku_items(Group::NeedsYou, Some(after)).await {
+            Ok(page) => {
+                place.needs = Some(after.to_owned());
+                page
+            }
+            Err(error) => return read_failed(req, Some(viewer), error, None),
+        },
+        None => review.needs_you.clone(),
+    };
     // While the seller is marking slabs, the listings waiting on that answer are the page's work.
-    let group = if review.form.assertion.as_deref() == Some("some-graded") && review.counts.awaiting_form > 0 {
-        Some(Group::AwaitingForm)
-    } else if place.held() && review.counts.excluded > 0 {
-        Some(Group::Excluded)
+    // Their first page starts the look "the rest are raw" covers; a later page keeps that start.
+    let slabs = if review.form.assertion.as_deref() == Some("some-graded") {
+        let after = asked.slabs.as_deref();
+        match caller.channel_sku_items(Group::AwaitingForm, after).await {
+            Ok(page) => {
+                place.slabs = after.map(str::to_owned);
+                place.since = if after.is_none() { page.read_at.clone() } else { asked.since.clone() };
+                Some(page)
+            }
+            Err(error) => return read_failed(req, Some(viewer), error, None),
+        }
     } else {
         None
     };
-    let list = match group {
-        Some(group) => match caller.channel_sku_items(group, place.after.as_deref()).await {
-            Ok(page) => Some(page),
+    let held = if place.show.is_some() && review.counts.excluded > 0 {
+        match caller.channel_sku_items(Group::Excluded, asked.held.as_deref()).await {
+            Ok(page) => {
+                place.held = asked.held.clone();
+                Some(page)
+            }
             Err(error) => return read_failed(req, Some(viewer), error, None),
-        },
-        None => None,
+        }
+    } else {
+        None
     };
-    let screen = ReviewScreen { review, list, group, can_manage: viewer.actor.can(MANAGE), place, notice };
+    let screen = ReviewScreen { review, needs, slabs, held, can_manage: viewer.actor.can(MANAGE), place, notice };
     let status = match notice {
         Some(Notice::Changed) => StatusCode::CONFLICT,
         Some(Notice::Refused) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -139,9 +181,18 @@ pub(crate) async fn act(
     headers: HeaderMap,
     Form(input): Form<ReviewInput>,
 ) -> HtmlResult {
-    let place = Place {
-        show: Some(input.show.clone()).filter(|s| !s.is_empty()),
-        after: Some(input.after.clone()).filter(|s| !s.is_empty()),
+    let kept = |value: &str| Some(value.to_owned()).filter(|v| !v.is_empty());
+    // A new form answer changes which lists the page shows, so every list starts again at its top.
+    let place = if input.intent == "form" {
+        Place { show: kept(&input.show), ..Place::default() }
+    } else {
+        Place {
+            show: kept(&input.show),
+            needs: kept(&input.needs),
+            slabs: kept(&input.slabs),
+            held: kept(&input.held),
+            since: kept(&input.since),
+        }
     };
     let Some(answer) = answer(&input) else {
         return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
@@ -170,7 +221,10 @@ fn answer(input: &ReviewInput) -> Option<ChannelSkuAnswer> {
                 value @ ("all-raw" | "some-graded" | "raw-except-marked") => Some(value.to_owned()),
                 _ => return None,
             };
-            Some(ChannelSkuAnswer::Form { assertion, revision })
+            // Only "the rest are raw" needs to say what the seller has seen.
+            let seen_since = Some(input.since.clone())
+                .filter(|since| assertion.as_deref() == Some("raw-except-marked") && !since.is_empty() && since.len() <= 40);
+            Some(ChannelSkuAnswer::Form { assertion, revision, seen_since })
         }
         "answer" => {
             let option_id = Some(input.option.clone()).filter(|o| !o.is_empty() && o.len() <= 128)?;

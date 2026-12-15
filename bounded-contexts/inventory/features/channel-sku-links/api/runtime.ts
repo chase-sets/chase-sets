@@ -109,6 +109,7 @@ const MAX_LISTED = 100_000;
 const OPEN_CHUNK = 5_000;
 const MAX_CLAIM = 500;
 const MAX_PAGE = 100;
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
 const RETRY_BASE_SECONDS = 60;
 const RETRY_CEILING_SECONDS = 6 * 60 * 60;
 const listingFields = ["productLine", "setName", "productName", "number", "condition"] as const;
@@ -269,9 +270,11 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     const limit = Math.min(Math.max(Math.trunc(input.limit ?? 20), 1), MAX_PAGE);
     const after = input.cursor ?? null;
     if (after !== null && !SKU_ID.test(after)) invalid("Channel SKU review cursor is invalid.");
+    // Taken before the read: `raw-except-marked` refuses anything held on the question after it.
+    const readAt = now();
     const rows = await listChannelSkuLinks(deps.db, { accountId: input.accountId, group: input.group, after, limit });
     const items = await Promise.all(rows.map(reviewItem));
-    return { items, nextCursor: rows.length === limit ? rows[rows.length - 1]!.skuId : null };
+    return { items, nextCursor: rows.length === limit ? rows[rows.length - 1]!.skuId : null, readAt };
   }
 
   return {
@@ -471,14 +474,25 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /**
      * The seller's account-level answer about form, or null to revoke it. `all-raw` is the
      * default action; `some-graded` keeps SKUs held while the seller marks slabs one by one from
-     * the awaiting list; `raw-except-marked` then confirms the rest are raw.
+     * the awaiting list; `raw-except-marked` then confirms the rest are raw, but only when nothing
+     * was held on the question after `seenSince` (the `readAt` of the first page of the awaiting
+     * list the seller looked through); otherwise it is refused as `unseen`.
      */
     async setFormAssertion(
-      input: Readonly<{ accountId: string; actorId: string; assertion: string | null; revision: number }>,
+      input: Readonly<{
+        accountId: string;
+        actorId: string;
+        assertion: string | null;
+        revision: number;
+        seenSince?: string | null;
+      }>,
     ) {
       if (input.assertion !== null && !formAssertions.has(input.assertion))
         return { kind: "refused", reason: "invalid" } as const;
       if (!Number.isSafeInteger(input.revision) || input.revision < 0)
+        return { kind: "refused", reason: "invalid" } as const;
+      const seenSince = input.seenSince ?? null;
+      if (seenSince !== null && (!ISO_INSTANT.test(seenSince) || Number.isNaN(Date.parse(seenSince))))
         return { kind: "refused", reason: "invalid" } as const;
       if (!input.actorId) invalid("A seller is required to answer for their listings.");
       const result = await setChannelSkuFormAssertion(deps.db, {
@@ -486,9 +500,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         assertion: input.assertion as ChannelSkuFormAssertion | null,
         expectedRevision: input.revision,
         actorId: input.actorId,
+        seenSince,
         now: now(),
       });
-      return result.kind === "saved" ? result : ({ kind: "refused", reason: "changed" } as const);
+      return result;
     },
 
     /** Managed supply reads only matched, un-ignored links; every other SKU is held out. */

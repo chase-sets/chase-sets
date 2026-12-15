@@ -37,7 +37,8 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
     if (
       !input ||
       !(input.assertion === null || typeof input.assertion === "string") ||
-      typeof input.revision !== "number"
+      typeof input.revision !== "number" ||
+      !(input.seenSince === undefined || input.seenSince === null || typeof input.seenSince === "string")
     )
       return c.json(refused, 400);
     const result = await services.setFormAssertion({
@@ -45,8 +46,10 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
       actorId: c.get("context")?.audit.performedByUserId ?? "",
       assertion: input.assertion,
       revision: input.revision,
+      seenSince: input.seenSince ?? null,
     });
     if (result.kind === "saved") return c.json(result);
+    // `unseen`: SKUs were held on the question after the seller began looking; the page reloads them.
     return c.json({ ...refused, reason: result.reason }, result.reason === "invalid" ? 400 : 409);
   });
 

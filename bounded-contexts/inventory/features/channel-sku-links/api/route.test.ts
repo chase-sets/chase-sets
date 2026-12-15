@@ -80,6 +80,7 @@ describe("channel SKU review HTTP route", () => {
       actorId: "usr-synthetic",
       assertion: "all-raw",
       revision: 0,
+      seenSince: null,
     });
     // Revoking is the same command with no assertion.
     const revoked = await routes.request("/channel-skus/tcgplayer/form", post({ assertion: null, revision: 2 }));
