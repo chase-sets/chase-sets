@@ -6,6 +6,7 @@ pub use chase_sets_projection_runner::postgres::{
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection},
+    recovery::Reset,
 };
 use chrono::{DateTime, Utc};
 use tokio_postgres::types::{ToSql, Type};
@@ -46,7 +47,7 @@ struct Category;
 impl Projection for Category {
     const REPLAY: Replay = REPLAY;
     // context.json: discovery-category-projection resets by replay alone.
-    const REPLAY_ONLY_RECOVERY: bool = true;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let plan = plan(row).map_err(|_| Error::Handler)?;
         enum Value {

@@ -14,6 +14,7 @@ const checkedMembers = Object.freeze({
   holdCollisions: "FAMILY",
   channelSales: "FAMILY",
   channelStockAllocations: "FAMILY",
+  channelSkuLinks: "FAMILY",
   reservations: "FAMILY",
   restockDecisions: "FAMILY",
   recoveredItems: "FAMILY",

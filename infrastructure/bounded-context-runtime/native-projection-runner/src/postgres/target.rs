@@ -209,6 +209,7 @@ impl<'a, P: Projection> Target<'a, P> {
         let config = P::REPLAY;
         let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
         let started_at = self.started_at.clone().ok_or(Error::State)?;
+        let complete = P::RESET.ok_or(Error::Identity)?.complete_sql();
         let r = async {
             self.start().await?;
             self.guard()?;
@@ -226,7 +227,7 @@ impl<'a, P: Projection> Target<'a, P> {
             }
             let settled = self
                 .exec(
-                    recovery::SETTLE,
+                    complete,
                     &[
                         &config.target,
                         &config.projection,
