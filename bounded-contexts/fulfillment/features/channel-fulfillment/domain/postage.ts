@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
+import type {
+  ChannelFulfillmentRecordSnapshot,
+  ChannelOrderFulfillmentAcceptedPayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import type { PostageAddress, PostagePackage, QuoteUspsLabelRequest } from "@chase-sets/postage-labels";
 import type { PackagePlanPackage } from "@chase-sets/product-measures";
 import type { PostageOperationAuthority } from "../../shipments/read-model/postage-operation-authority";
@@ -133,19 +136,98 @@ export function channelLabelPlan(
   };
 }
 
+/** Ship-to as a label prints it: case, spacing and Unicode form never make two addresses differ. */
+function normalized(value: string | null | undefined) {
+  return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+/**
+ * Orders with the same key may share one package: one seller's channel orders on the same
+ * connection, in the same tenant, with the same shipping choice, shipping from the same address to
+ * the identical recipient and address, suite or unit included. Nothing else ever combines.
+ */
+export function combineKey(
+  entry: Readonly<{ record: ChannelFulfillmentRecordSnapshot; tenantId: string }>,
+  plan: ChannelLabelPlan,
+) {
+  const { record } = entry;
+  const to = record.shipTo;
+  return JSON.stringify([
+    entry.tenantId,
+    record.sellerAccountId,
+    record.connectionId,
+    record.providerKey,
+    record.shippingOption,
+    [to.name, to.line1, to.line2, to.city, to.state, to.postalCode, to.country].map(normalized),
+    plan.request.sender,
+  ]);
+}
+
+/**
+ * One order holding every line of the orders it combines, named by the first, to plan their shared
+ * package the way each order's own package was planned. Null unless every order's value is verified
+ * in US dollars: a package's letter, signature and insurance rules follow its total value, which is
+ * never guessed.
+ */
+export function combinedOrder(
+  records: readonly ChannelFulfillmentRecordSnapshot[],
+): ChannelOrderFulfillmentAcceptedPayload | null {
+  const lead = records[0];
+  if (!lead || records.length < 2) return null;
+  let cents = 0;
+  for (const record of records) {
+    const value = verifiedUsdCents(record);
+    if (value === null) return null;
+    cents += value;
+  }
+  if (!Number.isSafeInteger(cents)) return null;
+  return {
+    accountId: lead.sellerAccountId,
+    connectionId: lead.connectionId,
+    providerKey: lead.providerKey,
+    externalOrderReference: lead.externalOrderReference,
+    status: lead.status,
+    orderedAt: lead.orderedAt,
+    acceptedAt: lead.acceptedAt,
+    shippingOption: lead.shippingOption,
+    shipTo: lead.shipTo,
+    lines: records.flatMap((record) => record.lines),
+    productAmount: `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`,
+    shippingAmount: lead.shippingAmount,
+    currencyCode: "USD",
+  };
+}
+
 export type FrozenPackage = Readonly<{
   recordId: string;
   version: number;
   service: ChannelPostageService;
   amountCents: number;
   currency: string;
+  /** Every order the package holds, the first being `recordId`, at the version reviewed. */
+  orders?: readonly Readonly<{ recordId: string; version: number }>[];
 }>;
 
-/** One value for exactly what the seller reviewed: which orders, at which version, for how much. */
+/**
+ * One value for exactly what the seller reviewed: which orders, at which version, which orders
+ * share a package, and for how much.
+ */
 export function postageDigest(packages: readonly FrozenPackage[], funding: string) {
   const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
   return createHash("sha256")
-    .update(JSON.stringify([funding, sorted.map((p) => [p.recordId, p.version, p.service, p.amountCents, p.currency])]))
+    .update(
+      JSON.stringify([
+        funding,
+        sorted.map((p) => [
+          p.recordId,
+          p.version,
+          p.service,
+          p.amountCents,
+          p.currency,
+          (p.orders ?? []).map((order) => [order.recordId, order.version]),
+        ]),
+      ]),
+    )
     .digest("hex");
 }
 
@@ -175,6 +257,7 @@ export type NotBoughtReason =
   | "elsewhere"
   | "not-purchased"
   | "unavailable"
+  | "changed"
   | "test-only";
 
 /** What a seller can rely on for one package, read from its purchase's durable state. */
@@ -204,6 +287,7 @@ export function packageState(
         "active-target-conflict": "elsewhere",
         "provider-not-purchased": "not-purchased",
         "order-unavailable": "unavailable",
+        "order-changed": "changed",
         "test-only": "test-only",
       };
       return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };

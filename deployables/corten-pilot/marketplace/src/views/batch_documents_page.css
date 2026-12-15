@@ -1,0 +1,224 @@
+/* A label batch's labels and packing slips. On screen: what is ready, each package's label in
+   package order, the slip size and Print, then each slip as a white sheet the shape of its paper.
+   On a phone the sheets fill the width and the addresses stack. Printed, only the slips are left,
+   each a page of its own size: US letter or a 4x6 thermal label. Sheet colors are the paper's. */
+.page,
+.screen,
+.panel {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.title {
+  margin: 0;
+  font: 600 1.75rem/1.2 var(--font-display);
+}
+.screen p {
+  margin: 0;
+}
+.muted {
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}
+.panel {
+  gap: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  background: var(--color-surface);
+}
+.panel h2 {
+  margin: 0;
+  font: 600 1.15rem/1.4 var(--font-display);
+}
+.labels {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.labels li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.75rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.screen a,
+.screen button,
+.print {
+  min-height: 2.75rem;
+}
+.screen a {
+  display: inline-flex;
+  align-items: center;
+}
+.actions,
+.chooser {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+}
+.field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.sheets {
+  display: grid;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 8.5in;
+  margin-inline: auto;
+}
+.sheet {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+  justify-self: center;
+  width: 100%;
+  min-width: 0;
+  max-width: 8.5in;
+  aspect-ratio: 8.5 / 11;
+  padding: 0.5in;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+}
+.sheets[data-format="thermal-4x6"] .sheet {
+  aspect-ratio: 4 / 6;
+  max-width: 4in;
+  padding: 0.18in;
+  gap: 0.5rem;
+}
+.sheet-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid #cbd5e1;
+}
+.sheet-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.reference {
+  font-weight: 700;
+}
+.addresses {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.section-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.line {
+  font-size: 0.82rem;
+  line-height: 1.25rem;
+}
+.items {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.items th,
+.items td {
+  padding: 0.35rem 0.25rem;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.qty {
+  width: 3rem;
+  text-align: right;
+  white-space: nowrap;
+}
+.footer {
+  margin: 0;
+  color: #475569;
+  font-size: 0.875rem;
+}
+.sheets[data-format="thermal-4x6"] .addresses {
+  grid-template-columns: 1fr;
+  gap: 0.35rem;
+}
+.sheets[data-format="thermal-4x6"] .sheet-title {
+  font-size: 1rem;
+}
+.sheets[data-format="thermal-4x6"] :is(.line, .items, .footer) {
+  font-size: 0.72rem;
+  line-height: 1rem;
+}
+
+@media screen and (max-width: 44rem) {
+  .actions,
+  .chooser,
+  .chooser > * {
+    width: 100%;
+  }
+  .sheets[data-format] .sheet {
+    aspect-ratio: auto;
+    padding: 1rem;
+  }
+  .sheets[data-format="letter"] .addresses {
+    grid-template-columns: 1fr;
+  }
+}
+
+@page batch-documents-page-letter {
+  size: letter;
+  margin: 0;
+}
+@page batch-documents-page-thermal {
+  size: 4in 6in;
+  margin: 0;
+}
+
+@media print {
+  .page {
+    display: block;
+  }
+  .screen {
+    display: none;
+  }
+  .sheets {
+    display: block;
+    max-width: none;
+  }
+  .sheet {
+    margin: 0;
+    border: 0;
+    page: batch-documents-page-letter;
+    width: 8.5in;
+    height: 11in;
+  }
+  .sheets[data-format] .sheet {
+    aspect-ratio: auto;
+    max-width: none;
+  }
+  .sheet + .sheet {
+    break-before: page;
+  }
+  .sheets[data-format="thermal-4x6"] .sheet {
+    page: batch-documents-page-thermal;
+    width: 4in;
+    height: 6in;
+  }
+}

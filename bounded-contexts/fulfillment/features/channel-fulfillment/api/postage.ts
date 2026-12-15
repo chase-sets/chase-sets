@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
+import type {
+  ChannelFulfillmentRecordSnapshot,
+  ChannelOrderFulfillmentAcceptedPayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   PostageLabelProviderError,
@@ -17,11 +21,14 @@ import type {
 } from "../../shipments/read-model/postage-operation-authority";
 import {
   channelLabelPlan,
+  combineKey,
+  combinedOrder,
   packageKeyDigest,
   packageState,
   postageBatchId,
   postageDigest,
   purchaseTarget,
+  verifiedUsdCents,
   type ChannelLabelPlan,
   type ChannelPostageService,
   type NotBoughtReason,
@@ -31,10 +38,13 @@ import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
 import type {
   ChannelLabelFunding,
+  DocumentAddress,
   LabelFundingHold,
+  PackageSlip,
   PostageBatch,
   PostageBatchPackage,
   PostageConfirmation,
+  PostageDocuments,
   PostageExclusion,
   PostageNotice,
   PostagePackageView,
@@ -80,14 +90,24 @@ type Deps = Readonly<{
     input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
   ) => Promise<readonly string[]>;
   queue?: PostageQueue;
+  /**
+   * Plans one package for orders that share it, as each order's own package is planned, or null
+   * when it cannot be planned right now. Without it no orders combine.
+   */
+  plan?: (order: ChannelOrderFulfillmentAcceptedPayload) => Promise<ChannelFulfillmentRecordSnapshot | null>;
+  /** These records, the seller's own and in the caller's scope, labeled or not, for printing. */
+  entries?: (access: PickAccess, recordIds: readonly string[]) => Promise<readonly ChannelRecordEntry[]>;
   now?: () => Date;
   /** How long one request keeps starting purchases before it answers with progress. */
   budgetMs?: number;
   concurrency?: number;
 }>;
 
+type FrozenOrder = Readonly<{ recordId: string; externalOrderReference: string; version: number }>;
+
 /** What a confirmed batch froze: the orders, each package's service and price, and no addresses. */
 type FrozenBatchPackage = Readonly<{
+  /** The package's first order. Its purchase is the package's, keyed by this order. */
   recordId: string;
   externalOrderReference: string;
   tenantId: string;
@@ -98,17 +118,22 @@ type FrozenBatchPackage = Readonly<{
   currency: string;
   parcelReasons: readonly string[];
   signature: boolean;
+  /** Every order the package holds, the first being `recordId`, at the version reviewed. */
+  orders: readonly FrozenOrder[];
 }>;
 type FrozenBatch = Readonly<{
   batch: string;
   attempt: string;
   digest: string;
   recordIds: readonly string[];
+  separate: readonly string[];
   totalCents: number;
   currency: string;
   packages: readonly FrozenBatchPackage[];
 }>;
 type StoredRequest = ReturnType<typeof storedRequest>;
+/** A combined order's fence: it holds that order's label target while its package is bought. */
+type MemberRequest = Readonly<{ batch: string; subjectId: string; combinedInto: string }>;
 
 const batchPrefix = "fulfillment.channel-postage-batch-";
 const confirmedType = "fulfillment.channel-postage-batch.confirmed";
@@ -193,14 +218,28 @@ const reasonText: Record<NotBoughtReason, readonly [string, string]> = {
     "fulfillment.features.channelFulfillment.postage.unavailable",
     "fulfillment.features.channelFulfillment.postage.unavailableAction",
   ],
+  changed: [
+    "fulfillment.features.channelFulfillment.postage.changed",
+    "fulfillment.features.channelFulfillment.postage.changedAction",
+  ],
   "test-only": [
     "fulfillment.features.channelFulfillment.postage.testOnly",
     "fulfillment.features.channelFulfillment.postage.testOnlyAction",
   ],
 };
 
-function notes(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "parcelReasons" | "signature">) {
-  const order = pkg.externalOrderReference;
+/** How the seller reads a package: its first order, with any orders it also holds. */
+function named(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders">) {
+  const others = pkg.orders.slice(1).map((order) => order.externalOrderReference);
+  if (!others.length) return pkg.externalOrderReference;
+  return t("fulfillment.features.channelFulfillment.postage.withOrders", {
+    order: pkg.externalOrderReference,
+    others: others.join(", "),
+  });
+}
+
+function notes(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders" | "parcelReasons" | "signature">) {
+  const order = named(pkg);
   const lines = new Set<string>();
   for (const reason of pkg.parcelReasons) {
     if (reason === "declared-value-requires-parcel")
@@ -223,6 +262,8 @@ function view(pkg: FrozenBatchPackage): PostagePackageView {
   return {
     recordId: pkg.recordId,
     externalOrderReference: pkg.externalOrderReference,
+    orders: pkg.orders.map(({ recordId, externalOrderReference }) => ({ recordId, externalOrderReference })),
+    combined: pkg.orders.length > 1,
     mailpiece: pkg.mailpiece,
     service: pkg.service,
     amountCents: pkg.amountCents,
@@ -249,6 +290,7 @@ function storedRequest(batch: string, pkg: FrozenBatchPackage, plan: ChannelLabe
     batch,
     subjectKind: "channel-fulfillment-record",
     subjectId: pkg.recordId,
+    orders: pkg.orders.map((order) => order.recordId),
     serviceLevel: pkg.service,
     amountCents: pkg.amountCents,
     currency: pkg.currency,
@@ -263,6 +305,22 @@ function storedRequest(batch: string, pkg: FrozenBatchPackage, plan: ChannelLabe
  * Refusals the provider makes before it buys anything. Any other failure may have bought. These
  * close a purchase only on its first attempt: on a retry an earlier attempt may still finish.
  */
+/** An address as a slip prints it: no phone number. */
+function printed(
+  address: Readonly<{
+    name: string;
+    line1: string;
+    line2?: string | null;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: string;
+  }>,
+): DocumentAddress {
+  const { name, line1, line2, city, state, postalCode, country } = address;
+  return { name, line1, ...(line2 ? { line2 } : {}), city, state, postalCode, country };
+}
+
 function refusedBeforeBuying(error: unknown): NotBoughtReason | null {
   if (error instanceof PostageLiveModeError) return "test-only";
   if (error instanceof PostageRateChangedError) return "rate-changed";
@@ -283,17 +341,69 @@ export function createChannelPostage(deps: Deps) {
   const concurrency = deps.concurrency ?? 4;
   const mode = () => deps.provider?.providerMode ?? "test";
 
+  /** The purchase of the package a combined order's fence belongs to. */
+  async function leadOf(fence: PostageOperationAuthority) {
+    const request = fence.request_json as Partial<MemberRequest> | null;
+    if (typeof request?.batch !== "string" || typeof request.combinedInto !== "string") return undefined;
+    const lead = request.combinedInto;
+    const found = await operations.byDigests({
+      tenantId: fence.tenant_id,
+      sellerAccountId: fence.seller_account_id,
+      keyDigests: [packageKeyDigest(request.batch, lead)],
+    });
+    return found.find((operation) => operation.subject_id === lead);
+  }
+
+  /**
+   * Closes a combined order's fence once its package's purchase has closed: bought with the
+   * package, or released when the package was not bought. Until then the fence keeps any other
+   * label from being bought for that order.
+   */
+  async function follow(fence: PostageOperationAuthority, lead: PostageOperationAuthority | undefined) {
+    if (fence.status !== "reserved" || !lead) return fence;
+    const to =
+      lead.status === "failed-safe" ? "failed-safe" : lead.status === "effect-applied" ? "effect-applied" : null;
+    if (!to) return fence;
+    const claim = await operations.claimReserved(fence);
+    if (!claim) return fence;
+    const closed = await operations.transition({
+      claim,
+      from: "reserved",
+      to,
+      ...(to === "failed-safe" ? { closedReason: "combined-package-not-bought" } : {}),
+      completedAt: now().toISOString(),
+    });
+    return closed ?? fence;
+  }
+
   /** This mode's purchases that hold these orders' labels: bought, being bought or not yet known. */
   async function holding(sellerAccountId: string, recordIds: readonly string[]) {
     const found = new Map<string, PostageOperationAuthority>();
     if (!recordIds.length) return found;
-    for (const operation of await operations.active({ sellerAccountId, subjectIds: recordIds }))
-      if (operation.target_key === purchaseTarget(operation.subject_id, mode()))
-        found.set(operation.subject_id, operation);
+    for (let operation of await operations.active({ sellerAccountId, subjectIds: recordIds })) {
+      if (operation.target_key !== purchaseTarget(operation.subject_id, mode())) continue;
+      // A combined order's fence holds its label only while its package's purchase does.
+      if (operation.status === "reserved" && (operation.request_json as Partial<MemberRequest> | null)?.combinedInto)
+        operation = await follow(operation, await leadOf(operation));
+      if (operation.status !== "failed-safe") found.set(operation.subject_id, operation);
+    }
     return found;
   }
 
-  async function review(access: PickAccess, recordIds: readonly string[]) {
+  /**
+   * The one label several orders can share, planned from all their lines, or why not: "excluded"
+   * when they cannot ship as one package, "unavailable" when it cannot be planned right now.
+   */
+  async function combinedPlan(entries: readonly ChannelRecordEntry[]) {
+    const order = combinedOrder(entries.map((entry) => entry.record));
+    if (!order || !deps.plan) return "excluded" as const;
+    const record = await deps.plan(order).catch(() => null);
+    if (!record) return "unavailable" as const;
+    const plan = channelLabelPlan(record);
+    return "excluded" in plan ? ("excluded" as const) : plan;
+  }
+
+  async function review(access: PickAccess, recordIds: readonly string[], separate: readonly string[] = []) {
     const entries = await deps.records(access, recordIds);
     if (!entries) return { error: "sources_unavailable" } as const;
     if (entries.length !== recordIds.length) return { error: "selection_unavailable" } as const;
@@ -321,30 +431,58 @@ export function createChannelPostage(deps: Deps) {
         else candidates.push({ entry, plan });
       }
     }
-    const quotes = await mapLimit(candidates, concurrency * 2, ({ plan }) => quote(plan.request).catch(() => null));
+    // Orders going to the same place on the same connection share a package unless the seller
+    // chose to ship one of them on its own, which ships every order of that package on its own.
+    // A group that cannot be planned as one package ships separately too.
+    const apart = new Set(separate);
+    const groups = new Map<string, typeof candidates>();
+    for (const candidate of candidates) {
+      const id = candidate.entry.record.channelFulfillmentRecordId;
+      // An order whose value is not verified never combines: its package's value could not be known.
+      const key =
+        deps.plan && verifiedUsdCents(candidate.entry.record) !== null
+          ? combineKey(candidate.entry, candidate.plan)
+          : id;
+      groups.set(key, [...(groups.get(key) ?? []), candidate]);
+    }
+    const units: { members: ChannelRecordEntry[]; plan: ChannelLabelPlan }[] = [];
+    for (const group of groups.values()) {
+      const split = group.some(({ entry }) => apart.has(entry.record.channelFulfillmentRecordId));
+      const shared = group.length > 1 && !split ? await combinedPlan(group.map(({ entry }) => entry)) : "excluded";
+      if (typeof shared === "object") units.push({ members: group.map(({ entry }) => entry), plan: shared });
+      else for (const { entry, plan } of group) units.push({ members: [entry], plan });
+    }
+    const quotes = await mapLimit(units, concurrency * 2, ({ plan }) => quote(plan.request).catch(() => null));
     const frozen: FrozenBatchPackage[] = [];
-    candidates.forEach(({ entry, plan }, index) => {
+    units.forEach(({ members, plan }, index) => {
       const rate = quotes[index];
+      const lead = members[0]!;
       if (
         !rate ||
         rate.postageCurrency !== "USD" ||
         !Number.isSafeInteger(rate.postageAmountCents) ||
         rate.postageAmountCents < 0
       )
-        return void excluded.push(exclusion(entry, "rate"));
+        return void excluded.push(...members.map((entry) => exclusion(entry, "rate")));
       frozen.push({
-        recordId: entry.record.channelFulfillmentRecordId,
-        externalOrderReference: entry.record.externalOrderReference,
-        tenantId: entry.tenantId,
-        version: entry.version,
+        recordId: lead.record.channelFulfillmentRecordId,
+        externalOrderReference: lead.record.externalOrderReference,
+        tenantId: lead.tenantId,
+        version: lead.version,
         mailpiece: plan.mailpiece,
         service: plan.service,
         amountCents: rate.postageAmountCents,
         currency: "USD",
         parcelReasons: plan.parcelReasons,
         signature: plan.signature,
+        orders: members.map((entry) => ({
+          recordId: entry.record.channelFulfillmentRecordId,
+          externalOrderReference: entry.record.externalOrderReference,
+          version: entry.version,
+        })),
       });
     });
+    const combined = frozen.filter((pkg) => pkg.orders.length > 1);
     const totalCents = frozen.reduce((sum, pkg) => sum + pkg.amountCents, 0);
     const services = new Map<
       ChannelPostageService,
@@ -407,6 +545,9 @@ export function createChannelPostage(deps: Deps) {
           : { kind: source.kind },
       canBuy: !blocker && covered + (source.kind === "wallet" ? 0 : frozen.length) > 0,
       ...(blocker ? { blocker } : {}),
+      combinedPackageCount: combined.length,
+      combinedOrderCount: combined.reduce((sum, pkg) => sum + pkg.orders.length, 0),
+      separate: recordIds.filter((id) => apart.has(id)),
     };
     return { preview, frozen };
   }
@@ -503,18 +644,36 @@ export function createChannelPostage(deps: Deps) {
     if (succeeded) await finalize(succeeded, label, pkg, access);
   }
 
+  /**
+   * The package's label as its orders stand now, or why it cannot be bought as reviewed. Any change
+   * to an order since the seller confirmed voids that confirmation for its package.
+   */
+  async function current(pkg: FrozenBatchPackage, ready: readonly ChannelRecordEntry[]) {
+    const byId = new Map(ready.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
+    const entries = pkg.orders.map((order) => byId.get(order.recordId));
+    if (entries.some((entry) => !entry || entry.labeled)) return "order-unavailable" as const;
+    if (entries.some((entry, index) => entry!.version !== pkg.orders[index]!.version)) return "order-changed" as const;
+    const plan =
+      entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries as ChannelRecordEntry[]);
+    if (plan === "unavailable") return plan;
+    if (plan === "excluded" || "excluded" in plan || plan.service !== pkg.service) return "order-changed" as const;
+    return plan;
+  }
+
   async function buyOne(
     batch: FrozenBatch,
     pkg: FrozenBatchPackage,
-    entry: ChannelRecordEntry | undefined,
+    ready: readonly ChannelRecordEntry[],
     existing: PostageOperationAuthority | undefined,
     access: PickAccess,
   ) {
     if (existing?.status === "provider-succeeded") return finishBought(existing, pkg, access);
     if (existing && existing.status !== "reserved") return;
     const provider = deps.provider!;
-    const plan = entry && !entry.labeled ? channelLabelPlan(entry.record) : null;
-    const usable = plan && !("excluded" in plan) && plan.service === pkg.service ? plan : null;
+    const plan = await current(pkg, ready);
+    // A combined package that cannot be planned right now keeps waiting; nothing is reserved.
+    if (plan === "unavailable") return;
+    const usable = typeof plan === "object" ? plan : null;
     let operation = existing;
     if (!operation) {
       const stored = usable ? storedRequest(batch.batch, pkg, usable) : { batch: batch.batch, subjectId: pkg.recordId };
@@ -552,7 +711,29 @@ export function createChannelPostage(deps: Deps) {
       });
       if (closed) await funding.release(funds);
     };
-    if (!usable) return close("order-unavailable");
+    if (!usable) return close(plan as "order-unavailable" | "order-changed");
+    // Every other order in the package is fenced before anything is bought: while the package's
+    // purchase holds, no other label can be bought for any of its orders, here or in another batch.
+    for (const order of pkg.orders.slice(1)) {
+      const request: MemberRequest = { batch: batch.batch, subjectId: order.recordId, combinedInto: pkg.recordId };
+      // Any failure to record a fence throws and stops the whole batch, as a reservation does.
+      const fence = await operations.reserve({
+        tenantId: pkg.tenantId,
+        sellerAccountId: access.accountId,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: order.recordId,
+        keyDigest: packageKeyDigest(batch.batch, order.recordId),
+        requestHash: createHash("sha256").update(JSON.stringify(request)).digest("hex"),
+        targetKey: purchaseTarget(order.recordId, provider.providerMode),
+        operationKind: "purchase-usps-label",
+        providerName: provider.providerName,
+        providerMode: provider.providerMode,
+        request,
+        now: now().toISOString(),
+      });
+      if (fence.targetConflict) return close("active-target-conflict");
+      if (fence.operation.status !== "reserved") return close("order-unavailable");
+    }
     const funded = await funding.reserve(funds).catch(async () => {
       await funding.release(funds).catch(() => {});
       return "unavailable" as const;
@@ -625,10 +806,13 @@ export function createChannelPostage(deps: Deps) {
           const existing = found.get(pkg.recordId);
           if (existing?.status === "provider-succeeded") return await finishBought(existing, pkg, access);
           // Readiness is read again right before each purchase, so an order cancelled mid-batch is skipped.
-          const ready = await deps.records(access, [pkg.recordId]);
+          const ready = await deps.records(
+            access,
+            pkg.orders.map((order) => order.recordId),
+          );
           // Without a readiness answer nothing new is bought; the package keeps waiting.
           if (!ready) return;
-          await buyOne(batch, pkg, ready[0], existing, access);
+          await buyOne(batch, pkg, ready, existing, access);
         } catch (error) {
           // The ledger could not say for certain what it holds. No purchase starts after that, in
           // any worker, until a later request reads the ledger again.
@@ -638,6 +822,28 @@ export function createChannelPostage(deps: Deps) {
       () => halted.length > 0,
     );
     if (halted[0]) throw halted[0].error;
+    await followPackages(batch, access);
+  }
+
+  /** Closes the fences of combined packages whose purchase has closed, bought or not. */
+  async function followPackages(batch: FrozenBatch, access: PickAccess) {
+    const combined = batch.packages.filter((pkg) => pkg.orders.length > 1);
+    if (!combined.length) return;
+    const leads = await ledger(batch, access.accountId);
+    for (const pkg of combined) {
+      const lead = leads.get(pkg.recordId);
+      if (lead?.status !== "failed-safe" && lead?.status !== "effect-applied") continue;
+      const others = new Map(
+        pkg.orders.slice(1).map((order) => [packageKeyDigest(batch.batch, order.recordId), order]),
+      );
+      const fences = await operations.byDigests({
+        tenantId: pkg.tenantId,
+        sellerAccountId: access.accountId,
+        keyDigests: [...others.keys()],
+      });
+      for (const fence of fences)
+        if (others.get(fence.key_digest)?.recordId === fence.subject_id) await follow(fence, lead);
+    }
   }
 
   /**
@@ -656,9 +862,15 @@ export function createChannelPostage(deps: Deps) {
     const find = async () => {
       const found = await provider.retrieveUspsShipment!({ providerShipmentId }).catch(() => undefined);
       if (found !== null) return found;
-      // Only an order still ready to ship is bought now.
-      const ready = await deps.records(access, [pkg.recordId]);
-      if (!ready?.[0] || ready[0].labeled) return undefined;
+      // Only a package whose orders are all still ready to ship is bought now.
+      const ready = await deps.records(
+        access,
+        pkg.orders.map((order) => order.recordId),
+      );
+      const readyIds = new Set(
+        (ready ?? []).filter((entry) => !entry.labeled).map((entry) => entry.record.channelFulfillmentRecordId),
+      );
+      if (pkg.orders.some((order) => !readyIds.has(order.recordId))) return undefined;
       return provider.buyUspsShipment!({
         providerShipmentId,
         serviceLevel: request.serviceLevel!,
@@ -674,7 +886,9 @@ export function createChannelPostage(deps: Deps) {
 
   async function progress(batch: FrozenBatch, access: PickAccess): Promise<PostageBatch> {
     const found = await ledger(batch, access.accountId);
-    const unstarted = batch.packages.filter((pkg) => !found.has(pkg.recordId)).map((pkg) => pkg.recordId);
+    const unstarted = batch.packages
+      .filter((pkg) => !found.has(pkg.recordId))
+      .flatMap((pkg) => pkg.orders.map((order) => order.recordId));
     const ready = unstarted.length ? await deps.records(access, unstarted) : [];
     const available = new Set(
       (ready ?? []).filter((entry) => !entry.labeled).map((entry) => entry.record.channelFulfillmentRecordId),
@@ -683,11 +897,11 @@ export function createChannelPostage(deps: Deps) {
     const packages: PostageBatchPackage[] = batch.packages.map((pkg) => {
       const operation = found.get(pkg.recordId);
       let { state, reason } = packageState(operation, at);
-      if (state === "waiting" && ready && !available.has(pkg.recordId)) {
+      if (state === "waiting" && ready && pkg.orders.some((order) => !available.has(order.recordId))) {
         state = "not-bought";
         reason = "unavailable";
       }
-      const order = pkg.externalOrderReference;
+      const order = named(pkg);
       const label = state === "bought" ? (operation?.provider_result_json as BoughtPostageLabel | null) : null;
       const words =
         state === "checking"
@@ -753,6 +967,7 @@ export function createChannelPostage(deps: Deps) {
       attempt: batch.attempt,
       digest: batch.digest,
       recordIds: batch.recordIds,
+      separate: batch.separate,
       packageCount: packages.length,
       totalCents: batch.totalCents,
       currency: batch.currency,
@@ -787,15 +1002,15 @@ export function createChannelPostage(deps: Deps) {
         packageCount: state.packageCount,
         boughtCount: state.boughtCount,
         checkingCount: state.checkingCount,
-        orders: frozen.packages.map((pkg) => pkg.externalOrderReference),
+        orders: frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.externalOrderReference)),
       });
     }
     return found;
   }
 
   return {
-    async preview(access: PickAccess, recordIds: readonly string[]) {
-      const result = await review(access, recordIds);
+    async preview(access: PickAccess, recordIds: readonly string[], separate: readonly string[] = []) {
+      const result = await review(access, recordIds, separate);
       return "error" in result ? result : result.preview;
     },
 
@@ -826,7 +1041,7 @@ export function createChannelPostage(deps: Deps) {
       let frozen = await readBatch(batch, access, context);
       if (frozen === "foreign") return { error: "selection_unavailable" } as const;
       if (!frozen) {
-        const fresh = await review(access, input.recordIds);
+        const fresh = await review(access, input.recordIds, input.separate ?? []);
         if ("error" in fresh) return fresh;
         if (fresh.preview.digest !== input.digest) return { error: "rates_changed", preview: fresh.preview } as const;
         if (!fresh.preview.canBuy) return { error: "cannot_buy", preview: fresh.preview } as const;
@@ -835,6 +1050,7 @@ export function createChannelPostage(deps: Deps) {
           attempt: input.attempt,
           digest: input.digest,
           recordIds: [...input.recordIds],
+          separate: fresh.preview.separate,
           totalCents: fresh.preview.totalCents,
           currency: fresh.preview.currency,
           packages: fresh.frozen,
@@ -885,8 +1101,57 @@ export function createChannelPostage(deps: Deps) {
           operation = (await operations.expireInvoking(operation.operation_id, operation.tenant_id)) ?? operation;
         if (operation.status === "provider-succeeded") await finishBought(operation, pkg, access);
         else if (operation.status === "ambiguous") await settleUnknown(operation, pkg, access);
+        await followPackages(frozen, access);
       }
       return progress(frozen, access);
+    },
+
+    /**
+     * A confirmed batch's slips and labels in package order. Printing reads what was bought and
+     * never buys again. A package whose orders can no longer be read has no slip here.
+     */
+    async documents(
+      access: PickAccess,
+      context: EventStoreContext,
+      attempt: string,
+    ): Promise<PostageDocuments | { error: "sources_unavailable" } | null> {
+      const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
+      if (!frozen || frozen === "foreign") return null;
+      if (!deps.entries) return { error: "sources_unavailable" };
+      const state = await progress(frozen, access);
+      const entries = await deps.entries(
+        access,
+        frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.recordId)),
+      );
+      const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry.record]));
+      const packages: PackageSlip[] = [];
+      frozen.packages.forEach((pkg, index) => {
+        const records = pkg.orders.map((order) => byId.get(order.recordId));
+        if (records.some((record) => !record)) return;
+        const lead = records[0]!;
+        const bought = state.packages[index]!;
+        const from = lead.origins.find((origin) => origin.shipFrom)?.shipFrom;
+        packages.push({
+          number: index + 1,
+          shipTo: printed(lead.shipTo),
+          shipFrom: from ? printed(from) : null,
+          orders: records.map((record) => ({
+            externalOrderReference: record!.externalOrderReference,
+            lines: record!.lines.map(({ itemTitle, quantity }) => ({ itemTitle, quantity })),
+          })),
+          state: bought.state,
+          ...(bought.labelUrl ? { labelUrl: bought.labelUrl } : {}),
+        });
+      });
+      const labelCount = state.packages.filter((pkg) => pkg.labelUrl).length;
+      return {
+        attempt: frozen.attempt,
+        packageCount: frozen.packages.length,
+        labelCount,
+        labelsReady: labelCount === frozen.packages.length,
+        omittedCount: frozen.packages.length - packages.length,
+        packages,
+      };
     },
   };
 }

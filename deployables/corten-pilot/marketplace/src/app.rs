@@ -250,7 +250,8 @@ pub mod url {
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
-        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, SaleShipment, SaleShipments,
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocuments, SaleShipment,
+        SaleShipments,
     };
     pub use sales::{Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -1684,6 +1685,14 @@ pub mod url {
         #[route("/account/sales/shipments/postage", get = crate::postage::page, post = crate::postage::act)]
         pub struct Postage<'a> {
             pub batch: Option<&'a str>,
+        }
+
+        /// A label batch's labels and packing slips in package order, to print (`batch` names it,
+        /// `format` is the slips' paper).
+        #[route("/account/sales/shipments/postage/documents", get = crate::batch_documents::page)]
+        pub struct PostageDocuments<'a> {
+            pub batch: Option<&'a str>,
+            pub format: Option<&'a str>,
         }
 
         /// The command center (see `command_center`); its actions post to it.

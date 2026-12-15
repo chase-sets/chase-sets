@@ -18,7 +18,7 @@ use platform::ui::{
 use crate::{
     app::url,
     picks::Ready,
-    postage::{Batch, BatchPackage, Choice, PostageInput, Preview, Screen},
+    postage::{Batch, BatchPackage, Choice, Package, PostageInput, Preview, Screen},
     text::{Pilot, pilot},
 };
 
@@ -38,6 +38,16 @@ fn service(t: Pilot, code: &str) -> String {
         "Priority" => t.postage_priority().to_owned(),
         other => other.to_owned(),
     }
+}
+
+/// A package as the seller reads it: its first order, with any orders it also holds.
+fn package_name(t: Pilot, package: &Package) -> String {
+    let others: Vec<&str> = package.orders.iter().skip(1).map(|order| order.external_order_reference.as_str()).collect();
+    if others.is_empty() {
+        return package.external_order_reference.clone();
+    }
+    t.postage_with_orders(pilot::PostageWithOrders { order: &package.external_order_reference, others: others.join(", ") })
+        .to_string()
 }
 
 /// One line for a reviewed or bought package: its order, service and price.
@@ -94,6 +104,7 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
     let f = PostageInput::FIELDS;
     html! {
         for id in &input.order { <input type="hidden" name={f.order} value={id}> }
+        for id in &input.separate { <input type="hidden" name={f.separate} value={id}> }
         <input type="hidden" name={f.batch} value={&input.batch}>
         <input type="hidden" name={f.digest} value={&input.digest}>
         <input type="hidden" name={f.step} value="buy">
@@ -177,6 +188,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
     let buy = t.postage_buy(pilot::PostageBuy { count: preview.package_count, total: &total }).to_string();
     let excluded = t.postage_excluded(preview.excluded.len() as u64).to_string();
     let notes: Vec<&String> = preview.packages.iter().flat_map(|package| package.notes.iter()).collect();
+    let combined: Vec<&Package> = preview.packages.iter().filter(|package| package.combined).collect();
     let funding = match (preview.funding.kind.as_str(), preview.funding.balance_after_cents) {
         ("test", _) => Some(t.postage_test_funding().to_owned()),
         ("wallet", Some(after)) if after >= 0 => Some(t.postage_balance_after(&dollars(t, after)).to_string()),
@@ -192,6 +204,11 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
                     {t.postage_covers(pilot::PostageCovers{covered,total:preview.package_count})}
                 </p>
             }
+            if preview.combined_package_count > 0 {
+                <p>
+                    {t.postage_combined(pilot::PostageCombined{count:preview.combined_package_count,orders:preview.combined_order_count})}
+                </p>
+            }
             <ul class={Lines}>
                 for line in &preview.by_service {
                     <li>
@@ -204,19 +221,40 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
                     for note in &notes { <li>{*note}</li> }
                 </ul>
             }
+            if !combined.is_empty() {
+                <details class={Packages}>
+                    <summary>{t.postage_combined_packages()}</summary>
+                    <ul class={Lines}>
+                        for package in &combined {
+                            <li class={Together}>
+                                <span>{together(t, package)}</span>
+                                <button
+                                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Sm}}
+                                    type="submit"
+                                    name={f.split}
+                                    value={&package.record_id}
+                                >
+                                    {t.postage_ship_separately()}
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                </details>
+            }
             if !preview.packages.is_empty() {
                 <details class={Packages}>
                     <summary>{t.postage_packages()}</summary>
                     <ul class={Lines}>
                         for package in &preview.packages {
                             <li>
-                                {package_line(t,&package.external_order_reference,&package.service,package.amount_cents)}
+                                {package_line(t,&package_name(t,package),&package.service,package.amount_cents)}
                             </li>
                         }
                     </ul>
                 </details>
             }
             for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
+            for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
             <input type="hidden" name={f.batch} value={&preview.attempt}>
             <input type="hidden" name={f.digest} value={&preview.digest}>
             <input type="hidden" name={f.step} value="buy">
@@ -287,6 +325,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
                 <p class={Muted}>{t.postage_buying()}</p>
                 <form method="post" action={url::Postage{batch:None}} data-patch on:connect={js::resume(target,signal)}>
                     for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
+                    for id in &batch.separate { <input type="hidden" name={f.separate} value={id}> }
                     <input type="hidden" name={f.batch} value={&batch.attempt}>
                     <input type="hidden" name={f.digest} value={&batch.digest}>
                     <input type="hidden" name={f.step} value="buy">
@@ -303,7 +342,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
             <section class={Panel}>
                 for package in attention {
                     <div class={Row}>
-                        <strong>{t.postage_order(&package.package.external_order_reference)}</strong>
+                        <strong>{t.postage_order(&package_name(t, &package.package))}</strong>
                         <span class={Badge}>{state(t, &package.state)}</span>
                         if let Some(message) = &package.message { <p>{message}</p> }
                         if package.state == "checking" {
@@ -340,7 +379,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
                     for package in bought {
                         <li>
                             <span>
-                                {package_line(t,&package.package.external_order_reference,&package.package.service,package.package.amount_cents)}
+                                {package_line(t,&package_name(t,&package.package),&package.package.service,package.package.amount_cents)}
                             </span>
                             if let Some(tracking) = &package.tracking_identifier {
                                 <span class={Muted}>{t.postage_tracking(tracking)}</span>
@@ -353,11 +392,25 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
                 </ul>
             </details>
         }
+        if batch.bought_count > 0 {
+            <a
+                class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}}
+            >
+                {t.postage_documents()}
+            </a>
+        }
         <div class={Tools}>
             <a href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_link()}</a>
             <a href={url::Postage{batch:None}}>{t.postage_start_over()}</a>
         </div>
     }
+}
+
+/// Which orders a combined package holds, as one sentence.
+fn together(t: Pilot, package: &Package) -> String {
+    let list: Vec<&str> = package.orders.iter().map(|order| order.external_order_reference.as_str()).collect();
+    t.postage_ships_together(&list.join(", ")).to_string()
 }
 
 fn state(t: Pilot, code: &str) -> String {
