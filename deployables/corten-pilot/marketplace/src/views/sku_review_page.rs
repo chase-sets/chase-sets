@@ -30,7 +30,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
         .as_ref()
         .and_then(|page| page.next_cursor.clone())
         .map(|after| at(Place { slabs: Some(after), ..place.clone() }));
-    let slabs_start = at(Place { slabs: None, since: None, ..place.clone() });
+    let slabs_start = at(Place { slabs: None, look: None, ..place.clone() });
     let held_more = screen
         .held
         .as_ref()
@@ -110,7 +110,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                         } else {
                             <p class={Muted}>
                                 {t.sku_review_slabs_look_first()}
-                                if place.since.is_none() {
+                                if place.look.is_none() {
                                     {" "}
                                     <a href={&slabs_start}>{t.sku_review_slabs_from_start()}</a>
                                 }
@@ -161,7 +161,7 @@ fn Keep<'a>(place: &'a Place) -> impl Render {
         if let Some(needs) = &place.needs { <input type="hidden" name={f.needs} value={needs}> }
         if let Some(slabs) = &place.slabs { <input type="hidden" name={f.slabs} value={slabs}> }
         if let Some(held) = &place.held { <input type="hidden" name={f.held} value={held}> }
-        if let Some(since) = &place.since { <input type="hidden" name={f.since} value={since}> }
+        if let Some(look) = &place.look { <input type="hidden" name={f.look} value={look}> }
     }
 }
 

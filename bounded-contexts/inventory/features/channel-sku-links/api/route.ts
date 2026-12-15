@@ -27,6 +27,9 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
         group,
         cursor: c.req.query("cursor") ?? null,
         ...(limit ? { limit: Number(limit) } : {}),
+        // The awaiting list keeps this reviewer's look, which "the rest are raw" answers with.
+        actorId: c.get("context")?.audit.performedByUserId || null,
+        look: c.req.query("look") ?? null,
       }),
     );
   });
@@ -38,7 +41,7 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
       !input ||
       !(input.assertion === null || typeof input.assertion === "string") ||
       typeof input.revision !== "number" ||
-      !(input.seenSince === undefined || input.seenSince === null || typeof input.seenSince === "string")
+      !(input.look === undefined || input.look === null || typeof input.look === "string")
     )
       return c.json(refused, 400);
     const result = await services.setFormAssertion({
@@ -46,10 +49,10 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
       actorId: c.get("context")?.audit.performedByUserId ?? "",
       assertion: input.assertion,
       revision: input.revision,
-      seenSince: input.seenSince ?? null,
+      look: input.look ?? null,
     });
     if (result.kind === "saved") return c.json(result);
-    // `unseen`: SKUs were held on the question after the seller began looking; the page reloads them.
+    // `unseen`: the look is not this reviewer's complete look under this statement; they look again.
     return c.json({ ...refused, reason: result.reason }, result.reason === "invalid" ? 400 : 409);
   });
 

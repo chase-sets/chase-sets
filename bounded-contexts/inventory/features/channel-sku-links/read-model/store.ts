@@ -2,6 +2,11 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
 import type { ChannelSkuFormAssertion, ChannelSkuFormEvidence, ChannelSkuRawCandidate } from "../domain/resolution";
+import {
+  completesChannelSkuReviewLook,
+  partitionHeldChannelSkus,
+  type ChannelSkuReviewLook,
+} from "../domain/review-look";
 
 export type ChannelSkuLinkState = "matching" | "matched" | "needs-you" | "excluded";
 export type ChannelSkuListing = Readonly<{
@@ -458,10 +463,11 @@ export async function writeChannelSkuResolutionUnderAssertion(
  * matched back on the account-level question. Each
  * moved link gets a fresh claim generation, so no in-flight enrichment answer can land on it.
  *
- * `raw-except-marked` confirms SKUs only the seller has looked at: it is refused (`unseen`) when
- * a SKU held on the question changed after `seenSince`, the time the seller's look at the list
- * began. New SKUs are held on the question only under this statement's lock, so none can slip in
- * between the check and the confirmation.
+ * `raw-except-marked` confirms only what this reviewer was shown: it names their look
+ * (`domain/review-look.ts`), refused (`unseen`) unless the look is theirs, under this statement,
+ * and reached the list's last page. A held SKU the look did not show, or one that changed since,
+ * is asked about by itself in Needs you instead. An ignored SKU is never moved by a raw
+ * statement; it is asked about by itself once the seller includes it again.
  */
 export async function setChannelSkuFormAssertion(
   pool: PgTransactionalPool,
@@ -470,8 +476,8 @@ export async function setChannelSkuFormAssertion(
     assertion: ChannelSkuFormAssertion | null;
     expectedRevision: number;
     actorId: string;
-    /** For `raw-except-marked`: when the seller began looking through the SKUs held on the question. */
-    seenSince?: string | null;
+    /** For `raw-except-marked`: the reviewer's look through the SKUs held on the question. */
+    lookId?: string | null;
     now: string;
   }>,
 ): Promise<
@@ -481,8 +487,16 @@ export async function setChannelSkuFormAssertion(
   return withPgTransaction(pool, async (db) => {
     const current = await lockChannelSkuFormAssertion(db, input.accountId, "update", input.now);
     if (!sameAssertion(current, input.expectedRevision)) return { kind: "refused", reason: "changed" } as const;
-    if (input.assertion === "raw-except-marked" && !input.seenSince)
-      return { kind: "refused", reason: "unseen" } as const;
+    let seen: Readonly<Record<string, number>> | null = null;
+    if (input.assertion === "raw-except-marked") {
+      const look = input.lookId
+        ? await readChannelSkuReviewLook(db, { accountId: input.accountId, lookId: input.lookId, now: input.now })
+        : null;
+      const scope = { accountId: input.accountId, actorId: input.actorId, assertionRevision: current.revision };
+      if (!look || !completesChannelSkuReviewLook(look, scope)) return { kind: "refused", reason: "unseen" } as const;
+      seen = look.seen;
+      await db.query("DELETE FROM inventory_channel_sku_review_looks WHERE look_id = $1", [look.lookId]);
+    }
     const wasRaw = current.assertion === "all-raw" || current.assertion === "raw-except-marked";
     const nowRaw = input.assertion === "all-raw" || input.assertion === "raw-except-marked";
     const affected = nowRaw === wasRaw ? (nowRaw ? "confirmed-raw" : null) : nowRaw ? "held-on-form" : "confirmed-raw";
@@ -503,19 +517,24 @@ export async function setChannelSkuFormAssertion(
             ).rows.map((row) => row.sku_id),
           );
     if (skuIds.length > 0) await lockChannelSkuFences(db, input.accountId, skuIds);
-    if (input.assertion === "raw-except-marked") {
-      // Checked with the held rows locked and before anything changes, so a refusal changes
-      // nothing and no SKU can be included again between the check and the confirmation.
-      const held = await db.query<{ fresh: boolean }>(
-        `SELECT (NOT ignored AND updated_at > $2::timestamptz) AS fresh FROM inventory_channel_sku_links
-         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND state = 'needs-you'
-           AND reason = 'confirm-raw-listings'
-         ORDER BY length(sku_id), sku_id
-         FOR UPDATE`,
-        [input.accountId, input.seenSince],
-      );
-      if (held.rows.some((row) => row.fresh)) return { kind: "refused", reason: "unseen" } as const;
-    }
+    // With the fences and the held rows locked, no SKU can be included again or change between
+    // this read and the moves below.
+    const parts =
+      affected === "held-on-form"
+        ? partitionHeldChannelSkus(
+            (
+              await db.query<{ sku_id: string; revision: string; ignored: boolean }>(
+                `SELECT sku_id, revision, ignored FROM inventory_channel_sku_links
+                 WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+                   AND state = 'needs-you' AND reason = 'confirm-raw-listings'
+                 ORDER BY length(sku_id), sku_id
+                 FOR UPDATE`,
+                [input.accountId, skuIds],
+              )
+            ).rows.map((row) => ({ skuId: row.sku_id, revision: Number(row.revision), ignored: row.ignored })),
+            seen,
+          )
+        : { confirm: [], ask: [] };
     const updated = await db.query<{ revision: string }>(
       `UPDATE inventory_channel_sku_form_assertions
        SET assertion = $2, asserted_at = CASE WHEN $2::text IS NULL THEN NULL ELSE $3::timestamptz END,
@@ -527,6 +546,15 @@ export async function setChannelSkuFormAssertion(
     const revision = Number(updated.rows[0]!.revision);
     if (affected === null || skuIds.length === 0) return { kind: "saved", revision, moved: 0 } as const;
     if (affected === "held-on-form") {
+      // What the reviewer was not shown (or that changed since) is asked about by itself.
+      const unseen = await db.query(
+        `UPDATE inventory_channel_sku_links AS link SET
+           reason = 'choose-form', raw_candidate = NULL,
+           claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
+         WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
+           AND link.state = 'needs-you' AND link.reason = 'confirm-raw-listings' AND NOT link.ignored`,
+        [input.accountId, [...parts.ask], input.now],
+      );
       // Stock can change after a SKU was enriched, so a cached raw Product is never promoted
       // without rechecking, under the fences, that nothing suggests this SKU is a slab.
       const asked = await db.query(
@@ -534,9 +562,9 @@ export async function setChannelSkuFormAssertion(
            reason = 'choose-form', raw_candidate = NULL,
            claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
          WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
-           AND link.state = 'needs-you' AND link.reason = 'confirm-raw-listings'
+           AND link.state = 'needs-you' AND link.reason = 'confirm-raw-listings' AND NOT link.ignored
            AND ${mayBeSlabSql}`,
-        [input.accountId, skuIds, input.now],
+        [input.accountId, [...parts.confirm], input.now],
       );
       const promoted = await db.query(
         `UPDATE inventory_channel_sku_links SET
@@ -555,10 +583,11 @@ export async function setChannelSkuFormAssertion(
          next_attempt_at = CASE WHEN raw_candidate IS NULL THEN $5::timestamptz ELSE next_attempt_at END,
          claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $5
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
-         AND state = 'needs-you' AND reason = 'confirm-raw-listings'`,
-        [input.accountId, skuIds, input.assertion, input.now, input.now],
+         AND state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored`,
+        [input.accountId, [...parts.confirm], input.assertion, input.now, input.now],
       );
-      return { kind: "saved", revision, moved: (asked.rowCount ?? 0) + (promoted.rowCount ?? 0) } as const;
+      const moved = (unseen.rowCount ?? 0) + (asked.rowCount ?? 0) + (promoted.rowCount ?? 0);
+      return { kind: "saved", revision, moved } as const;
     }
     if (nowRaw) {
       // A renewed raw statement is no evidence for a card the seller now stocks graded: those
@@ -626,14 +655,138 @@ export async function deferChannelSkuLink(
   return (result.rowCount ?? 0) === 1;
 }
 
+/**
+ * Sets a SKU aside or includes it again. A raw statement never moved a SKU set aside on the form
+ * question, so including it again while the statement is raw asks about it by itself
+ * (`choose-form`) rather than leaving it on an answered question or making it raw unseen.
+ */
 export async function setChannelSkuLinkIgnored(
   db: PgQueryable,
   input: Readonly<{ accountId: string; skuId: string; revision: number; ignored: boolean; now: string }>,
 ): Promise<boolean> {
   const result = await db.query(
-    `UPDATE inventory_channel_sku_links SET ignored = $4, revision = revision + 1, updated_at = $5
-     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3`,
+    `WITH statement AS (
+       SELECT EXISTS (
+         SELECT 1 FROM inventory_channel_sku_form_assertions
+         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND assertion IN ('all-raw', 'raw-except-marked')
+       ) AS raw
+     )
+     UPDATE inventory_channel_sku_links AS link SET
+       ignored = $4,
+       reason = CASE WHEN NOT $4 AND statement.raw AND link.reason = 'confirm-raw-listings'
+         THEN 'choose-form' ELSE link.reason END,
+       raw_candidate = CASE WHEN NOT $4 AND statement.raw AND link.reason = 'confirm-raw-listings'
+         THEN NULL ELSE link.raw_candidate END,
+       claim_generation = CASE WHEN NOT $4 AND statement.raw AND link.reason = 'confirm-raw-listings'
+         THEN link.claim_generation + 1 ELSE link.claim_generation END,
+       revision = link.revision + 1, updated_at = $5
+     FROM statement
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = $2 AND link.revision = $3`,
     [input.accountId, input.skuId, input.revision, input.ignored, input.now],
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
+type RawReviewLook = {
+  look_id: string;
+  account_id: string;
+  actor_id: string;
+  assertion_revision: string;
+  seen: Record<string, number>;
+  page_cursor: string | null;
+  next_cursor: string | null;
+};
+
+/** A reviewer's look, unless it is gone or a day old. */
+export async function readChannelSkuReviewLook(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; lookId: string; now: string }>,
+): Promise<ChannelSkuReviewLook | null> {
+  const result = await db.query<RawReviewLook>(
+    `SELECT look_id, account_id, actor_id, assertion_revision, seen, page_cursor, next_cursor
+     FROM inventory_channel_sku_review_looks
+     WHERE look_id = $2 AND account_id = $1 AND provider_key = 'tcgplayer'
+       AND updated_at > $3::timestamptz - interval '1 day'`,
+    [input.accountId, input.lookId, input.now],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    lookId: row.look_id,
+    accountId: row.account_id,
+    actorId: row.actor_id,
+    assertionRevision: Number(row.assertion_revision),
+    seen: row.seen,
+    pageCursor: row.page_cursor,
+    nextCursor: row.next_cursor,
+  };
+}
+
+/** Starts a reviewer's look at the first page shown, replacing their earlier look and clearing stale ones. */
+export async function startChannelSkuReviewLook(
+  db: PgQueryable,
+  input: Readonly<{
+    lookId: string;
+    accountId: string;
+    actorId: string;
+    assertionRevision: number;
+    seen: Readonly<Record<string, number>>;
+    nextCursor: string | null;
+    now: string;
+  }>,
+): Promise<void> {
+  await db.query(
+    `DELETE FROM inventory_channel_sku_review_looks
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND updated_at <= $2::timestamptz - interval '1 day'`,
+    [input.accountId, input.now],
+  );
+  await db.query(
+    `INSERT INTO inventory_channel_sku_review_looks
+       (look_id, account_id, actor_id, provider_key, assertion_revision, seen, page_cursor, next_cursor, started_at, updated_at)
+     VALUES ($1, $2, $3, 'tcgplayer', $4, $5::jsonb, NULL, $6, $7, $7)
+     ON CONFLICT (account_id, provider_key, actor_id) DO UPDATE SET
+       look_id = EXCLUDED.look_id, assertion_revision = EXCLUDED.assertion_revision, seen = EXCLUDED.seen,
+       page_cursor = NULL, next_cursor = EXCLUDED.next_cursor, started_at = EXCLUDED.started_at,
+       updated_at = EXCLUDED.updated_at`,
+    [
+      input.lookId,
+      input.accountId,
+      input.actorId,
+      input.assertionRevision,
+      JSON.stringify(input.seen),
+      input.nextCursor,
+      input.now,
+    ],
+  );
+}
+
+/**
+ * Records a page that continues `look` as it was read: false, recording nothing, when another
+ * page was recorded on it meanwhile.
+ */
+export async function continueChannelSkuReviewLook(
+  db: PgQueryable,
+  input: Readonly<{
+    look: ChannelSkuReviewLook;
+    cursor: string;
+    seen: Readonly<Record<string, number>>;
+    nextCursor: string | null;
+    now: string;
+  }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE inventory_channel_sku_review_looks
+     SET seen = seen || $2::jsonb, page_cursor = $3, next_cursor = $4, updated_at = $5
+     WHERE look_id = $1 AND page_cursor IS NOT DISTINCT FROM $6 AND next_cursor IS NOT DISTINCT FROM $7`,
+    [
+      input.look.lookId,
+      JSON.stringify(input.seen),
+      input.cursor,
+      input.nextCursor,
+      input.now,
+      input.look.pageCursor,
+      input.look.nextCursor,
+    ],
   );
   return (result.rowCount ?? 0) === 1;
 }

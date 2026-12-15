@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   readTcgplayerSkuFacts,
@@ -18,6 +18,7 @@ import {
   type ChannelSkuResolution,
 } from "../domain/resolution";
 import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
+import { continuesChannelSkuReviewLook } from "../domain/review-look";
 import {
   claimDueChannelSkuLinks,
   countChannelSkuLinks,
@@ -25,7 +26,10 @@ import {
   holdsGradedChannelSkuUnit,
   listChannelSkuLinks,
   openChannelSkuLinks,
+  continueChannelSkuReviewLook,
   readChannelSkuFormAssertion,
+  readChannelSkuReviewLook,
+  startChannelSkuReviewLook,
   readChannelSkuLink,
   readMatchedChannelSkuLinks,
   setChannelSkuFormAssertion,
@@ -95,6 +99,13 @@ export type ChannelSkuFormStatement = Readonly<{
   revision: number;
   awaiting: number;
 }>;
+/** A page of one review list. `look` is the reviewer's look through the awaiting list, when this page continues it. */
+export type ChannelSkuReviewPage = Readonly<{
+  items: readonly ChannelSkuReviewItem[];
+  nextCursor: string | null;
+  look?: string | null;
+}>;
+
 export type ChannelSkuReview = Readonly<{
   status: ChannelSkuReviewStatus;
   counts: ChannelSkuLinkCounts;
@@ -109,7 +120,7 @@ const MAX_LISTED = 100_000;
 const OPEN_CHUNK = 5_000;
 const MAX_CLAIM = 500;
 const MAX_PAGE = 100;
-const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+const LOOK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RETRY_BASE_SECONDS = 60;
 const RETRY_CEILING_SECONDS = 6 * 60 * 60;
 const listingFields = ["productLine", "setName", "productName", "number", "condition"] as const;
@@ -259,22 +270,57 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     return { ...base, reason: channelSkuHeldReason(row.reason, "not-in-catalog"), action: { kind: "ignore" } };
   }
 
+  /**
+   * A page of one review list. For the listings held on the form question, a reviewer's page also
+   * records what they were shown in their look (`domain/review-look.ts`): the first page starts
+   * one, and the next page (or the latest again) continues it. `look` is null when the page does
+   * not continue the reviewer's own look in order, so they start again from the first page.
+   */
   async function readReviewItems(
     input: Readonly<{
       accountId: string;
       group: "needs-you" | "awaiting-form" | "excluded";
       cursor?: string | null;
       limit?: number;
+      /** The reviewer, for the awaiting list's look; none, and no look is kept. */
+      actorId?: string | null;
+      look?: string | null;
     }>,
-  ) {
+  ): Promise<ChannelSkuReviewPage> {
     const limit = Math.min(Math.max(Math.trunc(input.limit ?? 20), 1), MAX_PAGE);
     const after = input.cursor ?? null;
     if (after !== null && !SKU_ID.test(after)) invalid("Channel SKU review cursor is invalid.");
-    // Taken before the read: `raw-except-marked` refuses anything held on the question after it.
-    const readAt = now();
+    const lookId = input.look ?? null;
+    if (lookId !== null && !LOOK_ID.test(lookId)) invalid("Channel SKU review look is invalid.");
+    // Read before the page: a statement changed in between makes the look stale, never wider.
+    const statement =
+      input.group === "awaiting-form" && input.actorId
+        ? await readChannelSkuFormAssertion(deps.db, input.accountId)
+        : null;
     const rows = await listChannelSkuLinks(deps.db, { accountId: input.accountId, group: input.group, after, limit });
     const items = await Promise.all(rows.map(reviewItem));
-    return { items, nextCursor: rows.length === limit ? rows[rows.length - 1]!.skuId : null, readAt };
+    const nextCursor = rows.length === limit ? rows[rows.length - 1]!.skuId : null;
+    if (!statement || !input.actorId) return { items, nextCursor };
+    const seen = Object.fromEntries(rows.map((row) => [row.skuId, row.revision]));
+    const scope = {
+      accountId: input.accountId,
+      actorId: input.actorId,
+      assertionRevision: Math.max(statement.revision, 1),
+    };
+    const at = now();
+    if (after === null) {
+      const started = randomUUID();
+      await startChannelSkuReviewLook(deps.db, { ...scope, lookId: started, seen, nextCursor, now: at });
+      return { items, nextCursor, look: started };
+    }
+    const current = lookId
+      ? await readChannelSkuReviewLook(deps.db, { accountId: input.accountId, lookId, now: at })
+      : null;
+    const continued =
+      current !== null &&
+      continuesChannelSkuReviewLook(current, scope, after) &&
+      (await continueChannelSkuReviewLook(deps.db, { look: current, cursor: after, seen, nextCursor, now: at }));
+    return { items, nextCursor, look: continued ? current.lookId : null };
   }
 
   return {
@@ -474,9 +520,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /**
      * The seller's account-level answer about form, or null to revoke it. `all-raw` is the
      * default action; `some-graded` keeps SKUs held while the seller marks slabs one by one from
-     * the awaiting list; `raw-except-marked` then confirms the rest are raw, but only when nothing
-     * was held on the question after `seenSince` (the `readAt` of the first page of the awaiting
-     * list the seller looked through); otherwise it is refused as `unseen`.
+     * the awaiting list; `raw-except-marked` then confirms the rest are raw, but only what the
+     * reviewer's complete `look` at the awaiting list showed them (others are asked about by
+     * themselves); without such a look it is refused as `unseen`.
      */
     async setFormAssertion(
       input: Readonly<{
@@ -484,23 +530,22 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         actorId: string;
         assertion: string | null;
         revision: number;
-        seenSince?: string | null;
+        look?: string | null;
       }>,
     ) {
       if (input.assertion !== null && !formAssertions.has(input.assertion))
         return { kind: "refused", reason: "invalid" } as const;
       if (!Number.isSafeInteger(input.revision) || input.revision < 0)
         return { kind: "refused", reason: "invalid" } as const;
-      const seenSince = input.seenSince ?? null;
-      if (seenSince !== null && (!ISO_INSTANT.test(seenSince) || Number.isNaN(Date.parse(seenSince))))
-        return { kind: "refused", reason: "invalid" } as const;
+      const lookId = input.look ?? null;
+      if (lookId !== null && !LOOK_ID.test(lookId)) return { kind: "refused", reason: "invalid" } as const;
       if (!input.actorId) invalid("A seller is required to answer for their listings.");
       const result = await setChannelSkuFormAssertion(deps.db, {
         accountId: input.accountId,
         assertion: input.assertion as ChannelSkuFormAssertion | null,
         expectedRevision: input.revision,
         actorId: input.actorId,
-        seenSince,
+        lookId,
         now: now(),
       });
       return result;

@@ -9894,10 +9894,11 @@ pub struct ChannelSkuItemPage {
     #[serde(default)]
     pub items: Vec<ChannelSkuItem>,
     pub next_cursor: Option<String>,
-    /// When the API began reading this page; the first page of the awaiting list starts the seller's
-    /// look through it (`ChannelSkuAnswer::Form::seen_since`).
+    /// The seller's look through the awaiting list, kept by the API: its first page starts one and
+    /// each next page continues it in order. `None` when this page did not continue their own look,
+    /// so they start again from the first page (`ChannelSkuAnswer::Form::look`).
     #[serde(default)]
-    pub read_at: Option<String>,
+    pub look: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -9958,10 +9959,10 @@ impl ChannelSkuGroup {
 /// One answer, with the revision the page read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChannelSkuAnswer {
-    /// The account-level form answer; `None` takes it back. `raw-except-marked` carries when the
-    /// seller began looking through the awaiting list, and the API refuses it (409) when a listing was
-    /// held on the question after that.
-    Form { assertion: Option<String>, revision: u64, seen_since: Option<String> },
+    /// The account-level form answer; `None` takes it back. `raw-except-marked` carries the seller's
+    /// look through the awaiting list: the API confirms only what that look showed them, asks about
+    /// the rest one by one, and refuses it (409) unless the look is theirs and reached the last page.
+    Form { assertion: Option<String>, revision: u64, look: Option<String> },
     /// The option for the question a listing asks.
     Choose { sku: String, option_id: String, revision: u64 },
     /// Stop stocking a listing, or stock it again.
@@ -9972,8 +9973,13 @@ pub enum ChannelSkuAnswer {
 pub trait ChannelSkuReviews {
     /// The summary: status, counts, the form answer and the first listings that need the seller.
     async fn channel_sku_review(&self) -> Result<ChannelSkuReview, ApiError>;
-    /// Fifty listings of `group`, after the listing `after` names.
-    async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError>;
+    /// Fifty listings of `group`, after the listing `after` names; for the awaiting list, continuing `look`.
+    async fn channel_sku_items(
+        &self,
+        group: ChannelSkuGroup,
+        after: Option<&str>,
+        look: Option<&str>,
+    ) -> Result<ChannelSkuItemPage, ApiError>;
     /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale).
     async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError>;
 }
@@ -9984,19 +9990,27 @@ impl ChannelSkuReviews for Caller<'_> {
         Ok(body.review)
     }
 
-    async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError> {
+    async fn channel_sku_items(
+        &self,
+        group: ChannelSkuGroup,
+        after: Option<&str>,
+        look: Option<&str>,
+    ) -> Result<ChannelSkuItemPage, ApiError> {
         let mut path = format!("{CHANNEL_SKUS}/items?group={}&limit=50", group.param());
         if let Some(after) = after.filter(|a| !a.is_empty()) {
             path.push_str(&format!("&cursor={}", segment(after)));
+        }
+        if let Some(look) = look.filter(|l| !l.is_empty()) {
+            path.push_str(&format!("&look={}", segment(look)));
         }
         self.read(&path, INVENTORY).await
     }
 
     async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError> {
         let (path, body) = match answer {
-            ChannelSkuAnswer::Form { assertion, revision, seen_since } => (
+            ChannelSkuAnswer::Form { assertion, revision, look } => (
                 format!("{CHANNEL_SKUS}/tcgplayer/form"),
-                serde_json::json!({ "assertion": assertion, "revision": revision, "seenSince": seen_since }),
+                serde_json::json!({ "assertion": assertion, "revision": revision, "look": look }),
             ),
             ChannelSkuAnswer::Choose { sku, option_id, revision } => (
                 format!("{CHANNEL_SKUS}/tcgplayer/{}/answer", segment(sku)),

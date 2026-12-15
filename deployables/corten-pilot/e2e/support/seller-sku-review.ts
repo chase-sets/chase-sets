@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -106,9 +107,13 @@ function reviewApi() {
       });
     if (req.method === "GET" && url.pathname === root + "/items") {
       if (url.searchParams.get("group") === "awaiting-form") {
-        const readAt = new Date().toISOString();
-        looks.add(readAt);
-        return json({ items: awaiting(), nextCursor: null, readAt });
+        // The first page starts a look; the list has one page, so a look continued past it is none.
+        const continued = url.searchParams.get("look");
+        if (url.searchParams.has("cursor"))
+          return json({ items: [], nextCursor: null, look: continued && looks.has(continued) ? continued : null });
+        const look = randomUUID();
+        looks.add(look);
+        return json({ items: awaiting(), nextCursor: null, look });
       }
       if (url.searchParams.get("group") === "excluded")
         return json({
@@ -132,7 +137,7 @@ function reviewApi() {
     writes.push({ path: url.pathname, body });
     if (url.pathname === root + "/tcgplayer/form") {
       if (body.revision !== revision) return json({ error: { code: "channel_sku_refused" }, reason: "changed" }, 409);
-      if (body.assertion === "raw-except-marked" && !looks.has(String(body.seenSince)))
+      if (body.assertion === "raw-except-marked" && !looks.has(String(body.look)))
         return json({ error: { code: "channel_sku_refused" }, reason: "unseen" }, 409);
       assertion = (body.assertion as string | null) ?? null;
       revision++;
@@ -229,7 +234,7 @@ async function answerRawCardsInOneTap(page: Page) {
     await expect(page.getByText("Are your TCGplayer listings raw cards?")).toHaveCount(0);
     await expect(page.getByText("You said your TCGplayer listings are raw cards.")).toBeVisible();
     expect(writes).toEqual([
-      { path: root + "/tcgplayer/form", body: { assertion: "all-raw", revision: 4, seenSince: null } },
+      { path: root + "/tcgplayer/form", body: { assertion: "all-raw", revision: 4, look: null } },
     ]);
     // Listings Chase Sets can't link stay folded until asked for, in the seller's words.
     await expect(page.getByText("This printing isn't in the Chase Sets catalog for this card yet.")).toHaveCount(0);
@@ -253,11 +258,11 @@ async function markSlabsThenConfirmTheRest(page: Page) {
       page.getByText("You said your TCGplayer listings are raw cards, except the slabs you marked."),
     ).toBeVisible();
     expect(writes).toMatchObject([
-      { path: root + "/tcgplayer/form", body: { assertion: "some-graded", revision: 4, seenSince: null } },
+      { path: root + "/tcgplayer/form", body: { assertion: "some-graded", revision: 4, look: null } },
       { path: root + "/tcgplayer/7002001/answer", body: { optionId: "opt_graded", revision: 3 } },
       {
         path: root + "/tcgplayer/form",
-        body: { assertion: "raw-except-marked", revision: 5, seenSince: expect.stringMatching(/^\d{4}-/) },
+        body: { assertion: "raw-except-marked", revision: 5, look: expect.stringMatching(/^[0-9a-f-]{36}$/) },
       },
     ]);
   });

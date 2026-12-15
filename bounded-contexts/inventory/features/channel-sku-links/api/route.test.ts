@@ -80,7 +80,7 @@ describe("channel SKU review HTTP route", () => {
       actorId: "usr-synthetic",
       assertion: "all-raw",
       revision: 0,
-      seenSince: null,
+      look: null,
     });
     // Revoking is the same command with no assertion.
     const revoked = await routes.request("/channel-skus/tcgplayer/form", post({ assertion: null, revision: 2 }));
@@ -103,6 +103,13 @@ describe("channel SKU review HTTP route", () => {
       group: "excluded",
       cursor: "7001003",
       limit: 5,
+      actorId: "usr-synthetic",
+      look: null,
     });
+    // The awaiting list carries the reviewer and the look they are continuing.
+    await routes.request("/channel-skus/items?group=awaiting-form&cursor=7002002&look=lk");
+    expect(readReviewItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({ group: "awaiting-form", cursor: "7002002", actorId: "usr-synthetic", look: "lk" }),
+    );
   });
 });

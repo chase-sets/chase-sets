@@ -76,11 +76,31 @@ const channelSkuFormAssertionTable = `CREATE TABLE IF NOT EXISTS inventory_chann
   CHECK ((assertion IS NULL) = (asserted_at IS NULL) AND (assertion IS NULL) = (asserted_by IS NULL))
 )`;
 
+/**
+ * A reviewer's look through the SKUs held on the form question (`domain/review-look.ts`): the
+ * pages they were shown, in order, and each SKU's revision as shown, under one form statement
+ * revision. "The rest are raw" confirms only what its look shows. One look per reviewer and
+ * account; a look is removed when it is used, replaced, or a day old.
+ */
+const channelSkuReviewLookTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_review_looks (
+  look_id text PRIMARY KEY,
+  account_id text NOT NULL,
+  actor_id text NOT NULL,
+  provider_key text NOT NULL CHECK (provider_key = 'tcgplayer'),
+  assertion_revision bigint NOT NULL CHECK (assertion_revision >= 1),
+  seen jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(seen) = 'object'),
+  page_cursor text NULL,
+  next_cursor text NULL,
+  started_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, provider_key, actor_id)
+)`;
+
 const dueIndex = `CREATE INDEX IF NOT EXISTS inventory_channel_sku_links_due_idx
   ON inventory_channel_sku_links (account_id, provider_key, next_attempt_at) WHERE state = 'matching'`;
 const dueIndexMigration = dueIndex.replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX CONCURRENTLY IF NOT EXISTS");
 
-export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};`;
+export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};\n${channelSkuReviewLookTable};`;
 
 export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -88,5 +108,10 @@ export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration
     description:
       "Create account-scoped channel SKU links to exact Catalog Products, their SKU fences and the seller's form statement.",
     statements: [channelSkuLinkTable, dueIndexMigration, channelSkuFenceTable, channelSkuFormAssertionTable],
+  },
+  {
+    migrationId: "20261215_inventory_channel_sku_review_looks",
+    description: "Keep each reviewer's look through the TCGplayer listings held on the form question.",
+    statements: [channelSkuReviewLookTable],
   },
 ];

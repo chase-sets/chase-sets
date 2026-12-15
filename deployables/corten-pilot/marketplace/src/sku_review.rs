@@ -28,7 +28,8 @@ use crate::{
 
 /// What the page's address asks for. `show=held` opens the listings Chase Sets cannot stock. Each
 /// list turns its own pages: `needs` (Needs you), `slabs` (the listings to mark) and `held`.
-/// `since` is when the seller began looking through the listings to mark, from its first page.
+/// `look` is the seller's look through the listings to mark, which the API keeps: it is only ever
+/// the one the API returned for the page drawn, never one an address brings along.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Place {
@@ -36,7 +37,7 @@ pub struct Place {
     pub needs: Option<String>,
     pub slabs: Option<String>,
     pub held: Option<String>,
-    pub since: Option<String>,
+    pub look: Option<String>,
 }
 
 impl Place {
@@ -60,7 +61,7 @@ pub struct ReviewInput {
     pub needs: String,
     pub slabs: String,
     pub held: String,
-    pub since: String,
+    pub look: String,
 }
 
 /// What the page says about the seller's last answer.
@@ -90,10 +91,10 @@ pub struct ReviewScreen {
 }
 
 impl ReviewScreen {
-    /// "The rest are raw" covers only listings the seller has seen: it is offered once they have
-    /// looked from the first page of the list to its last.
+    /// "The rest are raw" covers only listings the seller has seen: it is offered once the API says
+    /// their own look went from the first page of the list to its last.
     pub fn seen_every_slab(&self) -> bool {
-        self.place.since.is_some() && self.slabs.as_ref().is_some_and(|page| page.next_cursor.is_none())
+        self.place.look.is_some() && self.slabs.as_ref().is_some_and(|page| page.next_cursor.is_none())
     }
 }
 
@@ -123,7 +124,7 @@ async fn show(
     };
     let mut place = Place { show: asked.show.clone().filter(|_| asked.held_open()), ..Place::default() };
     let needs = match asked.needs.as_deref().filter(|_| review.counts.needs_you > 0) {
-        Some(after) => match caller.channel_sku_items(Group::NeedsYou, Some(after)).await {
+        Some(after) => match caller.channel_sku_items(Group::NeedsYou, Some(after), None).await {
             Ok(page) => {
                 place.needs = Some(after.to_owned());
                 page
@@ -133,13 +134,14 @@ async fn show(
         None => review.needs_you.clone(),
     };
     // While the seller is marking slabs, the listings waiting on that answer are the page's work.
-    // Their first page starts the look "the rest are raw" covers; a later page keeps that start.
+    // Their first page starts the look "the rest are raw" covers and a later page continues it; the
+    // API decides, so a page that does not continue the seller's own look carries none.
     let slabs = if review.form.assertion.as_deref() == Some("some-graded") {
         let after = asked.slabs.as_deref();
-        match caller.channel_sku_items(Group::AwaitingForm, after).await {
+        match caller.channel_sku_items(Group::AwaitingForm, after, asked.look.as_deref()).await {
             Ok(page) => {
                 place.slabs = after.map(str::to_owned);
-                place.since = if after.is_none() { page.read_at.clone() } else { asked.since.clone() };
+                place.look = page.look.clone();
                 Some(page)
             }
             Err(error) => return read_failed(req, Some(viewer), error, None),
@@ -148,7 +150,7 @@ async fn show(
         None
     };
     let held = if place.show.is_some() && review.counts.excluded > 0 {
-        match caller.channel_sku_items(Group::Excluded, asked.held.as_deref()).await {
+        match caller.channel_sku_items(Group::Excluded, asked.held.as_deref(), None).await {
             Ok(page) => {
                 place.held = asked.held.clone();
                 Some(page)
@@ -191,7 +193,7 @@ pub(crate) async fn act(
             needs: kept(&input.needs),
             slabs: kept(&input.slabs),
             held: kept(&input.held),
-            since: kept(&input.since),
+            look: kept(&input.look),
         }
     };
     let Some(answer) = answer(&input) else {
@@ -221,10 +223,10 @@ fn answer(input: &ReviewInput) -> Option<ChannelSkuAnswer> {
                 value @ ("all-raw" | "some-graded" | "raw-except-marked") => Some(value.to_owned()),
                 _ => return None,
             };
-            // Only "the rest are raw" needs to say what the seller has seen.
-            let seen_since = Some(input.since.clone())
-                .filter(|since| assertion.as_deref() == Some("raw-except-marked") && !since.is_empty() && since.len() <= 40);
-            Some(ChannelSkuAnswer::Form { assertion, revision, seen_since })
+            // Only "the rest are raw" names the look it answers for.
+            let look = Some(input.look.clone())
+                .filter(|look| assertion.as_deref() == Some("raw-except-marked") && !look.is_empty() && look.len() <= 64);
+            Some(ChannelSkuAnswer::Form { assertion, revision, look })
         }
         "answer" => {
             let option_id = Some(input.option.clone()).filter(|o| !o.is_empty() && o.len() <= 128)?;

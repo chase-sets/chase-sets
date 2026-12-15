@@ -3172,8 +3172,9 @@ impl Pilot {
 
 /// Inventory's TCGplayer listing review (#12490): 412 listings linked, 40 waiting on the
 /// raw cards answer (`slab_seller` said some are slabs), listings that need a printing (two pages)
-/// and three it cannot stock. The awaiting list has two pages, the first read at `SLABS_READ_AT`.
-/// An answer sent with revision 99 is stale, and "the rest are raw" from any other look is refused.
+/// and three it cannot stock. The awaiting list has two pages: the first starts the look `SLABS_LOOK`,
+/// and the second continues only that look. An answer sent with revision 99 is stale, and "the rest
+/// are raw" from any other look is refused.
 fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
     let item = |sku: &str, name: &str, reason: &str, action: Value| {
@@ -3232,8 +3233,16 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             (_, true, false) => json!("7002001"),
             _ => Value::Null,
         };
-        let read_at = if paged { "2026-12-15T12:05:00.000Z" } else { SLABS_READ_AT };
-        return Some(Json(json!({"items": items, "nextCursor": next, "readAt": read_at})).into_response());
+        let awaiting = query.contains("group=awaiting-form");
+        assert!(awaiting || !query.contains("look="), "only the awaiting list carries a look: {query}");
+        let look = if !awaiting {
+            Value::Null
+        } else if !paged || query.contains(&format!("look={SLABS_LOOK}")) {
+            json!(SLABS_LOOK)
+        } else {
+            Value::Null
+        };
+        return Some(Json(json!({"items": items, "nextCursor": next, "look": look})).into_response());
     }
     if *method != Method::POST {
         return None;
@@ -3246,7 +3255,7 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
     let answer = match path {
         "/tcgplayer/form" => {
             assert!(sent["assertion"].is_null() || sent["assertion"].is_string(), "{sent}");
-            if sent["assertion"] == "raw-except-marked" && sent["seenSince"] != SLABS_READ_AT {
+            if sent["assertion"] == "raw-except-marked" && sent["look"] != SLABS_LOOK {
                 return Some(refusal(StatusCode::CONFLICT, "channel_sku_refused", ""));
             }
             json!({"kind": "saved"})
@@ -3340,8 +3349,10 @@ fn drawn_attempt(html: &str) -> String {
 }
 
 const SKU_REVIEW: &str = "/account/inventory/tcgplayer-listings";
-/// When the fake API read the first page of the listings waiting on the raw cards answer.
-const SLABS_READ_AT: &str = "2026-12-15T12:00:00.000Z";
+/// The look the fake API started with the first page of the listings waiting on the raw cards answer.
+const SLABS_LOOK: &str = "5a1b0c3d-0e4f-4a6b-8c7d-9e0f1a2b3c4d";
+/// A look the fake API never issued to this reviewer, such as another manager's.
+const OTHER_LOOK: &str = "0f9e8d7c-6b5a-4c3d-9e1f-2a3b4c5d6e7f";
 
 #[tokio::test]
 async fn tcgplayer_listing_review_asks_one_raw_cards_question_and_keeps_held_listings_behind_a_link() {
@@ -3401,7 +3412,7 @@ async fn tcgplayer_listing_review_lets_a_slab_seller_mark_slabs_and_confirm_the_
     // A second page is unseen: "the rest are raw" is not offered until the seller has looked at it.
     assert!(!html.contains(r#"value="raw-except-marked""#), "{html}");
     assert!(html.contains("slabs=7002001"), "the slab list turns its own page: {html}");
-    let last = format!("{SKU_REVIEW}?slabs=7002001&since={}", SLABS_READ_AT.replace(':', "%3A"));
+    let last = format!("{SKU_REVIEW}?slabs=7002001&look={SLABS_LOOK}");
     let (status, _, html) = pilot.send(get(&last, Some("slab_seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Blastoise ex") && !html.contains("Charizard ex"), "{html}");
@@ -3409,28 +3420,33 @@ async fn tcgplayer_listing_review_lets_a_slab_seller_mark_slabs_and_confirm_the_
     // A later page reached without the first one's look starts again from the top.
     let (_, _, skipped) = pilot.send(get(&format!("{SKU_REVIEW}?slabs=7002001"), Some("slab_seller"))).await;
     assert!(!skipped.contains(r#"value="raw-except-marked""#) && skipped.contains("Start from the first page"), "{skipped}");
+    // So does another reviewer's last-page link: the API keeps no look of this seller's for it, and
+    // the page never carries the look the address brought.
+    let (_, _, theirs) = pilot.send(get(&format!("{SKU_REVIEW}?slabs=7002001&look={OTHER_LOOK}"), Some("slab_seller"))).await;
+    assert!(theirs.contains("Blastoise ex"), "{theirs}");
+    assert!(!theirs.contains(r#"value="raw-except-marked""#) && theirs.contains("Start from the first page"), "{theirs}");
+    assert!(!theirs.contains(OTHER_LOOK), "{theirs}");
     // The held disclosure opens while marking, and each list keeps its own page.
-    let both = format!("{SKU_REVIEW}?show=held&held=7003003&slabs=7002001&since={}", SLABS_READ_AT.replace(':', "%3A"));
+    let both = format!("{SKU_REVIEW}?show=held&held=7003003&slabs=7002001&look={SLABS_LOOK}");
     let (_, _, held) = pilot.send(get(&both, Some("slab_seller"))).await;
     for text in ["Mark your graded slabs", "Blastoise ex", "Listings we can"] {
         assert!(held.contains(text), "{text}: {held}");
     }
-    // The confirmation says when the seller began looking; a new form answer starts every list again.
-    let body =
-        format!("intent=form&assertion=raw-except-marked&revision=4&slabs=7002001&since={}", SLABS_READ_AT.replace(':', "%3A"));
+    // The confirmation names the seller's look; a new form answer starts every list again.
+    let body = format!("intent=form&assertion=raw-except-marked&revision=4&slabs=7002001&look={SLABS_LOOK}");
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "slab_seller", &body, true)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Saved.") && page.contains("Charizard ex"), "{page}");
-    let stale = "intent=form&assertion=raw-except-marked&revision=4&since=2026-12-15T11%3A00%3A00.000Z";
-    let (status, _, page) = pilot.send(post(SKU_REVIEW, "slab_seller", stale, false)).await;
+    let stale = format!("intent=form&assertion=raw-except-marked&revision=4&look={OTHER_LOOK}");
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "slab_seller", &stale, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
     assert!(page.contains("check the list again"), "{page}");
     let sent: Vec<Value> = pilot.writes().iter().map(|c| serde_json::from_str(&c.body).unwrap()).collect();
     assert_eq!(
         sent,
         vec![
-            json!({"assertion": "raw-except-marked", "revision": 4, "seenSince": SLABS_READ_AT}),
-            json!({"assertion": "raw-except-marked", "revision": 4, "seenSince": "2026-12-15T11:00:00.000Z"}),
+            json!({"assertion": "raw-except-marked", "revision": 4, "look": SLABS_LOOK}),
+            json!({"assertion": "raw-except-marked", "revision": 4, "look": OTHER_LOOK}),
         ]
     );
 }
@@ -3472,11 +3488,11 @@ async fn tcgplayer_listing_answers_send_the_read_revision_and_draw_the_review_ag
         vec![
             (
                 "/api/inventory/channel-skus/tcgplayer/form".to_owned(),
-                json!({"assertion": "all-raw", "revision": 4, "seenSince": null})
+                json!({"assertion": "all-raw", "revision": 4, "look": null})
             ),
             (
                 "/api/inventory/channel-skus/tcgplayer/form".to_owned(),
-                json!({"assertion": "all-raw", "revision": 4, "seenSince": null})
+                json!({"assertion": "all-raw", "revision": 4, "look": null})
             ),
             ("/api/inventory/channel-skus/tcgplayer/7001001/answer".to_owned(), json!({"optionId": "opt_holo", "revision": 3})),
             ("/api/inventory/channel-skus/tcgplayer/7001002/ignore".to_owned(), json!({"ignored": true, "revision": 99})),
