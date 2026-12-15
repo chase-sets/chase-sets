@@ -35,6 +35,7 @@ describe("seller market evidence admission rules", () => {
   it("dates each product by its older successful read, never by another product or a failed page", () => {
     const [first, second] = JSON.parse(evidenceBatch(request)).products as [SecondaryProduct, SecondaryProduct];
     const earlier = { ...first.sales, responseObservedAt: issuedAt };
+    expect(marketProductChecks([{ ...first, sales: { ...first.sales, status: "unavailable" } }], now)).toEqual({});
     for (const failed of [
       { ...second.listings, status: "unavailable" as const },
       { ...second.listings, responseObservedAt: null },

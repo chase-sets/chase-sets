@@ -10144,6 +10144,8 @@ pub struct MarketCoverage {
     pub window_hours: u32,
     pub total: u32,
     pub fresh: u32,
+    pub not_checked: u32,
+    pub unmatched: u32,
     pub latest_minutes: Option<u32>,
 }
 

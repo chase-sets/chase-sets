@@ -43,7 +43,9 @@ export function registerMarketCoverageTests() {
           verificationCandidate: null,
         });
       if (req.url === path + "/market-coverage")
-        return failed ? json({}, 503) : json({ total: 128, fresh: 104, latestMinutes: 17, windowHours: 24 });
+        return failed
+          ? json({}, 503)
+          : json({ total: 128, fresh: 104, notChecked: 24, unmatched: 7, latestMinutes: 17, windowHours: 24 });
       return json({}, 404);
     });
     await withLocalMarketplace(page, api, async (origin) => {
@@ -54,6 +56,8 @@ export function registerMarketCoverageTests() {
       await expect(age).toBeHidden();
       await summary.click();
       await expect(age).toBeVisible();
+      await expect(page.getByText("Not checked in the last 24 hours: 24.")).toBeVisible();
+      await expect(page.getByText("Not matched to TCGplayer yet: 7.")).toBeVisible();
       await expect(page.getByText(/every language or printing/)).toBeVisible();
       const screenshot = info.outputPath("market-coverage.png");
       await page.screenshot({ path: screenshot });

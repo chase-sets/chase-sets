@@ -24,10 +24,17 @@ describe("seller market coverage", () => {
   it("does not cache account counts or turn an unknown connection into zero products", async () => {
     query.mockResolvedValueOnce({ rows: [] });
     expect((await read()).status).toBe(404);
-    query.mockResolvedValueOnce({ rows: [{ total: 6, fresh: 0, latest: null }] });
+    query.mockResolvedValueOnce({ rows: [{ total: 6, fresh: 0, unmatched: 2, latest: null }] });
     const result = await read();
     expect(result.headers.get("cache-control")).toBe("no-store");
-    expect(await result.json()).toEqual({ total: 6, fresh: 0, latestMinutes: null, windowHours: 24 });
+    expect(await result.json()).toEqual({
+      total: 6,
+      fresh: 0,
+      notChecked: 6,
+      unmatched: 2,
+      latestMinutes: null,
+      windowHours: 24,
+    });
     expect(query).toHaveBeenLastCalledWith(expect.any(String), ["seller", "own", expect.any(Date), expect.any(Date)]);
   });
 });

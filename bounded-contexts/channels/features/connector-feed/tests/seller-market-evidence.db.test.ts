@@ -296,9 +296,17 @@ describeDb("seller market evidence admission", () => {
 
   it("counts distinct in-stock products with checks admitted on this connection for the last day only", async () => {
     const coverage = (at = new Date()) => readMarketCoverage(h.db, target.accountId, target.connectionId, at);
-    expect(await coverage()).toEqual({ total: 0, fresh: 0, latestMinutes: null, windowHours: 24 });
+    expect(await coverage()).toEqual({
+      total: 0,
+      fresh: 0,
+      notChecked: 0,
+      unmatched: 0,
+      latestMinutes: null,
+      windowHours: 24,
+    });
     await stock("cat_evidence_a", 101, [1011, 1012], 7);
     await stock("cat_evidence_b", 202, [2021], 0);
+    await stock("cat_without_sku", 303, []);
     await h.db.query(
       `INSERT INTO channels_inventory_item_facts (item_id,account_id,catalog_item_id,total_quantity,updated_at,item_stream_version)
        VALUES ('copy',$1,'cat_evidence_a',1,now(),1), ('unlinked',$1,'cat_other',2,now(),1),
@@ -306,20 +314,25 @@ describeDb("seller market evidence admission", () => {
       [target.accountId],
     );
     const request = await issue();
-    expect(await coverage()).toEqual({ total: 2, fresh: 0, latestMinutes: null, windowHours: 24 });
+    const none = { total: 3, fresh: 0, notChecked: 3, unmatched: 2, latestMinutes: null, windowHours: 24 };
+    expect(await coverage()).toEqual(none);
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
-    expect(await coverage(minutes(17))).toEqual({ total: 2, fresh: 1, latestMinutes: 17, windowHours: 24 });
-    expect(await coverage(minutes(1440))).toEqual({ total: 2, fresh: 0, latestMinutes: 1440, windowHours: 24 });
+    expect(await coverage(minutes(17))).toEqual({ ...none, fresh: 1, notChecked: 2, latestMinutes: 17 });
+    expect(await coverage(minutes(1440))).toEqual({ ...none, latestMinutes: 1440 });
+    const {
+      rows: [row],
+    } = await h.db.query<{ expires_at: Date }>(
+      "SELECT expires_at FROM channel_seller_market_evidence_requests WHERE request_id=$1",
+      [request.requestId],
+    );
+    const cutoff = row.expires_at.getTime() + 7 * 86_400_000;
+    expect((await coverage(new Date(cutoff)))?.latestMinutes).not.toBeNull();
+    expect(await coverage(new Date(cutoff + 1))).toEqual(none);
     expect(await readMarketCoverage(h.db, "another-seller", target.connectionId, new Date())).toBeNull();
     const other = await h.connection("other-connection");
-    expect(await readMarketCoverage(h.db, target.accountId, other.connectionId, new Date())).toEqual({
-      total: 2,
-      fresh: 0,
-      latestMinutes: null,
-      windowHours: 24,
-    });
+    expect(await readMarketCoverage(h.db, target.accountId, other.connectionId, new Date())).toEqual(none);
     await h.db.query("DELETE FROM channels_external_catalog_item_reference_facts WHERE external_key='product:101'");
-    expect(await coverage()).toEqual({ total: 2, fresh: 0, latestMinutes: null, windowHours: 24 });
+    expect(await coverage()).toEqual({ ...none, unmatched: 3 });
   });
 
   it("issues requests from the claim for in-stock linked products, rotating and pacing them", async () => {
