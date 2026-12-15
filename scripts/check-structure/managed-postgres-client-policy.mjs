@@ -291,11 +291,11 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "5d6902b749229ff6d46b7e70046f04d371daf329b7ca2b2fc70a53e197a8498b",
+  manifest: "64d6baf078456f66e724f9df354bd59dedbe134844714dfad7565a05378b04d6",
   consumers: {
-    "src/bin/discovery-projections.rs": "1e54af0d2c4ee76032bed1230877b57138955a7f85bd061bf78b394c669752a2",
-    "src/projections/config.rs": "82e92bab57535a0cb1610bb6ca3c389da628f3c9725830d8bfee3b692bc2938f",
-    "src/projections/tests.rs": "6ff95c848eddec3ae79a98a2d360393d4d14911ac195c8159f7c2f72003dafb6",
+    "src/bin/discovery-projections.rs": "6084abea81cdabccc96d2eca0d6dd2975c65f7e1a694a3d955287ab2b8a4207c",
+    "src/projections/config.rs": "99fff0f069fce59cf80e5aa22c6124001d0dd861a5517056682615bc0de84520",
+    "src/projections/tests.rs": "1f9629be2ccd774907b5476523d08cbe64eb27a1720302ca229ff9316543ca5e",
   },
 };
 const searchWriter = {
@@ -408,15 +408,20 @@ function markRustBindings(files) {
       projectionRunner.dir,
     ]);
     if (searchBound) writers.push(searchWriter);
-    if (boundWriter(pickerWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(pickerWriter);
-    // The host runs both writers, so it binds only when each resolves exactly to its bound writer.
+    const pickerBound = boundWriter(pickerWriter, [
+      /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+      projectionRunner.dir,
+    ]);
+    if (pickerBound) writers.push(pickerWriter);
+    // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&
+      pickerBound &&
       boundWriter(
         categoryHost,
         [/^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir],
         [/^chase-sets-discovery-search-runner = \{ path = "([^"]+)"/mu, searchWriter.dir],
+        [/^chase-sets-discovery-saved-list-picker-runner = \{ path = "([^"]+)"/mu, pickerWriter.dir],
         [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
       )
     )
