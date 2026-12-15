@@ -284,22 +284,3 @@ export function Accordion({
     </AccordionPrimitive.Root>
   );
 }
-
-export interface PanelSectionAccordionProps extends Omit<AccordionProps, "variant" | "edge"> {
-  edge?: AccordionSectionEdge;
-}
-
-export function PanelSectionAccordion({
-  edge = "card",
-  anchorActiveItemToScrollEnd,
-  ...props
-}: PanelSectionAccordionProps) {
-  return (
-    <Accordion
-      {...props}
-      variant="sectionList"
-      edge={edge}
-      anchorActiveItemToScrollEnd={anchorActiveItemToScrollEnd ?? edge === "panel"}
-    />
-  );
-}

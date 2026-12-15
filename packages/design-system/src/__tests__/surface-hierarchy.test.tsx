@@ -1138,7 +1138,6 @@ describe("composed Card intent", () => {
       AdminResourceDetailPage: "tinted",
       ProductCard: "elevated",
       CategoryTile: "elevated",
-      FeatureCard: "elevated",
       TokenSwatch: "tinted",
     };
     const roots = productionCardEmitters().roots;

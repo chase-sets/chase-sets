@@ -330,7 +330,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const anchors = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37, "db"],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 236, "db"],
-      ["infrastructure/event-core-postgres/types.ts", 57, "client"],
+      ["infrastructure/event-core-postgres/types.ts", 59, "client"],
       [
         "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-verification.ts",
         190,
@@ -373,7 +373,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     for (const file of files.slice(0, -1)) {
       expect(result.modules.find((module) => module.file === file)?.outcome, file).toBe("sql-executing");
     }
-    expect(callAt(result, "infrastructure/event-core-postgres/pool.ts", 331)).toMatchObject({
+    expect(callAt(result, "infrastructure/event-core-postgres/pool.ts", 334)).toMatchObject({
       receiver: "client",
       outcome: "not-sql",
     });
@@ -458,7 +458,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       [fixtureFile, 85, "unprovable-form"],
       [fixtureFile, 90, "not-sql"],
       [fixtureFile, 94, "not-sql"],
-      ["infrastructure/event-core-postgres/pool.ts", 331, "not-sql"],
+      ["infrastructure/event-core-postgres/pool.ts", 334, "not-sql"],
     ];
     for (const [file, line, outcome] of expectations) {
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe(outcome);

@@ -1,4 +1,8 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import { rowLeaseTableSql } from "@chase-sets/event-core-postgres/row-lease";
+
+/** One row lease per notification admits a single consumer through its remote revocation work. */
+export const ebayDeletionConsumerLeaseTable = "channels_ebay_account_deletion_leases";
 
 const statements = [
   `CREATE TABLE IF NOT EXISTS channels_ebay_account_deletion_completions (
@@ -33,7 +37,8 @@ const statements = [
   `ALTER TABLE channels_ebay_seller_bindings VALIDATE CONSTRAINT channels_ebay_seller_identity_custody`,
 ];
 
-export const ebayDeletionConsumerSchemaSql = statements.join(";\n") + ";";
+export const ebayDeletionConsumerSchemaSql =
+  [...statements, rowLeaseTableSql(ebayDeletionConsumerLeaseTable)].join(";\n") + ";";
 export const ebayDeletionConsumerSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261116_channels_ebay_account_deletion_consumer",

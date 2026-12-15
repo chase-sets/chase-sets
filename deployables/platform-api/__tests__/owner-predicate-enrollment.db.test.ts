@@ -5,6 +5,7 @@ import {
   bootstrapContextDatabase,
   createProjectionAwarePool,
   runInProjectionDbContext,
+  withProjectionTransaction,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -522,7 +523,7 @@ describeDb("own predicate writer enrollment with Pricing projection delivery hel
     // Model a reconciliation writer working inside an enclosing projection transaction.
     const projectedOwner = createProjectionAwarePool(pools.catalog);
     await expect(
-      withPgTransaction(pools.catalog, (db) =>
+      withProjectionTransaction(pools.catalog, undefined, (db) =>
         runInProjectionDbContext(db, async () => {
           const first = await f.categoryRequest("POST", consumer, projectedOwner);
           expect(first.ok).toBe(false);

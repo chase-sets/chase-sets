@@ -17,10 +17,11 @@ browser suites when selected by change scope. The separate
 
 ## Owner
 
-Todd Skelton owns the pilot. Its work runs in a dedicated Codex task (the "Corten pilot" thread)
-alongside the Corten framework's own task, not through the delivery loop. Lanes do not pick up
-pilot work. If a delivery change makes a pilot check fail, note it on the PR and coordinate the
-fix with the pilot task. Where a problem goes:
+Todd Skelton owns the pilot. The Corten port task owns its shared and deploy pieces; product lanes may
+change its screens in their own PRs, with the port task as reviewer ([AGENTS.md](AGENTS.md) lists
+what stays with the port task).
+If a change elsewhere makes a pilot check fail, note it on the PR and coordinate the fix with the
+port task. Where a problem goes:
 
 1. Corten lacks something another app would also hit: an issue in
    [corten-run/corten](https://github.com/corten-run/corten/issues), one gap per issue, with the
@@ -232,10 +233,11 @@ node scripts/measure.mjs screen=<screen> marketplace=http://localhost:7753 pilot
 
 `corten check` needs TypeScript on the `PATH` to type-check the apps' scripts (CI puts the repo's
 `node_modules/.bin` there). The root `.dockerignore` keeps the pilot out of the platform image, and a `deployables/*/Dockerfile`
-would make every pilot PR build and preview the platform. The admin app has its own image instead,
-`Dockerfile.corten-admin` at the repository root with its own `Dockerfile.corten-admin.dockerignore`,
-which staging runs as the Helm component `admin-corten`. That deploy plumbing belongs to the delivery
-loop ([#11327 [infrastructure] Deploy the Corten admin app to staging next to admin-web](https://github.com/chase-sets/chase-sets/issues/11327)). Each app writes one line per request on standard output through Corten's access log (`App::access_log`): an `INFO` event with target `corten::access` and its method, path without the query, route, status, bytes and duration.
+would make every pilot PR build and preview the platform. Each app has its own image instead,
+`Dockerfile.corten-<app>` at the repository root with its own `Dockerfile.corten-<app>.dockerignore`,
+which staging and production run as the Helm components `admin-corten`, `marketplace-corten` and
+`public-corten`. Changes to that deploy plumbing are coordinated with the Corten port task (it
+started with [#11327 [infrastructure] Deploy the Corten admin app to staging next to admin-web](https://github.com/chase-sets/chase-sets/issues/11327)). Each app writes one line per request on standard output through Corten's access log (`App::access_log`): an `INFO` event with target `corten::access` and its method, path without the query, route, status, bytes and duration.
 
 | Variable | Default | |
 |---|---|---|

@@ -5,12 +5,15 @@ in front of the platform API: `admin/`, `marketplace/` and `public/` (each scree
 with its own stylesheet and the caller its routes module names) and `platform/`, the library they
 share.
 
-Owner: Todd Skelton. These apps serve production. Product lanes build their screens here in their
-own PRs, alongside the API they read. The Corten port task owns the shared pieces: the Corten pin
-in `Cargo.toml`, `workarounds/`, behavior in `platform/` (auth, session, frame, API client),
-the `Dockerfile.corten-*` images and the `*-corten` deploy wiring; coordinate with it before
-changing those. Platform PR's Corten Pilot Check is required when selected by
-`scripts/change-scope.mjs`; the separate `corten-pilot.yml` workflow is advisory.
+Owner: Todd Skelton. These apps serve production. The Corten port task owns the pilot's shared and deploy pieces. Product lanes may
+change its screens, such as the marketplace seller routes, in their own PRs by the rules below,
+with the port task as a reviewer. Coordinate with the port task before changing the Corten pin or
+`Cargo.lock`, the `Dockerfile.corten-*` images or the root `.dockerignore`, `workarounds/`,
+anything in `platform/` that other screens depend on, `route_parity.rs`, the deploy and Helm
+wiring, or the kept browser spec lists in the staging advisory workflow. Platform PR's Corten
+Pilot Check is required when selected by `scripts/change-scope.mjs`; the separate
+`corten-pilot.yml` workflow is advisory. A lane whose change elsewhere makes either check fail
+notes it on its PR and coordinates the fix with the port task.
 
 Staging and production serve the `admin-corten`, `marketplace-corten` and `public-corten` workloads
 from separate `Dockerfile.corten-*` images. The root `.dockerignore` excludes the pilot from the

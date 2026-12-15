@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { type BcApiModule, type BcSchemaMigrationClient } from "@chase-sets/bounded-context-module";
 import {
   bootstrapContextDatabase,
+  createProjectionAwarePool,
   drainContextRuntime,
   rebuildContextProjectionGroup,
   getProjectionGroup,
@@ -103,7 +104,7 @@ describeDb("Inventory retained-checkpoint read-model recovery", () => {
 
   function mount(oldLedger = false) {
     services = inventoryModule.createServices(pools.inventory, {});
-    const catalogServices = catalogModule.createServices(pools.catalog, {});
+    const catalogServices = catalogModule.createServices(createProjectionAwarePool(pools.catalog), {});
     const mountedContexts: readonly MountedContextRuntimeEntry[] = [
       {
         contextName: "catalog",
