@@ -251,7 +251,7 @@ pub mod url {
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
-        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, SaleShipment, SaleShipments,
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -1696,6 +1696,13 @@ pub mod url {
         /// Select ready orders and update a pick list without changing packing or stock.
         #[route("/account/sales/shipments/pick-list", get = crate::picks::page, post = crate::picks::preview)]
         pub struct PickList;
+
+        /// Review and buy USPS labels for selected ready orders as one batch, and follow a batch's
+        /// progress (`batch` is its confirmation's attempt).
+        #[route("/account/sales/shipments/postage", get = crate::postage::page, post = crate::postage::act)]
+        pub struct Postage<'a> {
+            pub batch: Option<&'a str>,
+        }
 
         /// The command center (see `command_center`); its actions post to it.
         #[derive(Clone, Debug, Default)]

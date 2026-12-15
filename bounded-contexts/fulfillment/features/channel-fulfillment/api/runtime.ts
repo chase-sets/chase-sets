@@ -5,13 +5,49 @@ import { buildChannelObservationHandlers } from "../integrations/observations";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelPickPorts } from "./pick-contract";
-import { createChannelPickReader } from "../read-model/pick-orders";
 import { createPickSession } from "./pick-session";
+import {
+  createChannelPickReader,
+  readReadyChannelRecords,
+  unfinishedPostageBatches,
+  visibleChannelRecords,
+} from "../read-model/pick-orders";
+import { readyQueue } from "../read-model/pick-queue";
+import type { PostageLabelProvider } from "@chase-sets/postage-labels";
+import {
+  claimAmbiguousPostageOperation,
+  claimPostageOperationForFinalization,
+  claimReservedPostageOperation,
+  expireInvokingPostageOperation,
+  findActivePostagePurchases,
+  findPostageOperationsByDigests,
+  releasePostageOperationClaim,
+  reservePostageOperation,
+  transitionPostageOperation,
+} from "../../shipments/read-model/postage-operation-authority";
+import { createChannelPostage, type PostageOperations } from "./postage";
+import { createTestModeLabelFunding, type ChannelLabelFunding } from "./postage-contract";
+
+function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
+  const subjectKind = "channel-fulfillment-record" as const;
+  return {
+    reserve: (input) => reservePostageOperation(pool, input),
+    claimReserved: (operation) => claimReservedPostageOperation(pool, operation),
+    claimFinalization: (operation) => claimPostageOperationForFinalization(pool, operation),
+    claimAmbiguous: (operation) => claimAmbiguousPostageOperation(pool, operation),
+    release: (claim) => releasePostageOperationClaim(pool, claim),
+    transition: (input) => transitionPostageOperation(pool, input),
+    expireInvoking: (operationId, tenantId) => expireInvokingPostageOperation(pool, operationId, tenantId),
+    byDigests: (input) => findPostageOperationsByDigests(pool, { ...input, subjectKind }),
+    active: (input) => findActivePostagePurchases(pool, { ...input, subjectKind }),
+  };
+}
 
 export function createChannelFulfillmentRuntime(
   pool: PgTransactionalPool,
   store: PostgresEventStore,
-  ports?: Partial<ChannelPackagePlanPorts & ChannelPickPorts>,
+  ports?: Partial<ChannelPackagePlanPorts & ChannelPickPorts> &
+    Readonly<{ postageLabelProvider?: PostageLabelProvider; channelLabelFunding?: ChannelLabelFunding }>,
 ) {
   const observationHandlers = buildChannelObservationHandlers(
     store,
@@ -25,9 +61,21 @@ export function createChannelFulfillmentRuntime(
       }),
     ports,
   );
+  const provider = ports?.postageLabelProvider;
   const reader = createChannelPickReader(pool, store, ports ?? {});
   return {
     picks: { ...reader, session: createPickSession(pool, store, reader) },
+    postage: createChannelPostage({
+      store,
+      records: async (access, recordIds) =>
+        (await readReadyChannelRecords(pool, store, ports ?? {}, access, recordIds)) ?? [],
+      visible: (access, recordIds) => visibleChannelRecords(pool, store, access, recordIds),
+      unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
+      queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
+      operations: postgresPostageOperations(pool),
+      provider,
+      funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),
+    }),
     observationHandlers,
     projector: createProjectionHandlerSet({
       projectionName: "fulfillment-channel-record-projection",

@@ -1,0 +1,507 @@
+import { createHash } from "node:crypto";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  readTcgplayerSkuFacts,
+  type TcgplayerSkuFacts,
+  type TcgplayerSkuObservation,
+} from "@chase-sets/tcgplayer-market-observations/sku-facts";
+import { InventoryDomainError } from "../../../support/runtime-support/common";
+import type { InventoryCatalogItemServices } from "../../inventory-items/integrations/catalog/runtime";
+import type {
+  InventoryProductOption,
+  InventorySelectedOptionEntry,
+} from "../../inventory-items/integrations/catalog/versioning";
+import {
+  resolveChannelSku,
+  type ChannelSkuCatalogTarget,
+  type ChannelSkuFormAssertion,
+  type ChannelSkuResolution,
+} from "../domain/resolution";
+import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
+import {
+  claimDueChannelSkuLinks,
+  countChannelSkuLinks,
+  deferChannelSkuLink,
+  holdsGradedChannelSkuUnit,
+  listChannelSkuLinks,
+  openChannelSkuLinks,
+  readChannelSkuFormAssertion,
+  readChannelSkuLink,
+  readMatchedChannelSkuLinks,
+  setChannelSkuFormAssertion,
+  setChannelSkuLinkIgnored,
+  writeChannelSkuResolution,
+  writeChannelSkuResolutionUnderAssertion,
+  type ChannelSkuLinkCounts,
+  type ChannelSkuLinkRow,
+  type ChannelSkuLinkWrite,
+  type ChannelSkuListing,
+} from "../read-model/store";
+
+export type { ChannelSkuListing } from "../read-model/store";
+
+type CatalogReads = Pick<
+  InventoryCatalogItemServices,
+  "getCatalogItem" | "getExternalProductReference" | "getExternalCatalogItemReference"
+>;
+export type InventoryChannelSkuLinkDeps = Readonly<{
+  db: PgTransactionalPool;
+  catalogItems: CatalogReads;
+  now?: () => string;
+}>;
+
+/** What the connector reports for one claimed SKU; `incomplete` covers throttles, lost sessions and timeouts. */
+export type ChannelSkuEnrichmentOutcome = TcgplayerSkuObservation | Readonly<{ kind: "incomplete" }>;
+/** `claim` is echoed from the work item; a result for an older claim of the SKU is stale. */
+export type ChannelSkuEnrichmentResult = Readonly<{
+  skuId: string;
+  evidenceDigest: string;
+  claim: number;
+  outcome: ChannelSkuEnrichmentOutcome;
+}>;
+export type ChannelSkuEnrichmentWork = Readonly<{
+  skuId: string;
+  evidenceDigest: string;
+  claim: number;
+  productLine: string;
+  setName: string;
+}>;
+
+export type ChannelSkuReviewAction =
+  | Readonly<{
+      kind: "choose-option";
+      dimensionId: string;
+      dimensionName: string;
+      options: readonly Readonly<{ optionId: string; label: string }>[];
+    }>
+  | Readonly<{ kind: "ignore" }>
+  | Readonly<{ kind: "include-again" }>;
+export type ChannelSkuReviewItem = Readonly<{
+  skuId: string;
+  revision: number;
+  listing: ChannelSkuListing;
+  reason: ChannelSkuHeldReason;
+  action: ChannelSkuReviewAction;
+}>;
+/** `all-set` means nothing needs the seller; excluded SKUs may still be counted. */
+export type ChannelSkuReviewStatus = "nothing-yet" | "matching" | "needs-you" | "all-set";
+/**
+ * The seller's one account-level answer about form. `awaiting` SKUs are held on it as a single
+ * question, never one per SKU; `assertion` is null when unanswered or revoked.
+ */
+export type ChannelSkuFormStatement = Readonly<{
+  assertion: ChannelSkuFormAssertion | null;
+  assertedAt: string | null;
+  revision: number;
+  awaiting: number;
+}>;
+export type ChannelSkuReview = Readonly<{
+  status: ChannelSkuReviewStatus;
+  counts: ChannelSkuLinkCounts;
+  form: ChannelSkuFormStatement;
+  needsYou: Readonly<{ items: readonly ChannelSkuReviewItem[]; nextCursor: string | null }>;
+}>;
+const formAssertions = new Set<string>(["all-raw", "some-graded", "raw-except-marked"]);
+
+const SKU_ID = /^[1-9]\d{0,15}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+const MAX_LISTED = 100_000;
+const OPEN_CHUNK = 5_000;
+const MAX_CLAIM = 500;
+const MAX_PAGE = 100;
+const RETRY_BASE_SECONDS = 60;
+const RETRY_CEILING_SECONDS = 6 * 60 * 60;
+const listingFields = ["productLine", "setName", "productName", "number", "condition"] as const;
+
+function invalid(message: string): never {
+  throw new InventoryDomainError(message);
+}
+
+function listingValue(value: unknown): string {
+  if (typeof value !== "string" || value.length > 256) invalid("Channel SKU listing evidence is invalid.");
+  return value.trim();
+}
+
+/** Row evidence only describes the listing to the seller and fingerprints change; it never links a Product. */
+export function channelSkuEvidenceDigest(listing: ChannelSkuListing): string {
+  return createHash("sha256")
+    .update(JSON.stringify(listingFields.map((field) => listing[field])), "utf8")
+    .digest("hex");
+}
+
+export function channelSkuRetryDelaySeconds(attempts: number): number {
+  const exponent = Math.min(Math.max(attempts - 1, 0), 16);
+  return Math.min(RETRY_BASE_SECONDS * 2 ** exponent, RETRY_CEILING_SECONDS);
+}
+
+/** Only a Catalog label is shown to a seller; an option without one cannot be offered as a choice. */
+function sellerOptions(options: readonly InventoryProductOption[]) {
+  return options.flatMap((option) => {
+    const label = typeof option.label === "string" ? option.label.trim() : "";
+    return label ? [{ optionId: option.optionId, label }] : [];
+  });
+}
+
+function writeFor(facts: TcgplayerSkuFacts, resolution: ChannelSkuResolution): ChannelSkuLinkWrite {
+  if (resolution.kind === "matched") {
+    return {
+      state: "matched",
+      facts,
+      catalogItemId: resolution.catalogItemId,
+      productId: resolution.productId,
+      selectedOptions: resolution.selectedOptions,
+      formEvidence: resolution.formEvidence,
+    };
+  }
+  if (resolution.kind === "needs-you") {
+    return {
+      state: "needs-you",
+      facts,
+      reason: resolution.question,
+      catalogItemId: resolution.catalogItemId,
+      dimensionId: resolution.dimensionId,
+      questionOptions: resolution.optionIds,
+      selectedOptions: resolution.selectedOptions,
+      rawCandidate: resolution.rawCandidate,
+    };
+  }
+  return { state: "excluded", facts, reason: resolution.reason };
+}
+
+export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLinkDeps) {
+  const now = deps.now ?? (() => new Date().toISOString());
+
+  async function catalogTarget(facts: TcgplayerSkuFacts): Promise<ChannelSkuCatalogTarget | null> {
+    const exact = await deps.catalogItems.getExternalProductReference("tcgplayer", `sku:${facts.skuId}`);
+    const product = await deps.catalogItems.getExternalCatalogItemReference("tcgplayer", `product:${facts.productId}`);
+    const catalogItemId = exact?.catalog_item_id ?? product?.catalog_item_id;
+    if (!catalogItemId) return null;
+    const item = await deps.catalogItems.getCatalogItem(catalogItemId);
+    if (!item) return null;
+    return {
+      catalogItemId: item.catalog_item_id,
+      status: item.status,
+      languageCode: item.language_code,
+      productSchema: item.product_schema,
+      exactSelection: exact ? exact.selected_options : null,
+      productReferenceCatalogItemId: product?.catalog_item_id ?? null,
+    };
+  }
+
+  /**
+   * Resolves against the seller's form statement and writes while holding it, so a statement
+   * changed in between is never applied over; the SKU is then resolved again against the new one.
+   * Each attempt reads the statement before graded stock, and a raw match is rechecked against
+   * graded stock under the statement lock before it is written, so graded stock that arrives while
+   * the SKU is being resolved is never matched as raw.
+   */
+  async function resolveAndWrite(
+    row: ChannelSkuLinkRow,
+    facts: TcgplayerSkuFacts,
+    fence: Readonly<
+      { sellerSelection: readonly InventorySelectedOptionEntry[]; markSlab: boolean } | { claimGeneration: number }
+    >,
+  ) {
+    const sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : [];
+    const sellerMarkedSlab = row.sellerMarkedSlab || ("markSlab" in fence && fence.markSlab);
+    const target = await catalogTarget(facts);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const statement = await readChannelSkuFormAssertion(deps.db, row.accountId);
+      const graded = target
+        ? await holdsGradedChannelSkuUnit(deps.db, { accountId: row.accountId, catalogItemId: target.catalogItemId })
+        : false;
+      const resolution = resolveChannelSku(facts, target, sellerSelection, {
+        assertion: statement.assertion,
+        assertedAt: statement.assertedAt,
+        holdsGradedUnit: graded,
+        sellerMarkedSlab,
+      });
+      const written = await writeChannelSkuResolutionUnderAssertion(deps.db, {
+        accountId: row.accountId,
+        skuId: row.skuId,
+        revision: row.revision,
+        write: writeFor(facts, resolution),
+        ...fence,
+        assertionRevision: statement.revision,
+        now: now(),
+      });
+      if (written === "written") return resolution;
+      if (written === "stale") return null;
+    }
+    return null;
+  }
+
+  async function reviewItem(row: ChannelSkuLinkRow): Promise<ChannelSkuReviewItem> {
+    const base = { skuId: row.skuId, revision: row.revision, listing: row.listing };
+    if (row.ignored) return { ...base, reason: "ignored", action: { kind: "include-again" } };
+    if (row.state === "needs-you" && row.catalogItemId && row.dimensionId) {
+      const item = await deps.catalogItems.getCatalogItem(row.catalogItemId);
+      const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
+      // Only the options the facts still allow are offered, in Catalog order.
+      const options = dimension
+        ? sellerOptions(dimension.allowedOptions.filter((option) => row.questionOptions.includes(option.optionId)))
+        : [];
+      if (dimension && dimension.dimensionName.trim() && options.length > 0) {
+        return {
+          ...base,
+          reason: channelSkuHeldReason(row.reason, "choose-details"),
+          action: {
+            kind: "choose-option",
+            dimensionId: dimension.dimensionId,
+            dimensionName: dimension.dimensionName.trim(),
+            options,
+          },
+        };
+      }
+      return { ...base, reason: "not-in-catalog", action: { kind: "ignore" } };
+    }
+    return { ...base, reason: channelSkuHeldReason(row.reason, "not-in-catalog"), action: { kind: "ignore" } };
+  }
+
+  async function readReviewItems(
+    input: Readonly<{
+      accountId: string;
+      group: "needs-you" | "awaiting-form" | "excluded";
+      cursor?: string | null;
+      limit?: number;
+    }>,
+  ) {
+    const limit = Math.min(Math.max(Math.trunc(input.limit ?? 20), 1), MAX_PAGE);
+    const after = input.cursor ?? null;
+    if (after !== null && !SKU_ID.test(after)) invalid("Channel SKU review cursor is invalid.");
+    const rows = await listChannelSkuLinks(deps.db, { accountId: input.accountId, group: input.group, after, limit });
+    const items = await Promise.all(rows.map(reviewItem));
+    return { items, nextCursor: rows.length === limit ? rows[rows.length - 1]!.skuId : null };
+  }
+
+  return {
+    /**
+     * Records the SKUs a channel export listed. New SKUs and SKUs whose row evidence changed are
+     * opened for matching; unchanged ones keep their link, so each is enriched once.
+     */
+    async noteListedSkus(
+      input: Readonly<{
+        accountId: string;
+        connectionId: string;
+        listings: readonly Readonly<{ skuId: string; listing: ChannelSkuListing }>[];
+      }>,
+    ): Promise<Readonly<{ opened: number }>> {
+      if (!input.accountId || !input.connectionId) invalid("Channel SKU listing scope is required.");
+      if (input.listings.length > MAX_LISTED) invalid("Too many channel SKUs in one listing.");
+      const bySku = new Map<string, { skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>();
+      for (const entry of input.listings) {
+        if (!SKU_ID.test(entry.skuId)) invalid("Channel SKU id is invalid.");
+        const listing = Object.fromEntries(
+          listingFields.map((field) => [field, listingValue(entry.listing[field])]),
+        ) as ChannelSkuListing;
+        const evidenceDigest = channelSkuEvidenceDigest(listing);
+        const previous = bySku.get(entry.skuId);
+        // One export lists a SKU once; two different rows for it are not evidence of either.
+        if (previous && previous.evidenceDigest !== evidenceDigest) invalid("A channel SKU is listed twice.");
+        bySku.set(entry.skuId, { skuId: entry.skuId, evidenceDigest, listing });
+      }
+      const skus = [...bySku.values()];
+      const at = now();
+      let opened = 0;
+      for (let index = 0; index < skus.length; index += OPEN_CHUNK) {
+        opened += await openChannelSkuLinks(deps.db, {
+          accountId: input.accountId,
+          connectionId: input.connectionId,
+          skus: skus.slice(index, index + OPEN_CHUNK),
+          now: at,
+        });
+      }
+      return { opened };
+    },
+
+    /** Due matching work for the account's paired connector; the connector paces its own provider reads. */
+    async claimEnrichmentWork(
+      input: Readonly<{ accountId: string; limit: number; leaseSeconds: number }>,
+    ): Promise<readonly ChannelSkuEnrichmentWork[]> {
+      if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > MAX_CLAIM)
+        invalid("Channel SKU work limit is invalid.");
+      if (!Number.isSafeInteger(input.leaseSeconds) || input.leaseSeconds < 1 || input.leaseSeconds > 86_400)
+        invalid("Channel SKU work lease is invalid.");
+      const at = now();
+      const rows = await claimDueChannelSkuLinks(deps.db, {
+        accountId: input.accountId,
+        limit: input.limit,
+        leaseUntil: new Date(Date.parse(at) + input.leaseSeconds * 1000).toISOString(),
+        now: at,
+      });
+      return rows.map((row) => ({
+        skuId: row.skuId,
+        evidenceDigest: row.evidenceDigest,
+        claim: row.claimGeneration,
+        productLine: row.listing.productLine,
+        setName: row.listing.setName,
+      }));
+    },
+
+    /**
+     * Applies connector outcomes. A result for evidence that has since changed, for a SKU that is no
+     * longer matching, or for a claim that has since been handed out again is stale and changes
+     * nothing; an incomplete or unreadable answer is retried with backoff instead of guessing.
+     */
+    async recordEnrichment(input: Readonly<{ accountId: string; results: readonly ChannelSkuEnrichmentResult[] }>) {
+      const counts = { matched: 0, needsYou: 0, excluded: 0, retrying: 0, stale: 0 };
+      for (const result of input.results) {
+        if (
+          !SKU_ID.test(result.skuId) ||
+          !DIGEST.test(result.evidenceDigest) ||
+          !Number.isSafeInteger(result.claim) ||
+          result.claim < 1
+        ) {
+          counts.stale++;
+          continue;
+        }
+        const row = await readChannelSkuLink(deps.db, { accountId: input.accountId, skuId: result.skuId });
+        if (
+          !row ||
+          row.state !== "matching" ||
+          row.evidenceDigest !== result.evidenceDigest ||
+          row.claimGeneration !== result.claim
+        ) {
+          counts.stale++;
+          continue;
+        }
+        const claimGeneration = result.claim;
+        const outcome = result.outcome;
+        const facts = outcome.kind === "observed" ? readTcgplayerSkuFacts(outcome.facts) : null;
+        if (outcome.kind === "sku-absent") {
+          const written = await writeChannelSkuResolution(deps.db, {
+            accountId: row.accountId,
+            skuId: row.skuId,
+            revision: row.revision,
+            write: { state: "excluded", facts: null, reason: "not-found-on-channel" },
+            claimGeneration,
+            now: now(),
+          });
+          counts[written ? "excluded" : "stale"]++;
+          continue;
+        }
+        if (!facts || facts.skuId !== row.skuId) {
+          const at = now();
+          const deferred = await deferChannelSkuLink(deps.db, {
+            accountId: row.accountId,
+            skuId: row.skuId,
+            revision: row.revision,
+            claimGeneration,
+            retryAt: new Date(Date.parse(at) + channelSkuRetryDelaySeconds(row.attempts) * 1000).toISOString(),
+            now: at,
+          });
+          counts[deferred ? "retrying" : "stale"]++;
+          continue;
+        }
+        const resolution = await resolveAndWrite(row, facts, { claimGeneration });
+        if (!resolution) counts.stale++;
+        else if (resolution.kind === "matched") counts.matched++;
+        else if (resolution.kind === "needs-you") counts.needsYou++;
+        else counts.excluded++;
+      }
+      return counts;
+    },
+
+    /** The seller's one recovery action for a question: pick the option for the dimension asked about. */
+    async answer(input: Readonly<{ accountId: string; skuId: string; revision: number; optionId: string }>) {
+      const row = await readChannelSkuLink(deps.db, { accountId: input.accountId, skuId: input.skuId });
+      if (!row || row.revision !== input.revision) return { kind: "refused", reason: "changed" } as const;
+      if (row.state !== "needs-you" || !row.dimensionId || !row.facts)
+        return { kind: "refused", reason: "not-asked" } as const;
+      const item = row.catalogItemId ? await deps.catalogItems.getCatalogItem(row.catalogItemId) : null;
+      const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
+      if (
+        !row.questionOptions.includes(input.optionId) ||
+        !dimension?.allowedOptions.some((option) => option.optionId === input.optionId)
+      )
+        return { kind: "refused", reason: "option-not-allowed" } as const;
+      const selection = [
+        ...row.sellerSelection.filter((entry) => entry.dimensionId !== row.dimensionId),
+        { dimensionId: row.dimensionId, optionId: input.optionId },
+      ];
+      // Answering a form question with anything but Raw marks the SKU as a slab for good, so changed
+      // listing evidence later asks again instead of defaulting it to raw.
+      const formQuestion = row.reason === "confirm-raw-listings" || row.reason === "choose-form";
+      const chosen = dimension.allowedOptions.find((option) => option.optionId === input.optionId);
+      const markSlab = formQuestion && chosen?.code.trim().toLowerCase() !== "raw";
+      const resolution = await resolveAndWrite(row, row.facts, { sellerSelection: selection, markSlab });
+      if (!resolution) return { kind: "refused", reason: "changed" } as const;
+      return { kind: "answered", state: resolution.kind, revision: row.revision + 1 } as const;
+    },
+
+    async setIgnored(input: Readonly<{ accountId: string; skuId: string; revision: number; ignored: boolean }>) {
+      const written = await setChannelSkuLinkIgnored(deps.db, { ...input, now: now() });
+      return written
+        ? ({ kind: "saved", ignored: input.ignored, revision: input.revision + 1 } as const)
+        : ({ kind: "refused", reason: "changed" } as const);
+    },
+
+    /** Summary first: one status, four counts and the first questions; everything else on demand. */
+    async readReview(input: Readonly<{ accountId: string }>): Promise<ChannelSkuReview> {
+      const counts = await countChannelSkuLinks(deps.db, input.accountId);
+      const statement = await readChannelSkuFormAssertion(deps.db, input.accountId);
+      const total = counts.matched + counts.needsYou + counts.awaitingForm + counts.excluded + counts.matching;
+      const status: ChannelSkuReviewStatus =
+        total === 0
+          ? "nothing-yet"
+          : counts.needsYou + counts.awaitingForm > 0
+            ? "needs-you"
+            : counts.matching > 0
+              ? "matching"
+              : "all-set";
+      const needsYou =
+        counts.needsYou > 0
+          ? await readReviewItems({ accountId: input.accountId, group: "needs-you", limit: 20 })
+          : { items: [], nextCursor: null };
+      return {
+        status,
+        counts,
+        form: {
+          assertion: statement.assertion,
+          assertedAt: statement.assertedAt,
+          revision: statement.revision,
+          awaiting: counts.awaitingForm,
+        },
+        needsYou,
+      };
+    },
+
+    readReviewItems,
+
+    /**
+     * The seller's account-level answer about form, or null to revoke it. `all-raw` is the
+     * default action; `some-graded` keeps SKUs held while the seller marks slabs one by one from
+     * the awaiting list; `raw-except-marked` then confirms the rest are raw.
+     */
+    async setFormAssertion(
+      input: Readonly<{ accountId: string; actorId: string; assertion: string | null; revision: number }>,
+    ) {
+      if (input.assertion !== null && !formAssertions.has(input.assertion))
+        return { kind: "refused", reason: "invalid" } as const;
+      if (!Number.isSafeInteger(input.revision) || input.revision < 0)
+        return { kind: "refused", reason: "invalid" } as const;
+      if (!input.actorId) invalid("A seller is required to answer for their listings.");
+      const result = await setChannelSkuFormAssertion(deps.db, {
+        accountId: input.accountId,
+        assertion: input.assertion as ChannelSkuFormAssertion | null,
+        expectedRevision: input.revision,
+        actorId: input.actorId,
+        now: now(),
+      });
+      return result.kind === "saved" ? result : ({ kind: "refused", reason: "changed" } as const);
+    },
+
+    /** Managed supply reads only matched, un-ignored links; every other SKU is held out. */
+    async readMatchedProducts(input: Readonly<{ accountId: string; skuIds: readonly string[] }>) {
+      const rows = await readMatchedChannelSkuLinks(deps.db, input);
+      return rows.map((row) => ({
+        skuId: row.skuId,
+        catalogItemId: row.catalogItemId!,
+        productId: row.productId!,
+        selectedOptions: row.selectedOptions,
+      }));
+    },
+  };
+}
+
+export type InventoryChannelSkuLinkServices = ReturnType<typeof createInventoryChannelSkuLinkRuntime>;

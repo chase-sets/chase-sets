@@ -748,6 +748,55 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, searchWriterDir + "/" + path);
   });
 
+  const pickerWriterDir = "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner";
+  function pickerWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "../saved-list-picker-projection/Cargo.toml",
+      "../saved-list-picker-projection/src/lib.rs",
+      "Cargo.toml",
+      "examples/picker_projection_runner_parity.rs",
+      "src/envelope.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(pickerWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Saved List picker writer but not a sibling consumer of its session", () => {
+    const files = pickerWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, pickerWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/envelope.rs", "examples/picker_projection_runner_parity.rs"])
+      expect(member(report, pickerWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = pickerWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_saved_list_picker_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["../saved-list-picker-projection/src/lib.rs", "SET title = $2", "SET title = $3"],
+    ["src/lib.rs", "version: 1,", "version: 2,"],
+    ["src/postgres.rs", "(Bind::Int(i), &Type::INT4)", "(Bind::Int(i), _)"],
+    [runnerRelative + "/src/postgres/handler.rs", "SET cursor_id", "SET completed"],
+  ])("refuses the unchanged Saved List picker writer manifest after changing %s: %s", (target, before, after) => {
+    const files = pickerWriterFiles();
+    const path = posix.join(pickerWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/picker_projection_runner_parity.rs"])
+      expectUnrecognizedRust(bad, pickerWriterDir + "/" + path);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
