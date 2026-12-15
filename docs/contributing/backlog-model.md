@@ -458,48 +458,6 @@ Completion forecasting is owned by #7465.
 `dispatch:flush-window` requires a drained merge queue with no sibling pull
 request against the file being split.
 
-## Selection (the orchestrator contract)
-
-`scripts/next-work.mjs` is the computed Selection. It reads live GitHub facts
-in one paced, read-only pass and reports the ranked runnable frontier as
-`next-work/v1` (text, or JSON with `--json <path>`). Every open issue is either ranked once or counted
-once under its first exclusion reason (`EPIC`, `TRACKING_ONLY`, `PLATFORM_HELD`, `NO_MILESTONE`,
-`NOT_COMMITTED_OUTCOME`, `EXCLUDED_MILESTONE`, `BLOCKED`). Each ranked issue
-carries one action (`operator-wait`, `replan`, `planning-repair`, `decide`,
-`pr-open` or `implement`) and belongs to one **lane class**: `product` is
-`kind:product`; `ops` is `kind:ops` or a title starting `[controller]`; `other`
-is everything else. `--exclude-milestone` takes the platform-owned milestones.
-`--check` exits 1 when the report has defects, such as an `OUTCOME_ORDER_TIE`;
-incomplete facts exit 2 and write no file.
-
-1. Exclude Epics, tracking-only records, platform-held or platform-return issues
-   (`PLATFORM_HELD`), candidates, Deferred / Incubation and
-   Operations. Preserve existing ownership for active lanes.
-2. Apply current Todd steering from each milestone's steering marker, then take
-   the computed Selection: each lane class is ranked by marked outcomes first,
-   then outcome order and milestone number, Dispatch rank
-   (missing last), priority p0 to p3 (missing last), dependency unlock count
-   (descending) and issue number. An evidenced p0 emergency may run ahead of
-   its rank only with a recorded `p0-emergency` reason (#9946). The per-track
-   committed pull window from `scripts/dispatch-window.mjs` uses the same
-   milestone policy; never derive title order again.
-3. Within an outcome, Dispatch rank, then priority and native dependency
-   topology order the work. Agents update ranks; Todd never has to supply them.
-4. Open native blockers make a slice unrunnable. Entry and terminal evidence
-   gates cannot run before the state they observe exists. External operator
-   windows are queued outside implementation lanes.
-5. Be work-conserving across safe committed outcomes and eligible tracks. A
-   necessary enabling slice can run ahead with its blocker relationship named.
-   Candidate scope becomes eligible only after the agent explicitly promotes a
-   finite outcome with its gate and placement recorded.
-6. Spread concurrent lanes across disjoint footprints. Serialize conflicting
-   page, schema, contract, event, localization and deployment changes. Use the
-   shared deploy lane without idling independent implementation.
-7. Finish and close a committed outcome when all admitted required work and
-   terminal evidence are accepted. Reconcile tracking predecessors and give
-   optional remainder an explicit destination; never silently drop acceptance
-   or close a milestone merely because its forecast or percentage looks done.
-
 ## Replanning
 
 Agents handle intake and genuine new blockers immediately. Re-rank the whole
