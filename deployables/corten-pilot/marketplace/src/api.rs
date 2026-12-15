@@ -9801,6 +9801,168 @@ impl Imports for Caller<'_> {
     }
 }
 
+/// The seller's TCGplayer listing review (Inventory's channel SKU links, `channel-sku-links` routes).
+const CHANNEL_SKUS: &str = "/api/inventory/channel-skus";
+
+/// The listing as TCGplayer's export described it: what the seller recognizes.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChannelSkuListing {
+    pub product_line: String,
+    pub set_name: String,
+    pub product_name: String,
+    pub number: String,
+    pub condition: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuChoice {
+    pub option_id: String,
+    pub label: String,
+}
+
+/// The one thing the seller can do about a listing (`ChannelSkuReviewAction`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ChannelSkuAction {
+    #[serde(rename_all = "camelCase")]
+    ChooseOption {
+        dimension_name: String,
+        options: Vec<ChannelSkuChoice>,
+    },
+    Ignore,
+    IncludeAgain,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuItem {
+    pub sku_id: String,
+    pub revision: u64,
+    pub listing: ChannelSkuListing,
+    /// A code the page words itself (see `views::sku_review_page::reason`); the API sends no text.
+    pub reason: String,
+    pub action: ChannelSkuAction,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuItemPage {
+    #[serde(default)]
+    pub items: Vec<ChannelSkuItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuCounts {
+    pub matched: u64,
+    pub needs_you: u64,
+    pub awaiting_form: u64,
+    pub excluded: u64,
+    pub matching: u64,
+}
+
+/// The seller's account-level answer about the form of their TCGplayer listings.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuForm {
+    pub assertion: Option<String>,
+    pub asserted_at: Option<String>,
+    pub revision: u64,
+    pub awaiting: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuReview {
+    /// `nothing-yet`, `matching`, `needs-you` or `all-set`.
+    pub status: String,
+    pub counts: ChannelSkuCounts,
+    pub form: ChannelSkuForm,
+    pub needs_you: ChannelSkuItemPage,
+}
+
+#[derive(Deserialize)]
+struct ChannelSkuReviewBody {
+    review: ChannelSkuReview,
+}
+
+/// A list of listings the review reads on demand: the ones waiting on the form answer, or the ones
+/// Chase Sets cannot stock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChannelSkuGroup {
+    AwaitingForm,
+    Excluded,
+}
+
+impl ChannelSkuGroup {
+    fn param(self) -> &'static str {
+        match self {
+            ChannelSkuGroup::AwaitingForm => "awaiting-form",
+            ChannelSkuGroup::Excluded => "excluded",
+        }
+    }
+}
+
+/// One answer, with the revision the page read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChannelSkuAnswer {
+    /// The account-level form answer; `None` takes it back.
+    Form { assertion: Option<String>, revision: u64 },
+    /// The option for the question a listing asks.
+    Choose { sku: String, option_id: String, revision: u64 },
+    /// Stop stocking a listing, or stock it again.
+    Ignore { sku: String, ignored: bool, revision: u64 },
+}
+
+/// The TCGplayer listing review's calls.
+pub trait ChannelSkuReviews {
+    /// The summary: status, counts, the form answer and the first listings that need the seller.
+    async fn channel_sku_review(&self) -> Result<ChannelSkuReview, ApiError>;
+    /// Fifty listings of `group`, after the listing `after` names.
+    async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError>;
+    /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale).
+    async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError>;
+}
+
+impl ChannelSkuReviews for Caller<'_> {
+    async fn channel_sku_review(&self) -> Result<ChannelSkuReview, ApiError> {
+        let body: ChannelSkuReviewBody = self.read(CHANNEL_SKUS, INVENTORY).await?;
+        Ok(body.review)
+    }
+
+    async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError> {
+        let mut path = format!("{CHANNEL_SKUS}/items?group={}&limit=50", group.param());
+        if let Some(after) = after.filter(|a| !a.is_empty()) {
+            path.push_str(&format!("&cursor={}", segment(after)));
+        }
+        self.read(&path, INVENTORY).await
+    }
+
+    async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError> {
+        let (path, body) = match answer {
+            ChannelSkuAnswer::Form { assertion, revision } => {
+                (format!("{CHANNEL_SKUS}/tcgplayer/form"), serde_json::json!({ "assertion": assertion, "revision": revision }))
+            }
+            ChannelSkuAnswer::Choose { sku, option_id, revision } => (
+                format!("{CHANNEL_SKUS}/tcgplayer/{}/answer", segment(sku)),
+                serde_json::json!({ "optionId": option_id, "revision": revision }),
+            ),
+            ChannelSkuAnswer::Ignore { sku, ignored, revision } => (
+                format!("{CHANNEL_SKUS}/tcgplayer/{}/ignore", segment(sku)),
+                serde_json::json!({ "ignored": ignored, "revision": revision }),
+            ),
+        };
+        let _: (serde_json::Value, _) = self.write(self.request(Method::POST, &path, INVENTORY).json(&body)).await?;
+        Ok(())
+    }
+}
+
 /// Pricing health (marketplace's `account-desk-pricing-health`, Pricing's `pricing-health` routes).
 const PRICING_HEALTH: &str = "/api/marketplace/account/pricing-health";
 

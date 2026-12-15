@@ -16,129 +16,15 @@ use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde::Serialize;
 
 use crate::{
-    api::{ApiError, Caller as ApiCaller, Method, segment},
+    api::{ChannelSkuAnswer, ChannelSkuGroup as Group, ChannelSkuItemPage, ChannelSkuReview, ChannelSkuReviews},
     app::{MANAGE, Shared, read_failed, sign_in},
     auth::{Seller, Viewer},
     text::Pilot,
     views::{Layout, SkuReviewPage},
 };
-
-const ROOT: &str = "/api/inventory/channel-skus";
-const INVENTORY: &str = "inventory";
-
-/// The listing as TCGplayer's export described it: what the seller recognizes.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Listing {
-    #[serde(default)]
-    pub product_line: String,
-    #[serde(default)]
-    pub set_name: String,
-    #[serde(default)]
-    pub product_name: String,
-    #[serde(default)]
-    pub number: String,
-    #[serde(default)]
-    pub condition: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Choice {
-    pub option_id: String,
-    pub label: String,
-}
-
-/// The one thing the seller can do about a listing.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum Action {
-    #[serde(rename_all = "camelCase")]
-    ChooseOption {
-        dimension_name: String,
-        options: Vec<Choice>,
-    },
-    Ignore,
-    IncludeAgain,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Item {
-    pub sku_id: String,
-    pub revision: u64,
-    pub listing: Listing,
-    /// A code the page words itself (see `views::sku_review_page::reason`); the API sends no text.
-    pub reason: String,
-    pub action: Action,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemPage {
-    #[serde(default)]
-    pub items: Vec<Item>,
-    pub next_cursor: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Counts {
-    pub matched: u64,
-    pub needs_you: u64,
-    pub awaiting_form: u64,
-    pub excluded: u64,
-    pub matching: u64,
-}
-
-/// The seller's account-level answer about the form of their TCGplayer listings.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FormStatement {
-    pub assertion: Option<String>,
-    pub asserted_at: Option<String>,
-    pub revision: u64,
-    pub awaiting: u64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Review {
-    /// `nothing-yet`, `matching`, `needs-you` or `all-set`.
-    pub status: String,
-    pub counts: Counts,
-    pub form: FormStatement,
-    pub needs_you: ItemPage,
-}
-
-#[derive(Deserialize)]
-struct ReviewBody {
-    review: Review,
-}
-
-/// A list the page shows below the questions: the listings waiting on the form answer (while the
-/// seller marks slabs), or the ones Chase Sets cannot stock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Group {
-    AwaitingForm,
-    Excluded,
-}
-
-impl Group {
-    fn param(self) -> &'static str {
-        match self {
-            Group::AwaitingForm => "awaiting-form",
-            Group::Excluded => "excluded",
-        }
-    }
-}
 
 /// What the page's address asks for: `show=held` opens the listings Chase Sets cannot stock,
 /// and `after` turns that list's page.
@@ -181,27 +67,14 @@ pub enum Notice {
 
 #[derive(Serialize, ToJson)]
 pub struct ReviewScreen {
-    pub review: Review,
-    pub list: Option<ItemPage>,
+    pub review: ChannelSkuReview,
+    pub list: Option<ChannelSkuItemPage>,
     pub group: Option<Group>,
     pub can_manage: bool,
     #[serde(skip)]
     pub place: Place,
     #[serde(skip)]
     pub notice: Option<Notice>,
-}
-
-async fn read_review(caller: &ApiCaller<'_>) -> Result<Review, ApiError> {
-    let body: ReviewBody = caller.read(ROOT, INVENTORY).await?;
-    Ok(body.review)
-}
-
-async fn read_items(caller: &ApiCaller<'_>, group: Group, after: Option<&str>) -> Result<ItemPage, ApiError> {
-    let mut path = format!("{ROOT}/items?group={}&limit=50", group.param());
-    if let Some(after) = after.filter(|a| !a.is_empty()) {
-        path.push_str(&format!("&cursor={}", segment(after)));
-    }
-    caller.read(&path, INVENTORY).await
 }
 
 pub(crate) async fn page(
@@ -224,7 +97,7 @@ async fn show(
     notice: Option<Notice>,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
-    let review = match read_review(&caller).await {
+    let review = match caller.channel_sku_review().await {
         Ok(review) => review,
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
@@ -237,7 +110,7 @@ async fn show(
         None
     };
     let list = match group {
-        Some(group) => match read_items(&caller, group, place.after.as_deref()).await {
+        Some(group) => match caller.channel_sku_items(group, place.after.as_deref()).await {
             Ok(page) => Some(page),
             Err(error) => return read_failed(req, Some(viewer), error, None),
         },
@@ -270,48 +143,40 @@ pub(crate) async fn act(
         show: Some(input.show.clone()).filter(|s| !s.is_empty()),
         after: Some(input.after.clone()).filter(|s| !s.is_empty()),
     };
-    let Some((path, body)) = request(&input) else {
+    let Some(answer) = answer(&input) else {
         return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
     };
     let caller = config.platform.caller(&headers, config.proto, None);
-    let response = match caller.request(Method::POST, &path, INVENTORY).json(&body).send().await {
-        Ok(response) => response,
-        Err(error) => return read_failed(&req, Some(&viewer), error.into(), None),
-    };
-    let notice = match response.status() {
-        status if status.is_success() => Notice::Saved,
-        StatusCode::CONFLICT => Notice::Changed,
-        StatusCode::BAD_REQUEST => Notice::Refused,
-        StatusCode::UNAUTHORIZED => return sign_in(&req),
-        status => {
-            return read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None);
-        }
+    let notice = match caller.answer_channel_sku(&answer).await {
+        Ok(()) => Notice::Saved,
+        Err(error) => match error.status() {
+            Some(StatusCode::CONFLICT) => Notice::Changed,
+            Some(StatusCode::BAD_REQUEST) => Notice::Refused,
+            Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+            _ => return read_failed(&req, Some(&viewer), error, None),
+        },
     };
     show(&req, &viewer, &config, &headers, place, Some(notice)).await
 }
 
-/// The API call an answer makes, or `None` for a form the page never draws.
-fn request(input: &ReviewInput) -> Option<(String, serde_json::Value)> {
+/// The answer a form sends, or `None` for a form the page never draws.
+fn answer(input: &ReviewInput) -> Option<ChannelSkuAnswer> {
     let revision: u64 = input.revision.parse().ok()?;
-    let sku = || Some(input.sku.as_str()).filter(|s| !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit()));
+    let sku = || Some(input.sku.clone()).filter(|s| !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit()));
     match input.intent.as_str() {
         "form" => {
             let assertion = match input.assertion.as_str() {
-                "" => serde_json::Value::Null,
-                value @ ("all-raw" | "some-graded" | "raw-except-marked") => json!(value),
+                "" => None,
+                value @ ("all-raw" | "some-graded" | "raw-except-marked") => Some(value.to_owned()),
                 _ => return None,
             };
-            Some((format!("{ROOT}/tcgplayer/form"), json!({ "assertion": assertion, "revision": revision })))
+            Some(ChannelSkuAnswer::Form { assertion, revision })
         }
         "answer" => {
-            let option = Some(input.option.as_str()).filter(|o| !o.is_empty() && o.len() <= 128)?;
-            let path = format!("{ROOT}/tcgplayer/{}/answer", segment(sku()?));
-            Some((path, json!({ "optionId": option, "revision": revision })))
+            let option_id = Some(input.option.clone()).filter(|o| !o.is_empty() && o.len() <= 128)?;
+            Some(ChannelSkuAnswer::Choose { sku: sku()?, option_id, revision })
         }
-        intent @ ("ignore" | "include") => {
-            let path = format!("{ROOT}/tcgplayer/{}/ignore", segment(sku()?));
-            Some((path, json!({ "ignored": intent == "ignore", "revision": revision })))
-        }
+        intent @ ("ignore" | "include") => Some(ChannelSkuAnswer::Ignore { sku: sku()?, ignored: intent == "ignore", revision }),
         _ => None,
     }
 }

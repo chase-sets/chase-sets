@@ -6,8 +6,9 @@ use corten::prelude::*;
 use platform::ui::button::{Button, ButtonSize, ButtonVariant};
 
 use crate::{
+    api::{ChannelSkuAction as Action, ChannelSkuGroup as Group, ChannelSkuItem as Item, ChannelSkuItemPage as ItemPage},
     app::url,
-    sku_review::{Action, Group, Item, ItemPage, Notice, Place, ReviewInput, ReviewScreen},
+    sku_review::{Notice, Place, ReviewInput, ReviewScreen},
     text::Pilot,
 };
 
