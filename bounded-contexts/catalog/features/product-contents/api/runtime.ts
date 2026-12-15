@@ -9,7 +9,6 @@ import {
   type ProjectionHandlerSet,
 } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { StoredEvent } from "@chase-sets/event-core/storage";
 import { toJsonValue, type JsonObject } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import {
@@ -108,7 +107,7 @@ export type ProductContentsAuthoringSnapshot = Readonly<{
 }>;
 type ProductContentsAuthoringReadResult = Readonly<{
   snapshot: ProductContentsAuthoringSnapshot;
-  events: readonly StoredEvent[];
+  retained: Readonly<{ fact: ProductContentsResolvedFact; streamVersion: number }> | null;
 }>;
 
 type CatalogProductRow = Readonly<{
@@ -257,35 +256,23 @@ async function replaceProductContents(
   context: EventStoreContext,
   commandEventType = "catalog.product-contents.replaced",
 ): Promise<ProductContentsCommandSnapshot> {
-  const fact = await buildResolvedFact(deps.db, input);
-  const streamId = `catalog.product-contents-${fact.containerCatalogItemId}`;
-  const existingEvents = (
-    await readProductContentsAuthoringState(
-      deps,
-      fact.containerCatalogItemId,
-      fact.containerSelectedOptions ?? undefined,
-    )
-  ).events;
-  const currentVersion = existingEvents.at(-1)?.streamVersion ?? 0;
+  const state = await readProductContentsAuthoringState(
+    deps,
+    input.containerCatalogItemId,
+    input.containerSelectedOptions,
+  );
+  const streamId = `catalog.product-contents-${state.snapshot.containerCatalogItemId}`;
+  const currentVersion = state.snapshot.version;
   assertExpectedProductContentsVersion(input.expectedVersion, currentVersion, streamId);
-  const lastResolved = [...existingEvents]
-    .reverse()
-    .find(
-      (event) =>
-        event.eventType === "catalog.product-contents.resolved" &&
-        sameSelectedOptions(
-          (event.payload as ProductContentsResolvedFact).containerSelectedOptions,
-          fact.containerSelectedOptions,
-        ),
-    );
-  const retainedFact = lastResolved ? (lastResolved.payload as unknown as ProductContentsResolvedFact) : null;
+  const fact = await buildResolvedFact(deps.db, input.lines, state);
+  const { retained } = state;
   // Compare stable content only: resolvedAt/resolvedFactHash change on every
   // rebuild and stored payload key order differs from freshly built facts, so
   // a raw serialized comparison would append duplicate events on every
   // retained-state repeat run.
-  if (retainedFact && productContentsContentIdentity(retainedFact) === productContentsContentIdentity(fact)) {
-    await replaceResolvedProductContents(deps, deps.db, retainedFact, lastResolved!.streamVersion);
-    return { ...retainedFact, version: currentVersion };
+  if (retained && productContentsContentIdentity(retained.fact) === productContentsContentIdentity(fact)) {
+    await replaceResolvedProductContents(deps, deps.db, retained.fact, retained.streamVersion);
+    return { ...retained.fact, version: currentVersion };
   }
 
   await deps.eventStore.appendToStream({
@@ -331,9 +318,9 @@ async function readProductContentsAuthoringState(
     transactionDb && readInTransaction
       ? { readStream: (input) => readInTransaction(transactionDb, input) }
       : eventStore;
-  const events = await readCompleteStream(reader, { streamId });
-  const version = events.at(-1)?.streamVersion ?? 0;
-  const resolved = [...events]
+  const existingEvents = await readCompleteStream(reader, { streamId });
+  const version = existingEvents.at(-1)?.streamVersion ?? 0;
+  const resolved = [...existingEvents]
     .reverse()
     .find(
       (event) =>
@@ -351,7 +338,7 @@ async function readProductContentsAuthoringState(
       lines: fact?.lines ?? [],
       version,
     },
-    events,
+    retained: resolved && fact ? { fact, streamVersion: resolved.streamVersion } : null,
   };
 }
 
@@ -385,29 +372,31 @@ function sameSelectedOptions(
 
 async function buildResolvedFact(
   db: PgQueryable,
-  input: ReplaceProductContentsInput,
+  inputLines: readonly ProductContentLineInput[],
+  { snapshot, retained }: ProductContentsAuthoringReadResult,
 ): Promise<ProductContentsResolvedFact> {
-  const containerCatalogItemId = normalizeRequiredId(
-    input.containerCatalogItemId,
-    "Product Contents require a container Catalog Item.",
-  );
+  const { containerCatalogItemId, containerSelectedOptions } = snapshot;
   const containerItem = await loadCatalogProductRow(db, containerCatalogItemId);
   assert(containerItem !== null, "Product Contents container Catalog Item was not found.");
   assert(containerItem.status !== "removed", "Product Contents container cannot be a removed draft.");
 
-  const containerSelectedOptions = normalizeOptionalSelectedOptions(input.containerSelectedOptions);
-  const preparedLines = input.lines.map((line) => ({
+  // An existing selection can still be cleared after its blueprint or option rules change.
+  const clearing = inputLines.length === 0 ? retained : null;
+  const preparedLines = inputLines.map((line) => ({
     line,
     containedSelectedOptions: normalizeOptionalSelectedOptions(line.containedSelectedOptions),
   }));
-  const optionApplicability = parseOptionApplicability(
-    await listSelectedOptionApplicability(db, [
-      ...(containerSelectedOptions ?? []),
-      ...preparedLines.flatMap(({ containedSelectedOptions }) => containedSelectedOptions ?? []),
-    ]),
-  );
-  assert(optionApplicability !== null, "Invalid Product Contents option applicability.");
-  const containerProductId = deriveProductId(containerItem, containerSelectedOptions, optionApplicability);
+  const selections = [
+    ...(clearing ? [] : (containerSelectedOptions ?? [])),
+    ...preparedLines.flatMap(({ containedSelectedOptions }) => containedSelectedOptions ?? []),
+  ];
+  const uniqueOptions = new Map(selections.map((entry) => [optionKey(entry), entry]));
+  const rules = parseOptionApplicability(await listSelectedOptionApplicability(db, [...uniqueOptions.values()]));
+  assert(rules !== null, "Invalid Product Contents option applicability.");
+  const optionApplicability = new Map(rules.map((rule) => [optionKey(rule), rule]));
+  const containerProductId = clearing
+    ? clearing.fact.containerProductId
+    : deriveProductId(containerItem, containerSelectedOptions, optionApplicability);
   const contentTypesById = new Map(
     (await listProductContentTypes(db))
       .filter((type) => type.status === "active")
@@ -463,7 +452,7 @@ async function buildLineSnapshot(
   input: Readonly<{
     line: ProductContentLineInput;
     containedSelectedOptions: readonly ProductContentSelectedOption[] | null;
-    optionApplicability: readonly SelectedOptionApplicability[];
+    optionApplicability: ReadonlyMap<string, SelectedOptionApplicability>;
     containerCatalogItemId: string;
     containerSelectedOptions: readonly ProductContentSelectedOption[] | null;
     containerProductId: string | null;
@@ -636,23 +625,13 @@ async function shouldWriteResolvedProductContents(
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
     `catalog.product-contents:${fact.containerCatalogItemId}`,
   ]);
-  const latestEvents = (
-    await readProductContentsAuthoringState(
-      deps,
-      fact.containerCatalogItemId,
-      fact.containerSelectedOptions ?? undefined,
-      db,
-    )
-  ).events;
-  return !latestEvents.some(
-    (event) =>
-      event.streamVersion > factVersion &&
-      event.eventType === "catalog.product-contents.resolved" &&
-      sameSelectedOptions(
-        (event.payload as ProductContentsResolvedFact).containerSelectedOptions,
-        fact.containerSelectedOptions,
-      ),
+  const { retained } = await readProductContentsAuthoringState(
+    deps,
+    fact.containerCatalogItemId,
+    fact.containerSelectedOptions ?? undefined,
+    db,
   );
+  return !retained || retained.streamVersion <= factVersion;
 }
 
 function isPgTransactionalPool(db: PgQueryable): db is PgTransactionalPool {
@@ -760,10 +739,14 @@ async function loadCatalogProductRow(db: PgQueryable, catalogItemId: string): Pr
   return result.rows[0] ?? null;
 }
 
+function optionKey({ dimensionId, optionId }: ProductContentSelectedOption): string {
+  return JSON.stringify([dimensionId, optionId]);
+}
+
 function deriveProductId(
   item: CatalogProductRow,
   selectedOptions: readonly ProductContentSelectedOption[] | null,
-  optionApplicability: readonly SelectedOptionApplicability[],
+  optionApplicability: ReadonlyMap<string, SelectedOptionApplicability>,
 ): string | null {
   // Omission means every variant. An explicit empty selection is one exact Product.
   if (selectedOptions === null) return null;
@@ -793,7 +776,10 @@ function deriveProductId(
     catalogItemId: item.catalog_item_id as CatalogItemId,
     blueprint,
     selectedOptions: selectedOptions as readonly SelectedOptionEntry[],
-    optionApplicability,
+    optionApplicability: selectedOptions.flatMap((entry) => {
+      const rule = optionApplicability.get(optionKey(entry));
+      return rule ? [rule] : [];
+    }),
   }).productId;
 }
 

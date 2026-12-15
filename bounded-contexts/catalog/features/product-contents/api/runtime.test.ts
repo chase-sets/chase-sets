@@ -127,8 +127,8 @@ function createContentDb(
       if (sql.includes("JOIN catalog_dimension_options")) {
         const [dimensions, options] = params as [string[], string[]];
         return {
-          rows: optionRules.filter((row) =>
-            dimensions.some((dimension, index) => dimension === row.dimension_id && options[index] === row.option_id),
+          rows: dimensions.flatMap((dimension, index) =>
+            optionRules.filter((row) => dimension === row.dimension_id && options[index] === row.option_id),
           ) as T[],
         };
       }
@@ -355,12 +355,17 @@ describe("product content runtime", () => {
         { dimensionId: "finish", required: false, allowedOptionIds: [] },
       ],
     };
-    const { db } = createContentDb(
+    const blue = {
+      dimension_id: "color",
+      option_id: "blue",
+      applies_when: [{ dimensionId: "size", optionIds: ["large"] }],
+    };
+    const { db, resolved } = createContentDb(
       [
         { ...item, catalog_item_id: "cat_bundle" },
         { ...item, catalog_item_id: "cat_hoodie" },
       ],
-      [{ dimension_id: "color", option_id: "blue", applies_when: [{ dimensionId: "size", optionIds: ["large"] }] }],
+      [blue],
     );
     const { eventStore } = createEventStore();
     const services = createProductContentRuntime({ db, eventStore, checkpointStore: createCheckpointStore() });
@@ -393,6 +398,29 @@ describe("product content runtime", () => {
     const fact = await services.replaceProductContents({ ...bundle, containerSelectedOptions: [color, size] }, context);
     expect(fact.containerProductId).toBe("cat_bundle::size:large|color:blue|finish:-");
     expect(fact.lines[0]?.containedProductId).toBe("cat_hoodie::size:large|color:-|finish:-");
+    const latestLookup = vi
+      .mocked(db.query)
+      .mock.calls.filter(([sql]) => sql.includes("JOIN catalog_dimension_options"))
+      .at(-1);
+    expect(latestLookup?.[1]).toEqual([
+      ["color", "size"],
+      ["blue", "large"],
+    ]);
+
+    blue.applies_when = [{ dimensionId: "size", optionIds: ["small"] }];
+    const removal = { containerCatalogItemId: bundle.containerCatalogItemId, containerSelectedOptions: [size, color] };
+    await expect(services.removeProductContents({ ...removal, expectedVersion: 0 }, context)).rejects.toMatchObject({
+      code: "concurrency_conflict",
+    });
+    const cleared = await services.removeProductContents({ ...removal, expectedVersion: fact.version }, context);
+    expect(cleared.containerProductId).toBe(fact.containerProductId);
+    expect(resolved.size).toBe(0);
+    const events = await eventStore.readStream({ streamId: "catalog.product-contents-cat_bundle" });
+    const handler = services.projectors[0]!.handlers["catalog.product-contents.resolved"]!;
+    for (const event of events.filter((event) => event.eventType === "catalog.product-contents.resolved")) {
+      await handler({ data: event.payload, streamVersion: event.streamVersion } as never, { db });
+    }
+    expect(resolved.size).toBe(0);
   });
 
   it("retains delayed cross-selection writeback and replays both selections from empty rows", async () => {
