@@ -59,6 +59,35 @@ describe("platform work-signal primitive guardrail", () => {
     expect(findings).toEqual([]);
   });
 
+  // LISTEN on a PgBouncer transaction pool loses notifications and pins a server backend (#12534).
+  it("checks the transaction-pooled marker before every LISTEN and marks pooled URLs where pools are built", () => {
+    const listenFiles = collectWorkSignalPrimitiveFiles().filter((file) =>
+      listenQueryPattern.test(readFileSync(path.resolve(file), "utf8")),
+    );
+    expect(listenFiles.length).toBeGreaterThan(0);
+
+    for (const file of listenFiles) {
+      const content = readFileSync(path.resolve(file), "utf8");
+      const guard = content.search(/\bisTransactionPooledPgPool\s*\(/);
+      expect(guard, `${file} issues LISTEN without checking isTransactionPooledPgPool`).toBeGreaterThanOrEqual(0);
+      expect(guard, `${file} must check isTransactionPooledPgPool before its first LISTEN`).toBeLessThan(
+        content.search(listenQueryPattern),
+      );
+    }
+
+    const pool = readFileSync(path.resolve("infrastructure/event-core-postgres/pool.ts"), "utf8");
+    expect(pool).toMatch(/isTransactionPooledDatabaseUrl\(connectionString\)\) markTransactionPooledPgPool\(pool\)/);
+  });
+
+  it("gives the API and worker control planes the direct work-signal pool for projection-operation LISTEN", () => {
+    for (const file of ["deployables/platform-api/src/main.ts", "deployables/platform-worker/src/main.ts"]) {
+      const content = readFileSync(path.resolve(file), "utf8");
+      expect(content, file).toMatch(
+        /createPostgresPlatformControlPlane\(\s*pools\.control,\s*\{[^}]*notificationWaiterPool:\s*pools\.workSignal\b/,
+      );
+    }
+  });
+
   it("keeps the approved direct primitive inventory current and owned", () => {
     for (const [file, approval] of Object.entries(approvedDirectWorkSignalPrimitiveFiles)) {
       const absolutePath = path.resolve(file);
@@ -86,6 +115,8 @@ function collectWorkSignalPrimitiveFiles() {
     })
     .sort();
 }
+
+const listenQueryPattern = /\bquery\s*\(\s*(?:`|"|')\s*LISTEN\b/;
 
 function containsWorkSignalPrimitive(content) {
   return workSignalPrimitivePatterns.some((pattern) => pattern.test(content));

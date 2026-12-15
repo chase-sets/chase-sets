@@ -16,6 +16,9 @@ import {
   serializeWorkSignalEnvelope,
 } from "./work-signal-composite";
 import { attachRuntimeLifecycleRegistry, createRuntimeLifecycleRegistry } from "./runtime-lifecycle";
+import { createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
+import { markTransactionPooledPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createDurableJobEventStream } from "./durable-job-events";
 
 describe("durable job store", () => {
   it("reads active jobs in context before the bounded sentinel and reports incompleteness", async () => {
@@ -631,6 +634,38 @@ describe("durable job store", () => {
     await expect(secondWait).resolves.toBeUndefined();
     expect(listenAttempts).toHaveLength(1);
     expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("never LISTENs on a transaction-pooled pool and still delivers SSE events by polling (#12534)", async () => {
+    const connect = vi.fn(async () => {
+      throw new Error("a transaction-pooled pool must not be checked out for LISTEN");
+    });
+    // The API hands services a projection-aware facade over the pooled query pool.
+    const pooled = createProjectionAwarePool(
+      markTransactionPooledPgPool({
+        query: async () => ({ rows: [], rowCount: 0 }),
+        connect,
+      }) as unknown as PgTransactionalPool,
+    );
+    const store = createPostgresDurableJobStore<{ batchId: string }, { phase: string }, { committed: number }>(pooled, {
+      jobsTable: "pricing_bulk_reprice_jobs",
+      eventsTable: "pricing_bulk_reprice_job_events",
+    });
+    let reads = 0;
+    const loadEvents = vi.fn(async () =>
+      ++reads < 3 ? [] : [{ sequence: 1, eventName: "status", data: { status: "completed" } }],
+    );
+
+    const response = await createDurableJobEventStream({
+      loadEvents,
+      waitForEvents: (_afterSequence, signal) => store.waitForEvents({ jobId: "job_1", signal, timeoutMs: 100 }),
+      isTerminal: (event) => event.data.status === "completed",
+    });
+
+    await expect(response.text()).resolves.toContain('"status":"completed"');
+    expect(loadEvents.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(connect).not.toHaveBeenCalled();
+    await store.stop();
   });
 
   it("uses the configured notification waiter pool for event waits", async () => {

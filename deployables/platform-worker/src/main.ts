@@ -158,7 +158,10 @@ await runWorkerStartupDatabaseStep("bootstrap platform control plane", () =>
   bootstrapPlatformControlPlane(pools.control),
 );
 const runtimeLifecycle = createRuntimeLifecycleRegistry();
-const controlPlane = createPostgresPlatformControlPlane(pools.control, { lifecycle: runtimeLifecycle });
+const controlPlane = createPostgresPlatformControlPlane(pools.control, {
+  lifecycle: runtimeLifecycle,
+  notificationWaiterPool: pools.workSignal,
+});
 const evidenceWindowCorrelation =
   config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
     ? createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(pools.control))

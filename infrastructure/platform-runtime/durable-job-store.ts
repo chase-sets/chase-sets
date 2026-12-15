@@ -1,6 +1,6 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { isTransactionPooledPgPool, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   createPostgresWorkSignalWaiter,
   emitPostgresWorkSignalNotification,
@@ -320,11 +320,14 @@ export function createPostgresDurableJobStore<
   const notificationPool = options.notificationWaiterPool ?? db;
   const lifecycle =
     options.lifecycle ?? getRuntimeLifecycleRegistry(notificationPool) ?? getRuntimeLifecycleRegistry(db);
-  const notificationWaiter = isTransactionalPool(notificationPool)
-    ? createDurableJobNotificationWaiter(notificationPool, notifyChannel, {
-        retryCooldownMs: options.notificationRetryCooldownMs,
-      })
-    : null;
+  // A transaction-pooled pool cannot hold a listener; event waits then poll on their bounded timeout.
+  // Issue: https://github.com/chase-sets/chase-sets/issues/12534
+  const notificationWaiter =
+    isTransactionalPool(notificationPool) && !isTransactionPooledPgPool(notificationPool)
+      ? createDurableJobNotificationWaiter(notificationPool, notifyChannel, {
+          retryCooldownMs: options.notificationRetryCooldownMs,
+        })
+      : null;
   const unregisterNotificationWaiter = notificationWaiter
     ? lifecycle?.register({
         name: `durable-job-store.${jobsTable}.notification-waiter`,

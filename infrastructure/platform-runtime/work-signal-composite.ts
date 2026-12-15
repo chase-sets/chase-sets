@@ -1,4 +1,9 @@
-import type { PgPoolClient, PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  isTransactionPooledPgPool,
+  type PgPoolClient,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 
 export const WORK_SIGNAL_SCHEMA_VERSION = 1;
 export const WORK_SIGNAL_PAYLOAD_VERSION = 1;
@@ -242,6 +247,9 @@ export function createPostgresWorkSignalWaiter(
 ): PostgresWorkSignalWaiter {
   const channel = assertPostgresWorkSignalChannel(input.channel);
   const defaultTimeoutMs = Math.max(100, Math.floor(input.defaultTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS));
+  if (isTransactionPooledPgPool(db)) {
+    return createPollingWorkSignalWaiter(channel, defaultTimeoutMs, input.observer);
+  }
   const listenRetryCooldownMs = Math.max(0, Math.floor(input.listenRetryCooldownMs ?? 0));
   let listenDisabledUntil = 0;
   const waiters = new Set<
@@ -550,6 +558,57 @@ const WORK_SIGNAL_ORIGIN_DISPOSITIONS: readonly WorkSignalOriginDisposition[] = 
 
 export function listWorkSignalOriginDispositions(): readonly WorkSignalOriginDisposition[] {
   return WORK_SIGNAL_ORIGIN_DISPOSITIONS;
+}
+
+/**
+ * A waiter on a PgBouncer transaction pool never connects or issues LISTEN:
+ * the pool would hand the listening backend to other clients between
+ * transactions and lose notifications, while pinning one of the pool's few
+ * server connections. Each wait runs its bounded timeout instead, so callers
+ * fall back to re-reading durable state, which they already do when a
+ * listener is unavailable. The observer hears about it once.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12534
+ */
+function createPollingWorkSignalWaiter(
+  channel: string,
+  defaultTimeoutMs: number,
+  observer: Pick<WorkSignalObserver, "listenerUnavailable" | "waitEnded"> | undefined,
+): PostgresWorkSignalWaiter {
+  const stopController = new AbortController();
+  let reported = false;
+
+  return {
+    wait: async (waitInput) => {
+      const timeoutMs = Math.max(100, Math.floor(waitInput.timeoutMs ?? defaultTimeoutMs));
+      if (!reported) {
+        reported = true;
+        observer?.listenerUnavailable?.({ channel, error: new WorkSignalTransactionPoolListenError(channel) });
+      }
+      // Like a stopped listening waiter: stop aborts waits in flight, and later waits still sleep their timeout.
+      const signals = [stopController.signal.aborted ? undefined : stopController.signal, waitInput.signal].filter(
+        (signal): signal is AbortSignal => signal !== undefined,
+      );
+      const timeoutResult = await waitForWorkSignalTimeout(
+        timeoutMs,
+        signals.length > 0 ? AbortSignal.any(signals) : undefined,
+      );
+      const result = timeoutResult === "aborted" ? "aborted" : "listener-unavailable";
+      observer?.waitEnded?.({ channel, result });
+      return result;
+    },
+    stop: async () => {
+      stopController.abort();
+    },
+  };
+}
+
+export class WorkSignalTransactionPoolListenError extends Error {
+  constructor(channel: string) {
+    super(
+      `Work signal waiter for '${channel}' is on a transaction-pooled connection, so it polls instead of listening.`,
+    );
+    this.name = "WorkSignalTransactionPoolListenError";
+  }
 }
 
 class WorkSignalListenCooldownError extends Error {

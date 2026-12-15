@@ -1,10 +1,10 @@
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { markTransactionPooledPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ApiHostRuntime } from "@chase-sets/platform-runtime/api";
 import * as realtime from "@chase-sets/platform-runtime/realtime";
 import { expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
 import { apiContextRegistry } from "../src/context-registry";
-import { bindRealtimeLiveStores } from "../src/realtime-composition";
+import { bindRealtimeLiveStores, selectRealtimeWakeListenerPools } from "../src/realtime-composition";
 
 function poolWithHead(head: string): PgTransactionalPool {
   return {
@@ -136,4 +136,29 @@ it("binds only mounted wake and maintenance owners in mount order with their ori
   expect(bindRealtimeLiveStores([mountedContext("catalog", catalog)])).toEqual([
     { contextName: "catalog", db: catalog, notificationWaiterPool: catalog },
   ]);
+});
+
+it("omits wake listeners on transaction-pooled pools and keeps direct waiter pools (#12534)", async () => {
+  // Platform Operations has no _WAITER URL, so its waiter falls back to the pooled query pool.
+  const operations = markTransactionPooledPgPool(poolWithHead("1"));
+  const discovery = markTransactionPooledPgPool(poolWithHead("2"));
+  const discoveryWaiter = poolWithHead("3");
+  const catalog = markTransactionPooledPgPool(poolWithHead("4"));
+  const catalogWaiter = poolWithHead("5");
+  const stores = bindRealtimeLiveStores([
+    mountedContext("discovery", discovery, { notificationWaiterPool: discoveryWaiter }),
+    mountedContext("platform-operations", operations),
+    mountedContext("catalog", catalog, { notificationWaiterPool: catalogWaiter }),
+  ]);
+
+  expect(selectRealtimeWakeListenerPools(stores)).toEqual({
+    listenerPools: [discoveryWaiter, catalogWaiter],
+    pollingContextNames: ["platform-operations"],
+  });
+
+  // The composite waiter itself refuses too: a wake signal built on the pooled pool never connects.
+  const wakeSignal = realtime.createRealtimeOutboxWakeSignal(operations);
+  await expect(wakeSignal.wait(100, ["platform-operations:attention"])).resolves.toBe("timeout");
+  await wakeSignal.stop?.();
+  expect(operations.connect).not.toHaveBeenCalled();
 });
