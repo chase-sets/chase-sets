@@ -1,4 +1,5 @@
 import { changeProviderBudget } from "../integrations/connector-indexeddb";
+import type { ConnectorRequestOptions } from "./connector-background-contract";
 
 const priority = { orders: 0, readback: 0, history: 1, skus: 1, market: 2 };
 type Lane = keyof typeof priority;
@@ -15,7 +16,8 @@ const origins = {
 } as const;
 type Endpoint = keyof typeof origins;
 type Origin = (typeof origins)[Endpoint];
-export type ProviderRequest = (req: Request) => Promise<Response>;
+/** `options` reach the transport unchanged, so a caller's `beforeSend` still runs directly before fetch. */
+export type ProviderRequest = (req: Request, options?: ConnectorRequestOptions) => Promise<Response>;
 const interval = 10_000;
 const maxCooldown = 3_600_000;
 export class ProviderCoolingDown extends Error {}
@@ -128,11 +130,11 @@ export function createProviderBudget(ports: Ports) {
         let failed = true;
         let granted = true;
         try {
-          value = await job.send(async (req) => {
+          value = await job.send(async (...args) => {
             if (!granted || !ports.request) throw new Error("provider-slot-refused");
             granted = false;
             job.signal.throwIfAborted();
-            return ports.request(req);
+            return ports.request(...args);
           });
           failed = value instanceof Response && !value.ok && value.status !== 404;
         } finally {

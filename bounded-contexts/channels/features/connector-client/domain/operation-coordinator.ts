@@ -1151,7 +1151,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           access === "granted" && !(await budget.ready(input.connectionId, ["session", "search", "detail"]))
             ? undefined
             : access;
-        const skuReads = idle ? await ports.skuAccess?.() : undefined;
+        const skuAccess = idle ? await ports.skuAccess?.() : undefined;
+        // Nor lease SKUs while product reads cool down: they would only come back unanswered.
+        const skuReads =
+          skuAccess === "granted" && !(await budget.ready(input.connectionId, ["product"])) ? undefined : skuAccess;
         const claimStarted = mark();
         const response = await request(input, "claim", {
           ...(history ? { history } : {}),
@@ -1237,7 +1240,26 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           if (skuReads === "granted" && skuHeader && time) {
             try {
               const { results, retryAfterSeconds } = await readSkus(parseSkuReadClaim(JSON.parse(skuHeader)), {
-                request: ports.request,
+                // The connection's shared provider budget spaces this read from every other TCGplayer
+                // read and holds it through a cooldown. The slot's guard runs after every wait,
+                // directly before the send; the transport asks `inTime` once more after its own
+                // permission check, directly before fetch.
+                send: (build, inTime, signal) =>
+                  budget.run(
+                    input.connectionId,
+                    "skus",
+                    "product",
+                    signal,
+                    (request) => request(build(), { beforeSend: inTime }),
+                    async () => {
+                      if (
+                        (await authority(input)) !== "paired-idle" ||
+                        (await ports.skuAccess?.()) !== "granted" ||
+                        !inTime()
+                      )
+                        throw new OperationProtocolError("stale-fence");
+                    },
+                  ),
                 // All time since the claim was asked for counts against its deadline, so a late reply is not read.
                 now: () => Date.parse(time) + since(claimStarted),
                 // TCGplayer's Retry-After date is read against server time when the reply arrived, plus

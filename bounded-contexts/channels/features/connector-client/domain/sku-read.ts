@@ -1,14 +1,15 @@
 import { tcgplayerSkuFactsFromProductDetail } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { SkuReadAdmission, SkuReadClaim, SkuReadOutcome } from "../../connector-feed/domain/sku-reads";
-import type { ConnectorRequestOptions } from "./connector-background-contract";
 
 type Ports = {
   /**
-   * Every provider request goes through this port, so the extension's request scheduler can pace it.
-   * `beforeSend` is asked last, after the port's own waits and checks, directly before the request
-   * leaves: false refuses it.
+   * Every provider request goes through this port: the connection's shared provider budget spaces
+   * it from every other TCGplayer read and holds it through a cooldown. It calls `build` only in
+   * its slot, so the request's timeout starts when it is sent. `inTime` is asked in the slot after
+   * every wait, directly before the send, and by the transport after its own permission check,
+   * directly before fetch: false refuses the request. `signal` gives up waiting for a slot.
    */
-  request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
+  send(build: () => Request, inTime: () => boolean, signal: AbortSignal): Promise<Response>;
   permitted(): Promise<boolean>;
   /**
    * The deadline's clock, in epoch milliseconds: never earlier than server time now. The claim's
@@ -46,22 +47,28 @@ export function retryAfterSeconds(value: string | null, now: number): number {
 
 /**
  * Reads one product's public detail without the seller's TCGplayer session. The deadline is checked
- * before the request, and again by the transport after its own waits (its permission check), directly
- * before the request leaves, so no wait can carry a stale claim to TCGplayer.
+ * before the request, again in the budget's slot after any wait for it, and by the transport after
+ * its own waits (its permission check), directly before the request leaves, so no wait can carry a
+ * stale claim to TCGplayer.
  */
 async function readDetail(productId: string, expiresAt: number, ports: Ports): Promise<unknown> {
-  const inTime = () => ports.now() + deadlineMarginMs < expiresAt;
+  const left = () => expiresAt - deadlineMarginMs - ports.now();
+  const inTime = () => left() > 0;
   if (!inTime()) throw new Expired();
   let response: Response;
   try {
-    response = await ports.request(
-      new Request(origin + productId + "/details", {
-        redirect: "error",
-        credentials: "omit",
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-      }),
-      { beforeSend: inTime },
+    response = await ports.send(
+      () =>
+        new Request(origin + productId + "/details", {
+          redirect: "error",
+          credentials: "omit",
+          cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
+        }),
+      inTime,
+      // Stop waiting for a slot once the claim has expired. Not sooner: a read sent in time
+      // finishes (its 10 s timeout) inside the margin, and its answer must not be dropped.
+      AbortSignal.timeout(Math.max(0, expiresAt - ports.now())),
     );
   } catch {
     throw new Error("sku-read-unavailable");
@@ -95,10 +102,10 @@ async function readDetail(productId: string, expiresAt: number, ports: Ports): P
 /**
  * Reads the claimed product's detail once and reports what it says about each claimed SKU. A claim
  * names exactly one product, so this makes at most one provider request and never waits itself:
- * the server spaces claims, and stretches the space to TCGplayer's Retry-After when it throttled
- * this read. Only the structured SKU entry counts: a detail for another product is unreadable, and
- * a throttle, refusal, lost permission, an elapsed deadline or network failure is incomplete, never
- * a guess. No response body leaves this call; each result carries only the SKU's provider facts.
+ * the connection's provider budget spaces it from every other TCGplayer read and holds it through a
+ * throttle's cooldown, and the server spaces claims, stretched to TCGplayer's Retry-After. Only the
+ * structured SKU entry counts: a detail for another product is unreadable, and a throttle, refusal,
+ * lost permission, an elapsed deadline or network failure is incomplete, never a guess. No response body leaves this call; each result carries only the SKU's provider facts.
  */
 export async function readSkus(claim: SkuReadClaim, ports: Ports): Promise<SkuReadAdmission> {
   const work = claim.items;

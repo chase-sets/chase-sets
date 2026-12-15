@@ -3,6 +3,8 @@ import { coordinatorFixture } from "./coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { readSkus, retryAfterSeconds } from "../domain/sku-read";
 import type { ConnectorRequestOptions } from "../domain/connector-background-contract";
+import { createProviderBudget } from "../domain/provider-budget";
+import { mutatedStagedImport } from "./coordinator-mutation-support";
 
 const digest = "d".repeat(64);
 const work = [
@@ -18,7 +20,8 @@ const detail = {
 /**
  * `answeringMs` is how long the server takes to answer the claim, stamping its reply when it is done;
  * `deliveredAfterMs` holds the reply that long after, and `monotonicMs` is how much of that the
- * monotonic clock saw (less while the browser was suspended).
+ * monotonic clock saw (less while the browser was suspended). `sentAt` records when each provider
+ * request left; `create` builds the coordinator (a mutant, say).
  */
 async function fixture(
   access: "required" | "granted",
@@ -28,18 +31,33 @@ async function fixture(
     answeringMs = 0,
     monotonicMs = deliveredAfterMs,
     providerWallMs = 0,
-  }: { answeringMs?: number; monotonicMs?: number; providerWallMs?: number } = {},
+    permissionMs = 0,
+    create = createConnectorOperationCoordinator,
+  }: {
+    answeringMs?: number;
+    monotonicMs?: number;
+    providerWallMs?: number;
+    /** How long the transport's browser permission check takes, before its last deadline check. */
+    permissionMs?: number;
+    create?: typeof createConnectorOperationCoordinator;
+  } = {},
 ) {
   const f = await coordinatorFixture();
   const requests: Request[] = [];
-  const wait = vi.fn(async () => {});
+  const sentAt: number[] = [];
+  let leaseMs = 120_000;
   let monotonic = 0;
-  const coordinator = createConnectorOperationCoordinator({
+  // A wait passes time on both clocks.
+  const wait = vi.fn(async (ms: number) => {
+    f.setNow(f.now() + ms);
+    monotonic += ms;
+  });
+  const coordinator = create({
     ...f.ports,
     clock: { now: f.now, monotonic: () => monotonic },
     skuAccess: async () => access,
     wait,
-    request: async (request) => {
+    request: async (request, options) => {
       requests.push(request);
       if (request.url.endsWith("/claim")) {
         monotonic += answeringMs;
@@ -52,20 +70,35 @@ async function fixture(
             headers: {
               "X-Channel-Server-Time": new Date(answeredAt).toISOString(),
               "X-Channel-Sku-Reads-Access": "required",
-              "X-Channel-Sku-Reads": JSON.stringify({ expiresAt: answeredAt + 120_000, items: work }),
+              "X-Channel-Sku-Reads": JSON.stringify({ expiresAt: answeredAt + leaseMs, items: work }),
             },
           },
         );
       }
       if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+      f.setNow(f.now() + permissionMs);
+      monotonic += permissionMs;
+      if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+      sentAt.push(f.now());
       // The provider answers at once; the wall clock may be corrected meanwhile.
       f.setNow(f.now() + providerWallMs);
       return provider(request);
     },
   });
   await coordinator.coordinate({ ...f.input, reason: "boot" });
-  return { f, coordinator, requests, wait };
+  const lease = (ms: number) => {
+    leaseMs = ms;
+  };
+  return { f, coordinator, requests, wait, sentAt, lease };
 }
+const providerReads = (requests: Request[]) =>
+  requests.filter((request) => request.url.startsWith("https://mp-search-api.tcgplayer.com/"));
+const lastClaim = async (requests: Request[]) =>
+  requests
+    .filter((request) => request.url.endsWith("/claim"))
+    .at(-1)!
+    .clone()
+    .json();
 
 describe("paired SKU reads", () => {
   it("asks for access on an idle work poll without reading TCGplayer", async () => {
@@ -164,6 +197,99 @@ describe("paired SKU reads", () => {
     expect(await requests.at(-1)!.json()).toMatchObject({ inboundKind: "sku-facts/v1", retryAfterSeconds: 60 });
   });
 
+  it("spaces SKU reads through the connection's shared provider budget", async () => {
+    const { f, coordinator, requests, wait, sentAt } = await fixture("granted", () => Response.json(detail));
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(providerReads(requests)).toHaveLength(2);
+    // The second read waited for the budget's next slot, ten seconds after the first.
+    expect(sentAt[1]! - sentAt[0]!).toBe(10_000);
+    expect(wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
+  });
+
+  it("never sends a claim whose deadline passed while it waited for the budget's slot", async () => {
+    const { f, coordinator, requests, wait, lease } = await fixture("granted", () => Response.json(detail));
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    // In time when claimed, but the next slot is ten seconds away and the claim must be sent within eight.
+    lease(20_000);
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
+    // Refused in the slot, before the transport is even asked.
+    expect(providerReads(requests)).toHaveLength(1);
+    expect((await requests.at(-1)!.json()).results.map((result: { outcome: unknown }) => result.outcome)).toEqual([
+      { kind: "incomplete" },
+      { kind: "incomplete" },
+    ]);
+  });
+
+  it("has the transport check the deadline through the budget, after its permission check", async () => {
+    // Sent from the slot at once, but the permission check takes 9 s of a claim that must leave within 8.
+    const { f, coordinator, sentAt, lease, requests } = await fixture("granted", () => Response.json(detail), 0, {
+      permissionMs: 9_000,
+    });
+    lease(20_000);
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(sentAt).toEqual([]);
+    expect((await requests.at(-1)!.json()).results.map((result: { outcome: unknown }) => result.outcome)).toEqual([
+      { kind: "incomplete" },
+      { kind: "incomplete" },
+    ]);
+  });
+
+  it("neither claims nor reads SKUs while a throttle cools down, and resumes after it", async () => {
+    let throttle = true;
+    const { f, coordinator, requests } = await fixture("granted", () =>
+      throttle ? new Response(null, { status: 429, headers: { "retry-after": "120" } }) : Response.json(detail),
+    );
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(providerReads(requests)).toHaveLength(1);
+    throttle = false;
+    f.setNow(f.now() + 60_000);
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    // No SKUs are leased only to come back unanswered, and nothing reaches TCGplayer.
+    expect(await lastClaim(requests)).not.toHaveProperty("skuReads");
+    expect(providerReads(requests)).toHaveLength(1);
+    f.setNow(f.now() + 61_000);
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(await lastClaim(requests)).toMatchObject({ skuReads: "granted" });
+    expect(providerReads(requests)).toHaveLength(2);
+  });
+
+  it("holds SKU reads while another read of the same TCGplayer host cools down", async () => {
+    const { f, coordinator, requests } = await fixture("granted", () => Response.json(detail));
+    // Market listings share the product detail's host; a throttle there limits the host.
+    await createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} }).run(
+      f.input.connectionId,
+      "market",
+      "listings",
+      new AbortController().signal,
+      async () => new Response(null, { status: 429, headers: { "retry-after": "300" } }),
+    );
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(await lastClaim(requests)).not.toHaveProperty("skuReads");
+    expect(providerReads(requests)).toEqual([]);
+  });
+
+  it("refuses a raw product read, even from inside the budget's slot", async () => {
+    const bypass = mutatedStagedImport({
+      coordinator: [
+        [
+          "(request) => request(build(), { beforeSend: inTime })",
+          "() => ports.request(build(), { beforeSend: inTime })",
+        ],
+      ],
+    });
+    const { f, coordinator, requests } = await fixture("granted", () => Response.json(detail), 0, {
+      create: bypass.createConnectorOperationCoordinator,
+    });
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(providerReads(requests)).toEqual([]);
+    expect((await requests.at(-1)!.json()).results.map((result: { outcome: unknown }) => result.outcome)).toEqual([
+      { kind: "incomplete" },
+      { kind: "incomplete" },
+    ]);
+  });
+
   it("passes TCGplayer's Retry-After to the server with the unanswered SKUs", async () => {
     const { f, coordinator, requests } = await fixture(
       "granted",
@@ -188,9 +314,14 @@ describe("product reads", () => {
   const now = () => Date.parse("2026-12-15T12:00:00Z");
   const retryNow = now;
   const claim = (items: typeof work) => ({ expiresAt: now() + 120_000, items });
+  /** The budget's slot as the coordinator gives it: build, then send with the deadline as `beforeSend`. */
+  const via =
+    (request: (request: Request, options?: ConnectorRequestOptions) => Promise<Response>) =>
+    (build: () => Request, inTime: () => boolean) =>
+      request(build(), { beforeSend: inTime });
   it("reports a throttle's Retry-After and every unread SKU as incomplete", async () => {
     const request = vi.fn(async () => new Response(null, { status: 503, headers: { "retry-after": "30" } }));
-    const read = await readSkus(claim(work), { request, permitted, now, retryNow });
+    const read = await readSkus(claim(work), { send: via(request), permitted, now, retryNow });
     expect(request).toHaveBeenCalledOnce();
     expect(read).toEqual({
       results: work.map(({ skuId, claim }) => ({
@@ -214,7 +345,7 @@ describe("product reads", () => {
   it("reads nothing once access is withdrawn or the work names more than one product", async () => {
     const none = vi.fn(async () => Response.json(detail));
     const kinds = async (items: typeof work, allowed = permitted) =>
-      (await readSkus(claim(items), { request: none, permitted: allowed, now, retryNow })).results.map(
+      (await readSkus(claim(items), { send: via(none), permitted: allowed, now, retryNow })).results.map(
         (result) => result.outcome.kind,
       );
     expect(await kinds(work, async () => false)).toEqual(["incomplete", "incomplete"]);
@@ -229,11 +360,16 @@ describe("product reads", () => {
       clock += 109_000;
       return true;
     };
-    const read = await readSkus(claim(work), { request, permitted: waited, now: () => clock, retryNow });
+    const read = await readSkus(claim(work), { send: via(request), permitted: waited, now: () => clock, retryNow });
     expect(request).not.toHaveBeenCalled();
     expect(read.results.map((result) => result.outcome.kind)).toEqual(["incomplete", "incomplete"]);
     clock = now();
-    const inTime = await readSkus(claim(work), { request, permitted, now: () => clock + 107_000, retryNow });
+    const inTime = await readSkus(claim(work), {
+      send: via(request),
+      permitted,
+      now: () => clock + 107_000,
+      retryNow,
+    });
     expect(request).toHaveBeenCalledOnce();
     expect(inTime.results.map((result) => result.outcome.kind)).toEqual(["observed", "sku-absent"]);
   });
@@ -246,13 +382,13 @@ describe("product reads", () => {
       if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
       return network(sent);
     };
-    const read = await readSkus(claim(work), { request, permitted, now: () => clock, retryNow });
+    const read = await readSkus(claim(work), { send: via(request), permitted, now: () => clock, retryNow });
     expect(network).not.toHaveBeenCalled();
     expect(read.results.map((result) => result.outcome.kind)).toEqual(["incomplete", "incomplete"]);
   });
   it("treats a failure as no answer, and a bad body or another product's detail as unreadable", async () => {
     const outcome = async (response: Response) =>
-      (await readSkus(claim(work), { request: async () => response, permitted, now, retryNow })).results.map(
+      (await readSkus(claim(work), { send: async () => response, permitted, now, retryNow })).results.map(
         (result) => result.outcome.kind,
       );
     expect(await outcome(new Response(null, { status: 500 }))).toEqual(["incomplete", "incomplete"]);
