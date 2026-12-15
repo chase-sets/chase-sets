@@ -27,6 +27,9 @@ import { inventoryImportSourceProfiles } from "../domain/import-source-profiles"
 import { INVENTORY_IMPORT_CREATE_JOB_KINDS } from "../domain/job-kinds";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import { randomUUID } from "node:crypto";
+import { withPgTransaction } from "@chase-sets/event-core-postgres";
+import { parseLedger, ledgerHeader } from "../domain/ledger";
+import { stageLedger, ledgerSummary, LedgerConflict, pruneLedgers } from "../read-model/ledger";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -63,6 +66,103 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
   });
   afterAll(async () => {
     if (pools) await closeMultiContextTestPools(pools);
+  });
+
+  it("resumes exactly one seller's ledger, fences changed revisions and compares held stock without writing it", async () => {
+    const db = pools.inventory;
+    await db.query(
+      `INSERT INTO inventory_items (item_id,account_id,catalog_catalog_item_id,product_id,storage_location_id,total_quantity)
+        VALUES('item_switch',$1,'cat_active','product','loc_import',6)`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_holds(hold_id,account_id,item_id,quantity,reason) VALUES('hold_switch',$1,'item_switch',2,'reserved')`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_import_account_sku_mappings(mapping_id,account_id,seller_sku,normalized_seller_sku,catalog_item_id,created_at,updated_at)
+        VALUES('map_switch',$1,'CARD','card','cat_active',now(),now())`,
+      [accountId],
+    );
+    const prefix = "ledger-v1,old-store,2026-10-01T00:00:00Z,";
+    const first = prefix + "1,2,3,stock,id-1,1,CARD,Import shelf,Magic,Raw,English,USD,4,,,,";
+    const second =
+      prefix +
+      "2,2,3,pending,p-1,1,CARD,Import shelf,Magic,Raw,English,USD,3,,estimated,-0.30,2026-09-01T00:00:00Z\n" +
+      prefix +
+      "2,2,3,order,o-1,1,CARD,Import shelf,Magic,Raw,English,USD,4,,,,2025-01-01T00:00:00Z";
+    const upload = (seller: string, body: string, attempt = randomUUID()) =>
+      withPgTransaction(db, (tx) => stageLedger(tx, seller, attempt, parseLedger(ledgerHeader + "\n" + body)));
+    const read = (seller: string, id: string | null = null) =>
+      withPgTransaction(db, (tx) => ledgerSummary(tx, seller, id, 0), { isolationLevel: "repeatable read" });
+    const attempt = randomUUID();
+    await expect(upload(accountId, second)).rejects.toMatchObject({ reason: "out-of-order", part: 1 });
+    const [a, retry] = await Promise.all([upload(accountId, first, attempt), upload(accountId, first, attempt)]);
+    expect(retry).toEqual(a);
+    expect(await read(accountId)).toMatchObject({
+      status: "partial",
+      staged: 1,
+      nextPart: 2,
+      activation: { allowed: false },
+    });
+    expect(await read("other", a.run)).toBeNull();
+    await expect(upload(accountId, second, attempt)).rejects.toBeInstanceOf(LedgerConflict);
+    await expect(upload(accountId, first.replace(",4,,,,", ",6,,,,"))).rejects.toMatchObject({
+      reason: "changed",
+      records: ["id-1"],
+    });
+    await upload(accountId, second);
+    await expect(upload(accountId, first.replace("10-01", "10-02").replace(",4,,,,", ",6,,,,"))).rejects.toBeInstanceOf(
+      LedgerConflict,
+    );
+    expect(await read(accountId)).toMatchObject({
+      status: "matched",
+      history: { pending: 3, orders: 1 },
+      comparison: { units: { agree: 1, available: 4, expected: 4 }, prices: { unpriced: 1 } },
+      activation: { allowed: false },
+    });
+    await upload("other", first);
+    await upload("other", second);
+    expect(await read("other")).toMatchObject({
+      status: "review",
+      comparison: { units: { unresolved: 1, available: 0 } },
+    });
+    expect((await db.query("SELECT total_quantity FROM inventory_items")).rows).toEqual([{ total_quantity: 6 }]);
+    expect((await db.query("SELECT * FROM inventory_item_ledger")).rows).toEqual([]);
+    await db.query(
+      `INSERT INTO inventory_storage_locations(storage_location_id,account_id,name,ship_from_code,is_archived)
+        VALUES('old_shelf',$1,'Old','OLD',true)`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_items(item_id,account_id,catalog_catalog_item_id,product_id,storage_location_id,total_quantity,graded_card)
+        VALUES('archived',$1,'cat_active','prod_old','old_shelf',12,NULL),
+        ('graded',$1,'cat_active','prod_slab','loc_import',5,'{}')`,
+      [accountId],
+    );
+    expect(await read(accountId)).toMatchObject({
+      status: "matched",
+      comparison: { units: { available: 4, agreeingUnits: 4 } },
+      excludedUnits: 17,
+    });
+    const latest = await upload(accountId, first.replace("10-01", "10-02"));
+    await upload(accountId, second.replaceAll("10-01", "10-02"));
+    for (let day = 3; day <= 8; day++) await upload(accountId, first.replace("10-01", "10-0" + day));
+    await upload(accountId, first.replace("10-01", "10-09"));
+    expect(await read(accountId, a.run)).toBeNull();
+    await expect(upload(accountId, first.replace("10-01", "10-10"))).rejects.toMatchObject({ reason: "run-limit" });
+    await db.query(
+      "UPDATE inventory_switch_runs SET touched_at=now()-interval '10 days' WHERE account_id=$1 AND run_id<>$2",
+      [accountId, latest.run],
+    );
+    expect(await pruneLedgers(db, new Date(), new Date())).toBe(7);
+    expect(await read(accountId, a.run)).toBeNull();
+    expect(await read(accountId, latest.run)).toMatchObject({ status: "matched" });
+    expect(await read("other")).toMatchObject({ status: "review" });
+    expect(
+      (await db.query("SELECT count(*)::int AS count FROM inventory_switch_runs WHERE account_id=$1", [accountId]))
+        .rows,
+    ).toEqual([{ count: 1 }]);
   });
 
   function runtime(

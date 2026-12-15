@@ -1,5 +1,6 @@
 import { getEventCommitMetadata, runWithEventCommitMetadata, type EventCommitMetadata } from "@chase-sets/event-core";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { pruneLedgers } from "../read-model/ledger";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { CommandReceiptMetadata } from "@chase-sets/http/responses";
 import {
@@ -190,7 +191,13 @@ export type InventoryImportBatchServices = Readonly<{
     completedBefore?: string | Date;
     stagedInputCreatedBefore?: string | Date;
     limit?: number;
-  }) => Promise<{ jobs: number; stagedInputs: number; handoffs: DraftListingHandoffScan; commitJobsHeld: boolean }>;
+  }) => Promise<{
+    jobs: number;
+    stagedInputs: number;
+    ledgerRecords: number;
+    handoffs: DraftListingHandoffScan;
+    commitJobsHeld: boolean;
+  }>;
   processNextImportBatchJob: (input: {
     claimOwnerId: string;
     claimTtlMs: number;
@@ -2639,7 +2646,18 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         [formatRetentionDate(stagedInputCreatedBefore), Math.max(1, Math.min(input.limit ?? 500, 5_000))],
       );
 
-      return { jobs: otherJobs + commitJobs, stagedInputs: Number(result.rowCount ?? 0), handoffs, commitJobsHeld };
+      const ledgerRecords = await pruneLedgers(
+        deps.db,
+        completedBefore,
+        parseRetentionInstant(stagedInputCreatedBefore),
+      );
+      return {
+        jobs: otherJobs + commitJobs,
+        stagedInputs: Number(result.rowCount ?? 0),
+        ledgerRecords,
+        handoffs,
+        commitJobsHeld,
+      };
     },
     processNextImportBatchJob: async (input) => {
       if (input.signal?.aborted) return 0;
