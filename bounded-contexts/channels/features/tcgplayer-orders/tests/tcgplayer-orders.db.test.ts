@@ -97,6 +97,27 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await seed();
   });
   afterAll(async () => closeMultiContextTestPools(pools));
+  it("ends a pass with visible gaps for unreadable pages, malformed details and exhausted retries", async () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const db = pools.channels;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number) => withPgTransaction(db, (tx) => claimHistory(tx, scope, "granted", at(seconds)));
+    const finish = async (seconds: number, result: Parameters<typeof settleHistory>[3]) => {
+      const work = (await claim(seconds))!;
+      await withPgTransaction(db, (tx) => settleHistory(tx, scope, work.lease, result, at(seconds + 12)));
+      return work;
+    };
+    const scan = async () => (await db.query("SELECT status FROM channel_order_history_scans")).rows[0];
+    expect(await finish(0, { kind: "unreadable" })).toMatchObject({ offset: 0 });
+    expect(await finish(23, { kind: "unreadable" })).toMatchObject({ offset: 20 });
+    expect(await scan()).toEqual({ status: "gaps" });
+    await finish(3700, { kind: "page", seller: "a".repeat(64), references: ["A", "B"], total: 2 });
+    expect(await finish(3723, { kind: "unreadable" })).toMatchObject({ orderNumber: "A" });
+    for (const at of [3746, 4060, 4374])
+      expect(await finish(at, { kind: "unavailable" })).toMatchObject({ orderNumber: "B" });
+    expect(await scan()).toEqual({ status: "gaps" });
+    expect(await claim(8000)).toMatchObject({ offset: 0, orderNumber: null });
+  });
   it("admits the seller file through the real Channels route and replays only its original receipt", async () => {
     const { services } = await canaryConnector();
     const app = new Hono<ChannelsApiEnv>();

@@ -54,7 +54,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let trusted = false;
   let clamped = false;
   let stagedHold: Pick<ConnectorStatus, "connectionId" | "stagedHold"> | undefined;
-  let historyPromptFor: string | null = null;
+  let historyPromptFor: string | null | undefined;
   let retrySeconds = 30;
   let retentionDeadline: number | null = null;
   let revoking = false;
@@ -110,8 +110,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       pollWindowSeconds: profile?.servedPollWindowSeconds ?? null,
       pollWindowClamped: clamped && !!profile && credentialState(profile.state),
       ...(profile?.state === "paired-idle" && stagedHold?.connectionId === profile.connectionId ? stagedHold : {}),
-      ...(profile?.state === "paired-idle" && historyPromptFor && profile.connectionId === historyPromptFor
-        ? { needsHistoryAccess: true }
+      ...(profile?.state === "paired-idle" && historyPromptFor !== undefined
+        ? { needsHistoryAccess: profile.connectionId === historyPromptFor }
         : {}),
     };
   }

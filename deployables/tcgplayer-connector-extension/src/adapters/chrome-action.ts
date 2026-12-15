@@ -26,20 +26,34 @@ const badges = {
 
 export function chromeAction(orders = optionalHosts([], "order-history", 2)): ConnectorBackgroundPorts["action"] {
   let displayed: string | undefined;
+  let useAccessPage = false;
+  const showAccessPage = async () => {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("order-access.html") });
+  };
   return {
     onClicked: (listener) => {
       chrome.action.onClicked.addListener(
         chromeListener(async () => {
-          if (displayed === prompt) {
+          if (displayed === prompt && !useAccessPage) {
+            // Chrome requires the native request to precede every await.
             if (await orders.request()) {
               displayed = "paired-idle";
+              await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
               await chrome.action.setTitle({ title: displayed });
             } else {
-              displayed = "paired-idle";
+              useAccessPage = true;
               await chrome.storage.session.set({ orderHistoryDeclined: true });
-              await chrome.action.setTitle({ title: displayed });
-              await listener();
+              await showAccessPage();
             }
+            return;
+          }
+          // A cold worker cannot recover its last prompt synchronously. Give
+          // the seller a fresh gesture rather than losing it across an await.
+          if (
+            displayed === prompt ||
+            (displayed === undefined && (await chrome.storage.session.get(["orderHistoryPrompt"])).orderHistoryPrompt)
+          ) {
+            await showAccessPage();
             return;
           }
           await listener();
@@ -48,16 +62,21 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
     },
     setBadge: ({ state, stagedHold }) => chrome.action.setBadgeText({ text: stagedHold ? "!" : badges[state] }),
     setTitle: async ({ state, stagedHold, needsHistoryAccess }) => {
-      // A suspended MV3 worker loses memory, but Chrome retains the action title.
-      const resume = state === "paired-idle" && (displayed ?? (await chrome.action.getTitle?.({}))) === prompt;
+      const paired = state === "paired-idle" && !stagedHold;
+      const supported = paired && (await orders.access()) === "required";
+      const session = chrome.permissions
+        ? await chrome.storage.session.get(["orderHistoryPrompt", "orderHistoryDeclined"])
+        : {};
+      const show = supported && (needsHistoryAccess ?? session.orderHistoryPrompt);
+      useAccessPage = Boolean(show && session.orderHistoryDeclined);
       displayed = stagedHold
         ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
-        : state === "paired-idle" &&
-            (needsHistoryAccess || resume) &&
-            (await orders.access()) === "required" &&
-            !(await chrome.storage.session.get(["orderHistoryDeclined"])).orderHistoryDeclined
+        : show
           ? prompt
           : state;
+      if (show && !session.orderHistoryPrompt) await chrome.storage.session.set({ orderHistoryPrompt: true });
+      if (!show && session.orderHistoryPrompt)
+        await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
       await chrome.action.setTitle({ title: displayed });
     },
     openPage: async (url) => {

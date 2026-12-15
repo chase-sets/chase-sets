@@ -4,7 +4,7 @@
     "back": "Back to sales",
     "intro": "Past orders never change your stock or create shipments.",
     "allow": "Allow Chase Sets to read your TCGplayer orders",
-    "prompt": "Select the Chase Sets extension in your browser, then choose Allow. If you declined, restart your browser to try again.",
+    "prompt": "Select the Chase Sets extension in your browser, then choose Allow. If you declined, you can try again there.",
     "pair": "Pair your extension in Channels to bring in past orders automatically.",
     "signin": "Sign in to TCGplayer in the paired browser to resume.",
     "wrong": "Switch back to the original TCGplayer seller in the paired browser.",

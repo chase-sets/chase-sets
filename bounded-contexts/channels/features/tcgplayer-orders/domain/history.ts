@@ -25,7 +25,7 @@ export type HistoryWork = Readonly<{
 export type HistoryResult =
   | { kind: "page"; seller: string; references: string[]; signatures?: (string | null)[]; total: number }
   | { kind: "detail"; seller: string; order: HistoricalOrder }
-  | { kind: "sign-in" | "unavailable" | "wrong-seller" | "missing" };
+  | { kind: "sign-in" | "unavailable" | "wrong-seller" | "missing" | "unreadable" };
 
 export function historyReference(value: unknown): asserts value is string {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) invalid();
@@ -107,7 +107,8 @@ export function assertHistoryResult(value: unknown): asserts value is HistoryRes
     value.kind !== "sign-in" &&
     value.kind !== "unavailable" &&
     value.kind !== "wrong-seller" &&
-    value.kind !== "missing"
+    value.kind !== "missing" &&
+    value.kind !== "unreadable"
   )
     invalid();
 }

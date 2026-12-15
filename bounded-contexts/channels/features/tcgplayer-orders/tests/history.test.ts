@@ -253,7 +253,17 @@ describe("paired history reads", () => {
     expect(ports.request).not.toHaveBeenCalled();
     expect(await readHistory({ ...work, seller }, "connection", ports)).toEqual({ kind: "wrong-seller" });
     expect(ports.request).toHaveBeenCalledTimes(1);
-    expect(await readHistory({ ...work, orderNumber: "OTHER" }, "connection", ports)).toEqual({ kind: "unavailable" });
+    expect(await readHistory({ ...work, orderNumber: "OTHER" }, "connection", ports)).toEqual({ kind: "unreadable" });
+    expect(await readHistory(work, "connection", fixture({ orders: [{}], totalOrders: 1 }))).toEqual({
+      kind: "unreadable",
+    });
+    expect(
+      await readHistory(
+        { ...work, orderNumber: detail.orderNumber },
+        "connection",
+        fixture({ ...detail, products: undefined }),
+      ),
+    ).toEqual({ kind: "unreadable" });
     ports.request.mockResolvedValueOnce(new Response(null, { status: 401 }));
     expect(await readHistory(work, "connection", ports)).toEqual({ kind: "sign-in" });
   });

@@ -17,6 +17,7 @@ type Ports = {
 const origin = "https://order-management-api.tcgplayer.com/orders/";
 class SignIn extends Error {}
 class Missing extends Error {}
+class Unreadable extends Error {}
 export type HistoryCache = { current?: { connectionId: string; scanId: string; seller: string; sellerKey: string } };
 async function digest(value: unknown) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(value)));
@@ -100,7 +101,11 @@ export async function readHistory(
       }
       text += decoder.decode(item.value, { stream: true });
     }
-    return JSON.parse(text + decoder.decode());
+    try {
+      return JSON.parse(text + decoder.decode());
+    } catch {
+      throw new Unreadable();
+    }
   }
   try {
     if (!cache.current || cache.current.connectionId !== connectionId || cache.current.scanId !== work.scanId) {
@@ -115,11 +120,14 @@ export async function readHistory(
     const { seller, sellerKey } = cache.current;
     if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
     if (work.orderNumber !== null) {
-      const order = historicalDetail(
-        await read(origin + encodeURIComponent(work.orderNumber) + "?api-version=2.0", undefined, true),
-      );
-      if (order.orderNumber !== work.orderNumber) invalid();
-      return { kind: "detail", seller, order };
+      const detail = await read(origin + encodeURIComponent(work.orderNumber) + "?api-version=2.0", undefined, true);
+      try {
+        const order = historicalDetail(detail);
+        if (order.orderNumber !== work.orderNumber) invalid();
+        return { kind: "detail", seller, order };
+      } catch {
+        throw new Unreadable();
+      }
     }
     const page = await read(origin + "search?api-version=2.0", {
       searchRange: "LastThreeMonths",
@@ -128,18 +136,23 @@ export async function readHistory(
       from: work.offset,
       size: historyPageSize,
     });
-    if (!Array.isArray(page.orders) || page.orders.length > historyPageSize) invalid();
-    const result = {
-      kind: "page",
-      seller,
-      total: page.totalOrders,
-      signatures: await Promise.all(page.orders.map(signature)),
-      references: page.orders.map((order: { orderNumber: unknown }) => order.orderNumber),
-    };
-    assertHistoryResult(result);
-    return result;
+    try {
+      if (!Array.isArray(page.orders) || page.orders.length > historyPageSize) invalid();
+      const result = {
+        kind: "page",
+        seller,
+        total: page.totalOrders,
+        signatures: await Promise.all(page.orders.map(signature)),
+        references: page.orders.map((order: { orderNumber: unknown }) => order.orderNumber),
+      };
+      assertHistoryResult(result);
+      return result;
+    } catch {
+      throw new Unreadable();
+    }
   } catch (error) {
     if (error instanceof Missing) return { kind: "missing" };
+    if (error instanceof Unreadable) return { kind: "unreadable" };
     delete cache.current;
     return { kind: error instanceof SignIn ? "sign-in" : "unavailable" };
   }

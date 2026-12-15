@@ -141,7 +141,7 @@ async function counters(worker: Worker) {
 }
 
 test("extension-deterministic-build-and-thin-root", () => {
-  expect(Object.keys(firstBuild)).toEqual(["background.js", "manifest.json"]);
+  expect(Object.keys(firstBuild)).toEqual(["background.js", "manifest.json", "order-access.html", "order-access.js"]);
   const manifest = JSON.parse(readFileSync(join(dist, "manifest.json"), "utf8"));
   expect(manifest).toEqual({
     manifest_version: 3,

@@ -27,6 +27,7 @@ describe("extension-popup-less-contract", () => {
     });
     vi.stubGlobal("chrome", {
       ...fixture.chrome,
+      runtime: { ...fixture.chrome.runtime, getURL: (path: string) => "chrome-extension://test/" + path },
       permissions,
       action: { ...fixture.chrome.action, getTitle: async () => title },
     });
@@ -49,6 +50,13 @@ describe("extension-popup-less-contract", () => {
     original.mockClear();
     await action.setTitle({ ...status, needsHistoryAccess: true });
     expect(title).toBe("Allow Chase Sets to read your TCGplayer orders");
+    const restarted = chromeAction(orders);
+    restarted.onClicked(original);
+    await fixture.chrome.action.onClicked.listeners[1]!();
+    await vi.waitFor(() =>
+      expect(fixture.chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/order-access.html" }),
+    );
+    fixture.chrome.tabs.create.mockClear();
     await chromeAction(orders).setTitle(status);
     expect(title).toBe("Allow Chase Sets to read your TCGplayer orders");
     expect(await orders.access()).toBe("required");
@@ -63,11 +71,11 @@ describe("extension-popup-less-contract", () => {
     permissions.request.mockResolvedValue(false);
     await action.setTitle({ ...status, needsHistoryAccess: true });
     await fixture.click();
-    await vi.waitFor(() => expect(original).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledOnce());
     await action.setTitle({ ...status, needsHistoryAccess: true });
-    expect(title).toBe("paired-idle");
+    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders");
     await fixture.click();
-    await vi.waitFor(() => expect(original).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledTimes(2));
     expect(permissions.request).toHaveBeenCalledTimes(2);
   });
   it("shows the Staged hold without exposing the connection or raw export", async () => {

@@ -60,6 +60,7 @@ const historyTables = [
   `CREATE TABLE IF NOT EXISTS channel_order_history_scans (
     connection_id text PRIMARY KEY, account_id text NOT NULL, scan_id uuid NOT NULL,
     seller text, requested_order text, page_offset integer NOT NULL DEFAULT 0, listing boolean NOT NULL DEFAULT true,
+    page_failures integer NOT NULL DEFAULT 0, page_gap boolean NOT NULL DEFAULT false, last_list_total integer,
     total integer, checked integer NOT NULL DEFAULT 0, status text NOT NULL,
     due_at timestamptz NOT NULL, lease uuid, pairing_id text, last_attempt timestamptz NOT NULL
   )`,

@@ -75,7 +75,11 @@ describe("extension-deterministic-build-and-thin-root", () => {
       plugin.generateBundle.call({ emitFile: (asset: unknown) => emitted.push(asset) }, {}, bundle);
     const worker = { type: "chunk", code: "const safe = true;", imports: [], dynamicImports: [], modules: {} };
     run({ "background.js": worker });
-    expect(emitted).toHaveLength(1);
+    expect(emitted).toMatchObject([
+      { fileName: "order-access.html" },
+      { fileName: "order-access.js" },
+      { fileName: "manifest.json" },
+    ]);
     for (const mutant of [
       { "background.js": worker, "popup.html": { type: "asset", source: "" } },
       { "background.js": worker, "chunk.js": worker },

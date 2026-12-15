@@ -2,13 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ConnectorPairingError } from "../../connector-feed/domain/contracts";
 import { changeDispatchWindow } from "../../connector-feed/read-model/dispatch-window";
-import type { HistoricalOrder, HistoryResult, HistoryWork } from "../domain/history";
+import { historyPageSize, type HistoricalOrder, type HistoryResult, type HistoryWork } from "../domain/history";
 
 type Scope = { connectionId: string; accountId: string; pairingId: string };
 type Scan = {
   scan_id: string;
   page_offset: number;
   listing: boolean;
+  page_failures: number;
+  page_gap: boolean;
+  last_list_total: number | null;
   requested_order: string | null;
   checked: number;
   total: number | null;
@@ -55,29 +58,32 @@ export async function claimHistory(
     [connectionId, pairingId, lease, new Date(expiresAt + 60_000), now],
   );
   if (!window.rows.length) return null;
-  const restart = !scan || (!scan.listing && scan.total === null);
-  const scanId = restart ? randomUUID() : scan.scan_id;
+  let restart = !scan || (!scan.listing && scan.total === null);
   let orderNumber: string | null = null;
-  if (!restart && !scan.listing) {
+  if (scan && !restart && !scan.listing) {
     const [next] = (
       await db.query<{ order_number: string }>(
         `SELECT order_number FROM channel_order_history_members
         WHERE connection_id=$1 AND scan_id=$2 AND NOT checked AND NOT missing
         ORDER BY failures,order_number LIMIT 1`,
-        [connectionId, scanId],
+        [connectionId, scan.scan_id],
       )
     ).rows;
-    if (!next) throw new ConnectorPairingError("conflict");
-    orderNumber = next.order_number;
+    if (!next) restart = true;
+    else orderNumber = next.order_number;
   }
-  const offset = restart ? 0 : scan.page_offset;
+  const scanId = restart ? randomUUID() : scan!.scan_id;
+  const offset = restart ? 0 : scan!.page_offset;
   await db.query(
     `INSERT INTO channel_order_history_scans(connection_id,account_id,scan_id,lease,pairing_id,status,due_at,last_attempt,requested_order)
      VALUES($1,$2,$3,$4,$5,'importing',$6,$7,$8)
      ON CONFLICT(connection_id) DO UPDATE SET lease=$4,pairing_id=$5,due_at=$6,last_attempt=$7,
        status='importing',scan_id=$3,requested_order=$8,page_offset=$9,listing=$10,
        total=CASE WHEN $10 THEN NULL ELSE channel_order_history_scans.total END,
-       checked=CASE WHEN $10 THEN 0 ELSE channel_order_history_scans.checked END`,
+       checked=CASE WHEN $10 THEN 0 ELSE channel_order_history_scans.checked END,
+       page_failures=CASE WHEN $11 THEN 0 ELSE channel_order_history_scans.page_failures END,
+       page_gap=CASE WHEN $11 THEN false ELSE channel_order_history_scans.page_gap END,
+       last_list_total=CASE WHEN $11 THEN NULL ELSE channel_order_history_scans.last_list_total END`,
     [
       connectionId,
       accountId,
@@ -88,7 +94,8 @@ export async function claimHistory(
       now,
       orderNumber,
       offset,
-      restart || scan.listing,
+      restart || scan!.listing,
+      restart,
     ],
   );
   return { lease, expiresAt, scanId, offset, orderNumber, seller: scan?.seller ?? null };
@@ -148,6 +155,7 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   )
     throw new ConnectorPairingError("conflict");
   let { total, checked, seller, page_offset: offset, listing } = scan;
+  let { page_failures: pageFailures, page_gap: pageGap, last_list_total: lastTotal } = scan;
   let status: string = result.kind;
   let delay = 300_000;
   const key = [connectionId, scan.scan_id];
@@ -155,7 +163,11 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     if (seller !== null && seller !== result.seller) throw new ConnectorPairingError("conflict");
     seller = result.seller;
   }
+  let advanced = false;
   if (result.kind === "page") {
+    advanced = true;
+    pageFailures = 0;
+    lastTotal = result.total;
     if (!listing || scan.requested_order) throw new ConnectorPairingError("conflict");
     // Freeze a roster before fetching any details. Offsets and totalOrders are
     // traversal hints, never coverage evidence. Overlaps are a union, not a count.
@@ -163,26 +175,29 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     await db.query(
       `INSERT INTO channel_order_history_members AS m (connection_id,scan_id,order_number,signature)
        SELECT $1,$2,r.ref,r.sig FROM unnest($3::text[],$4::text[]) AS r(ref,sig)
+       WHERE NOT EXISTS(SELECT 1 FROM channel_order_observations live WHERE live.account_id=$5 AND live.order_reference=r.ref)
        ON CONFLICT(connection_id,order_number) DO UPDATE SET
          scan_id=$2,signature=EXCLUDED.signature,missing=false,failures=0,
          checked=COALESCE(m.recorded_signature=EXCLUDED.signature,false)`,
-      [...key, [...rows.keys()], [...rows.values()]],
+      [...key, [...rows.keys()], [...rows.values()], accountId],
     );
     const size = result.references.length;
     listing = size > 0 && offset + size < result.total;
     if (listing) offset += Math.max(1, size - Math.min(5, Math.floor(size / 2)));
-    else {
-      const [counts] = (
-        await db.query<{ total: number; checked: number }>(
-          `SELECT count(*)::integer total,(count(*) FILTER(WHERE checked))::integer checked
-         FROM channel_order_history_members WHERE connection_id=$1 AND scan_id=$2`,
-          key,
-        )
-      ).rows;
-      total = counts!.total;
-      checked = counts!.checked;
+    if (!size && offset < result.total) pageGap = true;
+  } else if (listing && (result.kind === "unreadable" || result.kind === "unavailable")) {
+    pageFailures++;
+    if (result.kind === "unreadable" || pageFailures >= 3) {
+      pageGap = true;
+      pageFailures = 0;
+      offset += historyPageSize - 5;
+      // We have no snapshot or cursor. Probe one more page when even the first
+      // response was invalid, but never walk an unbounded run of bad pages.
+      listing = offset < (lastTotal ?? historyPageSize);
+      advanced = true;
     }
-  } else if (result.kind === "detail" || result.kind === "missing") {
+  } else if (result.kind === "detail" || result.kind === "missing" || result.kind === "unreadable") {
+    advanced = true;
     const requested = scan.requested_order;
     if (listing || !requested || (result.kind === "detail" && result.order.orderNumber !== requested))
       throw new ConnectorPairingError("conflict");
@@ -198,23 +213,39 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     );
   } else if (result.kind === "unavailable" && scan.requested_order) {
     // Keep transient failures due, but let the remaining references go first.
-    await db.query(
-      `UPDATE channel_order_history_members SET failures=failures+1
-      WHERE connection_id=$1 AND scan_id=$2 AND order_number=$3`,
-      [...key, scan.requested_order],
-    );
+    const [member] = (
+      await db.query<{ missing: boolean }>(
+        `UPDATE channel_order_history_members SET failures=failures+1,missing=failures>=2,
+       recorded_signature=CASE WHEN failures>=2 THEN NULL ELSE recorded_signature END
+      WHERE connection_id=$1 AND scan_id=$2 AND order_number=$3 RETURNING missing`,
+        [...key, scan.requested_order],
+      )
+    ).rows;
+    advanced = member?.missing === true;
   }
-  if (result.kind === "page" || result.kind === "detail" || result.kind === "missing") {
+  if (advanced) {
     status = "importing";
     delay = 0;
     if (!listing) {
+      if (scan.listing) {
+        const [counts] = (
+          await db.query<{ total: number; checked: number }>(
+            `SELECT count(*)::integer total,(count(*) FILTER(WHERE checked))::integer checked
+           FROM channel_order_history_members WHERE connection_id=$1 AND scan_id=$2`,
+            key,
+          )
+        ).rows;
+        total = counts!.total;
+        checked = counts!.checked;
+      }
       const remaining = await db.query(
         `SELECT 1 FROM channel_order_history_members
         WHERE connection_id=$1 AND scan_id=$2 AND NOT checked AND NOT missing LIMIT 1`,
         key,
       );
       if (!remaining.rows.length) {
-        status = checked === total ? "sampled" : "gaps";
+        status = !pageGap && checked === total ? "sampled" : "gaps";
+        await db.query("DELETE FROM channel_order_history_members WHERE connection_id=$1 AND scan_id<>$2", key);
         // An empty work queue says nothing about orders omitted by a moving window.
         total = null;
         delay = 3_600_000;
@@ -223,8 +254,21 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   }
   await db.query(
     `UPDATE channel_order_history_scans SET lease=NULL,status=$2,due_at=$3,requested_order=NULL,total=$4,
-     checked=$5,page_offset=$6,seller=$7,last_attempt=$8,listing=$9 WHERE connection_id=$1`,
-    [connectionId, status, new Date(now.getTime() + delay), total, checked, offset, seller, now, listing],
+     checked=$5,page_offset=$6,seller=$7,last_attempt=$8,listing=$9,page_failures=$10,page_gap=$11,last_list_total=$12 WHERE connection_id=$1`,
+    [
+      connectionId,
+      status,
+      new Date(now.getTime() + delay),
+      total,
+      checked,
+      offset,
+      seller,
+      now,
+      listing,
+      pageFailures,
+      pageGap,
+      lastTotal,
+    ],
   );
 }
 export async function recordHistoryFile(
