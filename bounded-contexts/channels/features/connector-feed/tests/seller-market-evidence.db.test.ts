@@ -156,10 +156,11 @@ describeDb("seller market evidence admission", () => {
     expect(await historyStatus()).toMatchObject({ status: "wrong-seller", nextAction: "sign-in" });
     expect((await ingest(evidenceSubmission(request, { seller: otherSellerDigest }))).status).toBe(202);
     expect(await binding()).toEqual([{ seller_digest: otherSellerDigest, mismatched: false }]);
-    await historyPage(otherSellerDigest, minutes(5));
-    expect((await h.db.query("SELECT status FROM channel_order_history_scans")).rows).toEqual([
-      { status: "importing" },
-    ]);
+    // History carries on with the bound seller: the next claim fetches the listed order.
+    const next = await withPgTransaction(h.db, (tx) =>
+      claimHistory(tx, { ...target, pairingId: h.pairingId }, "granted", minutes(5)),
+    );
+    expect(next).toMatchObject({ orderNumber: "A", seller: otherSellerDigest });
   });
 
   it("keeps an outstanding request valid across a token refresh of the same grant", async () => {
