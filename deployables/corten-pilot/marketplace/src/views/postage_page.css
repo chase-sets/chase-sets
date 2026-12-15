@@ -83,9 +83,10 @@
 }
 .packages summary {
   cursor: pointer;
+  display: list-item;
   min-height: 2.75rem;
-  display: flex;
-  align-items: center;
+  line-height: 2.75rem;
+  font-weight: 600;
 }
 .confirm {
   display: flex;
