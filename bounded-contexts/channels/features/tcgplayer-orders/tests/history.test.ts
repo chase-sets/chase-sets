@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
+import { Hono } from "hono";
+import type { ChannelsApiEnv } from "../../../api";
+import { historyRoutes } from "../api/history-route";
 import { coordinatorFixture } from "../../connector-client/tests/coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../../connector-client/domain/operation-coordinator";
 import { assertHistoryResult, historicalDetail, type HistoryWork } from "../domain/history";
@@ -39,6 +42,21 @@ const csv = [
   "SHOP-2,2026-07-01T10:00:00Z,cancelled,,1,4.25",
 ].join("\r\n");
 describe("address-free history", () => {
+  it("mounts one upload route and rejects oversized files before storage", async () => {
+    const app = new Hono<ChannelsApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", { accountId: "seller", permissions: ["orders.view", "orders.manage", "listings.view"] });
+      await next();
+    });
+    app.route("/order-history", historyRoutes({} as never));
+    expect(app.routes.filter(({ method }) => method === "POST")).toHaveLength(1);
+    const response = await app.request("/order-history", {
+      method: "POST",
+      headers: { "Content-Type": "text/csv", "Content-Length": "262145" },
+      body: "x".repeat(262145),
+    });
+    expect(response.status).toBe(413);
+  });
   it("preserves sold-out and duplicate SKU rows, refund evidence and exact item totals without adding stock instructions", () => {
     expect(JSON.stringify(order)).not.toContain("private marker");
     expect(order.lines[2]).toMatchObject({ productId: null, skuId: null });

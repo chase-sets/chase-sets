@@ -26,7 +26,8 @@ export function historyRoutes(pool: PgTransactionalPool) {
       return c.json({ error: { code: "invalid-input" } }, 400);
     return c.json(await historySummary(pool, c.get("actor").accountId, offset));
   });
-  app.post("/", bodyLimit({ maxSize: 262144 }), async (c) => {
+  app.use("/", bodyLimit({ maxSize: 262144 }));
+  app.post("/", async (c) => {
     if (c.req.header("content-type")?.split(";")[0] !== "text/csv")
       return c.json({ error: { code: "invalid-input" } }, 415);
     let orders;
