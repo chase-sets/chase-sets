@@ -32,6 +32,13 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
   };
   return {
     onClicked: (listener) => {
+      // The access page can grant permission while this worker is still warm.
+      chrome.storage.session.onChanged?.addListener(({ orderHistoryPrompt }) => {
+        if (displayed === prompt && orderHistoryPrompt?.oldValue && !orderHistoryPrompt.newValue) {
+          displayed = undefined;
+          useAccessPage = false;
+        }
+      });
       chrome.action.onClicked.addListener(
         chromeListener(async () => {
           if (displayed === prompt && !useAccessPage) {
