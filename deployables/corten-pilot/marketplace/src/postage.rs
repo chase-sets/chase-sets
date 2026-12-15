@@ -13,16 +13,16 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{ApiError, Method},
-    app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed, url},
+    app::{FULFILLMENT_MANAGE, PAYOUTS_VIEW, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed, url},
     auth::{Shipper, Viewer},
     picks::Ready,
     text::Pilot,
     views::{Layout, PostagePage},
 };
 
-const ROOT: &str = "/api/marketplace/account/sales/channel-postage";
+pub(crate) const ROOT: &str = "/api/marketplace/account/sales/channel-postage";
 /// Quoting a hundred packages, or buying one request's share of them, can outlast the client's 10 s.
-const WAIT: Duration = Duration::from_secs(60);
+pub(crate) const WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
@@ -39,6 +39,10 @@ pub struct PostageInput {
     pub separate: Vec<String>,
     /// The first order of a combined package the seller chose to ship separately.
     pub split: String,
+    /// The packages the seller weighed, by first order, each beside its `weight`.
+    pub weighed: Vec<String>,
+    /// What the scale read for each package in `weighed`, in ounces; blank keeps its contents' weight.
+    pub weight: Vec<String>,
 }
 
 /// The ready orders still without a label, one page at a time, and the seller's unfinished batches.
@@ -84,6 +88,11 @@ pub struct Package {
     pub amount_cents: i64,
     #[serde(default)]
     pub notes: Vec<String>,
+    /// What it weighs in ounces: the scale's reading when `weighed`, else its contents and packing.
+    #[serde(default)]
+    pub weight_ounces: Option<f64>,
+    #[serde(default)]
+    pub weighed: bool,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +117,12 @@ pub struct Funding {
     pub kind: String,
     pub balance_after_cents: Option<i64>,
     pub covers_count: Option<u64>,
+    /// What the packages the balance covers cost together.
+    #[serde(default)]
+    pub covers_cents: Option<i64>,
+    /// What to add to buy every package.
+    #[serde(default)]
+    pub shortfall_cents: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -154,6 +169,8 @@ pub struct BatchPackage {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notice {
+    #[serde(default)]
+    pub code: String,
     pub message: String,
     pub next_action: Option<String>,
 }
@@ -183,6 +200,13 @@ pub enum Screen {
     /// A purchase request whose answer never came: sending it again continues the same batch.
     Unconfirmed,
     Unavailable(String),
+}
+
+/// What this seller may do from the page besides buying: email support, and add funds.
+#[derive(Clone, Copy, Default)]
+pub struct Abilities {
+    pub support: bool,
+    pub funds: bool,
 }
 
 pub(crate) async fn page(
@@ -225,7 +249,7 @@ pub(crate) async fn act(
 ) -> HtmlResult {
     let t: Pilot = req.t();
     let unavailable = |message: &str| show(&req, &viewer, &input, &Screen::Unavailable(message.to_owned()));
-    if input.order.len() > 100 || input.separate.len() > 100 {
+    if input.order.len() > 100 || input.separate.len() > 100 || input.weighed.len() > 100 {
         return unavailable(t.postage_limit());
     }
     if input.order.iter().chain(&input.separate).any(|id| !record_id(id))
@@ -234,11 +258,16 @@ pub(crate) async fn act(
     {
         return unavailable(t.postage_select());
     }
+    let Some(mut weights) = weights(&input) else {
+        return unavailable(t.postage_weight_invalid());
+    };
     if !input.split.is_empty() && !input.order.is_empty() {
         // Ship separately: review again with that package's orders each in a package of their own.
+        // The package's weight was the whole package's, so it no longer applies to any one order.
+        weights.remove(&input.split);
         let mut separate = input.separate.clone();
         separate.push(input.split.clone());
-        let body = json!({ "recordIds": input.order, "separate": separate });
+        let body = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
         let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
             return unavailable(t.postage_rates_unavailable());
         };
@@ -250,7 +279,7 @@ pub(crate) async fn act(
     match input.step.as_str() {
         "review" | "buy" if input.order.is_empty() => unavailable(t.postage_select()),
         "review" => {
-            let body = json!({ "recordIds": input.order, "separate": input.separate });
+            let body = json!({ "recordIds": input.order, "separate": input.separate, "weights": weights });
             let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
                 return unavailable(t.postage_rates_unavailable());
             };
@@ -262,6 +291,7 @@ pub(crate) async fn act(
                 "attempt": input.batch,
                 "digest": input.digest,
                 "separate": input.separate,
+                "weights": weights,
             });
             match call(&config, &headers, "buy", &body).await {
                 Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
@@ -278,6 +308,39 @@ pub(crate) async fn act(
         "buy" | "check" => unavailable(t.postage_select()),
         _ => choose(&req, &viewer, &config, &headers, &input).await,
     }
+}
+
+/// The weights the seller entered, by package, as the API takes them: ounces to the tenth, above
+/// zero and at most 70 pounds. A blank weight keeps the package's own; None when any is not a weight.
+fn weights(input: &PostageInput) -> Option<serde_json::Map<String, Value>> {
+    if input.weighed.len() != input.weight.len() {
+        return None;
+    }
+    let mut weights = serde_json::Map::new();
+    for (id, text) in input.weighed.iter().zip(&input.weight) {
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let ounces = ounces(text)?;
+        if !record_id(id) {
+            return None;
+        }
+        weights.insert(id.clone(), json!(ounces));
+    }
+    Some(weights)
+}
+
+/// A scale reading in ounces: up to four digits with at most one decimal place, above zero and
+/// at most 1120 ounces (70 pounds).
+pub(crate) fn ounces(text: &str) -> Option<f64> {
+    let (whole, tenth) = text.split_once('.').unwrap_or((text, ""));
+    let digits = |part: &str, most: usize| part.len() <= most && part.bytes().all(|b| b.is_ascii_digit());
+    if whole.is_empty() || !digits(whole, 4) || !digits(tenth, 1) || (text.contains('.') && tenth.is_empty()) {
+        return None;
+    }
+    let tenths = whole.parse::<u32>().ok()? * 10 + tenth.parse::<u32>().unwrap_or(0);
+    (1..=11_200).contains(&tenths).then(|| f64::from(tenths) / 10.0)
 }
 
 /// The ready orders to choose from. Orders chosen on earlier pages ride along in `input.order`.
@@ -353,13 +416,16 @@ fn answer(
 
 fn show(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen) -> HtmlResult {
     let t: Pilot = req.t();
-    let support = viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE);
+    let can = Abilities {
+        support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE),
+        funds: viewer.actor.can(PAYOUTS_VIEW),
+    };
     if let Some(script) = req.action() {
-        return script.patch(html! { <PostagePage t={t} input={input} screen={screen} support={support} /> });
+        return script.patch(html! { <PostagePage t={t} input={input} screen={screen} can={can} /> });
     }
     req.page(html! {
         <Layout req={req} viewer={Some(viewer)} title={t.postage_title()} head="">
-            <PostagePage t={t} input={input} screen={screen} support={support} />
+            <PostagePage t={t} input={input} screen={screen} can={can} />
         </Layout>
     })
 }
@@ -399,5 +465,16 @@ mod tests {
         assert!(super::digest(&"f".repeat(64)));
         assert!(!super::digest("f"));
         assert!(super::cursor(&"0".repeat(128)) && !super::cursor("next"));
+    }
+
+    #[test]
+    fn a_weight_is_ounces_to_the_tenth_up_to_seventy_pounds() {
+        assert_eq!(super::ounces("12"), Some(12.0));
+        assert_eq!(super::ounces("3.6"), Some(3.6));
+        assert_eq!(super::ounces("1120"), Some(1120.0));
+        assert_eq!(super::ounces("0.1"), Some(0.1));
+        for refused in ["0", "0.0", "1120.1", "3.55", ".5", "5.", "-1", "1e2", "12 oz", "", "99999"] {
+            assert_eq!(super::ounces(refused), None, "{refused}");
+        }
     }
 }

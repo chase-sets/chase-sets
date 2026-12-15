@@ -4,6 +4,7 @@ import { PostageLabelProviderError } from "@chase-sets/postage-labels";
 import {
   createEasyPostPostageLabelProvider,
   createEasyPostPostageWebhookGateway,
+  easyPostLabelDocumentLocation,
   verifyEasyPostWebhookSignature,
 } from ".";
 
@@ -811,6 +812,55 @@ describe("EasyPost postage adapter", () => {
         name: "postage_provider_error",
       });
     });
+  });
+
+  it("reads a label document only from EasyPost's file bucket, without the API key", async () => {
+    const pdf = new TextEncoder().encode("%PDF-1.4\n%%EOF\n");
+    const fetch = vi.fn(async () => new Response(pdf, { status: 200 }));
+    const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK_secret", fetch });
+    const url = "https://easypost-files.s3.us-west-2.amazonaws.com/files/postage_label/20261215/label.pdf";
+    const document = await provider.readLabelDocument!({ providerShipmentId: "shp_1", labelDocumentUrl: url });
+    expect(document.contentType).toBe("application/pdf");
+    expect(Array.from(document.bytes)).toEqual(Array.from(pdf));
+    const [called, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(called).toBe(url);
+    expect(init).toMatchObject({ method: "GET", redirect: "error" });
+    expect(JSON.stringify(init.headers ?? {})).not.toContain("EZTK_secret");
+    for (const refused of [
+      "http://easypost-files.s3.us-west-2.amazonaws.com/files/label.pdf",
+      "https://easypost-files.s3.amazonaws.com.evil.example/label.pdf",
+      "https://other-bucket.s3.amazonaws.com/label.pdf",
+      "https://easypost-files.s3.evil.example.amazonaws.com/label.pdf",
+      "https://user@easypost-files.s3.amazonaws.com/label.pdf",
+      "https://easypost-files.s3.amazonaws.com:8443/label.pdf",
+      "not a url",
+    ]) {
+      expect(easyPostLabelDocumentLocation(refused), refused).toBeNull();
+      await expect(
+        provider.readLabelDocument!({ providerShipmentId: "shp_1", labelDocumentUrl: refused }),
+      ).rejects.toBeInstanceOf(PostageLabelProviderError);
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(
+      easyPostLabelDocumentLocation("https://easypost-files.s3-us-west-2.amazonaws.com/files/a.png"),
+    ).not.toBeNull();
+    expect(easyPostLabelDocumentLocation("https://easypost-files.s3.amazonaws.com/files/a.png")).not.toBeNull();
+  });
+
+  it("refuses a label document that is not a PDF or an image, failed, or too large", async () => {
+    const url = "https://easypost-files.s3.amazonaws.com/files/postage_label/label.pdf";
+    const read = (response: Response) =>
+      createEasyPostPostageLabelProvider({ apiKey: "key", fetch: vi.fn(async () => response) }).readLabelDocument!({
+        providerShipmentId: "shp_1",
+        labelDocumentUrl: url,
+      });
+    await expect(read(new Response("<html>denied</html>", { status: 200 }))).rejects.toThrow(/not a PDF/);
+    await expect(read(new Response("%PDF-1.4", { status: 403 }))).rejects.toThrow(/did not return/);
+    await expect(
+      read(new Response("%PDF-1.4", { status: 200, headers: { "content-length": String(6 * 1024 * 1024) } })),
+    ).rejects.toThrow(/too large/);
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
+    await expect(read(new Response(png, { status: 200 }))).resolves.toMatchObject({ contentType: "image/png" });
   });
 
   it("verifies EasyPost webhook HMAC signatures", () => {

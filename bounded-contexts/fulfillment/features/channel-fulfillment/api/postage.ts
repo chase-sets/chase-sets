@@ -11,6 +11,7 @@ import {
   PostageLiveModeError,
   PostageRateChangedError,
   type BoughtPostageLabel,
+  type LabelDocument,
   type PostageLabelProvider,
 } from "@chase-sets/postage-labels";
 import type {
@@ -30,6 +31,7 @@ import {
   purchaseTarget,
   shipmentInputs,
   verifiedUsdCents,
+  weighedPlan,
   type ChannelLabelPlan,
   type ChannelPostageService,
   type NotBoughtReason,
@@ -37,6 +39,7 @@ import {
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
+import { labelSheet, labelSheetSize, labelSheetSizes, type LabelSheetSize } from "./label-sheets";
 import type {
   ChannelLabelFunding,
   DocumentAddress,
@@ -129,6 +132,10 @@ type FrozenBatchPackage = Readonly<{
    * options. Absent only in batches confirmed before it was kept, which buy nothing new.
    */
   inputs?: string;
+  /** What the package weighs in ounces, as its label is bought. Absent in older batches. */
+  weightOunces?: number;
+  /** The weight is what the seller's scale read, so the label is bought at it rather than the plan's. */
+  weighed?: true;
 }>;
 type FrozenBatch = Readonly<{
   batch: string;
@@ -290,6 +297,8 @@ function notes(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders"
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteFaster", { order }));
     else if (reason === "product-type-requires-parcel")
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteProduct", { order }));
+    else if (reason === "weighed-over-letter-limit")
+      lines.add(t("fulfillment.features.channelFulfillment.postage.noteWeighed", { order }));
     else if (reason.startsWith("too-"))
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteSize", { order }));
     else lines.add(t("fulfillment.features.channelFulfillment.postage.noteParcel", { order }));
@@ -309,6 +318,9 @@ function view(pkg: FrozenBatchPackage): PostagePackageView {
     amountCents: pkg.amountCents,
     currency: pkg.currency,
     notes: notes(pkg),
+    labelSize: labelSheetSize(pkg.mailpiece),
+    ...(pkg.weightOunces !== undefined ? { weightOunces: pkg.weightOunces } : {}),
+    weighed: pkg.weighed === true,
   };
 }
 
@@ -339,6 +351,11 @@ function storedRequest(batch: string, pkg: FrozenBatchPackage, plan: ChannelLabe
     labelSize: plan.request.labelSize ?? null,
     package: plan.request.package,
   };
+}
+
+/** The plan as the package's label is bought: at what the seller's scale read, when they weighed it. */
+function asWeighed(pkg: Pick<FrozenBatchPackage, "weighed" | "weightOunces">, plan: ChannelLabelPlan) {
+  return pkg.weighed && pkg.weightOunces !== undefined ? weighedPlan(plan, pkg.weightOunces) : plan;
 }
 
 /** An address as a slip prints it: no phone number. */
@@ -449,15 +466,21 @@ export function createChannelPostage(deps: Deps) {
    * still matches them: a slip never names a sender other than its label's.
    */
   async function labelSender(pkg: FrozenBatchPackage, entries: readonly ChannelRecordEntry[]) {
-    const plan = entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries);
-    if (typeof plan !== "object" || "excluded" in plan) return null;
+    const planned = entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries);
+    if (typeof planned !== "object" || "excluded" in planned) return null;
+    const plan = asWeighed(pkg, planned);
     // A batch confirmed before its inputs were kept bought each single order from its own plan.
     if (pkg.inputs ? shipmentInputs(plan.request) !== pkg.inputs : entries.length > 1) return null;
     const { name, street1, street2, city, state, postalCode, country } = plan.request.sender;
     return printed({ name, line1: street1, line2: street2, city, state, postalCode, country });
   }
 
-  async function review(access: PickAccess, recordIds: readonly string[], separate: readonly string[] = []) {
+  async function review(
+    access: PickAccess,
+    recordIds: readonly string[],
+    separate: readonly string[] = [],
+    weights: Readonly<Record<string, number>> = {},
+  ) {
     const entries = await deps.records(access, recordIds);
     if (!entries) return { error: "sources_unavailable" } as const;
     if (entries.length !== recordIds.length) return { error: "selection_unavailable" } as const;
@@ -499,7 +522,7 @@ export function createChannelPostage(deps: Deps) {
           : id;
       groups.set(key, [...(groups.get(key) ?? []), candidate]);
     }
-    const units: { members: ChannelRecordEntry[]; plan: ChannelLabelPlan }[] = [];
+    const units: { members: ChannelRecordEntry[]; plan: ChannelLabelPlan; weighed?: true }[] = [];
     for (const group of groups.values()) {
       const split = group.some(({ entry }) => apart.has(entry.record.channelFulfillmentRecordId));
       // The choice is kept for every order of the group, so any of them reviewed again, such as
@@ -508,6 +531,14 @@ export function createChannelPostage(deps: Deps) {
       const shared = group.length > 1 && !split ? await combinedPlan(group.map(({ entry }) => entry)) : "excluded";
       if (typeof shared === "object") units.push({ members: group.map(({ entry }) => entry), plan: shared });
       else for (const { entry, plan } of group) units.push({ members: [entry], plan });
+    }
+    // A package the seller weighed is bought at what the scale read, named by its first order. A
+    // weight sent for an order that no longer leads a package is not used.
+    for (const unit of units) {
+      const ounces = weights[unit.members[0]!.record.channelFulfillmentRecordId];
+      if (ounces === undefined) continue;
+      unit.plan = weighedPlan(unit.plan, ounces);
+      unit.weighed = true;
     }
     // A package keeps its place in the seller's selection: the position of its first order.
     const position = new Map(recordIds.map((id, index) => [id, index]));
@@ -521,7 +552,7 @@ export function createChannelPostage(deps: Deps) {
       : await mapLimit(units, concurrency * 2, ({ plan }) => quote(plan.request).catch(() => null));
     const frozen: FrozenBatchPackage[] = [];
     if (!live)
-      units.forEach(({ members, plan }, index) => {
+      units.forEach(({ members, plan, weighed }, index) => {
         const rate = quotes[index];
         const lead = members[0]!;
         if (
@@ -548,6 +579,8 @@ export function createChannelPostage(deps: Deps) {
             version: entry.version,
           })),
           inputs: shipmentInputs(plan.request),
+          weightOunces: plan.request.package.weightOunces,
+          ...(weighed ? { weighed } : {}),
         });
       });
     const combined = frozen.filter((pkg) => pkg.orders.length > 1);
@@ -564,12 +597,14 @@ export function createChannelPostage(deps: Deps) {
     }
     const source = await funding.source(access.accountId);
     let covered = 0;
+    let coveredCents = 0;
     if (source.kind === "wallet") {
       let left = source.availableCents;
       for (const pkg of frozen) {
         if (pkg.amountCents > left) break;
         left -= pkg.amountCents;
         covered++;
+        coveredCents += pkg.amountCents;
       }
     }
     const blocker =
@@ -608,7 +643,13 @@ export function createChannelPostage(deps: Deps) {
               kind: "wallet",
               availableCents: source.availableCents,
               balanceAfterCents: source.availableCents - totalCents,
-              ...(covered < frozen.length ? { coversCount: covered } : {}),
+              ...(covered < frozen.length
+                ? {
+                    coversCount: covered,
+                    coversCents: coveredCents,
+                    shortfallCents: totalCents - source.availableCents,
+                  }
+                : {}),
             }
           : { kind: source.kind },
       canBuy: !blocker && covered + (source.kind === "wallet" ? 0 : frozen.length) > 0,
@@ -721,10 +762,12 @@ export function createChannelPostage(deps: Deps) {
     const entries = pkg.orders.map((order) => byId.get(order.recordId));
     if (entries.some((entry) => !entry || entry.labeled)) return "order-unavailable" as const;
     if (entries.some((entry, index) => entry!.version !== pkg.orders[index]!.version)) return "order-changed" as const;
-    const plan =
+    const planned =
       entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries as ChannelRecordEntry[]);
-    if (plan === "unavailable") return plan;
-    if (plan === "excluded" || "excluded" in plan || plan.service !== pkg.service) return "order-changed" as const;
+    if (planned === "unavailable") return planned;
+    if (planned === "excluded" || "excluded" in planned) return "order-changed" as const;
+    const plan = asWeighed(pkg, planned);
+    if (plan.service !== pkg.service) return "order-changed" as const;
     // The label is bought only with exactly the addresses, parcel and service reviewed. A change
     // that does not move an order's version, such as a new ship-from address, still voids it.
     if (!pkg.inputs || shipmentInputs(plan.request) !== pkg.inputs) return "order-changed" as const;
@@ -1033,6 +1076,9 @@ export function createChannelPostage(deps: Deps) {
           total: packages.length,
         }),
         nextAction: t("fulfillment.features.channelFulfillment.postage.coversAction"),
+        amountCents: packages
+          .filter((pkg) => pkg.reason === "funding-insufficient")
+          .reduce((sum, pkg) => sum + pkg.amountCents, 0),
       });
     const changed = because("rate-changed");
     if (changed)
@@ -1102,8 +1148,13 @@ export function createChannelPostage(deps: Deps) {
   }
 
   return {
-    async preview(access: PickAccess, recordIds: readonly string[], separate: readonly string[] = []) {
-      const result = await review(access, recordIds, separate);
+    async preview(
+      access: PickAccess,
+      recordIds: readonly string[],
+      separate: readonly string[] = [],
+      weights: Readonly<Record<string, number>> = {},
+    ) {
+      const result = await review(access, recordIds, separate, weights);
       return "error" in result ? result : result.preview;
     },
 
@@ -1134,7 +1185,7 @@ export function createChannelPostage(deps: Deps) {
       let frozen = await readBatch(batch, access, context);
       if (frozen === "foreign") return { error: "selection_unavailable" } as const;
       if (!frozen) {
-        const fresh = await review(access, input.recordIds, input.separate ?? []);
+        const fresh = await review(access, input.recordIds, input.separate ?? [], input.weights ?? {});
         if ("error" in fresh) return fresh;
         if (fresh.preview.digest !== input.digest) return { error: "rates_changed", preview: fresh.preview } as const;
         if (!fresh.preview.canBuy) return { error: "cannot_buy", preview: fresh.preview } as const;
@@ -1238,6 +1289,7 @@ export function createChannelPostage(deps: Deps) {
           state: bought.state,
           ...(bought.labelUrl ? { labelUrl: bought.labelUrl } : {}),
           ...(test ? { testLabel: true } : {}),
+          labelSize: labelSheetSize(pkg.mailpiece),
         };
         return slip;
       });
@@ -1245,6 +1297,14 @@ export function createChannelPostage(deps: Deps) {
       // Only what is returned counts, and only a real label is ready to ship.
       const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel).length;
       const omittedCount = frozen.packages.length - packages.length;
+      // The sheets print every bought label of the batch, as `labels` reads them.
+      const sheets = labelSheetSizes
+        .map((size) => {
+          const bought = state.packages.filter((pkg) => pkg.state === "bought" && pkg.labelSize === size);
+          const testCount = bought.filter((pkg) => purchases.get(pkg.recordId)?.provider_mode !== "production").length;
+          return { size, count: bought.length, testCount };
+        })
+        .filter((sheet) => sheet.count > 0);
       return {
         attempt: frozen.attempt,
         packageCount: frozen.packages.length,
@@ -1253,7 +1313,44 @@ export function createChannelPostage(deps: Deps) {
         labelsReady: !omittedCount && labelCount === packages.length,
         omittedCount,
         packages,
+        sheets,
       };
+    },
+
+    /**
+     * Every bought label of one size in the batch as one PDF, in package order, read from where the
+     * provider keeps each one. Printing again reads them again and never buys. When any bought
+     * label of that size cannot be read the sheet is refused rather than printed without it.
+     */
+    async labels(
+      access: PickAccess,
+      context: EventStoreContext,
+      attempt: string,
+      size: LabelSheetSize,
+    ): Promise<Readonly<{ pdf: Uint8Array; count: number }> | { error: "labels_unavailable" | "no_labels" } | null> {
+      const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
+      if (!frozen || frozen === "foreign") return null;
+      const read = deps.provider?.readLabelDocument?.bind(deps.provider);
+      const found = await ledger(frozen, access.accountId);
+      const at = now();
+      const labels = frozen.packages.flatMap((pkg) => {
+        const operation = found.get(pkg.recordId);
+        if (labelSheetSize(pkg.mailpiece) !== size || packageState(operation, at).state !== "bought") return [];
+        return [operation!.provider_result_json as BoughtPostageLabel | null];
+      });
+      if (!labels.length) return { error: "no_labels" };
+      if (!read) return { error: "labels_unavailable" };
+      const documents = await mapLimit(labels, concurrency, async (label) =>
+        label?.labelDocumentUrl
+          ? read({ providerShipmentId: label.providerShipmentId, labelDocumentUrl: label.labelDocumentUrl }).catch(
+              () => null,
+            )
+          : null,
+      );
+      if (documents.some((document) => !document)) return { error: "labels_unavailable" };
+      const pdf = await labelSheet(size, documents as LabelDocument[]).catch(() => null);
+      if (!pdf) return { error: "labels_unavailable" };
+      return { pdf, count: labels.length };
     },
   };
 }

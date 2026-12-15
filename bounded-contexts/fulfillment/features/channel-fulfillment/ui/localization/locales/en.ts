@@ -60,6 +60,8 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.noteSize":
     "Order {order} ships as a parcel because it is too large or heavy for a letter.",
   "fulfillment.features.channelFulfillment.postage.noteParcel": "Order {order} ships as a parcel.",
+  "fulfillment.features.channelFulfillment.postage.noteWeighed":
+    "Order {order} weighs more than 3.5 oz, so it ships as a parcel.",
   "fulfillment.features.channelFulfillment.postage.noteSignature": "Order {order} needs a signature on delivery.",
   "fulfillment.features.channelFulfillment.postage.checking":
     "We're confirming whether order {order}'s label was bought. You have not been charged twice.",
@@ -97,6 +99,12 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.withOrders": "{order} (with {others})",
   "fulfillment.features.channelFulfillment.postage.covers": "Your wallet covered {bought} of {total} labels.",
   "fulfillment.features.channelFulfillment.postage.coversAction": "Add funds, then review the rest.",
+  "fulfillment.features.channelFulfillment.postage.sheetUnavailable":
+    "We couldn't put these labels into one file right now. Nothing was bought again.",
+  "fulfillment.features.channelFulfillment.postage.sheetUnavailableAction":
+    "Try again in a moment, or open each label from the list.",
+  "fulfillment.features.channelFulfillment.postage.sheetEmpty": "This batch has no bought labels of that size.",
+  "fulfillment.features.channelFulfillment.postage.sheetEmptyAction": "Go back to the batch to see its labels.",
   "fulfillment.features.channelFulfillment.postage.ratesChangedOne":
     "The rate changed for 1 package, so it was not bought.",
   "fulfillment.features.channelFulfillment.postage.ratesChangedMany":

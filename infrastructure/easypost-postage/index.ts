@@ -9,7 +9,29 @@ import type {
   PostageProviderWebhookGateway,
   PostageProviderMode,
 } from "@chase-sets/postage-labels";
-import { PostageLabelProviderError, PostageLiveModeError, PostageRateChangedError } from "@chase-sets/postage-labels";
+import {
+  PostageLabelProviderError,
+  PostageLiveModeError,
+  PostageRateChangedError,
+  labelDocumentType,
+  maxLabelDocumentBytes,
+} from "@chase-sets/postage-labels";
+
+/** Where EasyPost keeps label files: its own S3 bucket, in any region, over HTTPS. */
+const easyPostFileHost = /^easypost-files\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/;
+
+/** A label document's address when it is one of EasyPost's files, else null. */
+export function easyPostLabelDocumentLocation(value: string) {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !easyPostFileHost.test(url.hostname))
+    return null;
+  return url.href;
+}
 
 function normalizeText(value: string, fieldName: string) {
   const normalized = value.trim();
@@ -553,6 +575,26 @@ export function createEasyPostPostageLabelProvider(
         { method: "GET" },
       );
       return shipment.postage_label ? mapBoughtShipment(shipment, providerMode) : null;
+    },
+    async readLabelDocument(request) {
+      const refused = (message: string) =>
+        new PostageLabelProviderError({ kind: "provider", message, providerName: "easypost", providerMode });
+      const location = easyPostLabelDocumentLocation(request.labelDocumentUrl);
+      if (!location) throw refused("EasyPost does not keep label documents there.");
+      // A stored file: no API key is sent, nothing is bought, and a redirect elsewhere is refused.
+      const response = await fetchImpl(location, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) throw refused("EasyPost did not return the label document.");
+      if (Number(response.headers.get("content-length") ?? 0) > maxLabelDocumentBytes)
+        throw refused("The label document is too large.");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > maxLabelDocumentBytes) throw refused("The label document is too large.");
+      const contentType = labelDocumentType(bytes);
+      if (!contentType) throw refused("The label document is not a PDF or an image.");
+      return { contentType, bytes };
     },
     async voidLabel(request) {
       const refunded = await easyPostRequest<EasyPostShipment>(`/shipments/${request.providerShipmentId}/refund`, {

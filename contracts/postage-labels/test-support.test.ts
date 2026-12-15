@@ -77,6 +77,19 @@ describe("sandbox postage label adapter", () => {
     expect(bought).toMatchObject({ postageAmountCents: 73, trackingIdentifier: null });
     await expect(provider.buyUspsShipment!(buy)).resolves.toBe(bought);
     await expect(provider.retrieveUspsShipment!(letter)).resolves.toBe(bought);
+    // The label's document is generated for the shipment it names, and refused for any other address.
+    const document = await provider.readLabelDocument!({
+      providerShipmentId: bought.providerShipmentId,
+      labelDocumentUrl: bought.labelDocumentUrl!,
+    });
+    expect(document.contentType).toBe("application/pdf");
+    expect(new TextDecoder().decode(document.bytes)).toContain(bought.providerShipmentId);
+    await expect(
+      provider.readLabelDocument!({
+        providerShipmentId: bought.providerShipmentId,
+        labelDocumentUrl: "https://example.test/label.pdf",
+      }),
+    ).rejects.toMatchObject({ name: "postage_provider_error" });
     const parcel = await provider.createUspsShipment!({
       ...request,
       serviceLevel: "USPS_GROUND_ADVANTAGE",

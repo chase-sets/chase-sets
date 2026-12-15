@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import { PDFDocument } from "pdf-lib";
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
@@ -15,6 +16,7 @@ import {
   type PostageLabelProvider,
   type PostageProviderMode,
 } from "@chase-sets/postage-labels";
+import { sandboxLabelPdf } from "@chase-sets/postage-labels/test-support";
 import type { FulfillmentApiEnv } from "../../../api";
 import type {
   ClaimedPostageOperation,
@@ -30,6 +32,7 @@ import {
   type PostagePreview,
 } from "../api/postage-contract";
 import { createChannelPostageRoutes } from "../api/postage-route";
+import { labelSheet } from "../api/label-sheets";
 import { channelLabelPlan, combineKey, postageBatchId } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
@@ -218,6 +221,8 @@ function fakeProvider(mode: PostageProviderMode = "test") {
   let shipmentMode: PostageProviderMode = mode;
   let behavior: (subjectId: string) => Outcome = () => "buy";
   let retrieveDown = false;
+  let documentsDown = false;
+  const documentReads: string[] = [];
   const charge = (shipment: FakeShipment, tracking = true) => {
     charges.push(shipment.subjectId);
     shipment.label = {
@@ -302,6 +307,13 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       if (retrieveDown || !shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
       return shipment.label;
     }),
+    readLabelDocument: vi.fn(async ({ providerShipmentId, labelDocumentUrl }) => {
+      documentReads.push(providerShipmentId);
+      const shipment = shipments.get(providerShipmentId);
+      if (documentsDown || !shipment?.label || shipment.label.labelDocumentUrl !== labelDocumentUrl)
+        throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
+      return { contentType: "application/pdf" as const, bytes: sandboxLabelPdf(providerShipmentId) };
+    }),
     purchaseUspsLabel: vi.fn(async () => {
       throw new Error("Channel postage never buys through purchaseUspsLabel.");
     }),
@@ -317,6 +329,8 @@ function fakeProvider(mode: PostageProviderMode = "test") {
     shipmentsFor: (subjectId: string) => [...shipments.values()].filter((s) => s.subjectId === subjectId).length,
     setBehavior: (next: (subjectId: string) => Outcome) => void (behavior = next),
     setRetrieveDown: (down: boolean) => void (retrieveDown = down),
+    setDocumentsDown: (down: boolean) => void (documentsDown = down),
+    documentReads,
     setShipmentMode: (next: PostageProviderMode) => void (shipmentMode = next),
     finishSlow: () => finishing.splice(0).forEach((finish) => finish()),
   };
@@ -730,6 +744,8 @@ describe("seller batch postage", () => {
       availableCents: 160,
       balanceAfterCents: 160 - 219,
       coversCount: 2,
+      coversCents: 146,
+      shortfallCents: 219 - 160,
     });
     expect(preview.canBuy).toBe(true);
     const batch = (await postage.buy(actor, context, input)) as PostageBatch;
@@ -738,8 +754,20 @@ describe("seller batch postage", () => {
     expect(batch.notices[0]).toMatchObject({
       code: "funding-insufficient",
       message: "Your wallet covered 2 of 3 labels.",
+      amountCents: 73,
     });
     expect(provider.charges).toHaveLength(2);
+  });
+
+  it("buys nothing and says what to add when the wallet covers no label", async () => {
+    const money = wallet(50);
+    const { accept, postage, provider, confirm } = setup({ funding: money.funding });
+    const { preview, input } = await confirm([await accept(), await accept()]);
+    expect(preview.funding).toMatchObject({ coversCount: 0, coversCents: 0, shortfallCents: 146 - 50 });
+    expect(preview).toMatchObject({ canBuy: false });
+    expect(preview.blocker).toBeUndefined();
+    expect(await postage.buy(actor, context, input)).toMatchObject({ error: "cannot_buy" });
+    expect(provider.charges).toHaveLength(0);
   });
 
   it("refuses an order cancelled before confirmation and skips one cancelled after it", async () => {
@@ -1605,5 +1633,177 @@ describe("combined packages and batch documents", () => {
     expect(await documents.json()).toMatchObject({ packageCount: 2, labelCount: 0, testLabelCount: 2 });
     expect((await post("/documents", { attempt: randomUUID() })).status).toBe(404);
     expect((await post("/documents", { attempt: "nope" })).status).toBe(400);
+  });
+});
+
+describe("weighed packages and label sheets", () => {
+  /** The weight each shipment the provider was asked for weighs, in ounces. */
+  const shippedWeights = (provider: ReturnType<typeof fakeProvider>) =>
+    vi.mocked(provider.provider.createUspsShipment!).mock.calls.map(([request]) => request.package.weightOunces);
+
+  it("buys at what the seller's scale read, and asks for a new review when a weight changes", async () => {
+    const { accept, postage, provider } = setup();
+    const id = await accept("parcel");
+    const planned = (await postage.preview(actor, [id])) as PostagePreview;
+    expect(planned.packages[0]).toMatchObject({ weighed: false, labelSize: "4x6" });
+    const contents = planned.packages[0]!.weightOunces!;
+    expect(contents).toBeGreaterThan(0);
+    const weighed = (await postage.preview(actor, [id], [], { [id]: 12.5 })) as PostagePreview;
+    expect(weighed.packages[0]).toMatchObject({ weighed: true, weightOunces: 12.5, service: "GroundAdvantage" });
+    expect(weighed.digest).not.toBe(planned.digest);
+    expect(vi.mocked(provider.provider.quoteUspsLabel!).mock.calls.at(-1)![0].package.weightOunces).toBe(12.5);
+    // A confirmation sent without the weight it was reviewed with buys nothing.
+    const input = { recordIds: [id], attempt: weighed.attempt, digest: weighed.digest };
+    expect(await postage.buy(actor, context, input)).toMatchObject({ error: "rates_changed" });
+    expect(provider.charges).toHaveLength(0);
+    const batch = (await postage.buy(actor, context, { ...input, weights: { [id]: 12.5 } })) as PostageBatch;
+    expect(batch).toMatchObject({ boughtCount: 1, done: true });
+    expect(batch.packages[0]).toMatchObject({ weighed: true, weightOunces: 12.5 });
+    expect(shippedWeights(provider)).toEqual([12.5]);
+    // Continuing the same confirmation reads the weight it froze.
+    expect(await postage.buy(actor, context, { ...input, weights: { [id]: 12.5 } })).toMatchObject({ boughtCount: 1 });
+    expect(provider.charges).toHaveLength(1);
+  });
+
+  it("keeps the contents' weight for a package the seller did not weigh", async () => {
+    const { accept, postage, provider } = setup();
+    const [a, b] = [await accept("parcel"), await accept("parcel")];
+    const preview = (await postage.preview(actor, [a, b], [], { [b]: 20 })) as PostagePreview;
+    const contents = preview.packages[0]!.weightOunces!;
+    expect(preview.packages.map((pkg) => pkg.weighed)).toEqual([false, true]);
+    const batch = (await postage.buy(actor, context, {
+      recordIds: [a, b],
+      attempt: preview.attempt,
+      digest: preview.digest,
+      weights: { [b]: 20 },
+    })) as PostageBatch;
+    expect(batch.boughtCount).toBe(2);
+    expect(shippedWeights(provider).sort()).toEqual([contents, 20].sort());
+  });
+
+  it("ships a letter weighed over 3.5 oz as a tracked parcel and says why", async () => {
+    const { accept, postage } = setup();
+    const id = await accept("letter");
+    const letter = (await postage.preview(actor, [id])) as PostagePreview;
+    expect(letter.packages[0]).toMatchObject({ mailpiece: "letter", service: "First", labelSize: "7x3" });
+    const light = (await postage.preview(actor, [id], [], { [id]: 3.5 })) as PostagePreview;
+    expect(light.packages[0]).toMatchObject({ mailpiece: "letter", weightOunces: 3.5 });
+    const heavy = (await postage.preview(actor, [id], [], { [id]: 3.6 })) as PostagePreview;
+    expect(heavy.packages[0]).toMatchObject({ mailpiece: "parcel", service: "GroundAdvantage", labelSize: "4x6" });
+    expect(heavy.packages[0]!.notes).toEqual([
+      `Order ${heavy.packages[0]!.externalOrderReference} weighs more than 3.5 oz, so it ships as a parcel.`,
+    ]);
+    expect(heavy.totalCents).toBe(499);
+  });
+
+  it("uses a weight only for the package its order leads", async () => {
+    const { accept, postage } = setup({ combine: true });
+    const [a, b] = [await accept(), await accept()];
+    const combined = (await postage.preview(actor, [a, b], [], { [b]: 9 })) as PostagePreview;
+    expect(combined.packages).toHaveLength(1);
+    expect(combined.packages[0]).toMatchObject({ recordId: a, weighed: false });
+    const together = (await postage.preview(actor, [a, b], [], { [a]: 2.2 })) as PostagePreview;
+    expect(together.packages[0]).toMatchObject({ recordId: a, weighed: true, weightOunces: 2.2 });
+  });
+
+  it("prints every bought label of a size as one PDF in package order, without buying again", async () => {
+    const { accept, postage, provider, buyAll } = setup({ concurrency: 1 });
+    const ids = [await accept("parcel"), await accept("letter"), await accept("parcel")];
+    const { batch } = await buyAll(ids);
+    expect(batch.boughtCount).toBe(3);
+    const shipment = (id: string) => [...provider.shipments.values()].find((s) => s.subjectId === id)!.id;
+    const parcels = await postage.labels(actor, context, batch.attempt, "4x6");
+    expect(parcels).toMatchObject({ count: 2 });
+    const sheet = await PDFDocument.load((parcels as { pdf: Uint8Array }).pdf);
+    expect(sheet.getPages().map((page) => [page.getWidth(), page.getHeight()])).toEqual([
+      [288, 432],
+      [288, 432],
+    ]);
+    expect(provider.documentReads).toEqual([shipment(ids[0]!), shipment(ids[2]!)]);
+    const letters = await postage.labels(actor, context, batch.attempt, "7x3");
+    const envelope = await PDFDocument.load((letters as { pdf: Uint8Array }).pdf);
+    expect(envelope.getPages().map((page) => [page.getWidth(), page.getHeight()])).toEqual([[504, 216]]);
+    expect(provider.charges).toHaveLength(3);
+    const documents = (await postage.documents(actor, context, batch.attempt)) as PostageDocuments;
+    expect(documents.sheets).toEqual([
+      { size: "4x6", count: 2, testCount: 2 },
+      { size: "7x3", count: 1, testCount: 1 },
+    ]);
+    expect(documents.packages.map((slip) => slip.labelSize)).toEqual(["4x6", "7x3", "4x6"]);
+  });
+
+  it("refuses a sheet missing any label, and says when a size has none", async () => {
+    const { accept, postage, provider, buyAll } = setup();
+    const { batch } = await buyAll([await accept("letter")]);
+    expect(await postage.labels(actor, context, batch.attempt, "4x6")).toEqual({ error: "no_labels" });
+    provider.setDocumentsDown(true);
+    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toEqual({ error: "labels_unavailable" });
+    provider.setDocumentsDown(false);
+    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toMatchObject({ count: 1 });
+    expect(await postage.labels(actor, context, randomUUID(), "7x3")).toBeNull();
+    expect(await postage.labels({ ...actor, accountId: "acct_other" }, context, batch.attempt, "7x3")).toBeNull();
+  });
+
+  it("lays a label on its sheet's page whatever its shape, an image or a PDF", async () => {
+    const wide = await PDFDocument.create();
+    wide.addPage([432, 288]).drawRectangle({ x: 10, y: 10, width: 400, height: 260 });
+    // A one-pixel PNG.
+    const png = Uint8Array.from(
+      atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),
+      (char) => char.charCodeAt(0),
+    );
+    const pdf = await labelSheet("4x6", [
+      { contentType: "application/pdf", bytes: await wide.save() },
+      { contentType: "image/png", bytes: png },
+      { contentType: "application/pdf", bytes: sandboxLabelPdf("shp_1") },
+    ]);
+    const sheet = await PDFDocument.load(pdf);
+    expect(sheet.getPageCount()).toBe(3);
+    expect(sheet.getPages().every((page) => page.getWidth() === 288 && page.getHeight() === 432)).toBe(true);
+    await expect(
+      labelSheet("4x6", [{ contentType: "application/pdf", bytes: new TextEncoder().encode("%PDF-broken") }]),
+    ).rejects.toThrow();
+  });
+
+  it("takes weights and serves a label sheet through the routes", async () => {
+    const { accept, postage } = setup();
+    const id = await accept("parcel");
+    const app = new Hono<FulfillmentApiEnv>()
+      .use("*", async (c, next) => {
+        c.set("actor", actor);
+        c.set("context", context as never);
+        await next();
+      })
+      .route("/p", createChannelPostageRoutes(postage));
+    const post = (path: string, body: unknown) =>
+      app.request("/p" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    for (const weights of [{ [id]: 0 }, { [id]: 3.55 }, { [id]: 1120.1 }, { [id]: "4" }, { nope: 4 }, [4]])
+      expect((await post("/preview", { recordIds: [id], weights })).status, JSON.stringify(weights)).toBe(400);
+    const preview = (await (
+      await post("/preview", { recordIds: [id], weights: { [id]: 1120 } })
+    ).json()) as PostagePreview;
+    expect(preview.packages[0]).toMatchObject({ weighed: true, weightOunces: 1120 });
+    const bought = await post("/buy", {
+      recordIds: [id],
+      attempt: preview.attempt,
+      digest: preview.digest,
+      weights: { [id]: 1120 },
+    });
+    expect(await bought.json()).toMatchObject({ boughtCount: 1 });
+    const sheet = await post("/labels", { attempt: preview.attempt, size: "4x6" });
+    expect(sheet.status).toBe(200);
+    expect(sheet.headers.get("content-type")).toBe("application/pdf");
+    expect(sheet.headers.get("content-disposition")).toBe('inline; filename="labels-4x6.pdf"');
+    expect(sheet.headers.get("cache-control")).toBe("private, no-store");
+    expect((await PDFDocument.load(new Uint8Array(await sheet.arrayBuffer()))).getPageCount()).toBe(1);
+    const none = await post("/labels", { attempt: preview.attempt, size: "7x3" });
+    expect(none.status).toBe(404);
+    expect(await none.json()).toMatchObject({ error: { code: "no_labels" } });
+    expect((await post("/labels", { attempt: preview.attempt, size: "8x11" })).status).toBe(400);
+    expect((await post("/labels", { attempt: randomUUID(), size: "4x6" })).status).toBe(404);
   });
 });
