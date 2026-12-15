@@ -40,7 +40,7 @@ async function fixture(
     providerWallMs?: number;
     /** How long the transport's browser permission check takes, before its last deadline check: per request, or for each. */
     permissionMs?: number | readonly number[];
-    /** How far the platform's clock is behind the browser's. */
+    /** How far the platform's clock is behind the browser's (see `skew` to change it later). */
     serverBehindMs?: number;
     create?: typeof createConnectorOperationCoordinator;
   } = {},
@@ -49,6 +49,7 @@ async function fixture(
   const requests: Request[] = [];
   const sentAt: number[] = [];
   let leaseMs = 120_000;
+  let behindMs = serverBehindMs;
   let permissionChecks = 0;
   let monotonic = 0;
   // A wait passes time on both clocks.
@@ -68,7 +69,7 @@ async function fixture(
         const answeredAt = f.now() + answeringMs;
         f.setNow(answeredAt + deliveredAfterMs);
         monotonic += monotonicMs;
-        const serverAt = answeredAt - serverBehindMs;
+        const serverAt = answeredAt - behindMs;
         return Response.json(
           { reservation: null, pollWindowSeconds: 60 },
           {
@@ -96,7 +97,11 @@ async function fixture(
   const lease = (ms: number) => {
     leaseMs = ms;
   };
-  return { f, coordinator, requests, wait, sentAt, lease };
+  const skew = (ms: number) => {
+    behindMs = ms;
+  };
+  const advanceWallOnly = (ms: number) => f.setNow(f.now() + ms);
+  return { f, coordinator, requests, wait, sentAt, lease, skew, advanceWallOnly };
 }
 const providerReads = (requests: Request[]) =>
   requests.filter((request) => request.url.startsWith("https://mp-search-api.tcgplayer.com/"));
@@ -241,6 +246,40 @@ describe("paired SKU reads", () => {
       { kind: "incomplete" },
       { kind: "incomplete" },
     ]);
+  });
+
+  it("never reads a claim that outlives the lease the server grants", async () => {
+    const { f, coordinator, requests, lease } = await fixture("granted", () => Response.json(detail));
+    lease(121_000);
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(providerReads(requests)).toEqual([]);
+    expect((await requests.at(-1)!.json()).results.map((result: { outcome: unknown }) => result.outcome)).toEqual([
+      { kind: "incomplete" },
+      { kind: "incomplete" },
+    ]);
+  });
+
+  it("reads nothing against a platform stamp that disagrees with the time observed since the last", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { f, coordinator, requests, skew, advanceWallOnly } = await fixture("granted", () => Response.json(detail));
+      // The platform now claims two minutes passed; none did on either clock.
+      skew(-120_000);
+      await coordinator.coordinate({ ...f.input, reason: "work" });
+      await coordinator.coordinate({ ...f.input, reason: "work" });
+      expect(providerReads(requests)).toEqual([]);
+      expect(warn).toHaveBeenCalledOnce();
+      // The trusted clock is kept: a stamp agreeing with it reads again, and so does one after a
+      // suspension that only the wall clock saw.
+      skew(0);
+      await coordinator.coordinate({ ...f.input, reason: "work" });
+      expect(providerReads(requests)).toHaveLength(1);
+      advanceWallOnly(300_000);
+      await coordinator.coordinate({ ...f.input, reason: "work" });
+      expect(providerReads(requests)).toHaveLength(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("spaces reads from when the last one was sent, not when its slot was granted", async () => {

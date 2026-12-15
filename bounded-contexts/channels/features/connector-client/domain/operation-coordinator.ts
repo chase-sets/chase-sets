@@ -7,7 +7,7 @@ import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { readSkus } from "./sku-read";
 import type { ConnectorRequestOptions } from "./connector-background-contract";
-import { parseSkuReadClaim } from "../../connector-feed/domain/sku-reads";
+import { parseSkuReadClaim, skuReadLeaseSeconds } from "../../connector-feed/domain/sku-reads";
 import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
 import {
   stagedHoldReasons,
@@ -87,6 +87,9 @@ type Ports = Readonly<{
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
 }>;
+
+/** How far a platform stamp may stray from the trusted platform clock plus the time observed since. */
+const stampToleranceMs = 15_000;
 
 export function createConnectorOperationCoordinator(transport: Ports) {
   // Handing the ordinary request port to a reader must never bypass a slot.
@@ -171,6 +174,31 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   // The platform's time from its latest stamped reply, plus only monotonic time since: neither a
   // browser clock running ahead nor one set forward can shorten a throttle read against it.
   let platformClock: { time: number; received: ReturnType<typeof mark> } | undefined;
+  // Replies whose stamp agreed with the trusted platform clock. Only these may start a provider read.
+  const trustedStamps = new WeakSet<Response>();
+  let clockWarned = false;
+  /**
+   * Trusts a platform stamp only when it agrees with the trusted one plus the time observed since:
+   * no less than the monotonic time, no more than the longer of monotonic and wall-clock time
+   * (a suspended browser), each give or take the tolerance. Otherwise keeps the trusted clock.
+   * Without a monotonic clock nothing can be checked, and the newest stamp is taken.
+   */
+  function trustStamp(stamp: number) {
+    const received = mark();
+    const previous = platformClock;
+    if (previous?.received.monotonic !== undefined && received.monotonic !== undefined) {
+      const monotonic = received.monotonic - previous.received.monotonic;
+      const longest = Math.max(monotonic, received.wall - previous.received.wall);
+      const elapsed = stamp - previous.time;
+      if (elapsed < monotonic - stampToleranceMs || elapsed > longest + stampToleranceMs) {
+        if (!clockWarned) console.warn("connector-platform-clock-disagrees");
+        clockWarned = true;
+        return false;
+      }
+    }
+    platformClock = { time: stamp, received };
+    return true;
+  }
   const serverNow = () =>
     platformClock
       ? platformClock.time +
@@ -257,7 +285,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       ),
     );
     const time = serverTime(response);
-    if (time) platformClock = { time: Date.parse(time), received: mark() };
+    if (time && trustStamp(Date.parse(time))) trustedStamps.add(response);
     return response;
   }
   async function authority(input: CoordinatorInput) {
@@ -1256,7 +1284,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           const skuHeader = response.headers.get("X-Channel-Sku-Reads");
           if (skuReads === "granted" && skuHeader && time) {
             try {
-              const { results, retryAfterSeconds } = await readSkus(parseSkuReadClaim(JSON.parse(skuHeader)), {
+              const claim = parseSkuReadClaim(JSON.parse(skuHeader));
+              // Read only against a stamp that agrees with the platform's clock, and never a claim
+              // that outlives the lease the server grants: either would stretch the deadline.
+              // Unread, its SKUs are reported incomplete and claimed again after their lease.
+              const trusted =
+                trustedStamps.has(response) && claim.expiresAt - Date.parse(time) <= skuReadLeaseSeconds * 1000;
+              const { results, retryAfterSeconds } = await readSkus(claim, {
                 // The connection's shared provider budget spaces this read from every other TCGplayer
                 // read and holds it through a cooldown. The slot's guard runs after every wait,
                 // directly before the send; the transport asks `inTime` once more after its own
@@ -1288,7 +1322,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     ? 0
                     : Math.max(0, (ports.clock.monotonic?.() ?? received.monotonic) - received.monotonic)),
                 permitted: async () =>
-                  (await authority(input)) === "paired-idle" && (await ports.skuAccess?.()) === "granted",
+                  trusted && (await authority(input)) === "paired-idle" && (await ports.skuAccess?.()) === "granted",
               });
               if ((await authority(input)) === "paired-idle") {
                 const admitted = await request(

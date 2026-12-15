@@ -196,6 +196,65 @@ describe("one TCGplayer budget per browser connection", () => {
     expect(sent[1]! - sent[0]!).toBe(10_000);
   });
 
+  it("holds a restarted worker's slot while a handed-over request is outstanding", async () => {
+    const f = fixture();
+    const sent: number[] = [];
+    const outstanding = barrier();
+    const handedOver = barrier();
+    const first = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      // Its permission check takes 9 s; then it fetches, and the response is slow to come back.
+      request: async (_req, options) => {
+        f.advance(9_000);
+        if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+        sent.push(f.now());
+        handedOver.resolve();
+        await outstanding.promise;
+        return new Response();
+      },
+    });
+    const firstRead = first.run("a", "skus", "product", signal, (send) =>
+      send(new Request("https://synthetic.invalid/")),
+    );
+    await handedOver.promise;
+    // The worker restarts with that response outstanding.
+    const second = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      request: async () => {
+        sent.push(f.now());
+        return new Response();
+      },
+    });
+    await second.run("a", "orders", "detail", signal, (send) => send(new Request("https://synthetic.invalid/")));
+    outstanding.resolve();
+    await firstRead;
+    expect(sent[1]! - sent[0]!).toBeGreaterThanOrEqual(10_000);
+  });
+
+  it("never sends a request after its in-flight debit lapses", async () => {
+    const f = fixture();
+    const network = vi.fn(async () => new Response());
+    const budget = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      // The transport's permission check outlasts the debit other workers honour.
+      request: async (_req, options) => {
+        f.advance(60_000);
+        if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+        return network();
+      },
+    });
+    await expect(
+      budget.run("a", "skus", "product", signal, (send) => send(new Request("https://synthetic.invalid/"))),
+    ).rejects.toThrow("connector-transport-request-expired");
+    expect(network).not.toHaveBeenCalled();
+  });
+
   it("caps Retry-After, heals a backwards clock step and clears the failure counter on success", async () => {
     const f = fixture();
     const read = (status: number, after = "0") =>

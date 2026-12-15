@@ -20,12 +20,19 @@ type Origin = (typeof origins)[Endpoint];
 export type ProviderRequest = (req: Request, options?: ConnectorRequestOptions) => Promise<Response>;
 const interval = 10_000;
 const maxCooldown = 3_600_000;
+/** How long a request may stay in flight before it may no longer be sent (its permission check). */
+const maxInFlight = 60_000;
 export class ProviderCoolingDown extends Error {}
 type Timing = {
   next: number;
   served: Partial<Record<Lane, number>>;
   retry: Partial<Record<Endpoint, { failures: number; due: number }>>;
   limited?: Partial<Record<Origin, number>>;
+  /**
+   * Until when a request handed to the transport may still be sent. Every worker holds its next
+   * slot until the request is spaced, so a restart while one is outstanding cannot send early.
+   */
+  inFlight?: number;
 };
 type Job = {
   lane: Lane;
@@ -57,12 +64,21 @@ function timing(raw: unknown, now: number): Timing {
     !state.served ||
     !state.retry ||
     !Object.values(state.limited ?? {}).every(Number.isSafeInteger) ||
+    (state.inFlight !== undefined && !Number.isSafeInteger(state.inFlight)) ||
     !Object.values(state.served).every(Number.isSafeInteger) ||
     !Object.values(state.retry).every(
       ({ due, failures }) => Number.isSafeInteger(due) && Number.isSafeInteger(failures),
     )
   )
     throw new Error("provider-budget-unavailable");
+  if (state.inFlight !== undefined) {
+    // A rollback must not wedge it either. Once it lapses, its request may have left at the end.
+    state.inFlight = Math.min(state.inFlight, now + maxInFlight);
+    if (state.inFlight <= now) {
+      state.next = Math.max(state.next, state.inFlight + interval);
+      delete state.inFlight;
+    }
+  }
   // A clock rollback must not wedge the scheduler. Still wait one interval.
   if (state.next > now + interval) state.next = now + interval;
   for (const retry of Object.values(state.retry)) retry.due = Math.min(retry.due, now + maxCooldown);
@@ -120,7 +136,9 @@ export function createProviderBudget(ports: Ports) {
           ready.sort(
             (a, b) => rank(a, now) - rank(b, now) || (state.served[a.lane] ?? -1) - (state.served[b.lane] ?? -1),
           )[0] ?? jobs[0]!;
-        const delay = Math.max(0, state.next - now);
+        // While another worker's request is in flight, look again each interval.
+        const delay =
+          state.inFlight !== undefined ? Math.min(state.inFlight - now, interval) : Math.max(0, state.next - now);
         const refused = !ready.length;
         const result = { job, delay, refused };
         if (refused || delay) return { result };
@@ -145,6 +163,7 @@ export function createProviderBudget(ports: Ports) {
         let granted = true;
         // When the request actually left: the transport asks `beforeSend` last, directly before fetch.
         let dispatched: number | undefined;
+        let inFlight: number | undefined;
         // Read against the platform's clock right after the response, before anything else can wait.
         const normalize = (response: Response) => {
           if (!normalized.has(response))
@@ -159,11 +178,19 @@ export function createProviderBudget(ports: Ports) {
             if (!granted || !ports.request) throw new Error("provider-slot-refused");
             granted = false;
             job.signal.throwIfAborted();
+            // Debit the request before it is handed over, so a worker that restarts meanwhile waits.
+            const until = await change(id, (state, now) => {
+              state.inFlight = now + maxInFlight;
+              return { result: state.inFlight, next: state };
+            });
+            inFlight = until;
             dispatched = ports.now();
             return normalize(
               await ports.request(req, {
                 ...options,
                 beforeSend: () => {
+                  // Past its debit other workers may send: so may it no longer.
+                  if (ports.now() >= until) return false;
                   if (options?.beforeSend && !options.beforeSend()) return false;
                   dispatched = ports.now();
                   return true;
@@ -178,8 +205,11 @@ export function createProviderBudget(ports: Ports) {
           await change(id, (state, now) => {
             // The slot was debited when it was granted, but the transport's own checks (permission)
             // can delay the fetch: space the next slot from when this request was actually sent.
-            const spaced = dispatched !== undefined && state.next < dispatched + interval;
-            if (spaced) state.next = dispatched! + interval;
+            const spaced =
+              (inFlight !== undefined && state.inFlight === inFlight) ||
+              (dispatched !== undefined && state.next < dispatched + interval);
+            if (inFlight !== undefined && state.inFlight === inFlight) delete state.inFlight;
+            if (dispatched !== undefined) state.next = Math.max(state.next, dispatched + interval);
             const previous = state.retry[job.endpoint];
             if (failed && job.signal.aborted) return { result: undefined, ...(spaced ? { next: state } : {}) };
             if (failed) {
@@ -227,6 +257,7 @@ export function createProviderBudget(ports: Ports) {
               for (const origin of Object.keys(old.limited) as Origin[])
                 next.limited[origin] = Math.max(next.limited[origin] ?? 0, old.limited[origin]!);
             }
+            if (old.inFlight !== undefined) next.inFlight = Math.max(next.inFlight ?? 0, old.inFlight);
             for (const lane of Object.keys(old.served) as Lane[])
               next.served[lane] = Math.max(next.served[lane] ?? 0, old.served[lane]!);
             for (const endpoint of Object.keys(old.retry) as Endpoint[])
