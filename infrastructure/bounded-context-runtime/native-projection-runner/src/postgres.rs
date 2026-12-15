@@ -11,6 +11,9 @@ pub use handler::{Cursor, Handler};
 /// The handler never owns the transaction, checkpoint or session.
 pub trait Projection {
     const REPLAY: Replay;
+    /// Whether the group resets by replay alone (`resetStrategy: "replay-only"`):
+    /// the only kind `recover_fenced` rebuilds.
+    const REPLAY_ONLY_RECOVERY: bool = false;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -19,9 +22,11 @@ pub trait Projection {
 }
 
 mod lease;
+mod recovery;
 pub(crate) mod source;
 pub(crate) mod target;
 pub use lease::{run_fenced, run_once};
+pub use recovery::{Recovered, Recovery, recover_fenced};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

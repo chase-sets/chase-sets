@@ -258,7 +258,6 @@ export function createCatalogServices(
         tcgplayerSealedProducts: createExtensionTcgplayerSealedProductRecorder({
           deps,
           pool,
-          profileVersions: providerIntegrationProfiles,
         }),
       },
       {
