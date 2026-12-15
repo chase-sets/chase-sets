@@ -1,22 +1,11 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
-import { fileURLToPath } from "node:url";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
+import { withMarketplace } from "./local-marketplace";
 import { signInWithPassword } from "./auth";
 import { marketplaceBrowserE2eSellerCredentials } from "./seed-contract";
 import { onCortenMarketplace, onDeployedMarketplace } from "./system";
 
 const path = "/api/marketplace/account/sales/channel-picks";
-// The same binary the marketplace browser gate builds and runs (scripts/dev-system-config.mjs).
-const marketplaceBinary =
-  process.env.CORTEN_MARKETPLACE_BINARY?.trim() ||
-  fileURLToPath(
-    new URL(
-      "../../target/debug/corten-pilot-marketplace" + (process.platform === "win32" ? ".exe" : ""),
-      import.meta.url,
-    ),
-  );
 const orders = [
   { recordId: "first", externalOrderReference: "SHOP-31", quantity: 2 },
   { recordId: "second", externalOrderReference: "SHOP-32", quantity: 1 },
@@ -163,68 +152,13 @@ function pickApi({ rows = 1, catchingUp = true } = {}) {
   return { server, state };
 }
 
-async function listen(server: Server) {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Expected a loopback port.");
-  return address.port;
-}
-
 async function withSeller(
   page: Page,
   run: (origin: string, api: ReturnType<typeof pickApi>["state"]) => Promise<void>,
   options?: Parameters<typeof pickApi>[0],
 ) {
-  const reservation = createServer();
-  const port = await listen(reservation);
-  const { server: api, state } = pickApi(options);
-  const apiPort = await listen(api);
-  const origin = "http://127.0.0.1:" + port;
-  reservation.close();
-  await once(reservation, "close");
-  const child = spawn(marketplaceBinary, [], {
-    windowsHide: true,
-    stdio: "ignore",
-    env: {
-      SystemRoot: process.env.SystemRoot,
-      HOST: "127.0.0.1",
-      PORT: String(port),
-      PUBLIC_PROTO: "http",
-      MARKETPLACE_WEB_ORIGIN: origin,
-      CHASE_SETS_MARKETPLACE_INDEXING: "off",
-      CHASE_SETS_INTERNAL_API_ORIGIN: "http://127.0.0.1:" + apiPort,
-    },
-  });
-  try {
-    await once(child, "spawn");
-    await expect
-      .poll(
-        async () =>
-          fetch(origin + "/health/ready").then(
-            (r) => r.ok,
-            () => false,
-          ),
-        { timeout: 15000 },
-      )
-      .toBe(true);
-    await page.context().addCookies([{ name: "chase_sets_session", value: "synthetic-pick-test", url: origin }]);
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/*", (route) =>
-      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-    );
-    await run(origin, state);
-    expect(errors).toEqual([]);
-  } finally {
-    if (child.pid && child.exitCode === null && child.signalCode === null) {
-      const closed = once(child, "close");
-      child.kill();
-      await closed;
-    }
-    api.closeAllConnections();
-    api.close();
-  }
+  const { server, state } = pickApi(options);
+  await withMarketplace(page, server, (origin) => run(origin, state));
 }
 
 async function exerciseSellerPicks(page: Page) {
