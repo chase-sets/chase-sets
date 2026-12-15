@@ -30,9 +30,13 @@ describe("staged-import-floor-owner-inventory", () => {
     for (const source of [registry, coordinator, guard]) expect(rawSend(source)).toBe(false);
     expect(rawSend(`${guard}\nfetch('https://synthetic.invalid/raw-bypass');`)).toBe(true);
     expect(coordinator).toContain('executor.providerRequests === "tcgplayer-staged-import"');
-    expect(guard).toContain("ports.request(new Request(request, { signal: combined }))");
+    expect(guard).toContain("ports.provider(admitted, prepare, (send) =>");
+    expect(guard).toContain("send(new Request(request, { signal: combined }))");
+    expect(guard).not.toContain("ports.request(new Request(request");
     const compose = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/compose.ts"), "utf8");
     expect(compose).toContain("coordinate: coordinator.coordinate");
+    expect(compose).toContain("register({ retentionStore, clock })");
+    expect(compose).not.toMatch(/register\([^)]*request/);
     expect(compose.replace(/\s+/g, " ")).toContain(
       "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock, historyAccess: orders.access, marketEvidenceAccess: readAccess.access, })",
     );

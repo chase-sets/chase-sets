@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { marketEvidenceSellerDigest } from "../domain/market-evidence";
 import { readSellerMarketEvidence } from "../domain/market-evidence-read";
 import {
@@ -10,6 +10,8 @@ import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/selle
 import { assertConnectorClaim } from "../../connector-feed/domain/transport";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+import { createProviderBudget } from "../domain/provider-budget";
+import { mutatedStagedImport } from "./coordinator-mutation-support";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 const connectionId = "conn_market_reader";
@@ -331,10 +333,11 @@ describe("paired market evidence reads", () => {
     });
     let access: "required" | "granted" = "required";
     const requests: Request[] = [];
+    const wait = vi.fn(async (ms: number) => f.setNow(f.now() + ms));
     const coordinator = createConnectorOperationCoordinator({
       ...f.ports,
       marketEvidenceAccess: async () => access,
-      wait: async () => {},
+      wait,
       request: async (input) => {
         requests.push(input);
         if (input.url.endsWith("/claim"))
@@ -373,5 +376,86 @@ describe("paired market evidence reads", () => {
     expect(body).toMatchObject({ inboundKind: "seller-market-evidence/v1", requestId: issued.requestId });
     expect(JSON.stringify(body)).not.toContain("private-seller-key");
     expect(f.dispatchOnce).not.toHaveBeenCalled();
+    // The connection's request budget spaced the provider reads.
+    expect(wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
+  });
+
+  async function grantedMarketFixture(
+    provider: (input: Request) => Response,
+    create = createConnectorOperationCoordinator,
+  ) {
+    const f = await coordinatorFixture();
+    const issued = buildSellerMarketEvidenceRequest(crypto.randomUUID(), new Date(f.now()).toISOString(), {
+      products: [{ catalogItemId: "cat_a", providerProductId: 101, skuIds: [1001] }],
+      posture: sellerMarketEvidencePosture,
+    });
+    const platform: Request[] = [];
+    const reads: Request[] = [];
+    const coordinator = create({
+      ...f.ports,
+      marketEvidenceAccess: async () => "granted",
+      wait: async (ms) => f.setNow(f.now() + ms),
+      request: async (input) => {
+        if (new URL(input.url).hostname.endsWith("tcgplayer.com")) {
+          reads.push(input);
+          return provider(input);
+        }
+        platform.push(input);
+        if (input.url.endsWith("/claim"))
+          return Response.json(
+            { reservation: null, pollWindowSeconds: 60 },
+            {
+              headers: {
+                "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                "X-Channel-Market-Evidence": JSON.stringify({ request: issued, seller: null }),
+              },
+            },
+          );
+        return Response.json({}, { status: 202 });
+      },
+    });
+    const budget = createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} });
+    const ready = (endpoints: Parameters<typeof budget.ready>[1]) => budget.ready(f.input.connectionId, endpoints);
+    return { f, issued, coordinator, platform, reads, ready };
+  }
+
+  it("backs off a rate-limited market origin and claims no market request while it cools down", async () => {
+    const m = await grantedMarketFixture((input) =>
+      input.url.includes("auth-detail")
+        ? json({ seller: { sellerKey: "private-seller-key" } })
+        : input.url.includes("latestsales")
+          ? json({ previousPage: "", nextPage: "", resultCount: 1, totalResults: 1, data: [sale()] })
+          : new Response(null, { status: 429 }),
+    );
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(m.reads.map((input) => new URL(input.url).pathname)).toEqual([
+      "/account/auth-detail",
+      "/v2/product/101/latestsales",
+      "/v1/product/101/listings",
+    ]);
+    // What was observed is still answered; the limited listings read is reported unavailable.
+    const ingest = m.platform.at(-1)!;
+    expect(ingest.url).toMatch(/\/ingest$/);
+    const [product] = parseSellerMarketEvidenceBatch(await ingest.json(), m.issued, new Date(m.f.now()))
+      .products as Extract<ReturnType<typeof parseSellerMarketEvidenceBatch>["products"][number], { sales: unknown }>[];
+    expect(product.sales).toMatchObject({ status: "observed" });
+    expect(product.listings).toMatchObject({ status: "unavailable", httpStatusClass: "4xx" });
+    // The 429 cools the whole market search origin, which product lookups share, but not sales.
+    expect(await m.ready(["listings"])).toBe(false);
+    expect(await m.ready(["product"])).toBe(false);
+    expect(await m.ready(["sales"])).toBe(true);
+    const before = m.platform.length;
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(await m.platform[before]!.json()).not.toHaveProperty("marketEvidence");
+    expect(m.reads).toHaveLength(3);
+  });
+
+  it("never sends a market read outside a budget slot", async () => {
+    const provider = vi.fn(() => json({ seller: { sellerKey: "private-seller-key" } }));
+    const raw = mutatedStagedImport({ coordinator: [["(send) => send(build())", "() => ports.request(build())"]] });
+    const m = await grantedMarketFixture(provider, raw.createConnectorOperationCoordinator);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(provider).not.toHaveBeenCalled();
+    expect(m.platform.map((input) => new URL(input.url).pathname)).toEqual([expect.stringMatching(/\/claim$/)]);
   });
 });

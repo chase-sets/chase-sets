@@ -5,6 +5,7 @@ import {
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
+import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
 import { readSellerMarketEvidence } from "./market-evidence-read";
 import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
 import {
@@ -86,7 +87,15 @@ type Ports = Readonly<{
   wait?(ms: number, signal: AbortSignal): Promise<void>;
 }>;
 
-export function createConnectorOperationCoordinator(ports: Ports) {
+export function createConnectorOperationCoordinator(transport: Ports) {
+  // Handing the ordinary request port to a reader must never bypass a slot.
+  const ports: Ports = {
+    ...transport,
+    request: async (req) => {
+      if (new URL(req.url).origin !== transport.platformOrigin) throw new OperationProtocolError("stale-fence");
+      return transport.request(req);
+    },
+  };
   const historyCache: HistoryCache = {};
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
@@ -147,6 +156,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           { once: true },
         );
       }));
+  const budget = createProviderBudget({
+    indexedDB: ports.indexedDB,
+    now: () => ports.clock.now(),
+    wait,
+    request: transport.request,
+  });
   function serverTime(response: Response) {
     const value = response.headers.get("X-Channel-Server-Time");
     if (value && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) return value;
@@ -586,9 +601,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return createOrderPullExecution({
         current,
         signal,
+        provider: (endpoint, read, guard) => budget.run(input.connectionId, "orders", endpoint, signal, read, guard),
         // A fresh fenced claim may fund reconciliation, but never a second dispatch.
         ...(current().unknownReason === "incomplete-rebind" ? { recoveryReservedAt: reservation.reservedAt } : {}),
-        recoverRead: async (read) => {
+        recoverRead: async (endpoint, read) => {
+          if (!(await budget.ready(input.connectionId, [endpoint]))) throw new RecoveryBudgetExpired("stale-fence");
           const complete = await beginDispatch(input, reservation, current());
           if (
             typeof complete !== "function" ||
@@ -598,9 +615,17 @@ export function createConnectorOperationCoordinator(ports: Ports) {
             canonicalJson(await journal.read(input.connectionId)) !== canonicalJson(state)
           )
             throw new OperationProtocolError("stale-fence");
-          const result = await read();
-          await complete(false);
-          return result;
+          try {
+            const result = await read();
+            await complete(false);
+            return result;
+          } catch (error) {
+            // Another browser worker can install a cooldown between the preflight
+            // and the debit. No provider read left this worker in that case.
+            if (!(error instanceof ProviderCoolingDown)) throw error;
+            await complete(false);
+            throw new RecoveryBudgetExpired("stale-fence");
+          }
         },
         now: () => ports.clock.now(),
         postCanary: (bytes, postSignal) =>
@@ -631,6 +656,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return createLiveExportExecution({
         current,
         signal,
+        download: (read, guard) =>
+          budget.run(input.connectionId, "readback", "export", signal, (send) => send(read()), guard),
         now: () => ports.clock.now(),
         fence: async () =>
           (await authority(input)) === "paired-idle" &&
@@ -784,6 +811,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     }
     const preparedMembers = exact.members.filter((member) => member.state === "prepared");
     if (
+      preparedMembers.some((member) => member.operationKind === "tcgplayer-live-export") &&
+      !(await budget.ready(input.connectionId, ["export"]))
+    )
+      return { outcome: "ok", waitingForWindow: true };
+    if (
       preparedMembers.some(
         (member) =>
           member.operationKind === "tcgplayer-order-pull" &&
@@ -803,7 +835,19 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       unit: { reservation, members: preparedMembers },
       platformOrigin: origin.origin,
       accessToken: input.accessToken,
-      request: ports.request,
+      request: (req: Request) =>
+        new URL(req.url).origin === origin.origin
+          ? ports.request(req)
+          : budget.run(
+              input.connectionId,
+              "readback",
+              "publication",
+              req.signal,
+              (send) => send(req),
+              async () => {
+                if (!(await stagedPorts.fence()) || req.signal.aborted) throw new OperationProtocolError("stale-fence");
+              },
+            ),
       monotonic: () => ports.clock.monotonic?.() ?? performance.now(),
       wait,
       fence: async () =>
@@ -812,6 +856,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
     };
     let run: StagedBasisRun | undefined;
+    if (executor.providerRequests && !(await budget.ready(input.connectionId, ["publication"])))
+      return { outcome: "ok", waitingForWindow: true };
     let completeBasis: ((uncertain: boolean) => Promise<void>) | undefined;
     if (executor.stagedBasis) {
       if (reservation.stagedImport && !unstartedStagedAdmission(reservation, preparedMembers))
@@ -896,6 +942,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       executor.providerRequests === "tcgplayer-staged-import"
         ? await prepareStagedImportDispatch({
             ...stagedPorts,
+            request: ports.request,
+            provider: (signal, prepare, send) =>
+              budget.run(input.connectionId, "readback", "publication", signal, send, prepare),
             preparation: prepared.stagedImport,
             dispatchDeadlineMs: executor.dispatchDeadlineMs,
             epoch,
@@ -1020,7 +1069,10 @@ export function createConnectorOperationCoordinator(ports: Ports) {
   async function coordinate(input: CoordinatorInput): Promise<CoordinatorResult> {
     try {
       identifier(input.connectionId);
-      if (!input.accessToken || (await authority(input)) === "absent") return { outcome: "unknown" };
+      if (!input.accessToken) return { outcome: "unknown" };
+      const currentAuthority = await authority(input);
+      if (currentAuthority === "absent") return { outcome: "unknown" };
+      if (currentAuthority === "paired-idle") await budget.activate(input.connectionId);
       let state = await journal.read(input.connectionId);
       for (const member of state.members)
         if (
@@ -1080,8 +1132,19 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           available > 0 &&
           count === 0 &&
           !state.reservations.some((row) => row.phase !== "acked");
-        const history = idle ? await ports.historyAccess?.() : undefined;
-        const marketEvidence = idle ? await ports.marketEvidenceAccess?.() : undefined;
+        const access = idle ? await ports.historyAccess?.() : undefined;
+        // A history lease also holds the provider window. Don't take it when
+        // we can't read: a local cooldown is not a missing or failed order.
+        const history =
+          access === "granted" && !(await budget.ready(input.connectionId, ["session", "search", "detail"]))
+            ? undefined
+            : access;
+        // Likewise, don't claim a market request while its endpoints are cooling down.
+        const marketAccess = idle ? await ports.marketEvidenceAccess?.() : undefined;
+        const marketEvidence =
+          marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"]))
+            ? undefined
+            : marketAccess;
         const elapsed = ports.clock.monotonic ?? ports.clock.now;
         const claimStarted = elapsed();
         const response = await request(input, "claim", {
@@ -1118,8 +1181,33 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 work,
                 input.connectionId,
                 {
-                  request: ports.request,
-                  wait,
+                  request: (req) => {
+                    const endpoint = req.url.includes("/auth-detail?")
+                      ? "session"
+                      : req.method === "POST"
+                        ? "search"
+                        : "detail";
+                    return budget.run(
+                      input.connectionId,
+                      "history",
+                      endpoint,
+                      req.signal,
+                      (send) =>
+                        send(
+                          new Request(req, {
+                            signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
+                          }),
+                        ),
+                      async () => {
+                        if (
+                          (await authority(input)) !== "paired-idle" ||
+                          (await ports.historyAccess?.()) !== "granted" ||
+                          Date.parse(time) + elapsed() - claimStarted + 12_000 >= work.expiresAt
+                        )
+                          throw new OperationProtocolError("stale-fence");
+                      },
+                    );
+                  },
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>
                     (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
@@ -1146,13 +1234,10 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 parseSellerMarketEvidenceWork(JSON.parse(marketHeader)),
                 input.connectionId,
                 {
-                  // The fence runs immediately before exactly one provider request. This is the
-                  // shape the shared per-connection request budget wraps.
-                  send: async (_endpoint, signal, build, fence) => {
-                    await fence();
-                    signal.throwIfAborted();
-                    return ports.request(build());
-                  },
+                  // The shared per-connection budget paces every read and runs the fence in the
+                  // slot, just before the one request it allows.
+                  send: (endpoint, signal, build, fence) =>
+                    budget.run(input.connectionId, "market", endpoint, signal, (send) => send(build()), fence),
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>
                     (await authority(input)) === "paired-idle" && (await ports.marketEvidenceAccess?.()) === "granted",

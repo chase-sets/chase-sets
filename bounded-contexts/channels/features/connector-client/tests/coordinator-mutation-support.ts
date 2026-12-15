@@ -13,6 +13,7 @@ import * as liveExportHandoff from "../domain/live-export-handoff";
 import * as stagedImport from "../domain/staged-import-dispatch";
 import * as stagedBasis from "../domain/staged-basis";
 import * as historyRead from "../domain/history-read";
+import * as providerBudget from "../domain/provider-budget";
 import * as marketEvidenceRead from "../domain/market-evidence-read";
 import * as marketEvidenceWork from "../../connector-feed/domain/seller-market-evidence-work";
 import * as stagedHolds from "../../outbound-sync/domain/staged-hold";
@@ -55,6 +56,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       require: (specifier: string) => {
         if (specifier === "./staged-basis") return stagedBasis;
         if (specifier === "./history-read") return historyRead;
+        if (specifier === "./provider-budget") return providerBudget;
         if (specifier === "./market-evidence-read") return marketEvidenceRead;
         if (specifier === "../../connector-feed/domain/seller-market-evidence-work") return marketEvidenceWork;
         if (specifier === "../../outbound-sync/domain/staged-hold") return stagedHolds;
