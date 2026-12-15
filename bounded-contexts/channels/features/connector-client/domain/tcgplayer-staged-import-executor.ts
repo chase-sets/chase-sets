@@ -15,6 +15,7 @@ import {
   type StagedImportSend,
 } from "./staged-import-dispatch";
 import type { StagedImportCapturePlan } from "./staged-import-fit";
+import { parseStrictJson } from "./strict-json";
 import { buildTcgplayerStagedImportEnvelope } from "./tcgplayer-staged-import-envelope";
 import {
   decodeTcgplayerStagedImportQualification,
@@ -237,7 +238,8 @@ async function acknowledge(
   try {
     let body: unknown;
     try {
-      body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      // Duplicate keys (including escaped spellings) are refused: a body must have exactly one reading.
+      body = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch {
       return unknown();
     }

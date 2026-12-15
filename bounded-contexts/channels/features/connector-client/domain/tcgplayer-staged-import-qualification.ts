@@ -25,7 +25,11 @@ export type TcgplayerStagedImportQualification = Readonly<{
   captureDigest: string;
   /** Page-origin field classification of the three mutation forms, founder-session only. */
   classification: TcgplayerStagedImportFieldClassification;
-  /** Observed upper bound for each worker hop; the request floor still separates every start. */
+  /**
+   * Local admission limit for each worker hop, set from the elapsed times one session measured plus
+   * reviewed headroom. It is not a provider-wide maximum; a slower hop stops as unknown. The request
+   * floor still separates every start.
+   */
   hops: Readonly<Record<TcgplayerStagedImportHop, Readonly<{ maximumDurationMs: number }>>>;
   /** The only response each mutation hop may return to continue; anything else is outcome-unknown. */
   acknowledgement: Readonly<Record<TcgplayerStagedImportMutationHop, TcgplayerStagedImportAcknowledgement>>;
@@ -46,7 +50,9 @@ export type TcgplayerStagedImportAcknowledgementValue =
   | Readonly<{ kind: "continuation" }>;
 /**
  * The bounded positive acknowledgement: one status, a JSON object of at most maxBytes whose top-level
- * keys are exactly these fields, each holding its observed value. An error body (for example a false
+ * keys are exactly these fields (no key twice), each holding its observed value. maxBytes is a local
+ * admission limit derived from the body sizes one session measured, not a provider maximum; a larger
+ * body stops as unknown. Unobserved response shapes stay unknown. An error body (for example a false
  * success flag or a non-empty error list) never matches, even with the same status and MIME type.
  */
 export type TcgplayerStagedImportAcknowledgement = Readonly<{

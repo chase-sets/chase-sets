@@ -392,6 +392,29 @@ describe("bracketed staged import through the real coordinator", () => {
       ["POST /admin/pricing/initializeexportcsv", "POST /admin/pricing/uploadexportcsv"],
     ],
     [
+      "an upload error body that repeats its keys with success last",
+      () => (provider.state.uploadBody = '{"success":false,"errors":["invalid rows"],"success":true,"errors":[]}'),
+      ["POST /admin/pricing/initializeexportcsv", "POST /admin/pricing/uploadexportcsv"],
+    ],
+    [
+      "an initialize with conflicting continuations",
+      () =>
+        (provider.state.initialize = {
+          status: 200,
+          body: `{"success":true,"stagedPricingUploadId":"first-upload","errors":[],"stagedPricingUploadId":"${continuationSentinel}"}`,
+        }),
+      ["POST /admin/pricing/initializeexportcsv"],
+    ],
+    [
+      "a finalize body that repeats success under an escaped spelling",
+      () => (provider.state.finalizeBody = '{"success":false,"errors":[],"succ\\u0065ss":true}'),
+      [
+        "POST /admin/pricing/initializeexportcsv",
+        "POST /admin/pricing/uploadexportcsv",
+        "POST /admin/pricing/finalizeexportcsv",
+      ],
+    ],
+    [
       "an upload acknowledgement with an unqualified field",
       () => (provider.state.uploadBody = JSON.stringify({ success: true, errors: [], warning: "partial" })),
       ["POST /admin/pricing/initializeexportcsv", "POST /admin/pricing/uploadexportcsv"],
