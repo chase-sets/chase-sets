@@ -115,10 +115,16 @@ export type PlatformWorkerConfig = Readonly<{
    */
   discoverySearchHost: "off" | "native";
   /**
+   * Which runtime serves the Discovery Saved List picker projection. `native`
+   * hands it to the same Rust host, which must be native, binding Collections.
+   */
+  discoveryPickerHost: "off" | "native";
+  /**
    * Direct (session) URLs for the app roles the native host binds. The query
    * URLs go through transaction pools, which the host cannot verify or use.
+   * Collections is bound only when the picker projection is native.
    */
-  discoveryCategoryHostUrls: Readonly<{ catalog?: string; discovery?: string; control?: string }>;
+  discoveryCategoryHostUrls: Readonly<{ catalog?: string; discovery?: string; control?: string; collections?: string }>;
   /** A locally built host and the development stack's Postgres CA; never set for a deployed worker. */
   discoveryLocalHost?: DiscoveryLocalHost;
   paymentReconciliationIntervalMs: number | null;
@@ -501,6 +507,7 @@ export function loadConfig(): PlatformWorkerConfig {
     projectionWakeDisabledProjections: getProjectionKeyListEnv("WORKER_WAKE_DISABLED_PROJECTIONS"),
     discoveryCategoryHost,
     discoverySearchHost: loadDiscoverySearchHostMode(process.env.WORKER_DISCOVERY_SEARCH_HOST, discoveryCategoryHost),
+    discoveryPickerHost: loadDiscoveryPickerHostMode(process.env.WORKER_DISCOVERY_PICKER_HOST, discoveryCategoryHost),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -754,6 +761,7 @@ export function loadDiscoveryCategoryHostUrls(env: Readonly<Record<string, strin
     catalog: env.BOOTSTRAP_DATABASE_URL_CATALOG?.trim() || undefined,
     discovery: env.BOOTSTRAP_DATABASE_URL_DISCOVERY?.trim() || undefined,
     control: env.BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL?.trim() || undefined,
+    collections: env.BOOTSTRAP_DATABASE_URL_COLLECTIONS?.trim() || undefined,
   };
 }
 
@@ -811,6 +819,21 @@ export function loadDiscoverySearchHostMode(
   }
   if (mode === "native" && categoryHost !== "native") {
     throw new Error("WORKER_DISCOVERY_SEARCH_HOST=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  }
+  return mode;
+}
+
+/** The picker projection rides the category host's process too, so it needs that host. */
+export function loadDiscoveryPickerHostMode(
+  value: string | undefined,
+  categoryHost: "off" | "native",
+): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_DISCOVERY_PICKER_HOST must be off or native.");
+  }
+  if (mode === "native" && categoryHost !== "native") {
+    throw new Error("WORKER_DISCOVERY_PICKER_HOST=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
   }
   return mode;
 }

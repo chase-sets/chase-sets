@@ -19,7 +19,9 @@ import {
   admittedHostPort,
   createDiscoveryCategoryDispatch,
   createDiscoverySearchDispatch,
+  createDiscoveryPickerDispatch,
   DISCOVERY_SEARCH_PROJECTION_BINDING,
+  DISCOVERY_PICKER_PROJECTION_BINDING,
   HOST_TURN_WAIT_MS,
   hostPassTimingObserver,
   SLOW_HOST_PASS_MS,
@@ -30,7 +32,7 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
-import { loadDiscoverySearchHostMode } from "../src/config";
+import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
 
 const url = (role: string, db: string, host = "private-db.example.ondigitalocean.com:25060") =>
   `postgresql://${role}:s3cret-value@${host}/${db}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
@@ -39,6 +41,7 @@ const urls = {
   discovery: url("cs_production_discovery", "chase_sets_production_discovery"),
   control: url("cs_production_control", "chase_sets_production_control"),
 };
+const collections = url("cs_production_collections", "chase_sets_production_collections");
 const build = "src-" + "a".repeat(40);
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 const temporary: string[] = [];
@@ -158,6 +161,114 @@ describe("Discovery category host configuration", () => {
         DISCOVERY_SEARCH_ALIASES: aliases ? "on" : "off",
       });
     }
+  });
+
+  it("binds Collections, distinct from every other binding, only when the picker is selected", () => {
+    // Without the picker a Collections URL is never read or passed on.
+    const off = categoryHostTargets({ ...urls, collections });
+    expect(off).not.toHaveProperty("collections");
+    const on = categoryHostTargets({ ...urls, collections }, true);
+    expect(on.collections?.database).toEqual({
+      database: "chase_sets_production_collections",
+      schema: "public",
+      role: "cs_production_collections",
+      server: "private-db.example.ondigitalocean.com:25060",
+    });
+    expect(() => categoryHostTargets(urls, true)).toThrow("refused");
+    expect(() => categoryHostTargets({ ...urls, collections: urls.catalog }, true)).toThrow("refused");
+    expect(() =>
+      categoryHostTargets(
+        { ...urls, collections: url("cs_production_discovery", "chase_sets_production_collections") },
+        true,
+      ),
+    ).toThrow("refused");
+    expect(() =>
+      categoryHostTargets(
+        { ...urls, collections: url("cs_production_collections", "chase_sets_production_control") },
+        true,
+      ),
+    ).toThrow("refused");
+
+    // The picker socket and the Collections binding reach the host together, or not at all.
+    const env = categoryHostEnvironment("/tmp/x/host.sock", on, {}, undefined, undefined, {
+      socket: "/tmp/x/picker.sock",
+    });
+    expect(env).toEqual({
+      ...categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls), {}),
+      DISCOVERY_PICKER_SOCKET: "/tmp/x/picker.sock",
+      DISCOVERY_CATEGORY_COLLECTIONS_URL: collections,
+      DISCOVERY_CATEGORY_COLLECTIONS_ROLE: "cs_production_collections",
+      DISCOVERY_CATEGORY_COLLECTIONS_DATABASE: "chase_sets_production_collections",
+      DISCOVERY_CATEGORY_COLLECTIONS_SCHEMA: "public",
+    });
+    expect(() => categoryHostEnvironment("/tmp/x/host.sock", on, {})).toThrow("refused");
+    expect(() =>
+      categoryHostEnvironment("/tmp/x/host.sock", off, {}, undefined, undefined, { socket: "/tmp/x/picker.sock" }),
+    ).toThrow("refused");
+  });
+
+  it("binds the picker dispatcher to the picker group the Discovery manifest declares", async () => {
+    const manifest = JSON.parse(
+      readFileSync(new URL("../../../bounded-contexts/discovery/context.json", import.meta.url), "utf8"),
+    ) as {
+      eventSubscriptions: Array<Record<string, unknown> & { projectionName: string; eventTypes: string[] }>;
+      projectionGroups: Array<{ projectionName: string; projectionRevision: number }>;
+    };
+    const b = DISCOVERY_PICKER_PROJECTION_BINDING;
+    const subscription = manifest.eventSubscriptions.find((s) => s.projectionName === b.projectionName)!;
+    expect({
+      subscriptionName: subscription.subscriptionName,
+      subscriptionVersion: subscription.subscriptionVersion,
+      sourceContextName: subscription.sourceContextName,
+      order: subscription.order,
+      eventTypes: [...subscription.eventTypes].sort(),
+      cascade: subscription.projectionCascadeChunkSize,
+    }).toEqual({
+      subscriptionName: b.subscriptionName,
+      subscriptionVersion: b.subscriptionVersion,
+      sourceContextName: b.sourceContextName,
+      order: b.order,
+      eventTypes: [...b.eventTypes].sort(),
+      cascade: b.cascadeBudget,
+    });
+    expect(b.checkpointKey).toBe(`${b.projectionName}:${b.sourceContextName}:v${b.subscriptionVersion}`);
+    // The manifest's group carries no revision, so the runtime mounts it at the default, 1.
+    const group = manifest.projectionGroups.find((g) => g.projectionName === b.projectionName);
+    expect(group).toBeDefined();
+    expect(group!.projectionRevision ?? 1).toBe(b.projectionRevision);
+    expect(HOST_CASCADE_BUDGET.picker).toBe(0);
+    const targets = categoryHostTargets({ ...urls, collections }, true);
+    const databases = {
+      catalog: targets.catalog.database,
+      discovery: targets.discovery.database,
+      control: targets.control.database,
+    };
+    const admission = { pass: async () => ({ admitted: false as const }) };
+    const control = { query: async () => ({ rows: [] }) } as never;
+    const picker = { socket: "/tmp/x/picker.sock" };
+    // Neither the socket nor the Collections binding alone configures the picker.
+    for (const host of [
+      { build, picker: undefined, databases: { ...databases, collections: targets.collections!.database } },
+      { build, picker, databases },
+    ])
+      expect(() =>
+        createDiscoveryPickerDispatch({ projectionGroups: [projectionGroup(b)], host, control, admission }),
+      ).toThrow("not configured");
+    const dispatch = createDiscoveryPickerDispatch({
+      projectionGroups: [categoryGroup(), projectionGroup(b)],
+      host: { build, picker, databases: { ...databases, collections: targets.collections!.database } },
+      control,
+      admission,
+    });
+    expect(dispatch.group.projectionName).toBe(b.projectionName);
+    // The picker attests its Collections source in place of Catalog, as the host does.
+    expect(dispatch.fingerprint).toContain(
+      " source=collections target=discovery subscription=discovery.collections-saved-list-picker-projection@1 ",
+    );
+    expect(dispatch.fingerprint).toContain(
+      " collections=chase_sets_production_collections.public.cs_production_collections@private-db.example.ondigitalocean.com:25060 discovery=",
+    );
+    expect(dispatch.fingerprint).not.toContain("catalog=");
   });
 
   it("binds the search dispatcher to the search group the Discovery manifest declares", async () => {
@@ -303,12 +414,20 @@ describe("Discovery category host configuration", () => {
         BOOTSTRAP_DATABASE_URL_CATALOG: " direct-catalog ",
         BOOTSTRAP_DATABASE_URL_DISCOVERY: "direct-discovery",
         BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL: "direct-control",
+        DATABASE_URL_COLLECTIONS: "pooled-collections",
+        BOOTSTRAP_DATABASE_URL_COLLECTIONS: "direct-collections",
       }),
-    ).toEqual({ catalog: "direct-catalog", discovery: "direct-discovery", control: "direct-control" });
+    ).toEqual({
+      catalog: "direct-catalog",
+      discovery: "direct-discovery",
+      control: "direct-control",
+      collections: "direct-collections",
+    });
     expect(loadDiscoveryCategoryHostUrls({ DATABASE_URL_CATALOG: "pooled-catalog" })).toEqual({
       catalog: undefined,
       discovery: undefined,
       control: undefined,
+      collections: undefined,
     });
     // A DigitalOcean transaction pool URL names the pool, not a database the host can verify.
     expect(() =>
@@ -1657,6 +1776,111 @@ describe("Discovery category host supervisor", () => {
     children[0]!.exit(0);
     await expect(stopping).resolves.toBe(true);
   });
+
+  it("serves the picker socket beside category and search: its binding, readiness on every socket and cleanup", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const host = await startDiscoveryCategoryHost({
+      urls: { ...urls, collections },
+      logger,
+      spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+      search: { aliases: true },
+      picker: true,
+    });
+    const searchSocket = host.socket.replace(/host\.sock$/u, "search.sock");
+    const pickerSocket = host.socket.replace(/host\.sock$/u, "picker.sock");
+    expect(host.picker?.socket).toBe(pickerSocket);
+    expect(host.databases.collections?.role).toBe("cs_production_collections");
+    expect(children[0]!.env).toMatchObject({
+      DISCOVERY_CATEGORY_SOCKET: host.socket,
+      DISCOVERY_SEARCH_SOCKET: searchSocket,
+      DISCOVERY_PICKER_SOCKET: pickerSocket,
+      DISCOVERY_CATEGORY_COLLECTIONS_URL: collections,
+    });
+    if (process.platform !== "win32") {
+      const { createServer } = await import("node:net");
+      const listen = async (path: string) => {
+        const server = createServer();
+        await new Promise<void>((resolve) => server.listen(path, resolve));
+        return server;
+      };
+      const servers = [await listen(host.socket), await listen(searchSocket)];
+      // Without the picker socket the host is not ready.
+      await expect(host.waitForSocket(300)).resolves.toBe(false);
+      servers.push(await listen(pickerSocket));
+      await expect(host.waitForSocket(1_000)).resolves.toBe(true);
+      // An exited host's sockets are all removed before it restarts.
+      children[0]!.exit(1);
+      await waitFor(() => children.length === 2, 5_000);
+      for (const path of [host.socket, searchSocket, pickerSocket])
+        await expect(promisify(stat)(path)).rejects.toMatchObject({ code: "ENOENT" });
+      for (const server of servers) await new Promise((resolve) => server.close(resolve));
+    }
+    const stopping = host.stop();
+    children.at(-1)!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+    // A host without the picker never reads a Collections URL.
+    const plain = fakeSpawn();
+    const without = await startDiscoveryCategoryHost({
+      urls: { ...urls, collections },
+      logger,
+      spawnProcess: plain.spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    expect(without.picker).toBeUndefined();
+    expect(without.databases).not.toHaveProperty("collections");
+    expect(Object.keys(plain.children[0]!.env).filter((name) => /PICKER|COLLECTIONS/u.test(name))).toEqual([]);
+    const stopped = without.stop();
+    plain.children[0]!.exit(0);
+    await expect(stopped).resolves.toBe(true);
+  });
+
+  it("keeps category and search native when only the picker dispatcher is refused at boot", async () => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { createServer } = await import("node:net");
+    const servers: import("node:net").Server[] = [];
+    const { startup } = await nativeStartup();
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      // The picker group is not mounted, so its dispatcher refuses.
+      projectionGroups: [categoryGroup(), projectionGroup(DISCOVERY_SEARCH_PROJECTION_BINDING)],
+      urls: { ...urls, collections },
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      search: { aliases: true },
+      picker: true,
+      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    for (const name of ["DISCOVERY_CATEGORY_SOCKET", "DISCOVERY_SEARCH_SOCKET", "DISCOVERY_PICKER_SOCKET"]) {
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
+      servers.push(server);
+    }
+    const native = await starting;
+    expect(native).toMatchObject({ state: "native" });
+    expect(native).toHaveProperty("searchDispatch");
+    expect(native).not.toHaveProperty("pickerDispatch");
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({ type: "discovery-picker-host.boot_refused", stage: "dispatcher" }),
+      ],
+    ]);
+    for (const server of servers) await new Promise((resolve) => server.close(resolve));
+    if (native.state !== "native") throw new Error("expected native");
+    const stopping = native.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
+
   it("refuses to start without a deployed build or with unusable bindings", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -1747,7 +1971,7 @@ describe("platform-worker category host wiring", () => {
 
   it("hands every native dispatcher to polling, operations and wakes", () => {
     expect(mainSource.replace(/\s+/gu, "")).toContain(
-      "constnativeDispatches=[discoveryCategoryDispatch,discoverySearchDispatch].filter(",
+      "constnativeDispatches=[discoveryCategoryDispatch,discoverySearchDispatch,discoveryPickerDispatch].filter(",
     );
     for (const name of ["collectWorkerRunners", "collectProjectionOperationRunners"]) {
       expect(calls.get(name)?.length, name).toBe(1);
@@ -1771,15 +1995,15 @@ describe("platform-worker category host wiring", () => {
       ) as ts.PropertyAssignment;
       return dispatch.initializer.getText(source);
     });
-    expect(pumped.sort()).toEqual(["discoveryCategoryDispatch", "discoverySearchDispatch"]);
+    expect(pumped.sort()).toEqual(["discoveryCategoryDispatch", "discoveryPickerDispatch", "discoverySearchDispatch"]);
   });
 
-  it("stops both dispatchers after the runner loops and before the host", () => {
+  it("stops every dispatcher after the runner loops and before the host", () => {
     const drain = mainSource.slice(mainSource.indexOf("onDrainStart:"), mainSource.indexOf("onShutdown:"));
     const loops = drain.indexOf("stopRunnerLoops(");
     const host = drain.indexOf("discoveryCategoryHost.stop()");
     expect(loops).toBeGreaterThan(0);
-    for (const pump of ["discoveryCategoryPump.stop()", "discoverySearchPump.stop()"]) {
+    for (const pump of ["discoveryCategoryPump.stop()", "discoverySearchPump.stop()", "discoveryPickerPump.stop()"]) {
       expect(drain.indexOf(pump), pump).toBeGreaterThan(loops);
       expect(host, pump).toBeGreaterThan(drain.indexOf(pump));
     }
@@ -1794,6 +2018,20 @@ describe("platform-worker category host wiring", () => {
     expect(() => loadDiscoverySearchHostMode("on", "native")).toThrow("must be off or native");
     expect(mainSource.replace(/\s+/gu, "")).toContain(
       '...(config.discoverySearchHost==="native"?{search:{aliases:aliasSearchContributionEnabled()}}:{}),',
+    );
+  });
+
+  it("selects the picker host only beside a native category host", () => {
+    expect(loadDiscoveryPickerHostMode(undefined, "native")).toBe("off");
+    expect(loadDiscoveryPickerHostMode(" native ", "native")).toBe("native");
+    expect(() => loadDiscoveryPickerHostMode("native", "off")).toThrow(
+      "requires WORKER_DISCOVERY_CATEGORY_HOST=native",
+    );
+    expect(() => loadDiscoveryPickerHostMode("on", "native")).toThrow("must be off or native");
+    expect(mainSource.replace(/\s+/gu, "")).toContain('...(config.discoveryPickerHost==="native"?{picker:true}:{}),');
+    // Each hosted group's recovery and retry events name its own host.
+    expect(mainSource.replace(/\s+/gu, "")).toContain(
+      'if(dispatch===discoveryPickerDispatch)return"discovery-picker-host";',
     );
   });
 
@@ -1830,13 +2068,16 @@ describe("platform-worker category host wiring", () => {
       'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(input.local ? { local: input.local } : {}), };",
+      'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
+    );
+    expect(host).toContain(
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(input.picker ? { picker: true } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
     );
-    // Both dispatchers take the startup admission, so category and search passes share it.
-    expect(host.split("control: input.control, admission, logger: input.logger, });")).toHaveLength(3);
+    // Every dispatcher takes the startup admission, so category, search and picker passes share it.
+    expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(4);
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

@@ -2,7 +2,7 @@ import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@cha
 import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   categoryHostFingerprint,
-  type CategoryHostDatabase,
+  type HostDatabases,
   type HostSetting,
   type ProjectionPort,
   type RecoveryReply,
@@ -127,11 +127,7 @@ export function createProjectionDispatch(
       allowUnversioned?: boolean;
       /** The setting the host attests for this projection, if it has one. */
       setting?: HostSetting;
-      databases: Readonly<{
-        catalog: CategoryHostDatabase;
-        discovery: CategoryHostDatabase;
-        control: CategoryHostDatabase;
-      }>;
+      databases: HostDatabases;
     }>;
   }>,
 ) {
