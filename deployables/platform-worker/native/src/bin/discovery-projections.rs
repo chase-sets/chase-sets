@@ -1,8 +1,9 @@
 //! Private Unix sockets, one per hosted projection: the category projection
 //! always, the search projection only when the worker configures its socket.
-//! One exact ASCII line followed by EOF per connection. The category socket
-//! also takes `category.recover`, one leased step of its reset and replay. Readiness is local
-//! admission after startup verification, not projection freshness.
+//! One exact ASCII line followed by EOF per connection. Each socket also takes
+//! its recovery verb (`category.recover`, `search.recover`), one leased step of
+//! its group's reset and replay. Readiness is local admission after startup
+//! verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{self, Applied, Error, Recovered, Recovery};
 use chase_sets_discovery_search_runner::postgres as search;
 use chase_sets_projection_runner::Replay;
@@ -84,7 +85,7 @@ fn retires<T>(result: &Result<T, Error>) -> bool {
     matches!(result, Err(Error::Drain | Error::Lease))
 }
 
-/// What a socket admits: its pass, or (category only) a leased recovery step.
+/// What a socket admits: its pass, or a leased recovery step.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Run,
@@ -117,6 +118,7 @@ impl<F: Future<Output = Outcome>, G: Future<Output = RecoveryOutcome>> Flight<F,
 type Recover<H> = Option<(&'static str, H)>;
 
 /// For a socket that serves no recovery.
+#[cfg(test)]
 fn no_recovery() -> Recover<fn() -> std::future::Ready<RecoveryOutcome>> {
     None
 }
@@ -500,7 +502,20 @@ async fn host() -> Result<(), ()> {
                             .await
                             .unwrap_or(Err(Error::Drain))
                         },
-                        no_recovery(),
+                        // A search reset rebuilds and swaps the index from the
+                        // mirrors in its transaction, inside the same outer limit.
+                        Some(("search.recover", || async {
+                            timeout(
+                                PASS_LIMIT,
+                                search::recover_fenced(
+                                    config.search_endpoints(),
+                                    &host.owner,
+                                    host.aliases,
+                                ),
+                            )
+                            .await
+                            .unwrap_or(Err(Error::Drain))
+                        })),
                         wait_stop(stopping),
                         || {
                             stop.send_replace(true);
