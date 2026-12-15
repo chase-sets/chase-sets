@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { adoptSamePoolClient, samePoolReentryGuardActive } from "./same-pool-reentry-guard";
 import { assertSqlIdentifier } from "./sql-identifier";
 import { withPgTransaction, type PgPoolClient, type PgQueryable, type PgTransactionalPool } from "./types";
 
@@ -15,10 +16,11 @@ export type RowLeaseOptions = Readonly<{
   /** How often the holder extends the lease; defaults to a third of `ttlMs`. */
   renewIntervalMs?: number;
   /**
-   * The key an earlier release passed to `hashtextextended(key, 0)` for a session advisory lock on the same work.
+   * The key an earlier release passed to `hashtextextended(key, 0)` for an exclusive advisory lock on the same work.
+   * Despite the option's name, the earlier lock can be transaction-scoped (Catalog fanout) or session-scoped.
    * Fenced transactions also try it shared and transaction-scoped and refuse when it is visibly held exclusively.
    * `confirm` probes it the same way before each remote effect. This is best effort, not exclusion: a probe conflicts
-   * only with a session lock held on a different backend, so on a PgBouncer transaction pool it cannot see one taken
+   * only with a lock held on a different backend, so on a PgBouncer transaction pool it cannot see a session lock taken
    * on the backend the probe happens to get, and an old worker can take the session lock after a probe, during the
    * remote effect or between two fenced commits. Callers must keep the guarded effects idempotent for the overlap of
    * one rollout or rollback.
@@ -92,19 +94,37 @@ export async function tryWithRowLease<T>(
   return { acquired: true, value: await hold(db, settings, held, work) };
 }
 
-/** Waits, polling every `pollIntervalMs`, until the lease is free, then runs `work` while holding it. */
+/** Optional backoff doubles the polling interval up to its cap and bounds the wait for a busy key. */
 export async function withRowLease<T>(
   db: PgQueryable,
-  options: RowLeaseOptions & Readonly<{ pollIntervalMs: number }>,
+  options: RowLeaseOptions &
+    Readonly<{ pollIntervalMs: number; backoff?: Readonly<{ maxIntervalMs: number; timeoutMs: number }> }>,
   work: (lease: RowLease) => Promise<T>,
 ): Promise<T> {
   const settings = leaseSettings(options);
   assertPositiveInteger(options.pollIntervalMs, "pollIntervalMs");
-  for (;;) {
-    const held = await acquire(db, settings);
-    if (held) return hold(db, settings, held, work);
-    await new Promise<void>((resolve) => setTimeout(resolve, options.pollIntervalMs));
+  const { backoff } = options;
+  if (backoff) {
+    assertPositiveInteger(backoff.timeoutMs, "timeoutMs");
+    assertPositiveInteger(backoff.maxIntervalMs, "maxIntervalMs");
+    if (backoff.maxIntervalMs < options.pollIntervalMs)
+      throw new Error("Row lease maxIntervalMs is below pollIntervalMs.");
   }
+  const deadline = backoff ? performance.now() + backoff.timeoutMs : Infinity;
+  let interval = options.pollIntervalMs;
+  while (performance.now() < deadline) {
+    const held = await acquire(db, settings);
+    if (held) {
+      if (performance.now() < deadline) return hold(db, settings, held, work);
+      await release(db, settings, held.holderId);
+      break;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(interval, Math.ceil(remaining))));
+    if (backoff) interval = Math.min(interval * 2, backoff.maxIntervalMs);
+  }
+  throw new RowLeaseLostError(settings.table, "could not be acquired within the wait budget");
 }
 
 type LeaseSettings = Readonly<{
@@ -247,7 +267,7 @@ async function hold<T>(
       }) as PgQueryable["query"],
       async connect(): Promise<PgPoolClient> {
         const client = await pool.connect();
-        return {
+        const adapter: PgPoolClient = {
           release: (error?: unknown) => client.release(error),
           query: (async (sql: string, values?: readonly unknown[]) => {
             // Fencing just before COMMIT keeps BEGIN's isolation settings first and leaves no window between the
@@ -256,6 +276,8 @@ async function hold<T>(
             return client.query(sql, values);
           }) as PgQueryable["query"],
         };
+        if (samePoolReentryGuardActive) adoptSamePoolClient(adapter, client);
+        return adapter;
       },
       ...(pool.idleInTransactionSessionTimeoutMillis === undefined
         ? {}
