@@ -184,6 +184,7 @@ export async function withProbe(
             "generation refused",
             "identity refused",
             "pass refused",
+            "handler refused",
             "contended",
             "lease lost",
             "drain unconfirmed",

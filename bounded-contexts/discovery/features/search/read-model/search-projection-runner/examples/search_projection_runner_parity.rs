@@ -65,6 +65,7 @@ async fn probe(data: Value) -> Option<&'static str> {
         Error::Identity => "identity refused",
         Error::Database => "page refused",
         Error::Cursor => "cursor refused",
+        Error::Handler => "handler refused",
         Error::Drain => "drain unconfirmed",
         _ => "pass refused",
     };

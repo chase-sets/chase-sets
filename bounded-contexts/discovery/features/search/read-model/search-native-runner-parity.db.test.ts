@@ -532,8 +532,9 @@ it.skipIf(!config)(
               category_slugs, category_names, search_embedding
             FROM public.discovery_search_items WHERE status = 'active';
           ALTER VIEW public.discovery_similar_items_reader OWNER TO search_target_writer`);
-        expect(await recover()).toBe("pass refused");
+        expect(await recover()).toBe("handler refused");
         expect(await index()).toBe(live);
+        expect(await revision()).toEqual([{ projection_revision: 1 }]);
         expect(await checkpoint(native)).toMatchObject({ pos: String(head) });
         expect(await generation()).toEqual([
           {
