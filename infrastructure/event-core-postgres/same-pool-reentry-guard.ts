@@ -64,7 +64,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       { path: "infrastructure/bounded-context-runtime/projection-groups.ts", function: "reset" },
     ],
     reason:
-      "Deliberate mutant: commit a Checkout reset independently so the rollback oracle observes the surviving rows.",
+      "Deliberate mutant: commit a Checkout reset independently so the rollback oracle observes the committed reset.",
     issue: reentryIssue,
   },
   ...[
