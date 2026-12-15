@@ -22,6 +22,7 @@ const interval = 10_000;
 const maxCooldown = 3_600_000;
 /** How long a request may stay in flight before it may no longer be sent (its permission check). */
 const maxInFlight = 60_000;
+const inFlightPoll = 1_000;
 export class ProviderCoolingDown extends Error {}
 type Timing = {
   next: number;
@@ -130,40 +131,65 @@ export function createProviderBudget(ports: Ports) {
 
   async function dispatch(id: string, jobs: Job[]) {
     while (jobs.length) {
-      const { job, delay, refused } = await change(id, (state, now) => {
+      type Slot = { job: Job; delay: number; refused: boolean; until: number | undefined };
+      const { job, delay, refused, until } = await change<Slot>(id, (state, now) => {
         const ready = jobs.filter((j) => !j.signal.aborted && available(state, j.endpoint, now));
         const job =
           ready.sort(
             (a, b) => rank(a, now) - rank(b, now) || (state.served[a.lane] ?? -1) - (state.served[b.lane] ?? -1),
           )[0] ?? jobs[0]!;
-        // While another worker's request is in flight, look again each interval.
-        const delay =
-          state.inFlight !== undefined ? Math.min(state.inFlight - now, interval) : Math.max(0, state.next - now);
+        // While another worker's request is in flight, wait at least for the spacing, then look
+        // again each second: the request usually settles long before its reservation lapses.
+        const delay = Math.max(
+          0,
+          state.next - now,
+          state.inFlight === undefined ? 0 : Math.min(state.inFlight - now, inFlightPoll),
+        );
         const refused = !ready.length;
-        const result = { job, delay, refused };
-        if (refused || delay) return { result };
+        if (refused || delay) return { result: { job, delay, refused, until: undefined } };
         state.next = now + interval;
         state.served[job.lane] = now;
-        return { result, next: state };
+        // Reserve the request with its slot, before any guard runs, so no other worker (one
+        // restarted meanwhile) can take a slot until this one is sent, given up or lapsed.
+        state.inFlight = now + maxInFlight;
+        return { result: { job, delay, refused, until: state.inFlight }, next: state };
       });
+      // A reservation this worker still holds; released at once when no request will follow.
+      let reserved = until;
+      const release = async () => {
+        const mine = reserved;
+        reserved = undefined;
+        if (mine !== undefined)
+          await change(id, (state) => {
+            if (state.inFlight === mine) delete state.inFlight;
+            return { result: undefined, next: state };
+          });
+      };
       try {
-        job.signal.throwIfAborted();
-        if (refused) throw new ProviderCoolingDown("provider-cooling-down");
-        if (delay) {
+        if (until === undefined) {
+          job.signal.throwIfAborted();
+          if (refused) throw new ProviderCoolingDown("provider-cooling-down");
           const before = ports.now();
           await ports.wait(delay, job.signal);
           if (ports.now() <= before) throw new Error("provider-clock-stalled");
           // Reconsider urgency and re-read the debit after a concurrent worker or restart.
           continue;
         }
-        await job.prepare?.();
-        job.signal.throwIfAborted();
+        try {
+          job.signal.throwIfAborted();
+          await job.prepare?.();
+          // Nothing awaits between here and the send: cancellation and lapse are final now.
+          job.signal.throwIfAborted();
+          if (ports.now() >= until) throw new Error("provider-reservation-expired");
+        } catch (error) {
+          await release();
+          throw error;
+        }
         let value: unknown;
         let failed = true;
         let granted = true;
         // When the request actually left: the transport asks `beforeSend` last, directly before fetch.
         let dispatched: number | undefined;
-        let inFlight: number | undefined;
         // Read against the platform's clock right after the response, before anything else can wait.
         const normalize = (response: Response) => {
           if (!normalized.has(response))
@@ -178,19 +204,14 @@ export function createProviderBudget(ports: Ports) {
             if (!granted || !ports.request) throw new Error("provider-slot-refused");
             granted = false;
             job.signal.throwIfAborted();
-            // Debit the request before it is handed over, so a worker that restarts meanwhile waits.
-            const until = await change(id, (state, now) => {
-              state.inFlight = now + maxInFlight;
-              return { result: state.inFlight, next: state };
-            });
-            inFlight = until;
+            if (ports.now() >= until) throw new Error("provider-reservation-expired");
             dispatched = ports.now();
             return normalize(
               await ports.request(req, {
                 ...options,
                 beforeSend: () => {
-                  // Past its debit other workers may send: so may it no longer.
-                  if (ports.now() >= until) return false;
+                  // Cancelled, or past its reservation (other workers may send then): never send.
+                  if (job.signal.aborted || ports.now() >= until) return false;
                   if (options?.beforeSend && !options.beforeSend()) return false;
                   dispatched = ports.now();
                   return true;
@@ -202,13 +223,13 @@ export function createProviderBudget(ports: Ports) {
           failed = value instanceof Response && !value.ok && value.status !== 404;
         } finally {
           granted = false;
+          reserved = undefined;
           await change(id, (state, now) => {
-            // The slot was debited when it was granted, but the transport's own checks (permission)
-            // can delay the fetch: space the next slot from when this request was actually sent.
-            const spaced =
-              (inFlight !== undefined && state.inFlight === inFlight) ||
-              (dispatched !== undefined && state.next < dispatched + interval);
-            if (inFlight !== undefined && state.inFlight === inFlight) delete state.inFlight;
+            // The slot was debited when it was granted, but the guard and the transport's own checks
+            // (permission) can delay the fetch: space the next slot from when it was actually sent.
+            const mine = state.inFlight === until;
+            const spaced = mine || (dispatched !== undefined && state.next < dispatched + interval);
+            if (mine) delete state.inFlight;
             if (dispatched !== undefined) state.next = Math.max(state.next, dispatched + interval);
             const previous = state.retry[job.endpoint];
             if (failed && job.signal.aborted) return { result: undefined, ...(spaced ? { next: state } : {}) };

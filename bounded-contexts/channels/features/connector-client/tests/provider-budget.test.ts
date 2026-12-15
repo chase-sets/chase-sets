@@ -100,14 +100,18 @@ describe("one TCGplayer budget per browser connection", () => {
     const start = f.now();
     await f.restart().run("b", "history", "search", signal, async () => {});
     expect(f.now()).toBe(start);
+    // The interrupted read still holds its slot's reservation: a restarted worker waits for it to
+    // lapse (a minute), then spaces from the latest moment that read could have left.
     await f.restart().run("a", "orders", "detail", signal, async () => {});
-    expect(f.now()).toBe(start + 10_000);
+    expect(f.now()).toBe(start + 70_000);
     release.resolve();
     await interrupted;
     f.advance(86_400_000);
     const after = f.now();
     await Promise.all([1, 2, 3].map(() => f.restart().run("a", "orders", "detail", signal, async () => {})));
-    expect(f.now()).toBe(after + 20_000);
+    // Three slots, no catch-up; a worker that finds another's reservation unsettled looks again a second later.
+    expect(f.now() - after).toBeGreaterThanOrEqual(20_000);
+    expect(f.now() - after).toBeLessThanOrEqual(21_000);
   });
   it("serves urgent reads before history and SKU work, then the market, rotating peers across restarts", async () => {
     const f = fixture();
@@ -233,6 +237,104 @@ describe("one TCGplayer budget per browser connection", () => {
     outstanding.resolve();
     await firstRead;
     expect(sent[1]! - sent[0]!).toBeGreaterThanOrEqual(10_000);
+  });
+
+  it("reserves the request with its slot, so another worker cannot send during a slow guard", async () => {
+    const f = fixture();
+    const sent: Record<string, number> = {};
+    const guarding = barrier();
+    const guarded = barrier();
+    const transport = (name: string) => async () => {
+      sent[name] = f.now();
+      return new Response();
+    };
+    const first = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      request: transport("first"),
+    });
+    const firstRead = first.run(
+      "a",
+      "skus",
+      "product",
+      signal,
+      (send) => send(new Request("https://synthetic.invalid/")),
+      async () => {
+        guarding.resolve();
+        await guarded.promise;
+      },
+    );
+    await guarding.promise;
+    // The guard takes 11 s; meanwhile a restarted worker wants an urgent read.
+    f.advance(11_000);
+    const second = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: async (ms) => {
+        f.advance(ms);
+        guarded.resolve();
+        await firstRead;
+      },
+      request: transport("second"),
+    });
+    await second.run("a", "orders", "detail", signal, (send) => send(new Request("https://synthetic.invalid/")));
+    guarded.resolve();
+    await firstRead;
+    expect(Math.abs(sent.second! - sent.first!)).toBeGreaterThanOrEqual(10_000);
+  });
+
+  it("sends nothing once cancelled during the guard, and frees the slot's reservation", async () => {
+    const f = fixture();
+    const network = vi.fn(async () => new Response());
+    const cancel = new AbortController();
+    const budget = createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: network });
+    const read = budget.run(
+      "a",
+      "skus",
+      "product",
+      cancel.signal,
+      (send) => send(new Request("https://synthetic.invalid/")),
+      async () => {
+        cancel.abort();
+      },
+    );
+    await expect(read).rejects.toThrow();
+    // A restarted worker waits only for the slot's spacing, not for a reservation nobody holds.
+    const sent: number[] = [];
+    const start = f.now();
+    await createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      request: async () => {
+        sent.push(f.now());
+        return new Response();
+      },
+    }).run("a", "orders", "detail", signal, (send) => send(new Request("https://synthetic.invalid/")));
+    expect(network).not.toHaveBeenCalled();
+    expect(sent).toEqual([start + 10_000]);
+  });
+
+  it("sends nothing once cancelled while the transport checks permission", async () => {
+    const f = fixture();
+    const network = vi.fn(async () => new Response());
+    const cancel = new AbortController();
+    const budget = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      request: async (_req, options) => {
+        cancel.abort();
+        if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+        return network();
+      },
+    });
+    await expect(
+      budget.run("a", "skus", "product", cancel.signal, (send) => send(new Request("https://synthetic.invalid/"))),
+    ).rejects.toThrow();
+    await budget.run("a", "orders", "detail", signal, async () => new Response());
+    expect(network).not.toHaveBeenCalled();
   });
 
   it("never sends a request after its in-flight debit lapses", async () => {
