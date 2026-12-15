@@ -160,14 +160,12 @@ An issue lives in the repository its change merges into.
   or reopen the original and close the copy, so exactly one open issue remains,
   and keep its dependency and parent links.
 
-### Historical placement and priority rules
+### Agents own placement and priority
 
-Todd's steering is an override, not a required approval queue. Planning and the
-controller select outcomes, assign issues, split independently usable outcomes,
-re-sequence work, and promote or defer ordinary candidate work themselves.
-Record a compact reason for a material change on the program roadmap, naming
-the affected outcome and issues. Never ask Todd which milestone a routine
-issue belongs in or require him to maintain ranks.
+This section describes how the retired controller placed and ranked work.
+For current work, follow [Direct delivery](../../AGENTS.md#direct-delivery).
+Todd sets product priorities and scope; agents decide how to sequence the
+work within them. Historical rankings do not override current decisions.
 
 Apply this placement test at intake:
 
