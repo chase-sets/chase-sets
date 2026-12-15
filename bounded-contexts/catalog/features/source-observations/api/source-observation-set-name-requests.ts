@@ -23,6 +23,7 @@ import {
   replaySealedRequestPart,
 } from "./source-observation-sealed-request-answer";
 import { deriveCatalogScopeSyncUnitState } from "../../scope-sync-state/domain/state";
+import { extensionRequestFailures, type ExtensionRequestFailure } from "../domain/extension-request-failures";
 import {
   bulkProgress,
   stableJsonStringify,
@@ -41,14 +42,12 @@ import {
 
 export const setNameRequestJobKind = "extension-set-names";
 export const sealedRequestJobKind = "extension-sealed-products";
-export const setNameRequestFailures = [
-  "extension-unavailable",
-  "provider-request-failed",
-  "provider-response-unqualified",
-  "extension-request-stale",
-  "provider-collection-incomplete",
-] as const;
-type Failure = (typeof setNameRequestFailures)[number];
+export const setNameRequestFailures = extensionRequestFailures;
+type Failure = ExtensionRequestFailure;
+// Which path closed a failed child. Logged with the code so operators can tell a
+// server-side recheck refusal from a failure the extension reported.
+type FailureOrigin = "recheck-refused" | "extension-reported" | "sealed-parts-abandoned" | "deadline-expired";
+type FailureDetail = Readonly<{ origin: FailureOrigin; endpointCode: string | null }>;
 const jobs = "catalog_source_observation_integration_durable_jobs";
 const events = "catalog_source_observation_integration_job_events";
 const signals = "catalog_source_observation_durable_job_events";
@@ -109,6 +108,7 @@ export function createSetNameRequestRuntime(deps: {
     status: "running" | "completed" | "failed",
     reason: Failure | typeof OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE | null,
     observed = 0,
+    failure: FailureDetail | null = null,
   ) {
     const outcome = status === "completed" ? "imported" : status === "failed" ? "failed" : null;
     const result = outcome
@@ -148,6 +148,7 @@ export function createSetNameRequestRuntime(deps: {
     );
     await emitDurableJobWorkSignal(db, signals, "durable-job-store", jobId, Number(event.rows[0]!.sequence));
     await updateLinkedScopes(db, job);
+    if (status === "failed" && failure) logFailure(job, reason, failure);
     return job;
   }
 
@@ -180,13 +181,14 @@ export function createSetNameRequestRuntime(deps: {
     db: PgQueryable,
     row: RequestRow,
     reason: Failure | typeof OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE,
+    origin: FailureOrigin | null,
   ) {
     if (await hasSealedRequestParts(db, row.request_id)) await discardSealedRequestPayloads(db, row.request_id);
     await db.query(
       `UPDATE catalog_set_name_requests SET closed_at = clock_timestamp() WHERE job_id = $1 AND generation = $2`,
       [row.job_id, row.generation],
     );
-    return transition(db, row.job_id, "failed", reason);
+    return transition(db, row.job_id, "failed", reason, 0, origin && { origin, endpointCode: null });
   }
 
   async function assertLiveGrant(db: PgQueryable, grantId: string) {
@@ -213,11 +215,11 @@ export function createSetNameRequestRuntime(deps: {
       const job = (await store(db).get(row.job_id))!;
       const sealed = job.jobKind === sealedRequestJobKind;
       if (sealed && (await hasSealedRequestParts(db, row.request_id))) {
-        await close(db, row, "extension-unavailable");
+        await close(db, row, "extension-unavailable", "sealed-parts-abandoned");
         return null;
       }
       if (!(await deps.recheck(db, job))) {
-        await close(db, row, "extension-request-stale");
+        await close(db, row, "extension-request-stale", "recheck-refused");
         return null;
       }
       const requestId = randomUUID();
@@ -265,7 +267,7 @@ export function createSetNameRequestRuntime(deps: {
       if (input.kind === "observations" && input.productLineId !== row.product_line_id)
         throw new OperatorSessionRequestError("observation-line-mismatch", 409);
       if (!(await deps.recheck(db, job))) {
-        await close(db, row, "extension-request-stale");
+        await close(db, row, "extension-request-stale", "recheck-refused");
         return null;
       }
       const receipt =
@@ -284,6 +286,7 @@ export function createSetNameRequestRuntime(deps: {
         input.kind === "observations" ? "completed" : "failed",
         input.kind === "observations" ? null : input.failure,
         receipt.observationCount,
+        input.kind === "observations" ? null : { origin: "extension-reported", endpointCode: null },
       );
       return receipt;
     });
@@ -322,7 +325,7 @@ export function createSetNameRequestRuntime(deps: {
     if (!row.attempt_until || row.attempt_until <= (await now(db))) throw conflict();
     const mapping = await deps.recheck(db, job);
     if (!mapping || mapping === true) {
-      await close(db, row, "extension-request-stale");
+      await close(db, row, "extension-request-stale", "recheck-refused");
       return null;
     }
     if (answer.kind === "part") {
@@ -342,6 +345,7 @@ export function createSetNameRequestRuntime(deps: {
       receipt.kind === "complete" ? "completed" : "failed",
       receipt.kind === "failure" ? receipt.code : null,
       receipt.kind === "complete" ? receipt.productCount : 0,
+      receipt.kind === "failure" ? { origin: "extension-reported", endpointCode: receipt.endpointCode } : null,
     );
     return receipt;
   }
@@ -428,7 +432,7 @@ export function createSetNameRequestRuntime(deps: {
             )
           ).rows[0];
           if (!expired) return 0;
-          await close(db, expired, "extension-unavailable");
+          await close(db, expired, "extension-unavailable", "deadline-expired");
           return 1;
         }
         const next = (
@@ -450,7 +454,9 @@ export function createSetNameRequestRuntime(deps: {
       withPgTransaction(deps.pool, async (db) => {
         const row = await currentRequestForJob(db, jobId);
         if (row && !row.closed_at)
-          return toSourceObservationIntegrationJob(await close(db, row, OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE));
+          return toSourceObservationIntegrationJob(
+            await close(db, row, OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE, null),
+          );
         const job = await store(db).get(jobId);
         if (job?.errorMessage === OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE)
           return toSourceObservationIntegrationJob(job);
@@ -491,4 +497,25 @@ export function createSetNameRequestRuntime(deps: {
         return toSourceObservationIntegrationJob(requeued);
       }),
   };
+}
+
+// One structured line per failed extension child: identifiers and closed-set codes
+// only, never provider text, grant ids or seller data. Written inside the closing
+// transaction, so a later rollback would leave a line for a failure that did not commit.
+function logFailure(
+  job: SourceObservationIntegrationDurableJobRecord,
+  failureCode: string | null,
+  { origin, endpointCode }: FailureDetail,
+) {
+  console.warn(
+    JSON.stringify({
+      operation: "catalog.extension-child.failed",
+      jobId: job.jobId,
+      jobKind: job.jobKind,
+      unitKey: job.payload.scope.ingestionUnitKey ?? null,
+      failureCode,
+      reason: origin,
+      endpointCode,
+    }),
+  );
 }

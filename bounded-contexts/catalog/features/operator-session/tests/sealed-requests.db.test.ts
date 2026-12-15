@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { proposeProviderScopeMapping, reviewProviderScopeMappings } from "../../provider-scope-mapping/api/route";
 import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../../provider-scope-mapping/domain/domain";
 import { buildProviderScopeMappingProjectionHandlers } from "../../provider-scope-mapping/read-model/projection";
@@ -18,11 +18,16 @@ const detail = unit.detail;
 const digest = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
 const origin = operatorOrigins.staging;
 const turn = { claimOwnerId: "synthetic-sealed-worker", claimTtlMs: 1_000 };
+const failureLines = (warn: { mock: { calls: unknown[][] } }) =>
+  warn.mock.calls
+    .map(([line]) => (typeof line === "string" ? (JSON.parse(line) as Record<string, unknown>) : null))
+    .filter((line) => line?.operation === "catalog.extension-child.failed");
 const complete = (productCount: number, ...partDigests: string[]) =>
   JSON.stringify({ kind: "complete", partDigests, productCount, verifiedEmpty: productCount === 0 });
 
 describeDb("durable Scope Sync sealed requests", () => {
   const db = useOperatorSessionDatabase("durable_sealed_request");
+  afterEach(() => vi.restoreAllMocks());
   async function harness() {
     const pool = db();
     const { services, store } = await composeSealedProducts(pool);
@@ -185,8 +190,41 @@ describeDb("durable Scope Sync sealed requests", () => {
     expect(await h.settle()).toMatchObject({ status: "completed", units: [{ state: "completed" }] });
   });
 
+  it("records and logs the code the extension reports for a failed sealed child", async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const failure = JSON.stringify({
+      kind: "failure",
+      code: "provider-response-unqualified",
+      endpointCode: "invalid-response",
+    });
+    expect(await (await h.send(failure)).json()).toEqual(JSON.parse(failure));
+    expect(await h.settle()).toMatchObject({
+      status: "failed",
+      units: [{ state: "failed", errorMessage: "provider-response-unqualified" }],
+    });
+    const job = (
+      await h.pool.query<{ job_id: string; error_message: string }>(
+        "SELECT job_id, error_message FROM catalog_source_observation_integration_durable_jobs WHERE job_kind = 'extension-sealed-products'",
+      )
+    ).rows;
+    expect(job).toEqual([{ job_id: expect.any(String), error_message: "provider-response-unqualified" }]);
+    expect(failureLines(warn)).toEqual([
+      {
+        operation: "catalog.extension-child.failed",
+        jobId: job[0]!.job_id,
+        jobKind: "extension-sealed-products",
+        unitKey: unit.unitKey,
+        failureCode: "provider-response-unqualified",
+        reason: "extension-reported",
+        endpointCode: "invalid-response",
+      },
+    ]);
+  });
+
   it("refuses a canonical revocation after staging even before the projection catches up", async () => {
     const h = await harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const part = JSON.stringify(sealedPost());
     expect((await h.send(part, 0)).status).toBe(200);
     await reviewProviderScopeMappings(
@@ -201,5 +239,13 @@ describeDb("durable Scope Sync sealed requests", () => {
       status: "failed",
       units: [{ state: "failed", errorMessage: "extension-request-stale" }],
     });
+    expect(failureLines(warn)).toEqual([
+      expect.objectContaining({
+        jobKind: "extension-sealed-products",
+        unitKey: unit.unitKey,
+        failureCode: "extension-request-stale",
+        reason: "recheck-refused",
+      }),
+    ]);
   });
 });
