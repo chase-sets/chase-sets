@@ -136,6 +136,15 @@ describeDb("staged-import-floor-policy-production", () => {
     const first = await claim();
     expect(first!.operations).toHaveLength(2);
     await release(first!, "staged-unlinked");
+    const holds = () => h.services.outboundSync.readInventorySyncHolds(target.accountId);
+    expect(await h.services.outboundSync.readInventorySyncHolds("other-account")).toEqual([]);
+    expect(await holds()).toEqual([
+      {
+        heldListings: 1,
+        summary: "1 listing on hold. Chase Sets can't create new listings on TCGplayer yet.",
+        nextAction: "We'll check again for a matching listing. Other listings can sync.",
+      },
+    ]);
     expect(await delays()).toEqual([
       { listing_id: "linked-listing", staged_hold_count: 0, minutes: 0 },
       { listing_id: "new-listing", staged_hold_count: 1, minutes: 60 },
@@ -143,6 +152,7 @@ describeDb("staged-import-floor-policy-production", () => {
     const second = await claim();
     expect(second!.operations.map((row) => row.listingId)).toEqual(["linked-listing"]);
     await release(second!, "staged-overflow");
+    expect(await holds()).toHaveLength(2);
     expect((await delays())[0]).toMatchObject({ staged_hold_count: 1, minutes: 1440 });
     await h.enqueue("another-listing");
     expect(await claim()).toBeNull();
@@ -156,6 +166,10 @@ describeDb("staged-import-floor-policy-production", () => {
       staged_hold_count: 2,
       minutes: 2880,
     });
+    await h.enqueue("new-listing", 2);
+    expect(await holds()).toMatchObject([
+      { heldListings: 2, summary: expect.stringContaining("All automatic TCGplayer") },
+    ]);
     const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
       registry: channelProviderRegistry,
       connectionId: target.connectionId,
@@ -168,6 +182,8 @@ describeDb("staged-import-floor-policy-production", () => {
       "linked-listing",
       "new-listing",
     ]);
+    await h.pause();
+    expect(await holds()).toEqual([]);
   });
   it("only releases the recovered sign-in or connector session, not unrelated backoffs", async () => {
     await h.enqueue("expired");
@@ -178,6 +194,11 @@ describeDb("staged-import-floor-policy-production", () => {
         last_rejection_code=CASE listing_id WHEN 'expired' THEN 'staged-session' WHEN 'signed-out' THEN 'staged-signIn' ELSE 'staged-absent' END`,
       [new Date(Date.now() + 3600000).toISOString()],
     );
+    const holds = await h.services.outboundSync.readInventorySyncHolds(target.accountId);
+    expect(holds.find((hold) => hold.reconnectId)).toMatchObject({
+      reconnectId: target.connectionId,
+      nextAction: "Reconnect the TCGplayer connector.",
+    });
     await h.refresh();
     const read = async () =>
       (

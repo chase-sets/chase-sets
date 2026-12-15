@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import type { BcApiEntry, BcApiModule } from "@chase-sets/bounded-context-module";
 import {
   bootstrapContextDatabase,
+  createProjectionAwarePool,
   type ContextProjectionGroup,
   type ContextSubscriptionRunner,
   drainContextProcesses,
@@ -127,7 +128,7 @@ describe("inventory api", () => {
     );
     await ensureMultiContextTestDatabases(requireDatabaseBaseUrl(), databaseUrls);
     pools = createMultiContextTestPools(databaseUrls);
-    const catalogServices = catalogModule.createServices(pools.catalog, {});
+    const catalogServices = catalogModule.createServices(createProjectionAwarePool(pools.catalog), {});
     services = createInventoryServices(pools.inventory);
     runtime = {
       mountedContexts: [

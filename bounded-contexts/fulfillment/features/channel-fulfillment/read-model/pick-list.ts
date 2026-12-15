@@ -54,10 +54,16 @@ export function variantBlock(product: PickVariant) {
 export function consolidatePicks(
   orders: readonly PickOrder[],
   counts: readonly PickCount[],
-  detail?: string,
-): ChannelPickList | null {
+  saved: readonly PickCount[] = [],
+  exact = false,
+): ChannelPickList | { error: "rows_changed" } | null {
+  // Posted counts must each name a row of this work. Saved counts are the base the posted ones
+  // change, and a saved row whose work no longer exists simply drops out. A save (`exact`) must
+  // name each row exactly: a count made before the row's evidence changed never replaces a saved
+  // one, while a preview shows such a row afresh.
   const remaining = new Map(counts.map((count) => [count.rowId.slice(0, 32), count]));
   if (!orders.length || remaining.size !== counts.length) return null;
+  const base = new Map(saved.map((count) => [count.rowId.slice(0, 32), count]));
   const groups = new Map<string, PickLine[]>();
   for (const { lines } of orders) {
     for (const line of lines) {
@@ -87,7 +93,9 @@ export function consolidatePicks(
       .slice(0, 32);
     const rowId = work + version;
     // Preserve unchanged rows, but require a fresh count for a corrected or newly verified SKU.
-    const previous = remaining.get(work);
+    const posted = remaining.get(work);
+    if (exact && posted && posted.rowId !== rowId) return { error: "rows_changed" };
+    const previous = posted ?? base.get(work);
     const count = previous?.rowId === rowId ? previous : undefined;
     remaining.delete(work);
     const picked = count?.pickedQuantity ?? 0;
@@ -106,7 +114,7 @@ export function consolidatePicks(
       blocker: variantBlock(product),
       rowId,
       orderReferences: [...new Set(allocations.map((allocation) => allocation.externalOrderReference))],
-      ...(detail === "all" || detail === rowId ? { allocations } : {}),
+      allocations,
       shortage: short
         ? {
             reason: refused

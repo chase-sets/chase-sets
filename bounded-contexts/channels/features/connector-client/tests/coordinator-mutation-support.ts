@@ -12,6 +12,7 @@ import * as liveExportExecution from "../domain/live-export-execution";
 import * as liveExportHandoff from "../domain/live-export-handoff";
 import * as stagedImport from "../domain/staged-import-dispatch";
 import * as stagedBasis from "../domain/staged-basis";
+import * as stagedHolds from "../../outbound-sync/domain/staged-hold";
 import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
 import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
@@ -50,6 +51,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       crypto: globalThis.crypto,
       require: (specifier: string) => {
         if (specifier === "./staged-basis") return stagedBasis;
+        if (specifier === "../../outbound-sync/domain/staged-hold") return stagedHolds;
         if (specifier === "../../outbound-sync/domain/contracts") return outboundContracts;
         if (!Object.hasOwn(dependencies, specifier)) throw new Error(`coordinator-mutant-import-unbound: ${specifier}`);
         return dependencies[specifier];

@@ -606,7 +606,7 @@ describeDb("connector-settlement-refusal-replay", () => {
         const original = h.services.outboundSync.reportClaimedOperationOutcomes;
         const spy = vi
           .spyOn(h.services.outboundSync, "reportClaimedOperationOutcomes")
-          .mockImplementation(({ runSettlement: _removed, ...input }) => original(input));
+          .mockImplementation(({ runSettlement: _removed, ...input }, transaction) => original(input, transaction));
         await expect(oracle()).rejects.toThrow();
         expect(observedStatus).toBe(409);
         spy.mockRestore();

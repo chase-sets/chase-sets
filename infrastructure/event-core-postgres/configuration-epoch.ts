@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { adoptSamePoolClient, samePoolReentryGuardActive } from "./same-pool-reentry-guard";
 import {
   ConfigurationEpochError,
   assertConfigurationText,
@@ -57,7 +58,7 @@ export async function withConfigurationEpochTransaction<T>(
           client.release(error);
         }
       };
-      return {
+      const adapter = {
         release,
         async query<Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) {
           return new Promise<Awaited<ReturnType<typeof client.query<Row>>>>((resolve, reject) => {
@@ -79,6 +80,8 @@ export async function withConfigurationEpochTransaction<T>(
           });
         },
       };
+      if (samePoolReentryGuardActive) adoptSamePoolClient(adapter, client);
+      return adapter;
     },
   };
   return pgTransaction(bounded, work, { ...options, isolationLevel: "read committed" });

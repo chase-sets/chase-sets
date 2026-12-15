@@ -92,7 +92,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path",
         referenceDurationMs: 32273,
-        identity: "b7f1f122ca7b219f",
+        identity: "fbdf7c6c33801817",
       },
       {
         name: "proves the reviewed projection guard fails at User, then resumes a full retained Identity seed",

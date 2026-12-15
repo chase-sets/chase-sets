@@ -87,6 +87,11 @@ function positiveInteger(value) {
   return value;
 }
 
+const samePoolReentryGuardStub = {
+  samePoolReentryGuardActive: false,
+  guardSamePoolReentry: () => undefined,
+};
+
 const defaultReadSource = (file) => readFileSync(path.join(repoRoot, file), "utf8");
 
 // Runs a real TypeScript source in isolation; `env` is the module's live process.env.
@@ -161,6 +166,8 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const postgresFactory = module("infrastructure/event-core-postgres/pool.ts", {
     "node:net": { isIP },
     "node:path": { isAbsolute: path.isAbsolute, join: path.join },
+    // The test-only same-pool reentry guard opens no connections.
+    "./same-pool-reentry-guard": samePoolReentryGuardStub,
     pg: {
       Client: class {},
       Pool: function (options) {
@@ -447,6 +454,8 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
   const postgresFactory = load("infrastructure/event-core-postgres/pool.ts", {
     "node:net": { isIP },
     "node:path": { isAbsolute: path.isAbsolute, join: path.join },
+    // The test-only same-pool reentry guard opens no connections.
+    "./same-pool-reentry-guard": samePoolReentryGuardStub,
     pg: {
       Client: class {},
       Pool: function (options) {

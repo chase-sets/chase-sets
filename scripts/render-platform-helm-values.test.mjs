@@ -16,7 +16,7 @@ import {
   runtimeValuesRelativePath,
   doksStagingApiOverrides,
   doksStagingWorkerAutoscaling,
-  doksStagingWorkerSearchHostEnv,
+  doksWorkerSearchHostEnv,
   doksWorkerCategoryHostEnv,
   doksStagingWorkerEnvOverrides,
   doksStagingWorkerScalerAutoscaling,
@@ -671,9 +671,9 @@ describe("render platform Helm values", () => {
       ...baselineWorker.env,
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
-      ...doksStagingWorkerSearchHostEnv,
+      ...doksWorkerSearchHostEnv,
     ]);
-    expect(doksStagingWorkerSearchHostEnv).toEqual([{ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" }]);
+    expect(doksWorkerSearchHostEnv).toEqual([{ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" }]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_DISCOVERY_SEARCH_HOST")).toBe(false);
     expect(doksWorkerCategoryHostEnv).toEqual([
       { name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" },
@@ -687,7 +687,11 @@ describe("render platform Helm values", () => {
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST")).toBe(false);
     const productionWorker = buildPlatformHelmProductionValues().components["platform-worker"];
-    expect(productionWorker.env).toEqual([...baselineWorker.env, ...doksWorkerCategoryHostEnv]);
+    expect(productionWorker.env).toEqual([
+      ...baselineWorker.env,
+      ...doksWorkerCategoryHostEnv,
+      ...doksWorkerSearchHostEnv,
+    ]);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);

@@ -13,6 +13,7 @@ import {
   pair,
   proofRoot,
   qualifiedWindowMs,
+  rearmed,
   retain,
   snapshot,
   wake,
@@ -263,10 +264,12 @@ for (const unit of ["operation", "reservation"] as const) {
           );
         const claim = syntheticClaim();
         server.claims.push(claim);
-        await wake(f.worker);
+        const woke = await wake(f.worker);
         await expect
           .poll(async () => (await snapshot(f.worker)).members[0]?.state)
           .toBe(transition === "acked-compaction" ? "acked" : "prepared");
+        // The acking pass is still running; let it re-arm before the day-after wake.
+        if (transition === "acked-compaction") await rearmed(f.worker, woke);
         const before = await snapshot(f.worker);
         const future = Date.now() + (transition === "acked-compaction" ? 86400001 : 1800001);
         server.setServerTime(future);
@@ -334,3 +337,35 @@ for (const unit of ["operation", "reservation"] as const) {
     }
   }
 }
+
+test("connector-coordinator-rearm-replaces-pending-wake-chromium @tcgplayer-connector-extension-authority", async () => {
+  // Control for the day-after synchronization: a pass re-arms connector-work after its journal is
+  // acked, so a wake scheduled before that re-arm is replaced and never fires.
+  const f = await launchCoordinator(bundles.get("operation")!);
+  active.add(f.context);
+  await pair(f.context, f.worker);
+  const claims = server.claimCount();
+  server.claims.push(syntheticClaim());
+  server.hold("report");
+  try {
+    await wake(f.worker);
+    await expect.poll(() => server.reports.length).toBe(1);
+    server.hold("claim");
+    server.release("report");
+    await expect.poll(() => server.claimCount()).toBe(claims + 2);
+    expect((await snapshot(f.worker)).members[0]?.state).toBe("acked");
+    const pending = await f.worker.evaluate(async () => {
+      const when = new Date().getTime() + 2000;
+      await chrome.alarms.create("connector-work", { when, periodInMinutes: 0.5 });
+      return { when, cursor: globalThis.__connectorHarness.observation.snapshot().alarmCreates.length };
+    });
+    server.release("claim");
+    await rearmed(f.worker, pending.cursor);
+    const alarm = await f.worker.evaluate(() => chrome.alarms.get("connector-work"));
+    expect(alarm?.scheduledTime).toBeGreaterThan(pending.when + 20_000);
+    retain("rearm-replaces-pending-wake", { pending, alarm, after: await snapshot(f.worker) });
+  } finally {
+    server.release("claim");
+    server.release("report");
+  }
+});

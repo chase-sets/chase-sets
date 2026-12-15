@@ -59,6 +59,39 @@ export function raceAbort<T>(work: Promise<T>, signal: AbortSignal, reason: () =
   });
 }
 
+// The group needs the TypeScript reset and replay (a crash-truncated recovery
+// marker, a stale revision or an unfinished rebuild). The dispatcher calls no host
+// for it; the caller runs that recovery under the group lease, after which the
+// next pass adopts the new generation.
+export class ProjectionDispatchRecoveryRequiredError extends Error {
+  constructor() {
+    super("Projection dispatch needs group recovery; handback required.");
+    this.name = "ProjectionDispatchRecoveryRequiredError";
+  }
+}
+
+/**
+ * Whether this worker's revision may reset and replay the group: a crash or a
+ * revision this build supersedes, never a newer revision another build is
+ * serving or rebuilding. Two builds that each reset the other's revision during a
+ * rolling deploy would truncate the group over and over; the older one refuses.
+ */
+export function projectionRecoveryOwned(
+  revision: Readonly<{
+    storedProjectionRevision: number | null;
+    rebuildingProjectionRevision?: number | null;
+  }>,
+  projectionRevision: number,
+) {
+  const rebuilding = revision.rebuildingProjectionRevision;
+  return (
+    (revision.storedProjectionRevision === null || revision.storedProjectionRevision <= projectionRevision) &&
+    // An interrupted rebuild toward this or an older revision (say, an old pod's
+    // reset cut off by the rollout) is restarted toward this revision.
+    (rebuilding === undefined || (rebuilding !== null && rebuilding <= projectionRevision))
+  );
+}
+
 // Local admission pressure, not a host outcome: callers defer without charging.
 export class ProjectionDispatchBusyError extends Error {
   constructor() {
@@ -204,7 +237,10 @@ export function createProjectionDispatch(
       admission.check?.();
       assertBound(input.projectionGroups);
     }
-    async function read() {
+    // `adopt` is set only for the read that opens a pass: it may take up a newer
+    // active generation that a completed, leased recovery left behind. The read
+    // after the host replies must see the generation the pass started in.
+    async function read(adopt = false) {
       check();
       const status = await bounded(subscription.refreshStatus(), signal);
       check();
@@ -213,19 +249,30 @@ export function createProjectionDispatch(
       const revision = await bounded(group.refreshStatus({ captureRevisionSyncToken: true }), signal);
       check();
       const token = revision.revisionSyncToken;
+      if (!token || !projectionRecoveryOwned(revision, binding.projectionRevision)) refuse();
       if (
-        !token ||
         !("activeGeneration" in token) ||
         revision.revisionStale ||
         revision.recoveryRequired ||
+        status.recoveryRequired
+      )
+        throw new ProjectionDispatchRecoveryRequiredError();
+      if (
         revision.storedProjectionRevision !== binding.projectionRevision ||
         !status.initialized ||
-        status.recoveryRequired ||
         !writer ||
         writer.position !== writer.marker ||
         writer.position !== status.lastGlobalPosition
       )
         refuse();
+      if (adopt && generation !== undefined && token.activeGeneration !== generation) {
+        // Generations only move forward, through a reset and replay under the
+        // group lease that ends healthy (checked above). The cursor restarted
+        // with it, so the position floor restarts too.
+        if (BigInt(token.activeGeneration) <= BigInt(generation)) refuse();
+        generation = token.activeGeneration;
+        lastPosition = 0n;
+      }
       generation ??= token.activeGeneration;
       const position = BigInt(writer.position);
       if (token.activeGeneration !== generation || position < lastPosition) refuse();
@@ -244,7 +291,7 @@ export function createProjectionDispatch(
     // these databases; a restarted or misconfigured host is refused before any read.
     if ((await port.attest(signal)) !== fingerprint) refuse();
     check();
-    const before = await read();
+    const before = await read(true);
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
       return { kind: "satisfied" as const, before, after: before, processed: 0 };
@@ -305,10 +352,12 @@ export function createProjectionDispatch(
   // during a poll cannot borrow that poll's (possibly earlier) source horizon.
   let tail = Promise.resolve();
   let admitted = 0;
+  let exclusiveHeld = false;
   function pass(admission: Admission = {}) {
     if (drain.signal.aborted)
       return Promise.reject<Awaited<ReturnType<typeof execute>>>(new Error("Projection dispatch unavailable."));
-    if (admitted >= 2) return Promise.reject<Awaited<ReturnType<typeof execute>>>(new ProjectionDispatchBusyError());
+    if (admitted >= 2 || exclusiveHeld)
+      return Promise.reject<Awaited<ReturnType<typeof execute>>>(new ProjectionDispatchBusyError());
     admitted++;
     const result = tail
       .then(() => execute(admission))
@@ -333,6 +382,25 @@ export function createProjectionDispatch(
     pass,
     /** Starts a store write on behalf of a pass; refused once stop() begins. */
     track,
+    /**
+     * Runs work (a leased recovery) after the queued passes, with no pass admitted
+     * until it settles; stop() waits for it like a pass.
+     */
+    exclusive: <T>(work: () => Promise<T>): Promise<T> => {
+      if (drain.signal.aborted) return Promise.reject<T>(new Error("Projection dispatch unavailable."));
+      if (exclusiveHeld) return Promise.reject<T>(new ProjectionDispatchBusyError());
+      exclusiveHeld = true;
+      const result = tail
+        .then(() => track(work))
+        .finally(() => {
+          exclusiveHeld = false;
+        });
+      tail = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
+    },
     /** Resolves true only when no abandoned database call can still land. */
     stop: async () => {
       drain.abort();
