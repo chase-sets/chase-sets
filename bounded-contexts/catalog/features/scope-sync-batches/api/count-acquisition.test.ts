@@ -18,6 +18,8 @@ import { createCountAcquisition } from "./count-acquisition";
 import issuanceCases from "../read-model/count-quote-backend/tests/count-issuance-cases.json";
 import { createScopeSyncCountRuntime } from "./count-runtime";
 import { createPgCatalogProviderOptionQueryCacheStore } from "../../source-observations/api/providers/provider-option-query-cache";
+import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/providers/provider-integration-profile-store";
+import { createCapturePlannerFixture, pageOneEvidence } from "../tests/count-capture-planner-fixture";
 import { runCountCaptureRequest } from "../../source-observations/api/providers/count-capture-transport";
 import { periodAt, periodReserve, syntheticPeriod } from "../tests/scrydex-period-fixture";
 import { periodHistoryPool, periodStoreForTest, periodUsage } from "../tests/count-period-store-fixture";
@@ -149,16 +151,15 @@ describe("AC4/AC6 retained count evidence", () => {
     const counts = createScopeSyncCountRuntime({
       pool,
       store: createCountStore(pool, "test"),
-      profiles: {} as never,
+      profiles: createCatalogProviderIntegrationProfileVersionStore(pool),
       environment: "test",
       accountRevision: "runtime",
       adapterOptions: { cacheStore: createPgCatalogProviderOptionQueryCacheStore(pool) },
     });
-    const unit = { selected: true, providerKey: "scrydex", estimate: { countSource: evidence } };
+    const { planner, input } = createCapturePlannerFixture(async (kind) => pageOneEvidence(kind));
+    const { preview, plans } = await planner.resolve(input);
     await expect(
-      counts.reserveBatch({
-        plans: [{ participationPreview: { units: [unit] } }],
-      } as Parameters<typeof counts.reserveBatch>[0]),
+      counts.reserveBatch({ batchId: "job_evidence", preview, plans, context: input.context }),
     ).rejects.toBeInstanceOf(CountAcquisitionRefused);
     expect(checkout).not.toHaveBeenCalled();
     const statements = client.query.mock.calls.map(([sql]) => sql);
