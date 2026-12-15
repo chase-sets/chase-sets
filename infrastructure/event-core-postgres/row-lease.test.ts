@@ -397,6 +397,49 @@ describe("row leases", () => {
     expect(lease.kinds()).toEqual(["INSERT", "UPDATE", "LEGACY", "DELETE"]);
   });
 
+  it("backs off to the polling cap and stops a contended wait at its deadline", async () => {
+    const lease = leaseDb();
+    lease.hold("other-holder");
+    const work = vi.fn();
+    const waiting = withRowLease(
+      lease.db,
+      {
+        ...options,
+        pollIntervalMs: 100,
+        backoff: { maxIntervalMs: 400, timeoutMs: 1200 },
+      },
+      work,
+    );
+    const refusal = expect(waiting).rejects.toBeInstanceOf(RowLeaseLostError);
+    await vi.advanceTimersByTimeAsync(1199);
+    // Probes at 0, 100, 300, 700 and 1100ms, never again at the deadline.
+    expect(lease.kinds()).toEqual(Array(5).fill("INSERT"));
+    await vi.advanceTimersByTimeAsync(1);
+    await refusal;
+    expect(lease.kinds()).toHaveLength(5);
+    expect(work).not.toHaveBeenCalled();
+    expect(lease.holder()).toBe("other-holder");
+  });
+
+  it("releases an acquisition that arrives after the wait deadline without starting work", async () => {
+    const lease = leaseDb({ acquireMs: 1201 });
+    const work = vi.fn();
+    await expect(
+      withRowLease(
+        lease.db,
+        {
+          ...options,
+          pollIntervalMs: 100,
+          backoff: { maxIntervalMs: 400, timeoutMs: 1200 },
+        },
+        work,
+      ),
+    ).rejects.toBeInstanceOf(RowLeaseLostError);
+    expect(work).not.toHaveBeenCalled();
+    expect(lease.holder()).toBeNull();
+    expect(lease.kinds()).toEqual(["INSERT", "DELETE"]);
+  });
+
   it("waits for a held lease and runs once the holder releases it", async () => {
     const lease = leaseDb();
     lease.hold("other-holder");

@@ -11,7 +11,9 @@ import type {
 import { ConnectorPairingError } from "../domain/contracts";
 import {
   bindTcgplayerSeller,
+  closeTcgplayerSellerAccount,
   deleteTcgplayerSellerBindings,
+  lockTcgplayerSellerAccount,
   readTcgplayerSellerBinding,
 } from "../../tcgplayer-orders/read-model/seller-binding";
 import {
@@ -54,7 +56,9 @@ export async function issueSellerMarketEvidenceRequest(
   input: SellerMarketEvidenceRequestInput,
   now: Date,
 ): Promise<TcgplayerMarketObservationRequest> {
-  if (await accountClosed(db, scope.accountId)) throw new ConnectorPairingError("authorization-refused");
+  // Under the account's seller lock, so a closure cannot commit between this check and the insert.
+  if ((await lockTcgplayerSellerAccount(db, scope.accountId)) === "closed")
+    throw new ConnectorPairingError("authorization-refused");
   const request = buildSellerMarketEvidenceRequest(randomUUID(), now.toISOString(), input);
   const catalogItems = Object.fromEntries(
     input.products.map((product) => [String(product.providerProductId), product.catalogItemId]),
@@ -93,6 +97,7 @@ export async function claimSellerMarketEvidence(
   access: "required" | "granted",
   now: Date,
 ): Promise<SellerMarketEvidenceWork | "permission" | null> {
+  // Read-only here: issuance takes the account's seller lock and checks again before inserting.
   if (await accountClosed(db, scope.accountId)) return null;
   if (access === "granted") {
     const [last] = (
@@ -182,6 +187,9 @@ export async function admitSellerMarketEvidence(
   now: Date,
   publish: (payload: ChannelSellerMarketEvidenceAdmittedPayload) => Promise<void>,
 ): Promise<SellerMarketEvidenceAdmission> {
+  // The account lock comes before the request row, the same order closure takes them in.
+  if ((await lockTcgplayerSellerAccount(db, scope.accountId)) === "closed")
+    throw new ConnectorPairingError("authorization-refused");
   const [row] = (
     await db.query<RequestRow>(
       `SELECT pairing_id,grant_id,request,catalog_items,currency_code,expires_at,admitted_digest
@@ -192,7 +200,6 @@ export async function admitSellerMarketEvidence(
   ).rows;
   // Unknown here means never issued to this seller's connection.
   if (!row) throw new ConnectorPairingError("conflict");
-  if (await accountClosed(db, scope.accountId)) throw new ConnectorPairingError("authorization-refused");
   if (row.pairing_id !== scope.pairingId || row.grant_id !== scope.grantId)
     throw new ConnectorPairingError("authorization-refused");
   const digest = createHash("sha256").update(submission.seller).update("\n").update(submission.batch).digest("hex");
@@ -228,9 +235,10 @@ export async function admitSellerMarketEvidence(
 }
 
 async function accountClosed(db: PgQueryable, accountId: string) {
-  const closed = await db.query("SELECT 1 FROM channel_seller_market_evidence_closed_accounts WHERE account_id=$1", [
-    accountId,
-  ]);
+  const closed = await db.query(
+    "SELECT 1 FROM channel_tcgplayer_seller_binding_accounts WHERE account_id=$1 AND closed_at IS NOT NULL",
+    [accountId],
+  );
   return closed.rows.length > 0;
 }
 
@@ -266,7 +274,8 @@ export async function resolveSellerMarketEvidenceSubject(
     await db.query<{ account_id: string; connection_id: string }>(
       `SELECT s.account_id,s.connection_id FROM channel_seller_market_evidence_subjects s
        WHERE s.subject=$1::uuid
-         AND NOT EXISTS (SELECT 1 FROM channel_seller_market_evidence_closed_accounts c WHERE c.account_id=s.account_id)`,
+         AND NOT EXISTS (SELECT 1 FROM channel_tcgplayer_seller_binding_accounts a
+           WHERE a.account_id=s.account_id AND a.closed_at IS NOT NULL)`,
       [subject],
     )
   ).rows;
@@ -275,15 +284,17 @@ export async function resolveSellerMarketEvidenceSubject(
 
 /**
  * Disconnect removes the connection's requests, pseudonym and seller binding in the
- * disconnect transaction, and tells Pricing to delete the rows it projected for the
- * pseudonym. Nothing is published for a connection that never had evidence admitted.
+ * disconnect transaction. Pricing stops resolving the pseudonym at once. The withdrawal that
+ * tells Pricing to delete its rows is queued under the pseudonym alone and published later by
+ * `publishSellerMarketEvidenceWithdrawals`, in its own transaction and batched with other
+ * connections' withdrawals, so the permanent event is not written by the transaction that
+ * names the connection. Nothing is queued for a connection that never had evidence admitted.
  */
 export async function withdrawSellerMarketEvidence(
   db: PgQueryable,
   scope: Readonly<{ accountId: string; connectionId: string }>,
-  now: Date,
-  publish: (payload: ChannelSellerMarketEvidenceWithdrawnPayload) => Promise<void>,
 ): Promise<void> {
+  await lockTcgplayerSellerAccount(db, scope.accountId);
   await db.query("DELETE FROM channel_seller_market_evidence_requests WHERE connection_id=$1 AND account_id=$2", [
     scope.connectionId,
     scope.accountId,
@@ -297,20 +308,46 @@ export async function withdrawSellerMarketEvidence(
     )
   ).rows;
   if (!subject) return;
-  await publish({ subject: subject.subject, reason: "disconnected", withdrawnAt: now.toISOString() });
+  await db.query(
+    `INSERT INTO channel_seller_market_evidence_pending_withdrawals (subject,reason) VALUES ($1::uuid,'disconnected')
+     ON CONFLICT (subject) DO NOTHING`,
+    [subject.subject],
+  );
 }
 
 /**
- * Account closure is terminal. It records the closure, so the account is never issued
- * or admitted evidence again, and removes every request, pseudonym and binding the
- * account holds. Pricing reacts to the closure itself.
+ * Publishes up to `limit` queued withdrawals, across connections, and removes them in the same
+ * transaction. Pending rows hold only the pseudonym, so the batch records no seller.
+ */
+export async function publishSellerMarketEvidenceWithdrawals(
+  db: PgQueryable,
+  limit: number,
+  now: Date,
+  publish: (payload: ChannelSellerMarketEvidenceWithdrawnPayload) => Promise<void>,
+): Promise<number> {
+  const pending = (
+    await db.query<{ subject: string; reason: "disconnected" }>(
+      `DELETE FROM channel_seller_market_evidence_pending_withdrawals
+       WHERE subject IN (
+         SELECT subject FROM channel_seller_market_evidence_pending_withdrawals
+         ORDER BY subject LIMIT $1 FOR UPDATE SKIP LOCKED)
+       RETURNING subject::text AS subject, reason`,
+      [limit],
+    )
+  ).rows;
+  for (const row of pending.sort((a, b) => a.subject.localeCompare(b.subject)))
+    await publish({ subject: row.subject, reason: row.reason, withdrawnAt: now.toISOString() });
+  return pending.length;
+}
+
+/**
+ * Account closure is terminal. Under the account's seller lock it records the closure, so
+ * the account is never issued or admitted evidence, bound or imported again, and removes
+ * every request, pseudonym and binding the account holds. Pricing reacts to the closure
+ * itself, so nothing is queued for it.
  */
 export async function eraseAccountSellerMarketEvidence(db: PgQueryable, accountId: string, now: Date): Promise<void> {
-  await db.query(
-    `INSERT INTO channel_seller_market_evidence_closed_accounts (account_id,closed_at) VALUES ($1,$2)
-     ON CONFLICT (account_id) DO NOTHING`,
-    [accountId, now],
-  );
+  await closeTcgplayerSellerAccount(db, accountId, now);
   await db.query("DELETE FROM channel_seller_market_evidence_requests WHERE account_id=$1", [accountId]);
   await db.query("DELETE FROM channel_seller_market_evidence_subjects WHERE account_id=$1", [accountId]);
   await deleteTcgplayerSellerBindings(db, { accountId });

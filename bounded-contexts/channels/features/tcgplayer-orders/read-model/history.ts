@@ -3,7 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ConnectorPairingError } from "../../connector-feed/domain/contracts";
 import { changeDispatchWindow } from "../../connector-feed/read-model/dispatch-window";
 import { historyPageSize, type HistoricalOrder, type HistoryResult, type HistoryWork } from "../domain/history";
-import { bindTcgplayerSeller, readTcgplayerSellerBinding } from "./seller-binding";
+import { bindTcgplayerSeller, lockTcgplayerSellerAccount, readTcgplayerSellerBinding } from "./seller-binding";
 
 type Scope = { connectionId: string; accountId: string; pairingId: string };
 type Scan = {
@@ -133,6 +133,10 @@ export async function recordHistory(
 
 export async function settleHistory(db: PgQueryable, scope: Scope, lease: string, reported: HistoryResult, now: Date) {
   const { connectionId, accountId, pairingId } = scope;
+  // The account's seller lock comes before the scan, as in every path that binds a seller, and a
+  // closed account imports nothing and is never bound again.
+  if ((await lockTcgplayerSellerAccount(db, accountId)) === "closed")
+    throw new ConnectorPairingError("authorization-refused");
   const [scan] = (
     await db.query<Scan>(
       `SELECT * FROM channel_order_history_scans WHERE connection_id=$1 AND account_id=$2

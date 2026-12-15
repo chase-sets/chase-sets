@@ -76,10 +76,11 @@ const sellerMarketEvidence = [
     subject uuid NOT NULL UNIQUE,
     created_at timestamptz NOT NULL
   )`,
-  // Account closure is terminal: a closed account is never issued or admitted evidence again.
-  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_closed_accounts (
-    account_id text PRIMARY KEY,
-    closed_at timestamptz NOT NULL
+  // Withdrawals waiting to be published. Disconnect writes only the pseudonym here, never the
+  // account or connection, and a later worker pass publishes these in its own transaction.
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_pending_withdrawals (
+    subject uuid PRIMARY KEY,
+    reason text NOT NULL CHECK (reason IN ('disconnected'))
   )`,
 ] as const;
 export const connectorFeedSchemaSql =
