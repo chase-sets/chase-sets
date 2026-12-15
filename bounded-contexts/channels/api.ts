@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { historyRoutes } from "./features/tcgplayer-orders/api/history-route";
 import { createEbayConnectionRoutes } from "./features/ebay-connection/api/route";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ChannelsServices } from "./support/runtime-support/services";
@@ -62,6 +63,7 @@ export function buildChannelsApi(
   app.route("/connections", createSellerConnectorRoutes(services.connectorFeed));
   app.route("/connections", createOutboundOperationRoutes(services.connections, services.outboundSync));
   app.route("/publication", channelListingCompositionRoutes(services.listingComposition));
+  app.route("/order-history", historyRoutes(services.db));
   if (services.manualSync) app.route("/connections", createManualSyncRoutes(services.manualSync));
   return app;
 }

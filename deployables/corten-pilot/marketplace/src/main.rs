@@ -44,6 +44,7 @@ mod marketplace_attempt;
 mod money;
 mod notifications;
 mod offer_matches;
+mod order_history;
 mod order_review;
 mod orders;
 mod packing;

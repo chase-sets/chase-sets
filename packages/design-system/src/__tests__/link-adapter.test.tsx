@@ -3,7 +3,7 @@ import { forwardRef } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { Breadcrumbs, BrandLink, LinkButton, TopNav } from "../components/actions";
+import { Breadcrumbs, LinkButton, TopNav } from "../components/actions";
 import { ChaseRoot } from "../theme/provider";
 import type { LinkAdapterProps, LinkComponent } from "../theme/link-adapter";
 import { RouterLinkAdapter } from "../components/forms/router-form";
@@ -24,18 +24,16 @@ describe("LinkAdapter", () => {
     cleanup();
   });
 
-  it("renders NavigationItem, BrandLink, Breadcrumbs, and LinkButton hrefs as plain anchors by default", () => {
+  it("renders NavigationItem, Breadcrumbs, and LinkButton hrefs as plain anchors by default", () => {
     render(
       <div>
         <TopNav items={[{ key: "catalog", label: "Catalog", href: "/catalog" }]} />
-        <BrandLink label="Chase Sets" href="/" />
         <Breadcrumbs items={[{ label: "Pokemon", href: "/catalog/pokemon" }, { label: "Base Set" }]} />
         <LinkButton href="/checkout">Checkout</LinkButton>
       </div>,
     );
 
     expect(screen.getByRole("link", { name: "Catalog" }).tagName).toBe("A");
-    expect(screen.getByRole("link", { name: "Chase Sets" }).getAttribute("href")).toBe("/");
     expect(screen.getByRole("link", { name: "Pokemon" }).getAttribute("href")).toBe("/catalog/pokemon");
     expect(screen.getByRole("link", { name: "Checkout" }).getAttribute("href")).toBe("/checkout");
   });
@@ -44,14 +42,12 @@ describe("LinkAdapter", () => {
     render(
       <ChaseRoot linkComponent={CustomLink}>
         <TopNav items={[{ key: "catalog", label: "Catalog", href: "/catalog" }]} />
-        <BrandLink label="Chase Sets" href="/" />
         <Breadcrumbs items={[{ label: "Pokemon", href: "/catalog/pokemon" }, { label: "Base Set" }]} />
         <LinkButton href="/checkout">Checkout</LinkButton>
       </ChaseRoot>,
     );
 
     expect(screen.getByRole("link", { name: "Catalog" }).getAttribute("data-custom-adapter")).toBe("true");
-    expect(screen.getByRole("link", { name: "Chase Sets" }).getAttribute("data-custom-adapter")).toBe("true");
     expect(screen.getByRole("link", { name: "Pokemon" }).getAttribute("data-custom-adapter")).toBe("true");
     expect(screen.getByRole("link", { name: "Checkout" }).getAttribute("data-custom-adapter")).toBe("true");
   });

@@ -252,7 +252,7 @@ pub mod url {
     pub use sale_shipments::{
         Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, SaleShipment, SaleShipments,
     };
-    pub use sales::{Sale, SaleCancel, Sales};
+    pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
     pub use security::Security;
     pub use sell_checkout::{SellCheckout, SellConfirmation};
@@ -1625,6 +1625,13 @@ pub mod url {
         pub struct Sales {
             #[route(query)]
             pub page: crate::orders::Paging,
+        }
+
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/sales/history", get = crate::order_history::page, post = crate::order_history::upload)]
+        pub struct OrderHistory {
+            #[route(query)]
+            pub place: crate::order_history::Place,
         }
 
         /// A sale, read after the write whose receipt it carries.
