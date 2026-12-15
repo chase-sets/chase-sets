@@ -2,7 +2,20 @@ import { changeProviderBudget } from "../integrations/connector-indexeddb";
 
 const priority = { orders: 0, readback: 0, history: 1, skus: 1, market: 2 };
 type Lane = keyof typeof priority;
-type Endpoint = "session" | "search" | "detail" | "export" | "publication" | "product" | "listings" | "sales";
+// Store only logical origin groups, never URLs or request data.
+const origins = {
+  session: "account",
+  search: "orders",
+  detail: "orders",
+  export: "store",
+  publication: "store",
+  product: "marketSearch",
+  listings: "marketSearch",
+  sales: "marketSales",
+} as const;
+type Endpoint = keyof typeof origins;
+type Origin = (typeof origins)[Endpoint];
+export type ProviderRequest = (req: Request) => Promise<Response>;
 const interval = 10_000;
 const maxCooldown = 3_600_000;
 export class ProviderCoolingDown extends Error {}
@@ -10,6 +23,7 @@ type Timing = {
   next: number;
   served: Partial<Record<Lane, number>>;
   retry: Partial<Record<Endpoint, { failures: number; due: number }>>;
+  limited?: Partial<Record<Origin, number>>;
 };
 type Job = {
   lane: Lane;
@@ -17,12 +31,13 @@ type Job = {
   signal: AbortSignal;
   queuedAt: number;
   prepare?: () => Promise<void>;
-  send(): Promise<unknown>;
+  send(request: ProviderRequest): Promise<unknown>;
   resolve(value: unknown): void;
   reject(reason: unknown): void;
 };
 type Ports = {
   indexedDB: IDBFactory;
+  request?: ProviderRequest;
   now(): number;
   wait(ms: number, signal: AbortSignal): Promise<void>;
 };
@@ -34,6 +49,7 @@ function timing(raw: unknown, now: number): Timing {
     !Number.isSafeInteger(state.next) ||
     !state.served ||
     !state.retry ||
+    !Object.values(state.limited ?? {}).every(Number.isSafeInteger) ||
     !Object.values(state.served).every(Number.isSafeInteger) ||
     !Object.values(state.retry).every(
       ({ due, failures }) => Number.isSafeInteger(due) && Number.isSafeInteger(failures),
@@ -42,9 +58,16 @@ function timing(raw: unknown, now: number): Timing {
     throw new Error("provider-budget-unavailable");
   // A clock rollback must not wedge the scheduler. Still wait one interval.
   if (state.next > now + interval) state.next = now + interval;
-  for (const retry of Object.values(state.retry)) if (retry.due > now + maxCooldown) retry.due = now;
+  for (const retry of Object.values(state.retry)) retry.due = Math.min(retry.due, now + maxCooldown);
+  if (state.limited)
+    for (const origin of Object.keys(state.limited) as Origin[])
+      state.limited[origin] = Math.min(state.limited[origin]!, now + maxCooldown);
   for (const lane of Object.keys(state.served) as Lane[]) if (state.served[lane]! > now) delete state.served[lane];
   return state;
+}
+
+function available(state: Timing, endpoint: Endpoint, now: number) {
+  return Math.max(state.retry[endpoint]?.due ?? 0, state.limited?.[origins[endpoint]] ?? 0) <= now;
 }
 
 function rank(job: Job, now: number) {
@@ -76,7 +99,7 @@ export function createProviderBudget(ports: Ports) {
   async function dispatch(id: string, jobs: Job[]) {
     while (jobs.length) {
       const { job, delay, refused } = await change(id, (state, now) => {
-        const ready = jobs.filter((j) => !j.signal.aborted && (state.retry[j.endpoint]?.due ?? 0) <= now);
+        const ready = jobs.filter((j) => !j.signal.aborted && available(state, j.endpoint, now));
         const job =
           ready.sort(
             (a, b) => rank(a, now) - rank(b, now) || (state.served[a.lane] ?? -1) - (state.served[b.lane] ?? -1),
@@ -103,20 +126,31 @@ export function createProviderBudget(ports: Ports) {
         job.signal.throwIfAborted();
         let value: unknown;
         let failed = true;
+        let granted = true;
         try {
-          value = await job.send();
+          value = await job.send(async (req) => {
+            if (!granted || !ports.request) throw new Error("provider-slot-refused");
+            granted = false;
+            job.signal.throwIfAborted();
+            return ports.request(req);
+          });
           failed = value instanceof Response && !value.ok && value.status !== 404;
         } finally {
+          granted = false;
           await change(id, (state, now) => {
             const previous = state.retry[job.endpoint];
             if (failed && job.signal.aborted) return { result: undefined };
             if (failed) {
               const failures = Math.min(8, (previous?.failures ?? 0) + 1);
               const delay = Math.min(maxCooldown, 30_000 * 2 ** (failures - 1));
-              state.retry[job.endpoint] = {
-                failures,
-                due: Math.max(previous?.due ?? 0, now + delay, retryAfter(value, now)),
-              };
+              const retryAt = retryAfter(value, now);
+              const due = Math.max(previous?.due ?? 0, now + delay, retryAt);
+              state.retry[job.endpoint] = { failures, due };
+              if ((value instanceof Response && value.status === 429) || retryAt > now) {
+                const origin = origins[job.endpoint];
+                state.limited ??= {};
+                state.limited[origin] = Math.max(state.limited[origin] ?? 0, due);
+              }
             } else if (previous && previous.due <= now) {
               delete state.retry[job.endpoint];
             } else return { result: undefined };
@@ -145,6 +179,11 @@ export function createProviderBudget(ports: Ports) {
           for (const row of previous) {
             const old = timing(row, now);
             next.next = Math.max(next.next, old.next);
+            if (old.limited) {
+              next.limited ??= {};
+              for (const origin of Object.keys(old.limited) as Origin[])
+                next.limited[origin] = Math.max(next.limited[origin] ?? 0, old.limited[origin]!);
+            }
             for (const lane of Object.keys(old.served) as Lane[])
               next.served[lane] = Math.max(next.served[lane] ?? 0, old.served[lane]!);
             for (const endpoint of Object.keys(old.retry) as Endpoint[])
@@ -162,7 +201,7 @@ export function createProviderBudget(ports: Ports) {
       lane: Lane,
       endpoint: Endpoint,
       signal: AbortSignal,
-      send: () => Promise<T>,
+      send: (request: ProviderRequest) => Promise<T>,
       prepare?: () => Promise<void>,
     ) {
       return new Promise<T>((resolve, reject) => {
@@ -197,6 +236,6 @@ export function createProviderBudget(ports: Ports) {
       });
     },
     ready: (id: string, endpoints: readonly Endpoint[]) =>
-      change(id, (state, now) => ({ result: endpoints.every((endpoint) => (state.retry[endpoint]?.due ?? 0) <= now) })),
+      change(id, (state, now) => ({ result: endpoints.every((endpoint) => available(state, endpoint, now)) })),
   };
 }

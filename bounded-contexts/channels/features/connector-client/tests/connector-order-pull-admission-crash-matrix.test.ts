@@ -114,10 +114,10 @@ describe("connector-order-pull-admission-crash-matrix", () => {
     const busyUntil = Date.parse(f.claim.leaseExpiresAt) + 60_000;
     const granted: boolean[] = [];
     const platform = f.request.getMockImplementation()!;
-    if (lostWindow)
+    if (lostWindow || cooling)
       f.request.mockImplementation(async (request) => {
         if (request.url.endsWith("/claim") && (await request.clone().json()).providerWindow?.phase === "begin") {
-          const available = !granted.length || f.now() >= busyUntil;
+          const available = !granted.length || f.now() >= (cooling ? start + 30_000 : busyUntil);
           granted.push(available);
           if (!available) return Response.json({ reservation: null, pollWindowSeconds: 60 });
         }
@@ -195,9 +195,11 @@ describe("connector-order-pull-admission-crash-matrix", () => {
       expect(await f.journal.read(f.input.connectionId)).toEqual(before);
       expect(f.reports).toEqual([]);
       expect(reread).not.toHaveBeenCalled();
+      expect(granted).toEqual([true]);
       f.setNow(f.now() + 30_000);
     }
     await f.coordinator().coordinate(f.input);
+    if (cooling) expect(granted).toEqual([true, true]);
     if (lostWindow) {
       expect(granted).toEqual([true, false]);
       expect(reread).not.toHaveBeenCalled();

@@ -45,7 +45,10 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
     provider: async (_signal, prepare, send) => {
       await hooks.slot?.();
       await prepare();
-      return send();
+      return send((req) => {
+        hooks.provider?.();
+        return f.request(req);
+      });
     },
     wait: async (ms) => {
       hooks.wait?.();
@@ -61,7 +64,6 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
     },
     request: async (request) => {
       if (request.url.includes("dispatch-policy") && hooks.failPolicy) return new Response(null, { status: 500 });
-      if (new URL(request.url).origin === "https://synthetic-provider.invalid") hooks.provider?.();
       return f.request(request);
     },
   });

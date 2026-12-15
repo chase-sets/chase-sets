@@ -126,7 +126,7 @@ describe("one TCGplayer budget per browser connection", () => {
     ]);
     expect(order).toEqual(["orders", "readback", "orders", "skus", "history", "market"]);
   });
-  it("honours a provider retry time across restarts and backs off only the failing endpoint", async () => {
+  it("honours a shared provider retry time across restarts without blocking unrelated origins", async () => {
     const f = fixture();
     const attempt = (response: () => Promise<Response>) => f.restart().run("a", "history", "detail", signal, response);
     const send = vi.fn(async () => new Response());
@@ -134,7 +134,8 @@ describe("one TCGplayer budget per browser connection", () => {
     expect(await f.restart().ready("a", ["detail"])).toBe(false);
     expect(await f.restart().ready("b", ["detail"])).toBe(true);
     await expect(attempt(send)).rejects.toThrow("provider-cooling-down");
-    await f.restart().run("a", "history", "search", signal, send);
+    await expect(f.restart().run("a", "history", "search", signal, send)).rejects.toThrow("provider-cooling-down");
+    await f.restart().run("a", "history", "session", signal, send);
     f.advance(109_999);
     await expect(attempt(send)).rejects.toThrow("provider-cooling-down");
     expect(send).toHaveBeenCalledOnce();
@@ -177,10 +178,78 @@ describe("one TCGplayer budget per browser connection", () => {
     expect(await ready()).toBe(true);
     await read(503);
     f.advance(-3_600_000);
-    expect(await ready()).toBe(true);
+    expect(await ready()).toBe(false);
     const start = f.now();
-    await read(200);
+    await f.restart().run("a", "orders", "session", signal, async () => new Response());
     expect(f.now() - start).toBe(10_000);
+    f.advance(3_590_000);
+    expect(await ready()).toBe(true);
+  });
+  it("preserves a 50-minute Retry-After across a 17-minute clock rollback, capped one hour from now", async () => {
+    const f = fixture();
+    await f
+      .restart()
+      .run(
+        "a",
+        "skus",
+        "product",
+        signal,
+        async () => new Response(null, { status: 429, headers: { "Retry-After": "3000" } }),
+      );
+    f.advance(-17 * 60_000);
+    expect(await f.restart().ready("a", ["product"])).toBe(false);
+    expect(await f.restart().ready("a", ["listings"])).toBe(false);
+    f.advance(3_599_999);
+    expect(await f.restart().ready("a", ["listings"])).toBe(false);
+    f.advance(1);
+    expect(await f.restart().ready("a", ["product", "listings"])).toBe(true);
+  });
+  it.each([
+    [429, null, false],
+    [503, "45", false],
+    [503, null, true],
+  ] as const)(
+    "shares only rate limits and retry instructions across product and listings: %i, %s",
+    async (status, after, allowSibling) => {
+      const f = fixture();
+      await f
+        .restart()
+        .run(
+          "a",
+          "skus",
+          "product",
+          signal,
+          async () => new Response(null, { status, headers: after ? { "Retry-After": after } : {} }),
+        );
+      expect(await f.restart().ready("a", ["listings"])).toBe(allowSibling);
+      expect(await f.restart().ready("a", ["product"])).toBe(false);
+      expect(await f.restart().ready("a", ["sales"])).toBe(true);
+      expect(await f.restart().ready("b", ["listings"])).toBe(true);
+      if (!allowSibling)
+        await expect(f.restart().run("a", "market", "listings", signal, async () => new Response())).rejects.toThrow(
+          "provider-cooling-down",
+        );
+    },
+  );
+  it("never promotes an aged market job above a newly queued order or readback", async () => {
+    const f = fixture();
+    const budget = f.restart();
+    const starts: string[] = [];
+    const waiting = barrier();
+    const resume = barrier();
+    await budget.run("a", "skus", "product", signal, async () => {});
+    f.wait.mockImplementationOnce(async () => {
+      f.advance(90_000);
+      waiting.resolve();
+      await resume.promise;
+    });
+    const market = budget.run("a", "market", "sales", signal, async () => starts.push("market"));
+    await waiting.promise;
+    const urgent = budget.run("a", "orders", "detail", signal, async () => starts.push("orders"));
+    const check = budget.run("a", "readback", "publication", signal, async () => starts.push("readback"));
+    resume.resolve();
+    await Promise.all([market, urgent, check]);
+    expect(starts).toEqual(["orders", "readback", "market"]);
   });
   it("does not charge a failed guard or caller cancellation to the provider", async () => {
     const f = fixture();

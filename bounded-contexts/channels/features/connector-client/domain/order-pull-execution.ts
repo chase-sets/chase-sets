@@ -23,7 +23,7 @@ type Ports = Readonly<{
   current(): PullAttempt;
   save(handoff: OrderPullHandoff): Promise<void>;
   fence(): Promise<boolean>;
-  recoverRead<T>(read: () => Promise<T>): Promise<T>;
+  recoverRead<T>(endpoint: "session" | "search" | "detail", read: () => Promise<T>): Promise<T>;
   provider<T>(
     endpoint: "session" | "search" | "detail",
     read: () => Promise<T>,
@@ -208,7 +208,7 @@ export function createOrderPullExecution(ports: Ports) {
             },
           );
         const result =
-          member.state === "outcome-unknown" ? await ports.recoverRead(providerRead) : await providerRead();
+          member.state === "outcome-unknown" ? await ports.recoverRead(endpoint, providerRead) : await providerRead();
         if (signal!.aborted) throw new OperationProtocolError("stale-fence");
         await check(handoff.authority.reportTimeoutMs);
         return result;
@@ -250,7 +250,7 @@ export function createOrderPullExecution(ports: Ports) {
         try {
           const observation =
             typeof observationOrReread === "function"
-              ? await ports.recoverRead(() =>
+              ? await ports.recoverRead("detail", () =>
                   ports.provider(
                     "detail",
                     () => observationOrReread(signal),

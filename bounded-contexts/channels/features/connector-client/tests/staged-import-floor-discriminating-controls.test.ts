@@ -10,14 +10,14 @@ import * as codec from "../domain/operation-codec";
 import { evaluate } from "./coordinator-mutation-support";
 import { floorFixture } from "./staged-import-floor-test-support";
 
-const provider: Parameters<typeof dispatch.prepareStagedImportDispatch>[0]["provider"] = async (
-  _signal,
-  prepare,
-  send,
-) => {
-  await prepare();
-  return send();
-};
+const provider =
+  (
+    request: (req: Request) => Promise<Response>,
+  ): Parameters<typeof dispatch.prepareStagedImportDispatch>[0]["provider"] =>
+  async (_signal, prepare, send) => {
+    await prepare();
+    return send(request);
+  };
 
 function mutant(before: string, after: string): typeof dispatch.prepareStagedImportDispatch {
   const source = readFileSync(new URL("../domain/staged-import-dispatch.ts", import.meta.url), "utf8");
@@ -60,7 +60,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         current = { ...current, reservations: [{ ...unit.reservation, stagedImport: timing }] };
       },
       request: f.request,
-      provider,
+      provider: provider(f.request),
     });
     for (const index of [0, 1, 2])
       await guard.send(
@@ -121,7 +121,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         };
       },
       request: f.request,
-      provider,
+      provider: provider(f.request),
     });
     await guard.send(
       "synthetic-hop-0",
@@ -159,7 +159,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
           save: async (timing) => {
             current = { ...current, reservations: [{ ...unit.reservation, stagedImport: timing }] };
           },
-          provider,
+          provider: provider(f.request),
           request: async (req) => {
             const response = await f.request(req);
             if (!req.url.includes("dispatch-policy")) return response;

@@ -146,7 +146,11 @@ export async function prepareStagedImportDispatch(
     platformOrigin: string;
     accessToken: string;
     request(request: Request): Promise<Response>;
-    provider(signal: AbortSignal, prepare: () => Promise<void>, send: () => Promise<Response>): Promise<Response>;
+    provider(
+      signal: AbortSignal,
+      prepare: () => Promise<void>,
+      send: (request: (req: Request) => Promise<Response>) => Promise<Response>,
+    ): Promise<Response>;
     monotonic(): number;
     wait(ms: number, signal: AbortSignal): Promise<void>;
     current(): OperationJournal;
@@ -352,10 +356,10 @@ export async function prepareStagedImportDispatch(
           const timeout = AbortSignal.timeout(hop.maximumDurationMs);
           combined = AbortSignal.any([admitted, timeout]);
         };
-        const response = await ports.provider(admitted, prepare, () =>
+        const response = await ports.provider(admitted, prepare, (send) =>
           Promise.race([
             (async () => {
-              const response = await ports.request(new Request(request, { signal: combined }));
+              const response = await send(new Request(request, { signal: combined }));
               const body = await response.arrayBuffer();
               return new Response(body, {
                 status: response.status,

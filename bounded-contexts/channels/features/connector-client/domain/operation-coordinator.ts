@@ -83,7 +83,15 @@ type Ports = Readonly<{
   wait?(ms: number, signal: AbortSignal): Promise<void>;
 }>;
 
-export function createConnectorOperationCoordinator(ports: Ports) {
+export function createConnectorOperationCoordinator(transport: Ports) {
+  // Handing the ordinary request port to a reader must never bypass a slot.
+  const ports: Ports = {
+    ...transport,
+    request: async (req) => {
+      if (new URL(req.url).origin !== transport.platformOrigin) throw new OperationProtocolError("stale-fence");
+      return transport.request(req);
+    },
+  };
   const historyCache: HistoryCache = {};
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
@@ -144,7 +152,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           { once: true },
         );
       }));
-  const budget = createProviderBudget({ indexedDB: ports.indexedDB, now: () => ports.clock.now(), wait });
+  const budget = createProviderBudget({
+    indexedDB: ports.indexedDB,
+    now: () => ports.clock.now(),
+    wait,
+    request: transport.request,
+  });
   function serverTime(response: Response) {
     const value = response.headers.get("X-Channel-Server-Time");
     if (value && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) return value;
@@ -584,18 +597,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return createOrderPullExecution({
         current,
         signal,
-        provider: async (endpoint, read, guard) => {
-          try {
-            return await budget.run(input.connectionId, "orders", endpoint, signal, read, guard);
-          } catch (error) {
-            if (error instanceof ProviderCoolingDown && current().state === "outcome-unknown")
-              throw new RecoveryBudgetExpired("stale-fence");
-            throw error;
-          }
-        },
+        provider: (endpoint, read, guard) => budget.run(input.connectionId, "orders", endpoint, signal, read, guard),
         // A fresh fenced claim may fund reconciliation, but never a second dispatch.
         ...(current().unknownReason === "incomplete-rebind" ? { recoveryReservedAt: reservation.reservedAt } : {}),
-        recoverRead: async (read) => {
+        recoverRead: async (endpoint, read) => {
+          if (!(await budget.ready(input.connectionId, [endpoint]))) throw new RecoveryBudgetExpired("stale-fence");
           const complete = await beginDispatch(input, reservation, current());
           if (
             typeof complete !== "function" ||
@@ -605,9 +611,17 @@ export function createConnectorOperationCoordinator(ports: Ports) {
             canonicalJson(await journal.read(input.connectionId)) !== canonicalJson(state)
           )
             throw new OperationProtocolError("stale-fence");
-          const result = await read();
-          await complete(false);
-          return result;
+          try {
+            const result = await read();
+            await complete(false);
+            return result;
+          } catch (error) {
+            // Another browser worker can install a cooldown between the preflight
+            // and the debit. No provider read left this worker in that case.
+            if (!(error instanceof ProviderCoolingDown)) throw error;
+            await complete(false);
+            throw new RecoveryBudgetExpired("stale-fence");
+          }
         },
         now: () => ports.clock.now(),
         postCanary: (bytes, postSignal) =>
@@ -639,7 +653,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         current,
         signal,
         download: (read, guard) =>
-          budget.run(input.connectionId, "readback", "export", signal, () => ports.request(read()), guard),
+          budget.run(input.connectionId, "readback", "export", signal, (send) => send(read()), guard),
         now: () => ports.clock.now(),
         fence: async () =>
           (await authority(input)) === "paired-idle" &&
@@ -793,6 +807,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     }
     const preparedMembers = exact.members.filter((member) => member.state === "prepared");
     if (
+      preparedMembers.some((member) => member.operationKind === "tcgplayer-live-export") &&
+      !(await budget.ready(input.connectionId, ["export"]))
+    )
+      return { outcome: "ok", waitingForWindow: true };
+    if (
       preparedMembers.some(
         (member) =>
           member.operationKind === "tcgplayer-order-pull" &&
@@ -820,7 +839,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
               "readback",
               "publication",
               req.signal,
-              () => ports.request(req),
+              (send) => send(req),
               async () => {
                 if (!(await stagedPorts.fence()) || req.signal.aborted) throw new OperationProtocolError("stale-fence");
               },
@@ -1161,8 +1180,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                       "history",
                       endpoint,
                       req.signal,
-                      () =>
-                        ports.request(
+                      (send) =>
+                        send(
                           new Request(req, {
                             signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
                           }),
