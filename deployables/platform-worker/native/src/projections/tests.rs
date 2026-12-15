@@ -664,49 +664,55 @@ async fn a_failed_search_bind_removes_the_category_socket() {
 }
 
 #[tokio::test]
-async fn only_the_category_socket_admits_its_recovery_step_for_this_host() {
-    let recover = Some("category.recover");
-    for (frame, offered, expected) in [
-        (
-            "category.recover fingerprint fixture\n",
-            recover,
-            Some(Kind::Recover),
-        ),
-        (
-            "category.run fingerprint fixture\n",
-            recover,
-            Some(Kind::Run),
-        ),
-        ("category.recover fingerprint fixture\n", None, None),
-        ("category.recover fingerprint other\n", recover, None),
-        ("category.recover fingerprint fixture", recover, None),
-        ("category.recover fingerprint fixture\nX", recover, None),
-        ("category.recover\n", recover, None),
-        ("search.recover fingerprint fixture\n", recover, None),
-    ] {
-        let (a, b) = UnixStream::pair().unwrap();
-        let (response, dispatch) = tokio::join!(
-            async {
-                let mut a = a;
-                a.write_all(frame.as_bytes()).await.unwrap();
-                a.shutdown().await.unwrap();
-                let mut response = String::new();
-                // An admitted request gets no reply until its flight settles.
-                if expected.is_none() {
-                    let _ = a.read_to_string(&mut response).await;
-                }
-                response
-            },
-            request(
-                b,
-                "category.run",
-                offered,
-                Arc::from("fingerprint fixture\n")
-            )
-        );
-        assert_eq!(dispatch.map(|(_, kind)| kind), expected, "{frame}");
-        if expected.is_none() {
-            assert!(response.is_empty() || response == "refused\n", "{frame}");
+async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
+    for (projection, other) in [("category", "search"), ("search", "category")] {
+        let run = format!("{projection}.run");
+        let verb = format!("{projection}.recover");
+        let recover: Option<&'static str> = Some(Box::leak(verb.clone().into_boxed_str()));
+        let frames = [
+            (
+                format!("{verb} fingerprint fixture\n"),
+                recover,
+                Some(Kind::Recover),
+            ),
+            (
+                format!("{run} fingerprint fixture\n"),
+                recover,
+                Some(Kind::Run),
+            ),
+            (format!("{verb} fingerprint fixture\n"), None, None),
+            (format!("{verb} fingerprint other\n"), recover, None),
+            (format!("{verb} fingerprint fixture"), recover, None),
+            (format!("{verb} fingerprint fixture\nX"), recover, None),
+            (format!("{verb}\n"), recover, None),
+            (
+                format!("{other}.recover fingerprint fixture\n"),
+                recover,
+                None,
+            ),
+            (format!("{other}.run fingerprint fixture\n"), recover, None),
+        ];
+        let run: &'static str = Box::leak(run.into_boxed_str());
+        for (frame, offered, expected) in frames {
+            let (a, b) = UnixStream::pair().unwrap();
+            let (response, dispatch) = tokio::join!(
+                async {
+                    let mut a = a;
+                    a.write_all(frame.as_bytes()).await.unwrap();
+                    a.shutdown().await.unwrap();
+                    let mut response = String::new();
+                    // An admitted request gets no reply until its flight settles.
+                    if expected.is_none() {
+                        let _ = a.read_to_string(&mut response).await;
+                    }
+                    response
+                },
+                request(b, run, offered, Arc::from("fingerprint fixture\n"))
+            );
+            assert_eq!(dispatch.map(|(_, kind)| kind), expected, "{frame}");
+            if expected.is_none() {
+                assert!(response.is_empty() || response == "refused\n", "{frame}");
+            }
         }
     }
 }

@@ -194,6 +194,8 @@ pub const INVENTORY: &[Component] = &[
     InventoryItemPage,
     platform::surface::Surface,
     ImportsPage,
+    crate::ledger::LedgerPage,
+    platform::ui::button::Button,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,
 ];

@@ -208,6 +208,7 @@ pub struct Upload {
     pub default_storage_location_id: String,
     pub csv_text: String,
     pub error: Option<String>,
+    pub ebay_conflict: bool,
 }
 
 impl Default for Upload {
@@ -218,6 +219,7 @@ impl Default for Upload {
             default_storage_location_id: String::new(),
             csv_text: String::new(),
             error: None,
+            ebay_conflict: false,
         }
     }
 }
@@ -472,6 +474,7 @@ pub(crate) async fn create(
         default_storage_location_id: first(raw, f.default_storage_location_id.as_str()).trim().to_owned(),
         csv_text: first(raw, f.csv_text.as_str()),
         error: None,
+        ebay_conflict: false,
     };
     let attempt = first(raw, f.attempt.as_str());
     let file = posted.files.into_iter().find(|file| file.field == f.file.as_str() && !file.bytes.is_empty());
@@ -497,6 +500,10 @@ pub(crate) async fn create(
         Err(error) => match error.refusal() {
             Some(message) if error.status() != Some(StatusCode::FORBIDDEN) => {
                 sent.error = Some(message.to_owned());
+                sent.ebay_conflict = error.code() == Some("ebay_import_conflict");
+                if sent.ebay_conflict && file.is_some() {
+                    sent.csv_text.clear();
+                }
                 refuse(&req, &viewer, &caller, sent, StatusCode::UNPROCESSABLE_ENTITY).await
             }
             _ => read_failed(&req, Some(&viewer), error, None),
