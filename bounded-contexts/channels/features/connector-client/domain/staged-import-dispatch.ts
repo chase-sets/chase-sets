@@ -23,7 +23,26 @@ export type StagedImportTiming = Readonly<{
   planDigest: string;
 }>;
 export type StagedImportPreparation = Readonly<{ plan: unknown; batchDigest: string; composedRows: number }>;
-export type StagedImportSend = Readonly<{ send(requestId: string, request: Request): Promise<Response> }>;
+export type StagedImportSend = Readonly<{
+  send(requestId: string, request: Request): Promise<Response>;
+  /**
+   * Binds the connector-composed Staged run on the server after the prior read; every write waits for it.
+   * Issue: https://github.com/chase-sets/chase-sets/issues/12623
+   */
+  bind(stagedRun: StagedImportRunBinding): Promise<void>;
+}>;
+
+/** The composed run as the server binds it; the server recomputes the digest over exactly these members. */
+export type StagedImportRunBinding = Readonly<{
+  batchDigest: string;
+  csvHeader: readonly string[];
+  members: readonly unknown[];
+}>;
+
+/** Deterministic from the batch, so a replayed bind names the same run. Mirrors the server's run id. */
+export function stagedImportBoundRunId(batchDigest: string): string {
+  return `tcgplayer-staged-${batchDigest}`;
+}
 
 /** The only provider path a staged-import read hop may request; every other send can write. */
 export const stagedImportQualifiedReadPath = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
@@ -55,6 +74,20 @@ function qualifiedRead(request: Request): boolean {
     !request.url.includes("?") &&
     !request.url.includes("#")
   );
+}
+
+function bindRefusedAsInvalid(text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text);
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      (value as { code?: unknown }).code === "report-refused" &&
+      (value as { reason?: unknown }).reason === "invalid-input"
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** A read that settled with an error before any write: nothing was written and the hop is complete. */
@@ -260,6 +293,8 @@ export async function prepareStagedImportDispatch(
   let writes = 0;
   let busy = false;
   let stopped = false;
+  // Set only by a 2xx bind; no provider write may be sent before it.
+  let bound = false;
   let policyRevision: string | undefined;
   let policyStarted = started;
   let timing: StagedImportTiming;
@@ -419,6 +454,8 @@ export async function prepareStagedImportDispatch(
       )
         throw new StagedImportDispatchError("staged-import-authority-refused");
       const write = !qualifiedRead(request) || plan.requests[sent]!.kind !== "read";
+      // The server holds a bound run before the first write, so every write has a run to settle against.
+      if (write && !bound) throw new StagedImportDispatchError("staged-import-authority-refused");
       let startedAt: number | undefined;
       busy = true;
       try {
@@ -508,6 +545,69 @@ export async function prepareStagedImportDispatch(
         busy = false;
       }
     },
+    /**
+     * Posts the composed run under the report scope, after the bracket's reads and before any write. A refusal the server states before binding is a pre-write refusal; anything else may have
+     * bound a run, so the handle stops and the reservation stays outcome-unknown.
+     */
+    async bind(stagedRun: StagedImportRunBinding, signal: AbortSignal): Promise<void> {
+      if (
+        busy ||
+        stopped ||
+        bound ||
+        signal.aborted ||
+        !plan.composedRows ||
+        stagedRun.batchDigest !== plan.batchDigest
+      )
+        throw new StagedImportDispatchError("staged-import-authority-refused");
+      busy = true;
+      try {
+        // The bind is one more platform round trip ahead of every remaining hop.
+        try {
+          fit(plan.platformReadMs, true);
+        } catch {
+          throw new StagedImportDispatchError("staged-import-bind-unfit");
+        }
+        if (!(await ports.fence())) throw new StagedImportDispatchError("staged-import-authority-refused");
+        const timeout = AbortSignal.timeout(plan.platformReadMs);
+        let response: Response;
+        let text: string;
+        try {
+          response = await ports.request(
+            new Request(
+              `${ports.platformOrigin}/channel-connector/oauth/connections/${encodeURIComponent(plan.connectionId)}/report`,
+              {
+                method: "POST",
+                redirect: "error",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${ports.accessToken}` },
+                body: canonicalJson({ reservationId: plan.reservationId, stagedRun }),
+                signal: AbortSignal.any([signal, timeout]),
+              },
+            ),
+          );
+          const body = await boundedResponseBody(response, 8192);
+          if (body === null) throw new Error("bind-response-overflow");
+          text = new TextDecoder().decode(body);
+        } catch {
+          stopped = true;
+          throw new StagedImportDispatchError("staged-import-outcome-unknown");
+        }
+        if (response.ok && !signal.aborted) {
+          bound = true;
+          return;
+        }
+        // Only the transport's own invalid-input refusal is decided before anything is bound.
+        if (response.status === 400 && bindRefusedAsInvalid(text))
+          throw new StagedImportDispatchError("staged-import-bind-invalid");
+        stopped = true;
+        throw new StagedImportDispatchError("staged-import-outcome-unknown");
+      } finally {
+        busy = false;
+      }
+    },
+    /** The run a bracket must settle against, or null when nothing was bound. */
+    boundRunId(): string | null {
+      return bound ? stagedImportBoundRunId(plan.batchDigest) : null;
+    },
     async finish() {
       if (stopped || busy || sent !== plan.requests.length || !(await ports.fence()))
         throw new StagedImportDispatchError("staged-import-outcome-unknown");
@@ -527,6 +627,8 @@ export async function prepareStagedImportDispatch(
       const readsOnly =
         !busy &&
         !stopped &&
+        // A bound run awaits a settlement; only a run-less refusal ends here.
+        !bound &&
         timing.state !== "intent" &&
         writes === 0 &&
         plan.requests.slice(0, sent).every((hop) => hop.kind === "read");

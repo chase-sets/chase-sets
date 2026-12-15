@@ -151,10 +151,10 @@ export async function bindConnectorReadbackRun(
       stale();
     const conditionText = conditionOf(member.externalListingId, member.externalKey);
     const target = targetOf(operation);
-    if (target.quantity !== member.targetQuantity || target.priceAmountMinor !== member.targetPriceAmountMinor)
-      stale();
+    if (target.quantity !== member.targetQuantity || target.priceAmountMinor !== member.targetPriceAmountMinor) stale();
     const satisfied =
-      member.basisTotalQuantity === member.targetQuantity && member.basisPriceAmountMinor === member.targetPriceAmountMinor;
+      member.basisTotalQuantity === member.targetQuantity &&
+      member.basisPriceAmountMinor === member.targetPriceAmountMinor;
     const common = {
       operationId: operation.operationId,
       attemptId: operation.attemptId,
@@ -240,8 +240,7 @@ export async function bindConnectorReadbackRun(
 /** The server's own target for one claimed operation, from its payload, as the extension derives it. */
 function targetOf(operation: ConnectorReadbackRunOperation): Readonly<{ quantity: number; priceAmountMinor: number }> {
   const payload = operation.payload as { kind?: unknown; draft?: unknown; delist?: unknown } | null;
-  const listing =
-    payload?.kind === "draft" ? payload.draft : payload?.kind === "delist" ? payload.delist : invalid();
+  const listing = payload?.kind === "draft" ? payload.draft : payload?.kind === "delist" ? payload.delist : invalid();
   if (typeof listing !== "object" || listing === null) invalid();
   const record = listing as Record<string, unknown>;
   if (

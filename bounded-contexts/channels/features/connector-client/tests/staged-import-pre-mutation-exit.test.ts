@@ -16,6 +16,7 @@ const busyBypass: Edit = ["!busy &&", ""];
 const stoppedBypass: Edit = ["!stopped &&", ""];
 const intentBypass: Edit = ['timing.state !== "intent" &&', ""];
 const fenceBypass: Edit = ["!readsOnly || !(await ports.fence())", "!readsOnly"];
+const boundBypass: Edit = ["!bound &&", ""];
 
 /** The real handle over a prepared journal unit; every save is checked against the existing transition law. */
 async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], providerOrigin = "http://127.0.0.1:9") {
@@ -71,10 +72,13 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
       signal,
     );
   const released = () => saves.filter((timing) => timing.state === "released");
+  const bind = () =>
+    guard.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, new AbortController().signal);
   return {
     f,
     guard,
     send,
+    bind,
     saves,
     hooks,
     released,
@@ -85,6 +89,21 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
 }
 
 describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", () => {
+  it("binds once, for the prepared batch only, and no write leaves before it", async () => {
+    const h = await handle(["read", "mutation", "mutation"]);
+    await h.send(0);
+    await expect(h.send(1)).rejects.toThrow("staged-import-authority-refused");
+    await expect(
+      h.guard.bind({ batchDigest: "e".repeat(64), csvHeader: [], members: [] }, new AbortController().signal),
+    ).rejects.toThrow("staged-import-authority-refused");
+    expect(h.guard.boundRunId()).toBeNull();
+    await h.bind();
+    expect(h.guard.boundRunId()).toBe(`tcgplayer-staged-${"d".repeat(64)}`);
+    await expect(h.bind()).rejects.toThrow("staged-import-authority-refused");
+    await h.send(1);
+    expect(h.f.starts).toEqual([60000, 120000]);
+  });
+
   it("refuses a dispatch whose provider origin is the platform origin", async () => {
     // The floor fixture's platform origin.
     await expect(handle(["read"], [], "https://synthetic.invalid")).rejects.toThrow("staged-import-authority-refused");
@@ -157,15 +176,19 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
       expect(f.starts).toEqual(sameEpoch ? [60000, 120000, 180000] : [60000, 121000, 181000]);
     }
   });
-  // The planned kinds and the counted actual writes each refuse on their own; only removing both releases.
+  // The planned kinds, the counted actual writes and the bound run each refuse on their own; only removing all
+  // three releases.
   it.each([
     ["none", [], false],
     ["plan", [releaseAfterMutation], false],
     ["writes", [writesBypass], false],
-    ["plan+writes", [releaseAfterMutation, writesBypass], true],
+    ["bound", [boundBypass], false],
+    ["plan+writes", [releaseAfterMutation, writesBypass], false],
+    ["plan+writes+bound", [releaseAfterMutation, writesBypass, boundBypass], true],
   ] as const)("after a started mutation it throws and latches; bypass=%s", async (_name, edits, bypass) => {
     const h = await handle(["read", "mutation", "mutation"], edits);
     await h.send(0);
+    await h.bind();
     await h.send(1);
     const refusal = h.guard.refuseBeforeMutation();
     if (bypass) await refusal;

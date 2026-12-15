@@ -31,7 +31,8 @@ async function fixture(durations = [1000, 1000]) {
   const failures = { report: false, overrun: false };
   const request = f.ports.request;
   f.ports.request = async (req) => {
-    if (req.url.endsWith("/report")) {
+    // A run bind shares the report route but is not a report.
+    if (req.url.endsWith("/report") && !Object.hasOwn(await req.clone().json(), "stagedRun")) {
       reports.push(await req.clone().text());
       if (failures.report) return new Response(null, { status: 500 });
     }
@@ -82,6 +83,7 @@ async function at(row: Row) {
     withExecutor(f, {
       dispatchOnce: async (_unit, _signal, _pull, stagedImport) => {
         await stagedImport!.send("synthetic-hop-0", hop());
+        await stagedImport!.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
         await stagedImport!.send("synthetic-hop-1", hop());
         throw new Error("synthetic-loss-after-mutation");
       },

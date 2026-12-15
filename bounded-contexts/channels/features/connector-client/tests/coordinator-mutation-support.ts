@@ -47,6 +47,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       Response,
       AbortSignal,
       TextEncoder,
+      TextDecoder,
       setTimeout,
       clearTimeout,
       crypto: globalThis.crypto,

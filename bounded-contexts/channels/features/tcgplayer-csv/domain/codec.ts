@@ -207,9 +207,10 @@ function decodeSnapshotRun(value: unknown): ChannelSyncRun {
   assertClosedRecord(value, legacy ? legacyRunKeys : runKeys, "channel sync run");
   if (Object.keys(value).length !== (legacy ? legacyRunKeys : runKeys).length)
     throw new Error("Channel Sync Run is not closed.");
-  const run = (
-    legacy ? { ...value, basisKind: "snapshot", basisDigest: null, stagedReadback: null } : value
-  ) as Record<keyof ChannelSyncRun, unknown>;
+  const run = (legacy ? { ...value, basisKind: "snapshot", basisDigest: null, stagedReadback: null } : value) as Record<
+    keyof ChannelSyncRun,
+    unknown
+  >;
   if (run.basisKind !== "snapshot" || run.basisDigest !== null || run.stagedReadback !== null)
     throw new Error("Composed Channel Sync Run basis is invalid.");
   assertBoundedText(run.basisSnapshotId, "basisSnapshotId");

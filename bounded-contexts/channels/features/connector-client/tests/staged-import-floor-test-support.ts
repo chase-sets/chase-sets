@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
 import type { ConnectorExecutor, ExecutorResult, OperationUnit } from "../domain/operation-protocol";
-import { stagedImportMembershipDigest } from "../domain/staged-import-dispatch";
+import { stagedImportBoundRunId, stagedImportMembershipDigest } from "../domain/staged-import-dispatch";
 import type { StagedImportCapturePlan } from "../domain/staged-import-fit";
 import { deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifecycle";
 import type { ChannelSyncRun } from "../../tcgplayer-csv/domain/contracts";
@@ -91,6 +91,7 @@ export async function floorFixture(
   const starts: number[] = [];
   const completions: number[] = [];
   const policyReads: string[] = [];
+  const binds: unknown[] = [];
   let revision = "b".repeat(64);
   let plan: StagedImportCapturePlan | null;
   const request = vi.fn(async (request: Request) => {
@@ -116,6 +117,13 @@ export async function floorFixture(
           revision,
         },
       });
+    }
+    if (url.pathname.endsWith("/report") && request.method === "POST") {
+      const body = await request.clone().json();
+      if (Object.hasOwn(body, "stagedRun")) {
+        binds.push(body);
+        return Response.json({});
+      }
     }
     if (url.origin === "http://127.0.0.1:9") {
       starts.push(monotonic);
@@ -156,14 +164,21 @@ export async function floorFixture(
   };
   const dispatch = vi.fn<ConnectorExecutor["dispatchOnce"]>(async (unit, _signal, _pull, stagedImport) => {
     if (!stagedImport) throw new Error("missing-guarded-port");
-    for (let i = 0; i < durations.length; i++)
+    for (let i = 0; i < durations.length; i++) {
+      // The server binds the run before the first write.
+      if (kinds[i] !== "read" && !kinds.slice(0, i).some((kind) => kind !== "read"))
+        await stagedImport.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
       await stagedImport.send(
         `synthetic-hop-${i}`,
         new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
           redirect: "error",
         }),
       );
-    return f.result(unit);
+    }
+    const result = f.result(unit);
+    return result.runSettlement
+      ? { ...result, runSettlement: { ...result.runSettlement, runId: stagedImportBoundRunId("d".repeat(64)) } }
+      : result;
   });
   const executor: ConnectorExecutor = {
     ...f.executor,
@@ -191,6 +206,7 @@ export async function floorFixture(
     starts,
     completions,
     policyReads,
+    binds,
     advance,
     setRevision: (value: string) => {
       revision = value;
