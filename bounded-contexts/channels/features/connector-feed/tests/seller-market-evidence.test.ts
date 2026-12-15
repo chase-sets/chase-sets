@@ -14,6 +14,10 @@ import {
   sellerMarketEvidenceLimits,
   sellerMarketEvidencePayload,
 } from "../domain/seller-market-evidence";
+import { sellerMarketEvidenceDataClasses } from "../domain/retention";
+import { connectorFeedSchemaSql } from "../read-model/schema";
+import { sellerMarketEvidenceRetentionSweeps } from "../read-model/retention-policy";
+import { tcgplayerOrdersSchemaSql } from "../../tcgplayer-orders/read-model/schema";
 import {
   evidenceBatch,
   evidencePosture,
@@ -28,6 +32,31 @@ const request = buildSellerMarketEvidenceRequest("4f0f6f1e-7c55-4b8e-9a51-0d6b3c
   posture: evidencePosture,
 });
 const refused = (code: ConnectorPairingError["code"]) => expect.objectContaining({ code });
+
+describe("seller market evidence data classes", () => {
+  it("declares every Channels store of seller market evidence and its seller link, and sweeps the windowed ones", () => {
+    const tables = [
+      ...`${connectorFeedSchemaSql}\n${tcgplayerOrdersSchemaSql}`.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g),
+    ]
+      .map((match) => match[1]!)
+      .filter((table) => /seller_market_evidence|seller_binding/.test(table));
+    expect(tables.sort()).toEqual(
+      sellerMarketEvidenceDataClasses
+        .map((entry) => entry.store)
+        .filter((store) => !store.startsWith("event:"))
+        .sort(),
+    );
+    for (const entry of sellerMarketEvidenceDataClasses) {
+      if (entry.retention !== "window") continue;
+      const sweep = sellerMarketEvidenceRetentionSweeps.find((candidate) => candidate.tableName === entry.store);
+      expect(sweep?.predicateSql).toContain(`candidate.${entry.clock} < CURRENT_TIMESTAMP`);
+      expect(sweep?.predicateSql).toContain(`secs => ${entry.windowSeconds}`);
+    }
+    for (const entry of sellerMarketEvidenceDataClasses)
+      if (entry.retention === "permanent-pseudonymous")
+        expect(entry.fields.join(",")).not.toMatch(/account|connection|user|seller/i);
+  });
+});
 
 describe("seller market evidence admission rules", () => {
   it("issues a secondary request in product order with the endpoint policy it will hold the answer to", () => {
@@ -85,18 +114,23 @@ describe("seller market evidence admission rules", () => {
       );
   });
 
-  it("reduces the batch to delivered asks and sales bound to the seller, connection and currency", () => {
+  it("reduces the batch to delivered asks and sales under the seller's pseudonym and currency", () => {
     const parsed = parseSellerMarketEvidenceBatch(evidenceSubmission(request), request, now);
+    const subject = "5d1c3a2b-0e4f-4a6b-8c7d-9e0f1a2b3c4d";
     const payload = sellerMarketEvidencePayload(
-      { accountId: "acc_seller", connectionId: "connection_seller" },
+      subject,
       request,
       { "101": "cat_evidence_a", "202": "cat_evidence_b" },
       parsed,
     );
+    // The event is permanent: only the declared fields persist, and none names the seller.
+    const declared = sellerMarketEvidenceDataClasses.find(
+      (entry) => entry.store === "event:channels.seller-market-evidence.admitted",
+    );
+    expect(Object.keys(payload).sort()).toEqual([...(declared as { fields: readonly string[] }).fields].sort());
     expect(payload).toMatchObject({
       requestId: request.requestId,
-      accountId: "acc_seller",
-      connectionId: "connection_seller",
+      subject,
       providerKey: "tcgplayer",
       currencyCode: "USD",
       issuedAt,
@@ -120,10 +154,10 @@ describe("seller market evidence admission rules", () => {
       shippingAmount: "0.99",
       soldAt: "2026-10-06T18:30:00.000Z",
     });
-    expect(JSON.stringify(payload)).not.toMatch(/seller(Key|Name)|credentials|cookie/i);
-    expect(() =>
-      sellerMarketEvidencePayload({ accountId: "acc", connectionId: "con" }, request, { "101": "cat" }, parsed),
-    ).toThrow(refused("invalid-request"));
+    expect(JSON.stringify(payload)).not.toMatch(/seller(Key|Name)|credentials|cookie|acc_|connection|usr_/i);
+    expect(() => sellerMarketEvidencePayload(subject, request, { "101": "cat" }, parsed)).toThrow(
+      refused("invalid-request"),
+    );
   });
   it("bounds every number before a fact can be appended", () => {
     const batch = (options: Parameters<typeof evidenceBatch>[1]) =>
@@ -134,7 +168,7 @@ describe("seller market evidence admission rules", () => {
       );
     const items = { "101": "cat_evidence_a", "202": "cat_evidence_b" };
     const reduce = (options: Parameters<typeof evidenceBatch>[1]) =>
-      sellerMarketEvidencePayload({ accountId: "acc", connectionId: "con" }, request, items, batch(options));
+      sellerMarketEvidencePayload("5d1c3a2b-0e4f-4a6b-8c7d-9e0f1a2b3c4d", request, items, batch(options));
     // Sale quantity: one row past Postgres integer would stop the projection for good.
     expect(sellerMarketEvidenceLimits.saleQuantity).toBe(100_000);
     for (const quantity of [0, sellerMarketEvidenceLimits.saleQuantity])

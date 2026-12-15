@@ -35,6 +35,7 @@ import { createForecastLedgerRuntime } from "../../features/forecast-ledger/api/
 import { pricingGoalDefinitions } from "../../features/repricing-policies/domain/domain";
 import type { CommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import type { ChannelConnectionIdentityReader } from "../../features/economics/domain/contracts";
+import type { SellerMarketEvidenceSubjectResolver } from "../../features/price-signals/integrations/channels/seller-market-evidence-projection";
 import { createEconomicsServices, type EconomicsServices } from "../../features/economics/api/services";
 import {
   createPricingEvaluationAuthority,
@@ -50,6 +51,8 @@ export type PricingHostPorts = Readonly<{
   pricingEvaluationConsumers?: readonly Readonly<{ identity: ConfigurationConsumer; pool: PgTransactionalPool }>[];
   commercialTermsResolver: CommercialTermsResolver;
   channelConnectionIdentityReader: ChannelConnectionIdentityReader;
+  /** Channels resolves seller market evidence pseudonyms; without it that projection refuses to run. */
+  sellerMarketEvidenceSubjects?: SellerMarketEvidenceSubjectResolver;
 }>;
 
 export type PricingServices = Readonly<{
@@ -76,6 +79,7 @@ export type PricingServices = Readonly<{
   bulkRepriceIngestion: ReturnType<typeof createBulkRepriceIngestionRuntime>;
   economics: EconomicsServices;
   projectors: readonly ProjectionHandlerSet[];
+  sellerMarketEvidenceSubjects?: SellerMarketEvidenceSubjectResolver;
   pool: PgTransactionalPool;
   db: PgQueryable;
 }>;
@@ -305,6 +309,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
       ...policies.projectors,
       ...forecastLedger.projectors,
     ],
+    ...(ports.sellerMarketEvidenceSubjects ? { sellerMarketEvidenceSubjects: ports.sellerMarketEvidenceSubjects } : {}),
     pool,
     db,
   };

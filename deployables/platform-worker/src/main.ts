@@ -263,6 +263,10 @@ const pricingHostPorts = createPricingHostPorts({
     const services = runtime?.services.channels;
     return isChannelsServices(services) ? services.connections : undefined;
   },
+  getSellerMarketEvidenceSubjects: () => {
+    const services = runtime?.services.channels;
+    return isChannelsServices(services) ? services.connectorFeed.resolveSellerMarketEvidenceSubject : undefined;
+  },
 });
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;
 const balanceCreditResolver = pools.settlement
@@ -559,7 +563,7 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
   : [];
 // A group that needs crash recovery, a revision change or an unfinished rebuild
 // is reset and replayed under its group lease: by the host itself when it
-// recovers the group (category), else in TypeScript. A failed native recovery
+// recovers the group (category and search), else in TypeScript. A failed native recovery
 // falls back to the TypeScript one; native passes resume once it is caught up.
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const typescript = createProjectionDispatchRecovery(dispatch, {

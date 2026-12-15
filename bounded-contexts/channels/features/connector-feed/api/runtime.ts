@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
 import { changeConnectorLivenessPairing } from "../read-model/liveness";
-import { withdrawSellerMarketEvidence } from "../read-model/seller-market-evidence";
+import { resolveSellerMarketEvidenceSubject, withdrawSellerMarketEvidence } from "../read-model/seller-market-evidence";
+import { sellerMarketEvidenceEventContext } from "../domain/seller-market-evidence";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import {
@@ -373,14 +374,15 @@ export function createConnectorFeedRuntime(
       await close(db, pairing);
     });
   }
-  // Seller market evidence is withdrawn in its own per-connection stream, inside the disconnect transaction.
-  async function withdrawEvidence(db: PgQueryable, scope: ConnectionQuery, context: EventStoreContext) {
+  // Seller market evidence is withdrawn in its own per-pseudonym stream, inside the disconnect
+  // transaction. Like the evidence itself, the permanent event names no seller.
+  async function withdrawEvidence(db: PgQueryable, scope: ConnectionQuery) {
     await withdrawSellerMarketEvidence(db, scope, now(), async (payload) => {
       await deps.eventStore.appendToStreamInTransaction(db, {
-        streamId: `channels.seller-market-evidence-withdrawn-${scope.connectionId}`,
+        streamId: `channels.seller-market-evidence-withdrawn-${payload.subject}`,
         expectedVersion: "no_stream",
         events: [{ eventType: "channels.seller-market-evidence.withdrawn", payload }],
-        context,
+        context: sellerMarketEvidenceEventContext,
         wakeSourceContextName: "channels",
       });
     });
@@ -407,7 +409,7 @@ export function createConnectorFeedRuntime(
           if (pairing) await close(db, pairing);
           if (state.status !== "disconnected") {
             await deps.disconnectEffect?.(db, state, remoteRevocation);
-            await withdrawEvidence(db, checked, context);
+            await withdrawEvidence(db, checked);
           }
           const newEvents = decideChannelConnection(state, { type: "DisconnectChannelConnection" });
           const storedEvents = newEvents.length
@@ -569,6 +571,8 @@ export function createConnectorFeedRuntime(
     revoke,
     register: (input: unknown) => oauth().register(input),
     resolveSeller: (request: Request) => oauth().resolveSeller(request),
+    /** The Pricing host port behind seller market evidence projection. */
+    resolveSellerMarketEvidenceSubject: (subject: string) => resolveSellerMarketEvidenceSubject(deps.db, subject),
   };
 }
 export type ConnectorFeedServices = ReturnType<typeof createConnectorFeedRuntime>;

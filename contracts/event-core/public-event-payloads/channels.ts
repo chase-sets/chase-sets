@@ -46,13 +46,14 @@ export type ChannelMarketEvidenceEndpointStatus = "observed" | "unavailable" | "
 /**
  * Market prices one seller's paired extension read from TCGplayer for that seller's
  * own pricing. The seller's own listings were removed before the other sellers were
- * numbered, and no seller identity is carried. Consumers must keep these rows scoped
- * to accountId and never add them to shared estimates.
+ * numbered. The event is permanent, so it carries no account, connection, user or
+ * TCGplayer seller identifier: `subject` is a random pseudonym Channels deletes on
+ * disconnect and account closure. Consumers resolve it through Channels when they
+ * project, keep the rows scoped to that account, and never add them to shared estimates.
  */
 export type ChannelSellerMarketEvidenceAdmittedPayload = Readonly<{
   requestId: string;
-  accountId: string;
-  connectionId: string;
+  subject: string;
   providerKey: "tcgplayer";
   currencyCode: string;
   issuedAt: string;
@@ -88,12 +89,12 @@ export type ChannelSellerMarketEvidenceAdmittedPayload = Readonly<{
   }>[];
 }>;
 /**
- * The seller disconnected the connection that admitted market evidence. Consumers
- * delete every row they projected from that connection's evidence for the account.
+ * The seller disconnected the connection whose evidence carried `subject`. Consumers
+ * delete every row they projected for that subject and ignore any of its evidence
+ * recorded at or before this event.
  */
 export type ChannelSellerMarketEvidenceWithdrawnPayload = Readonly<{
-  accountId: string;
-  connectionId: string;
+  subject: string;
   reason: "disconnected";
   withdrawnAt: string;
 }>;

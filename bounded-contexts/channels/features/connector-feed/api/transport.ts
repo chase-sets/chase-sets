@@ -1,5 +1,4 @@
 import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
-import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
@@ -23,6 +22,7 @@ import { assertTcgplayerOrderRecord } from "../../tcgplayer-orders/domain/contra
 import {
   assertSellerMarketEvidenceSubmission,
   isSellerMarketEvidenceSubmission,
+  sellerMarketEvidenceEventContext,
 } from "../domain/seller-market-evidence";
 import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
@@ -308,13 +308,7 @@ export function createConnectorTransport(
                   streamId: `channels.seller-market-evidence-${payload.requestId}`,
                   expectedVersion: "no_stream",
                   wakeSourceContextName: "channels",
-                  context: {
-                    tenantId: "tnt_channels_worker",
-                    audit: {
-                      performedByUserId: parseTypedId(grant.userId, "usr"),
-                      forAccountId: authority.accountId as never,
-                    },
-                  },
+                  context: sellerMarketEvidenceEventContext,
                   events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
                 });
               },

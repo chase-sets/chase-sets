@@ -499,6 +499,12 @@ export const contextManifest = {
         "Resolve account-qualified Channel Connection identity before provider selection for the channel-connection Economics scope.",
     },
     {
+      portName: "sellerMarketEvidenceSubjects",
+      providedBy: "channels",
+      purpose:
+        "Resolve the pseudonym in seller market evidence events to its seller; erased on disconnect and account closure, so replays project nothing.",
+    },
+    {
       portName: "pricingPredicateConsumerPool",
       providedBy: "composition root",
       purpose: "Route Pricing predicate invalidation to the original Marketplace request terminal.",

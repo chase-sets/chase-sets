@@ -7,6 +7,7 @@ import {
   type TcgplayerMarketObservationRequest,
 } from "@chase-sets/tcgplayer-market-observations";
 import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertClosedRecord } from "../../connections/domain/validation";
 import { ConnectorPairingError } from "./contracts";
 
@@ -20,6 +21,14 @@ export const sellerMarketEvidenceClockToleranceMs = 120_000;
 export const sellerMarketEvidenceRequestLifetimeMs = 15 * 60_000;
 /** An answered or expired request is kept this long after expiry, for lost-response retries and audit. */
 export const sellerMarketEvidenceRequestRetentionSeconds = 7 * 86_400;
+/**
+ * Evidence events are permanent, so they are recorded by the Channels worker identity
+ * rather than the seller's user and account. The payload carries only a pseudonym.
+ */
+export const sellerMarketEvidenceEventContext: EventStoreContext = {
+  tenantId: "tnt_channels_worker" as never,
+  audit: { performedByUserId: "usr_channels_worker" as never, forAccountId: "acc_channels_system" as never },
+};
 /**
  * Every number an admitted fact can carry, bounded before anything is appended. The
  * shared contract allows any safe integer; the seller's projection stores Postgres
@@ -194,15 +203,14 @@ export function parseSellerMarketEvidenceBatch(
 }
 
 export function sellerMarketEvidencePayload(
-  scope: Readonly<{ accountId: string; connectionId: string }>,
+  subject: string,
   request: TcgplayerMarketObservationRequest,
   catalogItems: Readonly<Record<string, string>>,
   batch: ParsedSellerMarketEvidenceBatch,
 ): ChannelSellerMarketEvidenceAdmittedPayload {
   return {
     requestId: request.requestId,
-    accountId: scope.accountId,
-    connectionId: scope.connectionId,
+    subject,
     providerKey: "tcgplayer",
     currencyCode: sellerMarketEvidenceCurrency,
     issuedAt: request.issuedAt,

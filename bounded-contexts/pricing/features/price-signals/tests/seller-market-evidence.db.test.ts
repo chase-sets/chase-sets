@@ -28,6 +28,11 @@ const window = {
   since: "2026-10-01T00:00:00.000Z",
   asOf: "2026-10-08T00:00:00.000Z",
 };
+/** Channels' link from each seller's pseudonym to the seller. Erasing one makes it resolve to no one. */
+const subjects = new Map<string, Readonly<{ accountId: string; connectionId: string }>>();
+const subjectOf = (accountId: string) => `subject_${accountId}`;
+const link = (accountId: string) =>
+  subjects.set(subjectOf(accountId), { accountId, connectionId: `connection_${accountId}` });
 
 function admitted(
   accountId: string,
@@ -38,8 +43,7 @@ function admitted(
 ): ChannelSellerMarketEvidenceAdmittedPayload {
   return {
     requestId,
-    accountId,
-    connectionId: `connection_${accountId}`,
+    subject: subjectOf(accountId),
     providerKey: "tcgplayer",
     currencyCode: "USD",
     issuedAt: capturedAt,
@@ -103,18 +107,36 @@ describeDb("seller-private market evidence", () => {
   beforeEach(async () => {
     await resetMultiContextTestSchemas({ pricing: pool });
     await pool.query(pricingModule.schemaSql);
+    subjects.clear();
+    link("acc_seller_a");
+    link("acc_seller_b");
   });
   afterAll(async () => closeMultiContextTestPools({ pricing: pool }));
   // A fixed projection clock, so the retention bound does not move under these fixtures.
   const handlers = () =>
-    buildPricingSellerMarketEvidenceProjectionHandlers(pool, () => new Date("2026-10-08T00:00:00.000Z"));
+    buildPricingSellerMarketEvidenceProjectionHandlers(
+      pool,
+      { resolve: async (subject) => subjects.get(subject) ?? null },
+      () => new Date("2026-10-08T00:00:00.000Z"),
+    );
+  // Evidence events are recorded by the Channels worker identity, never the seller's.
   const project = (
     payload: ChannelSellerMarketEvidenceAdmittedPayload,
     id = payload.requestId,
     recordedAt = "2026-10-07T12:00:00.000Z",
   ) =>
     handlers()["channels.seller-market-evidence.admitted"]!(
-      event("channels.seller-market-evidence.admitted", id, payload.accountId, payload, recordedAt),
+      event("channels.seller-market-evidence.admitted", id, "acc_channels_system", payload, recordedAt),
+    );
+  const withdraw = (accountId: string, recordedAt = "2026-10-07T13:00:00.000Z") =>
+    handlers()["channels.seller-market-evidence.withdrawn"]!(
+      event(
+        "channels.seller-market-evidence.withdrawn",
+        `withdrawn_${accountId}`,
+        "acc_channels_system",
+        { subject: subjectOf(accountId), reason: "disconnected", withdrawnAt: recordedAt },
+        recordedAt,
+      ),
     );
   const rows = async (accountId: string) =>
     Object.fromEntries(
@@ -260,29 +282,63 @@ describeDb("seller-private market evidence", () => {
     ]);
   });
 
-  it("refuses an event that names a different account than its audit", async () => {
-    const payload = admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", [], []);
+  it("projects nothing for a subject Channels no longer links to a seller, and never guesses one", async () => {
+    subjects.delete(subjectOf("acc_seller_a"));
+    await project(admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]));
+    expect(await rows("acc_seller_a")).toEqual(none);
+    // Without the Channels resolver the projection stops rather than dropping or misplacing evidence.
+    const unresolved = buildPricingSellerMarketEvidenceProjectionHandlers(pool, undefined, () => new Date(window.asOf));
     await expect(
-      handlers()["channels.seller-market-evidence.admitted"]!(
-        event("channels.seller-market-evidence.admitted", "req_a", "acc_seller_b", payload),
+      unresolved["channels.seller-market-evidence.admitted"]!(
+        event(
+          "channels.seller-market-evidence.admitted",
+          "req_b",
+          "acc_channels_system",
+          admitted("acc_seller_b", "req_b", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]),
+        ),
       ),
-    ).rejects.toThrow("must belong to the account it names");
+    ).rejects.toThrow("subject resolver");
+    expect(await rows("acc_seller_b")).toEqual(none);
   });
 
-  it("deletes a disconnected connection's rows and leaves every other connection's", async () => {
-    await project(admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]));
+  it("deletes a disconnected connection's rows and keeps them out when its admission is replayed", async () => {
+    const payload = admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]);
+    await project(payload);
     await project(admitted("acc_seller_b", "req_b", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]));
     expect(await rows("acc_seller_a")).toEqual(some);
-    await handlers()["channels.seller-market-evidence.withdrawn"]!(
-      event("channels.seller-market-evidence.withdrawn", "withdrawn_a", "acc_seller_a", {
-        accountId: "acc_seller_a",
-        connectionId: "connection_acc_seller_a",
-        reason: "disconnected",
-        withdrawnAt: "2026-10-07T13:00:00.000Z",
-      }),
-    );
+    await withdraw("acc_seller_a");
     expect(await rows("acc_seller_a")).toEqual(none);
     expect(await rows("acc_seller_b")).toEqual(some);
+    // A blocked stream retried after the withdrawal replays the original admission. The
+    // watermark keeps it out even before Channels' deletion of the subject is visible.
+    await project(payload);
+    expect(await rows("acc_seller_a")).toEqual(none);
+    // Once the subject is gone from Channels, it resolves to no one at all.
+    subjects.delete(subjectOf("acc_seller_a"));
+    await project(payload, "req_a", "2026-10-07T14:00:00.000Z");
+    expect(await rows("acc_seller_a")).toEqual(none);
+    expect(await rows("acc_seller_b")).toEqual(some);
+  });
+
+  it("sweeps a withdrawal once no evidence it shadows could still be projected", async () => {
+    await withdraw("acc_seller_a");
+    await withdraw("acc_seller_b");
+    await pool.query(
+      "UPDATE pricing_seller_market_subject_withdrawals SET withdrawn_through=now() - interval '182 days' WHERE subject=$1",
+      [subjectOf("acc_seller_a")],
+    );
+    await pool.query("UPDATE pricing_seller_market_subject_withdrawals SET withdrawn_through=now() WHERE subject=$1", [
+      subjectOf("acc_seller_b"),
+    ]);
+    const sweep = pricingSellerMarketEvidenceRetentionSweeps.find(
+      (candidate) => candidate.tableName === "pricing_seller_market_subject_withdrawals",
+    );
+    expect(await executeRetentionSweepBatch(pool, sweep!)).toBe(1);
+    expect(
+      (await pool.query("SELECT subject FROM pricing_seller_market_subject_withdrawals")).rows.map(
+        (row) => row.subject,
+      ),
+    ).toEqual([subjectOf("acc_seller_b")]);
   });
 
   it("deletes a closed account's rows and keeps them out when a rebuild sees the closure first", async () => {
@@ -299,13 +355,15 @@ describeDb("seller-private market evidence", () => {
     // Identity and Channels have separate checkpoints; a replayed admission from before the closure stays out.
     await project(payload);
     expect(await rows("acc_seller_a")).toEqual(none);
-    // Evidence admitted after a reactivation is the seller's again.
+    // Closure is terminal: evidence recorded after it never belongs to the account, even
+    // if Channels has not yet deleted the subject.
     await project(
       admitted("acc_seller_a", "req_a_later", "2026-10-07T14:00:00.000Z", [sale], ["5.00"]),
       "req_a_later",
       "2026-10-07T14:00:00.000Z",
     );
-    expect(await rows("acc_seller_a")).toEqual(some);
+    expect(await rows("acc_seller_a")).toEqual(none);
+    expect(await rows("acc_seller_b")).toEqual(some);
   });
 
   it("never projects evidence older than the retention window and sweeps rows that age out", async () => {
@@ -319,7 +377,9 @@ describeDb("seller-private market evidence", () => {
       "UPDATE pricing_seller_market_captures SET captured_at=now() - interval '181 days' WHERE request_id='req_a'",
     );
     await pool.query("UPDATE pricing_seller_market_captures SET captured_at=now() WHERE request_id='req_b'");
-    const [sweep] = pricingSellerMarketEvidenceRetentionSweeps;
+    const sweep = pricingSellerMarketEvidenceRetentionSweeps.find(
+      (candidate) => candidate.tableName === "pricing_seller_market_captures",
+    );
     expect(await executeRetentionSweepBatch(pool, sweep!)).toBe(1);
     // Sales and asks go with their capture.
     expect(await rows("acc_seller_a")).toEqual(none);

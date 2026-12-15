@@ -22399,6 +22399,15 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
         }
         ("POST", "") => {
             let sent: Value = serde_json::from_str(body).unwrap_or_default();
+            if sent["sourceKey"] == "ebay-csv"
+                && sent["csvText"].as_str().is_some_and(|text| text.contains("Certification Number"))
+            {
+                return Some(refusal(
+                    StatusCode::BAD_REQUEST,
+                    "ebay_import_conflict",
+                    "Rows 2 and 3 have the same grader and certificate number. Keep one row for this card.\nRows 4 and 5 share an eBay listing. Keep one row per item and variation, even across storage locations.",
+                ));
+            }
             if attempt.is_empty() || sent["csvText"].as_str().is_some_and(|t| t.contains("bad")) {
                 return Some(refusal(
                     StatusCode::BAD_REQUEST,
@@ -22489,6 +22498,7 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
     assert_eq!(paths, [format!("{IMPORT_BATCHES}?limit=25&offset=0")], "the 25 latest, nothing else of imports");
     let shown = text(&html);
     assert!(shown.contains("Recent imports"), "{shown}");
+    assert!(shown.contains("Use Item number and Variation details"), "{shown}");
     assert!(
         html.contains(r#"href="/account/inventory/imports/imb_1""#)
             && html.contains(r#"href="/account/inventory/imports/imb_done""#),
@@ -22661,6 +22671,26 @@ async fn a_new_import_is_sent_once_with_its_attempt_from_a_file_or_pasted_rows()
         body,
         json!({ "csvText": "sku,quantity\nB-2,1", "sourceKey": "native-csv", "quantityMode": "add", "defaultStorageLocationId": null })
     );
+}
+
+#[tokio::test]
+async fn an_ebay_import_conflict_points_to_the_rows_or_the_file_without_starting_a_job() {
+    let pilot = Pilot::new().await;
+    let attempt = new_attempt();
+    let csv = "Item number,Title,Professional Grader,Certification Number,Available quantity\n101,Charizard,PSA,00123456,1\n102,Charizard,PSA,00123456,1\n103,Pikachu,,,2\n103,Pikachu,,,2";
+    let fields = [("attempt", attempt.as_str()), ("sourceKey", "ebay-csv"), ("csvText", csv)];
+    let (status, _, html) = pilot.send(post_multipart(IMPORTS_SCREEN, "seller", &fields, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("Check your eBay rows before adding stock Rows 2 and 3 have the same grader"));
+    assert!(html.contains("<li>Rows 4 and 5 share an eBay listing."));
+    assert!(html.contains(r##"href="#import-rows""##) && html.contains(csv));
+    assert!(!html.contains("Resume an import"));
+    let fields = [("attempt", attempt.as_str()), ("sourceKey", "ebay-csv"), ("csvText", "not the chosen source")];
+    let (status, _, html) =
+        pilot.send(post_multipart(IMPORTS_SCREEN, "seller", &fields, &[("file", "cards.csv", "text/csv", csv.as_bytes())])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r##"href="#import-file""##) && html.contains("Choose corrected file"));
+    assert!(!html.contains("not the chosen source") && !html.contains("00123456"));
 }
 
 #[tokio::test]

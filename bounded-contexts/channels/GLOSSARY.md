@@ -241,11 +241,15 @@ the grant, so outstanding requests stay answerable; a replaced or revoked grant
 cannot answer them. The connection's **TCGplayer Seller Binding** is shared with
 the order history import: whichever reports first binds the connection to one
 connection-salted seller digest, and either path refuses another signed-in
-seller, recording the mismatch for the seller's status view. Channels publishes
-`channels.seller-market-evidence.admitted` for the seller's account only, and
-Pricing keeps it out of every shared estimate. Disconnect deletes the requests
-and binding and publishes `channels.seller-market-evidence.withdrawn`; account
-closure deletes them too.
+seller, recording the mismatch for the seller's status view; the binding is the
+only stored copy of that digest. Channels publishes
+`channels.seller-market-evidence.admitted` under a random per-connection
+**Seller Market Evidence Subject**, never the account, connection or user, and
+Pricing resolves the subject through Channels and keeps the rows out of every
+shared estimate. Disconnect deletes the requests, subject and binding and
+publishes `channels.seller-market-evidence.withdrawn` for the subject. Account
+closure is terminal: it deletes them all and the account is never issued or
+admitted evidence again.
 
 Requests are issued from the Connector's idle claim, never on a seller click.
 Once the seller grants TCGplayer read access (one browser prompt shared with
