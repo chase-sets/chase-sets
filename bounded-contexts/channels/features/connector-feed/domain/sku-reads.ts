@@ -20,6 +20,12 @@ export const skuReadCooldownMs = 10_000;
 export const skuReadMaxRetryAfterSeconds = 3_600;
 
 export type SkuReadWork = Readonly<{ skuId: string; productId: string; evidenceDigest: string; claim: number }>;
+/**
+ * One claim's work and its deadline, in server epoch milliseconds: the end of the SKUs' lease. The
+ * connector makes no provider request once the deadline is near, however late the claim arrived
+ * or however long it waited for its turn.
+ */
+export type SkuReadClaim = Readonly<{ expiresAt: number; items: readonly SkuReadWork[] }>;
 /** `incomplete` covers throttles, refusals, timeouts and anything else that is not an answer. */
 export type SkuReadOutcome = TcgplayerSkuObservation | Readonly<{ kind: "incomplete" }>;
 export type SkuReadResult = Readonly<{ skuId: string; evidenceDigest: string; claim: number; outcome: SkuReadOutcome }>;
@@ -90,6 +96,14 @@ export function parseSkuReadWork(value: unknown): readonly SkuReadWork[] {
   });
   if (new Set(work.map((item) => item.productId)).size !== 1) invalid();
   return work;
+}
+
+/** A claim as the connector receives it: its deadline and its work list. */
+export function parseSkuReadClaim(value: unknown): SkuReadClaim {
+  assertClosedRecord(value, ["expiresAt", "items"], "SKU read claim");
+  const { expiresAt } = value;
+  if (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt) || expiresAt < 1) invalid();
+  return { expiresAt, items: parseSkuReadWork(value.items) };
 }
 
 function outcome(value: unknown, skuId: string): SkuReadOutcome {

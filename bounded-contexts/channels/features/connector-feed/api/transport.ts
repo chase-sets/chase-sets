@@ -30,7 +30,7 @@ import {
   type ChannelSkuReadPort,
   type SkuListing,
   type SkuReadAdmission,
-  type SkuReadWork,
+  type SkuReadClaim,
 } from "../domain/sku-reads";
 import { consumeSkuReadClaims, issueSkuReadClaims, skuReadWindowClosed } from "../read-model/sku-read-claims";
 
@@ -90,7 +90,7 @@ export function createConnectorTransport(
     pairingId: string,
     identify: Identify,
     port: ChannelSkuReadPort,
-  ): Promise<"permission" | readonly SkuReadWork[] | null> {
+  ): Promise<"permission" | SkuReadClaim | null> {
     const scope = await deps.authority.withAuthority(
       { ...input, operation: "claim" },
       async (authority, db) => {
@@ -149,6 +149,8 @@ export function createConnectorTransport(
         async (authority, db) => {
           const asked = skuReadAuthority(authority, pairingId);
           if (!asked || asked.grantId !== scope.grantId || authority.accountId !== accountId) return false;
+          // Another poll from this pairing may have withdrawn read access while Inventory was claiming.
+          if (!(await pairingGrantsSkuReads(db, authority.connectionId, asked.pairingId))) return false;
           if (!(await activeTcgplayerConnection(db, authority))) return false;
           return issueSkuReadClaims(
             db,
@@ -161,7 +163,7 @@ export function createConnectorTransport(
         identify,
       );
       // Unissued work stays leased in Inventory and is claimed again after the lease.
-      return issued ? work : null;
+      return issued ? { expiresAt: leaseUntil.getTime(), items: work } : null;
     } catch {
       return null;
     }

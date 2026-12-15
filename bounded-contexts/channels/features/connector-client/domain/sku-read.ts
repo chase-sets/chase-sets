@@ -1,22 +1,27 @@
 import { tcgplayerSkuFactsFromProductDetail } from "@chase-sets/tcgplayer-market-observations/sku-facts";
-import type { SkuReadAdmission, SkuReadOutcome, SkuReadWork } from "../../connector-feed/domain/sku-reads";
+import type { SkuReadAdmission, SkuReadClaim, SkuReadOutcome } from "../../connector-feed/domain/sku-reads";
 
 type Ports = {
   /** Every provider request goes through this port, so the extension's request scheduler can pace it. */
   request(request: Request): Promise<Response>;
   permitted(): Promise<boolean>;
+  /** Server time now, in epoch milliseconds: the claim's server time plus monotonic time since it was asked for. */
+  now(): number;
 };
 const origin = "https://mp-search-api.tcgplayer.com/v2/product/";
 const maxDetailBytes = 4 * 1024 * 1024;
 /** The backoff reported when TCGplayer throttles the read without saying for how long. */
 const defaultThrottleSeconds = 60;
 const maxRetryAfterSeconds = 86_400;
+/** A read must be able to finish (its 10 s timeout, and some room to report) before the claim's deadline. */
+const deadlineMarginMs = 12_000;
 class Throttled extends Error {
   constructor(readonly retryAfterSeconds: number) {
     super("sku-read-throttled");
   }
 }
 class Unreadable extends Error {}
+class Expired extends Error {}
 
 /** TCGplayer's Retry-After, in whole seconds from now: delta seconds or an HTTP date. */
 export function retryAfterSeconds(value: string | null, now: number): number {
@@ -26,8 +31,12 @@ export function retryAfterSeconds(value: string | null, now: number): number {
   return Math.min(seconds, maxRetryAfterSeconds);
 }
 
-/** Reads one product's public detail without the seller's TCGplayer session. */
-async function readDetail(productId: string, ports: Ports, now: () => number): Promise<unknown> {
+/**
+ * Reads one product's public detail without the seller's TCGplayer session. The deadline is checked
+ * last, immediately before the request, so no wait before it can carry a stale claim to TCGplayer.
+ */
+async function readDetail(productId: string, expiresAt: number, ports: Ports): Promise<unknown> {
+  if (ports.now() + deadlineMarginMs >= expiresAt) throw new Expired();
   let response: Response;
   try {
     response = await ports.request(
@@ -42,7 +51,7 @@ async function readDetail(productId: string, ports: Ports, now: () => number): P
     throw new Error("sku-read-unavailable");
   }
   if (response.status === 429 || response.status === 503)
-    throw new Throttled(retryAfterSeconds(response.headers.get("retry-after"), now()));
+    throw new Throttled(retryAfterSeconds(response.headers.get("retry-after"), ports.now()));
   if (response.status !== 200 || response.redirected) throw new Error("sku-read-unavailable");
   if (!response.body || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? ""))
     throw new Unreadable();
@@ -72,21 +81,18 @@ async function readDetail(productId: string, ports: Ports, now: () => number): P
  * names exactly one product, so this makes at most one provider request and never waits itself:
  * the server spaces claims, and stretches the space to TCGplayer's Retry-After when it throttled
  * this read. Only the structured SKU entry counts: a detail for another product is unreadable, and
- * a throttle, refusal, lost permission or network failure is incomplete, never a guess. No response
- * body leaves this call; each result carries only the SKU's provider facts.
+ * a throttle, refusal, lost permission, an elapsed deadline or network failure is incomplete, never
+ * a guess. No response body leaves this call; each result carries only the SKU's provider facts.
  */
-export async function readSkus(
-  work: readonly SkuReadWork[],
-  ports: Ports,
-  now: () => number = Date.now,
-): Promise<SkuReadAdmission> {
+export async function readSkus(claim: SkuReadClaim, ports: Ports): Promise<SkuReadAdmission> {
+  const work = claim.items;
   const [productId] = new Set(work.map((item) => item.productId));
   let observe: (skuId: string) => SkuReadOutcome = () => ({ kind: "incomplete" });
   let throttled: number | null = null;
   if (productId !== undefined && work.every((item) => item.productId === productId)) {
     try {
       if (await ports.permitted()) {
-        const detail = await readDetail(productId, ports, now);
+        const detail = await readDetail(productId, claim.expiresAt, ports);
         const named =
           detail !== null && typeof detail === "object" && "productId" in detail ? String(detail.productId) : null;
         observe = (skuId) =>

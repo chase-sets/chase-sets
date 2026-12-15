@@ -10,13 +10,21 @@ import { createConnectorTransportRoutes } from "../api/transport-routes";
 import type { ConnectorTransportServices } from "../api/transport";
 import { ConnectorPairingError, type ConnectorAuthority } from "../domain/contracts";
 import { connectorPolicyDefaults, connectorTransportPolicy } from "../domain/policy";
-import { parseSkuReadResults, parseSkuReadWork, skuReadsPerClaim, type ChannelSkuReadPort } from "../domain/sku-reads";
+import {
+  parseSkuReadClaim,
+  parseSkuReadResults,
+  parseSkuReadWork,
+  skuReadsPerClaim,
+  type ChannelSkuReadPort,
+} from "../domain/sku-reads";
 import { assertConnectorClaim } from "../domain/transport";
 
 const digest = "d".repeat(64);
 const facts = { skuId: "7001", productId: "610001", condition: "Near Mint", printing: "Holofoil", language: "English" };
 const work = { skuId: "7001", productId: "610001", evidenceDigest: digest, claim: 3 };
 const result = { skuId: "7001", evidenceDigest: digest, claim: 3, outcome: { kind: "observed", facts } };
+/** The lease's end for work claimed at the harness's 12:00:00Z: the connector's deadline. */
+const expiresAt = Date.parse("2026-10-07T12:02:00Z");
 
 type HarnessOptions = Readonly<{
   paused?: boolean;
@@ -215,6 +223,14 @@ const row = (id: string, overrides: Record<string, string> = {}) => ({
 describe("connector SKU read contract", () => {
   it("accepts only closed, bounded work and results that name the SKU they answer", () => {
     expect(parseSkuReadWork([work])).toEqual([work]);
+    expect(parseSkuReadClaim({ expiresAt, items: [work] })).toEqual({ expiresAt, items: [work] });
+    for (const invalid of [
+      [work],
+      { items: [work] },
+      { expiresAt: "soon", items: [work] },
+      { expiresAt, items: [work], x: 1 },
+    ])
+      expect(() => parseSkuReadClaim(invalid)).toThrow();
     expect(parseSkuReadResults([result, { ...result, skuId: "7002", outcome: { kind: "incomplete" } }])).toHaveLength(
       2,
     );
@@ -272,14 +288,14 @@ describe("connector SKU reads", () => {
   });
 
   it("hands a granted connector one named product's SKUs, bound to its pairing and grant, and retries the rest later", async () => {
-    const h = harness();
+    const h = harness({ granted: true });
     h.port.claim.mockResolvedValueOnce([
       { skuId: "7001", productId: "610001", evidenceDigest: digest, claim: 3 },
       { skuId: "7002", productId: null, evidenceDigest: digest, claim: 4 },
       { skuId: "7003", productId: "620001", evidenceDigest: digest, claim: 5 },
     ]);
     const claimed = await h.services.claim(h.input, granted, h.identify, true);
-    expect(claimed).toMatchObject({ skuReads: [work] });
+    expect(claimed).toMatchObject({ skuReads: { expiresAt, items: [work] } });
     expect(h.port.claim).toHaveBeenCalledWith({ accountId: "acc_test", limit: skuReadsPerClaim, leaseSeconds: 120 });
     expect(h.port.record).toHaveBeenCalledWith({
       accountId: "acc_test",
@@ -289,6 +305,22 @@ describe("connector SKU reads", () => {
       ],
     });
     expect(h.issued).toMatchObject([{ pairingId: "pair_test", grantId: "grant_test", accountId: "acc_test", ...work }]);
+  });
+
+  it("issues nothing when the pairing's read access was withdrawn while Inventory was claiming", async () => {
+    const options = { granted: true };
+    const h = harness(options);
+    h.port.claim.mockImplementationOnce(async () => {
+      // A concurrent poll from the same pairing says it can no longer read SKUs.
+      options.granted = false;
+      return [{ ...work }];
+    });
+    expect(await h.services.claim(h.input, granted, h.identify, true)).not.toHaveProperty("skuReads");
+    expect(h.issued).toEqual([]);
+    await expect(h.services.ingest(h.input, ingestResults([result]), h.identify)).rejects.toMatchObject({
+      code: "authorization-refused",
+    });
+    expect(h.port.record).not.toHaveBeenCalled();
   });
 
   it("claims nothing while the connection's provider window is closed", async () => {
@@ -328,9 +360,13 @@ describe("connector SKU reads", () => {
         headers: { authorization: "Bearer sentinel-token", "content-type": "application/json" },
         body: JSON.stringify({ skuReads: "granted" }),
       });
-    services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, skuReads: [work] });
+    services.claim.mockResolvedValueOnce({
+      reservation: null,
+      pollWindowSeconds: 60,
+      skuReads: { expiresAt, items: [work] },
+    });
     const response = await post();
-    expect(JSON.parse(response.headers.get("X-Channel-Sku-Reads")!)).toEqual([work]);
+    expect(JSON.parse(response.headers.get("X-Channel-Sku-Reads")!)).toEqual({ expiresAt, items: [work] });
     expect(await response.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
     services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, skuReads: "permission" });
     const asked = await post();

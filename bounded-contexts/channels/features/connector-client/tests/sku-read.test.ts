@@ -14,7 +14,8 @@ const detail = {
   skus: [{ sku: 7001, condition: "Near Mint", variant: "Holofoil", language: "English", price: 9.99 }],
 };
 
-async function fixture(access: "required" | "granted", provider: (request: Request) => Response) {
+/** `deliveredAfterMs` holds the claim's reply that long after the server answered it. */
+async function fixture(access: "required" | "granted", provider: (request: Request) => Response, deliveredAfterMs = 0) {
   const f = await coordinatorFixture();
   const requests: Request[] = [];
   const wait = vi.fn(async () => {});
@@ -24,17 +25,20 @@ async function fixture(access: "required" | "granted", provider: (request: Reque
     wait,
     request: async (request) => {
       requests.push(request);
-      if (request.url.endsWith("/claim"))
+      if (request.url.endsWith("/claim")) {
+        const answeredAt = f.now();
+        f.setNow(answeredAt + deliveredAfterMs);
         return Response.json(
           { reservation: null, pollWindowSeconds: 60 },
           {
             headers: {
-              "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+              "X-Channel-Server-Time": new Date(answeredAt).toISOString(),
               "X-Channel-Sku-Reads-Access": "required",
-              "X-Channel-Sku-Reads": JSON.stringify(work),
+              "X-Channel-Sku-Reads": JSON.stringify({ expiresAt: answeredAt + 120_000, items: work }),
             },
           },
         );
+      }
       if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
       return provider(request);
     },
@@ -92,6 +96,17 @@ describe("paired SKU reads", () => {
     });
   });
 
+  it("never reads TCGplayer for a claim whose reply arrived after its deadline", async () => {
+    // Answered at t0 and delivered 181 s later: past the 120 s lease and the 180 s dispatch fence.
+    const { f, coordinator, requests } = await fixture("granted", () => Response.json(detail), 181_000);
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(requests.filter((request) => request.url.startsWith("https://mp-search-api.tcgplayer.com/"))).toEqual([]);
+    expect((await requests.at(-1)!.json()).results.map((result: { outcome: unknown }) => result.outcome)).toEqual([
+      { kind: "incomplete" },
+      { kind: "incomplete" },
+    ]);
+  });
+
   it("passes TCGplayer's Retry-After to the server with the unanswered SKUs", async () => {
     const { f, coordinator, requests } = await fixture(
       "granted",
@@ -113,9 +128,11 @@ describe("paired SKU reads", () => {
 
 describe("product reads", () => {
   const permitted = async () => true;
+  const now = () => Date.parse("2026-12-15T12:00:00Z");
+  const claim = (items: typeof work) => ({ expiresAt: now() + 120_000, items });
   it("reports a throttle's Retry-After and every unread SKU as incomplete", async () => {
     const request = vi.fn(async () => new Response(null, { status: 503, headers: { "retry-after": "30" } }));
-    const read = await readSkus(work, { request, permitted });
+    const read = await readSkus(claim(work), { request, permitted, now });
     expect(request).toHaveBeenCalledOnce();
     expect(read).toEqual({
       results: work.map(({ skuId, claim }) => ({
@@ -139,14 +156,34 @@ describe("product reads", () => {
   it("reads nothing once access is withdrawn or the work names more than one product", async () => {
     const none = vi.fn(async () => Response.json(detail));
     const kinds = async (items: typeof work, allowed = permitted) =>
-      (await readSkus(items, { request: none, permitted: allowed })).results.map((result) => result.outcome.kind);
+      (await readSkus(claim(items), { request: none, permitted: allowed, now })).results.map(
+        (result) => result.outcome.kind,
+      );
     expect(await kinds(work, async () => false)).toEqual(["incomplete", "incomplete"]);
     expect(await kinds([work[0]!, { ...work[1]!, productId: "620001" }])).toEqual(["incomplete", "incomplete"]);
     expect(none).not.toHaveBeenCalled();
   });
+  it("checks the deadline after any wait, immediately before the request", async () => {
+    const request = vi.fn(async () => Response.json(detail));
+    let clock = now();
+    // The permission check (or a scheduler turn) takes long enough to leave too little of the lease.
+    const waited = async () => {
+      clock += 109_000;
+      return true;
+    };
+    const read = await readSkus(claim(work), { request, permitted: waited, now: () => clock });
+    expect(request).not.toHaveBeenCalled();
+    expect(read.results.map((result) => result.outcome.kind)).toEqual(["incomplete", "incomplete"]);
+    clock = now();
+    const inTime = await readSkus(claim(work), { request, permitted, now: () => clock + 107_000 });
+    expect(request).toHaveBeenCalledOnce();
+    expect(inTime.results.map((result) => result.outcome.kind)).toEqual(["observed", "sku-absent"]);
+  });
   it("treats a failure as no answer, and a bad body or another product's detail as unreadable", async () => {
     const outcome = async (response: Response) =>
-      (await readSkus(work, { request: async () => response, permitted })).results.map((result) => result.outcome.kind);
+      (await readSkus(claim(work), { request: async () => response, permitted, now })).results.map(
+        (result) => result.outcome.kind,
+      );
     expect(await outcome(new Response(null, { status: 500 }))).toEqual(["incomplete", "incomplete"]);
     expect(await outcome(new Response("<html>", { headers: { "content-type": "text/html" } }))).toEqual([
       "unreadable",

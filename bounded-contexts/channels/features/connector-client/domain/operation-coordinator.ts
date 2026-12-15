@@ -6,7 +6,7 @@ import {
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { readSkus } from "./sku-read";
-import { parseSkuReadWork } from "../../connector-feed/domain/sku-reads";
+import { parseSkuReadClaim } from "../../connector-feed/domain/sku-reads";
 import {
   stagedHoldReasons,
   type ClaimedOperationReservation,
@@ -1139,10 +1139,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
             }
           }
           const skuHeader = response.headers.get("X-Channel-Sku-Reads");
-          if (skuReads === "granted" && skuHeader) {
+          if (skuReads === "granted" && skuHeader && time) {
             try {
-              const { results, retryAfterSeconds } = await readSkus(parseSkuReadWork(JSON.parse(skuHeader)), {
+              // Time since the claim was asked for counts against its deadline, so a late reply is not read.
+              const { results, retryAfterSeconds } = await readSkus(parseSkuReadClaim(JSON.parse(skuHeader)), {
                 request: ports.request,
+                now: () => Date.parse(time) + elapsed() - claimStarted,
                 permitted: async () =>
                   (await authority(input)) === "paired-idle" && (await ports.skuAccess?.()) === "granted",
               });
