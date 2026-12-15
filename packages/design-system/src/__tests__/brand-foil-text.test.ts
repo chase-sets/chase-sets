@@ -1,8 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { BrandFoilText } from "../brand/brand-foil-text";
 
 function repositoryRoot(): string {
   let candidate = process.cwd();
@@ -33,6 +31,7 @@ const chaseLogoStops = ["start", "mid", "end"] as const;
 const chaseLogoProperty = (stop: (typeof chaseLogoStops)[number]) => ["--chase-logo-", stop].join("");
 const chaseLogoVar = (stop: (typeof chaseLogoStops)[number]) => ["var(", chaseLogoProperty(stop), ")"].join("");
 
+// The Corten apps and the pilot E2E read this stylesheet rule; the React component is gone.
 describe("brand foil text recipe", () => {
   const utilities = utilitiesLayer(styles);
   const ruleBodies = utilities.match(/\.ds-brand-foil-text\s*\{[^}]*\}/g) ?? [];
@@ -64,19 +63,5 @@ describe("brand foil text recipe", () => {
     for (const stop of chaseLogoStops) {
       expect((styles.match(new RegExp(`${chaseLogoProperty(stop)}:`, "g")) ?? []).length).toBeGreaterThanOrEqual(3);
     }
-  });
-
-  it("renders one span carrying only the ds-brand-foil-text class, no inline style, and no logo", () => {
-    const { container } = render(<BrandFoilText>marketplace</BrandFoilText>);
-    const span = container.querySelector("span");
-    if (!span) {
-      throw new Error("Expected BrandFoilText to render a span.");
-    }
-    expect(container.querySelectorAll("span")).toHaveLength(1);
-    expect(span.className).toBe("ds-brand-foil-text");
-    expect(span.getAttribute("style")).toBeNull();
-    expect(span.getAttribute("role")).toBeNull();
-    expect(span.textContent).toBe("marketplace");
-    expect(container.querySelector("svg")).toBeNull();
   });
 });
