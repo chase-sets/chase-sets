@@ -185,6 +185,13 @@ fn recovery_resets_replays_or_refuses_like_the_incumbent() {
         ),
         Step::Refuse
     );
+    // A new database: no build has bootstrapped the group, so its first rebuild starts.
+    let fresh = GroupState {
+        generation: None,
+        revision: None,
+    };
+    assert_eq!(decide(2, &fresh, false), Step::Reset);
+    assert_eq!(decide(2, &fresh, true), Step::Reset);
     assert_eq!(decide(u32::MAX, &healthy, false), Step::Refuse);
 }
 
