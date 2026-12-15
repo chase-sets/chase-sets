@@ -9,7 +9,10 @@ import {
 } from "../../market-estimates/read-model/demand-curve-queries";
 import type { CreateRepricingPolicyCommand, RepricingRule } from "../../repricing-policies/domain/domain";
 import { sha256 } from "../../repricing-policies/domain/portfolio/portfolio";
-import type { ShippingBaskets } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
+import {
+  usesShippingThreshold,
+  type ShippingBaskets,
+} from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import { candidateAssignmentSql } from "../../repricing-policies/read-model/schema";
 import type { RepricingListingEconomics } from "../domain/evaluate";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
@@ -387,7 +390,7 @@ async function readGoalInputs(
     if (round.listings.some((listing) => readsDemandCurve(listing.rules))) round.demandCurve = curve;
   }
   const readsBaskets = (listing: RepricingRoundListing) =>
-    listing.rules.some((rule) => rule.directive.guardrails?.some((guard) => guard.kind === "shipping-threshold-snap"));
+    listing.rules.some((rule) => rule.directive.guardrails?.some(usesShippingThreshold));
   const sellers = new Set(
     Array.from(rounds.values()).flatMap((round) =>
       round.listings.filter(readsBaskets).map((listing) => listing.sellerAccountId),

@@ -34,7 +34,7 @@ fn binds_the_registered_manifest_and_checkpoint() {
         REPLAY.rebuilding_generation_sql().unwrap(),
         "SELECT g.rebuilding_generation FROM event_projection_group_generations g WHERE g.target_context_name='discovery' AND g.projection_name='discovery-category-projection' AND g.state='rebuilding' AND g.target_projection_revision=1 AND g.started_at=$1::text::timestamptz FOR SHARE OF g"
     );
-    // Recovery rebuilds this group by replay alone (Projection::REPLAY_ONLY_RECOVERY).
+    // Recovery rebuilds this group by replay alone (Projection::RESET is ReplayOnly).
     let group = manifest["projectionGroups"]
         .as_array()
         .unwrap()

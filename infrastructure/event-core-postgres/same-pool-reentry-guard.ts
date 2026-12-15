@@ -45,9 +45,6 @@ export type SamePoolReentryAllowance = Readonly<{
 const reentryIssue = "https://github.com/chase-sets/chase-sets/issues/12536";
 const listingRuntime = "bounded-contexts/marketplace/features/listings/api/runtime.ts";
 const draftConsumer = "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer.ts";
-const catalogSync =
-  "bounded-contexts/catalog/features/source-observations/api/source-observation-catalog-sync-run-runtime.ts";
-const durableJobs = "infrastructure/platform-runtime/durable-job-store.ts";
 
 /**
  * Accepted same-pool checkouts. Production entries name the exact call path; test entries name the test file and,
@@ -89,27 +86,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
     ],
     reason:
       "Known production reentry: inventory draft delivery reads evidence policy and global listing history through the Marketplace pool (size 3).",
-    issue: reentryIssue,
-  })),
-  ...[
-    { path: catalogSync, function: "findReusableCatalogSyncRun" },
-    { path: durableJobs, function: "enqueue" },
-    { path: durableJobs, function: "get" },
-    { path: catalogSync, function: "resolveCatalogScopeSyncFastForwardJobId" },
-    {
-      path: "bounded-contexts/catalog/features/source-observations/api/source-observation-integration-job-runtime.ts",
-      function: "enqueueSetNames",
-    },
-    { path: catalogSync, function: "completeCatalogSyncRunFanout" },
-    {
-      path: "bounded-contexts/catalog/features/scope-sync-state/read-model/queries.ts",
-      function: "upsertCatalogScopeSyncUnitState",
-    },
-  ].map((site) => ({
-    sites: [{ path: catalogSync, function: "fanout" }, site],
-    reason:
-      "Known production reentry: browser sync holds the per-request Catalog advisory transaction across sequential " +
-      "job and scope-state checkouts. Four concurrent requests can exhaust production's four backends (staging: six).",
     issue: reentryIssue,
   })),
   {
