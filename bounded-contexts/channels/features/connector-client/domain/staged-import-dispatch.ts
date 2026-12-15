@@ -238,6 +238,9 @@ export async function prepareStagedImportDispatch(
 ) {
   const plan = decodeStagedImportCapturePlan(ports.preparation?.plan);
   const providerOrigin = stagedImportSendOrigin(ports.providerOrigin);
+  // The platform carries the bearer token; a provider send may never address it.
+  if (providerOrigin === new URL(ports.platformOrigin).origin)
+    throw new StagedImportDispatchError("staged-import-authority-refused");
   const unit = ports.unit;
   if (
     plan.connectionId !== unit.reservation.connectionId ||

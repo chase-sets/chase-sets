@@ -18,7 +18,7 @@ const intentBypass: Edit = ['timing.state !== "intent" &&', ""];
 const fenceBypass: Edit = ["!readsOnly || !(await ports.fence())", "!readsOnly"];
 
 /** The real handle over a prepared journal unit; every save is checked against the existing transition law. */
-async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
+async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], providerOrigin = "http://127.0.0.1:9") {
   const f = await floorFixture(
     kinds.map(() => 1000),
     kinds,
@@ -41,7 +41,7 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
     dispatchDeadlineMs: 600000,
     epoch: "synthetic-epoch",
     platformOrigin: f.ports.platformOrigin,
-    providerOrigin: "http://127.0.0.1:9",
+    providerOrigin,
     accessToken: "SYNTHETIC",
     monotonic: f.ports.clock.monotonic,
     wait: async (ms) => {
@@ -85,6 +85,25 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
 }
 
 describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", () => {
+  it("refuses a dispatch whose provider origin is the platform origin", async () => {
+    // The floor fixture's platform origin.
+    await expect(handle(["read"], [], "https://synthetic.invalid")).rejects.toThrow("staged-import-authority-refused");
+  });
+
+  it.each([
+    ["a staged executor without a provider origin", { providerOrigin: undefined }],
+    ["a staged executor addressing the platform origin", { providerOrigin: "https://synthetic.invalid" }],
+    ["a staged executor on a non-default https port", { providerOrigin: "https://synthetic-provider.invalid:8443" }],
+    ["a provider origin on a non-staged executor", { providerRequests: undefined }],
+  ] as const)("refuses %s at registration", async (_label, change) => {
+    const f = await floorFixture([1000], ["read"]);
+    expect(f.ports.platformOrigin).toBe("https://synthetic.invalid");
+    expect(() =>
+      createConnectorOperationCoordinator({ ...f.ports, executors: [{ ...f.executor, ...change }] }),
+    ).toThrow("protocol-violation");
+    expect(() => createConnectorOperationCoordinator({ ...f.ports, executors: [f.executor] })).not.toThrow();
+  });
+
   it.each([
     [["read", "mutation", "mutation"], 1],
     [["read", "read", "mutation"], 2],

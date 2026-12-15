@@ -18,6 +18,7 @@ import { createLiveExportExecution, liveExportOutcome } from "./live-export-exec
 import {
   assertStagedImportTimingTransition,
   prepareStagedImportDispatch,
+  stagedImportSendOrigin,
   type StagedImportTiming,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
@@ -122,6 +123,13 @@ function runlessStagedHold(result: ExecutorResult): StagedHold {
 }
 
 export function createConnectorOperationCoordinator(ports: Ports) {
+  const stagedProviderOriginAdmitted = (providerOrigin: string) => {
+    try {
+      return stagedImportSendOrigin(providerOrigin) !== new URL(ports.platformOrigin).origin;
+    } catch {
+      return false;
+    }
+  };
   const historyCache: HistoryCache = {};
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
@@ -143,7 +151,10 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           executor.accepts[0]?.[0] !== "tcgplayer-order-pull" ||
           executor.providerRequests)) ||
       (executor.providerRequests !== undefined &&
-        (executor.providerRequests !== "tcgplayer-staged-import" || executor.unit !== "reservation"))
+        (executor.providerRequests !== "tcgplayer-staged-import" || executor.unit !== "reservation")) ||
+      // A staged executor declares its provider origin at registration; no other executor declares one.
+      (executor.providerRequests === "tcgplayer-staged-import") !== (executor.providerOrigin !== undefined) ||
+      (executor.providerOrigin !== undefined && !stagedProviderOriginAdmitted(executor.providerOrigin))
     )
       refuse();
     for (const pair of executor.accepts) {

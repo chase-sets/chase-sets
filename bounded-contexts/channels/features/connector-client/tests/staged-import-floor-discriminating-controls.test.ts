@@ -7,7 +7,6 @@ import * as policy from "../../connector-feed/domain/staged-import-dispatch-poli
 import * as validation from "../../outbound-sync/domain/validation";
 import * as records from "../domain/extension-records";
 import * as codec from "../domain/operation-codec";
-import * as qualification from "../domain/tcgplayer-staged-import-qualification";
 import { evaluate } from "./coordinator-mutation-support";
 import { floorFixture } from "./staged-import-floor-test-support";
 
@@ -18,7 +17,6 @@ function mutant(before: string, after: string): typeof dispatch.prepareStagedImp
     "../../outbound-sync/domain/validation": validation,
     "./extension-records": records,
     "./operation-codec": codec,
-    "./tcgplayer-staged-import-qualification": qualification,
     "./staged-import-fit": fit,
     "../../connector-feed/domain/staged-import-dispatch-policy": policy,
   });
