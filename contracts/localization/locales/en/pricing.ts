@@ -709,6 +709,31 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.column.result": "Result",
   "pricing.features.repricingPolicies.ui.activity.column.anchor": "Anchor",
   "pricing.features.repricingPolicies.ui.activity.column.price": "Price",
+  "pricing.features.repricingPolicies.ui.activity.shipping_gain":
+    "Estimated {gain} more after shipping, just under your {threshold} threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_small":
+    "Earns slightly more after shipping, just under your {threshold} threshold.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.title": "Pricing near a shipping threshold",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.enabled":
+    "Price one cent below this threshold when it earns more",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.hint":
+    "Uses your past orders and sales forecasts. Your price limits still apply.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.threshold": "Shipping threshold",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.below": "Your net shipping cost below it",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.above": "Your net shipping cost at or above it",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.costs":
+    "Enter postage minus the shipping payment you keep. Use 0 if the buyer covers it.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.multiple":
+    "Your existing shipping bands stay saved when you turn this off.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.save": "Save shipping terms",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.invalid":
+    "Check your shipping threshold and both costs. Use amounts with up to two decimal places.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.stale":
+    "Your pricing settings changed. Review the latest terms and try again.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.none":
+    "Add a shipping threshold to compare prices automatically.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.on": "On",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.off": "Off",
   "pricing.features.repricingPolicies.ui.activity.column.clamps": "Limits applied",
   "pricing.features.repricingPolicies.ui.activity.column.evaluated": "Evaluated",
   "pricing.features.repricingPolicies.ui.activity.price.change": "{current} → {target}",

@@ -81,6 +81,20 @@ fn money(t: RepricingMsg, amount: &str, currency: Option<&str>) -> String {
     }
 }
 
+fn shipping_benefit(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&str>) -> Option<String> {
+    let benefit = trace.shipping_benefit.as_ref()?;
+    let threshold = money(t, &benefit.threshold, currency);
+    Some(match &benefit.estimated_gain {
+        Some(gain) => t
+            .activity_shipping_gain(crate::text::repricing_msg::ActivityShippingGain {
+                gain: &money(t, gain, currency),
+                threshold: &threshold,
+            })
+            .to_string(),
+        None => t.activity_shipping_small(&threshold).to_string(),
+    })
+}
+
 /// A policy's status badge: an active policy reads Paused by halt while the halt is engaged
 /// (`repricingStatusBadge`).
 fn status(t: RepricingMsg, status: &str, halted: bool) -> (&'static str, &'static str) {
@@ -1054,6 +1068,9 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                                     <td data-label={t.editor_anchor()}>{anchor(t, trace)}</td>
                                     <td class={Number} data-label={t.editor_preview_price()}>
                                         {money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
+                                        if let Some(reason) = shipping_benefit(t, trace, rule_currency(run, trace.rule_index)) {
+                                            <span class={Hint}>{reason}</span>
+                                        }
                                     </td>
                                     <td data-label={t.editor_preview_clamps()}>{clamps(t, trace)}</td>
                                 </tr>
@@ -1455,6 +1472,77 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                 </div>
                             }
                         </dl>
+                        if let Some(terms) = policy.shipping_terms.iter().find(|terms| terms.rule_index == index) {
+                            <details class={Shipping}>
+                                <summary>
+                                    {t.detail_shipping_title()}
+                                    " · "
+                                    {if !terms.multiple && terms.threshold.as_deref().is_none_or(str::is_empty) {
+                                        t.detail_shipping_none()
+                                    } else if terms.enabled { t.detail_shipping_on() } else { t.detail_shipping_off() }}
+                                </summary>
+                                <p class={Muted}>{t.detail_shipping_hint()}</p>
+                                if screen.manage && deletable {
+                                    <form class={Tight} method="post" action={&here} data-patch>
+                                        {SubmitKey::field(f.attempt)}
+                                        <input type="hidden" name={f.intent} value="shipping-terms">
+                                        <input type="hidden" name={f.shipping_revision} value={terms.revision.to_string()}>
+                                        <input type="hidden" name={f.shipping_rule} value={index.to_string()}>
+                                        <label class={Check}>
+                                            <input type="checkbox" name={f.shipping_enabled} value="yes" checked={terms.enabled}>
+                                            <span>{t.detail_shipping_enabled()}</span>
+                                        </label>
+                                        if terms.multiple {
+                                            <p class={Hint}>{t.detail_shipping_multiple()}</p>
+                                        } else {
+                                            <div class={ShippingAmounts}>
+                                                <label class={Field}>
+                                                    <span>{t.detail_shipping_threshold()}" ("{&terms.currency_code}")"</span>
+                                                    <input
+                                                        class={Input}
+                                                        name={f.threshold}
+                                                        type="number"
+                                                        min="0.02"
+                                                        step="0.01"
+                                                        inputmode="decimal"
+                                                        value={terms.threshold.as_deref().unwrap_or_default()}
+                                                        required
+                                                    >
+                                                </label>
+                                                <label class={Field}>
+                                                    <span>{t.detail_shipping_below()}</span>
+                                                    <input
+                                                        class={Input}
+                                                        name={f.cost_below}
+                                                        type="number"
+                                                        step="0.01"
+                                                        inputmode="decimal"
+                                                        value={terms.cost_below.as_deref().unwrap_or_default()}
+                                                        required
+                                                    >
+                                                </label>
+                                                <label class={Field}>
+                                                    <span>{t.detail_shipping_above()}</span>
+                                                    <input
+                                                        class={Input}
+                                                        name={f.cost_above}
+                                                        type="number"
+                                                        step="0.01"
+                                                        inputmode="decimal"
+                                                        value={terms.cost_above.as_deref().unwrap_or_default()}
+                                                        required
+                                                    >
+                                                </label>
+                                            </div>
+                                            <p class={Hint}>{t.detail_shipping_costs()}</p>
+                                        }
+                                        <div class={Row}>
+                                            <button class={Button} type="submit">{t.detail_shipping_save()}</button>
+                                        </div>
+                                    </form>
+                                }
+                            </details>
+                        }
                     </li>
                 }
             </ol>
@@ -1571,6 +1659,9 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                                 <td data-label={t.activity_column_anchor()}>{anchor(t, &row.trace)}</td>
                                 <td class={Number} data-label={t.activity_column_price()}>
                                     {price(t, &row.trace, currency(row.trace.rule_index))}
+                                    if let Some(reason) = shipping_benefit(t, &row.trace, currency(row.trace.rule_index)) {
+                                        <span class={Hint}>{reason}</span>
+                                    }
                                 </td>
                                 <td data-label={t.activity_column_clamps()}>{clamps(t, &row.trace)}</td>
                                 <td data-label={t.activity_column_evaluated()}>{when(t, &row.evaluated_at)}</td>

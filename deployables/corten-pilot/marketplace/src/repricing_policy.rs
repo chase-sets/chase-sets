@@ -121,6 +121,12 @@ impl Place {
 #[serde(rename_all = "camelCase", default)]
 pub struct PolicyForm {
     pub intent: String,
+    pub shipping_revision: Option<u64>,
+    pub shipping_rule: Option<usize>,
+    pub shipping_enabled: Option<String>,
+    pub threshold: Option<String>,
+    pub cost_below: Option<String>,
+    pub cost_above: Option<String>,
     /// The write's attempt, drawn with the form (Pricing's `Idempotency-Key`).
     pub attempt: Option<SubmitKey>,
     /// The list's Pause or Resume: the policy it is for.
@@ -452,6 +458,9 @@ pub struct PolicyScreen {
     pub editor: Option<ReviseEditor>,
 }
 
+#[derive(Id)]
+struct PolicyContentId;
+
 /// The page at `place`, with what a write was refused for, or its request Pricing did not install.
 #[allow(clippy::too_many_arguments)]
 async fn render(
@@ -545,13 +554,21 @@ async fn render(
         manage,
         editor,
     };
+    let content = html! {
+        <div id={PolicyContentId}>
+            <views::RepricingPolicyPage t={t} p={req.t()} screen={&screen} />
+        </div>
+    };
+    if let Some(script) = req.action() {
+        return script.patch_with_status(status, content);
+    }
     let head = html! {
         <meta name="description" content={t.route_meta_description()}>
         <meta name="robots" content="noindex">
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_policy_meta_title()} head={head}>
-            <views::RepricingPolicyPage t={t} p={req.t()} screen={&screen} />
+            {content}
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -601,6 +618,50 @@ pub(crate) async fn write(
         place: Place { after_write: receipt.map(Receipt::param), ..Place::default() },
     };
     let answered = match form.intent.as_str() {
+        "shipping-terms" => {
+            let mut body = json!({
+                "revision": form.shipping_revision,
+                "ruleIndex": form.shipping_rule,
+                "enabled": form.shipping_enabled.as_deref() == Some("yes"),
+            });
+            if form.threshold.is_some() || form.cost_below.is_some() || form.cost_above.is_some() {
+                body["threshold"] = json!(form.threshold);
+                body["costBelow"] = json!(form.cost_below);
+                body["costAbove"] = json!(form.cost_above);
+            }
+            match caller.save_shipping_terms(attempt, &id, &body).await {
+                Ok(Configured { receipt, after }) if receipt.applied() => {
+                    POLICY.navigated(after.as_ref(), None);
+                    let here = here(after.as_ref());
+                    if req.action().is_some() {
+                        return render(&req, &viewer, &config, &headers, &id, &here.place, None, None, None, StatusCode::OK)
+                            .await;
+                    }
+                    return req.redirect(&here);
+                }
+                Err(refusal) if matches!(refusal.error.status(), Some(StatusCode::BAD_REQUEST | StatusCode::CONFLICT)) => {
+                    let reason = if refusal.error.status() == Some(StatusCode::CONFLICT) {
+                        t.detail_shipping_stale()
+                    } else {
+                        t.detail_shipping_invalid()
+                    };
+                    return render(
+                        &req,
+                        &viewer,
+                        &config,
+                        &headers,
+                        &id,
+                        &Place::default(),
+                        Some(vec![reason.to_owned()]),
+                        None,
+                        None,
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                    )
+                    .await;
+                }
+                answered => answered,
+            }
+        }
         intent @ ("pause-policy" | "resume-policy" | "delete-policy") => {
             let change = intent.trim_end_matches("-policy");
             match caller.repricing_lifecycle(attempt, &id, change).await {

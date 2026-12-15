@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { resolvedGoalEconomics } from "../../repricing-policies/tests/fixtures/goal-economics";
 import type { RepricingRuleDirective } from "../../repricing-policies/domain/domain";
 import { validateRepricingDryRunBody } from "../api/dry-run";
+import { withShippingBenefit } from "../api/shipping-benefit";
 import { evaluateRepricingListing, type RepricingMarketInputSnapshot } from "../domain/evaluate";
-import { traceFromEvaluation } from "../domain/round";
+import { readsDemandCurve, traceFromEvaluation } from "../domain/round";
 import { dryRunBody } from "./dry-run-fixture";
 import {
   freshUntil,
@@ -71,6 +72,30 @@ const evaluate = (
   );
 
 describe("seller shipping thresholds", () => {
+  it("uses entered terms by default, but never calculates a benefit after opt-out", () => {
+    const trace = traceFromEvaluation(evaluate("6.10"), "changed", null);
+    expect(withShippingBenefit(trace)).toMatchObject({
+      shippingBenefit: { threshold: "6.00", estimatedGain: "0.89" },
+    });
+    const guardrails = [{ ...settings, enabled: false }];
+    const disabled = evaluate("6.10", {}, { guardrails });
+    expect(readsDemandCurve([{ conditions: [], directive: directive({ guardrails }) }])).toBe(false);
+    expect(disabled.targetPriceAmount).toBe("6.10");
+    expect(disabled.shippingThresholdSnap).toBeUndefined();
+    expect(withShippingBenefit(traceFromEvaluation(disabled, "changed", null))).not.toHaveProperty("shippingBenefit");
+  });
+  it("shows the saving on a held matching price, never on an unapplied target or a losing price", () => {
+    const trace = traceFromEvaluation(evaluate("6.10"), "skipped", "within-tolerance");
+    const held = { ...trace, currentPriceAmount: "5.99" };
+    expect(withShippingBenefit(held)).toHaveProperty("shippingBenefit");
+    for (const other of [
+      { ...trace, currentPriceAmount: "6.00" },
+      { ...held, skipReason: "budget-exhausted" as const },
+      { ...held, targetPriceAmount: "6.11" },
+      traceFromEvaluation(evaluate("6.10", { shippingBaskets: baskets(2) }), "changed", null),
+    ])
+      expect(withShippingBenefit(other)).not.toHaveProperty("shippingBenefit");
+  });
   it.each(["6.00", "6.01", "6.60"])(
     "compares the exact cent below at %s and retains versions on the recorded outcome",
     (amount) => {

@@ -15386,13 +15386,19 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
             if query.contains("filter=command-error") {
                 refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "Try later.")
             } else if query.contains("after=lst_2") {
-                page(vec![row("lst_3", "changed", Value::Null, 0)], Value::Null)
+                let mut priced = row("lst_3", "changed", Value::Null, 0);
+                priced["trace"]["currentPriceAmount"] = json!("5.10");
+                priced["trace"]["targetPriceAmount"] = json!("4.99");
+                priced["trace"]["clamps"] = json!({});
+                priced["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.42"});
+                page(vec![priced], Value::Null)
             } else if query.contains("filter=floor-binding") {
                 page(vec![row("lst_1", "changed", Value::Null, 0)], Value::Null)
             } else {
                 page(vec![row("lst_1", "changed", Value::Null, 0), row("lst_2", "skipped", json!("budget-exhausted"), 3)], json!("lst_2"))
             }
         }
+        ("POST", "/pol_1/shipping-terms") => configured(headers, StatusCode::OK, "42", json!({ "policyId": "pol_1" })),
         ("POST", "/pol_1/pause") => configured(headers, StatusCode::OK, "42", json!({ "policyId": "pol_1" })),
         ("POST", "/pol_1/delete") => configured(headers, StatusCode::OK, "44", json!({ "policyId": "pol_1" })),
         ("POST", "/pol_2/resume") => configured(headers, StatusCode::OK, "43", json!({ "policyId": "pol_2" })),
@@ -15412,6 +15418,8 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
 /// setting the pilot has no words for, the default with a pricing goal.
 fn repricing_policy_stand() -> Value {
     json!({
+        "shippingTerms": [{"revision":1,"ruleIndex":0,"enabled":true,"multiple":false,
+            "currencyCode":"USD","threshold":"5.00","costBelow":"0.00","costAbove":"0.53"}],
         "policyId": "pol_1", "accountId": "acct_1", "name": "Track", "scope": { "kind": "all-listings" },
         "excludedListingIds": ["lst_8", "lst_9"], "maxChangesPerDay": 250, "status": "active",
         "createdAt": "2026-10-20T08:00:00.000Z", "updatedAt": "2026-10-28T08:00:00.000Z",
@@ -16088,6 +16096,36 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, _) = pilot.send(get("/account/desk/repricing/pol_9", Some("pricer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn shipping_terms_show_the_gain_and_save_with_or_without_scripting() {
+    let pilot = Pilot::new().await;
+    let page = "/account/desk/repricing/pol_1";
+    let (_, _, html) = pilot.send(get(&format!("{page}?after=lst_2"), Some("pricer"))).await;
+    assert!(text(&html).contains("Estimated $0.42 more after shipping, just under your $5.00 threshold."), "{html}");
+    assert!(html.contains("Save shipping terms") && html.contains(r#"name="shippingEnabled" value="yes" checked"#));
+    let (_, _, reader) = pilot.send(get(page, Some("price_reader"))).await;
+    assert!(!reader.contains("Save shipping terms"));
+    let edit = "intent=shipping-terms&shippingRevision=1&shippingRule=0&threshold=5.00&costBelow=0.00&costAbove=0.53";
+    let (status, _, _) = pilot.send(post(page, "pricer", edit, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let mut update = post(page, "pricer", &format!("{edit}&shippingEnabled=yes"), false);
+    update.headers_mut().insert("corten", "action".parse().unwrap());
+    let (status, headers, content) = pilot.send(update).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.contains_key("corten-patch") && content.contains("Save shipping terms"));
+    let updates = pricing_calls(&pilot)
+        .into_iter()
+        .filter(|(_, p, _)| p.ends_with("/shipping-terms"))
+        .map(|(_, _, body)| serde_json::from_str::<Value>(&body).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        updates,
+        [false, true].map(|enabled| json!({
+            "ruleIndex": 0, "revision": 1, "enabled": enabled, "threshold": "5.00", "costBelow": "0.00", "costAbove": "0.53"
+        }))
+    );
 }
 
 #[tokio::test]

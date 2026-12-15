@@ -22,6 +22,7 @@ import {
 } from "../tests/configuration-fixture";
 import { createRepricingConfigurationWriter } from "./configuration";
 import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
+import { reviseShippingTerms, shippingTerms } from "./shipping-terms";
 
 async function fixture(durable?: ReturnType<typeof createConfigurationPoolFixture>) {
   const eventStore = withMemoryConfigurationTransactions(createInMemoryEventStore().eventStore);
@@ -156,6 +157,74 @@ const post = (body: unknown = {}, requestKey?: string) => ({
 });
 
 describe("account policy controls", () => {
+  it("keeps seller-specific bands, sample limits and unrelated guards when switching off", async () => {
+    const { services } = await fixture();
+    const loaded = await services.loadOwnedRepricingPolicy("rpp_synthetic_7911", "acc_7910");
+    const first = loaded!.state.rules[0]!;
+    const floor = { kind: "market-evidence-floor", percentOfEstimate: 75 } as const;
+    const bands = {
+      kind: "shipping-threshold-snap",
+      thresholdsCents: [700, 4000],
+      netCostCents: [-20, 105, 300],
+      minimumSamples: 70,
+      rangeBps: 500,
+    } as const;
+    const rule = { ...first, directive: { ...first.directive, guardrails: [floor, bands] } };
+    const policy = { ...loaded!.state, rules: [first, rule] };
+    expect(shippingTerms(policy, 9)[1]).toMatchObject({ multiple: true, enabled: true, ruleIndex: 1 });
+    const edit = { revision: 9, ruleIndex: 1, enabled: false };
+    const update = reviseShippingTerms(policy, edit);
+    expect(update.rules[0]).toEqual(first);
+    expect(update.rules[1]!.directive.guardrails).toEqual([floor, { ...bands, enabled: false }]);
+    expect(() => reviseShippingTerms(policy, { ...edit, threshold: "5.00", costBelow: "0", costAbove: "1" })).toThrow();
+  });
+  it("revises only the seller's shipping terms and retains them across opt-out and reactivation", async () => {
+    const { app, services } = await fixture(createConfigurationPoolFixture());
+    const api = app();
+    const policy = "/policies/rpp_synthetic_7911";
+    const path = policy + "/shipping-terms";
+    const terms = { revision: 1, ruleIndex: 0, threshold: "5.00", costBelow: "0.00", costAbove: "0.65" };
+    expect(await (await api.request(policy)).json()).toMatchObject({
+      shippingTerms: [{ enabled: true, threshold: "", currencyCode: "USD", revision: 1 }],
+    });
+    expect((await app("acc_other").request(path, post(terms))).status).toBe(404);
+    expect((await app("acc_7910", ["pricing.view"]).request(path, post(terms))).status).toBe(403);
+    for (const invalid of [
+      { ruleIndex: 4 },
+      { threshold: "0.01" },
+      { costAbove: "1.019" },
+      { costBelow: "" },
+      { enabled: "yes" },
+    ])
+      expect((await api.request(path, post({ ...terms, ...invalid }))).status).toBe(400);
+    const save = () => api.request(path, post(terms, "shipping-first"));
+    expect((await save()).status).toBe(200);
+    expect((await save()).status).toBe(200);
+    expect((await api.request(path, post({ ...terms, costAbove: "2.00" }, "shipping-stale"))).status).toBe(409);
+    for (const [revision, enabled] of [
+      [2, false],
+      [3, true],
+    ] as const) {
+      const update = { revision, ruleIndex: 0, enabled };
+      expect((await api.request(path, post(update, "shipping-" + revision))).status).toBe(200);
+      expect(await (await api.request(policy)).json()).toMatchObject({
+        shippingTerms: [{ ...terms, revision: revision + 1, enabled }],
+      });
+      const current = await services.loadOwnedRepricingPolicy("rpp_synthetic_7911", "acc_7910");
+      expect(current?.state.rules[0]?.directive).toMatchObject({
+        ...dryRunBody.rules[0]!.directive,
+        guardrails: [
+          {
+            kind: "shipping-threshold-snap",
+            enabled,
+            thresholdsCents: [500],
+            netCostCents: [0, 65],
+            minimumSamples: 20,
+          },
+        ],
+      });
+    }
+  });
   it("rejects a changed target under the original key even before the owned policy has a configuration head", async () => {
     const durable = createConfigurationPoolFixture();
     const { app, eventStore } = await fixture(durable);
