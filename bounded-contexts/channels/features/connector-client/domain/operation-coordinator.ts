@@ -1147,7 +1147,6 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 input.connectionId,
                 {
                   request: ports.request,
-                  wait,
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>
                     (await authority(input)) === "paired-idle" && (await ports.marketEvidenceAccess?.()) === "granted",

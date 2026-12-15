@@ -54,7 +54,6 @@ function harness(routes: { session?: Route; sales?: Route; listings?: Route }, p
   let clock = Date.parse(issuedAt) + 5_000;
   const ports = {
     now: () => (clock += 250),
-    wait: async () => {},
     permitted,
     async request(input: Request) {
       const text = input.method === "POST" ? await input.text() : "";

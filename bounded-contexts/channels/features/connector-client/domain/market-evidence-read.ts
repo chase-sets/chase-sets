@@ -20,8 +20,11 @@ import { anonymizeListingsExcludingSeller, marketEvidenceSellerDigest, type Obse
 // and the seller's own listings are removed before any other seller is numbered.
 
 type Ports = {
+  /**
+   * Every TCGplayer read goes through this port. The connector's per-connection request
+   * scheduler paces and deduplicates it, so the reader does no pacing of its own.
+   */
   request(request: Request): Promise<Response>;
-  wait(ms: number, signal: AbortSignal): Promise<void>;
   /** False once the connector is no longer paired and idle, or market access was withdrawn. */
   permitted(): Promise<boolean>;
   /** Server-aligned clock, so every capture time falls inside the request's admission window. */
@@ -36,7 +39,6 @@ const salesUrl = (productId: number) => `https://mpapi.tcgplayer.com/v2/product/
 const listingsUrl = (productId: number) => `https://mp-search-api.tcgplayer.com/v1/product/${productId}/listings`;
 /** Requests live 15 minutes on the server. Stop reading with a minute to spare for the answer. */
 const readWindowMs = 14 * 60_000;
-const paceMs = 1_000;
 const bodyCapBytes = 1_048_576;
 const LABEL = /^[A-Za-z0-9 ()'&,./+-]{1,64}$/;
 const maxSaleQuantity = 100_000;
@@ -56,11 +58,9 @@ export async function readSellerMarketEvidence(
   if (!posture) return { kind: "unavailable" };
   const deadline = Date.parse(request.issuedAt) + readWindowMs;
   const instant = () => new Date(ports.now()).toISOString();
-  let reads = 0;
 
   async function read(url: string, body: object | null, credentials: RequestCredentials): Promise<Read> {
     if (!(await ports.permitted()) || ports.now() >= deadline) throw new Stop();
-    if (reads++ > 0) await ports.wait(paceMs, AbortSignal.timeout(paceMs * 5));
     let response: Response;
     try {
       response = await ports.request(
