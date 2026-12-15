@@ -7,6 +7,8 @@ import type {
   ChannelPublicationResult,
 } from "../../publication-port/domain/contracts";
 import { resolveConnectionExecutionAdmission } from "../domain/admission";
+import { stagedHold } from "../domain/staged-hold";
+import { readStagedHolds } from "./staged-holds";
 import {
   OUTBOUND_OPERATION_BUDGET_POLICY_FALLBACK,
   resolveOutboundOperationBudget,
@@ -450,6 +452,15 @@ export function createOutboundSyncRuntime(
       );
       if (!result.rows[0]) throw new OutboundSyncError("stale-fence");
       return mapOutboundLaneRow(result.rows[0]);
+    },
+
+    readInventorySyncHolds: async (accountId: string) => {
+      const holds = await readStagedHolds(dependencies.db, { accountId });
+      return holds.map(({ reason, listings, reconnectId }) => ({
+        ...stagedHold(reason, listings),
+        ...(reconnectId ? { reconnectId } : {}),
+        ...(reason === "duplicate" || reason === "invalid" ? { reviewListings: true as const } : {}),
+      }));
     },
 
     readOutboundOperationLog: async (input: {

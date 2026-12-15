@@ -21,8 +21,8 @@ use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{ApiError, OrderDetail, OrderList, Orders as _, Side},
-    app::{Config, ORDERS_MANAGE, Shared, read_failed, sign_in, url},
+    api::{ApiError, ChannelCalls as _, InventorySyncHold, OrderDetail, OrderList, Orders as _, Side},
+    app::{CHANNELS_VIEW, Config, ORDERS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{OrderBuyer, OrderSeller, Viewer},
     cart::AfterWrite,
     email_verification::{self, Purpose},
@@ -69,6 +69,10 @@ pub struct ListScreen {
     pub side: Side,
     pub orders: OrderList,
     pub may_view_history: bool,
+    #[serde(rename = "syncHolds", skip_serializing_if = "Vec::is_empty")]
+    pub sync_holds: Vec<InventorySyncHold>,
+    #[serde(rename = "syncUnavailable", skip_serializing_if = "std::ops::Not::not")]
+    pub sync_unavailable: bool,
 }
 
 impl ListScreen {
@@ -199,14 +203,31 @@ pub(crate) async fn cancel_sale(
 
 async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, side: Side, paging: &Paging) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
-    let orders = match caller.orders(side, paging.limit(), paging.offset()).await {
+    // A slow or unavailable Channels read must not hide the seller's orders.
+    let (orders, holds) = tokio::join!(caller.orders(side, paging.limit(), paging.offset()), async {
+        if side != Side::Seller || !viewer.actor.can(CHANNELS_VIEW) {
+            return Some(Vec::new());
+        }
+        if let Ok(Ok(holds)) = tokio::time::timeout(Duration::from_secs(2), caller.inventory_sync_holds()).await {
+            return Some(holds);
+        }
+        // A failed read alone does not mean the seller uses TCGplayer.
+        let active = tokio::time::timeout(Duration::from_millis(500), caller.channel_connections(Some("active"), None)).await;
+        match active {
+            Ok(Ok(page)) if page.items.iter().any(|c| c.provider_key == "tcgplayer" && c.status == "active") => None,
+            _ => Some(Vec::new()),
+        }
+    });
+    let orders = match orders {
         Ok(orders) => orders,
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
     let screen = ListScreen {
         side,
         orders,
-        may_view_history: matches!(side, Side::Seller) && viewer.actor.can(crate::app::CHANNELS_VIEW),
+        may_view_history: side == Side::Seller && viewer.actor.can(CHANNELS_VIEW),
+        sync_unavailable: holds.is_none(),
+        sync_holds: holds.unwrap_or_default(),
     };
     let t: OrdersMsg = req.t();
     let (title, description) = match side {

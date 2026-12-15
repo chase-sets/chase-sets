@@ -199,6 +199,10 @@
     "unconfirmed": "Saved, but your Product alerts could not be read. Reload the page to see the change."
   },
   "orders": {
+    "inventory_sync": "TCGplayer inventory",
+    "sync_unavailable": "Inventory status is unavailable. Refresh this page to check again.",
+    "more_hold": "1 more hold",
+    "more_holds": "{count} more holds",
     "source_buy_now": "Buy now",
     "source_cart": "Cart checkout",
     "source_offer_acceptance": "Accepted offer",
