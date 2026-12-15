@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
-import { withLocalMarketplace } from "./local-marketplace";
 import { signInWithPassword } from "./auth";
+import { syntheticSeller, withLocalMarketplace } from "./local-marketplace";
 import { marketplaceBrowserE2eSellerCredentials } from "./seed-contract";
 import { onCortenMarketplace, onDeployedMarketplace } from "./system";
 
@@ -59,15 +59,7 @@ function pickApi({ rows = 1, catchingUp = true } = {}) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
-    if (req.url === "/api/auth/session")
-      return json({
-        actor: {
-          userId: "usr_demo",
-          accountId: "acc_demo",
-          roleKey: "seller",
-          permissions: ["fulfillment.view", "fulfillment.manage"],
-        },
-      });
+    if (req.url === "/api/auth/session") return json(syntheticSeller);
     if (req.url === path + "/ready") {
       if (++reads === 1) {
         res.setHeader("Retry-After", "2");

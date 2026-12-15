@@ -14,7 +14,17 @@ const marketplaceBinary =
     ),
   );
 
-async function listen(server: Server) {
+/** A synthetic signed-in seller who may view and manage fulfillment, as the stand-in APIs answer it. */
+export const syntheticSeller = {
+  actor: {
+    userId: "usr_demo",
+    accountId: "acc_demo",
+    roleKey: "seller",
+    permissions: ["fulfillment.view", "fulfillment.manage"],
+  },
+};
+
+export async function listen(server: Server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -22,6 +32,11 @@ async function listen(server: Server) {
   return address.port;
 }
 
+/**
+ * Runs the marketplace binary on a loopback port with `api` as its platform API, signs the page in
+ * with a synthetic session, keeps the page on that origin, and fails on any page error. Only the
+ * API is a stand-in, so the shared seller seed is left alone.
+ */
 export async function withLocalMarketplace(page: Page, api: Server, run: (origin: string) => Promise<void>) {
   const reservation = createServer();
   const port = await listen(reservation);

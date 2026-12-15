@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
-import { withLocalMarketplace } from "./local-marketplace";
+import { syntheticSeller, withLocalMarketplace } from "./local-marketplace";
 import { onCortenMarketplace, onDeployedMarketplace } from "./system";
 
 export function registerMarketCoverageTests() {
@@ -19,9 +19,7 @@ export function registerMarketCoverageTests() {
       if (req.url === "/api/auth/session")
         return json({
           actor: {
-            userId: "usr_demo",
-            accountId: "acc_demo",
-            roleKey: "seller",
+            ...syntheticSeller.actor,
             permissions: ["channels.view", "channels.manage", "inventory.view"],
           },
         });
@@ -57,7 +55,9 @@ export function registerMarketCoverageTests() {
       await summary.click();
       await expect(age).toBeVisible();
       await expect(page.getByText(/every language or printing/)).toBeVisible();
-      await info.attach("market-coverage", { body: await page.screenshot(), contentType: "image/png" });
+      const screenshot = info.outputPath("market-coverage.png");
+      await page.screenshot({ path: screenshot });
+      await info.attach("market-coverage", { path: screenshot, contentType: "image/png" });
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(age).toBeVisible();
       expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
