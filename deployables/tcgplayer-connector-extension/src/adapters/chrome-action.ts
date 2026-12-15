@@ -25,12 +25,16 @@ const badges = {
 } satisfies Record<ConnectorStatus["state"], string>;
 
 export function chromeAction(orders = optionalHosts([], "order-history", 2)): ConnectorBackgroundPorts["action"] {
+  let displayed: string | undefined;
   return {
     onClicked: (listener) => {
       chrome.action.onClicked.addListener(
         chromeListener(async () => {
-          if (chrome.action.getTitle && (await chrome.action.getTitle({})) === prompt) {
-            if (await orders.request()) await chrome.action.setTitle({ title: "paired-idle" });
+          if ((displayed ?? (await chrome.action.getTitle?.({}))) === prompt) {
+            if (await orders.request()) {
+              displayed = "paired-idle";
+              await chrome.action.setTitle({ title: displayed });
+            } else await listener();
             return;
           }
           await listener();
@@ -38,14 +42,17 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
       );
     },
     setBadge: ({ state, stagedHold }) => chrome.action.setBadgeText({ text: stagedHold ? "!" : badges[state] }),
-    setTitle: async ({ state, stagedHold }) =>
-      chrome.action.setTitle({
-        title: stagedHold
-          ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
-          : state === "paired-idle" && (await orders.access()) === "required"
-            ? prompt
-            : state,
-      }),
+    setTitle: async ({ state, stagedHold, needsHistoryAccess }) => {
+      // A suspended MV3 worker loses memory, but Chrome retains the action title.
+      const resume =
+        state === "paired-idle" && displayed === undefined && (await chrome.action.getTitle?.({})) === prompt;
+      displayed = stagedHold
+        ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
+        : state === "paired-idle" && (needsHistoryAccess || resume) && (await orders.access()) === "required"
+          ? prompt
+          : state;
+      await chrome.action.setTitle({ title: displayed });
+    },
     openPage: async (url) => {
       await chrome.tabs.create({ url });
     },

@@ -168,7 +168,18 @@ export function createConnectorTransport(
                   authority.pairingId !== admission.pairingId
                 )
                   throw new ConnectorPairingError("authorization-refused");
-                return claimHistory(db, { ...authority, pairingId: authority.pairingId }, permission, now());
+                const connection = await db.query(
+                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+                  [authority.connectionId, authority.accountId],
+                );
+                if (!connection.rows.length) return null;
+                const work = await claimHistory(
+                  db,
+                  { ...authority, pairingId: authority.pairingId },
+                  permission,
+                  now(),
+                );
+                return permission === "required" ? ("permission" as const) : work;
               },
               identify,
             )

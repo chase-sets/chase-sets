@@ -68,6 +68,7 @@ export type CoordinatorResult = Readonly<{
   refusal?: StagedImportDispatchError["code"];
   stagedHold?: StagedHold;
   inventoryClear?: true;
+  needsHistoryAccess?: boolean;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
@@ -1047,6 +1048,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       }
       let pollWindowSeconds: number | undefined;
       let inventoryClear: true | undefined;
+      let needsHistoryAccess: boolean | undefined;
       let restoredHold: StagedHold | undefined;
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
@@ -1096,6 +1098,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const time = serverTime(response);
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
+          if (history)
+            needsHistoryAccess =
+              history === "required" && response.headers.get("X-Channel-History-Access") === "required";
           const workHeader = response.headers.get("X-Channel-History");
           if (history === "granted" && workHeader && time) {
             const work = parseHistoryWork(JSON.parse(workHeader));
@@ -1160,6 +1165,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return {
         outcome: remaining.reservations.some((row) => row.phase !== "acked") ? "unknown" : "ok",
         ...(inventoryClear ? { inventoryClear } : {}),
+        ...(needsHistoryAccess === undefined ? {} : { needsHistoryAccess }),
         ...(restoredHold ? { stagedHold: restoredHold } : {}),
         ...(pollWindowSeconds === undefined ? {} : { pollWindowSeconds }),
       };

@@ -114,6 +114,7 @@ describe("paired history reads", () => {
             {
               headers: {
                 "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                "X-Channel-History-Access": "required",
                 "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90000 }),
               },
             },
@@ -126,7 +127,7 @@ describe("paired history reads", () => {
       },
     });
     await coordinator.coordinate({ ...f.input, reason: "boot" });
-    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
     expect(requests).toHaveLength(2);
     expect(await requests[0]!.json()).not.toHaveProperty("history");
     expect(await requests[1]!.json()).toMatchObject({ history: "required" });

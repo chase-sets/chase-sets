@@ -96,6 +96,23 @@ function harness(
 }
 
 describe("connector authority and producer boundary", () => {
+  it("only prompts on an active TCGplayer idle poll and never offers work to a paused or unrelated pairing", async () => {
+    const value = { capabilities: ["tcgplayer-live-export"], history: "required" };
+    const active = harness();
+    expect(await active.services.claim(active.input, value, active.identify, true)).toMatchObject({
+      history: "permission",
+    });
+    const paused = harness(true);
+    expect(await paused.services.claim(paused.input, value, paused.identify, true)).not.toHaveProperty("history");
+    const other = harness();
+    vi.mocked(other.db.query).mockImplementation(async (sql) => ({
+      rows: sql.includes("provider_key='tcgplayer'") ? [] : [{ revision: 2, pairing_id: "pair_test" }],
+    }));
+    expect(await other.services.claim(other.input, value, other.identify, true)).not.toHaveProperty("history");
+    expect(vi.mocked(other.db.query).mock.calls.some(([sql]) => sql.includes("channel_order_history_scans"))).toBe(
+      false,
+    );
+  });
   it("keeps a legacy Live export build online without leasing any provider operation", async () => {
     const h = harness();
     const response = await h.services.claim(h.input, { capabilities: ["tcgplayer-live-export"] }, h.identify);

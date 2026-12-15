@@ -34,13 +34,21 @@ describe("extension-popup-less-contract", () => {
     const orders = optionalHosts(connectorHostRegistry, "order-history", 2);
     const action = chromeAction(orders);
     action.onClicked(original);
-    await action.setTitle({
-      state: "paired-idle",
+    const status = {
+      state: "paired-idle" as const,
       connectionId: "synthetic",
       pauseReason: null,
       pollWindowSeconds: 60,
       pollWindowClamped: false,
-    });
+    };
+    await action.setTitle(status);
+    expect(title).toBe("paired-idle");
+    await fixture.click();
+    await vi.waitFor(() => expect(original).toHaveBeenCalledOnce());
+    original.mockClear();
+    await action.setTitle({ ...status, needsHistoryAccess: true });
+    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders");
+    await chromeAction(orders).setTitle(status);
     expect(title).toBe("Allow Chase Sets to read your TCGplayer orders");
     expect(await orders.access()).toBe("required");
     expect(await optionalHosts([], "order-history", 2).access()).toBeUndefined();
