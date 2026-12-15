@@ -58,10 +58,18 @@ export function continuesChannelSkuReviewLook(
   return cursor === null || Object.hasOwn(look.seen, cursor);
 }
 
+/** The furthest SKU in the list's order that the look showed. */
+function furthest(seen: Readonly<Record<string, number>>): string | null {
+  let last: string | null = null;
+  for (const skuId of Object.keys(seen)) last = last === null ? skuId : later(last, skuId);
+  return last;
+}
+
 /**
  * The reviewer's look once `page` was shown to them. A page that continues their look adds to it,
  * and never takes back how far it reached: reading the first page or an earlier page again keeps
- * their progress. Without a look of theirs under this statement, only the first page starts one
+ * their progress. A look that had reached the end stops being complete when a page shows the list
+ * now goes on past the last listing it showed (listings held after they finished). Without a look of theirs under this statement, only the first page starts one
  * (as `lookId`). Null when the page continues nothing; the reviewer's look stays as it was.
  */
 export function recordChannelSkuReviewPage(
@@ -73,8 +81,15 @@ export function recordChannelSkuReviewPage(
   if (look && owns(look, scope)) {
     if (!continuesChannelSkuReviewLook(look, scope, page.cursor)) return null;
     // The page starts inside what the look covers, so together they are still one unbroken run.
+    const shownTo = look.nextCursor === null ? furthest(look.seen) : null;
     const nextCursor =
-      look.nextCursor === null || page.nextCursor === null ? null : later(look.nextCursor, page.nextCursor);
+      page.nextCursor === null
+        ? null
+        : look.nextCursor !== null
+          ? later(look.nextCursor, page.nextCursor)
+          : shownTo !== null && later(shownTo, page.nextCursor) === shownTo
+            ? null
+            : page.nextCursor;
     return { ...look, seen: { ...look.seen, ...page.seen }, nextCursor };
   }
   if (page.cursor !== null) return null;
@@ -93,21 +108,25 @@ export type HeldChannelSku = Readonly<{ skuId: string; revision: number; ignored
 
 /**
  * Splits the SKUs held on the form question for a raw answer. With `seen` (the rest are raw), a
- * SKU the reviewer was shown and that has not changed since is confirmed; every other one is asked
- * about by itself, in Needs you. Without it (all raw cards), every held SKU is confirmed. An
- * ignored SKU is in neither: the seller set it aside, so it is asked about by itself only once
- * they include it again.
+ * SKU the reviewer was shown and that has not changed since is confirmed, one that changed after
+ * they saw it is asked about by itself in Needs you, and one they were never shown is `unseen`:
+ * the answer is refused until they have seen it. Without `seen` (all raw cards), every held SKU
+ * is confirmed. An ignored SKU is in none: the seller set it aside, so it is asked about by itself
+ * only once they include it again.
  */
 export function partitionHeldChannelSkus(
   held: readonly HeldChannelSku[],
   seen: Readonly<Record<string, number>> | null,
-): Readonly<{ confirm: readonly string[]; ask: readonly string[] }> {
+): Readonly<{ confirm: readonly string[]; ask: readonly string[]; unseen: readonly string[] }> {
   const confirm: string[] = [];
   const ask: string[] = [];
+  const unseen: string[] = [];
   for (const sku of held) {
     if (sku.ignored) continue;
-    if (seen === null || (Object.hasOwn(seen, sku.skuId) && seen[sku.skuId] === sku.revision)) confirm.push(sku.skuId);
+    if (seen === null) confirm.push(sku.skuId);
+    else if (!Object.hasOwn(seen, sku.skuId)) unseen.push(sku.skuId);
+    else if (seen[sku.skuId] === sku.revision) confirm.push(sku.skuId);
     else ask.push(sku.skuId);
   }
-  return { confirm, ask };
+  return { confirm, ask, unseen };
 }

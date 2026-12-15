@@ -54,6 +54,21 @@ describe("a reviewer's look through the listings held on the form question", () 
     expect(done.seen).toEqual({ "7002001": 1, "7002002": 1, "7002003": 1 });
   });
 
+  it("is no longer complete once a page shows the list goes on past the last listing it showed", () => {
+    // Three listings were seen to the end; four more were held after, so the first page is now full.
+    const done = look({ seen: { "7002001": 1, "7002002": 1, "7002003": 1 }, nextCursor: null });
+    const grown = { cursor: null, seen: { "7002001": 1, "7002002": 1, "7002003": 1, "7002004": 1, "7002005": 1 } };
+    const again = recordChannelSkuReviewPage(done, scope, { ...grown, nextCursor: "7002005" }, "x")!;
+    expect(again.nextCursor).toBe("7002005");
+    expect(completesChannelSkuReviewLook(again, scope)).toBe(false);
+    // Reading on to the end completes it again.
+    const end = recordChannelSkuReviewPage(again, scope, page("7002005", "7002007", true), "x")!;
+    expect(completesChannelSkuReviewLook(end, scope)).toBe(true);
+    // A full page that ends at or before the last listing it showed says nothing new.
+    expect(recordChannelSkuReviewPage(done, scope, page(null, "7002002"), "x")!.nextCursor).toBeNull();
+    expect(recordChannelSkuReviewPage(done, scope, page("7002002", "7002003"), "x")!.nextCursor).toBeNull();
+  });
+
   it("starts a look only from the first page, and leaves a look as it was for a page it cannot continue", () => {
     expect(recordChannelSkuReviewPage(null, scope, page("7002002", "7002003", true), "look_1")).toBeNull();
     expect(recordChannelSkuReviewPage(look(), scope, page("7002003", "7002004", true), "look_2")).toBeNull();
@@ -92,16 +107,21 @@ describe("splitting the held listings for a raw answer", () => {
     { skuId: "7002004", revision: 1, ignored: true },
   ];
 
-  it("confirms only what the reviewer was shown, unchanged, and asks about the rest by themselves", () => {
-    // 7002002 changed after it was shown; 7002003 was never shown.
+  it("confirms only what the reviewer was shown, unchanged, asks about what changed, and names what they never saw", () => {
+    // 7002002 changed after it was shown; 7002003 was never shown, so the answer is refused.
     expect(partitionHeldChannelSkus(held, { "7002001": 1, "7002002": 1, "7002004": 1 })).toEqual({
       confirm: ["7002001"],
-      ask: ["7002002", "7002003"],
+      ask: ["7002002"],
+      unseen: ["7002003"],
     });
   });
 
   it("never moves a listing the seller set aside, for either raw answer", () => {
-    expect(partitionHeldChannelSkus(held, null)).toEqual({ confirm: ["7002001", "7002002", "7002003"], ask: [] });
+    expect(partitionHeldChannelSkus(held, null)).toEqual({
+      confirm: ["7002001", "7002002", "7002003"],
+      ask: [],
+      unseen: [],
+    });
     expect(partitionHeldChannelSkus(held, { "7002004": 1 }).confirm).not.toContain("7002004");
   });
 });

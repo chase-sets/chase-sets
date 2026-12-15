@@ -27,6 +27,7 @@ import {
   openChannelSkuLinks,
   readChannelSkuFormAssertion,
   recordChannelSkuReviewLookPage,
+  seesEveryHeldChannelSku,
   readChannelSkuLink,
   readMatchedChannelSkuLinks,
   setChannelSkuFormAssertion,
@@ -311,7 +312,13 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       lookId: randomUUID(),
       now: now(),
     });
-    return { items, nextCursor, look: look?.lookId ?? null, lookComplete: look !== null && look.nextCursor === null };
+    // Complete once the look reached the end and shows every listing now held, so a listing held
+    // after the reviewer finished (or on a page they skipped) keeps "the rest are raw" from them.
+    const lookComplete =
+      look !== null &&
+      look.nextCursor === null &&
+      (await seesEveryHeldChannelSku(deps.db, { accountId: input.accountId, seen: look.seen }));
+    return { items, nextCursor, look: look?.lookId ?? null, lookComplete };
   }
 
   return {

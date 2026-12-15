@@ -873,23 +873,21 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           },
         ],
       });
-      expect(await confirm("usr_1", looked.look)).toEqual({ kind: "saved", revision: 3, moved: 5 });
-      // What the look showed is raw; 7002005, held after it, waits in Needs you by itself.
+      // 7002005 was held after the look: the answer is refused, changing nothing, and the look stays.
+      expect(await confirm("usr_1", looked.look)).toEqual({ kind: "refused", reason: "unseen" });
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({
+        matched: 0,
+        awaitingForm: 5,
+      });
+      const seenAll = await lookThrough(service, "usr_1", 20);
+      expect(seenAll.look).toBe(first.look);
+      expect(seenAll.shown).toContain("7002005");
+      expect(await confirm("usr_1", seenAll.look)).toEqual({ kind: "saved", revision: 3, moved: 5 });
       expect(
         (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: [...skus, "7002004", "7002005"] }))
           .map((row) => row.skuId)
           .sort(),
-      ).toEqual([...skus, "7002004"]);
-      expect(await linkRow("7002005")).toMatchObject({
-        state: "needs-you",
-        reason: "choose-form",
-        raw_candidate: null,
-      });
-      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({
-        matched: 4,
-        needsYou: 1,
-        awaitingForm: 0,
-      });
+      ).toEqual([...skus, "7002004", "7002005"]);
       // A look is used once.
       expect(
         await service.setFormAssertion({
@@ -897,7 +895,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           actorId: "usr_1",
           assertion: "raw-except-marked",
           revision: 3,
-          look: looked.look,
+          look: seenAll.look,
         }),
       ).toEqual({ kind: "refused", reason: "unseen" });
     });
@@ -963,6 +961,113 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         expect(review.needsYou.items.map((item) => [item.skuId, item.reason])).toEqual([["7002001", "choose-form"]]);
       },
     );
+
+    /** Lists and enriches more SKUs of the same raw-or-slab card, so each is held on the question. */
+    async function holdMore(service: ReturnType<typeof links>, skuIds: readonly string[]) {
+      await service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: skuIds.map((skuId) => ({ skuId, listing: listing(`Card ${skuId}`) })),
+      });
+      const work = await claimAll();
+      await service.recordEnrichment({
+        accountId: "acc_seller",
+        results: work.map((entry) => ({
+          skuId: entry.skuId,
+          evidenceDigest: entry.evidenceDigest,
+          claim: entry.claim,
+          outcome: {
+            kind: "observed" as const,
+            facts: facts(entry.skuId, { productId: "630003", printing: "Normal", condition: "Near Mint" }),
+          },
+        })),
+      });
+    }
+
+    it("stops a finished look from confirming once more listings are held, until the seller pages to the new end", async () => {
+      const service = links();
+      await listAndEnrich(service);
+      await service.setFormAssertion({
+        accountId: "acc_seller",
+        actorId: "usr_1",
+        assertion: "some-graded",
+        revision: 0,
+      });
+      const read = (cursor: string | null) =>
+        service.readReviewItems({
+          accountId: "acc_seller",
+          group: "awaiting-form",
+          actorId: "usr_1",
+          limit: 5,
+          cursor,
+        });
+      const finished = await read(null);
+      expect(finished).toMatchObject({ nextCursor: null, lookComplete: true });
+      // Matching goes on during a first import: four more listings are held on the question.
+      await holdMore(service, ["7002004", "7002005", "7002006", "7002007"]);
+      // The first page is now full and goes on: the look is not complete, and "the rest are raw" is refused.
+      const again = await read(null);
+      expect(again).toMatchObject({ look: finished.look, nextCursor: "7002005", lookComplete: false });
+      const confirm = () =>
+        service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "raw-except-marked",
+          revision: 2,
+          look: finished.look ?? null,
+        });
+      expect(await confirm()).toEqual({ kind: "refused", reason: "unseen" });
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({ awaitingForm: 7 });
+      // Paging on to the new end completes it, and then every listing is confirmed raw.
+      expect(await read("7002005")).toMatchObject({ look: finished.look, nextCursor: null, lookComplete: true });
+      expect(await confirm()).toEqual({ kind: "saved", revision: 3, moved: 7 });
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({
+        matched: 7,
+        needsYou: 0,
+        awaitingForm: 0,
+      });
+    });
+
+    it("puts a listing the raw answer asked about by itself back on the one question when the answer is taken back", async () => {
+      const service = links();
+      await listAndEnrich(service);
+      await service.setFormAssertion({
+        accountId: "acc_seller",
+        actorId: "usr_1",
+        assertion: "some-graded",
+        revision: 0,
+      });
+      const looked = await lookThrough(service);
+      // 7002001 changes after the seller saw it (set aside and included again), so it is asked about by itself.
+      for (const ignored of [true, false]) {
+        const { revision } = (
+          await pools.inventory.query<{ revision: string }>(
+            "SELECT revision FROM inventory_channel_sku_links WHERE account_id = 'acc_seller' AND sku_id = '7002001'",
+          )
+        ).rows[0]!;
+        await service.setIgnored({ accountId: "acc_seller", skuId: "7002001", revision: Number(revision), ignored });
+      }
+      expect(
+        await service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "raw-except-marked",
+          revision: 2,
+          look: looked.look,
+        }),
+      ).toEqual({ kind: "saved", revision: 3, moved: 3 });
+      expect(await linkRow("7002001")).toMatchObject({ state: "needs-you", reason: "choose-form" });
+      // Taking the answer back returns every listing to the one question, that one included.
+      expect(
+        await service.setFormAssertion({ accountId: "acc_seller", actorId: "usr_1", assertion: null, revision: 3 }),
+      ).toEqual({ kind: "saved", revision: 4, moved: 3 });
+      expect(await linkRow("7002001")).toMatchObject({ state: "needs-you", reason: "confirm-raw-listings" });
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({
+        matched: 0,
+        needsYou: 0,
+        awaitingForm: 3,
+      });
+    });
 
     it("keeps a reviewer's progress when they read a page again or reload the first, until the look expires", async () => {
       const service = links();

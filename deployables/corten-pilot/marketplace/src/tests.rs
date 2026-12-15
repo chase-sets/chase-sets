@@ -3243,7 +3243,9 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         let awaiting = query.contains("group=awaiting-form");
         let continued = awaiting && (!paged || query.contains("cursor=7002001"));
         let look = if continued { json!(SLABS_LOOK) } else { Value::Null };
-        let complete = continued && paged;
+        // The API says the look shows every listing held, even on the first page: the page still
+        // offers "the rest are raw" only at the list's end.
+        let complete = continued;
         return Some(Json(json!({"items": items, "nextCursor": next, "look": look, "lookComplete": complete})).into_response());
     }
     if *method != Method::POST {
@@ -3413,8 +3415,9 @@ async fn tcgplayer_listing_review_lets_a_slab_seller_mark_slabs_and_confirm_the_
     }
     assert!(!html.contains("Are your TCGplayer listings raw cards?"), "{html}");
     assert!(!html.contains("Waiting on your answer about raw cards."), "the slab list does not repeat the question: {html}");
-    // A second page is unseen: "the rest are raw" is not offered until the seller has looked at it.
+    // A page with more after it never offers "the rest are raw", even when the API says the look is complete.
     assert!(!html.contains(r#"value="raw-except-marked""#), "{html}");
+    assert!(!html.contains("Start from the first page"), "the first page needs no way back to itself: {html}");
     assert!(html.contains("slabs=7002001"), "the slab list turns its own page: {html}");
     let last = format!("{SKU_REVIEW}?slabs=7002001");
     let (status, _, html) = pilot.send(get(&last, Some("slab_seller"))).await;

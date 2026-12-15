@@ -498,15 +498,17 @@ export async function setChannelSkuFormAssertion(
       const scope = { accountId: input.accountId, actorId: input.actorId, assertionRevision: current.revision };
       if (!look || !completesChannelSkuReviewLook(look, scope)) return { kind: "refused", reason: "unseen" } as const;
       seen = look.seen;
-      await db.query("DELETE FROM inventory_channel_sku_review_looks WHERE look_id = $1", [look.lookId]);
     }
     const wasRaw = current.assertion === "all-raw" || current.assertion === "raw-except-marked";
     const nowRaw = input.assertion === "all-raw" || input.assertion === "raw-except-marked";
     const affected = nowRaw === wasRaw ? (nowRaw ? "confirmed-raw" : null) : nowRaw ? "held-on-form" : "confirmed-raw";
+    // Leaving a raw statement also takes back what its answer asked about one by one.
     const condition =
       affected === "held-on-form"
         ? "state = 'needs-you' AND reason = 'confirm-raw-listings'"
-        : "state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'";
+        : wasRaw && !nowRaw
+          ? "((state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw') OR (state = 'needs-you' AND reason = 'choose-form'))"
+          : "state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'";
     const skuIds =
       affected === null
         ? []
@@ -537,7 +539,12 @@ export async function setChannelSkuFormAssertion(
             ).rows.map((row) => ({ skuId: row.sku_id, revision: Number(row.revision), ignored: row.ignored })),
             seen,
           )
-        : { confirm: [], ask: [] };
+        : { confirm: [], ask: [], unseen: [] };
+    // A listing held after the reviewer's look (or anywhere they did not page to) refuses "the rest
+    // are raw" until they have seen it; nothing has changed yet, and their look stays theirs.
+    if (parts.unseen.length > 0) return { kind: "refused", reason: "unseen" } as const;
+    if (input.lookId && seen !== null)
+      await db.query("DELETE FROM inventory_channel_sku_review_looks WHERE look_id = $1", [input.lookId]);
     const updated = await db.query<{ revision: string }>(
       `UPDATE inventory_channel_sku_form_assertions
        SET assertion = $2, asserted_at = CASE WHEN $2::text IS NULL THEN NULL ELSE $3::timestamptz END,
@@ -549,8 +556,8 @@ export async function setChannelSkuFormAssertion(
     const revision = Number(updated.rows[0]!.revision);
     if (affected === null || skuIds.length === 0) return { kind: "saved", revision, moved: 0 } as const;
     if (affected === "held-on-form") {
-      // What the reviewer was not shown (or that changed since) is asked about by itself.
-      const unseen = await db.query(
+      // What changed after the reviewer saw it is asked about by itself.
+      const changed = await db.query(
         `UPDATE inventory_channel_sku_links AS link SET
            reason = 'choose-form', raw_candidate = NULL,
            claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
@@ -589,7 +596,7 @@ export async function setChannelSkuFormAssertion(
          AND state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored`,
         [input.accountId, [...parts.confirm], input.assertion, input.now, input.now],
       );
-      const moved = (unseen.rowCount ?? 0) + (asked.rowCount ?? 0) + (promoted.rowCount ?? 0);
+      const moved = (changed.rowCount ?? 0) + (asked.rowCount ?? 0) + (promoted.rowCount ?? 0);
       return { kind: "saved", revision, moved } as const;
     }
     if (nowRaw) {
@@ -629,7 +636,17 @@ export async function setChannelSkuFormAssertion(
          AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`,
       [input.accountId, skuIds, input.now],
     );
-    return { kind: "saved", revision, moved: reopened.rowCount ?? 0 } as const;
+    // What the raw answer asked about one by one (a listing that changed after the seller saw it,
+    // or one included again) goes back on the one question too, unless it may be a slab.
+    const returned = await db.query(
+      `UPDATE inventory_channel_sku_links AS link SET
+         reason = 'confirm-raw-listings',
+         claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
+       WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
+         AND link.state = 'needs-you' AND link.reason = 'choose-form' AND NOT ${mayBeSlabSql}`,
+      [input.accountId, skuIds, input.now],
+    );
+    return { kind: "saved", revision, moved: (reopened.rowCount ?? 0) + (returned.rowCount ?? 0) } as const;
   });
 }
 
@@ -785,6 +802,22 @@ export async function recordChannelSkuReviewLookPage(
     );
     return look;
   });
+}
+
+/** Whether every listing held on the form question (and not set aside) is one `seen` shows. */
+export async function seesEveryHeldChannelSku(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; seen: Readonly<Record<string, number>> }>,
+): Promise<boolean> {
+  const result = await db.query<{ unseen: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM inventory_channel_sku_links
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND state = 'needs-you'
+         AND reason = 'confirm-raw-listings' AND NOT ignored AND NOT ($2::jsonb ? sku_id)
+     ) AS unseen`,
+    [input.accountId, JSON.stringify(input.seen)],
+  );
+  return result.rows[0]?.unseen === false;
 }
 
 /** `awaitingForm` SKUs wait on the one account-level form question and are not in `needsYou`. */

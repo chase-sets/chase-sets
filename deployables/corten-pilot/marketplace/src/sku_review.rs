@@ -93,10 +93,18 @@ pub struct ReviewScreen {
 }
 
 impl ReviewScreen {
-    /// "The rest are raw" covers only listings the seller has seen: it is offered once the API says
-    /// their own look went from the first page of the list to its last.
+    /// "The rest are raw" covers only listings the seller has seen: it is offered on the list's last
+    /// page once the API says their own look shows every listing held (never above "Show more").
     pub fn seen_every_slab(&self) -> bool {
-        self.slabs.as_ref().is_some_and(|page| page.look.is_some() && page.look_complete)
+        self.slabs.as_ref().is_some_and(|page| page.look.is_some() && page.look_complete && page.next_cursor.is_none())
+    }
+
+    /// Whether to offer the first page again: past it, with no look of the seller's, or at the end
+    /// of a list their look does not yet show all of.
+    pub fn start_again(&self) -> bool {
+        self.place.slabs.is_some()
+            && !self.seen_every_slab()
+            && self.slabs.as_ref().is_some_and(|page| page.look.is_none() || page.next_cursor.is_none())
     }
 
     /// The seller's look the slabs page was recorded in, which "the rest are raw" answers with.

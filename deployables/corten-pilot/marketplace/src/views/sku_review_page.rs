@@ -111,7 +111,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                         } else {
                             <p class={Muted}>
                                 {t.sku_review_slabs_look_first()}
-                                if screen.look().is_none() {
+                                if screen.start_again() {
                                     {" "}
                                     <a href={&slabs_start}>{t.sku_review_slabs_from_start()}</a>
                                 }
