@@ -55,7 +55,7 @@ function readyWorkerPod(namespace, release) {
     (pod) =>
       !pod.metadata.deletionTimestamp &&
       pod.status?.conditions?.some((condition) => condition.type === "Ready" && condition.status === "True"),
-  )?.metadata.name;
+  );
 }
 
 async function main(argv) {
@@ -73,9 +73,20 @@ async function main(argv) {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let pod;
     try {
-      pod = readyWorkerPod(namespace, release);
-      if (!pod) last = "no ready worker pod";
+      const ready = readyWorkerPod(namespace, release);
+      if (!ready) last = "no ready worker pod";
+      // A restarted worker container also restarts the host's own counter.
+      const restarts = (ready?.status?.containerStatuses ?? []).reduce(
+        (sum, item) => sum + (item.restartCount ?? 0),
+        0,
+      );
+      if (restarts > 0)
+        throw Object.assign(new Error(`${ready.metadata.name}: the worker restarted ${restarts} times`), {
+          verdict: true,
+        });
+      pod = ready?.metadata.name;
     } catch (error) {
+      if (error.verdict) throw error;
       last = `worker pod lookup ${describeFailure(error)}`;
     }
     if (pod) {
