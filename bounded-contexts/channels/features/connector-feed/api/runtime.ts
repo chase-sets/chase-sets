@@ -380,7 +380,13 @@ export function createConnectorFeedRuntime(
   ) {
     try {
       const checked = query(input);
-      await loadOwned(deps.eventStore, checked.accountId, checked.connectionId);
+      await loadOwned(
+        transaction
+          ? { readStream: (input) => deps.eventStore.readStreamInTransaction(transaction, input) }
+          : deps.eventStore,
+        checked.accountId,
+        checked.connectionId,
+      );
       return await transact(
         input,
         async (db, state, version) => {
