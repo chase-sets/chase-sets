@@ -19,8 +19,7 @@ function pool() {
   const state = { inserts: 0, revokeUpdates: 0 };
   const client: PgPoolClient = {
     async query<Row>(sql: string): Promise<{ rows: Row[] }> {
-      if (sql.startsWith("SELECT pg_try_advisory_lock")) return { rows: [{ locked: true } as Row] };
-      if (sql.startsWith("SELECT pg_advisory_unlock")) return { rows: [{ unlocked: true } as Row] };
+      if (sql.startsWith("SELECT pg_try_advisory_xact_lock")) return { rows: [{ locked: true } as Row] };
       if (sql.startsWith("INSERT INTO catalog_operator_session_grants")) {
         state.inserts++;
         return { rows: [{ idle_expires_at: new Date("2026-11-22T00:00:00.000Z") } as Row] };

@@ -19,6 +19,7 @@ import { readProductRoundState } from "../read-model/product-round-state";
 import { goalAnchor, goalDirective } from "./curve-objective-fixture";
 import { dryRunContext, seedDryRunListings } from "./dry-run-fixture";
 import { economicsNeverResolved } from "./round-capture-fixture";
+import { interceptedPool } from "./intercepted-pool";
 import { registerShadowGoals, shadowGoal } from "./shadow-goal-fixture";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -89,13 +90,10 @@ describeDb("shadow goals are trace-only live-round comparisons", () => {
     const eventStore = createPostgresEventStore({ pool });
     const resolve = vi.fn(economicsNeverResolved.resolve);
     const queries: string[] = [];
-    const db: PgTransactionalPool = {
-      connect: pool.connect.bind(pool),
-      query: <Row>(sql: string, values?: readonly unknown[]) => {
-        queries.push(sql);
-        return pool.query<Row>(sql, values);
-      },
-    };
+    const db = interceptedPool(pool, (sql, _values, next) => {
+      queries.push(sql);
+      return next();
+    });
     const services = createRepricingEngineRuntime({ db, eventStore, economics: { resolve } });
     const gateway: RepricingMarketplaceGateway = {
       applyBulkListingPriceUpdates: vi.fn<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>(

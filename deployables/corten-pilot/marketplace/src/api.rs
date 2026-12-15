@@ -7523,6 +7523,7 @@ pub struct RepricingClamps {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingTrace {
+    pub shipping_benefit: Option<ShippingBenefit>,
     pub listing_id: String,
     #[serde(default)]
     pub rule_index: usize,
@@ -7538,6 +7539,14 @@ pub struct RepricingTrace {
     pub clamps: RepricingClamps,
     pub target_price_amount: Option<String>,
     pub current_price_amount: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShippingBenefit {
+    pub threshold: String,
+    pub estimated_gain: Option<String>,
+    pub reason: String,
 }
 
 /// A policy a scope would overlap, and how many listings (`RepricingScopePreview`).
@@ -7643,6 +7652,8 @@ pub struct RepricingCategory {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingPolicy {
+    #[serde(default)]
+    pub shipping_terms: Vec<ShippingTerms>,
     pub name: Option<String>,
     pub scope: Option<RepricingScope>,
     #[serde(default)]
@@ -7656,6 +7667,19 @@ pub struct RepricingPolicy {
     /// The policy's last request, when Pricing says (`configuration`).
     #[serde(default)]
     pub configuration: ConfigurationStatus,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShippingTerms {
+    pub revision: u64,
+    pub rule_index: usize,
+    pub currency_code: String,
+    pub enabled: bool,
+    pub multiple: bool,
+    pub threshold: Option<String>,
+    pub cost_below: Option<String>,
+    pub cost_above: Option<String>,
 }
 
 /// A rule: the conditions a listing must meet, and how it is priced (`RepricingRule`). The first
@@ -7981,6 +8005,12 @@ pub trait RepricingCalls {
         id: &str,
         body: &serde_json::Value,
     ) -> Result<Configured, PricingRefusal>;
+    async fn save_shipping_terms(
+        &self,
+        attempt: Option<&str>,
+        id: &str,
+        body: &serde_json::Value,
+    ) -> Result<Configured, PricingRefusal>;
     async fn repricing_budget(&self) -> Result<RepricingBudget, ApiError>;
     /// A page of the policy's activity under `filter`, after the listing `after`.
     async fn repricing_activity(
@@ -8091,6 +8121,16 @@ impl RepricingCalls for Caller<'_> {
         body: &serde_json::Value,
     ) -> Result<Configured, PricingRefusal> {
         let req = self.request(Method::POST, &format!("{REPRICING}/{}/revise", segment(id)), PRICING);
+        Ok(configuration_answer(attempted(req, attempt).json(body)).await?.1)
+    }
+
+    async fn save_shipping_terms(
+        &self,
+        attempt: Option<&str>,
+        id: &str,
+        body: &serde_json::Value,
+    ) -> Result<Configured, PricingRefusal> {
+        let req = self.request(Method::POST, &format!("{REPRICING}/{}/shipping-terms", segment(id)), PRICING);
         Ok(configuration_answer(attempted(req, attempt).json(body)).await?.1)
     }
 
@@ -10105,6 +10145,24 @@ const CHANNEL_CONNECTIONS: &str = "/api/channels/connections";
 const CHANNEL_PUBLICATION: &str = "/api/channels/publication";
 const CHANNELS: &str = "channels";
 
+/// Channels groups current holds by reason. Only seller-facing text and counts cross this boundary.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventorySyncHold {
+    pub held_listings: u64,
+    pub summary: String,
+    pub next_action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconnect_id: Option<String>,
+    #[serde(default)]
+    pub review_listings: bool,
+}
+
+#[derive(Deserialize)]
+struct InventorySyncHolds {
+    items: Vec<InventorySyncHold>,
+}
+
 /// A connection as Channels shows it (`PublicChannelConnection`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -10459,6 +10517,7 @@ impl EbayCalls for Caller<'_> {
 
 /// The channel screens' calls.
 pub trait ChannelCalls {
+    async fn inventory_sync_holds(&self) -> Result<Vec<InventorySyncHold>, ApiError>;
     /// A page of connections, of one status (`None`: Channels' default, every one not
     /// disconnected), from `cursor`.
     async fn channel_connections(&self, status: Option<&str>, cursor: Option<&str>) -> Result<ChannelConnectionPage, ApiError>;
@@ -10492,6 +10551,10 @@ pub trait ChannelCalls {
 }
 
 impl ChannelCalls for Caller<'_> {
+    async fn inventory_sync_holds(&self) -> Result<Vec<InventorySyncHold>, ApiError> {
+        Ok(self.read::<InventorySyncHolds>(&format!("{CHANNEL_CONNECTIONS}/sync/holds"), CHANNELS).await?.items)
+    }
+
     async fn channel_connections(&self, status: Option<&str>, cursor: Option<&str>) -> Result<ChannelConnectionPage, ApiError> {
         let mut query = Vec::new();
         if let Some(cursor) = cursor {

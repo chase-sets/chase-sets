@@ -46,7 +46,9 @@ const dispatchWindows = `CREATE TABLE IF NOT EXISTS channel_connector_dispatch_w
   not_before timestamptz NOT NULL,
   completed boolean NOT NULL
 )`;
-export const connectorFeedSchemaSql = [...statements, actorCodeIndex, dispatchWindows].join(";\n") + ";";
+const recoveryAfter =
+  "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS inventory_recovery_after timestamptz";
+export const connectorFeedSchemaSql = [...statements, actorCodeIndex, dispatchWindows, recoveryAfter].join(";\n") + ";";
 export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20260914_channels_connector_pairing",
@@ -75,5 +77,10 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261213_channels_connector_dispatch_windows",
     description: "Fence concurrent connector dispatches and carry cooldown across pairing replacement.",
     statements: [dispatchWindows],
+  },
+  {
+    migrationId: "20261214_channels_connector_inventory_recovery",
+    description: "Limit sign-in recovery hints to one per paired connector every five minutes.",
+    statements: ["SET LOCAL lock_timeout = '5s'", recoveryAfter],
   },
 ];

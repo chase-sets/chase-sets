@@ -17,6 +17,7 @@ function harness(
   remainingMs = 3_600_000,
   maxOperationsPerClaim = 100,
   windowBusy = false,
+  maxIngestRecords = connectorPolicyDefaults.maxIngestRecords,
 ) {
   const calls: string[] = [];
   const db: PgTransactionalPool = {
@@ -75,7 +76,7 @@ function harness(
     registry: createChannelProviderRegistry([]),
     resolvePolicy: async () => ({
       policyKey: connectorTransportPolicy.policyKey,
-      value: { ...connectorPolicyDefaults, maxOperationsPerClaim },
+      value: { ...connectorPolicyDefaults, maxOperationsPerClaim, maxIngestRecords },
       source: "fallback",
       documentId: null,
       effectiveFrom: null,
@@ -86,6 +87,7 @@ function harness(
   });
   return {
     services,
+    db,
     reserve,
     report,
     calls,
@@ -95,6 +97,52 @@ function harness(
 }
 
 describe("connector authority and producer boundary", () => {
+  it("validates history grants before settlement and rejects leases for a stale pairing", async () => {
+    const h = harness(false, true, 3_600_000, 100, false, 1);
+    const lease = crypto.randomUUID();
+    const value = {
+      inboundKind: "order-history/v1",
+      lease,
+      result: { kind: "page", seller: "a".repeat(64), references: ["A"], total: 1 },
+    };
+    for (const invalid of [
+      { ...value, lease: "not-a-lease" },
+      { ...value, result: { ...value.result, references: ["A", "B"], total: 2 } },
+      { ...value, result: { ...value.result, buyer: "discard" } },
+    ])
+      await expect(h.services.ingest(h.input, invalid, h.identify)).rejects.toMatchObject({ code: "invalid-request" });
+    expect(h.calls).toEqual([]);
+    vi.mocked(h.db.query).mockResolvedValue({ rows: [] });
+    await expect(h.services.ingest(h.input, value, h.identify)).rejects.toMatchObject({ code: "conflict" });
+    expect(h.db.query).toHaveBeenCalledWith(expect.stringContaining("pairing_id=$3 AND lease=$4"), [
+      "connection_test",
+      "acc_test",
+      "pair_test",
+      lease,
+      expect.any(Date),
+    ]);
+    for (const denied of [harness(true), harness(false, false)])
+      await expect(denied.services.ingest(denied.input, value, denied.identify)).rejects.toMatchObject({
+        code: "authorization-refused",
+      });
+  });
+  it("only prompts on an active TCGplayer idle poll and never offers work to a paused or unrelated pairing", async () => {
+    const value = { capabilities: ["tcgplayer-live-export"], history: "required" };
+    const active = harness();
+    expect(await active.services.claim(active.input, value, active.identify, true)).toMatchObject({
+      history: "permission",
+    });
+    const paused = harness(true);
+    expect(await paused.services.claim(paused.input, value, paused.identify, true)).not.toHaveProperty("history");
+    const other = harness();
+    vi.mocked(other.db.query).mockImplementation(async (sql) => ({
+      rows: sql.includes("provider_key='tcgplayer'") ? [] : [{ revision: 2, pairing_id: "pair_test" }],
+    }));
+    expect(await other.services.claim(other.input, value, other.identify, true)).not.toHaveProperty("history");
+    expect(vi.mocked(other.db.query).mock.calls.some(([sql]) => sql.includes("channel_order_history_scans"))).toBe(
+      false,
+    );
+  });
   it("keeps a legacy Live export build online without leasing any provider operation", async () => {
     const h = harness();
     const response = await h.services.claim(h.input, { capabilities: ["tcgplayer-live-export"] }, h.identify);
@@ -327,10 +375,14 @@ describe("connector authority and producer boundary", () => {
     };
     await h.services.report(h.input, value, h.identify);
     expect(h.calls).toEqual(["authority", "report", "commit"]);
-    expect(h.report).toHaveBeenCalledWith({
-      ...value,
-      claimant: { claimantKind: "connector", claimantId: "pair_test" },
-    });
+    // Settlement joins the authority transaction rather than opening its own.
+    expect(h.report).toHaveBeenCalledWith(
+      {
+        ...value,
+        claimant: { claimantKind: "connector", claimantId: "pair_test" },
+      },
+      h.db,
+    );
   });
 });
 
@@ -354,11 +406,14 @@ describe("connector-settlement-authority", () => {
     await h.services.report(h.input, value, h.identify);
     expect(h.calls).toEqual(["authority", "report", "commit"]);
     expect(h.report).toHaveBeenCalledTimes(1);
-    expect(h.report).toHaveBeenCalledWith({
-      ...value,
-      runSettlement: { ...runSettlement, context: null },
-      claimant: { claimantKind: "connector", claimantId: "pair_test" },
-    });
+    expect(h.report).toHaveBeenCalledWith(
+      {
+        ...value,
+        runSettlement: { ...runSettlement, context: null },
+        claimant: { claimantKind: "connector", claimantId: "pair_test" },
+      },
+      h.db,
+    );
     expect(JSON.stringify(value)).toBe(before);
   });
   it("refuses lost membership before any producer effect", async () => {

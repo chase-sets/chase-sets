@@ -5,6 +5,10 @@ import type {
   PgQueryable,
   PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
+import {
+  adoptSamePoolClient,
+  samePoolReentryGuardActive,
+} from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 import type { ConfigurationClosureStatus } from "@chase-sets/event-core/configuration-epoch";
 import { randomUUID } from "node:crypto";
 import { RepricingConfigurationConflict, type RepricingConfigurationWriter } from "../api/configuration";
@@ -195,7 +199,9 @@ export function createConfigurationPoolFixture(
     query: query(delegate),
     async connect() {
       const client = await delegate.connect();
-      return { query: query(client), release: client.release };
+      const adapter = { query: query(client), release: client.release };
+      if (samePoolReentryGuardActive) adoptSamePoolClient(adapter, client);
+      return adapter;
     },
   };
   const status = (key: string): ConfigurationClosureStatus => ({

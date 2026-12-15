@@ -30,6 +30,25 @@ fn binds_the_registered_manifest_and_checkpoint() {
         REPLAY.generation_sql().unwrap(),
         "SELECT g.active_generation FROM event_projection_group_generations g JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE g.target_context_name='discovery' AND g.projection_name='discovery-category-projection' AND r.projection_revision=1 AND g.state='active' AND g.rebuilding_generation IS NULL FOR SHARE OF g,r"
     );
+    assert_eq!(
+        REPLAY.rebuilding_generation_sql().unwrap(),
+        "SELECT g.rebuilding_generation FROM event_projection_group_generations g WHERE g.target_context_name='discovery' AND g.projection_name='discovery-category-projection' AND g.state='rebuilding' AND g.target_projection_revision=1 AND g.started_at=$1::text::timestamptz FOR SHARE OF g"
+    );
+    // Recovery rebuilds this group by replay alone (Projection::RESET is ReplayOnly).
+    let group = manifest["projectionGroups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["projectionName"] == REPLAY.projection)
+        .unwrap();
+    assert_eq!(group["resetStrategy"], "replay-only");
+    assert_eq!(
+        group
+            .get("projectionRevision")
+            .and_then(|r| r.as_u64())
+            .unwrap_or(1),
+        u64::from(REPLAY.revision)
+    );
     let mut actual: Vec<_> = sub["eventTypes"]
         .as_array()
         .unwrap()

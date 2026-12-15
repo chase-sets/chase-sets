@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use corten::{
-    Caller, Identify, Refused,
+    Caller, Identify, Refused, Route,
     http::{HeaderMap, Uri, request::Parts},
 };
 pub use platform::{
@@ -569,7 +569,13 @@ pub struct Shipper(pub Viewer);
 
 impl Identify<Shared> for Shipper {
     async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
-        let permission = if parts.method.is_safe() { FULFILLMENT_VIEW } else { FULFILLMENT_MANAGE };
+        // Choosing orders, searching and paging a pick list also post. The handler and API
+        // require fulfillment.manage separately before accepting count updates.
+        let permission = if parts.method.is_safe() || parts.uri.path() == crate::app::url::PickList::PATH {
+            FULFILLMENT_VIEW
+        } else {
+            FULFILLMENT_MANAGE
+        };
         match find(parts, config).await {
             Found::Account(viewer) if viewer.actor.can(permission) => Ok(Shipper(viewer)),
             Found::Account(_) => Err(Refused::forbidden()),

@@ -182,130 +182,119 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
     context: EventStoreContext,
   ): Promise<Readonly<{ run: ChannelSyncRun; composition: ComposedTcgplayerReservation }> | null> => {
     validateComposeInput(input);
-    const lockClient = await dependencies.db.connect();
-    let lockHeld = false;
-    try {
-      await lockClient.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
-        `tcgplayer-run:${input.connectionId}`,
-      ]);
-      lockHeld = true;
-      const result = await withTransaction(lockClient, async (db) => {
-        const outstanding = await db.query(
-          "SELECT 1 FROM channel_sync_runs WHERE connection_id=$1 AND state IN ('composed','claimed','awaiting-verification') LIMIT 1",
-          [input.connectionId],
-        );
-        if (outstanding.rows.length > 0) throw new ChannelSyncRunError("run-outstanding");
-        const basis = await readLatestSnapshotRows(db, {
-          connectionId: input.connectionId,
-          surface: "staged",
-          maxRows: tcgplayerLocalSnapshotRowCeiling,
-        });
-        if (!basis) throw new ChannelSyncRunError("staged-basis-unavailable");
-        if (basis.membershipCompleteness.kind !== "complete") {
-          throw new ChannelSyncRunError("staged-basis-unavailable", "Staged basis membership is incomplete.");
-        }
-        await assertFreshBasis(db, input.connectionId, basis.snapshot.snapshotGeneration);
-        const identity = {
-          providerKey: "tcgplayer",
-          environment: await readEnvironment(db, input.connectionId),
-        } as const;
-        const provider = dependencies.providerRegistry.get(identity);
-        if (!provider || provider.publication?.execution !== "claimed")
-          throw new Error("TCGplayer claimed provider is not registered.");
-        const profile = dependencies.compositionProfiles.get(identity);
-        if (!profile) throw new Error("TCGplayer composition profile is not registered.");
-        const reservation = await dependencies.outboundSync.reserveClaimedOutboundOperationsInTransaction(
-          {
-            purpose: "listing-composition",
-            registry: dependencies.providerRegistry,
-            connectionId: input.connectionId,
-            claimant: input.claimant,
-            maxOperations: input.resolvedPolicy.maxRowsPerBatch,
-            leaseMs: input.leaseMs,
-          },
-          db,
-        );
-        if (!reservation) return null;
-        const references = await readComposeChannelListingProviderProductReferences(db, {
-          providerKey: identity.providerKey,
-          operations: reservation.operations,
-        });
-        const conditionMappings = await readTcgplayerConditionMappingInputs(db, {
-          connectionId: input.connectionId,
-          operations: reservation.operations,
-        });
-        const pin = await readSchemaPin(db, input.connectionId);
-        if (!pin) throw new ChannelSyncRunError("staged-basis-unavailable", "Staged schema is not pinned.");
-        const composition = composeTcgplayerReservation({
-          runId: input.runId,
-          reservation,
-          basisSnapshotId: basis.snapshot.snapshotId,
-          basisSnapshotGeneration: basis.snapshot.snapshotGeneration,
-          basisRows: basis.rows,
-          header: pin.header,
-          references,
-          conditionMappings,
-          profile,
-          maxRowsPerBatch: input.resolvedPolicy.maxRowsPerBatch,
-        });
-        const sequence = await readNextRunSequence(db, input.connectionId);
-        const initialRun: ChannelSyncRun = {
-          runId: input.runId,
-          revision: 0,
-          sequence,
-          connectionId: input.connectionId,
-          providerKey: "tcgplayer",
-          reservationId: reservation.reservationId,
-          claimant: reservation.claimant,
-          leaseExpiresAt: reservation.leaseExpiresAt,
-          manualClaimLeasePolicySnapshot: input.manualClaimLeasePolicySnapshot,
-          state: "composed",
-          basisSnapshotId: basis.snapshot.snapshotId,
-          basisSnapshotGeneration: basis.snapshot.snapshotGeneration,
-          verificationSnapshotId: null,
-          verificationSnapshotGeneration: null,
-          uploadAttemptedAt: null,
-          uploadFileName: null,
-          importSummary: null,
-          createdAt: input.composedAt,
-          updatedAt: input.composedAt,
-          membershipCompleteness: { kind: "complete", total: composition.members.length },
-          members: composition.members,
-        };
-        const event: ChannelSyncRunEvent = {
-          type: "channels.tcgplayer-sync-run.composed",
-          data: { run: initialRun, csvHeader: pin.header },
-        };
-        const stored = await dependencies.transactionalEventStore.appendToStreamInTransaction(db, {
-          streamId: `channels.tcgplayer-sync-run-${input.runId}`,
-          wakeSourceContextName: "channels",
-          expectedVersion: "no_stream",
-          context,
-          events: [channelSyncRunEventCodec.encode(event)],
-        });
-        const committed = stored[0];
-        if (!committed || stored.length !== 1) throw new Error("Channel Sync Run event append returned no receipt.");
-        await projectChannelSyncRunComposed(db, event.data, committed.streamVersion);
-        const run = await readRun(db, input.runId);
-        if (!run) throw new Error("Projected Channel Sync Run was not readable.");
-        return { run, composition };
+    // A transaction-scoped lock stays on the composing transaction's backend under PgBouncer transaction pooling;
+    // the committed composed run then refuses later compositions as outstanding.
+    const result = await withPgTransaction(dependencies.db, async (db) => {
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`tcgplayer-run:${input.connectionId}`]);
+      const outstanding = await db.query(
+        "SELECT 1 FROM channel_sync_runs WHERE connection_id=$1 AND state IN ('composed','claimed','awaiting-verification') LIMIT 1",
+        [input.connectionId],
+      );
+      if (outstanding.rows.length > 0) throw new ChannelSyncRunError("run-outstanding");
+      const basis = await readLatestSnapshotRows(db, {
+        connectionId: input.connectionId,
+        surface: "staged",
+        maxRows: tcgplayerLocalSnapshotRowCeiling,
       });
-      if (result) {
-        await recordMappingCandidates(
-          dependencies.listingComposition,
-          input.connectionId,
-          result.composition.members,
-          context,
-        );
+      if (!basis) throw new ChannelSyncRunError("staged-basis-unavailable");
+      if (basis.membershipCompleteness.kind !== "complete") {
+        throw new ChannelSyncRunError("staged-basis-unavailable", "Staged basis membership is incomplete.");
       }
-      return result;
-    } finally {
-      if (lockHeld)
-        await lockClient.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-          `tcgplayer-run:${input.connectionId}`,
-        ]);
-      lockClient.release();
+      await assertFreshBasis(db, input.connectionId, basis.snapshot.snapshotGeneration);
+      const identity = {
+        providerKey: "tcgplayer",
+        environment: await readEnvironment(db, input.connectionId),
+      } as const;
+      const provider = dependencies.providerRegistry.get(identity);
+      if (!provider || provider.publication?.execution !== "claimed")
+        throw new Error("TCGplayer claimed provider is not registered.");
+      const profile = dependencies.compositionProfiles.get(identity);
+      if (!profile) throw new Error("TCGplayer composition profile is not registered.");
+      const reservation = await dependencies.outboundSync.reserveClaimedOutboundOperationsInTransaction(
+        {
+          purpose: "listing-composition",
+          registry: dependencies.providerRegistry,
+          connectionId: input.connectionId,
+          claimant: input.claimant,
+          maxOperations: input.resolvedPolicy.maxRowsPerBatch,
+          leaseMs: input.leaseMs,
+        },
+        db,
+      );
+      if (!reservation) return null;
+      const references = await readComposeChannelListingProviderProductReferences(db, {
+        providerKey: identity.providerKey,
+        operations: reservation.operations,
+      });
+      const conditionMappings = await readTcgplayerConditionMappingInputs(db, {
+        connectionId: input.connectionId,
+        operations: reservation.operations,
+      });
+      const pin = await readSchemaPin(db, input.connectionId);
+      if (!pin) throw new ChannelSyncRunError("staged-basis-unavailable", "Staged schema is not pinned.");
+      const composition = composeTcgplayerReservation({
+        runId: input.runId,
+        reservation,
+        basisSnapshotId: basis.snapshot.snapshotId,
+        basisSnapshotGeneration: basis.snapshot.snapshotGeneration,
+        basisRows: basis.rows,
+        header: pin.header,
+        references,
+        conditionMappings,
+        profile,
+        maxRowsPerBatch: input.resolvedPolicy.maxRowsPerBatch,
+      });
+      const sequence = await readNextRunSequence(db, input.connectionId);
+      const initialRun: ChannelSyncRun = {
+        runId: input.runId,
+        revision: 0,
+        sequence,
+        connectionId: input.connectionId,
+        providerKey: "tcgplayer",
+        reservationId: reservation.reservationId,
+        claimant: reservation.claimant,
+        leaseExpiresAt: reservation.leaseExpiresAt,
+        manualClaimLeasePolicySnapshot: input.manualClaimLeasePolicySnapshot,
+        state: "composed",
+        basisSnapshotId: basis.snapshot.snapshotId,
+        basisSnapshotGeneration: basis.snapshot.snapshotGeneration,
+        verificationSnapshotId: null,
+        verificationSnapshotGeneration: null,
+        uploadAttemptedAt: null,
+        uploadFileName: null,
+        importSummary: null,
+        createdAt: input.composedAt,
+        updatedAt: input.composedAt,
+        membershipCompleteness: { kind: "complete", total: composition.members.length },
+        members: composition.members,
+      };
+      const event: ChannelSyncRunEvent = {
+        type: "channels.tcgplayer-sync-run.composed",
+        data: { run: initialRun, csvHeader: pin.header },
+      };
+      const stored = await dependencies.transactionalEventStore.appendToStreamInTransaction(db, {
+        streamId: `channels.tcgplayer-sync-run-${input.runId}`,
+        wakeSourceContextName: "channels",
+        expectedVersion: "no_stream",
+        context,
+        events: [channelSyncRunEventCodec.encode(event)],
+      });
+      const committed = stored[0];
+      if (!committed || stored.length !== 1) throw new Error("Channel Sync Run event append returned no receipt.");
+      await projectChannelSyncRunComposed(db, event.data, committed.streamVersion);
+      const run = await readRun(db, input.runId);
+      if (!run) throw new Error("Projected Channel Sync Run was not readable.");
+      return { run, composition };
+    });
+    if (result) {
+      await recordMappingCandidates(
+        dependencies.listingComposition,
+        input.connectionId,
+        result.composition.members,
+        context,
+      );
     }
+    return result;
   };
 
   const transition = async (
@@ -710,18 +699,6 @@ async function appendRunEvent(
   const committed = stored[0];
   if (!committed || stored.length !== 1) throw new Error("Channel Sync Run event append returned no receipt.");
   return committed;
-}
-
-async function withTransaction<T>(db: PgQueryable, action: (transaction: PgQueryable) => Promise<T>): Promise<T> {
-  await db.query("BEGIN");
-  try {
-    const result = await action(db);
-    await db.query("COMMIT");
-    return result;
-  } catch (error) {
-    await db.query("ROLLBACK");
-    throw error;
-  }
 }
 
 async function recordMappingCandidates(

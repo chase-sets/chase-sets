@@ -4,11 +4,14 @@ import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } 
 import { buildChannelObservationHandlers } from "../integrations/observations";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
+import type { ChannelPickPorts } from "./pick-contract";
+import { createChannelPickReader } from "../read-model/pick-orders";
+import { createPickSession } from "./pick-session";
 
 export function createChannelFulfillmentRuntime(
   pool: PgTransactionalPool,
   store: PostgresEventStore,
-  ports?: Partial<ChannelPackagePlanPorts>,
+  ports?: Partial<ChannelPackagePlanPorts & ChannelPickPorts>,
 ) {
   const observationHandlers = buildChannelObservationHandlers(
     store,
@@ -22,7 +25,9 @@ export function createChannelFulfillmentRuntime(
       }),
     ports,
   );
+  const reader = createChannelPickReader(pool, store, ports ?? {});
   return {
+    picks: { ...reader, session: createPickSession(pool, store, reader) },
     observationHandlers,
     projector: createProjectionHandlerSet({
       projectionName: "fulfillment-channel-record-projection",

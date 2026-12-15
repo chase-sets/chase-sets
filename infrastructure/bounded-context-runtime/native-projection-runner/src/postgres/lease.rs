@@ -1,7 +1,7 @@
 use super::{
     Applied, Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target,
 };
-use crate::pass::pass;
+use crate::{Replay, pass::pass};
 use chase_sets_platform_runtime::{
     WorkerLeaseRelease, WorkerLeaseRequest, WorkerLeaseRow, WorkerLeaseSession, WorkerLeaseStop,
     WorkerLeaseStore, WorkerLeaseWork, run_worker_lease_session,
@@ -90,6 +90,60 @@ pub async fn run_fenced<P: Projection>(
     owner: &str,
 ) -> Result<Option<Applied>, Error> {
     let config = P::REPLAY;
+    fenced(
+        config,
+        endpoints,
+        owner,
+        async move |source, target, active, owner_id, token| {
+            let mut target = match Target::new(target, active, projection).await {
+                Ok(t) => t,
+                Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+            };
+            let r = tokio::time::timeout(
+                config.pass_timeout,
+                pass(source, &mut target, owner_id, token, active),
+            )
+            .await;
+            match r {
+                Ok(out) if target.drained() => {
+                    WorkerLeaseWork::Drained(out.and_then(|(receipt, _)| {
+                        let Receipt::Applied {
+                            checkpoint,
+                            processed,
+                        } = receipt
+                        else {
+                            return Err(Error::State);
+                        };
+                        Ok(Applied {
+                            owner_id: owner_id.to_owned(),
+                            fencing_token: token,
+                            checkpoint,
+                            processed,
+                        })
+                    }))
+                }
+                _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
+            }
+        },
+    )
+    .await
+}
+
+/// Opens the three sessions and runs `work` while this owner holds the group
+/// lease, with the acquired owner and fencing token. None means contention.
+/// The result is returned only once both drain and release are confirmed.
+pub(super) async fn fenced<T>(
+    config: Replay,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    work: impl AsyncFnOnce(
+        &Source,
+        Session,
+        &dyn Fn() -> bool,
+        &str,
+        i64,
+    ) -> WorkerLeaseWork<Result<T, Error>>,
+) -> Result<Option<T>, Error> {
     if !config.valid()
         || endpoints.source.role == endpoints.target.role
         || endpoints.source.role == endpoints.control.role
@@ -120,41 +174,14 @@ pub async fn run_fenced<P: Projection>(
             std::future::pending(),
             async move |held| {
                 let active = || held.is_active(now());
-                let mut target = match Target::new(target, &active, projection).await {
-                    Ok(t) => t,
-                    Err(e) => return WorkerLeaseWork::Drained(Err(e)),
-                };
-                let r = tokio::time::timeout(
-                    config.pass_timeout,
-                    pass(
-                        &source,
-                        &mut target,
-                        &held.receipt().owner_id,
-                        held.receipt().fencing_token,
-                        &active,
-                    ),
+                work(
+                    &source,
+                    target,
+                    &active,
+                    &held.receipt().owner_id,
+                    held.receipt().fencing_token,
                 )
-                .await;
-                match r {
-                    Ok(out) if target.drained() => {
-                        WorkerLeaseWork::Drained(out.and_then(|receipt| {
-                            let Receipt::Applied {
-                                checkpoint,
-                                processed,
-                            } = receipt
-                            else {
-                                return Err(Error::State);
-                            };
-                            Ok(Some(Applied {
-                                owner_id: held.receipt().owner_id.clone(),
-                                fencing_token: held.receipt().fencing_token,
-                                checkpoint,
-                                processed,
-                            }))
-                        }))
-                    }
-                    _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
-                }
+                .await
             },
         ),
     )
@@ -167,7 +194,7 @@ pub async fn run_fenced<P: Projection>(
             stop: WorkerLeaseStop::WorkFinished,
             work: Some(r),
             release: WorkerLeaseRelease::Attempted(Ok(())),
-        } => r,
+        } => r.map(Some),
         WorkerLeaseSession::Held {
             release: WorkerLeaseRelease::WithheldUnconfirmedDrain,
             ..

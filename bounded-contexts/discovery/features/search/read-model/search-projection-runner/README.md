@@ -1,9 +1,10 @@
 # Discovery search-item projection runner
 
-Unwired. The opt-in `native-postgres` feature runs one leased pass of
+The opt-in `native-postgres` feature runs one leased pass of
 `discovery.catalog-search-projection` (Catalog to Discovery, revision 2,
 checkpoint `discovery-search-item-projection:catalog:v9`). The caller supplies
-the current alias contribution setting. There is no worker selection, reset,
+the current alias contribution setting. The platform worker's Discovery
+host selects it; this crate has no worker selection,
 grant, readiness, wake, enrichment or serving change.
 
 The shared runner owns the sessions, lease, transaction and application
@@ -12,8 +13,21 @@ refusal, not a request to reset. The backend's synchronous planner can request
 one statement at a time from the borrowed handler. It has no connection of
 its own. Each fan-out uses the handler's site cursor and 500-item budget;
 a partial chunk commits without completing the claim or advancing past the
-event. The 5-second statement and 40-second pass limits match the category
-runner, not the incumbent's longer projection limits.
+event. A pass spends at most one budget across all its fan-outs: a chunk
+larger than what is left of it stays pending, unrefreshed, for the next pass,
+and a row applied on a shared batch page refreshes no fan-out items, so a
+page that reaches a fan-out with items left rolls back before refreshing them
+and the runtime applies its events one at a time under the same pass budget.
+No fan-out item is refreshed twice for one event. The 5-second statement and 40-second pass
+limits match the category runner, not the incumbent's longer projection
+limits.
+
+Recovery is separate from a pass. `recover_fenced` steps, under the group
+lease, start a rebuilding generation, clear the checkpoint and rebuild and
+swap the search index from its mirrors in one transaction, as the incumbent
+reset does, then replay and cut over to the new generation, keeping the
+previous one. It recovers a revision change, a crash that truncated the
+unlogged tables, and an interrupted rebuild.
 
 ## Evidence boundary
 
@@ -23,8 +37,10 @@ They do not establish database parity. The opt-in
 compares stored facts, search rows, claims and durable progress with the real
 TypeScript subscription. It exercises both handbacks, contention and takeover,
 a 501-item cascade, a handback part-way through a 501-item cascade in each
-direction, two quarantine classes, idle settlement and rebuilding refusal. A
-skipped test is not a handback receipt.
+direction, a page that mixes ordinary revisions with two fan-outs, two
+quarantine classes, idle settlement and rebuilding refusal, and native
+recovery after a revision change and after a crash, landing on the
+incumbent's rows. A skipped test is not a handback receipt.
 
 Use only a fresh disposable PG18 cluster with `vector` and `pg_trgm` in
 `public`. Set `DISCOVERY_SEARCH_RUNNER_URL` to a literal 127.0.0.1 nondefault
@@ -34,8 +50,9 @@ and an independent 64-hex password. Set the database comment externally to
 `DISCOVERY_SEARCH_RUNNER_MARKER`. Set `DISCOVERY_SEARCH_RUNNER_BINARY` to the
 absolute path of the `search_projection_runner_parity` example built with
 `native-postgres`. The admin creates separate limited source, target and
-lease roles for the TLS probe. Destroy the entire disposable cluster afterward.
-This does not prove managed authority, live cutover, or generation rebuild.
+lease roles for the TLS probe. Each case needs its own fresh cluster, so
+select one with `-t`. Destroy the entire disposable cluster afterward.
+This does not prove managed authority or live cutover.
 
 ## Before cutover
 
@@ -47,6 +64,10 @@ This does not prove managed authority, live cutover, or generation rebuild.
   `values` property splits supplementary characters into UTF-16 units.
   Replacement text in the hash and escaped surrogate facets are parity
   targets, not approved behavior.
-- Reset ownership stays with TypeScript. The incumbent similar-items view rebind
+- The native reset refuses while `public.discovery_suggestion_items` or
+  `public.discovery_similar_items_reader` exists, so the TypeScript recovery
+  keeps the reset and its view rebind
   ([#12469 Rebind the Discovery similar-items reader view when the search index rebuild swaps generations](https://github.com/chase-sets/chase-sets/pull/12469))
-  has landed. Check the deployed view bindings and grants before handing over reset ownership.
+  there. Neither view existed in staging or production in December 2026, and
+  the Discovery host role owned the swapped index tables. Prove the rebind
+  natively, with the deployed view owners and grants, before lifting the refusal.

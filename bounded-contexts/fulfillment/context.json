@@ -79,6 +79,7 @@
   "contextName": "fulfillment",
   "packageName": "@chase-sets/fulfillment",
   "localeCatalogs": [
+    "bounded-contexts/fulfillment/features/channel-fulfillment/ui/localization/locales/en.ts",
     "bounded-contexts/fulfillment/features/shipments/ui/localization/locales/en.ts",
     "bounded-contexts/fulfillment/features/return-shipments/ui/localization/locales/en.ts",
     "bounded-contexts/fulfillment/features/seller-checkout-readiness/ui/localization/locales/en.ts"
@@ -324,6 +325,21 @@
     }
   ],
   "hostPorts": [
+    {
+      "portName": "channelPickReadyResolver",
+      "providedBy": "platform-api",
+      "purpose": "Limit seller pick candidates to currently accepted orders that are ready to ship."
+    },
+    {
+      "portName": "channelPickSaleResolver",
+      "providedBy": "platform-api",
+      "purpose": "Verify accepted readiness, SKU and committed sale shortages for a seller's selected records."
+    },
+    {
+      "portName": "channelPickProductResolver",
+      "providedBy": "platform-api",
+      "purpose": "Match each accepted channel SKU to its exact Catalog product and option labels."
+    },
     {
       "portName": "postagePolicyResolver",
       "providedBy": "platform-api",
@@ -588,6 +604,43 @@
   ],
   "rawFetchCensus": "complete",
   "mutationConsistencyInventory": [
+    {
+      "id": "fulfillment.channel-pick-preview",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-route.ts:POST /preview"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the selected records' current pick list, allocations and shortage counts."
+      },
+      "proof": {
+        "authoritativeResponse": "This read-only preview verifies seller authority, committed streams and accepted sale evidence on each request. Progress is supplied by the picker and does not mutate packing or stock.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/picks.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "fulfillment.channel-pick-session",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-route.ts:POST /session"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the saved pick list with its counts, shortages and the revision the next save must name."
+      },
+      "proof": {
+        "authoritativeResponse": "The route appends the counts to the selected orders' private pick-session streams, rechecking each stream and record version in one transaction, and returns the list rebuilt from those committed counts with the new revision. A save naming an older revision is refused with progress_changed so another device's counts are never replaced.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/picks.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/records.db.test.ts"
+        ]
+      }
+    },
     {
       "id": "fulfillment.seller-shipping-setup-form-snapshot",
       "owner": "fulfillment",

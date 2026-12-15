@@ -3,6 +3,8 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { guardSamePoolReentry } from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
+import { takeSamePoolReentryViolations } from "@chase-sets/event-core-postgres/same-pool-reentry-test-support";
 import { createSavedListRuntime } from "./runtime";
 import { createSavedListRecoveryRuntime } from "./recovery-runtime";
 import { savedListCanonicalProduct, savedListFingerprint } from "./anonymous-owner";
@@ -113,6 +115,7 @@ async function expiryHarness(row: ReturnType<typeof operationRow>, foreign = fal
   });
   return {
     service,
+    pool,
     inserts,
     append,
     query,
@@ -184,6 +187,23 @@ describe("retained-recovery-expiry-fence regression proofs", () => {
       expect(query.mock.calls.some(([sql]) => /^\s*UPDATE/.test(sql))).toBe(false);
     },
   );
+
+  it("tracks a second checkout through the rollback-observing recovery adapter", async () => {
+    const { service, pool, query } = await expiryHarness(operationRow("possible-send"));
+    guardSamePoolReentry(pool);
+    const normal = query.getMockImplementation()!;
+    query.mockImplementation(async (sql, values) => {
+      if (sql.includes("FROM collections_saved_list_operations") && sql.includes("FOR UPDATE")) {
+        const second = await pool.connect();
+        second.release();
+      }
+      return normal(sql, values);
+    });
+    await expect(service.apply({ operationId: "slo_probe", revision: 2 }, probeContext)).rejects.toMatchObject({
+      code: "expired",
+    });
+    expect(takeSamePoolReentryViolations()).toHaveLength(1);
+  });
 
   it("F2 elapsed possible-send apply without sweep refuses before any append", async () => {
     const { service, append } = await expiryHarness(operationRow("possible-send"));

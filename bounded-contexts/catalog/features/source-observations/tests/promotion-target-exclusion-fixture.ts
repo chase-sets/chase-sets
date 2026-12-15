@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { bootstrapContextDatabase, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  drainLocalProjectionHandlerSets,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   resetMultiContextTestSchemas,
@@ -50,7 +54,7 @@ export function usePromotionTargetExclusionFixture(
     await resetMultiContextTestSchemas({ catalog: pool });
     await bootstrapContextDatabase(catalogModule, pool);
     await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
-    services = createCatalogServices(pool);
+    services = createCatalogServices(createProjectionAwarePool(pool));
     bind({ pool, services });
   });
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));

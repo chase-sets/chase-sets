@@ -28,7 +28,7 @@ describe("native projection transport", () => {
   const owner = "native-category-" + "a".repeat(32);
   const frame = `applied ${owner} 9007199254740993 9007199254740994 1\n`;
   const hostLine = "fingerprint v1 build=abc source=catalog\n";
-  function socket() {
+  function socket(projection: "category" | "search" = "category") {
     const writes: string[] = [];
     const peer = new Duplex({
       allowHalfOpen: true,
@@ -39,7 +39,11 @@ describe("native projection transport", () => {
       },
     });
     const connect = vi.spyOn(net, "createConnection").mockReturnValue(peer as net.Socket);
-    return { connect, peer, writes, port: createCategoryProjectionSocket("/private/fixture.sock") };
+    const port =
+      projection === "category"
+        ? createCategoryProjectionSocket("/private/fixture.sock")
+        : createProjectionSocket("/private/fixture.sock", projection);
+    return { connect, peer, writes, port };
   }
   it("writes one frame and EOF; waits for fragmented receipt and peer EOF without rounding", async () => {
     const { connect, peer, writes, port } = socket();
@@ -78,6 +82,72 @@ describe("native projection transport", () => {
       peer.push(bad);
       peer.push(null);
       await expect(pass).rejects.toThrow(/^Projection host unavailable or invalid reply\.$/u);
+    } finally {
+      connect.mockRestore();
+    }
+  });
+  it.each(["category", "search"] as const)(
+    "sends the %s recovery frame and parses each step under its own owner",
+    async (projection) => {
+      const owner = `native-${projection}-${"a".repeat(32)}`;
+      for (const [reply, expected] of [
+        [`recovery ${owner} 7 current\n`, { kind: "recovery", ownerId: owner, fencingToken: 7n, step: "current" }],
+        [`recovery ${owner} 7 reset\n`, { kind: "recovery", ownerId: owner, fencingToken: 7n, step: "reset" }],
+        [
+          `recovery ${owner} 9007199254740993 replayed 9007199254740994 12345\n`,
+          {
+            kind: "recovery",
+            ownerId: owner,
+            fencingToken: 9007199254740993n,
+            step: "replayed",
+            checkpoint: 9007199254740994n,
+            processed: 12345,
+          },
+        ],
+        [
+          `recovery ${owner} 7 completed 40\n`,
+          { kind: "recovery", ownerId: owner, fencingToken: 7n, step: "completed", checkpoint: 40n },
+        ],
+        ["contended\n", { kind: "contended" }],
+        ["failed\n", { kind: "failed" }],
+      ] as const) {
+        const { connect, peer, writes, port } = socket(projection);
+        try {
+          const step = port.recover!(hostLine, new AbortController().signal);
+          expect(writes).toEqual([`${projection}.recover ` + hostLine]);
+          peer.push(reply);
+          peer.push(null);
+          expect(await step).toEqual(expected);
+        } finally {
+          connect.mockRestore();
+        }
+      }
+    },
+  );
+  it.each(
+    (["category", "search"] as const).flatMap((projection) => {
+      const owner = `native-${projection}-${"a".repeat(32)}`;
+      const other = `native-${projection === "category" ? "search" : "category"}-${"a".repeat(32)}`;
+      return [
+        `recovery ${owner} 0 reset\n`,
+        `recovery ${owner} 9223372036854775808 reset\n`,
+        `recovery ${owner} 7 replayed 40\n`,
+        `recovery ${owner} 7 completed\n`,
+        `recovery ${owner} 7 completed 9223372036854775808\n`,
+        `recovery ${owner} 7 reset 1\n`,
+        // Another projection's owner is refused on this socket.
+        `recovery ${other} 7 reset\n`,
+        `applied ${owner} 7 40 1\n`,
+        `recovery ${owner} 7 reset\n`.repeat(2),
+      ].map((bad) => [projection, bad] as const);
+    }),
+  )("refuses malformed %s recovery reply %#", async (projection, bad) => {
+    const { connect, peer, port } = socket(projection);
+    try {
+      const step = port.recover!(hostLine, new AbortController().signal);
+      peer.push(bad);
+      peer.push(null);
+      await expect(step).rejects.toThrow(/^Projection host unavailable or invalid reply\.$/u);
     } finally {
       connect.mockRestore();
     }

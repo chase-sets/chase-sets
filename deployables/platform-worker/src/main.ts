@@ -60,6 +60,8 @@ import {
   createProjectionGroupRunnerName,
   createWorkerHost,
   createWorkerRunnerLoop,
+  createProjectionDispatchRecovery,
+  createNativeProjectionDispatchRecovery,
   startProjectionDispatchPump,
   type WorkerHostRuntime,
   type WorkerRunner,
@@ -555,6 +557,45 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
       }),
     })
   : [];
+// A group that needs crash recovery, a revision change or an unfinished rebuild
+// is reset and replayed under its group lease: by the host itself when it
+// recovers the group (category and search), else in TypeScript. A failed native recovery
+// falls back to the TypeScript one; native passes resume once it is caught up.
+const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
+  const typescript = createProjectionDispatchRecovery(dispatch, {
+    controlPlane,
+    workerId: config.workerId,
+    leaseTtlMs: config.leaseTtlMs,
+    leaseRenewIntervalMs: config.leaseRenewIntervalMs,
+    workSignalStore,
+  });
+  const native = dispatch.recoversNatively;
+  const reason = (cause: unknown) =>
+    cause instanceof Error ? cause.message.slice(0, 300) : String(cause).slice(0, 300);
+  return {
+    recover: native
+      ? createNativeProjectionDispatchRecovery(dispatch, {
+          workSignalStore,
+          fallback: typescript,
+          onFallback: (cause) =>
+            logger.error("Native projection group recovery failed; recovering it in TypeScript.", {
+              type: `${host}.recovery_native_failed`,
+              reason: reason(cause),
+            }),
+        })
+      : typescript,
+    onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
+      const fields = { type: `${host}.recovery_${outcome}` };
+      if (outcome === "failed")
+        logger.error("Native projection group recovery did not finish; it retries with backoff.", {
+          ...fields,
+          reason: reason(cause),
+        });
+      else if (outcome === "recovered") logger.warn("Native projection group recovered.", fields);
+      else logger.info("Native projection group recovery is waiting for the group lease.", fields);
+    },
+  };
+};
 // Replaces the polling runner for the dispatched group; the host owns its lease.
 const discoveryCategoryPump = discoveryCategoryDispatch
   ? startProjectionDispatchPump({
@@ -566,6 +607,7 @@ const discoveryCategoryPump = discoveryCategoryDispatch
           type: "discovery-category-host.pass_unconfirmed",
         });
       },
+      ...dispatchRecovery(discoveryCategoryDispatch, "discovery-category-host"),
     })
   : null;
 const discoverySearchPump = discoverySearchDispatch
@@ -578,6 +620,7 @@ const discoverySearchPump = discoverySearchDispatch
           type: "discovery-search-host.pass_unconfirmed",
         });
       },
+      ...dispatchRecovery(discoverySearchDispatch, "discovery-search-host"),
     })
   : null;
 const runnerGroups = [

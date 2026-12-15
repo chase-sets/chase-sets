@@ -112,6 +112,7 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                 title={t.center_title()}
                 description={t.center_description()}
             />
+            <div class={Actions}><a class={Secondary} href={url::PickList}>{p.picks_title()}</a></div>
             <CenterStatus t={t} p={p} viewer={viewer} screen={screen} />
             match &screen.center {
                 None => {

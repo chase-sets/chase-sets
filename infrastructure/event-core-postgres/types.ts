@@ -1,3 +1,5 @@
+import { runInGuardedTransaction, samePoolReentryGuardActive } from "./same-pool-reentry-guard";
+
 export type PgQueryResult<Row> = Readonly<{
   rows: Row[];
   rowCount?: number | null;
@@ -22,6 +24,14 @@ export type PgTransactionalPool = PgQueryable &
     connect: () => Promise<PgPoolClient>;
     /** The real pool behind a transaction-scoped adapter whose COMMIT only releases a savepoint. */
     independentConnectionPool?: PgTransactionalPool;
+    /**
+     * Offered by a transaction-scoped adapter. Work that needs its own backend from the pool whose backend the
+     * enclosing transaction already holds cannot run inside it on a size-1 transaction pool. Returns true when the
+     * enclosing transaction accepts the work: it runs the work after ending and releasing that backend, then retries
+     * once per distinct `key`. `retrying` tells the work whether that retry follows. Returns false when nothing can
+     * accept it.
+     */
+    deferUntilBackendReleased?: (key: string, work: (retrying: boolean) => Promise<void>) => boolean;
     idleInTransactionSessionTimeoutMillis?: number;
   }>;
 
@@ -56,7 +66,9 @@ export async function withPgTransaction<T>(
         await client.query("SELECT set_config('idle_in_transaction_session_timeout', $1, true)", [timeout]);
       }
     }
-    const result = await work(client);
+    const result = samePoolReentryGuardActive
+      ? await runInGuardedTransaction(client, () => work(client))
+      : await work(client);
     await client.query("COMMIT");
     committed = true;
     await options.afterCommit?.(client, result);

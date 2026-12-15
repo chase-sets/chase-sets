@@ -1,4 +1,8 @@
-import type { PgQueryFunction, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgPoolClient, PgQueryFunction, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  adoptSamePoolClient,
+  samePoolReentryGuardActive,
+} from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 
 export const INVENTORY_IMPORT_SOURCE_FLOOR_MARKER = "20261016_inventory_import_source_contracted";
 export const INVENTORY_IMPORT_SOURCE_CONTRACTION = "20261020_inventory_import_raw_source_contraction";
@@ -52,13 +56,15 @@ export function recordingPool(pool: PgTransactionalPool, statements: string[]): 
     }) as PgQueryFunction,
     connect: async () => {
       const client = await pool.connect();
-      return {
+      const adapter: PgPoolClient = {
         release: (error) => client.release(error),
         query: async <Row>(sql: string, values?: readonly unknown[]) => {
           statements.push(sql);
           return client.query<Row>(sql, values);
         },
       };
+      if (samePoolReentryGuardActive) adoptSamePoolClient(adapter, client);
+      return adapter;
     },
   };
 }

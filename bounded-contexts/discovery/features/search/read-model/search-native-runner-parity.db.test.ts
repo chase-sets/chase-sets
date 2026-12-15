@@ -8,6 +8,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { createPostgresWorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
 import { key, runner } from "./search-projection-replay.test-support";
+import { discoveryMarketSchemaSql } from "../../../support/market-support/schema";
 import {
   configuration,
   setup,
@@ -297,6 +298,52 @@ it.skipIf(!config)(
         expect(BigInt(await fence("search-incumbent", toIncumbentPosition))).toBeGreaterThan(startedByNative);
         await drained("Fan C");
 
+        // A page that mixes ordinary events with two 501-item cascades. A
+        // native pass refreshes at most one cascade budget, and the shared page
+        // refreshes nothing, so no chunk is refreshed twice (the sequence counts
+        // every refresh write, including rolled-back ones). The incumbent spends
+        // a budget per event. Both land on the same rows, ledger and cursors.
+        for (const db of targets) {
+          await db.query(`CREATE SEQUENCE mix_refreshes;
+            CREATE FUNCTION count_mix_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
+              BEGIN PERFORM nextval('mix_refreshes'); RETURN NEW; END $$;
+            CREATE TRIGGER count_mix_refresh AFTER INSERT OR UPDATE ON discovery_search_items
+              FOR EACH ROW WHEN (NEW.blueprint_name LIKE 'Mix %') EXECUTE FUNCTION count_mix_refresh()`);
+        }
+        const refreshes = async () => {
+          const [row] = (
+            await native.query<{ last_value: string; is_called: boolean }>(
+              "SELECT last_value,is_called FROM mix_refreshes",
+            )
+          ).rows;
+          return row!.is_called ? Number(row!.last_value) : 0;
+        };
+        const revise = async (description: string) =>
+          Number((await append(card, "catalog-item.metadata-revised", { description })).globalPosition);
+        const mixFirst = await revise("Mix one");
+        const mixD = await fanOut("mixd", "Mix D");
+        const mixSecond = await revise("Mix two");
+        const mixE = await fanOut("mixe", "Mix E");
+        const mixTail = await revise("Mix three");
+        expect(await probe(mixFirst, 501)).toBe("matched");
+        expect(await refreshes()).toBe(500);
+        expect(await probe(mixSecond, 3)).toBe("matched");
+        expect(await refreshes()).toBe(501);
+        expect(await cursors(native)).toEqual([
+          { projection_key: key, event_id: mixE.eventId, cascade_ordinal: 0, cursor_id: null, completed: false },
+        ]);
+        expect(await probe(mixSecond, 500)).toBe("matched");
+        expect(await refreshes()).toBe(1001);
+        expect(await probe(mixTail, 2)).toBe("matched");
+        expect(await refreshes()).toBe(1002);
+        expect(await cursors(native)).toEqual([]);
+        for (let pass = 0; pass < 4 && Number((await checkpoint(inc)).pos) < mixTail; pass++) await ts();
+        await parity(mixTail);
+        expect(BigInt(await fence("search-native", mixTail))).toBeGreaterThan(0n);
+        await drained("Mix D");
+        await drained("Mix E");
+        expect(Number(mixD.globalPosition)).toBeLessThan(mixSecond);
+
         for (const db of targets) {
           await db.query(`CREATE FUNCTION reject_document() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
@@ -365,5 +412,201 @@ it.skipIf(!config)(
       await closeMultiContextTestPools(pools);
     }
   },
-  180_000,
+  600_000,
+);
+
+it.skipIf(!config)(
+  "recovers the search group natively after a revision change and a crash, landing on the incumbent's rows",
+  async () => {
+    if (!config) throw new Error("missing search runner fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker);
+      const { source, inc, native, otherControl } = fixture;
+      // The rebuild folds market signals from the market projection's tables.
+      for (const db of [native, inc]) await db.query(discoveryMarketSchemaSql);
+      // Recovery authority, as the production host role has it: it owns the
+      // index tables it rebuilds and swaps, may create the shadow tables, and
+      // starts and completes generations.
+      await native.query(`GRANT SELECT ON discovery_market_listings,discovery_market_accounts TO search_target_writer;
+        GRANT INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO search_target_writer;
+        GRANT CREATE ON SCHEMA search_native TO search_target_writer;
+        ALTER TABLE discovery_search_items OWNER TO search_target_writer;
+        ALTER TABLE discovery_search_item_identity_terms OWNER TO search_target_writer`);
+      const store = createPostgresEventStore({ pool: source });
+      const append = async (streamId: string, type: string, payload: JsonObject = {}) => {
+        const [event] = await store.appendToStream({
+          streamId,
+          context,
+          expectedVersion: "any",
+          events: [{ eventType: "catalog." + type, payload }],
+        });
+        return event!;
+      };
+      const ts = () =>
+        leased(otherControl, (ctx) => runner(inc, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
+      const generation = async () =>
+        (
+          await native.query(
+            "SELECT active_generation,previous_generation,rebuilding_generation,state,COALESCE(previous_generation_retain_until - cutover_at = interval '7 days', false) AS retained FROM event_projection_group_generations",
+          )
+        ).rows;
+      const revision = async () =>
+        (await native.query("SELECT projection_revision FROM event_projection_group_revisions")).rows;
+      const index = async () =>
+        (await native.query<{ oid: string }>("SELECT 'discovery_search_items'::regclass::oid::text AS oid")).rows[0]!
+          .oid;
+      async function parity(position: number) {
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await cursors(native)).toEqual([]);
+        expect(await checkpoint(native)).toMatchObject({ pos: String(position), marker: String(position) });
+      }
+
+      await withProbe(config, fixture, async (probe, recover) => {
+        // Steps until the host reports the group recovered; returns their names.
+        const recoverAll = async () => {
+          const steps: string[] = [];
+          for (let i = 0; i < 10; i++) {
+            const step = await recover();
+            steps.push(step);
+            if (step !== "reset" && step !== "replayed") return steps;
+          }
+          throw new Error("search recovery did not finish: " + steps.join(","));
+        };
+        await append("catalog.category-series", "category.created", { categoryId: "series", name: "Series" });
+        await append("catalog.category-series", "category.published");
+        await append("catalog.dimension-grade", "dimension.created", { dimensionId: "grade", name: "Grade" });
+        await append("catalog.dimension-grade", "dimension.option-added", {
+          optionId: "mint",
+          label: "Mint",
+          numericValue: 9.5,
+        });
+        await append("catalog.blueprint-print", "blueprint.created", { blueprintId: "print", name: "Print" });
+        await append("catalog.blueprint-print", "blueprint.dimensions-set", {
+          dimensionRules: [{ dimensionId: "grade", allowedOptionIds: ["mint"] }],
+        });
+        for (const [id, title] of [
+          ["amber", "Amber"],
+          ["jade", "Jade"],
+          ["onyx", "Onyx"],
+        ] as const) {
+          const stream = "catalog.item-" + id;
+          await append(stream, "catalog-item.created", { itemId: id, title });
+          await append(stream, "catalog-item.category-assigned", { categoryId: "series" });
+          await append(stream, "catalog-item.blueprint-assigned", { blueprintId: "print" });
+          await append(stream, "catalog-item.published");
+        }
+        await append("catalog.item-onyx", "catalog-item.tags-set", { tags: ["printed"] });
+        const head = Number((await append("catalog.item-onyx", "catalog-item.archived")).globalPosition);
+        expect(await probe(head, head)).toBe("matched");
+        expect((await ts()).processed).toBe(head);
+        await parity(head);
+        expect(await recover()).toBe("current");
+        expect(await generation()).toEqual([
+          {
+            active_generation: "1",
+            previous_generation: null,
+            rebuilding_generation: null,
+            state: "active",
+            retained: false,
+          },
+        ]);
+
+        // A revision change this build introduces: the reset rebuilds the index
+        // from the intact mirrors into a shadow table and swaps it in, then the
+        // replay refills it in place and the generation cuts over.
+        await native.query("UPDATE event_projection_group_revisions SET projection_revision=1");
+        expect(await probe(head, 0)).toBe("generation refused");
+        const live = await index();
+        // An installed public reader view refuses the native reset (its rebind is
+        // unproven natively), and the refused reset leaves no trace: the generation
+        // is not started, the index is not swapped and the checkpoint stays.
+        // The view is one the incumbent rebind could replace here (writer-owned,
+        // over a writer-owned public table), so only the native refusal stops it.
+        await pools.admin.query(`CREATE TABLE public.discovery_search_items (LIKE search_native.discovery_search_items);
+          ALTER TABLE public.discovery_search_items OWNER TO search_target_writer;
+          GRANT CREATE ON SCHEMA public TO search_target_writer;
+          CREATE VIEW public.discovery_similar_items_reader WITH (security_invoker = false, security_barrier = true) AS
+            SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
+              category_slugs, category_names, search_embedding
+            FROM public.discovery_search_items WHERE status = 'active';
+          ALTER VIEW public.discovery_similar_items_reader OWNER TO search_target_writer`);
+        expect(await recover()).toBe("handler refused");
+        expect(await index()).toBe(live);
+        expect(await revision()).toEqual([{ projection_revision: 1 }]);
+        expect(await checkpoint(native)).toMatchObject({ pos: String(head) });
+        expect(await generation()).toEqual([
+          {
+            active_generation: "1",
+            previous_generation: null,
+            rebuilding_generation: null,
+            state: "active",
+            retained: false,
+          },
+        ]);
+        await pools.admin.query(`DROP VIEW public.discovery_similar_items_reader;
+          DROP TABLE public.discovery_search_items;
+          REVOKE CREATE ON SCHEMA public FROM search_target_writer`);
+        expect(await recoverAll()).toEqual(["reset", "completed"]);
+        expect(await index()).not.toBe(live);
+        await parity(head);
+        expect(await checkpoint(native)).toMatchObject({ owner: "native-search-recovery" });
+        expect(await generation()).toEqual([
+          {
+            active_generation: "2",
+            previous_generation: "1",
+            rebuilding_generation: null,
+            state: "active",
+            retained: true,
+          },
+        ]);
+        expect(await revision()).toEqual([{ projection_revision: 2 }]);
+
+        // A crash truncates the unlogged mirrors and the recovery marker but
+        // keeps the logged checkpoint: passes refuse until the host has reset
+        // and replayed the group.
+        const crashed = await index();
+        await native.query(`TRUNCATE discovery_search_catalog_blueprint_dimensions, discovery_search_catalog_blueprints,
+          discovery_search_catalog_categories, discovery_search_catalog_dimension_options, discovery_search_catalog_dimensions,
+          discovery_search_catalog_fields, discovery_search_catalog_items, discovery_search_catalog_reference_records,
+          discovery_search_product_contents, event_projection_recovery_markers`);
+        expect(await probe(head, 0)).toBe("pass refused");
+        expect(await recoverAll()).toEqual(["reset", "completed"]);
+        expect(await index()).not.toBe(crashed);
+        await parity(head);
+        expect(await generation()).toEqual([
+          {
+            active_generation: "3",
+            previous_generation: "2",
+            rebuilding_generation: null,
+            state: "active",
+            retained: true,
+          },
+        ]);
+
+        // Healthy again: a step reports the group current, and passes resume.
+        expect(await recover()).toBe("current");
+        expect(await generation()).toEqual([
+          {
+            active_generation: "3",
+            previous_generation: "2",
+            rebuilding_generation: null,
+            state: "active",
+            retained: true,
+          },
+        ]);
+        const next = Number(
+          (await append("catalog.item-jade", "catalog-item.metadata-revised", { description: "Reprint" }))
+            .globalPosition,
+        );
+        expect(await probe(next, 1)).toBe("matched");
+        expect((await ts()).processed).toBe(1);
+        await parity(next);
+      });
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  600_000,
 );

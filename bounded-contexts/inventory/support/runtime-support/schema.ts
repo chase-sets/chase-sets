@@ -24,6 +24,10 @@ import {
   inventoryChannelStockAllocationSchemaMigrations,
   inventoryChannelStockAllocationSchemaSql,
 } from "../../features/channel-allocations/read-model/schema";
+import {
+  inventoryChannelSkuLinkSchemaMigrations,
+  inventoryChannelSkuLinkSchemaSql,
+} from "../../features/channel-sku-links/read-model/schema";
 
 export const inventorySchemaSql = [
   eventCorePostgresSchemaSql,
@@ -38,6 +42,7 @@ export const inventorySchemaSql = [
   inventoryHoldCollisionSchemaSql,
   inventoryReservationSchemaSql,
   inventoryChannelStockAllocationSchemaSql,
+  inventoryChannelSkuLinkSchemaSql,
 ].join("\n\n");
 
 export const inventorySchemaMigrations = [
@@ -49,4 +54,5 @@ export const inventorySchemaMigrations = [
   ...inventoryCatalogItemSchemaMigrations,
   ...inventoryImportBatchSchemaMigrations,
   ...inventoryChannelStockAllocationSchemaMigrations,
+  ...inventoryChannelSkuLinkSchemaMigrations,
 ] as const;

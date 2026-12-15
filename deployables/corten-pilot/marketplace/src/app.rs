@@ -226,8 +226,9 @@ pub mod url {
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
-        Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Location, Locations,
-        OfflineSale, Restock, Restocked, StockHold, StockItem, StockRelease, StockSale, WrittenOff,
+        Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
+        LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, StockHold, StockItem, StockRelease, StockSale,
+        WrittenOff,
     };
     pub use invite::Invite;
     pub use items::{Item, ItemBuy, ItemCart, ItemList, ItemLive, ItemOffer, ItemSellList, ItemShipFrom, ItemWatch};
@@ -249,8 +250,10 @@ pub mod url {
     pub use repricing::{Repricing, RepricingDryRunLive, RepricingPolicy};
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
-    pub use sale_shipments::{Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, SaleShipment, SaleShipments};
-    pub use sales::{Sale, SaleCancel, Sales};
+    pub use sale_shipments::{
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, SaleShipment, SaleShipments,
+    };
+    pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
     pub use security::Security;
     pub use sell_checkout::{SellCheckout, SellConfirmation};
@@ -684,6 +687,16 @@ pub mod url {
             #[route(query)]
             pub place: crate::imports::Place,
         }
+
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/inventory/switching", get = crate::ledger::page, post = crate::ledger::upload)]
+        pub struct Ledger {
+            #[route(query)]
+            pub place: crate::ledger::Place,
+        }
+
+        #[route("/account/inventory/switching/template.csv", get = crate::ledger::template)]
+        pub struct LedgerTemplate;
 
         /// The native CSV template, as the API sends it.
         #[route("/account/inventory/imports/template.csv", get = crate::imports::template)]
@@ -1625,6 +1638,13 @@ pub mod url {
             pub page: crate::orders::Paging,
         }
 
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/sales/history", get = crate::order_history::page, post = crate::order_history::upload)]
+        pub struct OrderHistory {
+            #[route(query)]
+            pub place: crate::order_history::Place,
+        }
+
         /// A sale, read after the write whose receipt it carries.
         #[route("/account/sales/{id}", get = crate::orders::sale)]
         pub struct Sale<'a> {
@@ -1673,6 +1693,10 @@ pub mod url {
     /// page, packing and the packing slips.
     #[corten::routes(state = crate::app::Shared, area = SaleShipments, caller = crate::auth::Shipper)]
     pub mod sale_shipments {
+        /// Select ready orders and update a pick list without changing packing or stock.
+        #[route("/account/sales/shipments/pick-list", get = crate::picks::page, post = crate::picks::preview)]
+        pub struct PickList;
+
         /// The command center (see `command_center`); its actions post to it.
         #[derive(Clone, Debug, Default)]
         #[route("/account/sales/shipments", get = crate::command_center::page, post = crate::command_center::act)]

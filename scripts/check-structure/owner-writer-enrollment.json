@@ -645,12 +645,12 @@
     },
     {
       "file": "bounded-contexts/channels/features/ebay-account-deletion/api/consumer.ts",
-      "symbol": "createEbayAccountDeletionConsumer",
+      "symbol": "createEbayAccountDeletionConsumer > consumeAdmitted",
       "sink": "deps.connectorFeed.disconnectChannelConnectionInTransaction",
       "ordinal": 1,
       "keys": ["connection"],
       "disposition": "enrolled",
-      "enrollment": "bounded-contexts/channels/features/ebay-account-deletion/api/consumer.ts::createEbayAccountDeletionConsumer > consume"
+      "enrollment": "bounded-contexts/channels/features/ebay-account-deletion/api/consumer.ts::createEbayAccountDeletionConsumer > consumeAdmitted"
     },
     {
       "file": "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
@@ -2516,7 +2516,7 @@
     },
     {
       "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitBatchRows",
+      "symbol": "createInventoryImportBatchRuntime > commitBatchRows > commitRow",
       "sink": "deps.items.adjustItem",
       "ordinal": 1,
       "keys": ["stock"],
@@ -2525,7 +2525,7 @@
     },
     {
       "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitBatchRows",
+      "symbol": "createInventoryImportBatchRuntime > commitBatchRows > commitRow",
       "sink": "deps.items.createItem",
       "ordinal": 1,
       "keys": ["stock"],

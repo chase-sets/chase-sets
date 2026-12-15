@@ -314,8 +314,8 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       { role: "provider funding correlation", file: queries, lines: [61], receiver: "db" },
       { role: "projection current version", file: projection, lines: [30], receiver: "db" },
       { role: "projection version-fenced upsert", file: projection, lines: [41], receiver: "db" },
-      { role: "bounded non-refused sweep", file: runtime, lines: [542], receiver: "deps.pool" },
-      { role: "sweep scheduling progress", file: runtime, lines: [656], receiver: "deps.pool" },
+      { role: "bounded non-refused sweep", file: runtime, lines: [555], receiver: "deps.pool" },
+      { role: "sweep scheduling progress", file: runtime, lines: [669], receiver: "deps.pool" },
     ];
     expect(obligations).toHaveLength(10);
     const result = classify([queries, projection, runtime]);
@@ -331,7 +331,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const anchors = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37, "db"],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 236, "db"],
-      ["infrastructure/event-core-postgres/types.ts", 49, "client"],
+      ["infrastructure/event-core-postgres/types.ts", 59, "client"],
       [
         "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-verification.ts",
         190,
@@ -339,7 +339,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       ],
       ["infrastructure/event-core-postgres/projection-store.ts", 358, "config.db"],
       ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 170, "deps.db"],
-      ["bounded-contexts/auth/support/ucp-support/oauth.ts", 367, "options.auth.db"],
+      ["bounded-contexts/auth/support/ucp-support/oauth.ts", 369, "options.auth.db"],
       ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235, "db"],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35, "db"],
       ["infrastructure/event-core-postgres/postgres-db-test-support.ts", 24, "adminPool"],
@@ -374,7 +374,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     for (const file of files.slice(0, -1)) {
       expect(result.modules.find((module) => module.file === file)?.outcome, file).toBe("sql-executing");
     }
-    expect(callAt(result, "infrastructure/event-core-postgres/pool.ts", 331)).toMatchObject({
+    expect(callAt(result, "infrastructure/event-core-postgres/pool.ts", 334)).toMatchObject({
       receiver: "client",
       outcome: "not-sql",
     });
@@ -459,12 +459,12 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       [fixtureFile, 85, "unprovable-form"],
       [fixtureFile, 90, "not-sql"],
       [fixtureFile, 94, "not-sql"],
-      ["infrastructure/event-core-postgres/pool.ts", 331, "not-sql"],
+      ["infrastructure/event-core-postgres/pool.ts", 334, "not-sql"],
     ];
     for (const [file, line, outcome] of expectations) {
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe(outcome);
     }
-    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 880)?.outcome).toBe("not-sql");
+    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 882)?.outcome).toBe("not-sql");
     expect(callAt(result, "bounded-contexts/customer-feedback/features/attention/api/route.ts", 64)?.outcome).toBe(
       "not-sql",
     );

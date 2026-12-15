@@ -2,10 +2,15 @@ import * as eventCore from "@chase-sets/event-core";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   withPgTransaction,
+  type PgPoolClient,
   type PgQueryable,
   type PgTransactionalPool,
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
+import {
+  adoptSamePoolClient,
+  samePoolReentryGuardActive,
+} from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import type {
   SavedListCommandResult,
@@ -442,7 +447,7 @@ export function createSavedListRecoveryRuntime(
           idleInTransactionSessionTimeoutMillis: deps.pool.idleInTransactionSessionTimeoutMillis,
           connect: async () => {
             const client = await deps.pool.connect();
-            return {
+            const adapter: PgPoolClient = {
               release: (error) => client.release(error),
               query: async <Row>(sql: string, values?: readonly unknown[]) => {
                 const result = await client.query<Row>(sql, values);
@@ -450,6 +455,8 @@ export function createSavedListRecoveryRuntime(
                 return result;
               },
             };
+            if (samePoolReentryGuardActive) adoptSamePoolClient(adapter, client);
+            return adapter;
           },
         };
         try {

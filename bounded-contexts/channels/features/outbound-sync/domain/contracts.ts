@@ -1,3 +1,4 @@
+import type { StagedHold } from "./staged-hold";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext, GlobalPosition } from "@chase-sets/event-core/storage";
 import type {
@@ -238,6 +239,30 @@ export const connectorJournalMemberLimit = 4096;
 export type ReserveConnectorClaimedOperationsInput = ReserveClaimedOutboundOperationsInput &
   Readonly<{ capabilities: readonly ConnectorClaimCapability[]; canaryGrantId?: string }>;
 
+export const stagedHoldReasons = [
+  "unavailable",
+  "signIn",
+  "overflow",
+  "incomplete",
+  "batch",
+  "unlinked",
+  "absent",
+  "pending",
+  "invalid",
+  "changed",
+  "duplicate",
+  "session",
+  "lease",
+] as const;
+export type StagedHoldReason = (typeof stagedHoldReasons)[number];
+export const connectionWideStagedHolds: readonly StagedHoldReason[] = [
+  "overflow",
+  "pending",
+  "incomplete",
+  "signIn",
+  "unavailable",
+];
+
 export type ClaimedOperationOutcome = Readonly<{
   operationId: string;
   attemptId: string;
@@ -247,7 +272,10 @@ export type ClaimedOperationOutcome = Readonly<{
     | Readonly<{ kind: "applied"; result: ChannelPublicationSuccess }>
     | Readonly<{ kind: "rejected"; code: ChannelPublicationRejectionCode }>
     | Readonly<{ kind: "outcome-unknown" }>
-    | Readonly<{ kind: "abandoned"; reason: "released" | "superseded-basis" | "claimant-cancelled" }>;
+    | Readonly<{
+        kind: "abandoned";
+        reason: "released" | "superseded-basis" | "claimant-cancelled" | `staged-${StagedHoldReason}`;
+      }>;
 }>;
 
 /** One report member: a listing outcome, or a closed connection-subject order-pull outcome. */
@@ -385,6 +413,7 @@ export interface OutboundSyncServices {
   scheduleDueOrderPulls(input: Readonly<{ registry: ChannelProviderRegistry }>): Promise<number>;
   scheduleDueLiveExports(input: Readonly<{ registry: ChannelProviderRegistry }>): Promise<number>;
   readOrderPullOperations(input: Readonly<{ connectionId: string }>): Promise<readonly OrderPullOperationRecord[]>;
+  /** Settles in `transaction` when given, such as the connector authority's, so its fence covers the settlement. */
   reportClaimedOperationOutcomes(
     input: Readonly<{
       reservationId: string;
@@ -392,6 +421,7 @@ export interface OutboundSyncServices {
       outcomes: readonly ClaimedSubjectOutcome[];
       runSettlement?: ClaimedReservationRunSettlement;
     }>,
+    transaction?: PgQueryable,
   ): Promise<void>;
   clearOutboundOperationLane(
     input: Readonly<{
@@ -400,6 +430,7 @@ export interface OutboundSyncServices {
       expectedRevision: number;
     }>,
   ): Promise<OutboundOperationLane>;
+  readInventorySyncHolds(accountId: string): Promise<readonly StagedHold[]>;
   readOutboundOperationLog(
     input: Readonly<{
       accountId: string;
@@ -438,19 +469,23 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
   /** The connection-subject order-pull producer; omitted means no pull is ever scheduled. */
   orderPull?: OrderPullProducerDependencies;
   liveExport?: Readonly<{ resolveConnectorPolicy: () => Promise<ConnectorPolicy> }>;
+  /** Reads through `db`, the caller's open Channels transaction; never a second checkout from the same pool. */
   readAdditionalOutboundHold: (
     input: Readonly<{
       connectionId: string;
       providerIdentity: ChannelProviderIdentity;
     }>,
+    db: PgQueryable,
   ) => Promise<Readonly<{ held: boolean; sources: readonly ("health" | "operator-kill")[] }>>;
 }>;
 
 export type OrderPullProducerDependencies = Readonly<{
   /** Governed bound and selector authority; absent or malformed authority denies scheduling. */
   resolveAuthority: () => Promise<unknown>;
-  /** The effective connector transport policy: the cadence floor and the claim lease. */
-  resolveConnectorPolicy: () => Promise<Readonly<{ pollWindowSeconds: number; leaseMs: number }>>;
+  /** The effective connector transport policy: the cadence floor and the claim lease. Reads through an open transaction. */
+  resolveConnectorPolicy: (
+    transaction?: PgQueryable,
+  ) => Promise<Readonly<{ pollWindowSeconds: number; leaseMs: number }>>;
 }>;
 
 export class OutboundSyncError extends Error {

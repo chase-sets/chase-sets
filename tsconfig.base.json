@@ -237,9 +237,6 @@
       "@chase-sets/design-system/commerce/detail": [
         "./packages/design-system/src/components/commerce/detail.tsx"
       ],
-      "@chase-sets/design-system/commerce/listings": [
-        "./packages/design-system/src/components/commerce/listings.tsx"
-      ],
       "@chase-sets/design-system/commerce/panels": [
         "./packages/design-system/src/components/commerce/panels.tsx"
       ],
@@ -1076,6 +1073,12 @@
       ],
       "@chase-sets/tcgplayer-market-observations/live-export": [
         "./contracts/tcgplayer-market-observations/live-export.ts"
+      ],
+      "@chase-sets/tcgplayer-market-observations/option-vocabulary": [
+        "./contracts/tcgplayer-market-observations/option-vocabulary.ts"
+      ],
+      "@chase-sets/tcgplayer-market-observations/sku-facts": [
+        "./contracts/tcgplayer-market-observations/sku-facts.ts"
       ],
       "@chase-sets/twilio-messaging": [
         "./infrastructure/twilio-messaging/index.ts"

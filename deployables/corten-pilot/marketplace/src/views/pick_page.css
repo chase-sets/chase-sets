@@ -1,0 +1,173 @@
+.page,
+.panel,
+.field {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-4);
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.title {
+  margin: 0;
+  font: 600 1.75rem/1.2 var(--font-display);
+}
+.panel {
+  gap: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  background: var(--color-surface);
+}
+.panel h2,
+.panel p,
+.warning p {
+  margin: 0;
+}
+.panel h2 {
+  font: 600 1.15rem/1.4 var(--font-display);
+}
+.tools,
+.summary,
+.choice {
+  display: flex;
+  align-items: end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.choice {
+  align-items: center;
+  min-height: 2.75rem;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.choice strong {
+  margin-inline-start: auto;
+}
+.page button,
+.page a,
+.page input:not([type="hidden"]):not([type="checkbox"]),
+.page select {
+  min-height: 2.75rem;
+}
+.page a {
+  display: inline-flex;
+  align-items: center;
+}
+.page [hidden] {
+  display: none;
+}
+.field {
+  gap: var(--space-1);
+  justify-items: start;
+}
+.muted,
+.help,
+.field {
+  font-size: 0.875rem;
+}
+.muted,
+.help {
+  color: var(--color-text-secondary);
+  margin: 0;
+}
+.warning {
+  border-radius: var(--radius-md);
+  background: var(--color-warning-soft);
+  padding: var(--space-3);
+  max-width: 28rem;
+}
+.pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+  gap: var(--space-4);
+}
+.photo {
+  object-fit: contain;
+  width: 100%;
+  height: 13rem;
+}
+.counts-line {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: repeat(2, minmax(5rem, 6rem));
+}
+.references {
+  margin: var(--space-2) 0 0;
+  padding-inline-start: var(--space-5);
+}
+/* Progress stays in view above the bottom bar while the picker works down a long list. */
+.footer {
+  position: sticky;
+  bottom: var(--shell-bottom-nav-height, 0px);
+  z-index: 1;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+.saving {
+  display: none;
+  color: var(--color-text-secondary);
+}
+.page[aria-busy="true"] .saving {
+  display: inline;
+}
+/* On a phone each table row shows its picture, as the picture view does. */
+.thumb {
+  display: none;
+}
+@media not (--md) {
+  .thumb {
+    display: block;
+    object-fit: contain;
+    width: auto;
+    max-width: 100%;
+    height: 6rem;
+    margin-block-end: var(--space-2);
+  }
+}
+.tick {
+  display: inline-block;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 2px solid var(--color-text);
+  border-radius: var(--radius-md);
+}
+.print {
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+/* @responsive-exempt The paper pick list is a fixed Letter page. */
+@page pick-page-letter {
+  size: letter;
+  margin: 0.5in;
+}
+@media print {
+  .page {
+    page: pick-page-letter;
+  }
+  .tools,
+  .help,
+  .footer,
+  .thumb,
+  .field button {
+    display: none;
+  }
+  .paper {
+    width: 100%;
+  }
+  .panel,
+  .page tr {
+    break-inside: avoid;
+  }
+  .photo {
+    height: 7rem;
+  }
+}

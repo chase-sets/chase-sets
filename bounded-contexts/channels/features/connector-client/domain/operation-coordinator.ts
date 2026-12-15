@@ -4,7 +4,12 @@ import {
   OUTBOUND_CLAIM_LEASE_MAX_MS,
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
-import type { ClaimedOperationReservation, ClaimedSubjectOperation } from "../../outbound-sync/domain/contracts";
+import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
+import {
+  stagedHoldReasons,
+  type ClaimedOperationReservation,
+  type ClaimedSubjectOperation,
+} from "../../outbound-sync/domain/contracts";
 import { browserCheckpointDigest } from "./order-pull-handoff";
 import { createOrderPullExecution, RecoveryBudgetExpired } from "./order-pull-execution";
 import { canaryAuthority, canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
@@ -15,6 +20,8 @@ import {
   type StagedImportTiming,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
+import { stagedHold, type StagedHold } from "../../outbound-sync/domain/staged-hold";
+import { prepareStagedBasis, type StagedBasisRun } from "./staged-basis";
 import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
 import { createOperationJournal, type OperationJournal } from "../integrations/connector-indexeddb";
@@ -60,8 +67,12 @@ export type CoordinatorResult = Readonly<{
   requiredLeaseMs?: number;
   waitingForWindow?: true;
   refusal?: StagedImportDispatchError["code"];
+  stagedHold?: StagedHold;
+  inventoryClear?: true;
+  needsHistoryAccess?: boolean;
 }>;
 type Ports = Readonly<{
+  historyAccess?(): Promise<"granted" | "required" | undefined>;
   indexedDB: IDBFactory;
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
@@ -72,6 +83,7 @@ type Ports = Readonly<{
 }>;
 
 export function createConnectorOperationCoordinator(ports: Ports) {
+  const historyCache: HistoryCache = {};
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -86,6 +98,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       executor.dispatchDeadlineMs < 1000 ||
       executor.dispatchDeadlineMs > 600000 ||
       !executor.accepts.length ||
+      (executor.stagedBasis && executor.providerRequests !== "tcgplayer-staged-import") ||
       (executor.readyToShipCanary &&
         (executor.accepts.length !== 1 ||
           executor.accepts[0]?.[0] !== "tcgplayer-order-pull" ||
@@ -115,6 +128,21 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     executor.readyToShipCanary ? [] : executor.accepts.map(([kind]) => kind),
   );
   const readyToShipCanary = [...executors.values()].some((executor) => executor.readyToShipCanary);
+  const wait =
+    ports.wait ??
+    ((ms: number, signal: AbortSignal) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) return reject(new StagedImportDispatchError("staged-import-authority-refused"));
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(new StagedImportDispatchError("staged-import-authority-refused"));
+          },
+          { once: true },
+        );
+      }));
   function serverTime(response: Response) {
     const value = response.headers.get("X-Channel-Server-Time");
     if (value && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) return value;
@@ -174,6 +202,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
             Authorization: `Bearer ${input.accessToken}`,
             ...(action === "report" ? { "X-Channel-Server-Time": "requested" } : {}),
             ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
+            ...(action === "claim" && ports.executors.some((executor) => executor.stagedBasis?.takeSignInRecovery?.())
+              ? { "X-Channel-Sign-In-Recovered": "1" }
+              : {}),
           },
           body: typeof body === "string" ? body : canonicalJson(body),
           ...(signal ? { signal } : {}),
@@ -193,6 +224,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     const cooldownMs = Math.max(
       10_000,
       reservation.stagedImport?.intervalMs ?? 0,
+      executors.get(reservation.executorKey)?.stagedBasis ? 60_000 : 0,
       member.operationKind === "tcgplayer-order-pull" ? member.payload.bounds.providerCadenceMs : 0,
     );
     const control = (phase: "begin" | "complete", minimum: number) =>
@@ -763,8 +795,66 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return { outcome: "unknown" };
     if (executor.unit === "reservation" && preparedMembers.length !== exact.members.length)
       return { outcome: "unknown" };
-    const prepared = await executor.prepare({ reservation, members: preparedMembers });
+    const stagedPorts = {
+      unit: { reservation, members: preparedMembers },
+      platformOrigin: origin.origin,
+      accessToken: input.accessToken,
+      request: ports.request,
+      monotonic: () => ports.clock.monotonic?.() ?? performance.now(),
+      wait,
+      fence: async () =>
+        input.reason !== "unpair" &&
+        (await authority(input)) === "paired-idle" &&
+        canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
+    };
+    let run: StagedBasisRun | undefined;
+    let completeBasis: ((uncertain: boolean) => Promise<void>) | undefined;
+    if (executor.stagedBasis) {
+      if (reservation.stagedImport && !unstartedStagedAdmission(reservation, preparedMembers))
+        return { outcome: "unknown" };
+      const window = await beginDispatch(input, reservation, preparedMembers[0]!);
+      if (typeof window !== "function") return window;
+      completeBasis = window;
+      const basis = await prepareStagedBasis({
+        ...stagedPorts,
+        reader: executor.stagedBasis,
+        remainingMs: () =>
+          Date.parse(reservation.leaseExpiresAt) - ports.clock.now() - executor.dispatchDeadlineMs - 30_000,
+        signal: AbortSignal.timeout(executor.dispatchDeadlineMs),
+      });
+      if (basis.kind !== "composed") {
+        await completeBasis(false);
+        if (basis.kind === "empty" || reservation.stagedImport) return { outcome: "unknown" };
+        // No run has been bound and no mutation was attempted. Return the entire
+        // reservation, delaying only affected listings before a fresh claim.
+        const affected = new Set(basis.operationIds ?? reservation.memberOperationIds);
+        const outcomes = outcome(preparedMembers, "abandoned").outcomes.map((item) =>
+          !("operationKind" in item) && affected.has(item.operationId)
+            ? {
+                ...item,
+                outcome: {
+                  kind: "abandoned",
+                  reason: `staged-${basis.memberReasons?.get(item.operationId) ?? basis.reason}`,
+                } as const,
+              }
+            : item,
+        );
+        state = await envelope(input, state, reservation, { outcomes });
+        const reported = await report(
+          input,
+          state,
+          state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
+        );
+        const count = basis.memberReasons
+          ? [...basis.memberReasons.values()].filter((reason) => reason === basis.reason).length
+          : affected.size;
+        return { ...reported, stagedHold: stagedHold(basis.reason, count) };
+      }
+      run = basis.run;
+    }
+    const prepared = run ? await executor.prepare(stagedPorts.unit, run) : await executor.prepare(stagedPorts.unit);
     if (!prepared.ready) {
+      await completeBasis?.(false);
       const result = parseExecutorResult(prepared.result);
       assertTotalResult(result, preparedMembers);
       if (
@@ -788,6 +878,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       });
       return report(input, state, state.reservations.find((row) => row.reservationId === reservation.reservationId)!);
     }
+    if (
+      run &&
+      (prepared.stagedImport?.batchDigest !== run.batchDigest ||
+        prepared.stagedImport.composedRows !== run.composedRows.length)
+    )
+      refuse();
     const groups =
       executor.unit === "reservation"
         ? [exact.members]
@@ -795,37 +891,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
     const stagedImport =
       executor.providerRequests === "tcgplayer-staged-import"
         ? await prepareStagedImportDispatch({
-            unit: { reservation, members: preparedMembers },
+            ...stagedPorts,
             preparation: prepared.stagedImport,
             dispatchDeadlineMs: executor.dispatchDeadlineMs,
             epoch,
-            platformOrigin: origin.origin,
-            accessToken: input.accessToken,
-            request: ports.request,
-            monotonic: () => ports.clock.monotonic?.() ?? performance.now(),
-            wait:
-              ports.wait ??
-              ((ms, signal) =>
-                new Promise<void>((resolve, reject) => {
-                  if (signal.aborted) {
-                    reject(new StagedImportDispatchError("staged-import-authority-refused"));
-                    return;
-                  }
-                  const timer = setTimeout(resolve, ms);
-                  signal.addEventListener(
-                    "abort",
-                    () => {
-                      clearTimeout(timer);
-                      reject(new StagedImportDispatchError("staged-import-authority-refused"));
-                    },
-                    { once: true },
-                  );
-                })),
+            freshBasis: !!run,
             current: () => state,
-            fence: async () =>
-              input.reason !== "unpair" &&
-              (await authority(input)) === "paired-idle" &&
-              canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
             save: async (timing) => {
               state = await write(input, state, revise(reservation, { stagedImport: timing }), []);
               reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
@@ -834,7 +905,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         : undefined;
     for (const members of groups) {
       if ((await authority(input)) !== "paired-idle") return { outcome: "unknown" };
-      const complete = executor.readyToShipCanary ? undefined : await beginDispatch(input, reservation, members[0]!);
+      const complete =
+        completeBasis ??
+        (executor.readyToShipCanary ? undefined : await beginDispatch(input, reservation, members[0]!));
       if (complete && typeof complete !== "function") return complete;
       if (
         (await authority(input)) !== "paired-idle" ||
@@ -972,10 +1045,13 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const reservation = state.reservations.find((row) => row.reservationId === pending.reservationId);
         if (!reservation) return { outcome: "unknown" };
         const result = await process(input, state, reservation);
-        if (result.waitingForWindow) return result;
+        if (result.waitingForWindow || result.stagedHold) return result;
         if (result.outcome !== "ok" && result.outcome !== "unknown") return result;
       }
       let pollWindowSeconds: number | undefined;
+      let inventoryClear: true | undefined;
+      let needsHistoryAccess: boolean | undefined;
+      let restoredHold: StagedHold | undefined;
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
         if (input.reason === "unpair" || (await authority(input)) !== "paired-idle") break;
@@ -995,7 +1071,17 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         }
         const available = await journal.capacity(input.connectionId);
         if ((await authority(input)) !== "paired-idle") break;
+        const history =
+          input.reason === "work" &&
+          available &&
+          count === 0 &&
+          !state.reservations.some((row) => row.phase !== "acked")
+            ? await ports.historyAccess?.()
+            : undefined;
+        const elapsed = ports.clock.monotonic ?? ports.clock.now;
+        const claimStarted = elapsed();
         const response = await request(input, "claim", {
+          ...(history ? { history } : {}),
           ...(available && capabilities.length ? { capabilities } : {}),
           ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
           ...(available < journalLimit ? { maxOperations: available } : {}),
@@ -1014,6 +1100,48 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const time = serverTime(response);
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
+          if (history)
+            needsHistoryAccess =
+              history === "required" && response.headers.get("X-Channel-History-Access") === "required";
+          const workHeader = response.headers.get("X-Channel-History");
+          if (history === "granted" && workHeader && time) {
+            try {
+              const work = parseHistoryWork(JSON.parse(workHeader));
+              const result = await readHistory(
+                work,
+                input.connectionId,
+                {
+                  request: ports.request,
+                  wait,
+                  now: () => Date.parse(time) + elapsed() - claimStarted,
+                  permitted: async () =>
+                    (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
+                },
+                historyCache,
+              );
+              if ((await authority(input)) === "paired-idle") {
+                const admitted = await request(
+                  input,
+                  "ingest",
+                  { inboundKind: "order-history/v1", lease: work.lease, result },
+                  AbortSignal.timeout(10_000),
+                );
+                if (admitted.status === 401) return { outcome: "invalid-credential" };
+              }
+            } catch {
+              /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
+            }
+          }
+          const inventory = response.headers.get("X-Channel-Inventory-Hold");
+          if (inventory === "none") inventoryClear = true;
+          else if (inventory !== null) {
+            const [code, count, extra] = inventory.split(":");
+            const reason = stagedHoldReasons.find((item) => item === code);
+            if (!reason || extra !== undefined || !count || !/^[1-9]\d{0,9}$/.test(count) || Number(count) > 2147483647)
+              return refuse();
+            restoredHold = stagedHold(reason, Number(count));
+            break;
+          }
           const lease = response.headers.get("X-Channel-Required-Lease-Ms");
           if (lease === null) break;
           const requiredLeaseMs = Number(lease);
@@ -1042,11 +1170,14 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           state,
           state.reservations.find((row) => row.reservationId === claim.reservationId)!,
         );
-        if (result.outcome !== "ok" || result.waitingForWindow) return result;
+        if (result.outcome !== "ok" || result.waitingForWindow || result.stagedHold) return result;
       }
       const remaining = await journal.read(input.connectionId);
       return {
         outcome: remaining.reservations.some((row) => row.phase !== "acked") ? "unknown" : "ok",
+        ...(inventoryClear ? { inventoryClear } : {}),
+        ...(needsHistoryAccess === undefined ? {} : { needsHistoryAccess }),
+        ...(restoredHold ? { stagedHold: restoredHold } : {}),
         ...(pollWindowSeconds === undefined ? {} : { pollWindowSeconds }),
       };
     } catch (error) {

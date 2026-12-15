@@ -1,5 +1,5 @@
 use super::{Error, Handler, Projection, Session};
-use crate::{Cascades, Fact};
+use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -19,7 +19,11 @@ pub(crate) struct Target<'a, P> {
     deadline: Option<Instant>,
     state: State,
     generation: i64,
+    /// The rebuild's start time a recovery target is fenced on, with its generation.
+    started_at: Option<String>,
     active: &'a dyn Fn() -> bool,
+    /// Fan-out items refreshed so far in this pass, across its transactions.
+    pass_refreshed: u32,
 }
 impl<'a, P: Projection> Target<'a, P> {
     pub(super) async fn new(
@@ -28,7 +32,41 @@ impl<'a, P: Projection> Target<'a, P> {
         projection: P,
     ) -> Result<Self, Error> {
         let generation_sql = P::REPLAY.generation_sql().ok_or(Error::Identity)?;
-        let generation = Self::generation(&session, &generation_sql).await?;
+        Self::open(session, active, projection, generation_sql, None).await
+    }
+    /// A target fenced on this revision's unfinished rebuild, `generation`
+    /// started at `started_at`, instead of the active one.
+    pub(super) async fn rebuilding(
+        session: Session,
+        active: &'a dyn Fn() -> bool,
+        projection: P,
+        generation: i64,
+        started_at: String,
+    ) -> Result<Self, Error> {
+        let generation_sql = P::REPLAY
+            .rebuilding_generation_sql()
+            .ok_or(Error::Identity)?;
+        let target = Self::open(
+            session,
+            active,
+            projection,
+            generation_sql,
+            Some(started_at),
+        )
+        .await?;
+        if target.generation != generation {
+            return Err(Error::Generation);
+        }
+        Ok(target)
+    }
+    async fn open(
+        session: Session,
+        active: &'a dyn Fn() -> bool,
+        projection: P,
+        generation_sql: String,
+        started_at: Option<String>,
+    ) -> Result<Self, Error> {
+        let generation = Self::generation(&session, &generation_sql, started_at.as_deref()).await?;
         Ok(Self {
             session,
             projection,
@@ -37,12 +75,18 @@ impl<'a, P: Projection> Target<'a, P> {
             deadline: None,
             state: State::Idle,
             generation,
+            started_at,
             active,
+            pass_refreshed: 0,
         })
     }
-    async fn generation(s: &Session, sql: &str) -> Result<i64, Error> {
+    async fn generation(s: &Session, sql: &str, started_at: Option<&str>) -> Result<i64, Error> {
+        let fence: Vec<&(dyn ToSql + Sync)> = match &started_at {
+            Some(at) => vec![at],
+            None => vec![],
+        };
         s.db.client()
-            .query_opt(sql, &[])
+            .query_opt(sql, &fence)
             .await
             .map_err(|_| Error::Generation)?
             .and_then(|r| r.try_get(0).ok())
@@ -105,7 +149,14 @@ impl<'a, P: Projection> Target<'a, P> {
             .await
             .map_err(|_| Error::Drain)?;
         self.state = State::Open;
-        if Self::generation(&self.session, &self.generation_sql).await? != self.generation {
+        if Self::generation(
+            &self.session,
+            &self.generation_sql,
+            self.started_at.as_deref(),
+        )
+        .await?
+            != self.generation
+        {
             return Err(Error::Generation);
         }
         if load_checkpoint_recovery_state(P::REPLAY.checkpoint, async |s, k| {
@@ -151,6 +202,57 @@ impl<'a, P: Projection> Target<'a, P> {
             }
         }
     }
+    /// Completes the rebuild this target is fenced on, in one transaction that
+    /// first rechecks the generation and recovery marker: refused while a stream
+    /// is blocked, as the incumbent's rebuild is.
+    pub(super) async fn settle_rebuild(&mut self) -> Result<(), Error> {
+        let config = P::REPLAY;
+        let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
+        let started_at = self.started_at.clone().ok_or(Error::State)?;
+        let complete = P::RESET.ok_or(Error::Identity)?.complete_sql();
+        let r = async {
+            self.start().await?;
+            self.guard()?;
+            let blocked: i64 = self
+                .session
+                .db
+                .client()
+                .query_one(recovery::BLOCKED, &[&config.checkpoint])
+                .await
+                .map_err(|_| Error::Database)?
+                .try_get(0)
+                .map_err(|_| Error::Database)?;
+            if blocked != 0 {
+                return Err(Error::State);
+            }
+            let settled = self
+                .exec(
+                    complete,
+                    &[
+                        &config.target,
+                        &config.projection,
+                        &self.generation,
+                        &revision,
+                        &started_at,
+                    ],
+                )
+                .await?;
+            if settled != 1 {
+                return Err(Error::Generation);
+            }
+            self.exec(
+                recovery::SAVE_REVISION,
+                &[&config.target, &config.projection, &revision],
+            )
+            .await?;
+            self.finish().await
+        }
+        .await;
+        if r.is_err() {
+            self.undo().await?
+        }
+        r
+    }
     async fn write(&mut self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<(), Error> {
         if self.state == State::Open {
             return self.exec(s, p).await.map(|_| ());
@@ -167,15 +269,25 @@ impl<'a, P: Projection> Target<'a, P> {
         r
     }
 
+    /// One pass refreshes at most one cascade budget of fan-out items, so a
+    /// page that mixes events with a full cascade stays inside the pass
+    /// deadline. A shared page refreshes none: its incomplete cascade would
+    /// roll back with the page and be refreshed again on the individual path.
     async fn project(
-        &self,
+        &mut self,
         row: &Fact,
         bounded: bool,
+        shared_page: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
         self.guard()?;
         if self.state != State::Open {
             return Err(Error::State);
         }
+        let allowance = match P::REPLAY.cascades {
+            _ if shared_page => 0,
+            Cascades::Bounded { budget } => budget.get().saturating_sub(self.pass_refreshed),
+            _ => 0,
+        };
         let mut handler = Handler::new(
             self.session.db.client(),
             self.active,
@@ -183,9 +295,13 @@ impl<'a, P: Projection> Target<'a, P> {
             &row.id,
             &P::REPLAY,
             bounded,
-        );
-        self.projection.apply(&mut handler, row).await?;
-        handler.finish()
+        )
+        .with_allowance(allowance);
+        let applied = self.projection.apply(&mut handler, row).await;
+        let refreshed = handler.refreshed();
+        let result = applied.and_then(|()| handler.finish());
+        self.pass_refreshed = self.pass_refreshed.saturating_add(refreshed);
+        result
     }
 }
 impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
@@ -200,7 +316,9 @@ impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
         self.undo().await
     }
     async fn apply(&mut self, e: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
-        self.project(e, true).await.map(|(progress, _)| progress)
+        self.project(e, true, false)
+            .await
+            .map(|(progress, _)| progress)
     }
     async fn ledger(&mut self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
         self.guard()?;
@@ -361,8 +479,9 @@ impl<P: Projection> SubscriptionBatchTarget<Fact> for Target<'_, P> {
         &mut self,
         e: &Fact,
         bounded: bool,
+        shared_page: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
-        self.project(e, bounded).await
+        self.project(e, bounded, shared_page).await
     }
 }
 impl<P: Projection> SubscriptionPoisonTarget<Fact> for Target<'_, P> {

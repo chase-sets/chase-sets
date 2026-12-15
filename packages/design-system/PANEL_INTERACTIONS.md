@@ -313,8 +313,6 @@ The package exposes only canonical pattern wrappers for the taxonomy. It does no
 
 Marketplace-specific wrappers:
 
-- `MarketplaceFilterBottomSheet`: mobile search and table filters with result context and sticky apply actions.
-- `CommerceSheet`: contextual marketplace commerce inspection or action; desktop Side Sheet and mobile Bottom Sheet.
 - `MarketplaceActionSheet`: marketplace action groups that should stay in context; desktop Side Sheet and mobile Bottom Sheet.
 - `ResponsiveEditSheet`: short contextual edit forms; desktop Side Sheet and mobile full-height Bottom Sheet by default.
 - `NotificationCenterSheet`: notification feed/settings; desktop Side Sheet and mobile Bottom Sheet.

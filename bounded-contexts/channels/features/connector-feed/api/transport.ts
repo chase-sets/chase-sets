@@ -1,6 +1,7 @@
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
+import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
 import { connectorJournalMemberLimit, type OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import { ConnectorPairingError, type ConnectorIdentity } from "../domain/contracts";
 import type { ConnectorPolicy } from "../domain/policy";
@@ -18,6 +19,9 @@ import type { ConnectorFeedServices } from "./runtime";
 import { admitReadyToShipCanaryMember } from "../../outbound-sync/api/ready-to-ship-canary";
 import { canaryPageClaim, isCanarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { assertTcgplayerOrderRecord } from "../../tcgplayer-orders/domain/contracts";
+import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
+import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
+import { assertClosedRecord } from "../../connections/domain/validation";
 
 type RequestAuthority = Readonly<{ token: string; connectionId: string }>;
 type Identify = (identity: ConnectorIdentity) => void;
@@ -46,7 +50,13 @@ export function createConnectorTransport(
   return {
     resolveTransportPolicy: policy,
     readAdmittedConnectorInboundEvents: createConnectorInboundReader(deps.db),
-    async claim(input: RequestAuthority, value: unknown, identify: Identify, dispatchWindows = false) {
+    async claim(
+      input: RequestAuthority,
+      value: unknown,
+      identify: Identify,
+      dispatchWindows = false,
+      signedIn = false,
+    ) {
       assertConnectorClaim(value);
       const admittedPolicy = await snapshot();
       const resolved = admittedPolicy.value;
@@ -84,6 +94,18 @@ export function createConnectorTransport(
         async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
+          if (signedIn && dispatchWindows && authority.connectionState === "active") {
+            // This fixture hint is not proof of sign-in. Only release retry timing,
+            // never dispatch pacing, and never more than once per five minutes.
+            const admitted = await db.query(
+              `UPDATE channel_connector_pairings SET inventory_recovery_after=$3::timestamptz + interval '5 minutes'
+               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired'
+                 AND (inventory_recovery_after IS NULL OR inventory_recovery_after <= $3)
+               RETURNING pairing_id`,
+              [input.connectionId, authority.pairingId, at],
+            );
+            if (admitted.rows.length) await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
+          }
           await recordConnectorHeartbeat(db, {
             connectionId: input.connectionId,
             pairingId: authority.pairingId,
@@ -92,6 +114,7 @@ export function createConnectorTransport(
             policyIdentity,
           });
           return {
+            accountId: authority.accountId,
             accessExpiresAtMs,
             paused: authority.connectionState === "paused",
             pairingId: authority.pairingId,
@@ -126,27 +149,115 @@ export function createConnectorTransport(
             });
       if (!reservation && !admission.paused && insufficient())
         return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
-      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds };
+      const permission = value.history;
+      const history =
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        permission &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await deps.authority.withAuthority(
+              { ...input, operation: "claim" },
+              async (authority, db) => {
+                if (
+                  !authority.pairingId ||
+                  !authority.grant ||
+                  !authority.claimReportAllowed ||
+                  authority.connectionState !== "active" ||
+                  authority.pairingId !== admission.pairingId
+                )
+                  throw new ConnectorPairingError("authorization-refused");
+                const connection = await db.query(
+                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+                  [authority.connectionId, authority.accountId],
+                );
+                if (!connection.rows.length) return null;
+                const work = await claimHistory(
+                  db,
+                  { ...authority, pairingId: authority.pairingId },
+                  permission,
+                  now(),
+                );
+                return permission === "required" ? ("permission" as const) : work;
+              },
+              identify,
+            )
+          : null;
+      if (!reservation && value.capabilities?.some((kind) => ["publish", "update", "delist"].includes(kind))) {
+        const [hold] = await readStagedHolds(deps.db, {
+          accountId: admission.accountId,
+          connectionId: input.connectionId,
+        });
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
+          history,
+        };
+      }
+      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds, ...(history ? { history } : {}) };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();
       assertConnectorReport(value);
       await deps.authority.withAuthority(
         { ...input, operation: "report" },
-        async (authority) => {
+        async (authority, db) => {
           if (!authority.pairingId) throw new ConnectorPairingError("invalid-credential");
-          await deps.outboundSync.reportClaimedOperationOutcomes({
-            reservationId: value.reservationId,
-            outcomes: value.outcomes,
-            ...(value.runSettlement ? { runSettlement: { ...value.runSettlement, context: null } } : {}),
-            claimant: { claimantKind: "connector", claimantId: authority.pairingId },
-          });
+          // Settle on the authority transaction: its connection lock fences the settlement, and a second
+          // checkout would wait on Channels' size-1 pool.
+          await deps.outboundSync.reportClaimedOperationOutcomes(
+            {
+              reservationId: value.reservationId,
+              outcomes: value.outcomes,
+              ...(value.runSettlement ? { runSettlement: { ...value.runSettlement, context: null } } : {}),
+              claimant: { claimantKind: "connector", claimantId: authority.pairingId },
+            },
+            db,
+          );
         },
         identify,
       );
     },
     async ingest(input: RequestAuthority, value: unknown, identify: Identify) {
       const resolved = await policy();
+      if (value && typeof value === "object" && "inboundKind" in value && value.inboundKind === "order-history/v1") {
+        assertClosedRecord(value, ["inboundKind", "lease", "result"], "history admission");
+        const { lease, result }: Record<string, unknown> = value;
+        if (
+          typeof lease !== "string" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(lease)
+        )
+          throw new ConnectorPairingError("invalid-request");
+        try {
+          assertHistoryResult(result);
+        } catch {
+          throw new ConnectorPairingError("invalid-request");
+        }
+        if (
+          (result.kind === "page"
+            ? result.references.length
+            : result.kind === "detail"
+              ? result.order.lines.length
+              : 0) > resolved.maxIngestRecords
+        )
+          throw new ConnectorPairingError("invalid-request");
+        return deps.authority.withAuthority(
+          { ...input, operation: "ingest" },
+          async (authority, db) => {
+            if (
+              !authority.pairingId ||
+              !authority.grant ||
+              !authority.claimReportAllowed ||
+              authority.connectionState !== "active"
+            )
+              throw new ConnectorPairingError("authorization-refused");
+            await settleHistory(db, { ...authority, pairingId: authority.pairingId }, lease, result, now());
+          },
+          identify,
+        );
+      }
       assertConnectorInbound(value, resolved);
       await deps.authority.withAuthority(
         { ...input, operation: "ingest" },

@@ -58,6 +58,7 @@ export const contextManifest = {
   slices: [
     "inventory-items",
     "channel-allocations",
+    "channel-sku-links",
     "channel-sales",
     "hold-collisions",
     "import-batches",
@@ -508,6 +509,24 @@ export const contextManifest = {
   ],
   mutationConsistencyInventory: [
     {
+      id: "inventory.switching-tools",
+      owner: "inventory",
+      risk: "important",
+      strategy: "snapshot-return",
+      surfaces: ["api-route:bounded-contexts/inventory/features/import-batches/api/ledger-route.ts:POST /"],
+      visibleDestination: {
+        description: "The seller receives the staged run and part, then sees its progress or read-only comparison.",
+      },
+      proof: {
+        authoritativeResponse:
+          "The receipt identifies the committed part and count. Retries return the same receipt and cannot change stock.",
+        tests: [
+          "bounded-contexts/inventory/features/import-batches/api/ledger-route.test.ts",
+          "bounded-contexts/inventory/features/import-batches/api/runtime.db.test.ts",
+        ],
+      },
+    },
+    {
       id: "inventory.api-command-snapshots",
       owner: "inventory",
       risk: "important",
@@ -559,6 +578,29 @@ export const contextManifest = {
           "resolveAccountSellerSkusToInventoryItems queries the current account_sku_mappings and inventory_items rows on every call; there is no cached or projected intermediate to go stale.",
         tests: [
           "bounded-contexts/inventory/features/import-batches/tests/account-sku-mappings-resolve-inventory-items.db.test.ts",
+        ],
+      },
+    },
+    {
+      id: "inventory.channel-sku-link-review-commands",
+      owner: "inventory",
+      risk: "informational",
+      strategy: "snapshot-return",
+      surfaces: [
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/answer",
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/ignore",
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/form",
+      ],
+      visibleDestination: {
+        description:
+          "A seller answers one channel SKU question, ignores a SKU, or gives or revokes the one account-level answer about the form of their TCGplayer listings; each command is revision-guarded and returns the committed revision and outcome so the review screen can act again or re-read the summary without trusting a stale list.",
+      },
+      proof: {
+        authoritativeResponse:
+          "answer returns the resolved state and committed revision; ignore returns the saved flag and committed revision; the form answer returns the committed statement revision and how many links it moved; a stale revision is refused with reason changed instead of overwriting newer link or statement state.",
+        tests: [
+          "bounded-contexts/inventory/features/channel-sku-links/api/route.test.ts",
+          "bounded-contexts/inventory/features/channel-sku-links/tests/channel-sku-links.db.test.ts",
         ],
       },
     },
@@ -997,6 +1039,12 @@ export const contextManifest = {
         "Own the channel-allocations slice's per-item Channel Stock Allocation commands, event history, read model, and HTTP contract.",
       expectedConsumers: ["Internal Inventory module composition and Channels fact subscribers"],
     },
+    "channel-sku-links": {
+      classification: "slice",
+      purpose:
+        "Own the channel-sku-links slice for the inventory context: each seller account's links from channel SKUs to exact Catalog Products, their paced enrichment work queue, quarantine reasons, and the summary-first seller review contract.",
+      expectedConsumers: ["Internal Inventory module composition and Inventory import row validation"],
+    },
     "channel-sales": {
       classification: "slice",
       purpose:
@@ -1058,6 +1106,7 @@ export const contextManifest = {
       expectedConsumers: [
         "hold-collisions",
         "channel-allocations",
+        "channel-sku-links",
         "channel-sales",
         "holds",
         "import-batches",

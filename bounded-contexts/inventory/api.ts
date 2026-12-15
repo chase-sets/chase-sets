@@ -4,11 +4,13 @@ import type { InventoryServices } from "./support/runtime-support/services";
 import { inventoryCatalogItemRoutes } from "./support/catalog-item-support/route";
 import { inventoryCheckoutReservationRoutes, inventoryHoldRoutes } from "./features/holds/api/route";
 import { inventoryImportBatchRoutes } from "./features/import-batches/api/route";
+import { ledgerRoutes } from "./features/import-batches/api/ledger-route";
 import { inventoryItemRoutes } from "./features/inventory-items/api/route";
 import { inventoryRestockDecisionRoutes } from "./features/restock-decisions/api/route";
 import { inventoryStorageLocationRoutes } from "./features/storage-locations/api/route";
 import { inventoryRecoveredItemRoutes } from "./features/recovered-items/api/route";
 import { inventoryChannelStockAllocationRoutes } from "./features/channel-allocations/api/route";
+import { inventoryChannelSkuLinkRoutes } from "./features/channel-sku-links/api/route";
 import { inventoryMutationReadRoutes } from "./support/runtime-support/mutation-read-route";
 import { inventoryMutationBoundary } from "./support/runtime-support/mutation-boundary";
 
@@ -90,8 +92,10 @@ export function buildInventoryApi(services: InventoryServices) {
   app.route("/mutation-attempts", inventoryMutationReadRoutes(services.mutations));
   app.route("/storage-locations", inventoryStorageLocationRoutes(services.storageLocations));
   app.route("/import-batches", inventoryImportBatchRoutes(services.importBatches));
+  app.route("/switching-tools", ledgerRoutes(services.pool));
   app.route("/items", inventoryItemRoutes(services.items, services.holds, services.holdCollisions));
   app.route("/items", inventoryChannelStockAllocationRoutes(services.channelStockAllocations));
+  app.route("/channel-skus", inventoryChannelSkuLinkRoutes(services.channelSkuLinks));
   app.route("/restock-decisions", inventoryRestockDecisionRoutes(services.restockDecisions));
   app.route("/recovered-items", inventoryRecoveredItemRoutes(services.recoveredItems));
   app.route("/holds", inventoryHoldRoutes(services.holds));

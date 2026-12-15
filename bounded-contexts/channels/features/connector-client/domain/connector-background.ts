@@ -53,6 +53,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let tail: Promise<unknown> = Promise.resolve();
   let trusted = false;
   let clamped = false;
+  let stagedHold: Pick<ConnectorStatus, "connectionId" | "stagedHold"> | undefined;
+  let historyPromptFor: string | null | undefined;
   let retrySeconds = 30;
   let retentionDeadline: number | null = null;
   let revoking = false;
@@ -107,6 +109,10 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       pauseReason: profile?.pauseReason ?? null,
       pollWindowSeconds: profile?.servedPollWindowSeconds ?? null,
       pollWindowClamped: clamped && !!profile && credentialState(profile.state),
+      ...(profile?.state === "paired-idle" && stagedHold?.connectionId === profile.connectionId ? stagedHold : {}),
+      ...(profile?.state === "paired-idle" && historyPromptFor !== undefined
+        ? { needsHistoryAccess: profile.connectionId === historyPromptFor }
+        : {}),
     };
   }
   async function status() {
@@ -622,6 +628,12 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     await serial(async () => {
       const profile = await current(captured.fence);
       if (!profile) return;
+      if (result.needsHistoryAccess !== undefined)
+        historyPromptFor = result.needsHistoryAccess ? profile.connectionId : null;
+      if (!result.waitingForWindow && (result.stagedHold || result.inventoryClear))
+        stagedHold = result.stagedHold
+          ? { connectionId: profile.connectionId, stagedHold: result.stagedHold }
+          : undefined;
       if (result.outcome === "upgrade-required") {
         rawUpgradeRequired = true;
       } else if (result.outcome === "protocol-violation" || result.outcome === "unsupported-operation") {

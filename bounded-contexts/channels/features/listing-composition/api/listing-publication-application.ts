@@ -15,7 +15,7 @@ export type ChannelListingPublicationApplicationDeps = Readonly<{
   profiles: ChannelCompositionProfileRegistry;
   listingIdDigest?: ChannelListingIdDigest;
   linkRepository: AggregateRepository<ChannelListingAggregateState, ChannelListingEvent>;
-  resolveChannelStockAllocationBufferPolicy: () => Promise<ChannelStockAllocationBufferPolicyValue>;
+  resolveChannelStockAllocationBufferPolicy: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
 }>;
 
 type ChannelListingDesiredStateDecision =
@@ -42,7 +42,7 @@ export function createChannelListingPublicationApplication(deps: ChannelListingP
     db: PgQueryable,
   ): Promise<ChannelListingDesiredStateDecision> => {
     const channelListingId = deriveChannelListingId(input.connectionId, input.listingId, deps.listingIdDigest);
-    const buffer = await deps.resolveChannelStockAllocationBufferPolicy();
+    const buffer = await deps.resolveChannelStockAllocationBufferPolicy(db);
     const facts = await readChannelListingCompositionFacts(db, input, deps.profiles, buffer);
     if (!facts) return { kind: "refused", code: "unknown-link" };
     const profile = deps.profiles.get({

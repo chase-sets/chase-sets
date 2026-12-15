@@ -61,6 +61,7 @@ mod payment_methods_page;
 mod payment_page;
 mod payment_start_page;
 mod payout_setup_page;
+mod pick_page;
 mod pricing_health_page;
 mod recommendations_page;
 mod recovery;
@@ -132,6 +133,7 @@ pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
+pub use pick_page::{PickNotice, PickPage};
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
 pub use recovery::{Notice, Recovery, WriteForm, handlers};
@@ -191,6 +193,8 @@ pub const INVENTORY: &[Component] = &[
     InventoryItemPage,
     platform::surface::Surface,
     ImportsPage,
+    crate::ledger::LedgerPage,
+    platform::ui::button::Button,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,
 ];
@@ -368,7 +372,13 @@ pub const SUBMITTED_OFFERS: &[Component] =
     &[SubmittedOffersPage, submitted_offers_page::handlers::COMPONENT, MarketFollowing, platform::ui::checkbox::Checkbox];
 
 /// The account's orders (`/account/purchases` and `/account/sales`).
-pub const ORDERS: &[Component] = &[OrderPage, OrderReviewPage, order_review_page::draft::COMPONENT];
+pub const ORDERS: &[Component] = &[
+    OrderPage,
+    OrderReviewPage,
+    order_review_page::draft::COMPONENT,
+    crate::order_history::HistoryPage,
+    platform::ui::button::Button,
+];
 /// The buyer's shipment pages (Fulfillment's).
 pub const SHIPMENTS: &[Component] = &[ShipmentPage];
 /// The seller's: the command center, a shipment's page, the packing page with its script, which
@@ -376,6 +386,9 @@ pub const SHIPMENTS: &[Component] = &[ShipmentPage];
 /// with Print's. Not the buyer's, whose pages never pack.
 pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
+    PickPage,
+    platform::ui::button::Button,
+    platform::ui::table::Table,
     ShipmentPage,
     PackingPage,
     platform::ui::steps::Steps,

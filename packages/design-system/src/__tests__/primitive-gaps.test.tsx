@@ -34,7 +34,6 @@ import {
   MountPoint,
   MediaFrame,
   Show,
-  Slot,
 } from "../primitives/layout";
 import { Heading, Text } from "../primitives/typography";
 
@@ -368,7 +367,7 @@ describe("LiveRegion primitive", () => {
   });
 });
 
-describe("MountPoint and Slot primitives", () => {
+describe("MountPoint primitives", () => {
   it("forwards refs to sanctioned provider mount hosts", () => {
     const ref = vi.fn();
 
@@ -378,14 +377,6 @@ describe("MountPoint and Slot primitives", () => {
     expect(ref).toHaveBeenCalledWith(mountPoint);
     expect(mountPoint.className).toContain("w-full");
     expect(mountPoint.getAttribute("aria-hidden")).toBeNull();
-  });
-
-  it("hides observer slots from assistive technology by default", () => {
-    render(<Slot purpose="observer" data-testid="sentinel" />);
-
-    const sentinel = screen.getByTestId("sentinel");
-    expect(sentinel.getAttribute("aria-hidden")).toBe("true");
-    expect(sentinel.className).toContain("h-px");
   });
 });
 

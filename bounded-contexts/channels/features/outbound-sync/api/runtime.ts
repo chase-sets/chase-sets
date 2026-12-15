@@ -7,6 +7,8 @@ import type {
   ChannelPublicationResult,
 } from "../../publication-port/domain/contracts";
 import { resolveConnectionExecutionAdmission } from "../domain/admission";
+import { stagedHold } from "../domain/staged-hold";
+import { readStagedHolds } from "./staged-holds";
 import {
   OUTBOUND_OPERATION_BUDGET_POLICY_FALLBACK,
   resolveOutboundOperationBudget,
@@ -139,12 +141,15 @@ export function createOutboundSyncRuntime(
       return batch.configurationBlocked + batch.claims.length;
     },
 
-    reportClaimedOperationOutcomes: async (input: {
-      reservationId: string;
-      claimant: ClaimedOperationClaimant;
-      outcomes: readonly ClaimedSubjectOutcome[];
-      runSettlement?: ClaimedReservationRunSettlement;
-    }): Promise<void> => {
+    reportClaimedOperationOutcomes: async (
+      input: {
+        reservationId: string;
+        claimant: ClaimedOperationClaimant;
+        outcomes: readonly ClaimedSubjectOutcome[];
+        runSettlement?: ClaimedReservationRunSettlement;
+      },
+      transaction?: PgQueryable,
+    ): Promise<void> => {
       if (!dependencies.recordOutcome) {
         throw new OutboundSyncError("invalid-input", "The canonical publication outcome writer is not bound.");
       }
@@ -159,7 +164,7 @@ export function createOutboundSyncRuntime(
       if (input.runSettlement && listingOutcomes.length !== input.outcomes.length) {
         throw new OutboundSyncError("invalid-input", "Order-pull outcomes never bind a run settlement.");
       }
-      await withPgTransaction(dependencies.db, async (db) => {
+      const settle = async (db: PgQueryable): Promise<void> => {
         const receipt = await db.query<{
           claimant: unknown;
           outcomes: unknown;
@@ -193,8 +198,8 @@ export function createOutboundSyncRuntime(
           await writeSettlementReceipt(db, input.reservationId, input.claimant, input.outcomes, undefined, at);
           return;
         }
-        const members = await db.query<OperationRow>(
-          `SELECT ${outboundOperationSqlColumns}
+        const members = await db.query<OperationRow & { staged_hold_count: number }>(
+          `SELECT ${outboundOperationSqlColumns}, staged_hold_count
            FROM channel_outbound_operations
            WHERE reservation_id = $1 AND status = 'in-flight'
            ORDER BY operation_id
@@ -285,6 +290,14 @@ export function createOutboundSyncRuntime(
         for (const row of members.rows) {
           const report = reports.get(row.operation_id);
           if (
+            report?.outcome.kind === "abandoned" &&
+            report.outcome.reason.startsWith("staged-") &&
+            (boundRun ||
+              input.claimant.claimantKind !== "connector" ||
+              listingOutcomes.some((item) => item.outcome.kind !== "abandoned"))
+          )
+            membershipMismatch();
+          if (
             !report ||
             row.claimant_kind !== input.claimant.claimantKind ||
             row.claim_owner_id !== input.claimant.claimantId ||
@@ -320,6 +333,7 @@ export function createOutboundSyncRuntime(
             mapOutboundOperationRow(row),
             reports.get(row.operation_id)!,
             currentInstant,
+            row.staged_hold_count,
           );
         }
         if (boundRun && input.runSettlement) {
@@ -337,7 +351,8 @@ export function createOutboundSyncRuntime(
           input.runSettlement,
           currentInstant,
         );
-      });
+      };
+      await (transaction ? settle(transaction) : withPgTransaction(dependencies.db, settle));
     },
 
     recoverExpiredClaimedOperations: async (): Promise<number> => {
@@ -437,6 +452,15 @@ export function createOutboundSyncRuntime(
       );
       if (!result.rows[0]) throw new OutboundSyncError("stale-fence");
       return mapOutboundLaneRow(result.rows[0]);
+    },
+
+    readInventorySyncHolds: async (accountId: string) => {
+      const holds = await readStagedHolds(dependencies.db, { accountId });
+      return holds.map(({ reason, listings, reconnectId }) => ({
+        ...stagedHold(reason, listings),
+        ...(reconnectId ? { reconnectId } : {}),
+        ...(reason === "duplicate" || reason === "invalid" ? { reviewListings: true as const } : {}),
+      }));
     },
 
     readOutboundOperationLog: async (input: {
@@ -693,10 +717,10 @@ async function claimNextInlineBatch(
         continue;
       }
       if (admission.kind !== "inline") continue;
-      const additionalHold = await dependencies.readAdditionalOutboundHold({
-        connectionId: connection.connectionId,
-        providerIdentity: admission.providerIdentity,
-      });
+      const additionalHold = await dependencies.readAdditionalOutboundHold(
+        { connectionId: connection.connectionId, providerIdentity: admission.providerIdentity },
+        db,
+      );
       assertAdditionalOutboundHold(additionalHold);
       if (additionalHold.held) continue;
       const resolved = resolveOutboundOperationBudget(
@@ -1132,6 +1156,7 @@ async function settleClaimedMember(
   operation: OutboundOperationRecord,
   report: ClaimedOperationOutcome,
   terminalAt: string,
+  priorHoldCount = 0,
 ): Promise<void> {
   if (report.outcome.kind === "abandoned") {
     const newer = await db.query<{ operation_id: string }>(
@@ -1157,11 +1182,17 @@ async function settleClaimedMember(
       if (Number(removed.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
       return;
     }
+    const reason = report.outcome.reason.startsWith("staged-") ? report.outcome.reason : null;
+    const streak = reason ? (operation.lastRejectionCode === reason ? Math.min(priorHoldCount + 1, 12) : 1) : 0;
+    const baseMinutes = reason === "staged-overflow" ? 1440 : reason === "staged-unlinked" ? 60 : 5;
+    const capMinutes = reason === "staged-overflow" ? 7 * 1440 : 360;
+    const delayMinutes = streak ? Math.min(capMinutes, baseMinutes * 2 ** (streak - 1)) : 0;
+    const retryAt = new Date(Date.parse(terminalAt) + delayMinutes * 60_000).toISOString();
     const result = await db.query(
       `UPDATE channel_outbound_operations
        SET status = 'pending', revision = revision + 1, attempt_id = NULL, claimant_kind = NULL,
            claim_owner_id = NULL, reservation_id = NULL, claimed_until = NULL, next_attempt_at = $6,
-           terminal_reason = NULL, last_rejection_code = NULL
+           terminal_reason = NULL, last_rejection_code = $7, staged_hold_count = $8
        WHERE operation_id = $1 AND status = 'in-flight' AND revision = $2
          AND attempt_id = $3 AND claim_generation = $4 AND source_desired_state_sequence = $5`,
       [
@@ -1170,7 +1201,9 @@ async function settleClaimedMember(
         operation.attemptId,
         operation.claimGeneration,
         operation.sourceDesiredStateSequence,
-        terminalAt,
+        retryAt,
+        reason,
+        streak,
       ],
     );
     if (Number(result.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
@@ -1468,7 +1501,7 @@ function toLogItem(row: OperationRow): OutboundOperationLogItem {
     operationKind: row.operation_kind,
     status: row.status,
     terminalReason: row.terminal_reason,
-    rejectionCode: row.last_rejection_code,
+    rejectionCode: row.last_rejection_code?.startsWith("staged-") ? null : row.last_rejection_code,
     attemptCount: Number(row.attempt_count),
     linkWriteState: row.link_write_state,
     sourceOccurredAt: timestamp(row.source_occurred_at)!,

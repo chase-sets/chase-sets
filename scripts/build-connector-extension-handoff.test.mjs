@@ -139,7 +139,12 @@ describe("build-connector-extension-handoff", () => {
     const bundle = readFileSync(join(outDir, "background.js"), "utf8");
     expect(bundle).toContain(clientId);
     expect(bundle).toContain("https://marketplace.staging.chasesets.com");
-    expect(Object.keys(operatorFileInventory(outDir))).toEqual(["background.js", "manifest.json"]);
+    expect(Object.keys(operatorFileInventory(outDir))).toEqual([
+      "background.js",
+      "manifest.json",
+      "order-access.html",
+      "order-access.js",
+    ]);
   }, 30_000);
 });
 
