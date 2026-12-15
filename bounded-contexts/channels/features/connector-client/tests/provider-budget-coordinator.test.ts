@@ -61,6 +61,22 @@ describe("coordinator provider authority", () => {
     await run(`https://${host}.tcgplayer.com/`);
     expect(request).toHaveBeenCalledOnce();
   });
+  it("permits only the registered loopback portal as a store stand-in", async () => {
+    const f = await liveExportFixture();
+    const request = vi.fn(async () => new Response());
+    const budget = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      request,
+      storeStandIn: "http://127.0.0.1:46175",
+      wait: async (ms) => f.setNow(f.now() + ms),
+    });
+    const run = (port: number) =>
+      budget.run("a", "readback", "export", signal, (send) => send(new Request(`http://127.0.0.1:${port}/`)));
+    await expect(run(46174)).rejects.toThrow("provider-origin-refused");
+    await run(46175);
+    expect(request).toHaveBeenCalledOnce();
+  });
   it("rejects a send with the caller's abort reason even after the slot was granted", async () => {
     const f = await liveExportFixture();
     const request = vi.fn(async () => new Response());
