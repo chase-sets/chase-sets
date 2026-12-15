@@ -1157,36 +1157,45 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     }
   });
 
-  it("fails rather than requeues a round that meets a previous-release round after its Marketplace call", async () => {
+  it("fails rather than requeues a round that meets a previous-release round after its budget reservation commits", async () => {
     const pool = pools.pricing;
     const { syntheticProduct, leaseKey } = await seedMarketRound(pool, "legacy_effect");
     const jobId = "repricing-evaluation:evt_synthetic_legacy_effect";
-    const runtime = createRepricingEngineRuntime({
-      economics: economicsNeverResolved,
-      eventStore: createPostgresEventStore({ pool }),
-      db: pool,
-    });
-    await runtime.enqueueMarketPriceSignal({ ...signal("evt_synthetic_legacy_effect"), ...syntheticProduct });
     const legacy = await pool.connect();
     try {
-      const applied = gateway(() => "applied");
-      // The old round takes the session lock while this round's budget is reserved and its update is applying.
-      const enteringGateway: RepricingMarketplaceGateway = {
-        ...applied,
-        applyBulkListingPriceUpdates: async (body) => {
-          await legacy.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [leaseKey]);
-          return applied.applyBulkListingPriceUpdates(body);
-        },
-      };
+      let reserving = false;
+      let entered = false;
+      // The old round takes the session lock as soon as this round's budget reservation has committed.
+      const runtime = createRepricingEngineRuntime({
+        economics: economicsNeverResolved,
+        eventStore: createPostgresEventStore({ pool }),
+        db: interceptedPool(pool, async (sql, _values, next) => {
+          if (sql.includes("pricing_repricing_daily_change_budgets")) reserving = true;
+          const result = await next();
+          if (reserving && !entered && /^\s*commit\b/i.test(sql)) {
+            entered = true;
+            await legacy.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [leaseKey]);
+          }
+          return result;
+        }),
+      });
+      await runtime.enqueueMarketPriceSignal({ ...signal("evt_synthetic_legacy_effect"), ...syntheticProduct });
+      const blockedGateway = gateway(() => "applied");
       await expect(
         runtime.processNextEvaluationJob({
           claimOwnerId: "worker:synthetic-legacy-effect",
           claimTtlMs: 30_000,
-          marketplaceGatewayForAccount: () => enteringGateway,
+          marketplaceGatewayForAccount: () => blockedGateway,
         }),
       ).rejects.toThrow("session advisory lock holder");
-      expect(applied.calls).toHaveLength(1);
-      // A retry would reserve and apply again, so the trigger fails instead of returning to the queue.
+      expect(entered).toBe(true);
+      expect(blockedGateway.calls).toEqual([]);
+      expect(
+        (await pool.query("SELECT changes_reserved FROM pricing_repricing_daily_change_budgets")).rows.map((row) =>
+          Number(row.changes_reserved),
+        ),
+      ).toEqual([1]);
+      // A retry would reserve again, so the trigger fails instead of returning to the queue.
       expect(await evaluationJobs(pool)).toEqual([expect.objectContaining({ job_id: jobId, status: "failed" })]);
       expect(await evaluationFacts(pool)).toEqual([]);
       await legacy.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [leaseKey]);
