@@ -17,6 +17,7 @@ import {
 import { createCountAcquisition } from "./count-acquisition";
 import issuanceCases from "../read-model/count-quote-backend/tests/count-issuance-cases.json";
 import { createScopeSyncCountRuntime } from "./count-runtime";
+import { createPgCatalogProviderOptionQueryCacheStore } from "../../source-observations/api/providers/provider-option-query-cache";
 import { runCountCaptureRequest } from "../../source-observations/api/providers/count-capture-transport";
 import { periodAt, periodReserve, syntheticPeriod } from "../tests/scrydex-period-fixture";
 import { periodHistoryPool, periodStoreForTest, periodUsage } from "../tests/count-period-store-fixture";
@@ -141,6 +142,32 @@ describe("AC4/AC6 retained count evidence", () => {
     observedAt: "2026-10-12T12:00:00.000Z",
     expiresAt: "2026-10-12T12:15:00.000Z",
   } as const;
+  it("rereads the option cache and count history on the reservation client before refusing missing evidence", async () => {
+    const checkout = vi.fn(async () => ({ rows: [] }));
+    const client = { query: vi.fn(async (_sql: string) => ({ rows: [] })), release: vi.fn() };
+    const pool: PgTransactionalPool = { query: checkout, connect: async () => client };
+    const counts = createScopeSyncCountRuntime({
+      pool,
+      store: createCountStore(pool, "test"),
+      profiles: {} as never,
+      environment: "test",
+      accountRevision: "runtime",
+      adapterOptions: { cacheStore: createPgCatalogProviderOptionQueryCacheStore(pool) },
+    });
+    const unit = { selected: true, providerKey: "scrydex", estimate: { countSource: evidence } };
+    await expect(
+      counts.reserveBatch({
+        plans: [{ participationPreview: { units: [unit] } }],
+      } as Parameters<typeof counts.reserveBatch>[0]),
+    ).rejects.toBeInstanceOf(CountAcquisitionRefused);
+    expect(checkout).not.toHaveBeenCalled();
+    const statements = client.query.mock.calls.map(([sql]) => sql);
+    expect(statements).toContainEqual(expect.stringContaining("FROM catalog_provider_option_query_cache"));
+    expect(statements).toContainEqual(expect.stringContaining("LEFT JOIN catalog_scope_sync_count_history r"));
+    expect(statements.at(-1)).toBe("ROLLBACK");
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
   it("preserves count-only evidence at the 900-second boundary", () => {
     expect(countEvidenceSchema.parse(evidence)).toEqual(evidence);
     expect(countSourceIsCurrent(evidence, query, "2026-10-12T12:15:00.000Z")).toBe(true);

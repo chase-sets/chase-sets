@@ -111,19 +111,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   },
   {
     sites: [
-      { path: "bounded-contexts/catalog/features/scope-sync-batches/api/count-runtime.ts" },
-      {
-        path: "bounded-contexts/catalog/features/source-observations/api/providers/scrydex/adapter.ts",
-        function: "readScrydexCountSource",
-      },
-    ],
-    reason:
-      "Accepted contention (item 6): Scope Sync Batch confirmation rereads Scrydex count sources through the Catalog " +
-      "pool inside its reservation transaction.",
-    issue: reentryIssue,
-  },
-  {
-    sites: [
       {
         path: "bounded-contexts/channels/features/order-fulfillment-observations/tests/accepted-rts-membership.db.test.ts",
       },
