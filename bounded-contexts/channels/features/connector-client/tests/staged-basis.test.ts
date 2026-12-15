@@ -5,6 +5,7 @@ import { createConnectorOperationCoordinator } from "../domain/operation-coordin
 import { browserPayloadDigest, type ConnectorExecutor } from "../domain/operation-protocol";
 import { backgroundFixture } from "./connector-background-test-support";
 import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
+import { mutatedStagedImport } from "./coordinator-mutation-support";
 
 const header = ["TCGplayer Id", "Condition", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"];
 const records = ["101,Near Mint,private-sentinel,3,0,1.15", "102,Near Mint,unchanged,1,0,1.00"];
@@ -28,7 +29,7 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-async function fixture(rows = records, invalidTargets = false) {
+async function fixture(rows = records, invalidTargets = false, create = createConnectorOperationCoordinator) {
   calls = [];
   status = 200;
   body = [header.join(","), ...rows].join("\r\n");
@@ -78,6 +79,8 @@ async function fixture(rows = records, invalidTargets = false) {
     inventoryHold: null as string | null,
   };
   const windows: { phase: string; cooldownMs: number }[] = [];
+  // Every claim, and whether it was a provider-window claim (the server ignores a recovery there).
+  const claimLog: { window: boolean; recovered: string | null }[] = [];
   const wait = async (ms: number) => f.advance(ms - Number(settings.earlyWake));
   const prepare = vi.fn<ConnectorExecutor["prepare"]>(async (unit, run) => {
     if (!run) throw new Error("missing-automatic-run");
@@ -104,6 +107,7 @@ async function fixture(rows = records, invalidTargets = false) {
     if (settings.reportFailure && req.url.endsWith("/report")) return new Response(null, { status: 503 });
     if (req.url.endsWith("/claim")) {
       const entry = (await req.clone().json()).providerWindow;
+      claimLog.push({ window: Boolean(entry), recovered: req.headers.get("X-Channel-Sign-In-Recovered") });
       if (entry) windows.push(entry);
       else if (settings.inventoryHold !== null)
         return Response.json(
@@ -123,13 +127,14 @@ async function fixture(rows = records, invalidTargets = false) {
     }
     return f.request(req);
   });
-  const coordinator = createConnectorOperationCoordinator({ ...f.ports, request, wait, executors: [executor] });
+  const coordinator = create({ ...f.ports, request, wait, executors: [executor] });
   return {
     ...f,
     members,
     proof,
     settings,
     windows,
+    claimLog,
     request,
     prepare,
     dispatchOnce,
@@ -165,12 +170,9 @@ describe("automatic Staged reservation preparation", () => {
     await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toBeUndefined();
   });
-  it("restores the badge from empty claims and sends a recovery only after a signed-in readback", async () => {
-    const f = await fixture();
-    const recovered = () =>
-      f.request.mock.calls
-        .filter(([request]) => request.url.endsWith("/claim"))
-        .map(([request]) => request.headers.get("X-Channel-Sign-In-Recovered"));
+  // A held connection whose next readback is signed in, then two more ordinary polls.
+  async function recoverAfterHold(create = createConnectorOperationCoordinator) {
+    const f = await fixture(records, false, create);
     f.settings.inventoryHold = "signIn:3";
     expect((await f.run()).stagedHold).toMatchObject({
       heldListings: 3,
@@ -178,21 +180,43 @@ describe("automatic Staged reservation preparation", () => {
     });
     f.settings.inventoryHold = "none";
     expect((await f.run()).inventoryClear).toBe(true);
-    expect(recovered()).toEqual([null, null]);
+    expect(f.claimLog.map(({ recovered }) => recovered)).toEqual([null, null]);
     expect(calls).toEqual([]);
-    // The hold is gone, but this connection was last seen signed out: the next
-    // successful readback is the seller-local recovery, sent once on a later claim.
-    const before = recovered().length;
+    const before = f.claimLog.length;
     f.settings.inventoryHold = null;
     await f.run();
     expect(calls).toHaveLength(1);
     f.settings.inventoryHold = "none";
     await f.run();
     await f.run();
-    const after = recovered().slice(before);
-    expect(after[0]).toBeNull();
-    expect(after.filter((value) => value === "1")).toHaveLength(1);
-    expect(after.at(-1)).toBeNull();
+    return f.claimLog.slice(before);
+  }
+  it("restores the badge from empty claims and sends a recovery only after a signed-in readback", async () => {
+    // The hold is gone, but this connection was last seen signed out: the next successful
+    // readback is the seller-local recovery, sent once on a later work claim, which is the only
+    // claim the server reads it on. Provider-window claims never carry or consume it.
+    const after = await recoverAfterHold();
+    expect(after.some(({ window }) => window)).toBe(true);
+    expect(after.filter(({ window }) => window).every(({ recovered }) => recovered === null)).toBe(true);
+    const work = after.filter(({ window }) => !window).map(({ recovered }) => recovered);
+    expect(work[0]).toBeNull();
+    expect(work.filter((value) => value === "1")).toHaveLength(1);
+    expect(work.at(-1)).toBeNull();
+    // Taken by whichever claim goes out first, the recovery is spent on the window's completion.
+    const anyClaim = mutatedStagedImport({
+      coordinator: [
+        [
+          "            ...headers,",
+          `            ...(action === "claim" &&
+            (await signIn.pending(input.connectionId).then(async (id) => id !== null && (await signIn.delivered(input.connectionId, id), true)))
+              ? { "X-Channel-Sign-In-Recovered": "1" }
+              : {}),`,
+        ],
+        ['recovery ? { "X-Channel-Sign-In-Recovered": "1" } : {},', "{},"],
+      ],
+    });
+    const control = await recoverAfterHold(anyClaim.createConnectorOperationCoordinator);
+    expect(control.some(({ window, recovered }) => window && recovered === "1")).toBe(true);
   });
   it("arms a recovery from a signed-out readback and never sends one without a later signed-in read", async () => {
     const f = await fixture();

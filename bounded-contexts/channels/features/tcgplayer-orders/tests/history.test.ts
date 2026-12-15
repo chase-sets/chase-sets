@@ -11,6 +11,10 @@ import { historicalRow, historyProgress } from "../read-model/history-summary";
 import { readHistory, parseHistoryWork } from "../../connector-client/domain/history-read";
 import { assertConnectorClaim, assertConnectorInbound } from "../../connector-feed/domain/transport";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
+import { readFileSync } from "node:fs";
+import * as historyDomain from "../domain/history";
+import * as connectionValidation from "../../connections/domain/validation";
+import { evaluate, mutatedStagedImport } from "../../connector-client/tests/coordinator-mutation-support";
 
 const detail = {
   orderNumber: "SHOP-101",
@@ -287,6 +291,128 @@ describe("paired history reads", () => {
     await poll();
     await poll();
     expect(claims).toEqual([null, null, null, "1", null]);
+  });
+  // A coordinator whose history claims always issue work; the session read answers `session`.
+  function historyPolls(options: { claimStatus?: () => number; hold?: () => string | null; session: () => number }) {
+    const claims: (string | null)[] = [];
+    return {
+      claims,
+      async setup() {
+        const f = await coordinatorFixture();
+        const ports = {
+          ...f.ports,
+          historyAccess: async () => "granted" as const,
+          wait: async (ms: number) => f.setNow(f.now() + ms),
+          request: async (request: Request) => {
+            if (request.url.endsWith("/claim")) {
+              claims.push(request.headers.get("X-Channel-Sign-In-Recovered"));
+              const status = options.claimStatus?.() ?? 200;
+              if (status !== 200) return new Response(null, { status });
+              const hold = options.hold?.() ?? null;
+              return Response.json(
+                { reservation: null, pollWindowSeconds: 60 },
+                {
+                  headers: {
+                    "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                    "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90000 }),
+                    ...(hold ? { "X-Channel-Inventory-Hold": hold } : {}),
+                  },
+                },
+              );
+            }
+            if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+            if (request.url.includes("auth-detail"))
+              return options.session() === 200
+                ? Response.json({ seller: { sellerKey: "private marker" } })
+                : new Response(null, { status: options.session() });
+            return Response.json({ orders: [detail], totalOrders: 1 });
+          },
+        };
+        return { f, ports };
+      },
+    };
+  }
+  it("keeps an undelivered recovery through a failed claim and a worker restart", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      let session = 401;
+      let claimStatus = 200;
+      const h = historyPolls({ session: () => session, claimStatus: () => claimStatus });
+      const { f, ports } = await h.setup();
+      const poll = (coordinator: ReturnType<typeof create>) => {
+        f.setNow(f.now() + 60_000);
+        return coordinator.coordinate({ ...f.input, reason: "work" });
+      };
+      let coordinator = create(ports);
+      await poll(coordinator);
+      session = 200;
+      await poll(coordinator);
+      claimStatus = 503;
+      await poll(coordinator);
+      // The worker restarts with the same browser storage before the recovery was delivered.
+      coordinator = create(ports);
+      claimStatus = 200;
+      await poll(coordinator);
+      await poll(coordinator);
+      return h.claims;
+    };
+    expect(await run()).toEqual([null, null, "1", "1", null]);
+    // Spent on any answer, the recovery is lost with the 503.
+    const unconditional = mutatedStagedImport({
+      coordinator: [["if (response.ok && recovery) await", "if (recovery) await"]],
+    });
+    expect(await run(unconditional.createConnectorOperationCoordinator)).toEqual([null, null, "1", null, null]);
+  });
+  it("records a sign-in hold before the same claim's reads, so a signed-in read still recovers", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      let hold: string | null = "signIn:1";
+      const h = historyPolls({ session: () => 200, hold: () => hold });
+      const { f, ports } = await h.setup();
+      const coordinator = create(ports);
+      await coordinator.coordinate({ ...f.input, reason: "work" });
+      hold = null;
+      f.setNow(f.now() + 60_000);
+      await coordinator.coordinate({ ...f.input, reason: "work" });
+      return h.claims;
+    };
+    expect(await run()).toEqual([null, "1"]);
+    const late = mutatedStagedImport({ coordinator: [["await signIn.held(input.connectionId);", ""]] });
+    expect(await run(late.createConnectorOperationCoordinator)).toEqual([null, null]);
+  });
+  it("reports signed in only once the session decodes to the bound seller", async () => {
+    const observe = async (read: typeof readHistory, session: () => Response, bound: string | null) => {
+      const observed: boolean[] = [];
+      await read({ ...work, seller: bound }, "connection", {
+        request: async (req) =>
+          req.url.includes("auth-detail") ? session() : Response.json({ orders: [detail], totalOrders: 1 }),
+        now: () => 0,
+        permitted: async () => true,
+        signedIn: (value) => {
+          observed.push(value);
+        },
+      });
+      return observed;
+    };
+    const malformed = () => new Response("{not json", { headers: { "content-type": "application/json" } });
+    const otherSeller = () => Response.json({ seller: { sellerKey: "another seller" } });
+    const own = () => Response.json({ seller: { sellerKey: "private marker" } });
+    expect(await observe(readHistory, malformed, null)).toEqual([]);
+    expect(await observe(readHistory, otherSeller, seller)).toEqual([]);
+    expect(await observe(readHistory, own, null)).toEqual([true]);
+    // Marked on any 200 JSON response, a body that never decoded or another seller recovers.
+    const early = evaluate(
+      readFileSync(new URL("../../connector-client/domain/history-read.ts", import.meta.url), "utf8")
+        .replace(
+          "    const reader = response.body.getReader();",
+          "    await ports.signedIn?.(true);\n    const reader = response.body.getReader();",
+        )
+        .replace("      await ports.signedIn?.(true);\n", ""),
+      {
+        "../../connections/domain/validation": connectionValidation,
+        "../../tcgplayer-orders/domain/history": historyDomain,
+      },
+    ).readHistory as typeof readHistory;
+    expect(await observe(early, malformed, null)).toEqual([true]);
+    expect(await observe(early, otherSeller, seller)).toEqual([true]);
   });
   function fixture(next: unknown) {
     const request = vi.fn(async (req: Request) =>

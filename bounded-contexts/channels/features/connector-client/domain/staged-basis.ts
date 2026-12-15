@@ -78,7 +78,7 @@ type Ports = Readonly<{
   wait(ms: number, signal: AbortSignal): Promise<void>;
   monotonic(): number;
   /** Seller-local sign-in evidence from the readback: never the session, only signed in or out. */
-  signedIn?(signedIn: boolean): void;
+  signedIn?(signedIn: boolean): Promise<void> | void;
 }>;
 
 async function boundedText(response: Response, maxBytes: number): Promise<string | null> {
@@ -241,7 +241,7 @@ async function read(ports: Ports) {
   const { reservation } = ports.unit;
   if (response.status === 401) {
     await response.body?.cancel().catch(() => {});
-    ports.signedIn?.(false);
+    await ports.signedIn?.(false);
     return held("signIn");
   }
   if (!response.body) return incomplete();
@@ -261,7 +261,7 @@ async function read(ports: Ports) {
     if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1) return incomplete();
     const csv = await boundedText(response, limits.maxBytes);
     if (csv === null) return overflow();
-    ports.signedIn?.(true);
+    await ports.signedIn?.(true);
     return { kind: "read" as const, csv, proof };
   } finally {
     if (!response.body.locked) await response.body.cancel().catch(() => {});

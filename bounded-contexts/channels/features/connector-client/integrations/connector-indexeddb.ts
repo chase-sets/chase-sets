@@ -69,6 +69,47 @@ export async function changeProviderBudget<T>(
   }
 }
 
+// Seller-local sign-in state has no replay authority either: only whether the paired connection
+// was last seen signed out, or a recovery not yet delivered. The extension has one paired profile,
+// so each change drops any other connection's row. `next: null` deletes this connection's row.
+export async function changeSellerSignIn<T>(
+  indexedDB: IDBFactory,
+  connectionId: string,
+  change: (previous: unknown) => { next?: unknown; result: T },
+): Promise<T> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open("connector-seller-sign-in", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("connections");
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction("connections", "readwrite", { durability: "strict" });
+      const store = tx.objectStore("connections");
+      const keys = store.getAllKeys();
+      const read = store.get(connectionId);
+      let value: T;
+      tx.oncomplete = () => resolve(value);
+      tx.onabort = () => reject(tx.error ?? new Error("seller-sign-in-unavailable"));
+      read.onsuccess = () => {
+        try {
+          const { next, result } = change(read.result);
+          for (const key of keys.result) if (key !== connectionId) store.delete(key);
+          if (next === null) store.delete(connectionId);
+          else if (next !== undefined) store.put(next, connectionId);
+          value = result;
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export function openConnectorDatabase(indexedDB: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(connectorDatabaseName, connectorDatabaseVersion);

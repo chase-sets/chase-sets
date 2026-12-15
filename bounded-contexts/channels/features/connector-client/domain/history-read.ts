@@ -13,7 +13,7 @@ type Ports = {
   permitted(): Promise<boolean>;
   now(): number;
   /** Seller-local sign-in evidence: never the session, only signed in or out. */
-  signedIn?(signedIn: boolean): void;
+  signedIn?(signedIn: boolean): Promise<void> | void;
 };
 const origin = "https://order-management-api.tcgplayer.com/orders/";
 class SignIn extends Error {}
@@ -92,7 +92,6 @@ export async function readHistory(
       !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "")
     )
       invalid();
-    ports.signedIn?.(true);
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let bytes = 0;
@@ -119,6 +118,8 @@ export async function readHistory(
       const seller = await digest([connectionId, sellerKey]);
       if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
       cache.current = { connectionId, scanId: work.scanId, seller, sellerKey };
+      // Signed in only once the session decoded to a seller and that seller is the bound one.
+      await ports.signedIn?.(true);
     }
     const { seller, sellerKey } = cache.current;
     if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
@@ -157,7 +158,7 @@ export async function readHistory(
     if (error instanceof Missing) return { kind: "missing" };
     if (error instanceof Unreadable) return { kind: "unreadable" };
     delete cache.current;
-    if (error instanceof SignIn) ports.signedIn?.(false);
+    if (error instanceof SignIn) await ports.signedIn?.(false);
     return { kind: error instanceof SignIn ? "sign-in" : "unavailable" };
   }
 }

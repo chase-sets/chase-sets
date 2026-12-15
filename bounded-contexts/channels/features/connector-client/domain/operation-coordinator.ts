@@ -84,6 +84,15 @@ type Ports = Readonly<{
   wait?(ms: number, signal: AbortSignal): Promise<void>;
 }>;
 
+function inventoryHold(value: string | null) {
+  if (value === null || value === "none") return value;
+  const [code, count, extra] = value.split(":");
+  const reason = stagedHoldReasons.find((item) => item === code);
+  if (!reason || extra !== undefined || !count || !/^[1-9]\d{0,9}$/.test(count) || Number(count) > 2147483647)
+    return "invalid";
+  return { reason, count: Number(count) };
+}
+
 export function createConnectorOperationCoordinator(transport: Ports) {
   // Handing the ordinary request port to a reader must never bypass a slot.
   const ports: Ports = {
@@ -94,7 +103,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     },
   };
   const historyCache: HistoryCache = {};
-  const signIn = createSellerSignIn();
+  const signIn = createSellerSignIn(ports.indexedDB);
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -207,6 +216,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     action: "claim" | "report" | "ingest" | "heartbeat",
     body: object | string,
     signal?: AbortSignal,
+    headers: Readonly<Record<string, string>> = {},
   ) {
     return ports.request(
       new Request(
@@ -219,7 +229,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             Authorization: `Bearer ${input.accessToken}`,
             ...(action === "report" ? { "X-Channel-Server-Time": "requested" } : {}),
             ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
-            ...(action === "claim" && signIn.take(input.connectionId) ? { "X-Channel-Sign-In-Recovered": "1" } : {}),
+            ...headers,
           },
           body: typeof body === "string" ? body : canonicalJson(body),
           ...(signal ? { signal } : {}),
@@ -1066,6 +1076,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   async function coordinate(input: CoordinatorInput): Promise<CoordinatorResult> {
     try {
       identifier(input.connectionId);
+      // Nothing seller-local carries over to a later pairing.
+      if (input.reason === "unpair") await signIn.forget(input.connectionId);
       if (!input.accessToken) return { outcome: "unknown" };
       const currentAuthority = await authority(input);
       if (currentAuthority === "absent") return { outcome: "unknown" };
@@ -1139,12 +1151,22 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             : access;
         const elapsed = ports.clock.monotonic ?? ports.clock.now;
         const claimStarted = elapsed();
-        const response = await request(input, "claim", {
-          ...(history ? { history } : {}),
-          ...(available && capabilities.length ? { capabilities } : {}),
-          ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
-          ...(available < journalLimit ? { maxOperations: available } : {}),
-        });
+        // Only a work claim carries the recovery: the server reads it there, not on provider-window
+        // claims. It stays pending, across restarts, until a 2xx answer to the claim that carried it.
+        const recovery = await signIn.pending(input.connectionId);
+        const response = await request(
+          input,
+          "claim",
+          {
+            ...(history ? { history } : {}),
+            ...(available && capabilities.length ? { capabilities } : {}),
+            ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
+            ...(available < journalLimit ? { maxOperations: available } : {}),
+          },
+          undefined,
+          recovery ? { "X-Channel-Sign-In-Recovered": "1" } : {},
+        );
+        if (response.ok && recovery) await signIn.delivered(input.connectionId, recovery);
         if (!response.ok)
           return {
             outcome:
@@ -1159,6 +1181,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         const time = serverTime(response);
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
+          const inventory = inventoryHold(response.headers.get("X-Channel-Inventory-Hold"));
+          // Record a sign-in hold before this claim's reads, so a signed-in read below still yields the recovery.
+          if (inventory !== null && typeof inventory === "object" && inventory.reason === "signIn")
+            await signIn.held(input.connectionId);
           if (history)
             needsHistoryAccess =
               history === "required" && response.headers.get("X-Channel-History-Access") === "required";
@@ -1217,15 +1243,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
             }
           }
-          const inventory = response.headers.get("X-Channel-Inventory-Hold");
           if (inventory === "none") inventoryClear = true;
+          else if (inventory === "invalid") return refuse();
           else if (inventory !== null) {
-            const [code, count, extra] = inventory.split(":");
-            const reason = stagedHoldReasons.find((item) => item === code);
-            if (!reason || extra !== undefined || !count || !/^[1-9]\d{0,9}$/.test(count) || Number(count) > 2147483647)
-              return refuse();
-            if (reason === "signIn") signIn.held(input.connectionId);
-            restoredHold = stagedHold(reason, Number(count));
+            restoredHold = stagedHold(inventory.reason, inventory.count);
             break;
           }
           const lease = response.headers.get("X-Channel-Required-Lease-Ms");
