@@ -58,27 +58,44 @@ async fn probe(data: Value) -> Option<&'static str> {
             &comment,
         )?,
     };
-    Some(
-        match run_once(ep, "search-native", data.get("aliases")?.as_bool()?).await {
-            Ok(Receipt::Contended) => "contended",
-            Ok(Receipt::Applied {
-                checkpoint,
-                processed,
-            }) if Some(checkpoint) == data["checkpoint"].as_i64()
-                && Some(processed) == data["processed"].as_u64() =>
-            {
-                "matched"
-            }
-            Ok(_) => "mismatch",
-            Err(Error::Generation) => "generation refused",
-            Err(Error::Lease) => "lease lost",
-            Err(Error::Identity) => "identity refused",
-            Err(Error::Database) => "page refused",
-            Err(Error::Cursor) => "cursor refused",
-            Err(Error::Drain) => "drain unconfirmed",
-            Err(_) => "pass refused",
-        },
-    )
+    let aliases = data.get("aliases")?.as_bool()?;
+    let refusal = |error| match error {
+        Error::Generation => "generation refused",
+        Error::Lease => "lease lost",
+        Error::Identity => "identity refused",
+        Error::Database => "page refused",
+        Error::Cursor => "cursor refused",
+        Error::Drain => "drain unconfirmed",
+        _ => "pass refused",
+    };
+    // One leased step of the group's native reset and replay, by its step name.
+    if data.get("recover").and_then(Value::as_bool) == Some(true) {
+        return Some(
+            match recover_fenced(ep, "native-search-recovery", aliases).await {
+                Ok(None) => "contended",
+                Ok(Some(Recovered { step, .. })) => match step {
+                    Recovery::Current => "current",
+                    Recovery::Reset => "reset",
+                    Recovery::Replayed { .. } => "replayed",
+                    Recovery::Completed { .. } => "completed",
+                },
+                Err(error) => refusal(error),
+            },
+        );
+    }
+    Some(match run_once(ep, "search-native", aliases).await {
+        Ok(Receipt::Contended) => "contended",
+        Ok(Receipt::Applied {
+            checkpoint,
+            processed,
+        }) if Some(checkpoint) == data["checkpoint"].as_i64()
+            && Some(processed) == data["processed"].as_u64() =>
+        {
+            "matched"
+        }
+        Ok(_) => "mismatch",
+        Err(error) => refusal(error),
+    })
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {

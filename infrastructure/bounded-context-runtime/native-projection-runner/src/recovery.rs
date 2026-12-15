@@ -27,8 +27,38 @@ pub const BLOCKED: &str = "SELECT COUNT(*) FROM event_projection_blocked_streams
 /// `settleProjectionGroupGeneration` for a rebuild token (replay-only groups):
 /// the rebuilding generation and its start time.
 pub const SETTLE: &str = "UPDATE event_projection_group_generations AS generation SET active_generation = generation.rebuilding_generation, rebuilding_generation = NULL, state = 'active', cutover_at = now(), updated_at = now() WHERE generation.target_context_name = $1 AND generation.projection_name = $2 AND generation.state = 'rebuilding' AND generation.rebuilding_generation = $3 AND generation.started_at = $5::text::timestamptz AND generation.target_projection_revision = $4";
+/// `completeProjectionGroupGenerationRebuild` for a rebuild token (generation-cutover
+/// groups), without an operation id: same parameters as `SETTLE`.
+pub const COMPLETE_CUTOVER: &str = "UPDATE event_projection_group_generations AS generation SET previous_generation = generation.active_generation, previous_generation_retain_until = now() + interval '7 days', active_generation = generation.rebuilding_generation, rebuilding_generation = NULL, state = 'active', operation_id = NULL, cutover_at = now(), updated_at = now() WHERE generation.target_context_name = $1 AND generation.projection_name = $2 AND generation.state = 'rebuilding' AND generation.rebuilding_generation = $3 AND generation.started_at = $5::text::timestamptz AND generation.target_projection_revision = $4";
+/// For the group's own reset only, until its transaction ends: the session's
+/// schema alone, so the tables it creates land there rather than in the
+/// explicitly listed `pg_catalog`. Name lookup is unchanged, since PostgreSQL
+/// searches `pg_catalog` first when the path omits it.
+pub const RESET_PATH: &str = "SELECT set_config('search_path', format('%I', $1::text), true)";
 /// `saveProjectionGroupRevision`.
 pub const SAVE_REVISION: &str = "INSERT INTO event_projection_group_revisions (target_context_name, projection_name, projection_revision, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (target_context_name, projection_name) DO UPDATE SET projection_revision = EXCLUDED.projection_revision, updated_at = EXCLUDED.updated_at";
+
+/// How a group resets, as its manifest's `resetStrategy` declares. Both start a
+/// rebuilding generation and replay into the read model in place; they differ
+/// in the group's own reset step and in how the rebuild completes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reset {
+    /// `replay-only`: no table reset; completion settles the generation.
+    ReplayOnly,
+    /// `generation-cutover`: the group's own reset runs in the reset
+    /// transaction, and completion keeps the previous generation for 7 days.
+    GenerationCutover,
+}
+
+impl Reset {
+    /// The statement that completes a rebuild of this kind.
+    pub fn complete_sql(self) -> &'static str {
+        match self {
+            Self::ReplayOnly => SETTLE,
+            Self::GenerationCutover => COMPLETE_CUTOVER,
+        }
+    }
+}
 
 /// The locked generation row and stored revision, as read under the lease.
 #[derive(Debug, Clone, PartialEq, Eq)]

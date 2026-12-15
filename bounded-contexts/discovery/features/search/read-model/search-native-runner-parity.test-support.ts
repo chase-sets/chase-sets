@@ -119,7 +119,10 @@ export async function setup(raw: PgTransactionalPool, marker: string) {
 export async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   setupResult: Awaited<ReturnType<typeof setup>>,
-  work: (probe: (checkpoint: number, processed: number) => Promise<string>) => Promise<void>,
+  work: (
+    probe: (checkpoint: number, processed: number) => Promise<string>,
+    recover: () => Promise<string>,
+  ) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "search-runner-"));
   try {
@@ -140,7 +143,7 @@ export async function withProbe(
         }).toString();
         return u.href;
       });
-      async function probe(checkpoint: number, processed: number) {
+      async function probe(checkpoint: number, processed: number, recover = false) {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -167,6 +170,7 @@ export async function withProbe(
             aliases: aliasSearchContributionEnabled(),
             checkpoint,
             processed,
+            ...(recover ? { recover: true } : {}),
           }),
         );
         if (!(await done)) throw new Error("search runner exited without receipt");
@@ -184,6 +188,7 @@ export async function withProbe(
             "lease lost",
             "drain unconfirmed",
             "mismatch",
+            ...(recover ? ["current", "reset", "replayed", "completed"] : []),
           ].includes(receipt)
         )
           throw new Error("invalid runner receipt");
@@ -192,7 +197,7 @@ export async function withProbe(
       await copyFile(cert.caB, fixtureCaPath(dir));
       expect(await probe(0, 0)).toBe("pass refused");
       await copyFile(cert.caA, fixtureCaPath(dir));
-      await work(probe);
+      await work(probe, () => probe(0, 0, true));
     } finally {
       await proxy.close();
     }
