@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { buildNativeInventoryExportCsv, buildNativeInventoryImportCsvTemplate, parseImportCsv } from "./csv";
 
 describe("parseImportCsv", () => {
+  it("reports spreadsheet positions without renumbering durable rows or splitting quoted newlines", () => {
+    const sourceRowNumbers: number[] = [];
+    const rows = parseImportCsv('\nTitle\n"one\ncard"\n\nnext\n', sourceRowNumbers);
+    expect(rows.map((row) => row.rowNumber)).toEqual([2, 3]);
+    expect(sourceRowNumbers).toEqual([2, 3, 5]);
+  });
+
   it("parses a valid stock intake row with dynamic option columns", () => {
     const rows = parseImportCsv(
       [
