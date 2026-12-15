@@ -385,6 +385,8 @@ describeDb("AC2/AC3 rehearsal count preparation over real Admin routes, writer a
     expect(await quote(thin, "one-piece")).toMatchObject({ outcome: "refused", refusal: "headroom-below-planned" });
     const capped = await quote(thin, "one-piece", 1);
     expect(capped).toMatchObject({ outcome: "refused", refusal: "headroom-below-planned", quote: { cap: 1 } });
+    // A later usage observation reports the larger allowance; a replay at the same instant would not.
+    now = new Date(Date.parse(now) + 1_000).toISOString();
     const roomy = await setup(40);
     expect(await quote(roomy, "one-piece", 3)).toMatchObject({ outcome: "refused", refusal: "cap-below-planned" });
     for (const f of [thin, roomy]) {

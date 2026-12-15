@@ -248,6 +248,100 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
     expect(await store.authority()).toMatchObject({ headroom: 49_985, allowed: true });
     expect(await retained()).toBe("4");
   });
+  describe("retained usage keeps the most adverse checked balance of its billing period", () => {
+    const period = (startsMs: number, endsMs: number, overageCreditsConsumed = 0) => ({
+      startsAt: new Date(startsMs).toISOString(),
+      endsAt: new Date(endsMs).toISOString(),
+      overageCreditsConsumed,
+    });
+    const current = () => period(Date.parse(now) - 86_400_000, Date.parse(now) + 86_400_000);
+    const at = (msBeforeNow: number) => new Date(Date.parse(now) - msBeforeNow).toISOString();
+    const usage = (
+      observedAt: string,
+      remainingCredits: number,
+      billingPeriod: ReturnType<typeof period> | null = current(),
+      attemptState = "checked",
+    ) => ({ remainingCredits, totalCredits: 123, observedAt, attemptState, billingPeriod }) as ProviderUsageSnapshot;
+    const retainedRows = async () =>
+      Number(
+        (
+          await pools.catalog.query<{ count: string }>(
+            "SELECT count(*)::text AS count FROM catalog_scope_sync_count_history WHERE event_kind='usage'",
+          )
+        ).rows[0]!.count,
+      );
+    const gate = async (store: ReturnType<typeof createCountStore>) => {
+      const ledger = await store.periodLedger("synthetic-run");
+      return { balance: ledger.snapshot.balance, overage: ledger.snapshot.period?.overageCreditsConsumed };
+    };
+
+    it("takes a lower balance stamped earlier by a skewed replica clock", async () => {
+      const store = createCountStore(pools.catalog, slot, () => now);
+      await store.retainUsage(usage(at(1_000), 123));
+      const before = await store.authority();
+      expect(before).toMatchObject({ headroom: 123, allowed: true });
+      await store.retainUsage(usage(at(1_500), 0));
+      const after = await store.authority();
+      expect(after).toMatchObject({ headroom: 0, allowed: true });
+      expect(after.fingerprint).not.toBe(before.fingerprint);
+      expect(await gate(store)).toEqual({ balance: 0, overage: 0 });
+    });
+
+    it("takes more overage stamped earlier and closes headroom and the period gate", async () => {
+      const store = createCountStore(pools.catalog, slot, () => now);
+      await store.retainUsage(usage(at(1_000), 123));
+      const overage = { ...current(), overageCreditsConsumed: 9 };
+      await store.retainUsage(usage(at(1_500), 123, overage));
+      expect(await retainedRows()).toBe(2);
+      expect((await store.authority()).headroom).toBe(0);
+      expect(await gate(store)).toEqual({ balance: 0, overage: 9 });
+      // A later observation without the overage cannot erase it within the period.
+      await store.retainUsage(usage(at(500), 123));
+      expect((await store.authority()).headroom).toBe(0);
+      expect((await gate(store)).overage).toBe(9);
+    });
+
+    it("never restores a balance after a lower one, whatever the stamps", async () => {
+      const store = createCountStore(pools.catalog, slot, () => now);
+      const stamp = at(1_000);
+      await store.retainUsage(usage(stamp, 123));
+      await store.retainUsage(usage(stamp, 0));
+      await store.retainUsage(usage(stamp, 123));
+      expect(await retainedRows()).toBe(2);
+      expect((await store.authority()).headroom).toBe(0);
+      // A skewed replica stamping its stale cache later is retained for freshness, not for its balance.
+      await store.retainUsage(usage(at(500), 123));
+      expect((await store.authority()).headroom).toBe(0);
+      expect((await gate(store)).balance).toBe(0);
+    });
+
+    it("keeps authority closed after a failed attempt until a newer success, held to the high-water mark", async () => {
+      const store = createCountStore(pools.catalog, slot, () => now);
+      await store.retainUsage(usage(at(2_000), 0));
+      await store.retainUsage(usage(at(1_500), 0, current(), "unavailable"));
+      expect(await store.authority()).toMatchObject({ headroom: null, allowed: false });
+      await store.retainUsage(usage(at(3_000), 123));
+      await store.retainUsage(usage(at(2_000), 0));
+      expect(await store.authority()).toMatchObject({ headroom: null, allowed: false });
+      await store.retainUsage(usage(at(500), 123));
+      expect(await store.authority()).toMatchObject({ headroom: 0, allowed: true });
+    });
+
+    it("starts over in a new billing period and ignores a late observation from the previous one", async () => {
+      const store = createCountStore(pools.catalog, slot, () => now);
+      const day = 86_400_000;
+      const previous = period(Date.parse(now) - 31 * day, Date.parse(now) - day / 2);
+      const next = period(Date.parse(now) - day / 2, Date.parse(now) + 29 * day);
+      await store.retainUsage(usage(at(day), 0, previous));
+      await store.retainUsage(usage(at(1_000), 123, next));
+      expect((await store.authority()).headroom).toBe(123);
+      expect(await gate(store)).toEqual({ balance: 123, overage: 0 });
+      const rows = await retainedRows();
+      await store.retainUsage(usage(at(500), 0, previous));
+      expect(await retainedRows()).toBe(rows);
+      expect((await store.authority()).headroom).toBe(123);
+    });
+  });
   it("different quotes/replicas racing one exact query commit one debit and send", async () => {
     const f = await setup(1);
     const replica = await setup(1);
