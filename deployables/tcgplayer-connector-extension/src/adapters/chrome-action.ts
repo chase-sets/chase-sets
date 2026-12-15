@@ -1,18 +1,15 @@
-import type { ConnectorBackgroundPorts, ConnectorStatus } from "@chase-sets/channels/client";
+import type { buildConnectorManifest, ConnectorBackgroundPorts, ConnectorStatus } from "@chase-sets/channels/client";
 import { chromeListener } from "./chrome-listener";
-import { connectorHostRegistry } from "../host-registry";
 
-const origins = connectorHostRegistry
-  .filter(
-    (host) =>
-      host.optional &&
-      ["https://sp-api.tcgplayer.com", "https://order-management-api.tcgplayer.com"].includes(host.origin),
-  )
-  .map((host) => host.origin + "/*");
+type Hosts = Parameters<typeof buildConnectorManifest>[0]["hostRegistry"];
 const prompt = "Allow Chase Sets to read your TCGplayer orders";
-export async function historyAccess() {
-  if (origins.length !== 2 || !chrome.permissions) return undefined;
-  return (await chrome.permissions.contains({ origins })) ? ("granted" as const) : ("required" as const);
+export function optionalHosts(hosts: Hosts, purpose: NonNullable<Hosts[number]["optional"]>, expectedCount: number) {
+  const origins = hosts.filter((host) => host.optional === purpose).map((host) => host.origin + "/*");
+  async function access() {
+    if (origins.length !== expectedCount || !chrome.permissions) return undefined;
+    return (await chrome.permissions.contains({ origins })) ? ("granted" as const) : ("required" as const);
+  }
+  return { access, request: async () => origins.length === expectedCount && chrome.permissions.request({ origins }) };
 }
 
 const badges = {
@@ -27,13 +24,13 @@ const badges = {
   "upgrade-required": "!",
 } satisfies Record<ConnectorStatus["state"], string>;
 
-export function chromeAction(): ConnectorBackgroundPorts["action"] {
+export function chromeAction(orders = optionalHosts([], "order-history", 2)): ConnectorBackgroundPorts["action"] {
   return {
     onClicked: (listener) => {
       chrome.action.onClicked.addListener(
         chromeListener(async () => {
           if (chrome.action.getTitle && (await chrome.action.getTitle({})) === prompt) {
-            if (await chrome.permissions.request({ origins })) await chrome.action.setTitle({ title: "paired-idle" });
+            if (await orders.request()) await chrome.action.setTitle({ title: "paired-idle" });
             return;
           }
           await listener();
@@ -45,7 +42,7 @@ export function chromeAction(): ConnectorBackgroundPorts["action"] {
       chrome.action.setTitle({
         title: stagedHold
           ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
-          : state === "paired-idle" && (await historyAccess()) === "required"
+          : state === "paired-idle" && (await orders.access()) === "required"
             ? prompt
             : state,
       }),

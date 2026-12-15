@@ -213,7 +213,7 @@ export function createConnectorTransport(
       const resolved = await policy();
       if (value && typeof value === "object" && "inboundKind" in value && value.inboundKind === "order-history/v1") {
         assertClosedRecord(value, ["inboundKind", "lease", "result"], "history admission");
-        const { lease, result } = value;
+        const { lease, result }: Record<string, unknown> = value;
         if (
           typeof lease !== "string" ||
           !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(lease)

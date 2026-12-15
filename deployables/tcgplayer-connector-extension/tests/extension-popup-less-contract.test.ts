@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chromeAction, historyAccess } from "../src/adapters/chrome-action";
-import { buildConnectorManifest } from "@chase-sets/channels/client";
+import { chromeAction, optionalHosts } from "../src/adapters/chrome-action";
+import { buildConnectorManifest } from "@chase-sets/channels";
 import { connectorHostRegistry } from "../src/host-registry";
 import { chromeStorage } from "../src/adapters/chrome-storage";
 import { chromeSession } from "../src/adapters/chrome-session";
@@ -31,7 +31,8 @@ describe("extension-popup-less-contract", () => {
       action: { ...fixture.chrome.action, getTitle: async () => title },
     });
     const original = vi.fn(async () => {});
-    const action = chromeAction();
+    const orders = optionalHosts(connectorHostRegistry, "order-history", 2);
+    const action = chromeAction(orders);
     action.onClicked(original);
     await action.setTitle({
       state: "paired-idle",
@@ -41,7 +42,8 @@ describe("extension-popup-less-contract", () => {
       pollWindowClamped: false,
     });
     expect(title).toBe("Allow Chase Sets to read your TCGplayer orders");
-    expect(await historyAccess()).toBe("required");
+    expect(await orders.access()).toBe("required");
+    expect(await optionalHosts([], "order-history", 2).access()).toBeUndefined();
     expect(permissions.request).not.toHaveBeenCalled();
     await fixture.click();
     await vi.waitFor(() => expect(permissions.request).toHaveBeenCalledTimes(1));

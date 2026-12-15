@@ -47,9 +47,10 @@ export async function historySummary(db: PgQueryable, accountId: string, offset:
       `SELECT CASE WHEN c.status='paused' THEN 'paused'
        WHEN p.pairing_id IS NULL THEN 'unpaired'
        WHEN s.status IS NULL THEN 'waiting'
-       WHEN s.status='importing' AND s.last_attempt < now()-interval '2 hours' THEN 'waiting'
+       WHEN s.status IN ('importing','observed') AND (a.heartbeat_due_at IS NULL OR a.heartbeat_due_at < now()) THEN 'waiting'
        ELSE s.status END status,coalesce(s.checked,0) checked,s.total,s.last_attempt
      FROM channel_connections c LEFT JOIN channel_connector_pairings p ON p.connection_id=c.connection_id AND p.state='paired'
+     LEFT JOIN channel_connector_liveness_authority a ON a.connection_id=c.connection_id AND a.live_pairing_id=p.pairing_id
      LEFT JOIN channel_order_history_scans s ON s.connection_id=c.connection_id AND s.account_id=c.account_id
      WHERE c.provider_key='tcgplayer' AND c.account_id=$1 AND c.status IN ('active','paused')
      ORDER BY (c.status='active') DESC,(p.pairing_id IS NOT NULL) DESC,s.last_attempt DESC NULLS LAST,c.connection_id LIMIT 1`,

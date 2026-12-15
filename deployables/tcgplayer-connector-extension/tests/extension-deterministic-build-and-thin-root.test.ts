@@ -19,9 +19,11 @@ function assertThinRoot(worker: string) {
   expect(worker).toContain("const database = chromeIndexedDB();");
   expect(worker).toContain("coordinate: coordinator.coordinate,");
   expect(worker.replace(/\s+/g, " ")).toMatch(
-    /createConnectorOperationCoordinator\(\{ \.\.\.database, executors, platformOrigin, request, clock, historyAccess,? \}\)/,
+    /createConnectorOperationCoordinator\(\{ \.\.\.database, executors, platformOrigin, request, clock, historyAccess: orders\.access,? \}\)/,
   );
-  for (const adapter of ["Storage", "Identity", "Action", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
+  expect(worker).toContain('const orders = optionalHosts(connectorHostRegistry, "order-history", 2);');
+  expect(worker).toContain("action: chromeAction(orders),");
+  for (const adapter of ["Storage", "Identity", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
   expect(worker.match(/\bawait\b/g)).toBeNull();
 }
 

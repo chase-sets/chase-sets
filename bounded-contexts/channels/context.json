@@ -1038,12 +1038,17 @@
     },
     {
       "id": "channels.order-history-file",
-      "owner":"channels",
-      "risk":"important",
-      "strategy":"snapshot-return",
-      "surfaces":["api-route:bounded-contexts/channels/features/tcgplayer-orders/api/history-route.ts:POST /"],
-      "visibleDestination":{"description":"The seller receives inserted and unchanged counts for the submitted file. History never enters stock or shipment intake."},
-      "proof":{"authoritativeResponse":"Only committed new orders contribute to the inserted count. Replays and provider overlap leave the current order unchanged.","tests":["bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts"]}
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/tcgplayer-orders/api/history-route.ts:POST /"],
+      "visibleDestination": {
+        "description": "The seller receives inserted and unchanged counts for the submitted file. History never enters stock or shipment intake."
+      },
+      "proof": {
+        "authoritativeResponse": "Only committed new orders contribute to the inserted count. Replays and provider overlap leave the current order unchanged.",
+        "tests": ["bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts"]
+      }
     },
     {
       "id": "channels.ready-to-ship-canary-arming",

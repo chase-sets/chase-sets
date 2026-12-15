@@ -716,6 +716,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = notification_center(session, &method, uri.path(), &headers, &body) {
         return answer;
     }
+    if uri.path() == "/api/channels/order-history" && method == Method::POST {
+        assert_eq!(headers["content-type"], "text/csv");
+        assert!(headers.contains_key("idempotency-key"));
+        return Json(json!({"inserted":1,"unchanged":1})).into_response();
+    }
     if uri.path() == "/api/channels/order-history" && method == Method::GET {
         return Json(json!({
             "history":{"status":"importing","checked":31,"total":50,"percent":62},
@@ -9220,6 +9225,20 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
         assert!(copy.contains(fact), "{fact}: {copy}");
     }
     assert!(!page.contains("/cancel") && !page.contains("Start packing"));
+    for script in [true, false] {
+        let mut upload = post_multipart(
+            uri,
+            "history_seller",
+            &[("attempt", &new_attempt())],
+            &[("file", "orders.csv", "text/csv", b"synthetic")],
+        );
+        if script {
+            upload.headers_mut().insert("corten", "action".parse().unwrap());
+        }
+        let (status, _, answer) = pilot.send(upload).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(answer.contains("Already recorded: 1"), "{answer}");
+    }
     assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
 }
 

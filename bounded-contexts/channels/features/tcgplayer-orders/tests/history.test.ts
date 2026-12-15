@@ -83,6 +83,7 @@ describe("address-free history", () => {
       csv.replace("completed", "shipped"),
       csv.replace("USD", "USD,Buyer"),
       csv.replace("40Z", "40"),
+      csv.replace("2026-08-02", "2026-02-30"),
       csv.replace("2.02", "2.029"),
       csv.replace("1.01", "-1.01"),
     ])

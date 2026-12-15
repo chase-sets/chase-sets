@@ -10,7 +10,7 @@ import { chromeStorage } from "./adapters/chrome-storage";
 import { chromeSession } from "./adapters/chrome-session";
 import { chromeAlarms } from "./adapters/chrome-alarms";
 import { chromeIdentity } from "./adapters/chrome-identity";
-import { chromeAction, historyAccess } from "./adapters/chrome-action";
+import { chromeAction, optionalHosts } from "./adapters/chrome-action";
 import { chromeRuntime } from "./adapters/chrome-runtime";
 import { chromeIndexedDB } from "./adapters/chrome-indexeddb";
 import { connectorTransport } from "./adapters/connector-transport";
@@ -22,6 +22,7 @@ export function composeConnectorBackground({
   const session = chromeSession();
   const alarms = chromeAlarms();
   const database = chromeIndexedDB();
+  const orders = optionalHosts(connectorHostRegistry, "order-history", 2);
   const clock = { now: () => Date.now(), monotonic: () => performance.now() };
   const platformOrigin = import.meta.env.VITE_PLATFORM_API_URL;
   const request = connectorTransport({
@@ -42,14 +43,14 @@ export function composeConnectorBackground({
     platformOrigin,
     request,
     clock,
-    historyAccess,
+    historyAccess: orders.access,
   });
   const background = createConnectorBackground({
     storage: chromeStorage(),
     session,
     alarms,
     identity: chromeIdentity(),
-    action: chromeAction(),
+    action: chromeAction(orders),
     runtime: chromeRuntime(),
     sweep: retentionStore,
     transport: {

@@ -54,7 +54,11 @@ export async function claimHistory(
     [connectionId, pairingId, lease, new Date(expiresAt + 60_000), now],
   );
   if (!window.rows.length) return null;
-  const restart = !scan || scan.status === "observed" || scan.status === "drift";
+  const restart =
+    !scan ||
+    scan.status === "observed" ||
+    scan.status === "drift" ||
+    (!scan.pending.length && scan.total !== null && scan.page_offset >= scan.total);
   await db.query(
     `INSERT INTO channel_order_history_scans(connection_id,account_id,scan_id,lease,pairing_id,status,due_at,last_attempt)
      VALUES($1,$2,$3,$4,$5,'importing',$6,$7)
@@ -131,6 +135,12 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   let { pending, total, checked, seller, page_offset: offset } = scan;
   let status: string = result.kind;
   let delay = 300_000;
+  // A removed or unreadable detail must not starve the rest of the seller's
+  // orders. Leave it out of checked so this pass cannot certify its coverage.
+  if (result.kind === "unavailable" && pending.length) {
+    pending = pending.slice(1);
+    if (!pending.length && total !== null && offset >= total) status = "drift";
+  }
   if (result.kind === "page" || result.kind === "detail") {
     if (seller !== null && result.seller !== seller) throw new ConnectorPairingError("conflict");
     seller = result.seller;

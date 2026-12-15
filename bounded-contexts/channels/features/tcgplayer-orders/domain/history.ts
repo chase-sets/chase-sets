@@ -58,6 +58,12 @@ export function assertHistoricalOrder(value: unknown): asserts value is Historic
     cancelled: value.status === "cancelled",
     lines: value.lines,
   });
+  if (
+    typeof value.soldAt !== "string" ||
+    value.soldAt.startsWith("0000-") ||
+    new Date(value.soldAt.slice(0, 10) + "T00:00:00Z").toISOString().slice(0, 10) !== value.soldAt.slice(0, 10)
+  )
+    invalid();
   if (!states.some((state) => state === value.status)) invalid();
   for (const amount of [value.gross, value.shipping, value.fees, value.refund])
     if (

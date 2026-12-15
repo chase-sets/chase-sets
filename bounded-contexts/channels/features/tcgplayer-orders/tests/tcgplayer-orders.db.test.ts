@@ -94,6 +94,33 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await seed();
   });
   afterAll(async () => closeMultiContextTestPools(pools));
+  it("does not let an unreadable detail strand later orders or count toward observed coverage", async () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const db = pools.channels;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number) => withPgTransaction(db, (tx) => claimHistory(tx, scope, "granted", at(seconds)));
+    const page = await claim(0);
+    await withPgTransaction(db, (tx) =>
+      settleHistory(
+        tx,
+        scope,
+        page!.lease,
+        { kind: "page", seller: "b".repeat(64), references: ["A", "B"], total: 2 },
+        at(12),
+      ),
+    );
+    const first = await claim(23);
+    expect(first?.orderNumber).toBe("A");
+    await withPgTransaction(db, (tx) => settleHistory(tx, scope, first!.lease, { kind: "unavailable" }, at(35)));
+    expect(await claim(46)).toBeNull();
+    const second = await claim(336);
+    expect(second?.orderNumber).toBe("B");
+    await withPgTransaction(db, (tx) => settleHistory(tx, scope, second!.lease, { kind: "unavailable" }, at(350)));
+    expect((await db.query("SELECT status,checked FROM channel_order_history_scans")).rows).toEqual([
+      { status: "drift", checked: 0 },
+    ]);
+    expect(await claim(651)).toMatchObject({ offset: 0, orderNumber: null });
+  });
   it("fences rolling history and immutable revisions, never creates a sale, and yields to late live intake", async () => {
     const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
     const seller = "a".repeat(64);

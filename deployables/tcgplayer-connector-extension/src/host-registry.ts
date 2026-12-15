@@ -7,7 +7,7 @@ export const connectorHostRegistry: Parameters<typeof buildConnectorManifest>[0]
   },
   ...["https://sp-api.tcgplayer.com", "https://order-management-api.tcgplayer.com"].map((origin) => ({
     origin,
-    optional: true as const,
+    optional: "order-history" as const,
     capture: "https://github.com/chase-sets/chase-sets/issues/8607#issuecomment-5999031100",
   })),
 ];

@@ -14,6 +14,32 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 describe("connector-transport-origin-allowlist", () => {
+  it("rechecks the optional browser grant at dispatch and refuses bearer headers, omitted cookies and redirects", async () => {
+    const network = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", network);
+    const contains = vi.fn(async () => false);
+    vi.stubGlobal("chrome", { permissions: { contains } });
+    const request = connectorTransport({
+      platformOrigin,
+      hostRegistry: [{ origin: portalOrigin, optional: "order-history", capture: "https://example.invalid/capture" }],
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    const read = () => new Request(portalOrigin, { redirect: "error", credentials: "include" });
+    await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
+    contains.mockResolvedValue(true);
+    await request(read());
+    expect(network).toHaveBeenCalledOnce();
+    network.mockClear();
+    for (const init of [
+      { headers: { authorization: "synthetic" } },
+      { credentials: "omit" },
+      { redirect: "follow" },
+    ] as const)
+      await expect(request(new Request(read(), init))).rejects.toThrow("connector-transport-origin-refused");
+    contains.mockResolvedValue(false);
+    await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
+    expect(network).not.toHaveBeenCalled();
+  });
   it("uses exactly the manifest origins and refuses before fetch, including redirects", async () => {
     const network = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", network);

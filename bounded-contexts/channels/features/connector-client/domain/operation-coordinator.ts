@@ -1074,6 +1074,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           !state.reservations.some((row) => row.phase !== "acked")
             ? await ports.historyAccess?.()
             : undefined;
+        const elapsed = ports.clock.monotonic ?? ports.clock.now;
+        const claimStarted = elapsed();
         const response = await request(input, "claim", {
           ...(history ? { history } : {}),
           ...(available && capabilities.length ? { capabilities } : {}),
@@ -1097,12 +1099,10 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           const workHeader = response.headers.get("X-Channel-History");
           if (history === "granted" && workHeader && time) {
             const work = parseHistoryWork(JSON.parse(workHeader));
-            const elapsed = ports.clock.monotonic ?? ports.clock.now;
-            const start = elapsed();
             const result = await readHistory(work, input.connectionId, {
               request: ports.request,
               wait,
-              now: () => Date.parse(time) + elapsed() - start,
+              now: () => Date.parse(time) + elapsed() - claimStarted,
               permitted: async () =>
                 (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
             });
