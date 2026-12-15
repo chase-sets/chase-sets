@@ -392,15 +392,15 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
                 </ul>
             </details>
         }
-        if batch.bought_count > 0 {
-            <a
-                class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
-                href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}}
-            >
-                {t.postage_documents()}
-            </a>
-        }
         <div class={Tools}>
+            if batch.bought_count > 0 {
+                <a
+                    class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                    href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}}
+                >
+                    {t.postage_documents()}
+                </a>
+            }
             <a href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_link()}</a>
             <a href={url::Postage{batch:None}}>{t.postage_start_over()}</a>
         </div>
