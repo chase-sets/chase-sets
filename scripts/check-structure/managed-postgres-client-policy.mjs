@@ -293,9 +293,9 @@ const categoryHost = {
   dir: "deployables/platform-worker/native",
   manifest: "64d6baf078456f66e724f9df354bd59dedbe134844714dfad7565a05378b04d6",
   consumers: {
-    "src/bin/discovery-projections.rs": "6084abea81cdabccc96d2eca0d6dd2975c65f7e1a694a3d955287ab2b8a4207c",
+    "src/bin/discovery-projections.rs": "180d00db448b09403d3f219ce837592727b73bd937b3ca938e1f95942285b70c",
     "src/projections/config.rs": "99fff0f069fce59cf80e5aa22c6124001d0dd861a5517056682615bc0de84520",
-    "src/projections/tests.rs": "1f9629be2ccd774907b5476523d08cbe64eb27a1720302ca229ff9316543ca5e",
+    "src/projections/tests.rs": "bc086c59380f49596c39c0df680bb32278fbed235bd771325773ef2aac616d48",
   },
 };
 const searchWriter = {

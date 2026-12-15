@@ -390,7 +390,22 @@ fn the_picker_socket_and_its_collections_binding_come_together() {
     let on = picker_config(&[], false).unwrap();
     assert_eq!(on.picker.as_ref().unwrap().socket, PICKER_SOCKET);
     assert!(on.search.is_none());
-    assert!(on.picker_endpoints().is_some());
+    // Collections is read, Discovery written and the lease held on control, each
+    // under its own role.
+    let endpoints = on.picker_endpoints().unwrap();
+    assert_eq!(
+        [
+            &endpoints.collections,
+            &endpoints.discovery,
+            &endpoints.control
+        ]
+        .map(|e| (e.role, e.database, e.schema, e.database_comment)),
+        [
+            ("collections_role", "collections_db", "collections", None),
+            ("discovery_role", "discovery_db", "discovery", None),
+            ("control_role", "control_db", "control", None),
+        ]
+    );
     assert_eq!(
         on.picker_binding().unwrap(),
         "collections=collections_db.collections.collections_role@localhost:5433 \

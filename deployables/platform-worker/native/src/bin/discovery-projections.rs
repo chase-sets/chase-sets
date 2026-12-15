@@ -1,13 +1,13 @@
 //! Private Unix sockets (owner-only named pipes on a Windows development
-//! machine), one per hosted projection: the category projection always, the
-//! search projection only when the worker configures its socket. One exact ASCII
-//! line followed by EOF per connection; a named pipe cannot half-close, so there
-//! the line ends at its newline. Each socket also takes
-//! its recovery verb (`category.recover`, `search.recover`), one leased step of
-//! its group's reset and replay, and its rebuild verb (`category.rebuild`,
-//! `search.rebuild`), an operator's rebuild: the same step, resetting even a
-//! current group, and its retry verb (`category.retry`, `search.retry`), an
-//! operator's retry of one blocked stream. Readiness is local admission after
+//! machine), one per hosted projection: the category projection always, and the
+//! search and Saved List picker projections each only when the worker configures
+//! its socket. One exact ASCII line followed by EOF per connection; a named pipe
+//! cannot half-close, so there the line ends at its newline. Each socket takes
+//! its run verb (`category.run`, `search.run`, `picker.run`), its recovery
+//! verb (`*.recover`), one leased step of its group's reset and replay, its
+//! rebuild verb (`*.rebuild`), an operator's rebuild: the same step, resetting
+//! even a current group, and its retry verb (`*.retry`), an operator's retry of
+//! one blocked stream. Readiness is local admission after
 //! startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
@@ -859,121 +859,138 @@ async fn host() -> Result<(), ()> {
     paths.extend(picker_host.as_ref().map(|host| host.path));
     let bound = bind_all(&paths)?;
     let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
-    let mut listeners = listeners.into_iter();
-    let owner = &owner;
-    let mut services: Vec<Service<'_>> = vec![service(
-        listeners.next().ok_or(())?,
-        "category.run",
-        attested,
-        || async {
-            timeout(PASS_LIMIT, postgres::run_fenced(config.endpoints(), owner))
-                .await
-                .unwrap_or(Err(Error::Drain))
-        },
-        // A crash, revision change or unfinished rebuild (or an operator's
-        // rebuild): one leased step of the group's reset and replay, or an
-        // operator's retry of one blocked stream, serialized with its passes.
-        (
-            Verbs {
-                recover: "category.recover",
-                rebuild: "category.rebuild",
-                retry: "category.retry",
-            },
-            move |request: Step| {
-                step(
-                    request,
-                    move |request| postgres::recover_fenced(config.endpoints(), owner, request),
-                    move |stream| async move {
-                        postgres::retry_fenced(config.endpoints(), owner, &stream).await
-                    },
-                )
-            },
-        ),
-    )];
-    if let Some(host) = &search_host {
-        services.push(service(
-            listeners.next().ok_or(())?,
-            "search.run",
-            host.attested.clone(),
+    let remove_all = || {
+        paths
+            .iter()
+            .zip(&marks)
+            .map(|(path, mark)| remove_bound(path, mark))
+            .fold(Ok(()), Result::and)
+    };
+    let (owner, search_host, picker_host) = (&owner, &search_host, &picker_host);
+    // One listener per configured service, in bind order. Should that ever not
+    // hold, the bound sockets are removed rather than left behind.
+    let services = (move || -> Option<Vec<Service<'_>>> {
+        let mut listeners = listeners.into_iter();
+        let mut services: Vec<Service<'_>> = vec![service(
+            listeners.next()?,
+            "category.run",
+            attested,
             || async {
-                timeout(
-                    PASS_LIMIT,
-                    search::run_fenced(config.search_endpoints(), &host.owner, host.aliases),
-                )
-                .await
-                .unwrap_or(Err(Error::Drain))
+                timeout(PASS_LIMIT, postgres::run_fenced(config.endpoints(), owner))
+                    .await
+                    .unwrap_or(Err(Error::Drain))
             },
-            // A search reset rebuilds and swaps the index from the mirrors in
-            // its transaction, inside the same outer limit.
+            // A crash, revision change or unfinished rebuild (or an operator's
+            // rebuild): one leased step of the group's reset and replay, or an
+            // operator's retry of one blocked stream, serialized with its passes.
             (
                 Verbs {
-                    recover: "search.recover",
-                    rebuild: "search.rebuild",
-                    retry: "search.retry",
+                    recover: "category.recover",
+                    rebuild: "category.rebuild",
+                    retry: "category.retry",
                 },
                 move |request: Step| {
                     step(
                         request,
-                        move |request| {
-                            search::recover_fenced(
-                                config.search_endpoints(),
-                                &host.owner,
-                                host.aliases,
-                                request,
-                            )
-                        },
+                        move |request| postgres::recover_fenced(config.endpoints(), owner, request),
                         move |stream| async move {
-                            search::retry_fenced(
-                                config.search_endpoints(),
-                                &host.owner,
-                                host.aliases,
-                                &stream,
-                            )
-                            .await
+                            postgres::retry_fenced(config.endpoints(), owner, &stream).await
                         },
                     )
                 },
             ),
-        ));
-    }
-    if let Some(host) = &picker_host {
-        let endpoints = || config.picker_endpoints().ok_or(Error::State);
-        services.push(service(
-            listeners.next().ok_or(())?,
-            "picker.run",
-            host.attested.clone(),
-            move || async move {
-                let Ok(endpoints) = endpoints() else {
-                    return Err(Error::State);
-                };
-                timeout(
-                    PASS_LIMIT,
-                    picker::postgres::run_fenced(endpoints, &host.owner),
-                )
-                .await
-                .unwrap_or(Err(Error::Drain))
-            },
-            (
-                Verbs {
-                    recover: "picker.recover",
-                    rebuild: "picker.rebuild",
-                    retry: "picker.retry",
+        )];
+        if let Some(host) = &search_host {
+            services.push(service(
+                listeners.next()?,
+                "search.run",
+                host.attested.clone(),
+                || async {
+                    timeout(
+                        PASS_LIMIT,
+                        search::run_fenced(config.search_endpoints(), &host.owner, host.aliases),
+                    )
+                    .await
+                    .unwrap_or(Err(Error::Drain))
                 },
-                move |request: Step| {
-                    step(
-                        request,
-                        move |request| async move {
-                            picker::postgres::recover_fenced(endpoints()?, &host.owner, request)
+                // A search reset rebuilds and swaps the index from the mirrors in
+                // its transaction, inside the same outer limit.
+                (
+                    Verbs {
+                        recover: "search.recover",
+                        rebuild: "search.rebuild",
+                        retry: "search.retry",
+                    },
+                    move |request: Step| {
+                        step(
+                            request,
+                            move |request| {
+                                search::recover_fenced(
+                                    config.search_endpoints(),
+                                    &host.owner,
+                                    host.aliases,
+                                    request,
+                                )
+                            },
+                            move |stream| async move {
+                                search::retry_fenced(
+                                    config.search_endpoints(),
+                                    &host.owner,
+                                    host.aliases,
+                                    &stream,
+                                )
                                 .await
-                        },
-                        move |stream| async move {
-                            picker::postgres::retry_fenced(endpoints()?, &host.owner, &stream).await
-                        },
+                            },
+                        )
+                    },
+                ),
+            ));
+        }
+        if let Some(host) = &picker_host {
+            let endpoints = || config.picker_endpoints().ok_or(Error::State);
+            services.push(service(
+                listeners.next()?,
+                "picker.run",
+                host.attested.clone(),
+                move || async move {
+                    let Ok(endpoints) = endpoints() else {
+                        return Err(Error::State);
+                    };
+                    timeout(
+                        PASS_LIMIT,
+                        picker::postgres::run_fenced(endpoints, &host.owner),
                     )
+                    .await
+                    .unwrap_or(Err(Error::Drain))
                 },
-            ),
-        ));
-    }
+                (
+                    Verbs {
+                        recover: "picker.recover",
+                        rebuild: "picker.rebuild",
+                        retry: "picker.retry",
+                    },
+                    move |request: Step| {
+                        step(
+                            request,
+                            move |request| async move {
+                                picker::postgres::recover_fenced(endpoints()?, &host.owner, request)
+                                    .await
+                            },
+                            move |stream| async move {
+                                picker::postgres::retry_fenced(endpoints()?, &host.owner, &stream)
+                                    .await
+                            },
+                        )
+                    },
+                ),
+            ));
+        }
+        Some(services)
+    })();
+    let Some(services) = services else {
+        let _ = remove_all();
+        return Err(());
+    };
     let served = serve_all(
         async {
             let _ = term.recv().await;
@@ -981,12 +998,7 @@ async fn host() -> Result<(), ()> {
         services,
     )
     .await;
-    let removed = paths
-        .iter()
-        .zip(&marks)
-        .map(|(path, mark)| remove_bound(path, mark))
-        .fold(Ok(()), Result::and);
-    served.into_iter().fold(removed, Result::and)
+    served.into_iter().fold(remove_all(), Result::and)
 }
 
 #[tokio::main(flavor = "current_thread")]
