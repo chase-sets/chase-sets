@@ -22,12 +22,14 @@ import {
   claimDueChannelSkuLinks,
   countChannelSkuLinks,
   deferChannelSkuLink,
+  hasMatchingChannelSkuLinks,
   holdsGradedChannelSkuUnit,
   listChannelSkuLinks,
   openChannelSkuLinks,
   readChannelSkuFormAssertion,
   readChannelSkuLink,
   readMatchedChannelSkuLinks,
+  readTcgplayerProductIdsForSkus,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
   writeChannelSkuResolution,
@@ -59,12 +61,17 @@ export type ChannelSkuEnrichmentResult = Readonly<{
   claim: number;
   outcome: ChannelSkuEnrichmentOutcome;
 }>;
+/**
+ * `productId` is the TCGplayer product the Catalog mirror says the SKU belongs to, or null when the
+ * mirror cannot name exactly one; the connector reads that product's detail to observe the SKU.
+ */
 export type ChannelSkuEnrichmentWork = Readonly<{
   skuId: string;
   evidenceDigest: string;
   claim: number;
   productLine: string;
   setName: string;
+  productId: string | null;
 }>;
 
 export type ChannelSkuReviewAction =
@@ -329,13 +336,23 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         leaseUntil: new Date(Date.parse(at) + input.leaseSeconds * 1000).toISOString(),
         now: at,
       });
+      const products = await readTcgplayerProductIdsForSkus(
+        deps.db,
+        rows.map((row) => row.skuId),
+      );
       return rows.map((row) => ({
         skuId: row.skuId,
         evidenceDigest: row.evidenceDigest,
         claim: row.claimGeneration,
         productLine: row.listing.productLine,
         setName: row.listing.setName,
+        productId: products.get(row.skuId) ?? null,
       }));
+    },
+
+    /** Whether the account has SKUs still to be read, so its connector should be asked for read access. */
+    async hasEnrichmentWork(input: Readonly<{ accountId: string }>): Promise<boolean> {
+      return hasMatchingChannelSkuLinks(deps.db, input.accountId);
     },
 
     /**

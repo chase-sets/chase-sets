@@ -2,7 +2,7 @@ const button = document.querySelector("button");
 const message = document.querySelector('[role="status"]');
 async function granted() {
   button.hidden = true;
-  message.textContent = "Order access is on. You can close this tab.";
+  message.textContent = "Access is on. You can close this tab.";
   await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
   await chrome.action.setTitle({ title: "paired-idle" });
 }

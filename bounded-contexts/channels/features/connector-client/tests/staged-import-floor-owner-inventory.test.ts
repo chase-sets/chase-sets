@@ -34,7 +34,7 @@ describe("staged-import-floor-owner-inventory", () => {
     const compose = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/compose.ts"), "utf8");
     expect(compose).toContain("coordinate: coordinator.coordinate");
     expect(compose.replace(/\s+/g, " ")).toContain(
-      "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock, historyAccess: orders.access, })",
+      "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock, historyAccess: orders.access, skuAccess: skuReads.access, })",
     );
   });
   it("enrolls the exact DB producer test and excludes it from local non-DB unit tests", () => {

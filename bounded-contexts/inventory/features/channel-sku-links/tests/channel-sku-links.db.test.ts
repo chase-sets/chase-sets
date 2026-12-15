@@ -111,6 +111,34 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     return links().claimEnrichmentWork({ accountId, limit: 50, leaseSeconds: 600 });
   }
 
+  it("names a SKU's TCGplayer product only when the Catalog mirror names exactly one", async () => {
+    const service = links();
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'sku:7001001', 'cat_eevee'), ('tcgplayer', 'sku:7001003', 'cat_two')`,
+    );
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'product:620001', 'cat_two'), ('tcgplayer', 'product:620002', 'cat_two')`,
+    );
+    expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(false);
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: ["7001001", "7001002", "7001003"].map((skuId) => ({ skuId, listing: listing("Eevee ex") })),
+    });
+    expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(true);
+    expect(await service.hasEnrichmentWork({ accountId: "acc_other" })).toBe(false);
+    // 7001002 has no SKU reference; 7001003's item names two products, so neither is guessed.
+    expect((await claimAll()).map(({ skuId, productId }) => ({ skuId, productId }))).toEqual([
+      { skuId: "7001001", productId: "610001" },
+      { skuId: "7001002", productId: null },
+      { skuId: "7001003", productId: null },
+    ]);
+    // Leased work is still waiting to be read.
+    expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(true);
+  });
+
   it("enriches each listed SKU once and again only when its row evidence changes", async () => {
     const service = links();
     const listed = [
@@ -136,6 +164,8 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       claim: 1,
       productLine: "Pokemon",
       setName: "Prismatic Evolutions",
+      // The mirror holds only a product reference for this item, so it cannot name the SKU's product.
+      productId: null,
     });
     // Leased work is not handed out twice while the connector is still working on it.
     expect(await claimAll()).toEqual([]);
@@ -895,8 +925,8 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     }
 
     it.each([
-      ["before enrichment reads the statement", false],
-      ["after enrichment has read it", true],
+      ["before enrichment reads the statement", true],
+      ["after enrichment has read it", false],
     ] as const)(
       "never matches raw when graded stock arrives during enrichment and the seller confirms raw %s",
       async (_when, confirmFirst) => {

@@ -23,6 +23,8 @@ export function composeConnectorBackground({
   const alarms = chromeAlarms();
   const database = chromeIndexedDB();
   const orders = optionalHosts(connectorHostRegistry, "order-history", 2);
+  const skuReads = optionalHosts(connectorHostRegistry, "sku-resolution", 1);
+  const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution"], 3);
   const clock = { now: () => Date.now(), monotonic: () => performance.now() };
   const platformOrigin = import.meta.env.VITE_PLATFORM_API_URL;
   const request = connectorTransport({
@@ -44,13 +46,14 @@ export function composeConnectorBackground({
     request,
     clock,
     historyAccess: orders.access,
+    skuAccess: skuReads.access,
   });
   const background = createConnectorBackground({
     storage: chromeStorage(),
     session,
     alarms,
     identity: chromeIdentity(),
-    action: chromeAction(orders),
+    action: chromeAction(readAccess),
     runtime: chromeRuntime(),
     sweep: retentionStore,
     transport: {

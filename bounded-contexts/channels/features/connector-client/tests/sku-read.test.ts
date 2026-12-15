@@ -1,0 +1,133 @@
+import { describe, expect, it, vi } from "vitest";
+import { coordinatorFixture } from "./coordinator-test-support";
+import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+import { readSkus } from "../domain/sku-read";
+
+const digest = "d".repeat(64);
+const work = [
+  { skuId: "7001", productId: "610001", evidenceDigest: digest, claim: 3 },
+  { skuId: "7002", productId: "610001", evidenceDigest: digest, claim: 4 },
+  { skuId: "7003", productId: "620001", evidenceDigest: digest, claim: 5 },
+];
+const detail = {
+  productId: 610001,
+  productName: "private marker",
+  skus: [{ sku: 7001, condition: "Near Mint", variant: "Holofoil", language: "English", price: 9.99 }],
+};
+
+async function fixture(access: "required" | "granted", provider: (request: Request) => Response) {
+  const f = await coordinatorFixture();
+  const requests: Request[] = [];
+  const wait = vi.fn(async () => {});
+  const coordinator = createConnectorOperationCoordinator({
+    ...f.ports,
+    skuAccess: async () => access,
+    wait,
+    request: async (request) => {
+      requests.push(request);
+      if (request.url.endsWith("/claim"))
+        return Response.json(
+          { reservation: null, pollWindowSeconds: 60 },
+          {
+            headers: {
+              "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+              "X-Channel-Sku-Reads-Access": "required",
+              "X-Channel-Sku-Reads": JSON.stringify(work),
+            },
+          },
+        );
+      if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+      return provider(request);
+    },
+  });
+  await coordinator.coordinate({ ...f.input, reason: "boot" });
+  return { f, coordinator, requests, wait };
+}
+
+describe("paired SKU reads", () => {
+  it("asks for access on an idle work poll without reading TCGplayer", async () => {
+    const { f, coordinator, requests } = await fixture("required", () => {
+      throw new Error("unexpected provider read");
+    });
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
+    expect(await requests.at(-1)!.json()).toMatchObject({ skuReads: "required" });
+    expect(requests.map((request) => new URL(request.url).pathname).filter((path) => !path.endsWith("/claim"))).toEqual(
+      [],
+    );
+  });
+
+  it("reads each product once without the seller's session and posts only each SKU's facts", async () => {
+    const { f, coordinator, requests, wait } = await fixture("granted", (request) =>
+      request.url.includes("/610001/")
+        ? Response.json(detail)
+        : Response.json({ ...detail, productId: 999999, skus: [{ sku: 7003, condition: "Near Mint" }] }),
+    );
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
+    const reads = requests.filter((request) => request.url.startsWith("https://mp-search-api.tcgplayer.com/"));
+    expect(reads.map((request) => [request.method, request.url, request.credentials, request.redirect])).toEqual([
+      ["GET", "https://mp-search-api.tcgplayer.com/v2/product/610001/details", "omit", "error"],
+      ["GET", "https://mp-search-api.tcgplayer.com/v2/product/620001/details", "omit", "error"],
+    ]);
+    expect(wait).toHaveBeenCalledWith(1_000, expect.any(AbortSignal));
+    const ingest = requests.at(-1)!;
+    expect(ingest.url).toMatch(/\/ingest$/);
+    const text = await ingest.text();
+    expect(text).not.toContain("private marker");
+    expect(text).not.toContain("9.99");
+    expect(JSON.parse(text)).toEqual({
+      inboundKind: "sku-facts/v1",
+      results: [
+        {
+          skuId: "7001",
+          evidenceDigest: digest,
+          claim: 3,
+          outcome: {
+            kind: "observed",
+            facts: {
+              skuId: "7001",
+              productId: "610001",
+              condition: "Near Mint",
+              printing: "Holofoil",
+              language: "English",
+            },
+          },
+        },
+        // The product's full SKU list does not name it.
+        { skuId: "7002", evidenceDigest: digest, claim: 4, outcome: { kind: "sku-absent" } },
+        // A detail for another product proves nothing about the SKU.
+        { skuId: "7003", evidenceDigest: digest, claim: 5, outcome: { kind: "unreadable" } },
+      ],
+    });
+  });
+});
+
+describe("product reads", () => {
+  const permitted = async () => true;
+  it("stops at a throttle and reports every unread SKU as incomplete", async () => {
+    const request = vi.fn(async () => new Response(null, { status: 429 }));
+    const results = await readSkus(work, { request, wait: async () => {}, permitted });
+    expect(request).toHaveBeenCalledOnce();
+    expect(results.map((result) => result.outcome)).toEqual([
+      { kind: "incomplete" },
+      { kind: "incomplete" },
+      { kind: "incomplete" },
+    ]);
+  });
+  it("reads nothing once access is withdrawn, and treats a failure or a bad body as no answer", async () => {
+    const none = vi.fn(async () => Response.json(detail));
+    expect(
+      (await readSkus(work, { request: none, wait: async () => {}, permitted: async () => false })).map(
+        (result) => result.outcome.kind,
+      ),
+    ).toEqual(["incomplete", "incomplete", "incomplete"]);
+    expect(none).not.toHaveBeenCalled();
+    const flaky = vi.fn(async (request: Request) =>
+      request.url.includes("/610001/")
+        ? new Response(null, { status: 503 })
+        : new Response("<html>", { headers: { "content-type": "text/html" } }),
+    );
+    expect(
+      (await readSkus(work, { request: flaky, wait: async () => {}, permitted })).map((result) => result.outcome.kind),
+    ).toEqual(["incomplete", "incomplete", "unreadable"]);
+  });
+});

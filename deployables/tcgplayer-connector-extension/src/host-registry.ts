@@ -16,4 +16,11 @@ export const connectorHostRegistry: Parameters<typeof buildConnectorManifest>[0]
     optional: "order-history" as const,
     capture: "https://github.com/chase-sets/chase-sets/issues/8607#issuecomment-5999031100",
   })),
+  {
+    origin: "https://mp-search-api.tcgplayer.com",
+    endpoint: "product-details",
+    optional: "sku-resolution",
+    capture:
+      "https://github.com/chase-sets/chase-sets/blob/f6fcb09c7afbad1abe53dcd37587f1486f151b2b/bounded-contexts/catalog/docs/tcgplayer-automation-client-contract.md#catalog-provider-endpoints",
+  },
 ];

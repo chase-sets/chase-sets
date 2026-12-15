@@ -1,0 +1,104 @@
+import {
+  readTcgplayerSkuFacts,
+  type TcgplayerSkuObservation,
+} from "@chase-sets/tcgplayer-market-observations/sku-facts";
+import { assertClosedRecord } from "../../connections/domain/validation";
+
+/**
+ * SKU reads let the seller's paired connector observe what TCGplayer's own product detail says
+ * about each listed SKU (condition, printing, language), so Inventory can link the SKU to an exact
+ * Catalog Product. Chase Sets never reads TCGplayer itself: the server only hands out bounded work
+ * and admits closed results. A claim carries at most `skuReadsPerClaim` SKUs; the connector reads
+ * each distinct product once, a second apart.
+ */
+export const skuReadsPerClaim = 20;
+export const skuReadLeaseSeconds = 600;
+
+export type SkuReadWork = Readonly<{ skuId: string; productId: string; evidenceDigest: string; claim: number }>;
+/** `incomplete` covers throttles, refusals, timeouts and anything else that is not an answer. */
+export type SkuReadOutcome = TcgplayerSkuObservation | Readonly<{ kind: "incomplete" }>;
+export type SkuReadResult = Readonly<{ skuId: string; evidenceDigest: string; claim: number; outcome: SkuReadOutcome }>;
+export type SkuListing = Readonly<{
+  productLine: string;
+  setName: string;
+  productName: string;
+  number: string;
+  condition: string;
+}>;
+
+/** Inventory's channel SKU links, as Channels' connector transport uses them. */
+export type ChannelSkuReadPort = Readonly<{
+  noteListed(
+    input: Readonly<{
+      accountId: string;
+      connectionId: string;
+      listings: readonly Readonly<{ skuId: string; listing: SkuListing }>[];
+    }>,
+  ): Promise<unknown>;
+  pending(accountId: string): Promise<boolean>;
+  claim(
+    input: Readonly<{ accountId: string; limit: number; leaseSeconds: number }>,
+  ): Promise<readonly Readonly<{ skuId: string; evidenceDigest: string; claim: number; productId: string | null }>[]>;
+  record(input: Readonly<{ accountId: string; results: readonly SkuReadResult[] }>): Promise<unknown>;
+}>;
+
+const ID = /^[1-9]\d{0,15}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+
+function invalid(): never {
+  throw new Error("sku-reads-invalid");
+}
+
+function identity(value: Record<string, unknown>) {
+  const { skuId, evidenceDigest, claim } = value;
+  if (
+    typeof skuId !== "string" ||
+    !ID.test(skuId) ||
+    typeof evidenceDigest !== "string" ||
+    !DIGEST.test(evidenceDigest) ||
+    typeof claim !== "number" ||
+    !Number.isSafeInteger(claim) ||
+    claim < 1
+  )
+    invalid();
+  return { skuId, evidenceDigest, claim };
+}
+
+function bounded<T extends { skuId: string }>(value: unknown, read: (entry: unknown) => T): readonly T[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > skuReadsPerClaim) invalid();
+  const entries = value.map(read);
+  if (new Set(entries.map((entry) => entry.skuId)).size !== entries.length) invalid();
+  return entries;
+}
+
+/** The claim's work list: closed records, one per SKU, at most one claim's worth. */
+export function parseSkuReadWork(value: unknown): readonly SkuReadWork[] {
+  return bounded(value, (entry) => {
+    assertClosedRecord(entry, ["skuId", "productId", "evidenceDigest", "claim"], "SKU read work");
+    const { productId } = entry;
+    if (typeof productId !== "string" || !ID.test(productId)) invalid();
+    return { ...identity(entry), productId };
+  });
+}
+
+function outcome(value: unknown, skuId: string): SkuReadOutcome {
+  assertClosedRecord(value, ["kind", "facts"], "SKU read outcome");
+  const { kind } = value;
+  if (kind === "observed") {
+    const facts = readTcgplayerSkuFacts(value.facts);
+    if (!facts || facts.skuId !== skuId) invalid();
+    return { kind, facts };
+  }
+  if ((kind !== "sku-absent" && kind !== "unreadable" && kind !== "incomplete") || Object.hasOwn(value, "facts"))
+    invalid();
+  return { kind };
+}
+
+/** A connector's results: closed records naming the claimed SKU, one per SKU, at most one claim's worth. */
+export function parseSkuReadResults(value: unknown): readonly SkuReadResult[] {
+  return bounded(value, (entry) => {
+    assertClosedRecord(entry, ["skuId", "evidenceDigest", "claim", "outcome"], "SKU read result");
+    const read = identity(entry);
+    return { ...read, outcome: outcome(entry.outcome, read.skuId) };
+  });
+}

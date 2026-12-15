@@ -32,6 +32,8 @@ export type ProviderWindow = Readonly<{
 }>;
 export type ConnectorClaim = Readonly<{
   history?: "required" | "granted";
+  /** Whether the connector may read TCGplayer product detail for SKU reads. */
+  skuReads?: "required" | "granted";
   capabilities?: readonly ConnectorClaimCapability[];
   readyToShipCanary?: true;
   providerWindow?: ProviderWindow;
@@ -110,8 +112,13 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
       invalid();
     return;
   }
-  assertClosedRecord(value, ["capabilities", "readyToShipCanary", "maxOperations", "history"], "connector claim");
+  assertClosedRecord(
+    value,
+    ["capabilities", "readyToShipCanary", "maxOperations", "history", "skuReads"],
+    "connector claim",
+  );
   if (Object.hasOwn(value, "history") && value.history !== "required" && value.history !== "granted") invalid();
+  if (Object.hasOwn(value, "skuReads") && value.skuReads !== "required" && value.skuReads !== "granted") invalid();
   if (
     Object.hasOwn(value, "maxOperations") &&
     (typeof value.maxOperations !== "number" ||

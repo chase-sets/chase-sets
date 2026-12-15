@@ -19,10 +19,14 @@ function assertThinRoot(worker: string) {
   expect(worker).toContain("const database = chromeIndexedDB();");
   expect(worker).toContain("coordinate: coordinator.coordinate,");
   expect(worker.replace(/\s+/g, " ")).toMatch(
-    /createConnectorOperationCoordinator\(\{ \.\.\.database, executors, platformOrigin, request, clock, historyAccess: orders\.access,? \}\)/,
+    /createConnectorOperationCoordinator\(\{ \.\.\.database, executors, platformOrigin, request, clock, historyAccess: orders\.access, skuAccess: skuReads\.access,? \}\)/,
   );
   expect(worker).toContain('const orders = optionalHosts(connectorHostRegistry, "order-history", 2);');
-  expect(worker).toContain("action: chromeAction(orders),");
+  expect(worker).toContain('const skuReads = optionalHosts(connectorHostRegistry, "sku-resolution", 1);');
+  expect(worker).toContain(
+    'const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution"], 3);',
+  );
+  expect(worker).toContain("action: chromeAction(readAccess),");
   for (const adapter of ["Storage", "Identity", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
   expect(worker.match(/\bawait\b/g)).toBeNull();
 }
@@ -89,5 +93,12 @@ describe("extension-deterministic-build-and-thin-root", () => {
       { "background.js": { ...worker, code: "chrome.action.setPopup({})" } },
     ])
       expect(() => run(mutant)).toThrow("connector-entry-graph-refused");
+    // One access page asks once for every optional TCGplayer origin.
+    const page = emitted.find((asset) => (asset as { fileName: string }).fileName === "order-access.js") as {
+      source: string;
+    };
+    expect(page.source.split("\n", 1)[0]).toBe(
+      'const orderOrigins=["https://sp-api.tcgplayer.com/*","https://order-management-api.tcgplayer.com/*","https://mp-search-api.tcgplayer.com/*"];',
+    );
   });
 });

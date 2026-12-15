@@ -61,6 +61,47 @@ describe("connector-transport-origin-allowlist", () => {
     await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
     expect(network).not.toHaveBeenCalled();
   });
+  it("reads only product detail by id, without the seller's session, while the grant holds", async () => {
+    const network = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", network);
+    const contains = vi.fn(async () => true);
+    vi.stubGlobal("chrome", { permissions: { contains } });
+    const request = connectorTransport({
+      platformOrigin,
+      hostRegistry: [
+        {
+          origin: portalOrigin,
+          optional: "sku-resolution",
+          endpoint: "product-details",
+          capture: "https://example.invalid/capture",
+        },
+      ],
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    const read = (path = "/v2/product/610001/details") =>
+      new Request(portalOrigin + path, { redirect: "error", credentials: "omit" });
+    await request(read());
+    expect(network).toHaveBeenCalledOnce();
+    network.mockClear();
+    for (const path of [
+      "/v2/product/610001/details?mpfev=1",
+      "/v2/product/0/details",
+      "/v2/product/610001/listings",
+      "/v1/product/610001/listings",
+      "/v1/search/request",
+    ])
+      await expect(request(read(path))).rejects.toThrow("connector-transport-origin-refused");
+    for (const init of [
+      { method: "POST", body: "{}" },
+      { credentials: "include" },
+      { headers: { authorization: "synthetic" } },
+      { redirect: "follow" },
+    ] as const)
+      await expect(request(new Request(read(), init))).rejects.toThrow("connector-transport-origin-refused");
+    contains.mockResolvedValue(false);
+    await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
+    expect(network).not.toHaveBeenCalled();
+  });
   it("uses exactly the manifest origins and refuses before fetch, including redirects", async () => {
     const network = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", network);

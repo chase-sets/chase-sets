@@ -22,6 +22,16 @@ import { assertTcgplayerOrderRecord } from "../../tcgplayer-orders/domain/contra
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
 import { assertClosedRecord } from "../../connections/domain/validation";
+import type { DerivedTcgplayerSnapshot } from "../../tcgplayer-csv/domain/derived-snapshot";
+import {
+  parseSkuReadResults,
+  skuReadLeaseSeconds,
+  skuReadsPerClaim,
+  type ChannelSkuReadPort,
+  type SkuListing,
+  type SkuReadResult,
+  type SkuReadWork,
+} from "../domain/sku-reads";
 
 type RequestAuthority = Readonly<{ token: string; connectionId: string }>;
 type Identify = (identity: ConnectorIdentity) => void;
@@ -33,10 +43,114 @@ export function createConnectorTransport(
     registry: ChannelProviderRegistry;
     readyToShipCanaryOwnerUserId?: string;
     resolvePolicy: () => Promise<ResolvedPolicy<ConnectorPolicy>>;
+    /** Inventory's channel SKU links; absent, the connector is never asked to read SKUs. */
+    skuReads?: ChannelSkuReadPort;
     now?: () => Date;
   }>,
 ) {
   const now = deps.now ?? (() => new Date());
+  /**
+   * Records whether this connector can read SKUs, then hands it due SKUs (or asks for access when
+   * some are waiting). Inventory is called only after the authority transaction commits, and an
+   * Inventory failure costs only this claim's SKU reads, never the claim.
+   */
+  async function claimSkuReads(
+    input: RequestAuthority,
+    access: "required" | "granted",
+    pairingId: string,
+    identify: Identify,
+    port: ChannelSkuReadPort,
+  ): Promise<"permission" | readonly SkuReadWork[] | null> {
+    const accountId = await deps.authority.withAuthority(
+      { ...input, operation: "claim" },
+      async (authority, db) => {
+        if (
+          !authority.pairingId ||
+          !authority.grant ||
+          !authority.claimReportAllowed ||
+          authority.connectionState !== "active" ||
+          authority.pairingId !== pairingId
+        )
+          throw new ConnectorPairingError("authorization-refused");
+        const connection = await db.query(
+          "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+          [authority.connectionId, authority.accountId],
+        );
+        if (!connection.rows.length) return null;
+        await db.query(
+          `UPDATE channel_connector_pairings SET sku_reads_granted=$3
+           WHERE connection_id=$1 AND pairing_id=$2 AND sku_reads_granted IS DISTINCT FROM $3`,
+          [authority.connectionId, authority.pairingId, access === "granted"],
+        );
+        return authority.accountId;
+      },
+      identify,
+    );
+    if (!accountId) return null;
+    try {
+      if (access === "required") return (await port.pending(accountId)) ? "permission" : null;
+      const claimed = await port.claim({ accountId, limit: skuReadsPerClaim, leaseSeconds: skuReadLeaseSeconds });
+      // The connector reads by product. A SKU whose product the Catalog mirror cannot name is
+      // retried later with backoff instead of being guessed.
+      const unreadable = claimed.filter((item) => item.productId === null);
+      if (unreadable.length)
+        await port.record({
+          accountId,
+          results: unreadable.map(({ skuId, evidenceDigest, claim }) => ({
+            skuId,
+            evidenceDigest,
+            claim,
+            outcome: { kind: "incomplete" },
+          })),
+        });
+      const work = claimed.flatMap(({ skuId, evidenceDigest, claim, productId }) =>
+        productId === null ? [] : [{ skuId, productId, evidenceDigest, claim }],
+      );
+      return work.length ? work : null;
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * Opens SKU links for the rows a seller's export listed. Rows Inventory would refuse (a field too
+   * long, a SKU listed twice with different evidence) are left out rather than refusing the rest.
+   * Best effort: the export is already admitted, and the next export lists the same SKUs again.
+   */
+  async function noteListedSkus(
+    port: ChannelSkuReadPort,
+    accountId: string,
+    connectionId: string,
+    snapshot: DerivedTcgplayerSnapshot,
+  ) {
+    const bySku = new Map<string, Readonly<{ skuId: string; listing: SkuListing }> | null>();
+    for (const row of snapshot.parsed.rows) {
+      const skuId = /^product:([1-9]\d{0,15})$/.exec(row.externalKey)?.[1];
+      const field = (name: string) => {
+        const value: unknown = row.referenceColumns[name];
+        return typeof value === "string" && value.length <= 256 ? value : null;
+      };
+      const [productLine, setName, productName, number, condition] = [
+        field("Product Line"),
+        field("Set Name"),
+        field("Product Name"),
+        field("Number"),
+        field("Condition"),
+      ];
+      if (!skuId || productLine === null || setName === null || productName === null || number === null) continue;
+      if (condition === null) continue;
+      const listed = { skuId, listing: { productLine, setName, productName, number, condition } };
+      const previous = bySku.get(skuId);
+      if (previous === undefined) bySku.set(skuId, listed);
+      else if (previous && JSON.stringify(previous.listing) !== JSON.stringify(listed.listing)) bySku.set(skuId, null);
+    }
+    const listings = [...bySku.values()].flatMap((entry) => (entry ? [entry] : []));
+    if (!listings.length) return;
+    try {
+      await port.noteListed({ accountId, connectionId, listings });
+    } catch {
+      /* The next export lists these SKUs again. */
+    }
+  }
   async function snapshot(): Promise<ResolvedPolicy<ConnectorPolicy>> {
     try {
       return decodeServedConnectorPolicy(await deps.resolvePolicy());
@@ -184,6 +298,16 @@ export function createConnectorTransport(
               identify,
             )
           : null;
+      const skuReads =
+        deps.skuReads &&
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        value.skuReads &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await claimSkuReads(input, value.skuReads, admission.pairingId, identify, deps.skuReads)
+          : null;
       if (!reservation && value.capabilities?.some((kind) => ["publish", "update", "delist"].includes(kind))) {
         const [hold] = await readStagedHolds(deps.db, {
           accountId: admission.accountId,
@@ -194,9 +318,15 @@ export function createConnectorTransport(
           pollWindowSeconds: resolved.pollWindowSeconds,
           inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
           history,
+          skuReads,
         };
       }
-      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds, ...(history ? { history } : {}) };
+      return {
+        reservation,
+        pollWindowSeconds: resolved.pollWindowSeconds,
+        ...(history ? { history } : {}),
+        ...(skuReads ? { skuReads } : {}),
+      };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();
@@ -258,8 +388,37 @@ export function createConnectorTransport(
           identify,
         );
       }
+      if (value && typeof value === "object" && "inboundKind" in value && value.inboundKind === "sku-facts/v1") {
+        let results: readonly SkuReadResult[];
+        try {
+          const admission: unknown = value;
+          assertClosedRecord(admission, ["inboundKind", "results"], "SKU read admission");
+          results = parseSkuReadResults(admission.results);
+        } catch {
+          throw new ConnectorPairingError("invalid-request");
+        }
+        const port = deps.skuReads;
+        if (!port) throw new ConnectorPairingError("unavailable");
+        const accountId = await deps.authority.withAuthority(
+          { ...input, operation: "ingest" },
+          async (authority) => {
+            if (
+              !authority.pairingId ||
+              !authority.grant ||
+              !authority.claimReportAllowed ||
+              authority.connectionState !== "active"
+            )
+              throw new ConnectorPairingError("authorization-refused");
+            return authority.accountId;
+          },
+          identify,
+        );
+        // Each result names the claim it answers; Inventory drops any result its claim no longer holds.
+        await port.record({ accountId, results });
+        return;
+      }
       assertConnectorInbound(value, resolved);
-      await deps.authority.withAuthority(
+      const listedFor = await deps.authority.withAuthority(
         { ...input, operation: "ingest" },
         async (authority, db) => {
           if (value.canaryReservationId) {
@@ -297,7 +456,7 @@ export function createConnectorTransport(
             await admitConnectorInbound(db, input.connectionId, value, receivedAt);
             // The inbox lock can outlast the lease. Both writes roll back together.
             if (now().toISOString() >= expiresAt) throw new ConnectorPairingError("authorization-refused");
-            return;
+            return null;
           }
           if (
             value.inboundKind === "order" &&
@@ -305,9 +464,18 @@ export function createConnectorTransport(
           )
             throw new ConnectorPairingError("authorization-refused");
           await admitConnectorInbound(db, input.connectionId, value, now().toISOString());
+          // Only a connector that can read SKUs opens their links; until then imports work as before.
+          if (value.inboundKind !== "export" || !deps.skuReads || !authority.pairingId) return null;
+          const pairing = await db.query<{ sku_reads_granted: boolean }>(
+            "SELECT sku_reads_granted FROM channel_connector_pairings WHERE pairing_id=$1",
+            [authority.pairingId],
+          );
+          return pairing.rows[0]?.sku_reads_granted === true ? authority.accountId : null;
         },
         identify,
       );
+      if (listedFor && deps.skuReads && value.inboundKind === "export")
+        await noteListedSkus(deps.skuReads, listedFor, input.connectionId, value.payload);
     },
   };
 }

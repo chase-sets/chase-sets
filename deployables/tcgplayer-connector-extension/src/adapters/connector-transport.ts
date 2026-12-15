@@ -15,26 +15,28 @@ export function connectorTransport(
     const redirect =
       request.redirect === "error" ||
       (request.redirect === "manual" && url.origin !== input.platformOrigin && isLiveExportAuthorityRequest(request));
-    const endpoint = input.hostRegistry.find(
-      (host) => host.optional === "order-history" && host.origin === url.origin,
-    )?.endpoint;
+    const endpoint = input.hostRegistry.find((host) => host.optional && host.origin === url.origin)?.endpoint;
     const read =
       endpoint === "seller"
         ? request.method === "GET" && url.pathname === "/account/auth-detail" && url.search === "?api-version=1.0"
-        : endpoint === "orders" &&
-          url.search === "?api-version=2.0" &&
-          ((request.method === "GET" &&
-            url.pathname !== "/orders/search" &&
-            /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}$/.test(url.pathname)) ||
-            (request.method === "POST" &&
-              url.pathname === "/orders/search" &&
-              request.headers.get("content-type") === "application/json"));
+        : endpoint === "product-details"
+          ? request.method === "GET" && /^\/v2\/product\/[1-9]\d{0,15}\/details$/.test(url.pathname) && !url.search
+          : endpoint === "orders" &&
+            url.search === "?api-version=2.0" &&
+            ((request.method === "GET" &&
+              url.pathname !== "/orders/search" &&
+              /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}$/.test(url.pathname)) ||
+              (request.method === "POST" &&
+                url.pathname === "/orders/search" &&
+                request.headers.get("content-type") === "application/json"));
+    // Product detail is public catalog data, so it is read without the seller's TCGplayer session.
+    const credentials = endpoint === "product-details" ? "omit" : "include";
     const optional =
       read &&
       !url.hash &&
       request.redirect === "error" &&
       manifest.optional_host_permissions?.includes(url.origin + "/*") &&
-      request.credentials === "include" &&
+      request.credentials === credentials &&
       !request.headers.has("authorization") &&
       (await chrome.permissions.contains({ origins: [url.origin + "/*"] }));
     if ((!allowed.has(url.origin) && !optional) || url.username || url.password || !redirect)
