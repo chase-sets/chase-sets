@@ -49,12 +49,25 @@ type Route = (request: Request, body: Record<string, unknown> | null) => Respons
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 
-function harness(routes: { session?: Route; sales?: Route; listings?: Route }, permitted = async () => true) {
+function harness(
+  routes: { session?: Route; sales?: Route; listings?: Route },
+  permitted = async () => true,
+  cooling: readonly string[] = [],
+) {
   const reads: { url: string; credentials: RequestCredentials; body: Record<string, unknown> | null }[] = [];
+  const slots: string[] = [];
   let clock = Date.parse(issuedAt) + 5_000;
   const ports = {
     now: () => (clock += 250),
     permitted,
+    // Stands in for the request budget: a cooling endpoint refuses before anything is checked or sent.
+    async send(endpoint: string, signal: AbortSignal, build: () => Request, fence: () => Promise<void>) {
+      slots.push(endpoint);
+      if (cooling.includes(endpoint)) throw new Error("provider-cooling-down");
+      await fence();
+      signal.throwIfAborted();
+      return ports.request(build());
+    },
     async request(input: Request) {
       const text = input.method === "POST" ? await input.text() : "";
       const body = text ? (JSON.parse(text) as Record<string, unknown>) : null;
@@ -73,7 +86,7 @@ function harness(routes: { session?: Route; sales?: Route; listings?: Route }, p
       return route(input, body);
     },
   };
-  return { ports, reads, at: () => new Date(clock) };
+  return { ports, reads, slots, at: () => new Date(clock) };
 }
 
 describe("seller market evidence reader", () => {
@@ -120,6 +133,8 @@ describe("seller market evidence reader", () => {
       ["mpapi.tcgplayer.com", "omit"],
       ["mp-search-api.tcgplayer.com", "omit"],
     ]);
+    // Each read names its endpoint, so the request budget can pace and back off each one.
+    expect(h.slots).toEqual(["session", "sales", "listings", "sales", "listings"]);
     expect(h.reads[1]!.body).toMatchObject({ listingType: "All", offset: 0, limit: 25 });
     expect(h.reads[2]!.body).toMatchObject({ from: 0, size: 50, sort: { field: "price+shipping", order: "asc" } });
   });
@@ -246,6 +261,32 @@ describe("seller market evidence reader", () => {
       kind: "unavailable",
     });
     expect(h.reads).toHaveLength(2);
+  });
+
+  it("reports a cooling-down endpoint as unavailable and still reads the others", async () => {
+    const h = harness({}, async () => true, ["listings"]);
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
+    if (result.kind !== "submission") throw new Error(result.kind);
+    const batch = parseSellerMarketEvidenceBatch(result.submission, request, h.at());
+    expect(batch.products[0]).toMatchObject({
+      sales: { status: "observed" },
+      listings: { status: "unavailable", httpStatusClass: "other", rows: [] },
+    });
+    expect(h.reads.some((read) => read.url.includes("/listings"))).toBe(false);
+  });
+
+  it("checks access inside the send slot and sends nothing once it is gone", async () => {
+    let allowed = true;
+    const h = harness(
+      { session: () => ((allowed = false), json({ seller: { sellerKey: "own-key" } })) },
+      async () => allowed,
+    );
+    expect(await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports)).toEqual({
+      kind: "unavailable",
+    });
+    // The sales slot was granted, but its fence refused, so only the session was read.
+    expect(h.slots).toEqual(["session", "sales"]);
+    expect(h.reads).toHaveLength(1);
   });
 });
 
