@@ -30,7 +30,7 @@ describe("seller market coverage", () => {
     expect(await result.json()).toEqual({
       total: 6,
       fresh: 0,
-      notChecked: 6,
+      notChecked: 4,
       unmatched: 2,
       latestMinutes: null,
       windowHours: 24,

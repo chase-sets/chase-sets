@@ -12,6 +12,7 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
        SELECT DISTINCT catalog_item_id FROM channels_inventory_item_facts
        WHERE account_id=$1 AND total_quantity > 0
      ), eligible AS (
+       -- Keep these link checks in step with readDueProducts in seller-market-evidence.ts.
        SELECT stock.catalog_item_id, ref.external_key
        FROM stock JOIN channels_external_catalog_item_reference_facts ref USING (catalog_item_id)
        WHERE ref.provider_key='tcgplayer' AND ref.link_state='linked'
@@ -58,7 +59,7 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
     windowHours,
     total: row.total,
     fresh: row.fresh,
-    notChecked: row.total - row.fresh,
+    notChecked: row.total - row.fresh - row.unmatched,
     unmatched: row.unmatched,
     latestMinutes: row.latest ? Math.max(0, Math.floor((now.getTime() - row.latest.getTime()) / 60_000)) : null,
   };

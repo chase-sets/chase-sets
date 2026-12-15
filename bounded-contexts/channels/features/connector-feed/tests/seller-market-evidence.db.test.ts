@@ -314,10 +314,10 @@ describeDb("seller market evidence admission", () => {
       [target.accountId],
     );
     const request = await issue();
-    const none = { total: 3, fresh: 0, notChecked: 3, unmatched: 2, latestMinutes: null, windowHours: 24 };
+    const none = { total: 3, fresh: 0, notChecked: 1, unmatched: 2, latestMinutes: null, windowHours: 24 };
     expect(await coverage()).toEqual(none);
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
-    expect(await coverage(minutes(17))).toEqual({ ...none, fresh: 1, notChecked: 2, latestMinutes: 17 });
+    expect(await coverage(minutes(17))).toEqual({ ...none, fresh: 1, notChecked: 0, latestMinutes: 17 });
     expect(await coverage(minutes(1440))).toEqual({ ...none, latestMinutes: 1440 });
     const {
       rows: [row],
@@ -332,7 +332,7 @@ describeDb("seller market evidence admission", () => {
     const other = await h.connection("other-connection");
     expect(await readMarketCoverage(h.db, target.accountId, other.connectionId, new Date())).toEqual(none);
     await h.db.query("DELETE FROM channels_external_catalog_item_reference_facts WHERE external_key='product:101'");
-    expect(await coverage()).toEqual({ ...none, unmatched: 3 });
+    expect(await coverage()).toEqual({ ...none, notChecked: 0, unmatched: 3 });
   });
 
   it("issues requests from the claim for in-stock linked products, rotating and pacing them", async () => {
