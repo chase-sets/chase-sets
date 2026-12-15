@@ -7825,10 +7825,14 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       expect(host(spec), environment).toEqual({ name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" });
       expect(bootstrapSecrets(spec), environment).toEqual(expect.arrayContaining(directBindings));
     }
-    // Only staging hands the search-item projection to the native host so far.
+    // Both environments also hand the search-item projection to the native host.
     const searchHost = (spec) => spec.containers[0].env.find((entry) => entry.name === "WORKER_DISCOVERY_SEARCH_HOST");
-    expect(searchHost(worker("staging"))).toEqual({ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" });
-    expect(searchHost(worker("production"))).toBeUndefined();
+    for (const environment of ["staging", "production"]) {
+      expect(searchHost(worker(environment)), environment).toEqual({
+        name: "WORKER_DISCOVERY_SEARCH_HOST",
+        value: "native",
+      });
+    }
     for (const grace of ["0", "abc"]) {
       expect(() =>
         helmTemplate([

@@ -10,6 +10,7 @@ import {
   deadlineSignal,
   dispatchFor,
   ProjectionDispatchBusyError,
+  ProjectionDispatchRecoveryRequiredError,
   raceAbort,
   type ProjectionDispatch,
 } from "./projection-dispatch";
@@ -603,12 +604,19 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
         return "claim-lost";
       }
 
-      if (dispatch && error instanceof ProjectionDispatchBusyError) {
-        // Another pass is already queued locally; this claim never reached the host.
+      if (
+        dispatch &&
+        (error instanceof ProjectionDispatchBusyError || error instanceof ProjectionDispatchRecoveryRequiredError)
+      ) {
+        // Another pass or a leased recovery is queued locally, or the group awaits
+        // that recovery; this claim never reached the host.
         if (
           !(await guard(() =>
             deferIntent(intent, deferredRetryMs, {
-              reason: "projection-group-lease-busy",
+              reason:
+                error instanceof ProjectionDispatchBusyError
+                  ? "projection-group-lease-busy"
+                  : "projection-group-recovering",
               workerId: options.workerId,
             }),
           ).catch(() => false))
