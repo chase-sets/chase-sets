@@ -149,6 +149,7 @@ export function createConnectorTransport(
         async (authority, db) => {
           const asked = skuReadAuthority(authority, pairingId);
           if (!asked || asked.grantId !== scope.grantId || authority.accountId !== accountId) return false;
+          if (!(await activeTcgplayerConnection(db, authority))) return false;
           return issueSkuReadClaims(
             db,
             { connectionId: authority.connectionId, accountId, ...asked },
@@ -458,7 +459,11 @@ export function createConnectorTransport(
           { ...input, operation: "ingest" },
           async (authority, db) => {
             const asked = skuReadAuthority(authority, null);
-            if (!asked || !(await pairingGrantsSkuReads(db, authority.connectionId, asked.pairingId)))
+            if (
+              !asked ||
+              !(await pairingGrantsSkuReads(db, authority.connectionId, asked.pairingId)) ||
+              !(await activeTcgplayerConnection(db, authority))
+            )
               throw new ConnectorPairingError("authorization-refused");
             // Only results answering work issued to this pairing and grant are admitted, once.
             const results = await consumeSkuReadClaims(

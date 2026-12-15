@@ -373,8 +373,13 @@ describe("connector SKU reads", () => {
     expect(h.issued).toEqual([]);
   });
 
-  it("refuses results from a pairing that never granted reads or a member who left", async () => {
-    for (const options of [{ granted: false }, { granted: true, member: false }, { granted: true, paused: true }]) {
+  it("refuses results from a pairing that never granted reads, a member who left or an inactive connection", async () => {
+    for (const options of [
+      { granted: false },
+      { granted: true, member: false },
+      { granted: true, paused: true },
+      { granted: true, inactive: true },
+    ]) {
       const h = harness(options);
       await expect(h.services.ingest(h.input, ingestResults([result]), h.identify)).rejects.toMatchObject({
         code: "authorization-refused",
