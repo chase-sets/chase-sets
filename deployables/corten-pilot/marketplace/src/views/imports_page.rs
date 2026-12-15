@@ -82,6 +82,7 @@ pub fn ImportsPage<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a Imp
                     <p class={Muted}>{t.page_upload_review_and_commit_csv()}</p>
                 </div>
                 <nav class={Actions} aria-label={t.page_inventory_import()}>
+                    <a class={(Button, Secondary)} href={url::Ledger::default()}>{p.ledger_title()}</a>
                     <a class={(Button, Secondary)} href={url::Inventory::default()}>{t.page_inventory()}</a>
                     <a class={(Button, Secondary)} href={url::SellerListings::default()}>{t.page_listings()}</a>
                     <a class={(Button, Ghost)} href={url::Recommendations::default()}>{t.page_pricing()}</a>
