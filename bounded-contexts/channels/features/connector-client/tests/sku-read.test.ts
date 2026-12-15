@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { readSkus, retryAfterSeconds } from "../domain/sku-read";
+import type { ConnectorRequestOptions } from "../domain/connector-background-contract";
 
 const digest = "d".repeat(64);
 const work = [
@@ -14,20 +15,33 @@ const detail = {
   skus: [{ sku: 7001, condition: "Near Mint", variant: "Holofoil", language: "English", price: 9.99 }],
 };
 
-/** `deliveredAfterMs` holds the claim's reply that long after the server answered it. */
-async function fixture(access: "required" | "granted", provider: (request: Request) => Response, deliveredAfterMs = 0) {
+/**
+ * `answeringMs` is how long the server takes to answer the claim, stamping its reply when it is done;
+ * `deliveredAfterMs` holds the reply that long after, and `monotonicMs` is how much of that the
+ * monotonic clock saw (less while the browser was suspended).
+ */
+async function fixture(
+  access: "required" | "granted",
+  provider: (request: Request) => Response,
+  deliveredAfterMs = 0,
+  { answeringMs = 0, monotonicMs = deliveredAfterMs }: { answeringMs?: number; monotonicMs?: number } = {},
+) {
   const f = await coordinatorFixture();
   const requests: Request[] = [];
   const wait = vi.fn(async () => {});
+  let monotonic = 0;
   const coordinator = createConnectorOperationCoordinator({
     ...f.ports,
+    clock: { now: f.now, monotonic: () => monotonic },
     skuAccess: async () => access,
     wait,
     request: async (request) => {
       requests.push(request);
       if (request.url.endsWith("/claim")) {
-        const answeredAt = f.now();
+        monotonic += answeringMs;
+        const answeredAt = f.now() + answeringMs;
         f.setNow(answeredAt + deliveredAfterMs);
+        monotonic += monotonicMs;
         return Response.json(
           { reservation: null, pollWindowSeconds: 60 },
           {
@@ -107,6 +121,29 @@ describe("paired SKU reads", () => {
     ]);
   });
 
+  it("never reads TCGplayer for a late claim while the monotonic clock was suspended", async () => {
+    // Delivered 181 s of wall-clock time later, of which the monotonic clock saw 1 s.
+    const { f, coordinator, requests } = await fixture("granted", () => Response.json(detail), 181_000, {
+      monotonicMs: 1_000,
+    });
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(requests.filter((request) => request.url.startsWith("https://mp-search-api.tcgplayer.com/"))).toEqual([]);
+  });
+
+  it("reads a Retry-After date against server time when the claim's reply arrived", async () => {
+    // The server took 20 s to answer; TCGplayer asks for 60 s from its reply, which follows at once.
+    let until = "";
+    const { f, coordinator, requests } = await fixture(
+      "granted",
+      () => new Response(null, { status: 429, headers: { "retry-after": until } }),
+      0,
+      { answeringMs: 20_000 },
+    );
+    until = new Date(f.now() + 20_000 + 60_000).toUTCString();
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(await requests.at(-1)!.json()).toMatchObject({ inboundKind: "sku-facts/v1", retryAfterSeconds: 60 });
+  });
+
   it("passes TCGplayer's Retry-After to the server with the unanswered SKUs", async () => {
     const { f, coordinator, requests } = await fixture(
       "granted",
@@ -129,10 +166,11 @@ describe("paired SKU reads", () => {
 describe("product reads", () => {
   const permitted = async () => true;
   const now = () => Date.parse("2026-12-15T12:00:00Z");
+  const retryNow = now;
   const claim = (items: typeof work) => ({ expiresAt: now() + 120_000, items });
   it("reports a throttle's Retry-After and every unread SKU as incomplete", async () => {
     const request = vi.fn(async () => new Response(null, { status: 503, headers: { "retry-after": "30" } }));
-    const read = await readSkus(claim(work), { request, permitted, now });
+    const read = await readSkus(claim(work), { request, permitted, now, retryNow });
     expect(request).toHaveBeenCalledOnce();
     expect(read).toEqual({
       results: work.map(({ skuId, claim }) => ({
@@ -156,7 +194,7 @@ describe("product reads", () => {
   it("reads nothing once access is withdrawn or the work names more than one product", async () => {
     const none = vi.fn(async () => Response.json(detail));
     const kinds = async (items: typeof work, allowed = permitted) =>
-      (await readSkus(claim(items), { request: none, permitted: allowed, now })).results.map(
+      (await readSkus(claim(items), { request: none, permitted: allowed, now, retryNow })).results.map(
         (result) => result.outcome.kind,
       );
     expect(await kinds(work, async () => false)).toEqual(["incomplete", "incomplete"]);
@@ -171,17 +209,30 @@ describe("product reads", () => {
       clock += 109_000;
       return true;
     };
-    const read = await readSkus(claim(work), { request, permitted: waited, now: () => clock });
+    const read = await readSkus(claim(work), { request, permitted: waited, now: () => clock, retryNow });
     expect(request).not.toHaveBeenCalled();
     expect(read.results.map((result) => result.outcome.kind)).toEqual(["incomplete", "incomplete"]);
     clock = now();
-    const inTime = await readSkus(claim(work), { request, permitted, now: () => clock + 107_000 });
+    const inTime = await readSkus(claim(work), { request, permitted, now: () => clock + 107_000, retryNow });
     expect(request).toHaveBeenCalledOnce();
     expect(inTime.results.map((result) => result.outcome.kind)).toEqual(["observed", "sku-absent"]);
   });
+  it("has the transport check the deadline again after its own waits, directly before the request leaves", async () => {
+    const network = vi.fn<(request: Request) => Promise<Response>>(async () => Response.json(detail));
+    let clock = now() + 107_000;
+    // The transport's browser permission check takes 2 s, leaving less than the margin when it sends.
+    const request = async (sent: Request, options?: ConnectorRequestOptions) => {
+      clock += 2_000;
+      if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+      return network(sent);
+    };
+    const read = await readSkus(claim(work), { request, permitted, now: () => clock, retryNow });
+    expect(network).not.toHaveBeenCalled();
+    expect(read.results.map((result) => result.outcome.kind)).toEqual(["incomplete", "incomplete"]);
+  });
   it("treats a failure as no answer, and a bad body or another product's detail as unreadable", async () => {
     const outcome = async (response: Response) =>
-      (await readSkus(claim(work), { request: async () => response, permitted, now })).results.map(
+      (await readSkus(claim(work), { request: async () => response, permitted, now, retryNow })).results.map(
         (result) => result.outcome.kind,
       );
     expect(await outcome(new Response(null, { status: 500 }))).toEqual(["incomplete", "incomplete"]);

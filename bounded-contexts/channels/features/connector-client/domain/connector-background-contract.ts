@@ -2,6 +2,13 @@ import type { TrustedStorageArea } from "./extension-credential-custody";
 import { closedRecord, type ExtensionProfileState, type ExtensionPauseReason } from "./extension-records";
 import type { CoordinatorInput, CoordinatorResult } from "./operation-coordinator";
 
+/**
+ * What a caller may ask of the transport for one request. `beforeSend` is asked after the
+ * transport's own checks and waits (such as the browser permission check), directly before the
+ * request leaves; false refuses the request.
+ */
+export type ConnectorRequestOptions = Readonly<{ beforeSend?: () => boolean }>;
+
 export type ConnectorCommand = Readonly<{ type: "start-pairing" | "pause" | "resume" | "unpair" | "status" }>;
 export type ConnectorStatus = Readonly<{
   state: ExtensionProfileState;
@@ -45,7 +52,7 @@ export type ConnectorBackgroundPorts = Readonly<{
   transport: Readonly<{
     platformOrigin: string;
     clientId: string;
-    request(request: Request): Promise<Response>;
+    request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
     coordinate?(input: CoordinatorInput): Promise<CoordinatorResult>;
   }>;
   clock: Readonly<{ now(): number }>;

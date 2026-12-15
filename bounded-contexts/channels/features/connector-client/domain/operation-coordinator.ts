@@ -6,6 +6,7 @@ import {
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { readSkus } from "./sku-read";
+import type { ConnectorRequestOptions } from "./connector-background-contract";
 import { parseSkuReadClaim } from "../../connector-feed/domain/sku-reads";
 import {
   stagedHoldReasons,
@@ -81,13 +82,24 @@ type Ports = Readonly<{
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
   platformOrigin: string;
-  request(request: Request): Promise<Response>;
+  request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
 }>;
 
 export function createConnectorOperationCoordinator(ports: Ports) {
   const historyCache: HistoryCache = {};
+  /** A point in time on both clocks. */
+  const mark = () => ({ wall: ports.clock.now(), monotonic: ports.clock.monotonic?.() });
+  /**
+   * Time since `from`: the longer of monotonic and wall-clock time, so neither a monotonic clock
+   * paused while the browser was suspended nor a wall clock set back can shorten it.
+   */
+  const since = (from: ReturnType<typeof mark>) =>
+    Math.max(
+      ports.clock.now() - from.wall,
+      from.monotonic === undefined ? 0 : (ports.clock.monotonic?.() ?? from.monotonic) - from.monotonic,
+    );
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -1082,8 +1094,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           !state.reservations.some((row) => row.phase !== "acked");
         const history = idle ? await ports.historyAccess?.() : undefined;
         const skuReads = idle ? await ports.skuAccess?.() : undefined;
-        const elapsed = ports.clock.monotonic ?? ports.clock.now;
-        const claimStarted = elapsed();
+        const claimStarted = mark();
         const response = await request(input, "claim", {
           ...(history ? { history } : {}),
           ...(skuReads ? { skuReads } : {}),
@@ -1103,6 +1114,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const body = record(await response.json(), ["reservation", "pollWindowSeconds"]);
         pollWindowSeconds = pollSeconds(body.pollWindowSeconds);
         const time = serverTime(response);
+        const received = mark();
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
           if (history || skuReads)
@@ -1119,7 +1131,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 {
                   request: ports.request,
                   wait,
-                  now: () => Date.parse(time) + elapsed() - claimStarted,
+                  now: () => Date.parse(time) + since(claimStarted),
                   permitted: async () =>
                     (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
                 },
@@ -1141,10 +1153,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           const skuHeader = response.headers.get("X-Channel-Sku-Reads");
           if (skuReads === "granted" && skuHeader && time) {
             try {
-              // Time since the claim was asked for counts against its deadline, so a late reply is not read.
               const { results, retryAfterSeconds } = await readSkus(parseSkuReadClaim(JSON.parse(skuHeader)), {
                 request: ports.request,
-                now: () => Date.parse(time) + elapsed() - claimStarted,
+                // All time since the claim was asked for counts against its deadline, so a late reply is not read.
+                now: () => Date.parse(time) + since(claimStarted),
+                // TCGplayer's Retry-After date is read against server time when the reply arrived.
+                retryNow: () => Date.parse(time) + since(received),
                 permitted: async () =>
                   (await authority(input)) === "paired-idle" && (await ports.skuAccess?.()) === "granted",
               });

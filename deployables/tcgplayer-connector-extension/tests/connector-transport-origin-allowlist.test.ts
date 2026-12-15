@@ -102,6 +102,37 @@ describe("connector-transport-origin-allowlist", () => {
     await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
     expect(network).not.toHaveBeenCalled();
   });
+  it("asks the caller's last check after the browser permission check, directly before fetch", async () => {
+    const network = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", network);
+    let checked = false;
+    const contains = vi.fn(async () => {
+      checked = true;
+      return true;
+    });
+    vi.stubGlobal("chrome", { permissions: { contains } });
+    const request = connectorTransport({
+      platformOrigin,
+      hostRegistry: [
+        {
+          origin: portalOrigin,
+          optional: "sku-resolution",
+          endpoint: "product-details",
+          capture: "https://example.invalid/capture",
+        },
+      ],
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    const read = () =>
+      new Request(portalOrigin + "/v2/product/610001/details", { redirect: "error", credentials: "omit" });
+    // A deadline that passes while the permission check is awaited refuses the request.
+    const beforeSend = vi.fn(() => !checked);
+    await expect(request(read(), { beforeSend })).rejects.toThrow("connector-transport-request-expired");
+    expect(beforeSend).toHaveBeenCalledOnce();
+    expect(network).not.toHaveBeenCalled();
+    await request(read(), { beforeSend: () => true });
+    expect(network).toHaveBeenCalledOnce();
+  });
   it("uses exactly the manifest origins and refuses before fetch, including redirects", async () => {
     const network = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", network);

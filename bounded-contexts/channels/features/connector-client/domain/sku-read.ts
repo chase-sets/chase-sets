@@ -1,12 +1,25 @@
 import { tcgplayerSkuFactsFromProductDetail } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { SkuReadAdmission, SkuReadClaim, SkuReadOutcome } from "../../connector-feed/domain/sku-reads";
+import type { ConnectorRequestOptions } from "./connector-background-contract";
 
 type Ports = {
-  /** Every provider request goes through this port, so the extension's request scheduler can pace it. */
-  request(request: Request): Promise<Response>;
+  /**
+   * Every provider request goes through this port, so the extension's request scheduler can pace it.
+   * `beforeSend` is asked last, after the port's own waits and checks, directly before the request
+   * leaves: false refuses it.
+   */
+  request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
   permitted(): Promise<boolean>;
-  /** Server time now, in epoch milliseconds: the claim's server time plus monotonic time since it was asked for. */
+  /**
+   * The deadline's clock, in epoch milliseconds: never earlier than server time now. The claim's
+   * server time plus the longest of monotonic and wall-clock time since the claim was asked for.
+   */
   now(): number;
+  /**
+   * Server time now for Retry-After, in epoch milliseconds: the claim's server time plus time since
+   * its reply was received, so the time the server took to answer is not counted twice.
+   */
+  retryNow(): number;
 };
 const origin = "https://mp-search-api.tcgplayer.com/v2/product/";
 const maxDetailBytes = 4 * 1024 * 1024;
@@ -33,10 +46,12 @@ export function retryAfterSeconds(value: string | null, now: number): number {
 
 /**
  * Reads one product's public detail without the seller's TCGplayer session. The deadline is checked
- * last, immediately before the request, so no wait before it can carry a stale claim to TCGplayer.
+ * before the request, and again by the transport after its own waits (its permission check), directly
+ * before the request leaves, so no wait can carry a stale claim to TCGplayer.
  */
 async function readDetail(productId: string, expiresAt: number, ports: Ports): Promise<unknown> {
-  if (ports.now() + deadlineMarginMs >= expiresAt) throw new Expired();
+  const inTime = () => ports.now() + deadlineMarginMs < expiresAt;
+  if (!inTime()) throw new Expired();
   let response: Response;
   try {
     response = await ports.request(
@@ -46,12 +61,13 @@ async function readDetail(productId: string, expiresAt: number, ports: Ports): P
         cache: "no-store",
         signal: AbortSignal.timeout(10_000),
       }),
+      { beforeSend: inTime },
     );
   } catch {
     throw new Error("sku-read-unavailable");
   }
   if (response.status === 429 || response.status === 503)
-    throw new Throttled(retryAfterSeconds(response.headers.get("retry-after"), ports.now()));
+    throw new Throttled(retryAfterSeconds(response.headers.get("retry-after"), ports.retryNow()));
   if (response.status !== 200 || response.redirected) throw new Error("sku-read-unavailable");
   if (!response.body || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? ""))
     throw new Unreadable();

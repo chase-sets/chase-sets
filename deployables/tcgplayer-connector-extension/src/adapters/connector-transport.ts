@@ -9,7 +9,7 @@ export function connectorTransport(
 ): ConnectorBackgroundPorts["transport"]["request"] {
   const manifest = buildConnectorManifest(input);
   const allowed = new Set(manifest.host_permissions.map((host) => host.slice(0, -2)));
-  return async (request) => {
+  return async (request, options) => {
     const url = new URL(request.url);
     // Only a registered provider GET matching the Channels live-export authority may observe a redirect unfollowed.
     const redirect =
@@ -41,6 +41,8 @@ export function connectorTransport(
       (await chrome.permissions.contains({ origins: [url.origin + "/*"] }));
     if ((!allowed.has(url.origin) && !optional) || url.username || url.password || !redirect)
       throw new Error("connector-transport-origin-refused");
+    // The caller's own last check (a claim's deadline), after the permission wait, directly before fetch.
+    if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
     return fetch(request);
   };
 }
