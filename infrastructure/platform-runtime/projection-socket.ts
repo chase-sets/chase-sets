@@ -145,14 +145,19 @@ function parseReply(frame: string, projection: HostProjection): ProjectionReply 
 }
 
 // Replay passes for up to half the host's 40 s pass deadline: at most a few
-// hundred pages, each of at most PAGE_LIMIT events.
-const RECOVERY =
-  /^recovery (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u;
+// hundred pages, each of at most PAGE_LIMIT events. Each socket's owner names
+// its projection, as for a pass.
+const RECOVERY = {
+  category:
+    /^recovery (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
+  search:
+    /^recovery (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
+} as const;
 
-function parseRecovery(frame: string): RecoveryReply {
+function parseRecovery(frame: string, projection: HostProjection): RecoveryReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
-  const match = RECOVERY.exec(frame);
+  const match = RECOVERY[projection].exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   const checkpoint = match[4] ?? match[6];
@@ -175,9 +180,10 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
 /** A client for one projection's socket on the native host; it sends only that projection's run verb. */
 export function createProjectionSocket(path: string, projection: HostProjection): ProjectionPort {
   const run = `${projection}.run` as const;
+  const recover = `${projection}.recover` as const;
   let busy = false;
   const request = async (
-    verb: `${HostProjection}.run` | "category.recover" | "fingerprint" | "live" | "ready",
+    verb: `${HostProjection}.run` | `${HostProjection}.recover` | "fingerprint" | "live" | "ready",
     signal: AbortSignal,
     argument?: string,
   ) => {
@@ -191,7 +197,7 @@ export function createProjectionSocket(path: string, projection: HostProjection)
           socket.destroy();
           reject(unavailable());
         };
-        const timer = setTimeout(fail, verb === run || verb === "category.recover" ? PASS_DEADLINE_MS : 5_000);
+        const timer = setTimeout(fail, verb === run || verb === recover ? PASS_DEADLINE_MS : 5_000);
         signal.addEventListener("abort", fail, { once: true });
         socket.once("error", fail);
         socket.once("close", () => {
@@ -229,14 +235,11 @@ export function createProjectionSocket(path: string, projection: HostProjection)
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
       return parseReply(await request(run, signal, fingerprint), projection);
     },
-    // Only the category host recovers its group natively (a replay-only group).
-    ...(projection === "category"
-      ? {
-          recover: async (fingerprint: string, signal: AbortSignal) => {
-            if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-            return parseRecovery(await request("category.recover", signal, fingerprint));
-          },
-        }
-      : {}),
+    // The host recovers each group it serves: category by replay alone, search
+    // by rebuilding its index from the mirrors and replaying (generation cutover).
+    recover: async (fingerprint, signal) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      return parseRecovery(await request(recover, signal, fingerprint), projection);
+    },
   };
 }

@@ -115,6 +115,8 @@ fn decode(row: Row) -> Result<Value, Error> {
                 let at: DateTime<Utc> = row.try_get(i).map_err(|_| Error::State)?;
                 Value::String(at.to_rfc3339_opts(SecondsFormat::Millis, true))
             }
+            // The rebuild's advisory lock: a row with no value.
+            Type::VOID => Value::Null,
             _ => return Err(Error::State),
         };
         if fields.insert(column.name().into(), value).is_some() {
