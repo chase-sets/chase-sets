@@ -869,7 +869,11 @@ describe("planner correction and lane ownership", () => {
   it("only reconciles the board on manual dispatch and serializes refreshes", () => {
     const workflow = parse(readFileSync(path.join(repoRoot, ".github/workflows/project-status-sync.yml"), "utf8"));
     expect(workflow.on).toEqual({
-      workflow_dispatch: null,
+      workflow_dispatch: {
+        inputs: {
+          apply: { type: "boolean", default: false, required: false, description: expect.any(String) },
+        },
+      },
     });
     expect(workflow.concurrency).toEqual({ group: "project-status-sync", "cancel-in-progress": false });
     expect(workflow.permissions).toEqual({ contents: "read" });
@@ -1381,12 +1385,6 @@ describe("enforcing workflow contract", () => {
         apply === "true" ? ["./scripts/project-status-sync.mjs"] : ["./scripts/project-status-sync.mjs", "--dry-run"],
       );
     }
-    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
-    expect(workflow.on.workflow_dispatch.inputs.apply).toMatchObject({
-      type: "boolean",
-      default: false,
-      required: false,
-    });
     expect(step.env.APPLY_CHANGES).toBe("${{ inputs.apply }}");
   });
 
