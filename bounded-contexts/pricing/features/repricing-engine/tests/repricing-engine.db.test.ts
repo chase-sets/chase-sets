@@ -997,9 +997,13 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     expect(await productLeases(pool, leaseKey)).toEqual([]);
   });
 
-  it("refuses the fact append of a round whose lease is taken over after its last confirmation", async () => {
+  it("refuses the fact append of a round whose lease is taken over after its last confirmation", async ({
+    onTestFinished,
+  }) => {
     const pool = pools.pricing;
     const { syntheticProduct, leaseKey } = await seedMarketRound(pool, "late_fact");
+    const competitor = await pool.connect();
+    onTestFinished(() => competitor.release());
     const store = createPostgresEventStore({ pool });
     const runtime = createRepricingEngineRuntime({
       economics: economicsNeverResolved,
@@ -1008,7 +1012,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         appendToStreamInTransaction: async (client, request) => {
           const result = await store.appendToStreamInTransaction(client, request);
           // The append is written but not committed when another round's takeover expires this lease.
-          await pool.query(
+          await competitor.query(
             `UPDATE ${pricingProductRoundLeaseTable} SET expires_at = clock_timestamp() - interval '1 second'
              WHERE lease_key = $1`,
             [leaseKey],

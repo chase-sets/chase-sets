@@ -2,11 +2,16 @@ import { centsToMoneyAmount } from "@chase-sets/primitives/money";
 import { z } from "zod";
 import type { EconomicsForPricingGoal } from "../../../economics/domain/resolution";
 import { netProceedsInMillionths, readBackAtPrice, type GoalCurveViews } from "../goals/curve-math";
-import type { GuardrailDefinition } from "./registry";
+import type { GuardrailDefinition, RepricingGuardrail } from "./registry";
+
+export function usesShippingThreshold(guard: RepricingGuardrail) {
+  return guard.kind === "shipping-threshold-snap" && guard.enabled !== false;
+}
 
 const founderUsd = [500, 5_000, 25_000];
 const positive = z.number().int().positive();
 const settings = z.strictObject({
+  enabled: z.boolean().optional(),
   thresholdsCents: z.union([z.literal("founder-usd"), z.array(positive.min(2)).min(1).max(16).readonly()]),
   // Postage less buyer shipping after fees, starting with the lowest band.
   netCostCents: z.array(z.number().int().min(-1_000_000).max(1_000_000)).readonly(),
@@ -90,6 +95,7 @@ export const shippingThresholdSnap: GuardrailDefinition = {
   },
   apply(context) {
     const parameters = context.parameters as ShippingThresholdSettings;
+    if (parameters.enabled === false) return { outcome: "inert" };
     const thresholds = bands(parameters);
     const threshold = thresholds.filter((value) => BigInt(value) <= context.targetCents).at(-1);
     if (!threshold || context.targetCents * 10_000n > BigInt(threshold) * BigInt(10_000 + parameters.rangeBps))

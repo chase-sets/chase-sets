@@ -131,13 +131,19 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
 }
 
 fn support_draft(t: Pilot, reference: &str) -> Option<String> {
+    support_mailto(reference, &t.picks_mail_subject(reference).to_string())
+}
+
+/// A draft email to the configured support address about one order, or none when the reference
+/// could not be a channel order's.
+pub(crate) fn support_mailto(reference: &str, subject: &str) -> Option<String> {
     if reference.is_empty()
         || reference.len() > 128
         || !reference.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
     {
         return None;
     }
-    let subject = crate::api::segment(&t.picks_mail_subject(reference).to_string());
+    let subject = crate::api::segment(subject);
     let contact: serde_json::Value = serde_json::from_str(include_str!("../../support-contact.json")).ok()?;
     let address = contact["address"].as_str()?;
     Some(format!("mailto:{address}?subject={subject}"))
