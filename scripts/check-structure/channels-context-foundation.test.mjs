@@ -1712,6 +1712,7 @@ describe("channels-wake-registry-derivation", () => {
         "channels:platform-policy-document-projection",
         "channels:tcgplayer-csv-projection",
         "fulfillment:fulfillment-channel-observation-subscription",
+        "pricing:pricing-seller-market-evidence-projection",
       ],
       routeDependencyIds: [
         "channels.activation-to-manual-sync",
@@ -1742,6 +1743,7 @@ describe("channels-wake-registry-derivation", () => {
       "channels:tcgplayer-csv-projection",
       "fulfillment:fulfillment-channel-observation-subscription",
       "neutral-consumer:connection-view",
+      "pricing:pricing-seller-market-evidence-projection",
     ]);
     expect(projectionMutant.affectedProjectionNames).not.toEqual(entry.affectedProjectionNames);
     const routeMutant = derive(

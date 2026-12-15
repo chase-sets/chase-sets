@@ -229,6 +229,18 @@ order line facts. Channels interprets it through Inventory's external sale
 recorder; it is not an Order or a stock authority. Pull membership and transport
 revisions do not change its immutable per-product-and-SKU sale identity.
 
+## Seller Market Evidence
+
+**Seller Market Evidence** is TCGplayer market prices one seller's paired
+Connector read for that seller's own pricing. Channels issues each request to
+one connection, pairing and grant, naming the products, the endpoint policy and
+the currency, and admits one answer to it under that grant before it expires.
+The Connector removes the seller's own listings before numbering the other
+sellers, so the admitted fact carries no seller identity. The first admitted
+answer binds the connection to one TCGplayer seller digest; another signed-in
+account is refused. Channels publishes `channels.seller-market-evidence.admitted`
+for the seller's account only, and Pricing keeps it out of every shared estimate.
+
 ## External Order Reference
 
 An **External Order Reference** identifies a provider order within one immutable

@@ -48,7 +48,33 @@ const dispatchWindows = `CREATE TABLE IF NOT EXISTS channel_connector_dispatch_w
 )`;
 const recoveryAfter =
   "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS inventory_recovery_after timestamptz";
-export const connectorFeedSchemaSql = [...statements, actorCodeIndex, dispatchWindows, recoveryAfter].join(";\n") + ";";
+const sellerMarketEvidence = [
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_requests (
+    request_id uuid PRIMARY KEY,
+    connection_id text NOT NULL,
+    account_id text NOT NULL,
+    pairing_id text NOT NULL,
+    grant_id text NOT NULL,
+    request jsonb NOT NULL,
+    catalog_items jsonb NOT NULL,
+    currency_code text NOT NULL CHECK (currency_code ~ '^[A-Z]{3}$'),
+    issued_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    admitted_digest text,
+    admitted_at timestamptz,
+    CHECK ((admitted_digest IS NULL) = (admitted_at IS NULL))
+  )`,
+  `CREATE INDEX IF NOT EXISTS channel_seller_market_evidence_requests_connection_idx
+    ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_sellers (
+    connection_id text PRIMARY KEY,
+    account_id text NOT NULL,
+    seller_digest text NOT NULL CHECK (seller_digest ~ '^[0-9a-f]{64}$'),
+    bound_at timestamptz NOT NULL
+  )`,
+] as const;
+export const connectorFeedSchemaSql =
+  [...statements, actorCodeIndex, dispatchWindows, recoveryAfter, ...sellerMarketEvidence].join(";\n") + ";";
 export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20260914_channels_connector_pairing",
@@ -82,5 +108,15 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261214_channels_connector_inventory_recovery",
     description: "Limit sign-in recovery hints to one per paired connector every five minutes.",
     statements: ["SET LOCAL lock_timeout = '5s'", recoveryAfter],
+  },
+  {
+    migrationId: "20261215_channels_seller_market_evidence",
+    description: "Bind seller-private market evidence requests to their pairing, grant and TCGplayer seller.",
+    statements: [
+      sellerMarketEvidence[0],
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_connection_idx
+        ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
+      sellerMarketEvidence[2],
+    ],
   },
 ];

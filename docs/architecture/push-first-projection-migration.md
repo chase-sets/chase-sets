@@ -212,6 +212,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `pricing:pricing-market-input-projection` | Pricing | **marketplace** | push-enabled | 1/1 |
 | `pricing:pricing-market-trades-projection` | Pricing | authenticity, fulfillment, **identity**, **ordering**, **payments** | push-eligible | 3/5 |
 | `pricing:pricing-order-input-projection` | Pricing | **ordering** | push-enabled | 1/1 |
+| `pricing:pricing-seller-market-evidence-projection` | Pricing | channels | push-eligible | 0/1 |
 | `pricing:pricing-economics-overrides-projection` | Pricing | pricing | push-eligible | 0/1 |
 | `pricing:pricing-forecast-ledger-projection` | Pricing | pricing | push-eligible | 0/1 |
 | `pricing:pricing-repricing-evaluation-projection` | Pricing | pricing | push-eligible | 0/1 |

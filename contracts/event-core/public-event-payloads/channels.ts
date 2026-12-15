@@ -42,7 +42,53 @@ export type ChannelOrderFulfillmentStatusChangedPayload = ChannelOrderFulfillmen
   Readonly<{
     status: ChannelOrderFulfillmentStatus;
   }>;
+export type ChannelMarketEvidenceEndpointStatus = "observed" | "unavailable" | "not-requested";
+/**
+ * Market prices one seller's paired extension read from TCGplayer for that seller's
+ * own pricing. The seller's own listings were removed before the other sellers were
+ * numbered, and no seller identity is carried. Consumers must keep these rows scoped
+ * to accountId and never add them to shared estimates.
+ */
+export type ChannelSellerMarketEvidenceAdmittedPayload = Readonly<{
+  requestId: string;
+  accountId: string;
+  connectionId: string;
+  providerKey: "tcgplayer";
+  currencyCode: string;
+  issuedAt: string;
+  capturedAt: string;
+  products: readonly Readonly<{
+    catalogItemId: string;
+    providerProductId: number;
+    sales: Readonly<{
+      status: ChannelMarketEvidenceEndpointStatus;
+      coverage: string;
+      rows: readonly Readonly<{
+        condition: string;
+        variant: string;
+        language: string;
+        listingType: string;
+        quantity: number;
+        unitPriceAmount: string;
+        shippingAmount: string;
+        soldAt: string;
+      }>[];
+    }>;
+    listings: Readonly<{
+      status: ChannelMarketEvidenceEndpointStatus;
+      coverage: string;
+      rows: readonly Readonly<{
+        sellerOrdinal: number;
+        condition: string;
+        printing: string;
+        language: string;
+        deliveredAmount: string;
+      }>[];
+    }>;
+  }>[];
+}>;
 export type ChannelsEventPayloads = {
   "channels.order-fulfillment-observation.accepted": ChannelOrderFulfillmentAcceptedPayload;
   "channels.order-fulfillment-observation.status-changed": ChannelOrderFulfillmentStatusChangedPayload;
+  "channels.seller-market-evidence.admitted": ChannelSellerMarketEvidenceAdmittedPayload;
 };

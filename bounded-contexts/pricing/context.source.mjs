@@ -314,6 +314,15 @@ export const contextManifest = {
       order: 110,
       projectionHandlerSetNames: ["pricing-market-trades-projection"],
     },
+    {
+      sourceContextName: "channels",
+      projectionName: "pricing-seller-market-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: ["channels.seller-market-evidence.admitted"],
+      order: 120,
+      projectionHandlerSetNames: ["pricing-seller-market-evidence-projection"],
+    },
   ],
   eventReactions: [
     {
@@ -393,6 +402,13 @@ export const contextManifest = {
         "pricing_inventory_acquisition_lots",
       ],
       requiredDuringBootstrap: true,
+      resetStrategy: "replay-only",
+    },
+    {
+      projectionName: "pricing-seller-market-evidence-projection",
+      sourceContextNames: ["channels"],
+      ownedTables: ["pricing_seller_market_captures", "pricing_seller_market_sales", "pricing_seller_market_asks"],
+      requiredDuringBootstrap: false,
       resetStrategy: "replay-only",
     },
     {

@@ -24,6 +24,7 @@ import {
   buildPricingOrderingInputProjectionHandlers,
 } from "./features/recommendations/integrations/source/source-projection";
 import { buildPricingOwnSaleObservationProjectionHandlers } from "./features/own-sale-observations/integrations/inventory/projection";
+import { buildPricingSellerMarketEvidenceProjectionHandlers } from "./features/price-signals/integrations/channels/seller-market-evidence-projection";
 import { buildPricingMarketTradesProjectionHandlers } from "./features/market-trades/integrations/source/source-projection";
 import {
   buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers,
@@ -99,6 +100,8 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
             buildPricingMarketTradesSettlementIntegrityProjectionHandlers(services.db),
           "authenticity.pricing-market-trades-projection": () =>
             buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers(services.db),
+          "channels.pricing-seller-market-evidence-projection": () =>
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db),
         },
       }),
       ...buildEventReactionsFromManifest({

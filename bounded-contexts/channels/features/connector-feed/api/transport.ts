@@ -1,4 +1,5 @@
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
+import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
@@ -19,6 +20,11 @@ import type { ConnectorFeedServices } from "./runtime";
 import { admitReadyToShipCanaryMember } from "../../outbound-sync/api/ready-to-ship-canary";
 import { canaryPageClaim, isCanarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { assertTcgplayerOrderRecord } from "../../tcgplayer-orders/domain/contracts";
+import {
+  assertSellerMarketEvidenceSubmission,
+  isSellerMarketEvidenceSubmission,
+} from "../domain/seller-market-evidence";
+import { admitSellerMarketEvidence } from "../read-model/seller-market-evidence";
 
 type RequestAuthority = Readonly<{ token: string; connectionId: string }>;
 type Identify = (identity: ConnectorIdentity) => void;
@@ -30,6 +36,8 @@ export function createConnectorTransport(
     registry: ChannelProviderRegistry;
     readyToShipCanaryOwnerUserId?: string;
     resolvePolicy: () => Promise<ResolvedPolicy<ConnectorPolicy>>;
+    /** Publishes admitted seller market evidence. Without it that admission is unavailable. */
+    eventStore?: PostgresEventStore;
     now?: () => Date;
   }>,
 ) {
@@ -183,6 +191,52 @@ export function createConnectorTransport(
     },
     async ingest(input: RequestAuthority, value: unknown, identify: Identify) {
       const resolved = await policy();
+      if (isSellerMarketEvidenceSubmission(value)) {
+        assertSellerMarketEvidenceSubmission(value, resolved.maxIngestBytes);
+        const eventStore = deps.eventStore;
+        if (!eventStore) throw new ConnectorPairingError("unavailable");
+        return deps.authority.withAuthority(
+          { ...input, operation: "ingest" },
+          async (authority, db) => {
+            if (
+              !authority.pairingId ||
+              !authority.grant ||
+              !authority.claimReportAllowed ||
+              authority.connectionState !== "active"
+            )
+              throw new ConnectorPairingError("authorization-refused");
+            const grant = authority.grant;
+            await admitSellerMarketEvidence(
+              db,
+              {
+                connectionId: input.connectionId,
+                accountId: authority.accountId,
+                pairingId: authority.pairingId,
+                grantId: grant.grantId,
+              },
+              value,
+              now(),
+              (payload) =>
+                eventStore
+                  .appendToStreamInTransaction(db, {
+                    streamId: `channels.seller-market-evidence-${payload.requestId}`,
+                    expectedVersion: "no_stream",
+                    wakeSourceContextName: "channels",
+                    context: {
+                      tenantId: "tnt_channels_worker",
+                      audit: {
+                        performedByUserId: parseTypedId(grant.userId, "usr"),
+                        forAccountId: authority.accountId as never,
+                      },
+                    },
+                    events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
+                  })
+                  .then(() => undefined),
+            );
+          },
+          identify,
+        );
+      }
       assertConnectorInbound(value, resolved);
       await deps.authority.withAuthority(
         { ...input, operation: "ingest" },

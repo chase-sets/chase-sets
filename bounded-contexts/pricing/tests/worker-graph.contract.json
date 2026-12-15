@@ -590,6 +590,27 @@
       ],
       "streamPrefixes": ["pricing."],
       "order": 2
+    },
+    {
+      "subscriptionName": "pricing.seller-market-evidence-projection",
+      "handlerKind": "projection",
+      "projectionName": "pricing-seller-market-evidence-projection",
+      "sourceContextName": "channels",
+      "targetContextName": "pricing",
+      "subscriptionVersion": 1,
+      "checkpointKey": "pricing-seller-market-evidence-projection:channels:v1",
+      "handlers": {
+        "channels.seller-market-evidence.admitted": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["channels.seller-market-evidence.admitted"],
+      "streamPrefixes": "<undefined>",
+      "order": 120
     }
   ],
   "subscriptions": [
@@ -967,6 +988,26 @@
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "order": 32
+    },
+    {
+      "subscriptionName": "pricing.seller-market-evidence-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "channels",
+      "projectionName": "pricing-seller-market-evidence-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "channels.seller-market-evidence.admitted": "<function>"
+      },
+      "eventTypes": ["channels.seller-market-evidence.admitted"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 120
     }
   ]
 }

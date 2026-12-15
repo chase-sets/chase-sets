@@ -570,6 +570,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           registry: channelProviderRegistry,
           readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
           resolvePolicy: () => policies.resolvePolicy(connectorTransportPolicy),
+          eventStore,
         }),
       },
       db: pool,
