@@ -534,8 +534,10 @@ export function createProjectionDispatchRecovery(
  * Recovers a natively hosted group on its host: repeats leased reset-and-replay
  * steps until the host reports the group current or its rebuild completed, and
  * false when another holder has the lease. Serialized with this worker's passes.
- * Like the TypeScript runner, a reset clears the group's checkpoint readiness and
- * a finished recovery records it again (both best-effort). A recovery that still
+ * Like the TypeScript runner it clears the group's checkpoint readiness and records
+ * it again once recovered (both best-effort). It clears on the first step that
+ * finds recovery due, not only on a reset, so a reset whose reply was lost, or a
+ * fallback that finishes the rebuild, cannot keep a position the crash erased. A recovery that still
  * leaves the group needing one, or resets it twice, fails. While the TypeScript
  * runner still exists, a failed native step falls back to it (`fallback`,
  * createProjectionDispatchRecovery), which finishes a rebuild the host started,
@@ -559,11 +561,22 @@ export function createNativeProjectionDispatchRecovery(
     } catch (error) {
       if (error instanceof ProjectionDispatchBusyError || !options.fallback || signal.aborted) throw error;
       options.onFallback?.(error);
+      await clearReadiness();
       return options.fallback(signal);
     }
   };
+  async function clearReadiness() {
+    try {
+      await store?.clearCheckpointReadiness({
+        checkpointKeys: group.subscriptionRunners.map((runner) => runner.checkpointKey),
+      });
+    } catch {
+      // Best-effort, as for the TypeScript runner: the readiness TTL reaps it.
+    }
+  }
   async function recover(signal: AbortSignal): Promise<boolean> {
     let resets = 0;
+    let cleared = false;
     for (;;) {
       if (signal.aborted) throw new Error("Native projection group recovery stopped.");
       const reply = await dispatch.recoverStep(signal);
@@ -571,15 +584,11 @@ export function createNativeProjectionDispatchRecovery(
         if (reply.kind === "contended") return false;
         throw new Error("Native projection group recovery step failed; handback required.");
       }
-      if (reply.step === "reset") {
-        if (++resets > 1) throw new Error("Native projection group recovery reset twice; handback required.");
-        try {
-          await store?.clearCheckpointReadiness({
-            checkpointKeys: group.subscriptionRunners.map((runner) => runner.checkpointKey),
-          });
-        } catch {
-          // Best-effort, as for the TypeScript runner: the readiness TTL reaps it.
-        }
+      if (reply.step === "reset" && ++resets > 1)
+        throw new Error("Native projection group recovery reset twice; handback required.");
+      if (reply.step !== "current" && !cleared) {
+        cleared = true;
+        await clearReadiness();
       }
       if (reply.step === "current" || reply.step === "completed") return settled(signal);
     }

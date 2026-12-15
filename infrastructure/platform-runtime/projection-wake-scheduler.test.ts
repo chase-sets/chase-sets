@@ -434,19 +434,34 @@ describe("delegated projection wakes", () => {
     expect(f.store.readiness.map((r) => r.checkpointKey)).toEqual([f.binding.checkpointKey]);
     // A host that reports the group recovered while it still needs recovery fails
     // the call, so the pump backs off or falls back; readiness is not recorded.
+    // Any step that finds recovery due clears readiness, so a reset whose reply
+    // was lost cannot leave a stale position behind.
     f.state.recovery = true;
     f.port.recover.mockImplementationOnce(step("completed"));
     await expect(recover(new AbortController().signal)).rejects.toThrow("left the group unrecovered");
+    expect(cleared).toHaveLength(2);
     f.state.recovery = false;
     f.state.rebuilding = 1;
     f.port.recover.mockImplementationOnce(step("current"));
     await expect(recover(new AbortController().signal)).rejects.toThrow("left the group unrecovered");
     f.state.rebuilding = undefined;
     expect(f.store.readiness).toHaveLength(1);
-    // One reset per call: a second means the replay itself keeps failing.
+    // A current group keeps its readiness; contention touches nothing.
+    expect(cleared).toHaveLength(2);
+    expect(await recover(new AbortController().signal)).toBe(false);
+    expect(cleared).toHaveLength(2);
+    // One reset per call (a second means the replay itself keeps failing), and
+    // readiness is cleared once per call.
     f.port.recover.mockImplementationOnce(step("reset")).mockImplementationOnce(step("reset"));
     await expect(recover(new AbortController().signal)).rejects.toThrow("reset twice");
-    expect(cleared).toHaveLength(2);
+    expect(cleared).toHaveLength(3);
+    // A failed step clears readiness before the TypeScript fallback finishes the rebuild.
+    const fallback = vi.fn(async () => true);
+    const withFallback = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore, fallback });
+    f.port.recover.mockResolvedValueOnce({ kind: "failed" });
+    expect(await withFallback(new AbortController().signal)).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(cleared).toHaveLength(4);
     // Readiness is best-effort: a failing store never fails the recovery.
     workSignalStore.clearCheckpointReadiness = async () => {
       throw new Error("store down");
