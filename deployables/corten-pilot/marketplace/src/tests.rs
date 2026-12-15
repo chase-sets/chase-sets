@@ -3434,10 +3434,15 @@ async fn tcgplayer_listing_review_lets_a_slab_seller_mark_slabs_and_confirm_the_
     }
     // Reading a page records it in the seller's look, so no link to the review is prefetched on hover.
     for page in [&html, &skipped] {
-        let links: Vec<&str> = page.split("<a ").skip(1).filter(|a| a.contains("tcgplayer-listings")).collect();
+        let links: Vec<&str> = page
+            .split("<a ")
+            .skip(1)
+            .map(|a| a.split('>').next().unwrap())
+            .filter(|tag| tag.contains("tcgplayer-listings"))
+            .collect();
         assert!(!links.is_empty(), "{page}");
-        for link in links {
-            assert!(link.split('>').next().unwrap().contains("data-no-prefetch"), "{link}");
+        for tag in links {
+            assert!(tag.contains("data-no-prefetch"), "{tag}");
         }
     }
     // The held disclosure opens while marking, and each list keeps its own page.
