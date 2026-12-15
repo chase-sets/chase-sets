@@ -198,7 +198,17 @@ describe("AC4/AC6 retained count evidence", () => {
     const now = evidence.observedAt;
     const usage = foldScrydexUsage(
       emptyScrydexUsageAuthority,
-      { remainingCredits: 1, totalCredits: 1, observedAt: now, attemptState: "checked" },
+      {
+        remainingCredits: 1,
+        totalCredits: 1,
+        observedAt: now,
+        attemptState: "checked",
+        billingPeriod: {
+          startsAt: new Date(Date.parse(now) - 86_400_000).toISOString(),
+          endsAt: new Date(Date.parse(now) + 30 * 86_400_000).toISOString(),
+          overageCreditsConsumed: 0,
+        },
+      },
       now,
     );
     const value = {

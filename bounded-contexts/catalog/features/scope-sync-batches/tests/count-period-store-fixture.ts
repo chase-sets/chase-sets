@@ -89,7 +89,7 @@ export function periodHistoryPool(initialUsage: unknown) {
         })),
       );
     // The one usage row is position 1, already folded into the authority above.
-    if (sql.includes("event_kind='usage' AND position > $2::bigint")) return rows([]);
+    if (sql.includes("h.position > $2::bigint")) return rows([]);
     if (sql.includes("event_kind='usage'"))
       return rows(usage === null ? [] : [{ event_id: "synthetic-usage", payload: usage, recorded_at: periodAt }]);
     if (sql.includes("event_kind='quoted'")) return rows(of("quoted", values[1]).slice(0, 1));

@@ -5,22 +5,29 @@ const credits = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const instant = z.iso.datetime({ offset: true });
 
 /**
- * The most conservative view of every checked Scrydex usage observation retained
- * for the latest known billing period: the lowest allowance and remaining balance,
- * and the highest consumption and overage. Each API replica stamps its own reads
- * with its own clock, so observation order is not provider order and never decides
- * which balance is true; within a period usage only grows, so the conservative
- * aggregate is order-free. A period counts as a new one only when it starts at or
- * after the held period's end; an overlapping period merges into the held one and
- * never resets it, and a period that ends by the held start is ignored. A row
- * without a period counts toward the latest known one. Overage is held whether or
- * not the read reported an allowance (Scrydex omits it once overage starts). A
- * failed usage read newer than the newest checked one closes authority until a
- * checked read strictly newer than that failure.
+ * The most conservative view of every Scrydex usage response retained for the
+ * latest known billing period: the lowest allowance and remaining balance, and the
+ * highest consumption and overage. Each API replica stamps its own reads with its
+ * own clock, so observation order is not provider order and never decides which
+ * balance is true; within a period usage only grows, so the aggregate is order-free.
+ *
+ * Adverse evidence (any overage, a lower remaining balance or allowance, more
+ * consumption) is kept from every checked response, complete or not. Only a
+ * complete response (allowance, remaining and the period with its overage, with
+ * remaining within the allowance) counts as a check that can reopen authority; a
+ * failed or incomplete one is a failure at its attempt time, and authority stays
+ * closed until a complete check strictly newer than the latest failure.
+ *
+ * A period counts as new only when it starts at or after `resetsAt`, the latest end
+ * ever reported for the held period, which never shrinks. An overlapping period
+ * merges into the held one (whose `endsAt` keeps the earliest reported end for the
+ * period gate), a period that ends by the held start is ignored, and a response
+ * without a period counts toward the latest known one.
  */
 export const scrydexUsageAuthoritySchema = z
   .object({
     period: z.object({ startsAt: instant, endsAt: instant }).strict().nullable(),
+    resetsAt: instant.nullable(),
     allowance: credits.nullable(),
     remaining: credits.nullable(),
     consumed: credits.nullable(),
@@ -40,6 +47,7 @@ export type ScrydexUsageObservation = Readonly<{
 
 export const emptyScrydexUsageAuthority: ScrydexUsageAuthority = {
   period: null,
+  resetsAt: null,
   allowance: null,
   remaining: null,
   consumed: null,
@@ -53,6 +61,9 @@ const newest = (held: string | null, next: string) =>
 const least = (held: number | null, next: number) => (held === null ? next : Math.min(held, next));
 const most = (held: number | null, next: number) => (held === null ? next : Math.max(held, next));
 
+const later = (held: string | null, next: string | undefined) =>
+  next === undefined ? held : held === null ? next : newest(held, next);
+
 /**
  * Folds one retained observation into the authority. `attemptedAt` dates a failed
  * read: a failure's own `observedAt` is the last successful read, not the failure.
@@ -63,31 +74,32 @@ export function foldScrydexUsage(
   attemptedAt: string,
 ): ScrydexUsageAuthority {
   const { remainingCredits: remaining, totalCredits: allowance, observedAt } = observation;
-  if (
-    observation.attemptState !== "checked" ||
-    observedAt === null ||
-    remaining === null ||
-    (allowance !== null && remaining > allowance)
-  )
+  // A failed read carries only the last success's values, which are not new evidence.
+  if (observation.attemptState !== "checked" || observedAt === null)
     return { ...held, failedAt: newest(held.failedAt, attemptedAt) };
   const period = observation.billingPeriod ?? null;
+  const consistent = remaining !== null && allowance !== null && remaining <= allowance;
+  const complete = consistent && period !== null;
+  const consumed = consistent ? allowance - remaining : null;
   const overage = period?.overageCreditsConsumed ?? 0;
-  const consumed = allowance === null ? null : allowance - remaining;
+  const failedAt = complete ? held.failedAt : newest(held.failedAt, attemptedAt);
   if (period && held.period) {
-    if (Date.parse(period.endsAt) <= Date.parse(held.period.startsAt)) return held;
-    if (Date.parse(period.startsAt) >= Date.parse(held.period.endsAt))
+    if (Date.parse(period.endsAt) <= Date.parse(held.period.startsAt)) return { ...held, failedAt };
+    if (Date.parse(period.startsAt) >= Date.parse(held.resetsAt ?? held.period.endsAt))
       return {
         period: { startsAt: period.startsAt, endsAt: period.endsAt },
+        resetsAt: period.endsAt,
         allowance,
         remaining,
         consumed,
         overage,
-        checkedAt: observedAt,
-        failedAt: held.failedAt,
+        checkedAt: complete ? observedAt : null,
+        failedAt,
       };
   }
   // The same or an overlapping period, or the first period learned for periodless
-  // evidence. The held start stays and the earlier reported end is the conservative one.
+  // evidence. The held start stays; the gate's end is the earliest reported, while
+  // `resetsAt` keeps the latest so an overlap never brings a reset forward.
   const merged = held.period
     ? period && Date.parse(period.endsAt) < Date.parse(held.period.endsAt)
       ? { startsAt: held.period.startsAt, endsAt: period.endsAt }
@@ -95,12 +107,13 @@ export function foldScrydexUsage(
     : period && { startsAt: period.startsAt, endsAt: period.endsAt };
   return {
     period: merged,
+    resetsAt: later(held.resetsAt, period?.endsAt),
     allowance: allowance === null ? held.allowance : least(held.allowance, allowance),
-    remaining: least(held.remaining, remaining),
+    remaining: remaining === null ? held.remaining : least(held.remaining, remaining),
     consumed: consumed === null ? held.consumed : most(held.consumed, consumed),
     overage: Math.max(held.overage, overage),
-    checkedAt: newest(held.checkedAt, observedAt),
-    failedAt: held.failedAt,
+    checkedAt: complete ? newest(held.checkedAt, observedAt) : held.checkedAt,
+    failedAt,
   };
 }
 

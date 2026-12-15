@@ -59,6 +59,11 @@ const usage = (remainingCredits: number | null, observedAt: string) => ({
   observedAt,
   attemptedAt: observedAt,
   attemptState: "checked" as const,
+  billingPeriod: {
+    startsAt: "2026-01-01T00:00:00.000Z",
+    endsAt: "2027-01-01T00:00:00.000Z",
+    overageCreditsConsumed: 0,
+  },
   providerUpdatedAt: null,
   lagCategory: "unobserved" as const,
   diagnosticCode: null,

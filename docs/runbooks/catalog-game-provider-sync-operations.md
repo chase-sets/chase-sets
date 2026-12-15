@@ -116,7 +116,11 @@ The launch gate never authorizes a paid import. It refuses when the usage read i
 
 #### Retained Scrydex usage authority
 
-Count quotes and admission spend only against retained usage authority. Each API replica retains every Scrydex usage read once, when the read completes, with its own attempt and response times. A cached read is never retained again. For the latest billing period, the authority holds the most conservative view of every checked read: the lowest allowance and remaining balance, and the highest consumption and overage. Usage only grows within a period, so replica clock order never raises headroom. A period counts as new only when it starts at or after the held period's end. An overlapping period merges into the held one and never resets it. A failed read newer than the newest checked read closes authority until a strictly newer checked read.
+Count quotes and admission spend only against retained usage authority. Each API replica retains every Scrydex usage read once, when the read completes, with its own attempt and response times. That includes the live read import planning makes. A cached read is never retained again. For the latest billing period, the authority holds the most conservative view of every read that returned values: the lowest allowance and remaining balance, and the highest consumption and overage. Usage only grows within a period, so replica clock order never raises headroom.
+
+Only a complete read can open authority. A complete read reports the allowance, the remaining balance (within the allowance) and the billing period with its overage. A failed read, and a read missing any of those values, closes authority, although its adverse values (any overage, a lower balance) still count. Authority stays closed until a complete read strictly newer than the latest failed or incomplete one. Scrydex omits the allowance once overage starts, so in practice overage keeps authority closed.
+
+A period counts as new only when it starts at or after the latest end ever reported for the held period. An overlapping period merges into the held one and never resets it, even when it reports an earlier end.
 
 Authority stays closed or at zero for the rest of the billing period in three cases:
 
@@ -124,9 +128,11 @@ Authority stays closed or at zero for the rest of the billing period in three ca
 2. Retained reads contradict each other, with more consumed than the lowest allowance.
 3. The summary row is unreadable.
 
-Count quotes then refuse with no headroom, and no paid count request is sent. Operators cannot override this in Admin or MCP, and must not retry the quote hoping it reopens. Authority reopens on its own with the first checked read of the next non-overlapping billing period. Until then, operators continue zero-spend work and record the closure on the rehearsal issue.
+Count quotes then refuse with no headroom, and no paid count request is sent. Operators cannot override this in Admin or MCP, and must not retry the quote hoping it reopens. Authority reopens on its own with the first complete read of the next non-overlapping billing period.
 
-Reopening authority earlier is a human-only data repair that Todd must authorize for that environment, because it changes spend authority. Whoever holds that environment's database access does it, after Todd confirms the provider-side usage in the Scrydex dashboard. First export the slot's `usage` rows from `catalog_scope_sync_count_history` as evidence. Then remove only the rows shown to be wrong, and delete that slot's `catalog_scope_sync_count_usage_authority` row. The next retained read rebuilds the authority from the remaining history.
+The safe default is to wait for the next billing period. Until then, operators continue zero-spend work and record the closure on the rehearsal issue.
+
+The only earlier path is a human-only data repair that Todd must authorize for that environment, because it changes spend authority. Whoever holds that environment's database access does it, after Todd confirms the provider-side usage in the Scrydex dashboard. First export the slot's `usage` rows from `catalog_scope_sync_count_history` as evidence. Then remove only the rows shown to be wrong, and delete that slot's `catalog_scope_sync_count_usage_authority` row. The next retained read rebuilds the authority from the remaining history.
 
 After a Scrydex import completes, record job id, provider key, unit key, profile version, source scope, actual request count, page count, cache hit/miss count, usage-check result, credit/rate/degraded diagnostics, bulk-first confirmation or documented per-record fallback reason, Source Observation counts, promotion preview counts, conflict counts, and duplicate-prevention outcomes.
 

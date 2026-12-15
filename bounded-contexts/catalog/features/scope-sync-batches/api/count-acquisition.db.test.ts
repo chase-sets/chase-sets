@@ -18,6 +18,7 @@ import {
   createScrydexOnePieceProviderAdapter,
   SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY as unitKey,
   SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY as sealedUnitKey,
+  SCRYDEX_ONE_PIECE_SET_REFERENCE_DATA_UNIT_KEY,
 } from "../../source-observations/api/providers/scrydex/adapter";
 import { CountPeriodCapRefused, countFingerprint } from "../domain/count-acquisition";
 import { createScopeSyncBatchRuntime } from "./runtime";
@@ -34,6 +35,8 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
   let pools: Readonly<Record<"catalog", PgTransactionalPool>>;
   let catalogUrl: string;
   let now: string;
+  // A complete check carries its billing period; one spanning every test's clock moves.
+  let usagePeriod: NonNullable<ProviderUsageSnapshot["billingPeriod"]>;
   const slot = countAccountSlot("test", "runtime");
   const context: EventStoreContext = {
     tenantId: "tnt_synthetic",
@@ -49,6 +52,11 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
     await resetMultiContextTestSchemas(pools);
     await pools.catalog.query(catalogModule.schemaSql);
     now = new Date().toISOString();
+    usagePeriod = {
+      startsAt: new Date(Date.parse(now) - 86_400_000).toISOString(),
+      endsAt: new Date(Date.parse(now) + 30 * 86_400_000).toISOString(),
+      overageCreditsConsumed: 0,
+    };
   });
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
@@ -60,6 +68,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       totalCredits: remaining,
       observedAt: now,
       attemptState: "checked",
+      billingPeriod: usagePeriod,
     } as ProviderUsageSnapshot);
     const query = scrydexCountQuery({
       environment: "test",
@@ -262,7 +271,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
 
     it("keeps the authority when a replica re-retains an older cached observation", async () => {
       const counts = store();
-      const total = { totalCredits: 50_000, billingPeriod: null };
+      const total = { totalCredits: 50_000 };
       await counts.retainUsage(usage(at(2_000), 49_987, total));
       await counts.retainUsage(usage(at(1_000), 49_986, total));
       const newer = await counts.authority();
@@ -370,6 +379,9 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       await counts.retainUsage(usage(at(1_000), 0, { ...total, billingPeriod: next }));
       await counts.retainUsage(usage(at(800), 50_000, { ...total, billingPeriod: null }));
       await counts.retainUsage(usage(at(500), 50_000, { ...total, billingPeriod: previous }));
+      // The periodless check is incomplete, so it also closes authority until a complete one.
+      expect(await counts.authority()).toMatchObject({ headroom: null, allowed: false });
+      await counts.retainUsage(usage(at(400), 50_000, { ...total, billingPeriod: next }));
       expect(await counts.authority()).toMatchObject({ headroom: 0, allowed: true });
       expect(await gate(counts)).toEqual({ allowance: 50_000, balance: 0, overage: 0 });
     });
@@ -401,19 +413,104 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
         });
       await replica(
         { credits_remaining: 123, total_credits_consumed: 0, overage_credits_consumed: 0 },
-        0,
+        1_000,
       ).getUsageSnapshot();
       const before = await counts.authority();
       expect(before).toMatchObject({ headroom: 123, allowed: true });
       // Scrydex reports no allowance once overage starts; this replica's clock runs 500 ms behind.
       await replica(
         { credits_remaining: 0, total_credits_consumed: 132, overage_credits_consumed: 9 },
-        500,
+        1_500,
       ).getUsageSnapshot();
+      // Without an allowance the read is incomplete. Stamped before the last complete read it
+      // does not close authority, but its overage is held and leaves no headroom.
       const after = await counts.authority();
       expect(after).toMatchObject({ headroom: 0, allowed: true });
       expect(after.fingerprint).not.toBe(before.fingerprint);
+      // Stamped after the last complete read it closes authority until a newer complete read.
+      await replica(
+        { credits_remaining: 0, total_credits_consumed: 133, overage_credits_consumed: 10 },
+        500,
+      ).getUsageSnapshot();
+      expect(await counts.authority()).toMatchObject({ headroom: null, allowed: false });
+      await counts.retainUsage(usage(at(100), 123));
+      expect(await counts.authority()).toMatchObject({ headroom: 0, allowed: true });
+      expect(await gate(counts)).toEqual({ allowance: 123, balance: 0, overage: 10 });
+    });
+
+    it("retains the live usage read import planning makes", async () => {
+      const counts = store();
+      const { startsAt, endsAt } = current();
+      const adapter = (data: Record<string, unknown>) =>
+        createScrydexOnePieceProviderAdapter({
+          fetch: vi.fn<typeof globalThis.fetch>(async () =>
+            Response.json({ data: { ...data, period_start: startsAt, period_end: endsAt } }),
+          ),
+          credentials: { apiKey: "synthetic-usage-key", teamId: "synthetic-usage-team" },
+          now: () => new Date(now),
+          onUsageObserved: counts.retainUsage,
+        });
+      await adapter({
+        credits_remaining: 123,
+        total_credits_consumed: 0,
+        overage_credits_consumed: 0,
+      }).getUsageSnapshot();
+      const before = await counts.authority();
+      expect(before).toMatchObject({ headroom: 123, allowed: true });
+      await adapter({ credits_remaining: 0, total_credits_consumed: 132, overage_credits_consumed: 9 })
+        .planImport({
+          unitKey: SCRYDEX_ONE_PIECE_SET_REFERENCE_DATA_UNIT_KEY,
+          scopeKey: "set-reference",
+          values: { expansionId: "synthetic-op-01" },
+        })
+        .catch(() => undefined);
+      const after = await counts.authority();
+      expect(after).toMatchObject({ headroom: null, allowed: false });
+      expect(after.fingerprint).not.toBe(before.fingerprint);
+      await counts.retainUsage(usage(at(-100), 123));
       expect(await gate(counts)).toEqual({ allowance: 123, balance: 0, overage: 9 });
+    });
+
+    it("keeps a failure closed through an incomplete check and keeps its adverse values", async () => {
+      const counts = store();
+      await counts.retainUsage(usage(at(3_000), 123));
+      await counts.retainUsage(failed(at(2_000), at(3_000)));
+      await counts.retainUsage({ ...usage(at(1_000), 50), totalCredits: null } as ProviderUsageSnapshot);
+      expect(await counts.authority()).toMatchObject({ headroom: null, allowed: false });
+      await counts.retainUsage(usage(at(500), 123));
+      expect(await counts.authority()).toMatchObject({ headroom: 50, allowed: true });
+    });
+
+    it("never brings a reset forward when an overlapping report shortens the period", async () => {
+      const counts = store();
+      const held = period(Date.parse(now) - 10 * day, Date.parse(now) + 10 * day);
+      const shortened = { ...held, endsAt: new Date(Date.parse(now) - day).toISOString() };
+      const fromShortened = period(Date.parse(shortened.endsAt), Date.parse(now) + 20 * day);
+      const total = { totalCredits: 50_000 };
+      await counts.retainUsage(usage(at(3_000), 0, { ...total, billingPeriod: held }));
+      await counts.retainUsage(usage(at(2_000), 0, { ...total, billingPeriod: shortened }));
+      await counts.retainUsage(usage(at(1_000), 50_000, { ...total, billingPeriod: fromShortened }));
+      expect((await counts.authority()).headroom).not.toBe(50_000);
+      const latest = await pools.catalog.query<{ resets: string }>(
+        "SELECT payload->>'resetsAt' AS resets FROM catalog_scope_sync_count_usage_authority",
+      );
+      expect(Date.parse(latest.rows[0]!.resets)).toBeGreaterThanOrEqual(Date.parse(held.endsAt));
+    });
+
+    it("folds history in numeric position order", async () => {
+      const counts = store();
+      await pools.catalog.query("ALTER TABLE catalog_scope_sync_count_history ALTER COLUMN position RESTART WITH 998");
+      await counts.retainUsage(usage(at(3_000), 123));
+      await counts.retainUsage(usage(at(2_000), 100));
+      await counts.retainUsage(usage(at(1_000), 50));
+      // A rebuild folds 998..1001 in one read; text order would end at 999.
+      await pools.catalog.query("DELETE FROM catalog_scope_sync_count_usage_authority");
+      await counts.retainUsage(usage(at(500), 123));
+      const folded = await pools.catalog.query<{ folded: string }>(
+        "SELECT folded_through::text AS folded FROM catalog_scope_sync_count_usage_authority",
+      );
+      expect(folded.rows).toEqual([{ folded: "1001" }]);
+      expect((await counts.authority()).headroom).toBe(50);
     });
 
     it("persists each repeated failure with its own attempt time, so a rebuild keeps authority closed", async () => {
@@ -526,6 +623,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       totalCredits: 1,
       observedAt: now,
       attemptState: "checked",
+      billingPeriod: usagePeriod,
     } as ProviderUsageSnapshot);
     expect((await f.store.authority()).headroom).toBe(0);
   });
@@ -597,6 +695,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       totalCredits: 3,
       observedAt: now,
       attemptState: "checked",
+      billingPeriod: usagePeriod,
     } as ProviderUsageSnapshot);
     expect((await f.store.authority()).headroom).toBe(2);
     const next = await f.engine.quote({ selection: {}, owner: "synthetic" });
@@ -608,6 +707,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       totalCredits: 3,
       observedAt: now,
       attemptState: "checked",
+      billingPeriod: usagePeriod,
     } as ProviderUsageSnapshot);
     expect((await f.store.authority()).headroom).toBe(1);
     expect(await f.store.history()).toHaveLength(2);
@@ -633,6 +733,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       totalCredits: 3,
       observedAt: now,
       attemptState: "checked",
+      billingPeriod: usagePeriod,
     } as ProviderUsageSnapshot);
     expect((await f.store.authority()).headroom).toBeNull();
   });
@@ -739,6 +840,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
           totalCredits: 100,
           observedAt: now,
           attemptState: "checked",
+          billingPeriod: usagePeriod,
         } as ProviderUsageSnapshot);
         expect((await f.store.authority()).allowed).toBe(true);
         await expect(

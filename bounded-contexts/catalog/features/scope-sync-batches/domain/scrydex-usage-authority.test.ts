@@ -81,14 +81,17 @@ describe("Scrydex usage authority", () => {
       ...checked(second, 0, 123, { ...current, overageCreditsConsumed: 9 }),
       totalCredits: null,
     });
+    // Incomplete, so it closes authority, but its overage is kept.
     const held = fold([checked(1, 123), 1], [overage(2), 2]);
-    expect(held).toMatchObject({ overage: 9, allowance: 123, remaining: 0, checkedAt: t(2), failedAt: null });
+    expect(held).toMatchObject({ overage: 9, allowance: 123, remaining: 0, checkedAt: t(1), failedAt: t(2) });
     const before = view([checked(1, 123), 1]);
-    expect(scrydexUsageAuthorityView(held)).toMatchObject({ open: true, balance: 0 });
+    expect(scrydexUsageAuthorityView(held)).toMatchObject({ open: false, balance: null });
     expect(scrydexUsageAuthorityView(held).fingerprint).not.toBe(before.fingerprint);
+    // A later complete check reopens, still at zero.
+    expect(view([checked(1, 123), 1], [overage(2), 2], [checked(3, 123), 3])).toMatchObject({ open: true, balance: 0 });
     // Even stamped before the healthy read, and even with nothing else retained.
-    expect(view([checked(5, 123), 5], [overage(1), 1])).toMatchObject({ balance: 0 });
-    expect(view([overage(1), 1])).toMatchObject({ open: true, balance: 0 });
+    expect(view([checked(5, 123), 5], [overage(1), 1])).toMatchObject({ open: true, balance: 0 });
+    expect(view([overage(1), 1])).toMatchObject({ open: false, balance: null });
   });
 
   it("resets only for a successor period and merges an overlapping one", () => {
@@ -112,6 +115,43 @@ describe("Scrydex usage authority", () => {
     expect(closed.fingerprint).not.toBe(view([checked(1, 123), 1]).fingerprint);
   });
 
+  it("keeps a failure closed through an incomplete check", () => {
+    const noAllowance = (second: number, remaining: number): ScrydexUsageObservation => ({
+      ...checked(second, remaining),
+      totalCredits: null,
+    });
+    expect(view([checked(1, 123), 1], [failed, 5], [noAllowance(6, 123), 6])).toMatchObject({ open: false });
+    expect(view([checked(1, 123), 1], [failed, 5], [checked(6, 123, 123, null), 6])).toMatchObject({ open: false });
+    expect(view([checked(1, 123), 1], [failed, 5], [{ ...checked(6, 123), remainingCredits: null }, 6])).toMatchObject({
+      open: false,
+    });
+  });
+
+  it("keeps adverse evidence from an incomplete check", () => {
+    const lower: ScrydexUsageObservation = { ...checked(2, 50), totalCredits: null };
+    expect(view([checked(1, 123), 1], [lower, 2], [checked(3, 123), 3])).toMatchObject({ open: true, balance: 50 });
+    expect(view([checked(1, 123), 1], [checked(2, 123, 123, null), 2], [checked(3, 123), 3])).toMatchObject({
+      open: true,
+      balance: 123,
+    });
+  });
+
+  it("never brings a reset forward when an overlap shortens the period", () => {
+    const short = { ...previous, endsAt: "2026-11-20T00:00:00.000Z" };
+    const fromShort = { startsAt: short.endsAt, endsAt: "2026-12-20T00:00:00.000Z", overageCreditsConsumed: 0 };
+    const exhausted: Step[] = [
+      [checked(1, 0, 123, previous), 1],
+      [checked(2, 0, 123, short), 2],
+    ];
+    expect(fold(...exhausted)).toMatchObject({ period: { endsAt: short.endsAt }, resetsAt: previous.endsAt });
+    expect(view(...exhausted, [checked(3, 50_000, 50_000, fromShort), 3])).toMatchObject({ balance: 0 });
+    // The overlapping report extended the latest end to Dec 20, so Dec 1 is still held.
+    const merged: Step[] = [...exhausted, [checked(3, 50_000, 50_000, fromShort), 3]];
+    expect(view(...merged, [checked(4, 50_000, 50_000), 4])).toMatchObject({ open: true, balance: 0 });
+    const successor = { startsAt: fromShort.endsAt, endsAt: "2027-01-20T00:00:00.000Z", overageCreditsConsumed: 0 };
+    expect(view(...merged, [checked(4, 50_000, 50_000, successor), 4])).toMatchObject({ open: true, balance: 50_000 });
+  });
+
   it("treats an inconsistent check as a failure", () => {
     expect(view([checked(1, 50), 1], [checked(2, 200, 100), 2])).toMatchObject({ open: false });
     expect(view([checked(1, 50), 1], [{ ...checked(2, 10), observedAt: null }, 2])).toMatchObject({ open: false });
@@ -124,9 +164,10 @@ describe("Scrydex usage authority", () => {
       reset,
     );
     expect(
-      view([checked(1, 0), 1], [checked(2, 123, 123, null), 2], [checked(3, 123, 123, previous), 3]),
-    ).toMatchObject({ balance: 0 });
+      fold([checked(1, 0), 1], [checked(2, 123, 123, null), 2], [checked(3, 123, 123, previous), 3]),
+    ).toMatchObject({ period: { startsAt: current.startsAt }, remaining: 0, failedAt: t(2) });
     // Periodless evidence before any period is known stays held once the period is learned.
+    // It is incomplete, so only the later complete check opens authority.
     expect(view([checked(1, 0, 123, null), 1], [checked(2, 123), 2])).toMatchObject({ balance: 0 });
   });
 

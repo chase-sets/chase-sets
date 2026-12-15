@@ -184,9 +184,11 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
     allocation.endedAt === null && Date.parse(allocation.expiresAt) >= Date.parse(at);
   /** Folds the usage history rows after `position` into `held`, in history order. */
   async function foldUsageAfter(target: PgQueryable, held: ScrydexUsageAuthority, position: string) {
-    const rows = await target.query<Row & { position: string }>(
-      `SELECT position::text AS position,event_id,payload,recorded_at FROM catalog_scope_sync_count_history
-      WHERE account_slot=$1 AND event_kind='usage' AND position > $2::bigint ORDER BY position`,
+    // Ordered by the bigint column, not a text alias, so 1000 folds after 999.
+    const rows = await target.query<Row & { history_position: string }>(
+      `SELECT h.position::text AS history_position,h.event_id,h.payload,h.recorded_at
+      FROM catalog_scope_sync_count_history h
+      WHERE h.account_slot=$1 AND h.event_kind='usage' AND h.position > $2::bigint ORDER BY h.position`,
       [slot, position],
     );
     return rows.rows.reduce(
@@ -202,7 +204,7 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
               : { attemptState: "unavailable", remainingCredits: null, totalCredits: null, observedAt: null },
             attemptedAt,
           ),
-          foldedThrough: row.position,
+          foldedThrough: row.history_position,
         };
       },
       { authority: held, foldedThrough: position },
