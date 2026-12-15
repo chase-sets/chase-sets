@@ -493,13 +493,13 @@ describe("Discovery category host admission", () => {
     expect(calls).toEqual([acquire]);
   });
 
-  it("admits a recovery step like a pass, and offers none when the host has none", async () => {
-    expect(
-      admittedHostPort(
-        socket(async () => {}),
-        createHostAdmission(leases().port, "worker-a"),
-      ).recover,
-    ).toBe(undefined);
+  it("admits a recovery step or a retry like a pass, and offers none when the host has none", async () => {
+    const plain = admittedHostPort(
+      socket(async () => {}),
+      createHostAdmission(leases().port, "worker-a"),
+    );
+    expect(plain.recover).toBe(undefined);
+    expect(plain.retry).toBe(undefined);
     const step = { kind: "recovery", ownerId: "o", fencingToken: 1n, step: "reset" } as const;
     let recovered = 0;
     const recovering = (acquire: () => boolean) =>
@@ -517,6 +517,32 @@ describe("Discovery category host admission", () => {
     expect(recovered).toBe(0);
     await expect(recovering(() => true).recover!("fp", live())).resolves.toEqual(step);
     expect(recovered).toBe(1);
+    const retried = {
+      kind: "retry",
+      ownerId: "o",
+      fencingToken: 2n,
+      inspected: 1,
+      applied: 1,
+      state: "resolved",
+    } as const;
+    const streams: string[] = [];
+    const retrying = (acquire: () => boolean) =>
+      admittedHostPort(
+        {
+          ...(socket(async () => {}) as object),
+          retry: async (_fingerprint: string, _signal: AbortSignal, streamId: string) => {
+            streams.push(streamId);
+            return retried;
+          },
+        } as never,
+        createHostAdmission(leases({ acquire }).port, "worker-a"),
+      );
+    await expect(retrying(() => false).retry!("fp", live(), "catalog.item-7")).resolves.toEqual({
+      kind: "contended",
+    });
+    expect(streams).toEqual([]);
+    await expect(retrying(() => true).retry!("fp", live(), "catalog.item-7")).resolves.toEqual(retried);
+    expect(streams).toEqual(["catalog.item-7"]);
   });
 
   it("gives a waiting pass for the host's other projection the next turn instead of contention", async () => {
