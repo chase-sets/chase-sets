@@ -56,7 +56,9 @@ pub enum Step {
 
 /// The incumbent's `projectionRecoveryOwned` and `syncProjectionGroup` choice for
 /// the revision this build replays. Never resets a newer revision another build
-/// serves or rebuilds; restarts an interrupted rebuild toward an older one.
+/// serves or rebuilds; restarts an interrupted rebuild toward an older one. A
+/// rebuild left `failed` is refused, as the worker's dispatcher refuses it: it
+/// needs a handback and an operator's repair.
 pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Step {
     let Ok(own) = i32::try_from(revision) else {
         return Step::Refuse;
@@ -75,7 +77,6 @@ pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Ste
         ("rebuilding", Some(_), Some(target)) if target > own => Step::Refuse,
         ("rebuilding", Some(rebuilding), Some(target)) if target == own => Step::Replay(rebuilding),
         ("rebuilding", Some(_), Some(_)) => Step::Reset,
-        ("failed", None, _) => Step::Reset,
         ("active", None, _) if recovery_required || state.revision != Some(own) => Step::Reset,
         ("active", None, _) => Step::Current,
         _ => Step::Refuse,

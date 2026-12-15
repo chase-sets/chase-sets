@@ -530,9 +530,48 @@ export function createProjectionDispatchRecovery(
   }
 }
 
+/**
+ * Recovers a natively hosted group on its host: repeats leased reset-and-replay
+ * steps until the host reports the group current or its rebuild completed, and
+ * false when another holder has the lease. Serialized with this worker's passes.
+ * While the TypeScript runner still exists, a failed native step falls back to
+ * it (`fallback`, createProjectionDispatchRecovery), which finishes a rebuild the
+ * host started, since both settle the same generation.
+ */
+export function createNativeProjectionDispatchRecovery(
+  dispatch: ProjectionDispatch,
+  options: Readonly<{
+    fallback?: (signal: AbortSignal) => Promise<boolean>;
+    onFallback?: (cause: unknown) => void;
+  }> = {},
+) {
+  if (!dispatch.recoversNatively) throw new Error("Projection host does not recover its group.");
+  return async (signal: AbortSignal): Promise<boolean> => {
+    try {
+      return await dispatch.exclusive(() => recover(signal));
+    } catch (error) {
+      if (error instanceof ProjectionDispatchBusyError || !options.fallback || signal.aborted) throw error;
+      options.onFallback?.(error);
+      return options.fallback(signal);
+    }
+  };
+  async function recover(signal: AbortSignal): Promise<boolean> {
+    for (;;) {
+      if (signal.aborted) throw new Error("Native projection group recovery stopped.");
+      const reply = await dispatch.recoverStep(signal);
+      if (reply.kind !== "recovery") {
+        if (reply.kind === "contended") return false;
+        throw new Error("Native projection group recovery step failed; handback required.");
+      }
+      if (reply.step === "current" || reply.step === "completed") return true;
+    }
+  }
+}
+
 // This pump owns no lease: the socket host acquires and releases the group. A
-// group that needs recovery is handed to `recover` (createProjectionDispatchRecovery),
-// which takes the group lease for the TypeScript reset and replay.
+// group that needs recovery is handed to `recover`: the host's own leased reset
+// and replay (createNativeProjectionDispatchRecovery), or the TypeScript one under
+// the group lease (createProjectionDispatchRecovery).
 export function startProjectionDispatchPump(
   options: Readonly<{
     dispatch: ProjectionDispatch;

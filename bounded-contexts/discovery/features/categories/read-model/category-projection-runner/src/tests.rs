@@ -42,12 +42,13 @@ fn binds_the_registered_manifest_and_checkpoint() {
         .find(|g| g["projectionName"] == REPLAY.projection)
         .unwrap();
     assert_eq!(group["resetStrategy"], "replay-only");
-    assert_eq!(group.get("projectionRevision").and_then(|r| r.as_u64()).unwrap_or(1), u64::from(REPLAY.revision));
-    #[cfg(feature = "native-postgres")]
-    {
-        use chase_sets_projection_runner::postgres::Projection;
-        assert!(<postgres::Category as Projection>::REPLAY_ONLY_RECOVERY);
-    }
+    assert_eq!(
+        group
+            .get("projectionRevision")
+            .and_then(|r| r.as_u64())
+            .unwrap_or(1),
+        u64::from(REPLAY.revision)
+    );
     let mut actual: Vec<_> = sub["eventTypes"]
         .as_array()
         .unwrap()

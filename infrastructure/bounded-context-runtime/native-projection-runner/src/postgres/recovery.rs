@@ -5,6 +5,7 @@ use crate::{
 };
 use chase_sets_bounded_context_runtime::{CheckpointRecoveryRow, load_checkpoint_recovery_state};
 use chase_sets_platform_runtime::WorkerLeaseWork;
+use std::time::Instant;
 use tokio_postgres::types::ToSql;
 
 /// What one leased recovery call did.
@@ -14,7 +15,8 @@ pub enum Recovery {
     Current,
     /// A rebuild toward this revision started and the subscription was cleared.
     Reset,
-    /// One replay pass into the rebuilding generation applied events.
+    /// Replay passes into the rebuilding generation applied events and are not
+    /// yet caught up.
     Replayed { checkpoint: i64, processed: u64 },
     /// The replay was caught up; the generation is active at this revision.
     Completed { checkpoint: i64 },
@@ -68,23 +70,33 @@ pub async fn recover_fenced<P: Projection>(
                 Ok(t) => t,
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
+            // Replay passes back to back on these sessions for half the pass
+            // deadline, leaving the rest for the last pass and the settle.
+            let started = Instant::now();
             let r = tokio::time::timeout(config.pass_timeout, async {
-                let (receipt, idle) = pass(source, &mut target, owner_id, token, active).await?;
-                let super::Receipt::Applied {
-                    checkpoint,
-                    processed,
-                } = receipt
-                else {
-                    return Err(Error::State);
-                };
-                if !idle {
-                    return Ok(Recovery::Replayed {
+                let mut total = 0u64;
+                loop {
+                    let (receipt, idle) =
+                        pass(source, &mut target, owner_id, token, active).await?;
+                    let super::Receipt::Applied {
                         checkpoint,
                         processed,
-                    });
+                    } = receipt
+                    else {
+                        return Err(Error::State);
+                    };
+                    total = total.saturating_add(processed);
+                    if idle {
+                        target.settle_rebuild().await?;
+                        return Ok(Recovery::Completed { checkpoint });
+                    }
+                    if started.elapsed() >= config.pass_timeout / 2 {
+                        return Ok(Recovery::Replayed {
+                            checkpoint,
+                            processed: total,
+                        });
+                    }
                 }
-                target.settle_rebuild().await?;
-                Ok(Recovery::Completed { checkpoint })
             })
             .await;
             match r {
@@ -140,22 +152,23 @@ async fn prepare<P: Projection>(
             .transpose()
             .map_err(|_| Error::Recovery)?;
         lease()?;
-        let recovery_required = load_checkpoint_recovery_state(config.checkpoint, async |sql, key| {
-            client
-                .query_opt(sql, &[&key])
-                .await
-                .map_err(|_| Error::Recovery)?
-                .map(|r| {
-                    Ok(CheckpointRecoveryRow {
-                        last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
-                        recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
+        let recovery_required =
+            load_checkpoint_recovery_state(config.checkpoint, async |sql, key| {
+                client
+                    .query_opt(sql, &[&key])
+                    .await
+                    .map_err(|_| Error::Recovery)?
+                    .map(|r| {
+                        Ok::<_, Error>(CheckpointRecoveryRow {
+                            last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
+                            recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
+                        })
                     })
-                })
-                .transpose()
-        })
-        .await
-        .map_err(|_| Error::Recovery)?
-        .recovery_required;
+                    .transpose()
+            })
+            .await
+            .map_err(|_| Error::Recovery)?
+            .recovery_required;
         let step = recovery::decide(
             config.revision,
             &GroupState {

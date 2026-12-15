@@ -12,6 +12,7 @@ import {
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
   createProjectionDispatchRecovery,
+  createNativeProjectionDispatchRecovery,
   startProjectionDispatchPump,
   type ProjectionPort,
   type ProjectionDispatch,
@@ -144,6 +145,7 @@ function selectedProjection(
     run: vi.fn<ProjectionPort["run"]>(async () => applied(10n)),
     probe: vi.fn<ProjectionPort["probe"]>(async () => {}),
     attest: vi.fn<ProjectionPort["attest"]>(async () => fingerprint),
+    recover: vi.fn<NonNullable<ProjectionPort["recover"]>>(async () => ({ kind: "contended" as const })),
   };
   const publish = vi.fn(async () => true);
   const dispatch = createProjectionDispatch({
@@ -366,6 +368,73 @@ describe("delegated projection wakes", () => {
     await expect(recover(new AbortController().signal)).rejects.toThrow("belongs to another revision");
     expect(f.leases.released).toBe(1);
     expect(f.projection.resetCount()).toBe(0);
+  });
+  it("recovers natively in leased steps until completed, each with a fence above every earlier one", async () => {
+    const f = selectedProjection();
+    const step = (s: "reset" | "replayed" | "completed" | "current") => async () => ({
+      kind: "recovery" as const,
+      ownerId: "native-category-" + "a".repeat(32),
+      fencingToken: ++f.state.token,
+      step: s,
+    });
+    await expect(f.dispatch.recoverStep(new AbortController().signal)).rejects.toBeInstanceOf(
+      ProjectionDispatchBusyError,
+    );
+    f.port.recover
+      .mockImplementationOnce(step("reset"))
+      .mockImplementationOnce(step("replayed"))
+      .mockImplementationOnce(step("completed"));
+    const recover = createNativeProjectionDispatchRecovery(f.dispatch);
+    expect(await recover(new AbortController().signal)).toBe(true);
+    expect(f.port.recover).toHaveBeenCalledTimes(3);
+    expect(f.port.recover).toHaveBeenCalledWith(f.fingerprint, expect.anything());
+    expect(f.port.attest).toHaveBeenCalledTimes(3);
+    expect(f.port.run).not.toHaveBeenCalled();
+    // A pass afterwards needs a fence above the recovery's.
+    const recovered = f.state.token;
+    f.port.run.mockImplementationOnce(async () => ({ ...f.applied(10n), fencingToken: recovered }));
+    await expect(f.dispatch.pass()).rejects.toThrow("handback required");
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    f.port.recover.mockImplementationOnce(step("current"));
+    expect(await recover(new AbortController().signal)).toBe(true);
+    // A step that reuses a fence, or a host attesting another build, is refused.
+    f.port.recover.mockImplementationOnce(async () => ({
+      ...(await step("reset")()),
+      fencingToken: f.state.token - 1n,
+    }));
+    await expect(recover(new AbortController().signal)).rejects.toThrow("handback required");
+    f.port.attest.mockResolvedValueOnce("fingerprint v1 build=other\n");
+    const calls = f.port.recover.mock.calls.length;
+    await expect(recover(new AbortController().signal)).rejects.toThrow("handback required");
+    expect(f.port.recover).toHaveBeenCalledTimes(calls);
+  });
+  it("reports native contention, and falls back to TypeScript only when a native step fails", async () => {
+    const f = selectedProjection();
+    const fallback = vi.fn(async () => true);
+    const onFallback = vi.fn();
+    const recover = createNativeProjectionDispatchRecovery(f.dispatch, { fallback, onFallback });
+    expect(await recover(new AbortController().signal)).toBe(false);
+    expect(fallback).not.toHaveBeenCalled();
+    f.port.recover.mockResolvedValueOnce({ kind: "failed" });
+    expect(await recover(new AbortController().signal)).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(onFallback).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("failed") }));
+    // Local admission pressure is not a failure: it never falls back.
+    let release!: () => void;
+    const held = f.dispatch.exclusive(() => new Promise<void>((resolve) => (release = resolve)));
+    await expect(recover(new AbortController().signal)).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+    release();
+    await held;
+    expect(fallback).toHaveBeenCalledTimes(1);
+    const { recover: _, ...noRecovery } = f.port;
+    const plain = createProjectionDispatch({
+      projectionGroups: [f.group],
+      binding: f.binding,
+      port: noRecovery,
+      publish: vi.fn(async () => true),
+      host: f.host,
+    });
+    expect(() => createNativeProjectionDispatchRecovery(plain)).toThrow("does not recover");
   });
   it("waits for the group lease and holds this worker's passes off while it recovers", async () => {
     const f = selectedProjection();

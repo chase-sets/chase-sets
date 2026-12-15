@@ -42,7 +42,7 @@ pub async fn recover_fenced(
     postgres::recover_fenced(Category, endpoints.into(), owner).await
 }
 
-pub(crate) struct Category;
+struct Category;
 impl Projection for Category {
     const REPLAY: Replay = REPLAY;
     // context.json: discovery-category-projection resets by replay alone.

@@ -667,8 +667,16 @@ async fn a_failed_search_bind_removes_the_category_socket() {
 async fn only_the_category_socket_admits_its_recovery_step_for_this_host() {
     let recover = Some("category.recover");
     for (frame, offered, expected) in [
-        ("category.recover fingerprint fixture\n", recover, Some(Kind::Recover)),
-        ("category.run fingerprint fixture\n", recover, Some(Kind::Run)),
+        (
+            "category.recover fingerprint fixture\n",
+            recover,
+            Some(Kind::Recover),
+        ),
+        (
+            "category.run fingerprint fixture\n",
+            recover,
+            Some(Kind::Run),
+        ),
         ("category.recover fingerprint fixture\n", None, None),
         ("category.recover fingerprint other\n", recover, None),
         ("category.recover fingerprint fixture", recover, None),
@@ -683,10 +691,18 @@ async fn only_the_category_socket_admits_its_recovery_step_for_this_host() {
                 a.write_all(frame.as_bytes()).await.unwrap();
                 a.shutdown().await.unwrap();
                 let mut response = String::new();
-                let _ = a.read_to_string(&mut response).await;
+                // An admitted request gets no reply until its flight settles.
+                if expected.is_none() {
+                    let _ = a.read_to_string(&mut response).await;
+                }
                 response
             },
-            request(b, "category.run", offered, Arc::from("fingerprint fixture\n"))
+            request(
+                b,
+                "category.run",
+                offered,
+                Arc::from("fingerprint fixture\n")
+            )
         );
         assert_eq!(dispatch.map(|(_, kind)| kind), expected, "{frame}");
         if expected.is_none() {
@@ -704,8 +720,14 @@ fn recovery_replies_name_the_owner_fence_and_step() {
             step,
         })))
     };
-    assert_eq!(step(Recovery::Current), "recovery native-category-test 7 current\n");
-    assert_eq!(step(Recovery::Reset), "recovery native-category-test 7 reset\n");
+    assert_eq!(
+        step(Recovery::Current),
+        "recovery native-category-test 7 current\n"
+    );
+    assert_eq!(
+        step(Recovery::Reset),
+        "recovery native-category-test 7 reset\n"
+    );
     assert_eq!(
         step(Recovery::Replayed {
             checkpoint: 40,
@@ -785,7 +807,10 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         stop.notify_one();
         replies
     };
-    let result = timeout(Duration::from_secs(5), async { tokio::join!(server, client) }).await;
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(server, client)
+    })
+    .await;
     std::fs::remove_file(path).unwrap();
     let (done, replies) = result.unwrap();
     assert_eq!(done, Ok(()));

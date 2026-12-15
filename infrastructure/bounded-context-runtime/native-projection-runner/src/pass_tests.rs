@@ -20,6 +20,8 @@ impl Memory {
 
     async fn pass(&mut self, size: i64) -> Result<(Receipt, bool), Error> {
         let config = fixture();
+        // The source holds events 1..=size; a page reads only those after the checkpoint.
+        let after = self.checkpoint.unwrap_or(0);
         let lease = SubscriptionCheckpointLease {
             projection: config.projection,
             source_context: config.source,
@@ -44,7 +46,7 @@ impl Memory {
             },
             async |_, _, _| Ok(Some(size.to_string())),
             async |_| {
-                Ok((1..=size)
+                Ok((after + 1..=size)
                     .map(|position| Fact {
                         id: format!("evt-{position}"),
                         stream: "stream".into(),
@@ -225,10 +227,22 @@ async fn only_a_caught_up_pass_reports_idle() {
     db.run(1).await.unwrap();
     let (applied, idle) = db.pass(1).await.unwrap();
     assert!(!idle);
-    assert_eq!(applied, Receipt::Applied { checkpoint: 1, processed: 1 });
+    assert_eq!(
+        applied,
+        Receipt::Applied {
+            checkpoint: 1,
+            processed: 1
+        }
+    );
     assert_eq!(
         db.pass(1).await,
-        Ok((Receipt::Applied { checkpoint: 1, processed: 0 }, true))
+        Ok((
+            Receipt::Applied {
+                checkpoint: 1,
+                processed: 0
+            },
+            true
+        ))
     );
 }
 
