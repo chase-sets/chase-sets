@@ -821,7 +821,7 @@ describe("seller batch postage", () => {
     expect(ledger.at(ids[3]!)).toEqual([]);
     const finished = (await postage.buy(actor, context, input)) as PostageBatch;
     expect(finished).toMatchObject({ boughtCount: 4, done: true });
-    expect(provider.charges.toSorted()).toEqual([...ids].sort());
+    expect([...provider.charges].sort()).toEqual([...ids].sort());
   });
 
   it.each([
