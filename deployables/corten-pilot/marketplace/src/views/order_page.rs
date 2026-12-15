@@ -181,6 +181,9 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
             <platform::section::PageHeader eyebrow={eyebrow} title={title} description={description} />
             <section class={(Card, Tinted)} aria-labelledby="order-counts">
                 <h2 id="order-counts" class={CardTitle}>{title}</h2>
+                if screen.may_view_history {
+                    <a href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
+                }
                 <p class={Muted}>{description}</p>
                 <dl class={Metrics}>
                     for (value, label) in &metrics {
