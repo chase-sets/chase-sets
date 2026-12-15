@@ -274,21 +274,25 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   platform?: NodeJS.Platform;
 }>;
 
+/** Fresh random pipe names: any local user can list pipes, so a name is never reused. */
+function pipeNames() {
+  const suffix = randomBytes(16).toString("hex");
+  return {
+    socket: `\\\\.\\pipe\\chase-sets-category-${suffix}`,
+    searchSocket: `\\\\.\\pipe\\chase-sets-search-${suffix}`,
+  };
+}
+
 /**
  * Where the host listens. A deployed host, and a development stack's on Linux or
  * macOS, binds Unix sockets in a private directory. A development stack's on
- * Windows binds owner-only named pipes under fresh random names; it stops when its
- * standard input closes, since Windows has no SIGTERM.
+ * Windows binds owner-only named pipes under fresh random names, new for every
+ * launch so no other user can claim a name while a restarted host is down; it
+ * stops when its standard input closes, since Windows has no SIGTERM.
  */
 async function hostEndpoints(options: DiscoveryCategoryHostOptions) {
   if (options.local && (options.platform ?? process.platform) === "win32") {
-    const suffix = randomBytes(16).toString("hex");
-    return {
-      directory: undefined,
-      socket: `\\\\.\\pipe\\chase-sets-category-${suffix}`,
-      searchSocket: `\\\\.\\pipe\\chase-sets-search-${suffix}`,
-      pipes: true,
-    };
+    return { directory: undefined, ...pipeNames(), pipes: true };
   }
   // mkdtemp creates the directory 0700 for this uid, which the host requires.
   const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
@@ -320,13 +324,24 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
-  const { directory, socket, searchSocket, pipes } = await hostEndpoints(options);
+  const { directory, pipes, ...first } = await hostEndpoints(options);
+  // The endpoints the running host serves; a pipe host gets new names at every launch.
+  let names = { socket: first.socket, searchSocket: first.searchSocket };
+  let launched = false;
   const removeDirectory = () => (directory ? rm(directory, { recursive: true, force: true }) : Promise.resolve());
-  const search = options.search && { socket: searchSocket, aliases: options.search.aliases };
-  const env = categoryHostEnvironment(socket, targets, options.environment, search, options.local);
+  const aliases = options.search?.aliases;
+  const searching = aliases !== undefined;
+  const environment = () =>
+    categoryHostEnvironment(
+      names.socket,
+      targets,
+      options.environment,
+      searching ? { socket: names.searchSocket, aliases } : undefined,
+      options.local,
+    );
   // The host binds both sockets or neither, so it is ready only once every one exists.
-  const sockets = search ? [socket, search.socket] : [socket];
   const bound = async () => {
+    const sockets = searching ? [names.socket, names.searchSocket] : [names.socket];
     for (const path of sockets) {
       if (pipes ? !(await pipeAnswers(path)) : !(await stat(path).catch(() => undefined))?.isSocket()) return false;
     }
@@ -348,9 +363,11 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   processEvents.once("exit", onProcessExit);
 
   const run = () => {
+    if (pipes && launched) names = pipeNames();
+    launched = true;
     // A pipe host drains and exits once its standard input closes.
     const current = launch(binary, [], {
-      env,
+      env: environment(),
       stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
       windowsHide: true,
     });
@@ -374,7 +391,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       failures += 1;
       restarts += 1;
       // Only this child could have bound here, and it has exited. A pipe left with it.
-      if (!pipes) for (const path of sockets) await unlink(path).catch(() => {});
+      if (!pipes) for (const path of [names.socket, names.searchSocket]) await unlink(path).catch(() => {});
       const delay = restartDelay();
       options.logger.error("Discovery category host exited; restarting.", {
         type: "discovery-category-host.exited",
@@ -443,14 +460,21 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
 
   return {
     build,
-    socket,
+    /** The running host's category socket; a pipe host's changes when it restarts. */
+    get socket() {
+      return names.socket;
+    },
     /** A development stack's own build (see loadDiscoveryLocalHost); never true for a deployed worker. */
     development: options.local !== undefined,
     /** The search socket and the setting its passes attest, when selected. */
-    search: search && {
-      socket: search.socket,
-      setting: (search.aliases ? "aliases=on" : "aliases=off") as HostSetting,
-    },
+    search: searching
+      ? {
+          get socket() {
+            return names.searchSocket;
+          },
+          setting: (aliases ? "aliases=on" : "aliases=off") as HostSetting,
+        }
+      : undefined,
     databases: {
       catalog: targets.catalog.database,
       discovery: targets.discovery.database,
@@ -583,7 +607,13 @@ export function createDiscoveryCategoryDispatch(
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_CATEGORY_PROJECTION_BINDING,
-    port: admittedHostPort(timedHostPort(createCategoryProjectionSocket(input.host.socket), observe), input.admission),
+    port: admittedHostPort(
+      timedHostPort(
+        createCategoryProjectionSocket(() => input.host.socket),
+        observe,
+      ),
+      input.admission,
+    ),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
     leaseHeld: discoveryCategoryLeaseHeld(input.control),
@@ -611,7 +641,13 @@ export function createDiscoverySearchDispatch(
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_SEARCH_PROJECTION_BINDING,
-    port: admittedHostPort(timedHostPort(createProjectionSocket(search.socket, "search"), observe), input.admission),
+    port: admittedHostPort(
+      timedHostPort(
+        createProjectionSocket(() => search.socket, "search"),
+        observe,
+      ),
+      input.admission,
+    ),
     publish: createProjectionReceiptPublisher(input.control),
     host: {
       build: input.host.build,

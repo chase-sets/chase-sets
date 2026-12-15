@@ -260,8 +260,10 @@ impl Accept for pipe::PipeListener {
 const NEWLINE_FRAMES: bool = cfg!(windows);
 
 /// Reads one frame of at most `limit` bytes plus one: to EOF, or with
-/// `newline` to the end of the read that delivers the first newline, so bytes
-/// sent with the line still make the frame refuse.
+/// `newline` to the end of the read that delivers the first newline. Bytes
+/// that arrive in that read still make the frame refuse; bytes written after it
+/// are never read. Only this user can open the pipe, and the worker writes each
+/// frame in one write.
 async fn read_frame<S: AsyncRead + Unpin>(
     stream: &mut S,
     limit: usize,

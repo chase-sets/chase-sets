@@ -57,6 +57,17 @@ describe("native projection transport", () => {
     } finally {
       connect.mockRestore();
     }
+    // A port may name its endpoint at each connection.
+    const live = socket("category", "/private/first.sock");
+    try {
+      let current = "/private/first.sock";
+      const port = createCategoryProjectionSocket(() => current);
+      current = "/private/second.sock";
+      void port.probe("live", new AbortController().signal).catch(() => {});
+      expect(live.connect).toHaveBeenLastCalledWith({ path: "/private/second.sock", allowHalfOpen: true });
+    } finally {
+      live.connect.mockRestore();
+    }
     // A Unix socket still sends its frame and EOF.
     const unix = socket("search");
     try {

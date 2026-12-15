@@ -254,17 +254,18 @@ function parseRetry(frame: string, projection: HostProjection): RetryReply {
   };
 }
 
-export function createCategoryProjectionSocket(path: string): ProjectionPort {
+export function createCategoryProjectionSocket(path: string | (() => string)): ProjectionPort {
   return createProjectionSocket(path, "category");
 }
 
 /** A client for one projection's socket on the native host; it sends only that projection's run verb. */
-export function createProjectionSocket(path: string, projection: HostProjection): ProjectionPort {
+/** `path` may name the endpoint at each connection: a restarted Windows development host listens on new pipes. */
+export function createProjectionSocket(path: string | (() => string), projection: HostProjection): ProjectionPort {
+  const endpoint = typeof path === "function" ? path : () => path;
   const run = `${projection}.run` as const;
   const recover = `${projection}.recover` as const;
   const rebuild = `${projection}.rebuild` as const;
   const retry = `${projection}.retry` as const;
-  const pipe = path.startsWith("\\\\.\\pipe\\");
   let busy = false;
   const request = async (
     verb:
@@ -282,7 +283,9 @@ export function createProjectionSocket(path: string, projection: HostProjection)
     busy = true;
     try {
       return await new Promise<string>((resolve, reject) => {
-        const socket = net.createConnection({ path, allowHalfOpen: true });
+        const target = endpoint();
+        const pipe = target.startsWith("\\\\.\\pipe\\");
+        const socket = net.createConnection({ path: target, allowHalfOpen: true });
         let frame = "";
         const fail = () => {
           socket.destroy();

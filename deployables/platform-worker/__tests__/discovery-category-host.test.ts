@@ -1209,16 +1209,29 @@ describe("Discovery category host supervisor", () => {
     // Nothing answers on these names, so the host is not ready.
     await expect(host.waitForSocket(300)).resolves.toBe(false);
 
+    // A restarted host listens on new names, so none outlives the host that bound it,
+    // and the worker's view follows.
+    const before = { category: host.socket, search: host.search!.socket };
+    children[0]!.exit(1);
+    await waitFor(() => children.length === 2, 5_000);
+    expect(host.socket).not.toBe(before.category);
+    expect(host.search!.socket).not.toBe(before.search);
+    expect(children[1]!.env).toMatchObject({
+      DISCOVERY_CATEGORY_SOCKET: host.socket,
+      DISCOVERY_SEARCH_SOCKET: host.search!.socket,
+    });
+    expect(pipe.exec(host.search!.socket)?.[2]).toBe(pipe.exec(host.socket)?.[2]);
+
     const stopping = host.stop();
-    expect(ended).toEqual([0]);
-    expect(children[0]!.signals).toEqual([]);
-    children[0]!.exit(0);
+    expect(ended).toEqual([1]);
+    expect(children[1]!.signals).toEqual([]);
+    children[1]!.exit(0);
     await expect(stopping).resolves.toBe(true);
     // Every start names new pipes.
     const again = await start();
     expect(again.socket).not.toBe(host.socket);
     const stoppingAgain = again.stop();
-    children[1]!.exit(0);
+    children[2]!.exit(0);
     await expect(stoppingAgain).resolves.toBe(true);
   });
 
@@ -1804,11 +1817,12 @@ describe("platform-worker category host wiring", () => {
       /\s+/gu,
       " ",
     );
+    // Each port names the host's current endpoint at every connection.
     expect(host).toContain(
-      "port: admittedHostPort(timedHostPort(createCategoryProjectionSocket(input.host.socket), observe), input.admission),",
+      "port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      'port: admittedHostPort(timedHostPort(createProjectionSocket(search.socket, "search"), observe), input.admission),',
+      'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
     );
     expect(host).toContain(
       "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(input.local ? { local: input.local } : {}), };",
