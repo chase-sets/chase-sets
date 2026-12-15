@@ -923,6 +923,15 @@ function applyKedaManagedPostgresCaStepInsertions(record) {
   return applyStepInsertions(record, reviewedKedaManagedPostgresCaStepInsertions);
 }
 
+// The preview deploy verifies the native Discovery host right after the release; no grant moves to the new step.
+const reviewedPreviewNativeHostStepInsertions = [
+  { file: ".github/workflows/platform-pr.yml", jobId: "preview-deploy-smoke", position: 15 },
+];
+
+function applyPreviewNativeHostStepInsertions(record) {
+  return applyStepInsertions(record, reviewedPreviewNativeHostStepInsertions);
+}
+
 function applyStepInsertions(record, insertions) {
   return insertions.reduce((current, insertion) => {
     if (current.file !== insertion.file || current.jobId !== insertion.jobId) return current;
@@ -1382,7 +1391,8 @@ describe("managed Postgres authority source generator", () => {
         .concat(postgresConvergencePreflightDelta)
         .concat(discoveryImagePublisherDelta)
         .map(applyKedaManagedPostgresCaStepInsertions)
-        .concat(discoveryCategoryDecodeCensusDelta),
+        .concat(discoveryCategoryDecodeCensusDelta)
+        .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
