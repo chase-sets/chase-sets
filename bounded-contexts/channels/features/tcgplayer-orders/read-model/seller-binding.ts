@@ -24,25 +24,28 @@ export const tcgplayerSellerBindingSchema = `CREATE TABLE IF NOT EXISTS channel_
 export const tcgplayerSellerAccountSchema = `CREATE TABLE IF NOT EXISTS channel_tcgplayer_seller_binding_accounts (
     account_id text PRIMARY KEY, closed_at timestamptz
   )`;
-// Connections a seller can still resume (anything not disconnected) keep the seller their
-// history import confirmed, so a paused connection bound to one seller cannot resume as another.
-// Only terminal connections lose the scan's copy here. Pods from the previous release still
-// read and write that copy on resumable connections during the rollout; this release never
-// reads it. Disconnect and closure clear it, and a follow-up migration repeats this backfill
-// and clears the rest once the previous release has drained. Both statements are idempotent.
+// Connections a seller can still resume keep the seller their history import confirmed, so a
+// paused connection bound to one seller cannot resume as another. The connection status comes
+// from channel_connections, the row the history claim checks. A missing row is not evidence of
+// disconnection (the projection can lag or be rebuilt), so only an explicitly disconnected
+// connection is left unbound and loses the scan's copy here. Pods from the previous release
+// still read and write that copy on resumable connections during the rollout; this release
+// never reads it. Disconnect and closure clear it, and a follow-up migration repeats this
+// backfill and clears the rest once the previous release has drained. Both statements are
+// idempotent.
 export const tcgplayerSellerBindingBackfill = [
   `INSERT INTO channel_tcgplayer_seller_bindings (connection_id,account_id,seller_digest,bound_at)
   SELECT s.connection_id,s.account_id,s.seller,s.last_attempt FROM channel_order_history_scans s
   WHERE s.seller ~ '^[0-9a-f]{64}$'
-    AND EXISTS (SELECT 1 FROM channels_connection_facts c
-      WHERE c.connection_id=s.connection_id AND c.account_id=s.account_id AND c.status<>'disconnected')
+    AND NOT EXISTS (SELECT 1 FROM channel_connections c
+      WHERE c.connection_id=s.connection_id AND c.status='disconnected')
     AND NOT EXISTS (SELECT 1 FROM channel_tcgplayer_seller_binding_accounts a
       WHERE a.account_id=s.account_id AND a.closed_at IS NOT NULL)
   ON CONFLICT (connection_id) DO NOTHING`,
   `UPDATE channel_order_history_scans s SET seller=NULL
   WHERE s.seller IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM channels_connection_facts c
-      WHERE c.connection_id=s.connection_id AND c.account_id=s.account_id AND c.status<>'disconnected')`,
+    AND EXISTS (SELECT 1 FROM channel_connections c
+      WHERE c.connection_id=s.connection_id AND c.status='disconnected')`,
 ] as const;
 
 /**

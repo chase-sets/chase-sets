@@ -88,6 +88,16 @@ describeDb("seller market evidence admission", () => {
       )
     ).rows;
   }
+  /** Sets the status the history claim and the seller binding backfill read. */
+  async function connectionStatus(connectionId: string, accountId: string, status: string) {
+    await h.db.query(
+      `INSERT INTO channel_connections
+         (connection_id,account_id,provider_key,environment,status,created_at,created_at_instant,projection_updated_at,last_stream_version)
+       VALUES ($1,$2,'tcgplayer','production',$3,'2026-12-01T00:00:00.000Z','2026-12-01T00:00:00Z',now(),1)
+       ON CONFLICT (connection_id) DO UPDATE SET status=EXCLUDED.status`,
+      [connectionId, accountId, status],
+    );
+  }
   async function scanSellers() {
     return (
       await h.db.query<{ connection_id: string; seller: string | null }>(
@@ -342,14 +352,9 @@ describeDb("seller market evidence admission", () => {
     expect(await scanSellers()).toEqual([{ connection_id: target.connectionId, seller: null }]);
     // Scans an earlier release wrote: a paused connection, a disconnected one, and a closed account's.
     await h.db.query("DELETE FROM channel_tcgplayer_seller_bindings");
-    await h.db.query(
-      `INSERT INTO channels_connection_facts (connection_id,account_id,provider_key,environment,status,updated_at,connection_stream_version)
-       VALUES ($1,$2,'tcgplayer','production','paused',now(),1),
-              ('connection_disconnected',$2,'tcgplayer','production','disconnected',now(),1),
-              ('connection_closed','acc_closed','tcgplayer','production','active',now(),1)
-       ON CONFLICT (connection_id) DO UPDATE SET status=EXCLUDED.status`,
-      [target.connectionId, target.accountId],
-    );
+    await connectionStatus(target.connectionId, target.accountId, "paused");
+    await connectionStatus("connection_disconnected", target.accountId, "disconnected");
+    await connectionStatus("connection_closed", "acc_closed", "active");
     await h.db.query(
       `INSERT INTO channel_order_history_scans (connection_id,account_id,scan_id,seller,status,due_at,last_attempt)
        VALUES ('connection_disconnected',$1,gen_random_uuid(),$2,'sampled',now(),now()),
@@ -375,9 +380,7 @@ describeDb("seller market evidence admission", () => {
       { connection_id: target.connectionId, seller: sellerDigest },
     ]);
     // Resumed, the connection still answers only for the seller it was bound to.
-    await h.db.query("UPDATE channels_connection_facts SET status='active' WHERE connection_id=$1", [
-      target.connectionId,
-    ]);
+    await connectionStatus(target.connectionId, target.accountId, "active");
     await historyPage(otherSellerDigest, minutes(10));
     expect(
       (await h.db.query("SELECT status FROM channel_order_history_scans WHERE connection_id=$1", [target.connectionId]))
@@ -387,6 +390,38 @@ describeDb("seller market evidence admission", () => {
     expect((await ingest(evidenceSubmission(request, { seller: otherSellerDigest }))).status).toBe(403);
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
     expect(await binding()).toEqual([{ seller_digest: sellerDigest, mismatched: false }]);
+  });
+
+  it("binds a resumable connection whose connection facts have not caught up, and keeps its seller", async () => {
+    await historyPage(sellerDigest, minutes(-1));
+    // An earlier release left the seller only on the scan.
+    await h.db.query("DELETE FROM channel_tcgplayer_seller_bindings");
+    await h.db.query("UPDATE channel_order_history_scans SET seller=$2 WHERE connection_id=$1", [
+      target.connectionId,
+      sellerDigest,
+    ]);
+    // The connection is active where the history claim checks it, but its facts row lags behind.
+    await connectionStatus(target.connectionId, target.accountId, "active");
+    const [lagging] = (
+      await h.db.query<{ row: unknown }>(
+        "SELECT row_to_json(f) AS row FROM channels_connection_facts f WHERE connection_id=$1",
+        [target.connectionId],
+      )
+    ).rows;
+    await h.db.query("DELETE FROM channels_connection_facts WHERE connection_id=$1", [target.connectionId]);
+    for (const statement of tcgplayerSellerBindingBackfill) await h.db.query(statement);
+    if (lagging)
+      await h.db.query(
+        "INSERT INTO channels_connection_facts SELECT * FROM json_populate_record(NULL::channels_connection_facts, $1)",
+        [lagging.row],
+      );
+    // The follow-up rerun after the facts catch up changes nothing.
+    for (const statement of tcgplayerSellerBindingBackfill) await h.db.query(statement);
+    expect(await binding()).toEqual([{ seller_digest: sellerDigest, mismatched: false }]);
+    expect(await scanSellers()).toEqual([{ connection_id: target.connectionId, seller: sellerDigest }]);
+    const request = await issue();
+    expect((await ingest(evidenceSubmission(request, { seller: otherSellerDigest }))).status).toBe(403);
+    expect((await ingest(evidenceSubmission(request))).status).toBe(202);
   });
 
   it("sweeps requests a week after they expire", async () => {
