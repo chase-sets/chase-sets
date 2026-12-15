@@ -23,10 +23,14 @@ export const session = (expectedRevision: number, value = "synthetic-operator-co
   browserExpiresAt: null,
 });
 
+export function operatorSessionDatabaseUrls(suffix: string) {
+  return createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], suffix);
+}
+
 export function useOperatorSessionDatabase(suffix: string) {
   let pools: Readonly<Record<"catalog", PgTransactionalPool>>;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], suffix);
+    const urls = operatorSessionDatabaseUrls(suffix);
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
   });

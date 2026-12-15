@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { adoptSamePoolClient, samePoolReentryGuardActive } from "./same-pool-reentry-guard";
 import { assertSqlIdentifier } from "./sql-identifier";
 import { withPgTransaction, type PgPoolClient, type PgQueryable, type PgTransactionalPool } from "./types";
 
@@ -247,7 +248,7 @@ async function hold<T>(
       }) as PgQueryable["query"],
       async connect(): Promise<PgPoolClient> {
         const client = await pool.connect();
-        return {
+        const adapter: PgPoolClient = {
           release: (error?: unknown) => client.release(error),
           query: (async (sql: string, values?: readonly unknown[]) => {
             // Fencing just before COMMIT keeps BEGIN's isolation settings first and leaves no window between the
@@ -256,6 +257,8 @@ async function hold<T>(
             return client.query(sql, values);
           }) as PgQueryable["query"],
         };
+        if (samePoolReentryGuardActive) adoptSamePoolClient(adapter, client);
+        return adapter;
       },
       ...(pool.idleInTransactionSessionTimeoutMillis === undefined
         ? {}

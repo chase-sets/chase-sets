@@ -385,23 +385,19 @@ export function createSourceObservationRuntime(
         notificationWaiterPool: live ? deps.notificationWaiterPool : undefined,
       },
     );
-  const integrationJobStore = integrationJobStoreIn(deps.db, true);
-  const catalogSyncRunStore = createPostgresDurableJobStore<
-    CatalogSyncRunPayload,
-    CatalogSyncRunFanoutProgress,
-    CatalogSyncRunFanoutResult
-  >(
-    deps.db,
-    {
-      jobsTable: "catalog_source_observation_integration_durable_jobs",
-      eventsTable: "catalog_source_observation_integration_job_events",
-      notifyChannel: "catalog_source_observation_durable_job_events",
-    },
-    {
-      eventSnapshot: toCatalogSyncRunFanoutEventSnapshot,
-      notificationWaiterPool: deps.notificationWaiterPool,
-    },
-  );
+  const catalogSyncRunStoreIn = (db: PgQueryable) =>
+    createPostgresDurableJobStore<CatalogSyncRunPayload, CatalogSyncRunFanoutProgress, CatalogSyncRunFanoutResult>(
+      db,
+      {
+        jobsTable: "catalog_source_observation_integration_durable_jobs",
+        eventsTable: "catalog_source_observation_integration_job_events",
+        notifyChannel: "catalog_source_observation_durable_job_events",
+      },
+      {
+        eventSnapshot: toCatalogSyncRunFanoutEventSnapshot,
+        notificationWaiterPool: deps.notificationWaiterPool,
+      },
+    );
   const integrationWorkUnitStore = createPostgresDurableJobWorkUnitStore<
     SourceObservationIntegrationJobPayload,
     BulkSourceObservationProgress,
@@ -468,18 +464,10 @@ export function createSourceObservationRuntime(
     providerAdapterRegistry,
     mergeCandidates,
   });
-  const scopeSyncState = createCatalogScopeSyncStateRuntime({
-    deps,
-    profileVersions,
-    rolloutControlPolicy,
-    providerAdapterRegistry,
-    integrationJobStore,
-    catalogSyncRunStore,
-  });
-  const setNames =
-    deps.extensionObservationPool &&
+  const setNamesIn = (pool?: PgTransactionalPool) =>
+    pool &&
     createSetNameRequestRuntime({
-      pool: deps.extensionObservationPool,
+      pool,
       storeIn: integrationJobStoreIn,
       recheck: createCatalogSetNameRequestRecheck(async (db, job) => {
         const unit = job.payload.scope.ingestionUnitKey;
@@ -515,23 +503,48 @@ export function createSourceObservationRuntime(
         );
       }),
     });
-  const integrationJobs = createSourceObservationIntegrationJobRuntime({
-    deps,
-    profileVersions,
-    rolloutControlPolicy,
-    integrationJobStore,
-    integrationWorkUnitStore,
-    promotionReapply,
-    scopeSyncState,
-    providerImport,
-    setNames,
-  });
+  function scopeJobsIn(db: PgQueryable, extensionPool?: PgTransactionalPool) {
+    const scoped = { ...deps, db };
+    const integrationJobStore = integrationJobStoreIn(db, db === deps.db);
+    const catalogSyncRunStore = catalogSyncRunStoreIn(db);
+    const scopeSyncState = createCatalogScopeSyncStateRuntime({
+      deps: scoped,
+      profileVersions,
+      rolloutControlPolicy,
+      providerAdapterRegistry,
+      integrationJobStore,
+      catalogSyncRunStore,
+    });
+    const setNames = setNamesIn(extensionPool);
+    const integrationJobs = createSourceObservationIntegrationJobRuntime({
+      deps: scoped,
+      profileVersions,
+      rolloutControlPolicy,
+      integrationJobStore,
+      integrationWorkUnitStore,
+      promotionReapply,
+      scopeSyncState,
+      providerImport,
+      setNames,
+    });
+    return {
+      integrationJobStore,
+      catalogSyncRunStore,
+      scopeSyncState,
+      setNames,
+      integrationJobs,
+      enqueueIntegrationJob: integrationJobs.enqueueIntegrationJob,
+      enqueueSetNames: integrationJobs.enqueueSetNames,
+    };
+  }
+  const jobs = scopeJobsIn(deps.db, deps.extensionObservationPool);
+  const { integrationJobStore, scopeSyncState, setNames, integrationJobs } = jobs;
   const catalogSyncRuns = createCatalogSyncRunFanoutRuntime({
-    catalogSyncRunStore,
-    scopeSyncState,
-    enqueueIntegrationJob: integrationJobs.enqueueIntegrationJob,
-    enqueueSetNames: integrationJobs.enqueueSetNames,
-    browserFanoutPool: deps.extensionObservationPool,
+    ...jobs,
+    browserFanout: deps.extensionObservationPool && {
+      pool: deps.extensionObservationPool,
+      bind: (fenced) => scopeJobsIn(fenced, fenced),
+    },
   });
   const mergeCandidateBulkJobs = createSourceObservationMergeCandidateBulkJobRuntime({
     deps,
