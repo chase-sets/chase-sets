@@ -15,15 +15,34 @@ const origins = {
 } as const;
 type Endpoint = keyof typeof origins;
 type Origin = (typeof origins)[Endpoint];
+const providerOrigins: Record<Origin, string> = {
+  account: "https://sp-api.tcgplayer.com",
+  orders: "https://order-management-api.tcgplayer.com",
+  store: "https://store.tcgplayer.com",
+  marketSearch: "https://mp-search-api.tcgplayer.com",
+  marketSales: "https://mpapi.tcgplayer.com",
+};
+
+function matchesOrigin(endpoint: Endpoint, request: Request, storeStandIn?: string) {
+  const url = new URL(request.url);
+  const group = origins[endpoint];
+  // Only the explicitly registered loopback portal can stand in for the store.
+  return (
+    (url.protocol === "https:" && url.origin === providerOrigins[group]) ||
+    (group === "store" && url.protocol === "http:" && url.hostname === "127.0.0.1" && url.origin === storeStandIn)
+  );
+}
+
 export type ProviderRequest = (req: Request) => Promise<Response>;
 const interval = 10_000;
 const maxCooldown = 3_600_000;
 export class ProviderCoolingDown extends Error {}
+type Cooldown = { due: number; setAt?: number };
 type Timing = {
   next: number;
   served: Partial<Record<Lane, number>>;
-  retry: Partial<Record<Endpoint, { failures: number; due: number }>>;
-  limited?: Partial<Record<Origin, number>>;
+  retry: Partial<Record<Endpoint, Cooldown & { failures: number }>>;
+  limited?: Partial<Record<Origin, Cooldown>>;
 };
 type Job = {
   lane: Lane;
@@ -37,10 +56,22 @@ type Job = {
 };
 type Ports = {
   indexedDB: IDBFactory;
+  storeStandIn?: string;
   request?: ProviderRequest;
   now(): number;
   wait(ms: number, signal: AbortSignal): Promise<void>;
 };
+
+function heal(cooldown: Cooldown, now: number) {
+  if (!Number.isSafeInteger(cooldown.due) || (cooldown.setAt !== undefined && !Number.isSafeInteger(cooldown.setAt)))
+    throw new Error("provider-budget-unavailable");
+  // Replay at most the original wait, not the distance the wall clock moved.
+  if (cooldown.setAt !== undefined && cooldown.setAt > now) {
+    cooldown.due -= cooldown.setAt - now;
+    cooldown.setAt = now;
+  }
+  cooldown.due = Math.min(cooldown.due, now + maxCooldown);
+}
 
 function timing(raw: unknown, now: number): Timing {
   if (raw === undefined) return { next: 0, served: {}, retry: {} };
@@ -49,25 +80,27 @@ function timing(raw: unknown, now: number): Timing {
     !Number.isSafeInteger(state.next) ||
     !state.served ||
     !state.retry ||
-    !Object.values(state.limited ?? {}).every(Number.isSafeInteger) ||
     !Object.values(state.served).every(Number.isSafeInteger) ||
-    !Object.values(state.retry).every(
-      ({ due, failures }) => Number.isSafeInteger(due) && Number.isSafeInteger(failures),
-    )
+    !Object.values(state.retry).every(({ failures }) => Number.isSafeInteger(failures))
   )
     throw new Error("provider-budget-unavailable");
   // A clock rollback must not wedge the scheduler. Still wait one interval.
   if (state.next > now + interval) state.next = now + interval;
-  for (const retry of Object.values(state.retry)) retry.due = Math.min(retry.due, now + maxCooldown);
+  for (const retry of Object.values(state.retry)) heal(retry, now);
   if (state.limited)
-    for (const origin of Object.keys(state.limited) as Origin[])
-      state.limited[origin] = Math.min(state.limited[origin]!, now + maxCooldown);
+    for (const origin of Object.keys(state.limited) as Origin[]) {
+      // Earlier extension versions stored only the absolute origin deadline.
+      const old: number | Cooldown = state.limited[origin]!;
+      const cooldown = typeof old === "number" ? { due: old } : old;
+      heal(cooldown, now);
+      state.limited[origin] = cooldown;
+    }
   for (const lane of Object.keys(state.served) as Lane[]) if (state.served[lane]! > now) delete state.served[lane];
   return state;
 }
 
 function available(state: Timing, endpoint: Endpoint, now: number) {
-  return Math.max(state.retry[endpoint]?.due ?? 0, state.limited?.[origins[endpoint]] ?? 0) <= now;
+  return Math.max(state.retry[endpoint]?.due ?? 0, state.limited?.[origins[endpoint]]?.due ?? 0) <= now;
 }
 
 function rank(job: Job, now: number) {
@@ -127,11 +160,16 @@ export function createProviderBudget(ports: Ports) {
         let value: unknown;
         let failed = true;
         let granted = true;
+        let wrongOrigin = false;
         try {
           value = await job.send(async (req) => {
             if (!granted || !ports.request) throw new Error("provider-slot-refused");
             granted = false;
             job.signal.throwIfAborted();
+            if (!matchesOrigin(job.endpoint, req, ports.storeStandIn)) {
+              wrongOrigin = true;
+              throw new Error("provider-origin-refused");
+            }
             return ports.request(req);
           });
           failed = value instanceof Response && !value.ok && value.status !== 404;
@@ -139,17 +177,19 @@ export function createProviderBudget(ports: Ports) {
           granted = false;
           await change(id, (state, now) => {
             const previous = state.retry[job.endpoint];
-            if (failed && job.signal.aborted) return { result: undefined };
+            if (wrongOrigin || (failed && job.signal.aborted)) return { result: undefined };
             if (failed) {
               const failures = Math.min(8, (previous?.failures ?? 0) + 1);
               const delay = Math.min(maxCooldown, 30_000 * 2 ** (failures - 1));
               const retryAt = retryAfter(value, now);
-              const due = Math.max(previous?.due ?? 0, now + delay, retryAt);
-              state.retry[job.endpoint] = { failures, due };
+              const due = Math.max(now + delay, retryAt);
+              const cooldown = previous && previous.due > due ? previous : { due, setAt: now };
+              state.retry[job.endpoint] = { ...cooldown, failures };
               if ((value instanceof Response && value.status === 429) || retryAt > now) {
                 const origin = origins[job.endpoint];
                 state.limited ??= {};
-                state.limited[origin] = Math.max(state.limited[origin] ?? 0, due);
+                if ((state.limited[origin]?.due ?? 0) < cooldown.due)
+                  state.limited[origin] = { due: cooldown.due, setAt: cooldown.setAt };
               }
             } else if (previous && previous.due <= now) {
               delete state.retry[job.endpoint];
@@ -182,7 +222,8 @@ export function createProviderBudget(ports: Ports) {
             if (old.limited) {
               next.limited ??= {};
               for (const origin of Object.keys(old.limited) as Origin[])
-                next.limited[origin] = Math.max(next.limited[origin] ?? 0, old.limited[origin]!);
+                if ((next.limited[origin]?.due ?? 0) < old.limited[origin]!.due)
+                  next.limited[origin] = old.limited[origin];
             }
             for (const lane of Object.keys(old.served) as Lane[])
               next.served[lane] = Math.max(next.served[lane] ?? 0, old.served[lane]!);

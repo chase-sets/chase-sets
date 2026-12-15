@@ -78,6 +78,7 @@ type Ports = Readonly<{
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
   platformOrigin: string;
+  storeStandIn?: string;
   request(request: Request): Promise<Response>;
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
@@ -85,10 +86,13 @@ type Ports = Readonly<{
 
 export function createConnectorOperationCoordinator(transport: Ports) {
   // Handing the ordinary request port to a reader must never bypass a slot.
+  let wiringError: Error | undefined;
   const ports: Ports = {
     ...transport,
     request: async (req) => {
-      if (new URL(req.url).origin !== transport.platformOrigin) throw new OperationProtocolError("stale-fence");
+      if (new URL(req.url).origin !== transport.platformOrigin)
+        wiringError ??= new Error("unbudgeted-provider-request");
+      if (wiringError) throw wiringError;
       return transport.request(req);
     },
   };
@@ -154,6 +158,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       }));
   const budget = createProviderBudget({
     indexedDB: ports.indexedDB,
+    storeStandIn: ports.storeStandIn,
     now: () => ports.clock.now(),
     wait,
     request: transport.request,
@@ -998,6 +1003,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         dispatched = unit(state, reservation).members.filter((member) =>
           members.some((original) => original.operationId === member.operationId),
         );
+        if (wiringError) throw wiringError;
         assertTotalResult(result, dispatched);
         if (executor.unit === "reservation" && !result.runSettlement) refuse();
         if (signal.aborted) throw new OperationProtocolError("incomplete-authority");
@@ -1279,5 +1285,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       };
     }
   }
-  return { coordinate };
+  return {
+    async coordinate(input: CoordinatorInput) {
+      // Network readers may deliberately absorb transport failures. A wiring
+      // bug must instead fail this coordinator and never report a false result.
+      if (wiringError) throw wiringError;
+      const result = await coordinate(input);
+      if (wiringError) throw wiringError;
+      return result;
+    },
+  };
 }

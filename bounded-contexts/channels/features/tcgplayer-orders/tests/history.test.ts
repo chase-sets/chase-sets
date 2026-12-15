@@ -166,7 +166,7 @@ describe("paired history reads", () => {
         expect(state).toEqual({
           next: f.now() + 10_000,
           served: { history: f.now() },
-          retry: { [endpoint]: { failures: 1, due: f.now() + 30_000 } },
+          retry: { [endpoint]: { failures: 1, due: f.now() + 30_000, setAt: f.now() } },
         });
       } finally {
         timeout.mockRestore();
