@@ -797,7 +797,7 @@ export const HOST_UNANSWERED_PASS_MS = 90_000;
 const HOST_ADMISSION_RENEW_MS = 10_000;
 const HOST_ADMISSION_RETRY_MS = 2_000;
 /**
- * The longest a pass waits for this worker's pass of the host's other projection.
+ * The longest a pass waits for this worker's pass of another of the host's projections.
  * That pass ends within the host's 75 s envelope; waiting no longer leaves the
  * waiter's own reads and pass (envelope plus I/O) inside the dispatcher's 165 s limit.
  */
@@ -850,7 +850,7 @@ export function createHostAdmission(
     renewIntervalMs?: number;
     unansweredMs?: number;
     retryMs?: number;
-    /** How long a pass waits for the host's other projection's pass to end. */
+    /** How long a pass waits for another of the host's projections' pass to end. */
     turnWaitMs?: number;
     /** Whether another owner's start is waiting; passes yield while it is. */
     startWaiting?: () => Promise<boolean>;
@@ -920,6 +920,8 @@ export function createHostAdmission(
         serial(async (): Promise<Attempt> => {
           if (signal.aborted) return false;
           // Another projection's pass in this worker: take the next turn once it ends.
+          // When two wait on it, the first to retry is admitted and the other
+          // reports contention; its dispatcher retries on its next pass.
           if (busy === "pass" && localPassEnded) return { after: localPassEnded.promise };
           if (busy !== "idle") return false;
           // A probe that cannot answer does not hold passes back.
@@ -1222,6 +1224,26 @@ export async function startDiscoveryCategoryNative(
     return { state: "off" };
   }
   const admission = startup.admission;
+  // A deployed worker whose Collections binding alone is refused keeps category
+  // and search native, without the picker; its group stays on TypeScript.
+  let picker = input.picker === true;
+  if (picker && !input.local) {
+    const accepted = (withPicker: boolean) => {
+      try {
+        categoryHostTargets(input.urls, withPicker);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (!accepted(true) && accepted(false)) {
+      picker = false;
+      input.logger.error("Discovery picker binding refused at boot; the TypeScript runner keeps the group.", {
+        type: "discovery-picker-host.boot_refused",
+        stage: "host",
+      });
+    }
+  }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
   let stage: "host" | "dispatcher" | "ready" | "search" | "picker" = "host";
@@ -1229,7 +1251,7 @@ export async function startDiscoveryCategoryNative(
     const launch = {
       ...input.launch,
       ...(input.search ? { search: input.search } : {}),
-      ...(input.picker ? { picker: true } : {}),
+      ...(picker ? { picker: true } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });
@@ -1276,7 +1298,7 @@ export async function startDiscoveryCategoryNative(
           }),
         )
       : undefined;
-    const pickerDispatch = input.picker
+    const pickerDispatch = picker
       ? optional("picker", () =>
           createDiscoveryPickerDispatch({
             projectionGroups: input.projectionGroups,
