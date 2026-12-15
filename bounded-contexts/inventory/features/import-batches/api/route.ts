@@ -8,6 +8,7 @@ import {
   type InventoryImportBatchJob,
 } from "./runtime";
 import type { ImportCsvRow } from "../domain/csv";
+import { EbayImportConflict } from "../domain/ebay-import-conflicts";
 import { listInventoryImportSourceProfiles, type InventoryImportSourceKey } from "../domain/import-source-profiles";
 import type { InventoryImportQuantityMode } from "../domain/import-source-adapters";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
@@ -234,6 +235,22 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
         202,
       );
     } catch (error) {
+      if (error instanceof EbayImportConflict) {
+        const conflict = error.conflict;
+        const message =
+          conflict.kind === "quantity"
+            ? t("inventory.features.importBatches.api.route.ebay.quantity", { row: conflict.row })
+            : conflict.kind === "slab"
+              ? t("inventory.features.importBatches.api.route.ebay.slab", {
+                  first: conflict.first,
+                  second: conflict.second,
+                })
+              : t("inventory.features.importBatches.api.route.ebay.listing", {
+                  first: conflict.first,
+                  second: conflict.second,
+                });
+        return c.json({ error: { code: "ebay_import_conflict", message } }, 400);
+      }
       return c.json(
         {
           error: {
