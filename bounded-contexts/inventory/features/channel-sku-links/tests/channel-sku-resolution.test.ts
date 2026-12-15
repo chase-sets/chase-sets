@@ -847,6 +847,9 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["TG05/TG30", "TG5"],
         ["SWSH050", "SWSH050"],
         ["LOB-EN001", "LOB-001"],
+        ["LOB-001", "LOB-EN001"],
+        ["tg05/tg30", "TG5"],
+        ["GG05/GG70", "5"],
       ] as const) {
         expect(resolveChannelSku(facts, numbered(item), [], undefined, listing)).toMatchObject({ kind: "matched" });
       }
@@ -857,6 +860,11 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["026/165", "25"],
         ["TG06/TG30", "TG5"],
         ["4", "40"],
+        // The same digits under contradictory collector prefixes are different cards.
+        ["TG05/TG30", "GG05/GG70"],
+        ["GG05/GG70", "TG5"],
+        ["SWSH050", "SM050"],
+        ["LOB-EN001", "MRD-EN001"],
       ] as const) {
         expect(resolveChannelSku(facts, numbered(item), [], undefined, listing)).toEqual({
           kind: "excluded",

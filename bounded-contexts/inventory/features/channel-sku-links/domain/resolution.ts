@@ -466,19 +466,28 @@ function printingWithoutDimension(facts: TcgplayerSkuFacts, cardVariant: string 
 /**
  * Whether a listing's card number can be this item's. Numbers are compared by their last run of
  * digits before any set total (`025/165` and `25` agree, `TG05` and `TG5` agree), so differing
- * notation never holds a card out while a different card number always does. Either side
- * missing, or carrying no digits, proves nothing.
+ * notation never holds a card out while a different card number always does. When both sides
+ * also name a collector prefix (the letters before those digits, without a set code's language
+ * segment, so `LOB-EN001` and `LOB-001` agree), the prefixes must agree too: `GG05` is not `TG05`.
+ * Either side missing, or carrying no digits, proves nothing.
  */
 function sameCardNumber(listingNumber: string | null, itemNumber: string | null): boolean {
-  const listing = cardNumberDigits(listingNumber);
-  const item = cardNumberDigits(itemNumber);
-  return listing === null || item === null || listing === item;
+  const listing = cardNumberParts(listingNumber);
+  const item = cardNumberParts(itemNumber);
+  if (listing === null || item === null) return true;
+  if (listing.digits !== item.digits) return false;
+  return listing.prefix === null || item.prefix === null || listing.prefix === item.prefix;
 }
 
-function cardNumberDigits(value: string | null): string | null {
-  const runs = value?.split("/")[0]?.match(/\d+/g);
-  const last = runs?.[runs.length - 1];
-  return last ? last.replace(/^0+(?=\d)/, "") : null;
+/** A hyphenated language segment of a set code (`LOB-EN001`), which is notation, not a different card. */
+const setCodeLanguage = /-(?:EN|EU|NA|JP|JA|KR|KO|DE|FR|IT|SP|ES|PT|AE|E|G|F|I|S|P)-?$/;
+
+function cardNumberParts(value: string | null): Readonly<{ digits: string; prefix: string | null }> | null {
+  const head = value?.split("/")[0]?.toUpperCase() ?? "";
+  const last = /^(.*?)(\d+)\D*$/.exec(head);
+  if (!last) return null;
+  const prefix = last[1]!.replace(setCodeLanguage, "").replace(/[^A-Z0-9]/g, "");
+  return { digits: last[2]!.replace(/^0+(?=\d)/, ""), prefix: /[A-Z]/.test(prefix) ? prefix : null };
 }
 
 /** The language code a TCGplayer language name or abbreviation (`EN`) means, or null when unknown. */
