@@ -1,3 +1,4 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import { extractIdFromStreamId } from "@chase-sets/event-core";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -5,6 +6,16 @@ import {
   CATALOG_ITEM_STREAM_PREFIX,
   buildCatalogMirrorProjectionHandlers,
 } from "@chase-sets/event-core-postgres/catalog-mirror";
+
+/**
+ * The Card Variant field fact in a Catalog field-value event, read by narrowing rather than a cast:
+ * null for any other field. `value` is absent for a cleared field.
+ */
+function cardVariantFact(data: unknown): Readonly<{ value: unknown }> | null {
+  if (typeof data !== "object" || data === null || !("fieldId" in data)) return null;
+  if (data.fieldId !== catalogSeedIds.fields.cardVariant) return null;
+  return { value: "value" in data ? data.value : undefined };
+}
 
 export function buildInventoryCatalogItemProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   return {
@@ -88,6 +99,24 @@ export function buildInventoryCatalogItemProjectionHandlers(db: PgQueryable): Pr
            AND external_key = $2`,
         [providerKey, externalKey],
       );
+    },
+    // Only the Card Variant field is mirrored: it is a channel SKU's evidence of the printing an item
+    // without a printing dimension stands for. Any value but a string reads as no evidence.
+    "catalog.catalog-item.field-value-set": async (event) => {
+      const fact = cardVariantFact(event.data);
+      if (!fact) return;
+      const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);
+
+      await db.query(`UPDATE inventory_catalog_items SET card_variant = $2 WHERE catalog_item_id = $1`, [
+        itemId,
+        typeof fact.value === "string" && fact.value.trim() ? fact.value.trim() : null,
+      ]);
+    },
+    "catalog.catalog-item.field-value-cleared": async (event) => {
+      if (!cardVariantFact(event.data)) return;
+      const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);
+
+      await db.query(`UPDATE inventory_catalog_items SET card_variant = NULL WHERE catalog_item_id = $1`, [itemId]);
     },
     "catalog.catalog-item.gtin-linked": async (event) => {
       const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);

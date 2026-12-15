@@ -9,6 +9,9 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import { module as inventoryModule } from "../../..";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import { buildInventoryCatalogItemProjectionHandlers } from "../../inventory-items/integrations/catalog/projection";
 import { createInventoryCatalogItemRuntime } from "../../inventory-items/integrations/catalog/runtime";
 import { fenceChannelSkuImportGate } from "../api/import-gate";
 import { channelSkuEvidenceDigest, createInventoryChannelSkuLinkRuntime, type ChannelSkuListing } from "../api/runtime";
@@ -1102,5 +1105,82 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       expect(gated()).toBe(false);
     });
     expect(await gating!).toMatchObject({ kind: "linked", productId: expect.stringContaining("opt_holo") });
+  });
+
+  it("proves the printing of a card without a printing dimension from its mirrored Card Variant", async () => {
+    const conditionOnly = {
+      canonicalDimensionOrder: [schema.canonicalDimensionOrder[0]!],
+      dimensions: [schema.dimensions[0]!],
+    };
+    for (const [itemId, productId] of [
+      ["cat_pikachu_foil", "620001"],
+      ["cat_pikachu_plain", "620002"],
+    ] as const) {
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema)
+         VALUES ($1, 'en', 'Pikachu ex', 'active', $2::jsonb)`,
+        [itemId, JSON.stringify(conditionOnly)],
+      );
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+         VALUES ('tcgplayer', $1, $2)`,
+        [`product:${productId}`, itemId],
+      );
+    }
+    // Catalog's own field fact, through Inventory's mirror projection.
+    const handlers = buildInventoryCatalogItemProjectionHandlers(pools.inventory);
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      buildTransportEvent(
+        "catalog.catalog-item.field-value-set",
+        { fieldId: catalogSeedIds.fields.cardVariant, value: "Standard Set Foil" },
+        {
+          id: "evt_variant",
+          streamId: "catalog.item-cat_pikachu_foil",
+          tenantId: "tnt_1",
+          audit: { performedByUserId: "usr_1", forAccountId: "acc_1" },
+          timing: { occurredAt: now(), recordedAt: now() },
+        },
+      ),
+    );
+
+    const service = links();
+    const skus = [
+      { skuId: "7003001", productId: "620001", printing: "Holofoil" },
+      { skuId: "7003002", productId: "620001", printing: "Normal" },
+      { skuId: "7003003", productId: "620002", printing: "Holofoil" },
+      { skuId: "7003004", productId: "620002", printing: "Normal" },
+    ];
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: skus.map(({ skuId }) => ({ skuId, listing: listing("Pikachu ex") })),
+    });
+    const work = await claimAll();
+    expect(
+      await service.recordEnrichment({
+        accountId: "acc_seller",
+        results: work.map((entry) => {
+          const sku = skus.find((candidate) => candidate.skuId === entry.skuId)!;
+          return {
+            skuId: entry.skuId,
+            evidenceDigest: entry.evidenceDigest,
+            claim: entry.claim,
+            outcome: {
+              kind: "observed",
+              facts: facts(entry.skuId, { productId: sku.productId, printing: sku.printing }),
+            },
+          };
+        }),
+      }),
+    ).toMatchObject({ matched: 2, excluded: 2 });
+    // The foil card takes only its Holofoil SKU; the card with no variant only its Normal one.
+    expect(
+      (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus.map((sku) => sku.skuId) }))
+        .map((match) => [match.skuId, match.catalogItemId])
+        .sort(([left], [right]) => left!.localeCompare(right!)),
+    ).toEqual([
+      ["7003001", "cat_pikachu_foil"],
+      ["7003004", "cat_pikachu_plain"],
+    ]);
   });
 });

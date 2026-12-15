@@ -57,6 +57,37 @@ export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = O
   ...tcgplayerLorcanaPrintingSynonyms,
 ]);
 
+/**
+ * The TCGplayer printing keys a Catalog Item's card variant proves, by the variant label Catalog
+ * writes to the item's Card Variant field. Catalog's TCGdex profile names these labels; a Catalog
+ * test keeps this list in step with it. An empty list is a known variant that proves no TCGplayer
+ * printing (a 1st Edition or Poke Ball card is not a plain Normal or Holofoil SKU). A label not
+ * listed here, including another provider's, is not printing evidence.
+ */
+export const catalogCardVariantPrintings = [
+  { label: "Standard Set", printingKeys: ["normal"] },
+  { label: "Standard Set Foil", printingKeys: ["holofoil"] },
+  { label: "1st Edition", printingKeys: [] },
+  { label: "Parallel Set - Reverse Foil", printingKeys: ["reverse-holofoil"] },
+  { label: "Premium Parallel Set - Poke Ball", printingKeys: [] },
+  { label: "Premium Parallel Set - Master Ball", printingKeys: [] },
+] as const satisfies readonly Readonly<{ label: string; printingKeys: readonly string[] }>[];
+/** Catalog labels an unrecognized TCGdex variant with this prefix: a variant, but no known printing. */
+export const catalogUnclassifiedCardVariantPrefix = "Unclassified Variant";
+
+/**
+ * The TCGplayer printing keys an item's card variant proves: null when the label carries no
+ * printing evidence either way, empty when the variant is known but matches no TCGplayer printing.
+ */
+export function catalogCardVariantPrintingKeys(cardVariant: string | null): readonly string[] | null {
+  if (cardVariant === null) return null;
+  const value = normalizeTcgplayerOptionName(cardVariant);
+  if (!value) return null;
+  const known = catalogCardVariantPrintings.find((entry) => normalizeTcgplayerOptionName(entry.label) === value);
+  if (known) return known.printingKeys;
+  return value.startsWith(normalizeTcgplayerOptionName(catalogUnclassifiedCardVariantPrefix)) ? [] : null;
+}
+
 export const tcgplayerLanguageSynonyms = [
   { optionKey: "english", providerValues: ["English", "EN"] },
 ] as const satisfies readonly TcgplayerOptionSynonym[];

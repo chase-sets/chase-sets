@@ -137,6 +137,7 @@ function target(overrides: Partial<ChannelSkuCatalogTarget> = {}): ChannelSkuCat
     productSchema: schema(condition, printing),
     exactSelection: null,
     productReferenceCatalogItemId: "cat_eevee",
+    cardVariant: null,
     ...overrides,
   };
 }
@@ -645,6 +646,67 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
     expect(resolveChannelSku({ ...facts, condition: "NM", printing: "Holofoil" }, seededTarget())).toEqual({
       kind: "excluded",
       reason: "printing-not-in-catalog",
+    });
+  });
+
+  describe("proving a seeded card's printing from its Card Variant", () => {
+    const variantTarget = (cardVariant: string | null) => target({ productSchema: seededCardSchema(), cardVariant });
+    const sku = (printing: string) => ({ ...facts, condition: "NM", printing });
+    const nearMint = seededConditionId["near-mint"]!;
+
+    it("matches a SKU whose printing is the one the item's variant names", () => {
+      for (const [cardVariant, printings] of [
+        ["Standard Set", ["Normal", "Standard"]],
+        ["Standard Set Foil", ["Holofoil", "Holo"]],
+        ["Parallel Set - Reverse Foil", ["Reverse Holofoil", "Reverse Holo"]],
+      ] as const) {
+        for (const printing of printings) {
+          expect(resolveChannelSku(sku(printing), variantTarget(cardVariant))).toEqual(heldOnForm(nearMint));
+          expect(resolveChannelSku(sku(printing), variantTarget(cardVariant), [], allRaw)).toEqual(
+            confirmedRaw(nearMint),
+          );
+        }
+      }
+    });
+
+    it("holds out every other printing, Normal included, before asking anything", () => {
+      const cases = [
+        ["Standard Set", ["Holofoil", "Reverse Holofoil", "1st Edition", "Unlimited"]],
+        ["Standard Set Foil", ["Normal", "Reverse Holofoil", "Foil Etched"]],
+        ["Parallel Set - Reverse Foil", ["Normal", "Holofoil"]],
+        // Known variants that are no plain TCGplayer printing, and a variant Catalog could not classify.
+        ["1st Edition", ["Normal", "Holofoil", "1st Edition"]],
+        ["Premium Parallel Set - Poke Ball", ["Normal", "Holofoil", "Reverse Holofoil"]],
+        ["Premium Parallel Set - Master Ball", ["Normal", "Holofoil", "Reverse Holofoil"]],
+        ["Unclassified Variant - Cosmos Holo", ["Normal", "Holofoil"]],
+      ] as const;
+      for (const [cardVariant, printings] of cases) {
+        for (const printing of printings) {
+          for (const form of [undefined, allRaw]) {
+            expect(resolveChannelSku(sku(printing), variantTarget(cardVariant), [], form)).toEqual({
+              kind: "excluded",
+              reason: "printing-not-in-catalog",
+            });
+          }
+        }
+      }
+    });
+
+    it("reads a label that is not printing evidence as no evidence: only a Normal printing fits", () => {
+      for (const cardVariant of [null, "Standard", "Character", "Unclassified Scrydex Variant - Foil"]) {
+        expect(resolveChannelSku(sku("Normal"), variantTarget(cardVariant))).toEqual(heldOnForm(nearMint));
+        for (const printing of ["Holofoil", "Foil", "Reverse Holofoil"]) {
+          expect(resolveChannelSku(sku(printing), variantTarget(cardVariant), [], allRaw)).toEqual({
+            kind: "excluded",
+            reason: "printing-not-in-catalog",
+          });
+        }
+      }
+    });
+
+    it("never lets a Card Variant stand in for a printing dimension the item does model", () => {
+      const modelled = target({ productSchema: schema(condition, printing), cardVariant: "Standard Set Foil" });
+      expect(resolveChannelSku({ ...facts, printing: "Normal" }, modelled)).toMatchObject({ kind: "matched" });
     });
   });
 

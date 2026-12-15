@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PgQueryResult, PgQueryable } from "@chase-sets/event-core-postgres";
 import type { TransportEvent } from "@chase-sets/event-core/transport";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { buildInventoryCatalogItemProjectionHandlers } from "./projection";
 
 class ProjectionDb implements PgQueryable {
@@ -48,6 +49,12 @@ class ProjectionDb implements PgQueryable {
         updated_at: values[4],
       });
       return { rows: [], rowCount: 1 };
+    }
+
+    if (sql.includes("SET card_variant")) {
+      const item = this.catalogItems.get(String(values[0]));
+      if (item) item.card_variant = sql.includes("card_variant = $2") ? values[1] : null;
+      return { rows: [], rowCount: item ? 1 : 0 };
     }
 
     if (sql.includes("INSERT INTO inventory_catalog_external_product_references")) {
@@ -209,5 +216,41 @@ describe("inventory catalog item projection", () => {
     );
 
     expect(db.externalCatalogItemReferences.has("tcgplayer:product:12345")).toBe(false);
+  });
+
+  it("mirrors only the Card Variant field, and clears it when Catalog does", async () => {
+    const db = new ProjectionDb();
+    const handlers = buildInventoryCatalogItemProjectionHandlers(db);
+    const cardVariant = catalogSeedIds.fields.cardVariant;
+
+    await handlers["catalog.catalog-item.created"]!(
+      event("catalog.catalog-item.created", { itemId: "cat_1", title: "Pikachu", subtitle: null }),
+    );
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      event("catalog.catalog-item.field-value-set", { fieldId: cardVariant, value: " Standard Set Foil " }),
+    );
+    expect(db.catalogItems.get("cat_1")).toMatchObject({ card_variant: "Standard Set Foil" });
+
+    // Other fields are not mirrored, and a value that is not text is no evidence.
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      event("catalog.catalog-item.field-value-set", { fieldId: catalogSeedIds.fields.cardName, value: "Raichu" }),
+    );
+    expect(db.catalogItems.get("cat_1")).toMatchObject({ card_variant: "Standard Set Foil" });
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      event("catalog.catalog-item.field-value-set", { fieldId: cardVariant, value: { en: "Holo" } }),
+    );
+    expect(db.catalogItems.get("cat_1")).toMatchObject({ card_variant: null });
+
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      event("catalog.catalog-item.field-value-set", { fieldId: cardVariant, value: "Standard Set" }),
+    );
+    await handlers["catalog.catalog-item.field-value-cleared"]!(
+      event("catalog.catalog-item.field-value-cleared", { fieldId: catalogSeedIds.fields.cardName }),
+    );
+    expect(db.catalogItems.get("cat_1")).toMatchObject({ card_variant: "Standard Set" });
+    await handlers["catalog.catalog-item.field-value-cleared"]!(
+      event("catalog.catalog-item.field-value-cleared", { fieldId: cardVariant }),
+    );
+    expect(db.catalogItems.get("cat_1")).toMatchObject({ card_variant: null });
   });
 });

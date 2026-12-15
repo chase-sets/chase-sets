@@ -185,6 +185,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       productSchema: item.product_schema,
       exactSelection: exact ? exact.selected_options : null,
       productReferenceCatalogItemId: product?.catalog_item_id ?? null,
+      cardVariant: item.card_variant ?? null,
     };
   }
 

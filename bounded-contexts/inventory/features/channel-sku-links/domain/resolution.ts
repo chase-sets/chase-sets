@@ -1,4 +1,5 @@
 import {
+  catalogCardVariantPrintingKeys,
   normalizeTcgplayerOptionName,
   tcgplayerAnyPrintingSynonyms,
   tcgplayerConditionSynonyms,
@@ -26,6 +27,11 @@ export type ChannelSkuCatalogTarget = Readonly<{
   exactSelection: readonly InventorySelectedOptionEntry[] | null;
   /** The Catalog Item the SKU's provider product maps to, when Catalog maps it; must agree with an exact reference. */
   productReferenceCatalogItemId: string | null;
+  /**
+   * The item's Catalog Card Variant label. For an item without a printing dimension, a known label
+   * is the only evidence of which printing the item stands for; null or unknown labels prove none.
+   */
+  cardVariant: string | null;
 }>;
 
 /**
@@ -224,7 +230,7 @@ export function resolveChannelSku(
   }
   const languageCode = languageCodeOf(facts.language);
   // Every fact is checked before anything is asked, so a seller never answers for a SKU that is held out.
-  const unsupported = unsupportedFact(schema, facts, languageCode, target.languageCode);
+  const unsupported = unsupportedFact(schema, facts, languageCode, target.languageCode, target.cardVariant);
   if (unsupported) return { kind: "excluded", reason: unsupported };
   const selection: InventorySelectedOptionEntry[] = [];
   let formEvidence: ChannelSkuFormEvidence | null = null;
@@ -252,8 +258,7 @@ export function resolveChannelSku(
         continue;
       }
       if (kind === "form") continue;
-      const value = key(kind === "condition" ? facts.condition : facts.printing);
-      if (!neutralValues[kind].some((neutral) => key(neutral) === value)) {
+      if (!fitsItemWithoutDimension(kind, facts, target.cardVariant)) {
         return { kind: "excluded", reason: exclusionFor[kind] };
       }
       continue;
@@ -366,6 +371,7 @@ function unsupportedFact(
   facts: TcgplayerSkuFacts,
   languageCode: string | null,
   itemLanguageCode: string,
+  cardVariant: string | null,
 ): ChannelSkuExclusion | null {
   for (const kind of ["form", "condition", "printing", "language"] as const) {
     const dimension = findDimension(schema, kind);
@@ -374,11 +380,33 @@ function unsupportedFact(
     } else if (kind === "language") {
       if (languageCode === null || languageCode !== itemLanguageCode.trim().toLowerCase()) return exclusionFor[kind];
     } else if (kind !== "form") {
-      const value = key(kind === "condition" ? facts.condition : facts.printing);
-      if (!neutralValues[kind].some((neutral) => key(neutral) === value)) return exclusionFor[kind];
+      if (!fitsItemWithoutDimension(kind, facts, cardVariant)) return exclusionFor[kind];
     }
   }
   return null;
+}
+
+/**
+ * Whether a condition or printing fact fits an item with no dimension for it. Without other
+ * evidence only a neutral value fits (a Normal printing, a sealed condition). An item whose Card
+ * Variant names its printing (a Standard Set Foil card is a Holofoil one) fits exactly the SKUs
+ * whose printing means that, and a known variant naming no TCGplayer printing fits none, Normal
+ * included.
+ */
+function fitsItemWithoutDimension(
+  kind: "condition" | "printing",
+  facts: TcgplayerSkuFacts,
+  cardVariant: string | null,
+): boolean {
+  if (kind === "printing") {
+    const proven = catalogCardVariantPrintingKeys(cardVariant);
+    if (proven !== null) {
+      const named = new Set(tcgplayerOptionKeysFor(facts.printing, tcgplayerAnyPrintingSynonyms).map(key));
+      return proven.some((printing) => named.has(key(printing)));
+    }
+  }
+  const value = key(kind === "condition" ? facts.condition : facts.printing);
+  return neutralValues[kind].some((neutral) => key(neutral) === value);
 }
 
 /** The language code a TCGplayer language name or abbreviation (`EN`) means, or null when unknown. */
