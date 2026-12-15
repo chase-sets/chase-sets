@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type {
   ChannelFulfillmentRecordSnapshot,
@@ -9,6 +10,7 @@ import type {
 import {
   PostageRateChangedError,
   type PostageLabelProvider,
+  type PostageProviderMode,
   type PurchaseUspsLabelRequest,
   type PurchasedPostageLabel,
 } from "@chase-sets/postage-labels";
@@ -42,7 +44,10 @@ const actor = {
   permissions: ["fulfillment.view", "fulfillment.manage"],
   roleKey: "owner",
 };
-const context = { tenantId: actor.tenantId, audit: { performedByUserId: actor.userId, forAccountId: seller } };
+const context = {
+  tenantId: actor.tenantId,
+  audit: { performedByUserId: actor.userId, forAccountId: seller },
+} as EventStoreContext;
 const tenant = "tnt_channels_worker";
 const acceptedType = "channels.order-fulfillment-observation.accepted";
 const recordPrefix = "fulfillment.channel-fulfillment-record-";
@@ -181,7 +186,7 @@ function memoryOperations(clock: () => Date) {
 type Behavior = (request: PurchaseUspsLabelRequest, count: number) => "buy" | "fail" | "refuse-rate" | Promise<"buy">;
 
 /** A test-mode provider that records every purchase so a second charge is visible. */
-function fakeProvider(mode: "test" | "live" = "test") {
+function fakeProvider(mode: PostageProviderMode = "test") {
   const rates: Record<string, number> = { First: 73, GroundAdvantage: 499, Priority: 1045 };
   const purchases: PurchaseUspsLabelRequest[] = [];
   const bought = new Map<string, PurchasedPostageLabel>();
@@ -207,7 +212,7 @@ function fakeProvider(mode: "test" | "live" = "test") {
         providerLabelId: `pl_${request.idempotencyKey}`,
         carrierName: "USPS",
         serviceLevel: request.serviceLevel,
-        labelFormat: "PDF",
+        providerRateId: null,
         labelReference: `ref_${purchases.length}`,
         labelDocumentUrl: `https://sandbox.chasesets.test/labels/${request.subjectId}.pdf`,
         trackingIdentifier: `9400${String(purchases.length).padStart(18, "0")}`,
@@ -272,7 +277,7 @@ function wallet(availableCents: number) {
 }
 
 function setup(
-  options: { mode?: "test" | "live"; funding?: ChannelLabelFunding; budgetMs?: number; concurrency?: number } = {},
+  options: { mode?: PostageProviderMode; funding?: ChannelLabelFunding; budgetMs?: number; concurrency?: number } = {},
 ) {
   const { eventStore: store } = createInMemoryEventStore();
   let now = new Date("2026-12-14T12:00:00.000Z");
@@ -658,8 +663,8 @@ describe("seller batch postage", () => {
     expect([...ledger.rows.values()].every((row) => row.status === "effect-applied")).toBe(true);
   });
 
-  it("refuses to buy with a live provider until wallet funding exists, before any purchase", async () => {
-    const { accept, postage, provider } = setup({ mode: "live" });
+  it("refuses to buy with a production provider until wallet funding exists, before any purchase", async () => {
+    const { accept, postage, provider } = setup({ mode: "production" });
     const id = await accept();
     const preview = (await postage.preview(actor, [id])) as PostagePreview;
     expect(preview).toMatchObject({
