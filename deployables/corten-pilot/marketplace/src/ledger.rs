@@ -56,6 +56,7 @@ pub struct Summary {
     next_part: Option<u64>,
     parts: Option<u64>,
     comparison: Option<Comparison>,
+    excluded_units: Option<u64>,
     history: Option<History>,
 }
 #[derive(Deserialize)]
@@ -162,6 +163,9 @@ fn problem(t: Pilot, detail: Problem) -> String {
         "out-of-order" => return t.ledger_order_fix(detail.part.unwrap_or(1)).to_string(),
         "counts" => return t.ledger_counts_fix(detail.part.unwrap_or(1)).to_string(),
         "changed" => return t.ledger_changed_fix(&detail.records.unwrap_or_default().join(", ")).to_string(),
+        "duplicate" if detail.records.as_ref().is_some_and(|r| !r.is_empty()) => {
+            return t.ledger_duplicates(&detail.records.unwrap_or_default().join(", ")).to_string();
+        }
         "quantity" => t.ledger_quantity_fix(),
         "date" => t.ledger_date_fix(),
         "price" => t.ledger_price_fix(),
@@ -282,8 +286,20 @@ fn label(t: Pilot, reason: &str) -> &'static str {
         _ => t.ledger_unresolved(),
     }
 }
-fn variant(row: &Difference) -> String {
-    row.options.iter().map(String::as_str).chain(row.language.as_deref()).collect::<Vec<_>>().join(" · ")
+fn variant(t: Pilot, row: &Difference) -> String {
+    let language = row.language.as_deref().map(|code| match code.to_ascii_lowercase().as_str() {
+        "en" => t.ledger_en(),
+        "ja" => t.ledger_ja(),
+        "fr" => t.ledger_fr(),
+        "de" => t.ledger_de(),
+        "it" => t.ledger_it(),
+        "es" => t.ledger_es(),
+        "zh" => t.ledger_zh(),
+        "ko" => t.ledger_ko(),
+        "pt" => t.ledger_pt(),
+        _ => code,
+    });
+    row.options.iter().map(String::as_str).chain(language).collect::<Vec<_>>().join(" · ")
 }
 fn price(t: Pilot, row: &Difference) -> String {
     match (row.price.as_deref().and_then(platform::money::decimal), row.currency.as_deref().and_then(Currency::parse)) {
@@ -359,6 +375,9 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                     if let Some(count)=page.pending_edits.filter(|n| *n>0) { <p>{t.ledger_portal_pending(t.number(count))}</p> }
                 }
                 <p>{t.ledger_warning()}</p>
+                if let Some(count) = page.excluded_units.filter(|n| *n > 0) {
+                    <p class={Muted}>{t.ledger_excluded(t.number(count))}</p>
+                }
                 if page.comparison.is_some() { <p class={Muted}>{t.ledger_blocked()}</p> }
             </div>
             if let Some(c) = &page.comparison {
@@ -369,7 +388,7 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                             if let Some(title) = &row.title { <strong>{title}</strong> }
                             <p>{row.sku.as_deref().unwrap_or(t.ledger_unlinked())}</p>
                             if let Some(printing) = &row.printing { <p class={Muted}>{printing}</p> }
-                            <p class={Muted}>{variant(row)}</p>
+                            <p class={Muted}>{variant(t,row)}</p>
                             <p class={Muted}>{if portal {t.ledger_portal_locations()}else{&row.location}}</p>
                         </div>
                         <div class={Action}>

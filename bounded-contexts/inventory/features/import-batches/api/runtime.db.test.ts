@@ -147,16 +147,19 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
     expect(await read(accountId)).toMatchObject({
       status: "matched",
       comparison: { units: { available: 4, agreeingUnits: 4 } },
+      excludedUnits: 17,
     });
     const latest = await upload(accountId, first.replace("10-01", "10-02"));
-    await upload(accountId, second.replace("10-01", "10-02"));
+    await upload(accountId, second.replaceAll("10-01", "10-02"));
     for (let day = 3; day <= 8; day++) await upload(accountId, first.replace("10-01", "10-0" + day));
-    await expect(upload(accountId, first.replace("10-01", "10-09"))).rejects.toMatchObject({ reason: "run-limit" });
+    await upload(accountId, first.replace("10-01", "10-09"));
+    expect(await read(accountId, a.run)).toBeNull();
+    await expect(upload(accountId, first.replace("10-01", "10-10"))).rejects.toMatchObject({ reason: "run-limit" });
     await db.query(
       "UPDATE inventory_switch_runs SET touched_at=now()-interval '10 days' WHERE account_id=$1 AND run_id<>$2",
       [accountId, latest.run],
     );
-    await pruneLedgers(db, new Date(), new Date());
+    expect(await pruneLedgers(db, new Date(), new Date())).toBe(7);
     expect(await read(accountId, a.run)).toBeNull();
     expect(await read(accountId, latest.run)).toMatchObject({ status: "matched" });
     expect(await read("other")).toMatchObject({ status: "review" });
@@ -209,6 +212,7 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
     expect(await read(saved.run)).toMatchObject({
       sourceKind: "tcgplayer-file",
       asOf: null,
+      excludedUnits: null,
       pendingEdits: 1,
       status: "file-compared",
       comparison: { units: { agreeingUnits: 6, available: 6 } },
