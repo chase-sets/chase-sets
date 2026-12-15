@@ -24,7 +24,11 @@ async function fixture(
   access: "required" | "granted",
   provider: (request: Request) => Response,
   deliveredAfterMs = 0,
-  { answeringMs = 0, monotonicMs = deliveredAfterMs }: { answeringMs?: number; monotonicMs?: number } = {},
+  {
+    answeringMs = 0,
+    monotonicMs = deliveredAfterMs,
+    providerWallMs = 0,
+  }: { answeringMs?: number; monotonicMs?: number; providerWallMs?: number } = {},
 ) {
   const f = await coordinatorFixture();
   const requests: Request[] = [];
@@ -54,6 +58,8 @@ async function fixture(
         );
       }
       if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+      // The provider answers at once; the wall clock may be corrected meanwhile.
+      f.setNow(f.now() + providerWallMs);
       return provider(request);
     },
   });
@@ -140,6 +146,20 @@ describe("paired SKU reads", () => {
       { answeringMs: 20_000 },
     );
     until = new Date(f.now() + 20_000 + 60_000).toUTCString();
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(await requests.at(-1)!.json()).toMatchObject({ inboundKind: "sku-facts/v1", retryAfterSeconds: 60 });
+  });
+
+  it("keeps a Retry-After date whole when the wall clock is set forward during the read", async () => {
+    // An instant read, during which the wall clock jumps 20 s ahead: the backoff stays 60 s.
+    let until = "";
+    const { f, coordinator, requests } = await fixture(
+      "granted",
+      () => new Response(null, { status: 429, headers: { "retry-after": until } }),
+      0,
+      { providerWallMs: 20_000 },
+    );
+    until = new Date(f.now() + 60_000).toUTCString();
     await coordinator.coordinate({ ...f.input, reason: "work" });
     expect(await requests.at(-1)!.json()).toMatchObject({ inboundKind: "sku-facts/v1", retryAfterSeconds: 60 });
   });

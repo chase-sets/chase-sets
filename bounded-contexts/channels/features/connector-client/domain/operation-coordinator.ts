@@ -1157,8 +1157,14 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 request: ports.request,
                 // All time since the claim was asked for counts against its deadline, so a late reply is not read.
                 now: () => Date.parse(time) + since(claimStarted),
-                // TCGplayer's Retry-After date is read against server time when the reply arrived.
-                retryNow: () => Date.parse(time) + since(received),
+                // TCGplayer's Retry-After date is read against server time when the reply arrived, plus
+                // only monotonic time since: a wall clock set forward must not shorten the backoff, and
+                // without a monotonic clock the backoff starts from the reply (waiting longer is safe).
+                retryNow: () =>
+                  Date.parse(time) +
+                  (received.monotonic === undefined
+                    ? 0
+                    : Math.max(0, (ports.clock.monotonic?.() ?? received.monotonic) - received.monotonic)),
                 permitted: async () =>
                   (await authority(input)) === "paired-idle" && (await ports.skuAccess?.()) === "granted",
               });
