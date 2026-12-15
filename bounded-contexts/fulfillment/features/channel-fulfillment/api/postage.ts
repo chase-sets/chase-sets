@@ -141,24 +141,34 @@ type FrozenBatch = Readonly<{
   packages: readonly FrozenBatchPackage[];
 }>;
 type StoredRequest = ReturnType<typeof storedRequest>;
-/** A confirmation as first recorded, before packages could hold more than one order. */
+/**
+ * A package as a confirmation stores it. Its first order is the package's own, already named by
+ * its `recordId`, so only the orders after it are kept, as `others`, and only when there are any.
+ */
+type StoredBatchPackage = Omit<FrozenBatchPackage, "orders"> & Readonly<{ others?: readonly FrozenOrder[] }>;
+/**
+ * A confirmation as recorded: today's packages keep their other orders in `others`; one recorded
+ * before packages could hold more than one order has neither those nor `separate`.
+ */
 type LegacyFrozenBatch = Omit<FrozenBatch, "separate" | "packages"> &
   Readonly<{
     separate?: readonly string[];
-    packages: readonly (Omit<FrozenBatchPackage, "orders"> & Readonly<{ orders?: readonly FrozenOrder[] }>)[];
+    packages: readonly (StoredBatchPackage & Readonly<{ orders?: readonly FrozenOrder[] }>)[];
   }>;
+
+function storedPackage({ orders, ...pkg }: FrozenBatchPackage): StoredBatchPackage {
+  return orders.length > 1 ? { ...pkg, others: orders.slice(1) } : pkg;
+}
 
 /** A confirmation in today's shape: an older one holds one order per package and none apart. */
 function normalizedBatch(payload: LegacyFrozenBatch): FrozenBatch {
   return {
     ...payload,
     separate: payload.separate ?? [],
-    packages: payload.packages.map((pkg) => ({
-      ...pkg,
-      orders: pkg.orders?.length
-        ? pkg.orders
-        : [{ recordId: pkg.recordId, externalOrderReference: pkg.externalOrderReference, version: pkg.version }],
-    })),
+    packages: payload.packages.map(({ others, orders, ...pkg }) => {
+      const lead = { recordId: pkg.recordId, externalOrderReference: pkg.externalOrderReference, version: pkg.version };
+      return { ...pkg, orders: others ? [lead, ...others] : orders?.length ? orders : [lead] };
+    }),
   };
 }
 /** A combined order's fence: it holds that order's label target while its package is bought. */
@@ -433,6 +443,20 @@ export function createChannelPostage(deps: Deps) {
     return "excluded" in plan ? ("excluded" as const) : plan;
   }
 
+  /**
+   * The ship-from address a package's label is bought with, planned exactly as its purchase plans
+   * it. The planned origin is part of the reviewed shipment inputs, so it is printed only while it
+   * still matches them: a slip never names a sender other than its label's.
+   */
+  async function labelSender(pkg: FrozenBatchPackage, entries: readonly ChannelRecordEntry[]) {
+    const plan = entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries);
+    if (typeof plan !== "object" || "excluded" in plan) return null;
+    // A batch confirmed before its inputs were kept bought each single order from its own plan.
+    if (pkg.inputs ? shipmentInputs(plan.request) !== pkg.inputs : entries.length > 1) return null;
+    const { name, street1, street2, city, state, postalCode, country } = plan.request.sender;
+    return printed({ name, line1: street1, line2: street2, city, state, postalCode, country });
+  }
+
   async function review(access: PickAccess, recordIds: readonly string[], separate: readonly string[] = []) {
     const entries = await deps.records(access, recordIds);
     if (!entries) return { error: "sources_unavailable" } as const;
@@ -478,6 +502,9 @@ export function createChannelPostage(deps: Deps) {
     const units: { members: ChannelRecordEntry[]; plan: ChannelLabelPlan }[] = [];
     for (const group of groups.values()) {
       const split = group.some(({ entry }) => apart.has(entry.record.channelFulfillmentRecordId));
+      // The choice is kept for every order of the group, so any of them reviewed again, such as
+      // those not bought, still ships on its own.
+      if (split) for (const { entry } of group) apart.add(entry.record.channelFulfillmentRecordId);
       const shared = group.length > 1 && !split ? await combinedPlan(group.map(({ entry }) => entry)) : "excluded";
       if (typeof shared === "object") units.push({ members: group.map(({ entry }) => entry), plan: shared });
       else for (const { entry, plan } of group) units.push({ members: [entry], plan });
@@ -1121,14 +1148,15 @@ export function createChannelPostage(deps: Deps) {
           currency: fresh.preview.currency,
           packages: fresh.frozen,
         };
-        if (Buffer.byteLength(JSON.stringify(payload)) > maxPayloadBytes) return { error: "too_many" } as const;
+        const recorded = { ...payload, packages: payload.packages.map(storedPackage) };
+        if (Buffer.byteLength(JSON.stringify(recorded)) > maxPayloadBytes) return { error: "too_many" } as const;
         try {
           await store.appendToStream({
             streamId: batchPrefix + batch,
             expectedVersion: "no_stream",
             wakeSourceContextName: "fulfillment",
             context,
-            events: [{ eventType: confirmedType, payload }],
+            events: [{ eventType: confirmedType, payload: recorded }],
           });
         } catch (error) {
           if (!(error instanceof Error && "code" in error && error.code === "concurrency_conflict")) throw error;
@@ -1191,28 +1219,29 @@ export function createChannelPostage(deps: Deps) {
         access,
         frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.recordId)),
       );
-      const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry.record]));
-      const packages: PackageSlip[] = [];
-      frozen.packages.forEach((pkg, index) => {
-        const records = pkg.orders.map((order) => byId.get(order.recordId));
-        if (records.some((record) => !record)) return;
+      const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
+      const slips = await mapLimit([...frozen.packages.entries()], concurrency * 2, async ([index, pkg]) => {
+        const members = pkg.orders.map((order) => byId.get(order.recordId));
+        if (members.some((member) => !member)) return null;
+        const records = members.map((member) => member!.record);
         const lead = records[0]!;
         const bought = state.packages[index]!;
         const test = bought.labelUrl !== undefined && purchases.get(pkg.recordId)?.provider_mode !== "production";
-        const from = lead.origins.find((origin) => origin.shipFrom)?.shipFrom;
-        packages.push({
+        const slip: PackageSlip = {
           number: index + 1,
           shipTo: printed(lead.shipTo),
-          shipFrom: from ? printed(from) : null,
+          shipFrom: await labelSender(pkg, members as ChannelRecordEntry[]),
           orders: records.map((record) => ({
-            externalOrderReference: record!.externalOrderReference,
-            lines: record!.lines.map(({ itemTitle, quantity }) => ({ itemTitle, quantity })),
+            externalOrderReference: record.externalOrderReference,
+            lines: record.lines.map(({ itemTitle, quantity }) => ({ itemTitle, quantity })),
           })),
           state: bought.state,
           ...(bought.labelUrl ? { labelUrl: bought.labelUrl } : {}),
           ...(test ? { testLabel: true } : {}),
-        });
+        };
+        return slip;
       });
+      const packages = slips.filter((slip): slip is PackageSlip => slip !== null);
       // Only what is returned counts, and only a real label is ready to ship.
       const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel).length;
       const omittedCount = frozen.packages.length - packages.length;
