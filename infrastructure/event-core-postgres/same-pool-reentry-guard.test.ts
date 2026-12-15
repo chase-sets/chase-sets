@@ -146,6 +146,15 @@ describe("same-pool reentry guard", () => {
     );
   });
 
+  it("limits Identity's accepted contention to the projection horizon checkout", () => {
+    const path = "/repo/bounded-contexts/identity/features/account-management/api/fences.ts";
+    const stack = ["connectBounded", "readIdentityHorizon", "Object.projectionPredicate"]
+      .map((name) => `    at ${name} (${path}:1:1)`)
+      .join("\n");
+    expect(samePoolReentryAllowed(stack)).toBe(true);
+    expect(samePoolReentryAllowed(stack.replace("readIdentityHorizon", "otherRead"))).toBe(false);
+  });
+
   it("limits draft and review exceptions to their known operations", () => {
     const drafts = "bounded-contexts/marketplace/features/listings/api";
     const reviews = "bounded-contexts/marketplace/features/reviews";

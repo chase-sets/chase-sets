@@ -54,6 +54,17 @@ const draftConsumer = "bounded-contexts/marketplace/features/listings/api/invent
 export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   {
     sites: [
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "connectBounded" },
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "readIdentityHorizon" },
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "projectionPredicate" },
+    ],
+    reason:
+      "Accepted contention (item 6): Identity's separate horizon transaction releases the global append fence before " +
+      "the command continues. Identity has 2 production and 3 staging backends. The manual outer BEGIN is not instrumented.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
       {
         path: "bounded-contexts/checkout/features/cart/read-model/seller-options-readiness.db.test.ts",
         function: "commitResetIndependently",
@@ -61,7 +72,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       { path: "infrastructure/bounded-context-runtime/projection-groups.ts", function: "reset" },
     ],
     reason:
-      "Deliberate mutant: commit a Checkout reset independently so the rollback oracle observes the surviving rows.",
+      "Deliberate mutant: commit a Checkout reset independently so the rollback oracle observes the committed reset.",
     issue: reentryIssue,
   },
   ...[
@@ -77,27 +88,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       "Known production reentry: inventory draft delivery reads evidence policy and global listing history through the Marketplace pool (size 3).",
     issue: reentryIssue,
   })),
-  {
-    sites: [{ path: "infrastructure/platform-runtime/agent-guardrails.ts", function: "resolveMandate" }],
-    reason:
-      "Known production reentry: the agent spend policy transaction resolves the grant mandate through the " +
-      "Postgres directory on the same control pool (platform-api wires both to pools.control; control pool size 3 in " +
-      "production, 4 in staging), so it contends rather than deadlocks until more than size checkouts overlap.",
-    issue: reentryIssue,
-  },
-  {
-    sites: [
-      { path: "bounded-contexts/catalog/features/scope-sync-batches/api/count-runtime.ts" },
-      {
-        path: "bounded-contexts/catalog/features/source-observations/api/providers/scrydex/adapter.ts",
-        function: "readScrydexCountSource",
-      },
-    ],
-    reason:
-      "Accepted contention (item 6): Scope Sync Batch confirmation rereads Scrydex count sources through the Catalog " +
-      "pool inside its reservation transaction.",
-    issue: reentryIssue,
-  },
   {
     sites: [
       {

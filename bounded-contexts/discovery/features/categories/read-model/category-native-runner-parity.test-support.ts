@@ -99,9 +99,10 @@ export async function setup(raw: PgTransactionalPool, marker: string, major = 18
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO category_source_reader",
   );
+  // Recovery starts and settles the group's generation and saves its revision.
   await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON discovery_categories,discovery_category_catalog_items,discovery_category_catalog_categories,discovery_slug_redirects,
         event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO category_target_writer;
-        GRANT SELECT,UPDATE (projection_name) ON event_projection_group_generations,event_projection_group_revisions TO category_target_writer`);
+        GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO category_target_writer`);
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO category_lease_writer",
   );

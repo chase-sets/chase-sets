@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -6,7 +6,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
 import { createCountStore, countAccountSlot } from "../read-model/count-store";
 import { createCountAcquisition } from "./count-acquisition";
@@ -32,6 +32,7 @@ if (!base && process.env.CI) throw new Error("TEST_DATABASE_URL is required for 
 const describeDb = base ? describe : describe.skip;
 describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
   let pools: Readonly<Record<"catalog", PgTransactionalPool>>;
+  let catalogUrl: string;
   let now: string;
   const slot = countAccountSlot("test", "runtime");
   const context: EventStoreContext = {
@@ -40,6 +41,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
   };
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(base!, ["catalog"], "scrydex_count_acquisition");
+    catalogUrl = urls.catalog;
     await ensureMultiContextTestDatabases(base!, urls);
     pools = createMultiContextTestPools(urls);
   });
@@ -367,10 +369,12 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
     expect((await f.store.authority()).headroom).toBeNull();
   });
   it.each(["fresh", "stale"])(
-    "AC4/AC5 real planner with %s count keeps confirm independent of count headroom",
+    "AC4/AC5 real planner with %s count confirms independently of headroom on a single connection",
     async (freshness) => {
-      const f = await setup(10);
-      const profiles = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+      const single = createPgPool(catalogUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+      onTestFinished(() => closeMultiContextTestPools({ catalog: single }));
+      const f = await setup(10, single);
+      const profiles = createCatalogProviderIntegrationProfileVersionStore(single);
       await profiles.seedProfileVersions();
       await pools.catalog.query(
         `INSERT INTO catalog_scope_records (scope_record_id,product_domain,scope_kind,reference_type_key,reference_record_id,reference_record_key,name,lifecycle_status) VALUES ('scope-synthetic','one-piece','set','one-piece-set','ref-synthetic','OP01','Synthetic','active')`,
@@ -408,10 +412,10 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
         countReader: f.store,
         countEnvironment: "test",
         countAccountRevision: "runtime",
-        cacheStore: createPgCatalogProviderOptionQueryCacheStore(pools.catalog),
+        cacheStore: createPgCatalogProviderOptionQueryCacheStore(single),
       };
       const counts = createScopeSyncCountRuntime({
-        pool: pools.catalog,
+        pool: single,
         store: f.store,
         environment: "test",
         accountRevision: "runtime",
@@ -437,7 +441,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       const adapter = createScrydexOnePieceProviderAdapter(options);
       const enqueue = vi.fn();
       const runtime = createScopeSyncBatchRuntime({
-        db: pools.catalog,
+        db: single,
         now: () => now,
         counts,
         enqueueCatalogSyncRun: enqueue,

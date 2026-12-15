@@ -18,8 +18,12 @@ function retentionRuntime(input: {
     if (invitationId === input.rejectInvitationId) throw new Error("append failed");
     return { invitationId: "csatinv_01" };
   });
-  const query = vi.fn(async (sql: string) => {
-    if (sql.includes("pg_try_advisory_lock")) return { rows: [{ acquired: input.acquired ?? true }] };
+  const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+    if (sql.includes("INSERT INTO customer_feedback_retention_leases"))
+      return { rows: (input.acquired ?? true) ? [{ holder_id: values[1] }] : [] };
+    if (sql.includes("UPDATE customer_feedback_retention_leases")) return { rows: [{ holder_id: values[1] }] };
+    if (sql.includes("FOR SHARE")) return { rows: [{ owned: 1 }] };
+    if (sql.includes("pg_try_advisory_xact_lock")) return { rows: [{ free: true }] };
     if (sql.includes("SELECT cursor_invitation_id")) return { rows: [{ cursor_invitation_id: null }] };
     if (sql.includes("SELECT invitation_id, privacy_hold")) return { rows: [...input.candidates] };
     return { rows: [] };
@@ -31,7 +35,8 @@ function retentionRuntime(input: {
     db: pool as never,
     invitations: { executePrivacyByInvitationId } as never,
   });
-  return { runtime, executePrivacyByInvitationId, query, release };
+  const statements = () => query.mock.calls.map(([sql]) => sql.replace(/\s+/g, " ").trim());
+  return { runtime, executePrivacyByInvitationId, query, connect: pool.connect, release, statements };
 }
 
 describe("Customer Feedback retention runtime", () => {
@@ -80,7 +85,37 @@ describe("Customer Feedback retention runtime", () => {
     await expect(
       concurrent.runtime.runRetentionBatch({ mode: "preview", now: "2026-07-14T00:00:00.000Z" }, context),
     ).rejects.toThrow("already running");
-    expect(concurrent.release).toHaveBeenCalledOnce();
+    expect(concurrent.query).toHaveBeenCalledOnce();
+    expect(concurrent.connect).not.toHaveBeenCalled();
+    // The two run writes and the candidate read, whose parentheses keep it from counting as a plain read, each
+    // check out a client for one fenced transaction that they release; the parenthesis-free cursor read does not.
+    expect(active.connect).toHaveBeenCalledTimes(3);
+    expect(active.release).toHaveBeenCalledTimes(3);
+    const statements = active.statements();
+    const candidatesRead = statements.findIndex((sql) => sql.startsWith("SELECT invitation_id, privacy_hold"));
+    expect(statements[candidatesRead - 1]).toBe("BEGIN");
+    expect(statements[statements.findIndex((sql) => sql.startsWith("SELECT cursor_invitation_id")) - 1]).not.toBe(
+      "BEGIN",
+    );
+    const confirm = statements.findIndex((sql) => sql.startsWith("UPDATE customer_feedback_retention_leases"));
+    expect(confirm).toBeGreaterThan(-1);
+    // Confirmation also probes the previous release's session lock key before the redaction.
+    expect(statements[confirm + 1]).toContain("pg_try_advisory_xact_lock_shared");
+    expect(confirm).toBeLessThan(
+      statements.findIndex((sql) => sql.startsWith("UPDATE customer_feedback_retention_runs")),
+    );
+    const runUpdate = statements.findIndex((sql) => sql.startsWith("UPDATE customer_feedback_retention_runs"));
+    expect(statements.slice(runUpdate - 1, runUpdate + 4).map((sql) => sql.split(" ")[0])).toEqual([
+      "BEGIN",
+      "UPDATE",
+      "SELECT",
+      "SELECT",
+      "COMMIT",
+    ]);
+    expect(statements[runUpdate + 1]).toContain("FOR SHARE");
+    expect(statements[runUpdate + 2]).toContain("pg_try_advisory_xact_lock");
+    expect(statements[runUpdate]).toContain("updated_at = $9::timestamptz");
+    expect(statements.at(-1)).toContain("DELETE FROM customer_feedback_retention_leases");
   });
 
   it("records partial failures and advances the durable cursor for a bounded retry run", async () => {

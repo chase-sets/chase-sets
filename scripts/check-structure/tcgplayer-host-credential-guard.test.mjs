@@ -152,6 +152,10 @@ describe("TCGplayer host and credential boundary", () => {
 
   it.each([
     [
+      "bounded-contexts/channels/features/tcgplayer-orders/api/runtime.ts",
+      'import { readHistory } from "../../connector-client/domain/history-read";',
+    ],
+    [
       "deployables/worker/src/poll.ts",
       'import { lookup } from "../../tcgplayer-operator-extension/src/tcgplayer-set-name-endpoint";',
     ],

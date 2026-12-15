@@ -5,6 +5,7 @@ import {
   type CategoryHostDatabase,
   type HostSetting,
   type ProjectionPort,
+  type RecoveryReply,
 } from "./projection-socket";
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
@@ -59,10 +60,10 @@ export function raceAbort<T>(work: Promise<T>, signal: AbortSignal, reason: () =
   });
 }
 
-// The group needs the TypeScript reset and replay (a crash-truncated recovery
-// marker, a stale revision or an unfinished rebuild). The dispatcher calls no host
-// for it; the caller runs that recovery under the group lease, after which the
-// next pass adopts the new generation.
+// The group needs a reset and replay (a crash-truncated recovery marker, a stale
+// revision or an unfinished rebuild). No pass calls the host for it; the caller
+// runs that recovery under the group lease (natively through recoverStep, or in
+// TypeScript), after which the next pass adopts the new generation.
 export class ProjectionDispatchRecoveryRequiredError extends Error {
   constructor() {
     super("Projection dispatch needs group recovery; handback required.");
@@ -348,6 +349,34 @@ export function createProjectionDispatch(
     return { kind: "applied" as const, before, after, processed: reply.processed };
   }
 
+  // One leased recovery step on the host, for a caller holding exclusive().
+  // The host proves the same attestation as for a pass; each step acquires the
+  // group lease anew, so its fence must exceed every fence seen so far. The
+  // next pass rereads the group and adopts the rebuilt generation.
+  async function recoverStep(signal: AbortSignal): Promise<RecoveryReply> {
+    const recover = port.recover ?? refuse();
+    const limit = deadlineSignal(PASS_LIMIT_MS);
+    try {
+      const within = AbortSignal.any([signal, drain.signal, limit.signal]);
+      const check = () => {
+        if (within.aborted) refuse();
+        assertBound(input.projectionGroups);
+      };
+      check();
+      if ((await port.attest(within)) !== fingerprint) refuse();
+      check();
+      const reply = await recover(fingerprint, within);
+      check();
+      if (reply.kind === "recovery") {
+        if (reply.fencingToken <= lastToken) refuse();
+        lastToken = reply.fencingToken;
+      }
+      return reply;
+    } finally {
+      limit.clear();
+    }
+  }
+
   // Serialize the entire pass, including its durable readback. A wake admitted
   // during a poll cannot borrow that poll's (possibly earlier) source horizon.
   let tail = Promise.resolve();
@@ -382,6 +411,13 @@ export function createProjectionDispatch(
     pass,
     /** Starts a store write on behalf of a pass; refused once stop() begins. */
     track,
+    /** Whether the host recovers this group itself (see recoverStep). */
+    recoversNatively: port.recover !== undefined,
+    /** One native recovery step; call only inside exclusive(). */
+    recoverStep: (signal: AbortSignal) => {
+      if (!exclusiveHeld) return Promise.reject<RecoveryReply>(new ProjectionDispatchBusyError());
+      return recoverStep(signal);
+    },
     /**
      * Runs work (a leased recovery) after the queued passes, with no pass admitted
      * until it settles; stop() waits for it like a pass.
