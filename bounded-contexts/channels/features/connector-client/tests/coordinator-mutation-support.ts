@@ -15,6 +15,7 @@ import * as stagedBasis from "../domain/staged-basis";
 import * as historyRead from "../domain/history-read";
 import * as skuRead from "../domain/sku-read";
 import * as skuReads from "../../connector-feed/domain/sku-reads";
+import * as providerBudget from "../domain/provider-budget";
 import * as stagedHolds from "../../outbound-sync/domain/staged-hold";
 import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
@@ -57,6 +58,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
         if (specifier === "./history-read") return historyRead;
         if (specifier === "./sku-read") return skuRead;
         if (specifier === "../../connector-feed/domain/sku-reads") return skuReads;
+        if (specifier === "./provider-budget") return providerBudget;
         if (specifier === "../../outbound-sync/domain/staged-hold") return stagedHolds;
         if (specifier === "../../outbound-sync/domain/contracts") return outboundContracts;
         if (!Object.hasOwn(dependencies, specifier)) throw new Error(`coordinator-mutant-import-unbound: ${specifier}`);

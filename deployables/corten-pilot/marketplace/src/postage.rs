@@ -1,0 +1,360 @@
+//! Buying USPS labels for a seller's selected ready orders as one batch. Fulfillment quotes each
+//! package, freezes exactly what the seller reviewed, buys each package at most once and reports
+//! every package's state; this host only sends the seller's choice and renders what the API says.
+//! A confirmation is sent again to continue its batch; the API never buys a package twice.
+use std::time::Duration;
+
+use corten::{
+    http::{HeaderMap, StatusCode},
+    prelude::*,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    api::{ApiError, Method},
+    app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed, url},
+    auth::{Shipper, Viewer},
+    picks::Ready,
+    text::Pilot,
+    views::{Layout, PostagePage},
+};
+
+const ROOT: &str = "/api/marketplace/account/sales/channel-postage";
+/// Quoting a hundred packages, or buying one request's share of them, can outlast the client's 10 s.
+const WAIT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(default)]
+pub struct PostageInput {
+    pub order: Vec<String>,
+    pub step: String,
+    /// The reviewed batch's attempt, which names it.
+    pub batch: String,
+    pub digest: String,
+    pub record: String,
+    /** Where the next page of ready orders starts. */
+    pub cursor: String,
+}
+
+/// The ready orders still without a label, one page at a time, and the seller's unfinished batches.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Choice {
+    #[serde(flatten)]
+    pub ready: Ready,
+    #[serde(default)]
+    pub unfinished: Vec<Unfinished>,
+}
+
+/// A recent batch with labels still to buy or being checked, found again without its link.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unfinished {
+    pub attempt: String,
+    pub package_count: u64,
+    pub bought_count: u64,
+    pub checking_count: u64,
+    pub orders: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Package {
+    pub record_id: String,
+    pub external_order_reference: String,
+    pub service: String,
+    pub amount_cents: i64,
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Exclusion {
+    pub external_order_reference: String,
+    pub reason: String,
+    pub next_action: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceLine {
+    pub service: String,
+    pub count: u64,
+    pub total_cents: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Funding {
+    pub kind: String,
+    pub balance_after_cents: Option<i64>,
+    pub covers_count: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blocker {
+    pub reason: String,
+    pub next_action: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub attempt: String,
+    pub digest: String,
+    pub record_ids: Vec<String>,
+    pub packages: Vec<Package>,
+    pub excluded: Vec<Exclusion>,
+    pub package_count: u64,
+    pub total_cents: i64,
+    pub by_service: Vec<ServiceLine>,
+    pub funding: Funding,
+    pub can_buy: bool,
+    pub blocker: Option<Blocker>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchPackage {
+    #[serde(flatten)]
+    pub package: Package,
+    pub state: String,
+    pub message: Option<String>,
+    pub next_action: Option<String>,
+    pub tracking_identifier: Option<String>,
+    pub label_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    pub message: String,
+    pub next_action: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Batch {
+    pub attempt: String,
+    pub digest: String,
+    pub record_ids: Vec<String>,
+    pub package_count: u64,
+    pub bought_count: u64,
+    pub paid_cents: i64,
+    pub done: bool,
+    pub packages: Vec<BatchPackage>,
+    pub notices: Vec<Notice>,
+}
+
+pub enum Screen {
+    /// Ready orders to choose from, and whether this seller may buy.
+    Choose(Choice, bool),
+    /// The reviewed batch, with why it was shown again when the API refused a confirmation.
+    Review(Preview, Option<String>),
+    Progress(Batch),
+    /// A purchase request whose answer never came: sending it again continues the same batch.
+    Unconfirmed,
+    Unavailable(String),
+}
+
+pub(crate) async fn page(
+    req: Req,
+    Caller(Shipper(viewer)): Caller<Shipper>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::Postage<'_>>,
+) -> HtmlResult {
+    let t: Pilot = req.t();
+    let input = PostageInput::default();
+    match route.batch {
+        Some(attempt) if attempt_id(&attempt) => {
+            let body = json!({ "attempt": attempt });
+            match call(&config, &headers, "batch", &body).await {
+                Ok((status, value)) if status.is_success() => match serde_json::from_value(value) {
+                    Ok(batch) => show(&req, &viewer, &input, &Screen::Progress(batch)),
+                    Err(_) => read_failed(&req, Some(&viewer), unreadable(), None),
+                },
+                Ok((StatusCode::NOT_FOUND, _)) => {
+                    show(&req, &viewer, &input, &Screen::Unavailable(t.postage_batch_missing().to_owned()))
+                }
+                Ok((status, _)) => {
+                    read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None)
+                }
+                Err(()) => show(&req, &viewer, &input, &Screen::Unavailable(t.postage_unavailable().to_owned())),
+            }
+        }
+        Some(_) => show(&req, &viewer, &input, &Screen::Unavailable(t.postage_batch_missing().to_owned())),
+        None => choose(&req, &viewer, &config, &headers, &input).await,
+    }
+}
+
+pub(crate) async fn act(
+    req: Req,
+    Caller(Shipper(viewer)): Caller<Shipper>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Form(input): Form<PostageInput>,
+) -> HtmlResult {
+    let t: Pilot = req.t();
+    let unavailable = |message: &str| show(&req, &viewer, &input, &Screen::Unavailable(message.to_owned()));
+    if input.order.len() > 100 {
+        return unavailable(t.postage_limit());
+    }
+    if input.order.iter().any(|id| !record_id(id)) || (!input.record.is_empty() && !record_id(&input.record)) {
+        return unavailable(t.postage_select());
+    }
+    if !input.cursor.is_empty() && !cursor(&input.cursor) {
+        return unavailable(t.postage_unavailable());
+    }
+    match input.step.as_str() {
+        "review" | "buy" if input.order.is_empty() => unavailable(t.postage_select()),
+        "review" => {
+            let body = json!({ "recordIds": input.order });
+            let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
+                return unavailable(t.postage_rates_unavailable());
+            };
+            answer(&req, &viewer, &input, status, value, None)
+        }
+        "buy" if attempt_id(&input.batch) && digest(&input.digest) => {
+            let body = json!({ "recordIds": input.order, "attempt": input.batch, "digest": input.digest });
+            match call(&config, &headers, "buy", &body).await {
+                Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
+                Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
+            }
+        }
+        "check" if attempt_id(&input.batch) && !input.record.is_empty() => {
+            let body = json!({ "attempt": input.batch, "recordId": input.record });
+            match call(&config, &headers, "check", &body).await {
+                Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
+                Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
+            }
+        }
+        "buy" | "check" => unavailable(t.postage_select()),
+        _ => choose(&req, &viewer, &config, &headers, &input).await,
+    }
+}
+
+/// The ready orders to choose from. Orders chosen on earlier pages ride along in `input.order`.
+async fn choose(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, input: &PostageInput) -> HtmlResult {
+    let t: Pilot = req.t();
+    let body = if input.cursor.is_empty() { json!({}) } else { json!({ "cursor": input.cursor }) };
+    match call(config, headers, "ready", &body).await {
+        Ok((status, value)) if status.is_success() => match serde_json::from_value(value) {
+            Ok(choice) => show(req, viewer, input, &Screen::Choose(choice, viewer.actor.can(FULFILLMENT_MANAGE))),
+            Err(_) => read_failed(req, Some(viewer), unreadable(), None),
+        },
+        Ok((status, _)) if matches!(status.as_u16(), 400 | 409 | 503) => {
+            show(req, viewer, input, &Screen::Unavailable(t.postage_unavailable().to_owned()))
+        }
+        Ok((status, _)) => read_failed(req, Some(viewer), ApiError::Status { status, code: None, message: String::new() }, None),
+        Err(()) => show(req, viewer, input, &Screen::Unavailable(t.postage_unavailable().to_owned())),
+    }
+}
+
+/// Sends one postage request; `Err` when no answer came, so the outcome is unknown.
+async fn call(config: &Shared, headers: &HeaderMap, action: &str, body: &Value) -> Result<(StatusCode, Value), ()> {
+    let caller = config.platform.caller(headers, config.proto, None);
+    let request = caller.request(Method::POST, &format!("{ROOT}/{action}"), "fulfillment").timeout(WAIT).json(body);
+    let response = request.send().await.map_err(|_| tracing::warn!(action, "Seller postage request failed"))?;
+    let status = response.status();
+    let value = response.json().await.map_err(|_| tracing::warn!(action, "Seller postage response was unreadable"))?;
+    Ok((status, value))
+}
+
+/// Renders the API's answer: a batch's progress, a review, or a review shown again because what
+/// was reviewed changed. `unknown` is what to say when a purchase's answer could not be read.
+fn answer(
+    req: &Req,
+    viewer: &Viewer,
+    input: &PostageInput,
+    status: StatusCode,
+    value: Value,
+    unknown: Option<&str>,
+) -> HtmlResult {
+    let t: Pilot = req.t();
+    if status.is_success() {
+        let screen = if value.get("batch").is_some() {
+            serde_json::from_value(value).map(Screen::Progress)
+        } else {
+            serde_json::from_value(value).map(|preview| Screen::Review(preview, None))
+        };
+        return match screen {
+            Ok(screen) => show(req, viewer, input, &screen),
+            Err(_) if unknown.is_some() => show(req, viewer, input, &Screen::Unconfirmed),
+            Err(_) => read_failed(req, Some(viewer), unreadable(), None),
+        };
+    }
+    let error = &value["error"];
+    let message = match (error["message"].as_str(), error["nextAction"].as_str()) {
+        (Some(reason), Some(action)) => t.postage_recovery(crate::text::pilot::PostageRecovery { reason, action }).to_string(),
+        (Some(text), _) => text.to_owned(),
+        _ => String::new(),
+    };
+    if let Some(preview) = value.get("preview").and_then(|preview| serde_json::from_value(preview.clone()).ok()) {
+        return show(req, viewer, input, &Screen::Review(preview, Some(message)));
+    }
+    match status.as_u16() {
+        400 | 404 | 409 | 503 => show(
+            req,
+            viewer,
+            input,
+            &Screen::Unavailable(if message.is_empty() { t.postage_unavailable().to_owned() } else { message }),
+        ),
+        _ if unknown.is_some() && status.is_server_error() => show(req, viewer, input, &Screen::Unconfirmed),
+        _ => read_failed(req, Some(viewer), ApiError::Status { status, code: None, message: String::new() }, None),
+    }
+}
+
+fn show(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen) -> HtmlResult {
+    let t: Pilot = req.t();
+    let support = viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE);
+    if let Some(script) = req.action() {
+        return script.patch(html! { <PostagePage t={t} input={input} screen={screen} support={support} /> });
+    }
+    req.page(html! {
+        <Layout req={req} viewer={Some(viewer)} title={t.postage_title()} head="">
+            <PostagePage t={t} input={input} screen={screen} support={support} />
+        </Layout>
+    })
+}
+
+fn unreadable() -> ApiError {
+    ApiError::Status { status: StatusCode::BAD_GATEWAY, code: None, message: String::new() }
+}
+
+fn record_id(id: &str) -> bool {
+    id.len() == 68 && id.starts_with("cfr_") && id[4..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn cursor(value: &str) -> bool {
+    value.len() == 128 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn attempt_id(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, b)| match index {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn identifiers_are_checked_before_they_reach_the_api() {
+        assert!(super::record_id(&format!("cfr_{}", "a".repeat(64))));
+        assert!(!super::record_id(&format!("cfr_{}", "A".repeat(64))));
+        assert!(super::attempt_id("123e4567-e89b-42d3-a456-426614174000"));
+        assert!(!super::attempt_id("123e4567e89b42d3a456426614174000"));
+        assert!(super::digest(&"f".repeat(64)));
+        assert!(!super::digest("f"));
+        assert!(super::cursor(&"0".repeat(128)) && !super::cursor("next"));
+    }
+}
