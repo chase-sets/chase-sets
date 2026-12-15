@@ -9,6 +9,7 @@ import { registerSyntheticAccount, signInWithPassword, syntheticAccountFor } fro
 import { registerMarketplaceInkFoilTests } from "./support/marketplace-ink-foil";
 import { registerMarketplaceInteractionTests } from "./support/marketplace-interactions";
 import { registerSellerPickTests } from "./support/seller-picks";
+import { registerMarketCoverageTests } from "./support/market-coverage";
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
 import { settleSearchResults } from "./support/search-settle";
 import { hasIdentifierSubmitHandler } from "./support/sign-in-readiness";
@@ -18,6 +19,7 @@ import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 registerMarketplaceInkFoilTests();
 registerMarketplaceInteractionTests();
 registerSellerPickTests();
+registerMarketCoverageTests();
 
 const configuredMarketplaceAccount = {
   email: process.env.MARKETPLACE_E2E_EMAIL?.trim() ?? "",

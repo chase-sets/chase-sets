@@ -3,6 +3,7 @@ import { createPostgresEventStore, withPgTransaction } from "@chase-sets/event-c
 import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import type { TcgplayerMarketObservationRequest } from "@chase-sets/tcgplayer-market-observations";
 import { issueSellerMarketEvidenceRequest } from "../read-model/seller-market-evidence";
+import { readMarketCoverage } from "../read-model/market-coverage";
 import { sellerMarketEvidencePosture } from "../domain/seller-market-evidence";
 import { parseSellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
 import { sellerMarketEvidenceRetentionSweeps } from "../read-model/retention-policy";
@@ -292,6 +293,33 @@ describeDb("seller market evidence admission", () => {
     request.products.map((product) => product.productId);
   const requestCount = async () =>
     Number((await h.db.query("SELECT count(*) AS n FROM channel_seller_market_evidence_requests")).rows[0].n);
+
+  it("counts distinct in-stock products with checks admitted on this connection for the last day only", async () => {
+    const coverage = (at = new Date()) => readMarketCoverage(h.db, target.accountId, target.connectionId, at);
+    expect(await coverage()).toEqual({ total: 0, fresh: 0, latestMinutes: null });
+    await stock("cat_evidence_a", 101, [1011, 1012], 7);
+    await stock("cat_evidence_b", 202, [2021], 0);
+    await h.db.query(
+      `INSERT INTO channels_inventory_item_facts (item_id,account_id,catalog_item_id,total_quantity,updated_at,item_stream_version)
+       VALUES ('copy',$1,'cat_evidence_a',1,now(),1), ('unlinked',$1,'cat_other',2,now(),1),
+              ('foreign','another-seller','cat_foreign',2,now(),1)`,
+      [target.accountId],
+    );
+    const request = await issue();
+    expect(await coverage()).toEqual({ total: 2, fresh: 0, latestMinutes: null });
+    expect((await ingest(evidenceSubmission(request))).status).toBe(202);
+    expect(await coverage(minutes(17))).toEqual({ total: 2, fresh: 1, latestMinutes: 17 });
+    expect(await coverage(minutes(1440))).toEqual({ total: 2, fresh: 0, latestMinutes: 1440 });
+    expect(await readMarketCoverage(h.db, "another-seller", target.connectionId, new Date())).toBeNull();
+    const other = await h.connection("other-connection");
+    expect(await readMarketCoverage(h.db, target.accountId, other.connectionId, new Date())).toEqual({
+      total: 2,
+      fresh: 0,
+      latestMinutes: null,
+    });
+    await h.db.query("DELETE FROM channels_external_catalog_item_reference_facts WHERE external_key='product:101'");
+    expect(await coverage()).toEqual({ total: 2, fresh: 0, latestMinutes: null });
+  });
 
   it("issues requests from the claim for in-stock linked products, rotating and pacing them", async () => {
     await stock("cat_claim_a", 101, [1012, 1011]);

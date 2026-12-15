@@ -68,6 +68,7 @@ const sellerMarketEvidence = [
     ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
   `CREATE INDEX IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
     ON channel_seller_market_evidence_requests (expires_at, request_id)`,
+  `ALTER TABLE channel_seller_market_evidence_requests ADD COLUMN IF NOT EXISTS product_checks jsonb`,
 ] as const;
 export const connectorFeedSchemaSql =
   [...statements, actorCodeIndex, dispatchWindows, recoveryAfter, ...sellerMarketEvidence].join(";\n") + ";";
@@ -115,5 +116,10 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
         ON channel_seller_market_evidence_requests (expires_at, request_id)`,
     ],
+  },
+  {
+    migrationId: "20261216_channels_market_product_checks",
+    description: "Retain only successful product check times with the seller's expiring evidence requests.",
+    statements: ["SET LOCAL lock_timeout = '5s'", sellerMarketEvidence[3]],
   },
 ];

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { SecondaryProduct } from "@chase-sets/tcgplayer-market-observations";
 import type { PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { createChannelProviderRegistry } from "../../publication-port/api/registry";
 import { createUnavailableOutboundSyncServices } from "../../outbound-sync/tests/test-support";
@@ -10,6 +11,7 @@ import {
   assertSellerMarketEvidenceSubmission,
   buildSellerMarketEvidenceRequest,
   isSellerMarketEvidenceSubmission,
+  marketProductChecks,
   parseSellerMarketEvidenceBatch,
   sellerMarketEvidenceLimits,
   sellerMarketEvidencePayload,
@@ -30,6 +32,28 @@ const request = buildSellerMarketEvidenceRequest("4f0f6f1e-7c55-4b8e-9a51-0d6b3c
 const refused = (code: ConnectorPairingError["code"]) => expect.objectContaining({ code });
 
 describe("seller market evidence admission rules", () => {
+  it("dates each product by its older successful read, never by another product or a failed page", () => {
+    const [first, second] = JSON.parse(evidenceBatch(request)).products as [SecondaryProduct, SecondaryProduct];
+    const earlier = { ...first.sales, responseObservedAt: issuedAt };
+    for (const failed of [
+      { ...second.listings, status: "unavailable" as const },
+      { ...second.listings, responseObservedAt: null },
+      { ...second.listings, rejectedRows: 1 },
+      { ...second.listings, coverage: "unknown" as const },
+      { ...second.listings, coverage: "inconsistent" as const },
+    ]) {
+      expect(
+        marketProductChecks(
+          [
+            { ...first, sales: earlier },
+            { ...second, listings: failed },
+          ],
+          now,
+        ),
+      ).toEqual({ 101: issuedAt });
+    }
+    expect(marketProductChecks([first], new Date(issuedAt))).toEqual({ 101: issuedAt });
+  });
   it("issues a secondary request in product order with the endpoint policy it will hold the answer to", () => {
     expect(request.phase).toBe("secondary");
     expect(request.products.map((product) => product.productId)).toEqual([101, 202]);

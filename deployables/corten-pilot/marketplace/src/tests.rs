@@ -571,6 +571,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "channeler" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
+            "channel_stock" => actor(&["channels.view", "inventory.view"]),
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
@@ -23311,6 +23312,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
+                ("GET", "market-coverage") => Json(json!({ "total": 32, "fresh": 21, "latestMinutes": 17 })).into_response(),
                 ("POST", "pause") => transition(status != "active", id, "paused"),
                 ("POST", "resume") => transition(status != "paused", id, "active"),
                 ("POST", "disconnect") => transition(false, id, "disconnected"),
@@ -23770,6 +23772,10 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
         "{html}"
     );
     assert!(html.contains("/account/channels/publication/conn_active") && text(&html).contains("Open on marketplace"));
+    assert!(!html.contains("Market checks:"));
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channel_stock"))).await;
+    assert!(text(&html).contains("Market checks: 21 of 32 in-stock products in the last 24 hours"), "{html}");
+    assert!(text(&html).contains("Last checked 17 min ago."), "{html}");
     let (_, _, html) = pilot.send(get("/account/channels/conn_pending", Some("channeler"))).await;
     assert!(
         text(&html).contains("Connection setup") && html.contains(r#"value="loc_main""#) && !html.contains("loc_old"),
