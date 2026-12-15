@@ -3,6 +3,11 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createCountStore } from "../read-model/count-store";
 import {
+  emptyScrydexUsageAuthority,
+  foldScrydexUsage,
+  scrydexUsageAuthorityView,
+} from "../domain/scrydex-usage-authority";
+import {
   CountAcquisitionRefused,
   CountPeriodCapRefused,
   countEvidenceSchema,
@@ -191,12 +196,16 @@ describe("AC4/AC6 retained count evidence", () => {
   });
   it.each([-60_000, 60_000])("debit history uses the store clock despite database skew of %s ms", async (skew) => {
     const now = evidence.observedAt;
-    const snapshot = { remainingCredits: 1, totalCredits: 1, observedAt: now, attemptState: "checked" };
+    const usage = foldScrydexUsage(
+      emptyScrydexUsageAuthority,
+      { remainingCredits: 1, totalCredits: 1, observedAt: now, attemptState: "checked" },
+      now,
+    );
     const value = {
       quoteId: crypto.randomUUID(),
       membershipFingerprint: "synthetic",
       selection: {},
-      authority: { fingerprint: countFingerprint(snapshot), headroom: 1, allowed: true },
+      authority: { fingerprint: scrydexUsageAuthorityView(usage).fingerprint, headroom: 1, allowed: true },
       targets: [{ scopeRecordId: "synthetic", query, source: null, blocked: false }],
       plannedCredits: 1,
       cap: 1,
@@ -219,7 +228,7 @@ describe("AC4/AC6 retained count evidence", () => {
         return { rows: debit ? [{ ...debit, quote_id: quote.quoteId, count_kind: "cards", result: null }] : [] };
       if (sql.includes("event_kind='quoted'")) return { rows: [{ payload: { quote, owner: "synthetic" } }] };
       if (sql.includes("event_kind='approved'")) return { rows: [{ event_id: "synthetic-approval" }] };
-      if (sql.includes("event_kind='usage'")) return { rows: [{ payload: snapshot }] };
+      if (sql.includes("FROM catalog_scope_sync_count_usage_authority")) return { rows: [{ payload: usage }] };
       if (sql.includes("AS reserved")) return { rows: [{ debits: "0", reserved: "0" }] };
       if (sql.includes("AS aggregate")) return { rows: [{ aggregate: "0", per_set: "0", per_kind: "0" }] };
       return { rows: [] };

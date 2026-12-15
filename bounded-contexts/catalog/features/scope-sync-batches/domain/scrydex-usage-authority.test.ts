@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import {
+  emptyScrydexUsageAuthority,
+  foldScrydexUsage,
+  scrydexUsageAuthoritySchema,
+  scrydexUsageAuthorityView,
+  type ScrydexUsageObservation,
+} from "./scrydex-usage-authority";
+
+const t = (second: number) => new Date(Date.UTC(2026, 11, 15, 12, 0, second)).toISOString();
+const current = { startsAt: "2026-12-01T00:00:00.000Z", endsAt: "2027-01-01T00:00:00.000Z", overageCreditsConsumed: 0 };
+const previous = {
+  startsAt: "2026-11-01T00:00:00.000Z",
+  endsAt: "2026-12-01T00:00:00.000Z",
+  overageCreditsConsumed: 0,
+};
+const checked = (
+  second: number,
+  remainingCredits: number,
+  totalCredits = 123,
+  billingPeriod: ScrydexUsageObservation["billingPeriod"] = current,
+): ScrydexUsageObservation => ({
+  attemptState: "checked",
+  remainingCredits,
+  totalCredits,
+  observedAt: t(second),
+  billingPeriod,
+});
+const failed: ScrydexUsageObservation = {
+  attemptState: "unavailable",
+  remainingCredits: null,
+  totalCredits: null,
+  observedAt: null,
+};
+type Step = readonly [ScrydexUsageObservation, number];
+const fold = (...steps: Step[]) =>
+  steps.reduce(
+    (held, [observation, second]) => foldScrydexUsage(held, observation, t(second)),
+    emptyScrydexUsageAuthority,
+  );
+const view = (...steps: Step[]) => scrydexUsageAuthorityView(fold(...steps));
+
+describe("Scrydex usage authority", () => {
+  it("is closed with no checked observation", () => {
+    expect(scrydexUsageAuthorityView(null)).toMatchObject({ open: false, balance: null });
+    expect(view([failed, 1])).toMatchObject({ open: false, balance: null });
+  });
+
+  it("is independent of observation order and replica stamps within a period", () => {
+    const steps: Step[] = [
+      [checked(1, 123), 1],
+      [checked(3, 0), 3],
+      [checked(2, 123), 2],
+    ];
+    const forward = view(...steps);
+    expect(forward).toMatchObject({ open: true, balance: 0 });
+    expect(view(...[...steps].reverse()).fingerprint).toBe(forward.fingerprint);
+  });
+
+  it("keeps the fingerprint for newer equivalent evidence and changes it for adverse evidence", () => {
+    const base = view([checked(1, 100), 1]);
+    expect(view([checked(1, 100), 1], [checked(9, 100), 9]).fingerprint).toBe(base.fingerprint);
+    expect(view([checked(1, 100), 1], [checked(0, 99), 0]).fingerprint).not.toBe(base.fingerprint);
+  });
+
+  it("holds the lowest allowance against the highest consumption", () => {
+    expect(view([checked(1, 100, 1_000), 1], [checked(2, 49_000, 50_000), 2])).toMatchObject({ balance: 0 });
+    expect(view([checked(1, 49_000, 50_000), 1], [checked(2, 0, 1_000), 2])).toMatchObject({ balance: 0 });
+    expect(view([checked(1, 1_000, 50_000), 1], [checked(2, 0, 100), 2])).toMatchObject({ open: true, balance: null });
+  });
+
+  it("leaves zero after any overage in the period", () => {
+    expect(
+      view([checked(2, 123, 123, { ...current, overageCreditsConsumed: 9 }), 2], [checked(3, 123), 3]),
+    ).toMatchObject({ open: true, balance: 0 });
+  });
+
+  it("closes on a failure until a strictly newer check", () => {
+    expect(view([checked(1, 123), 1], [failed, 5], [checked(4, 123), 4])).toMatchObject({ open: false });
+    expect(view([checked(1, 123), 1], [failed, 5], [checked(5, 123), 5])).toMatchObject({ open: false });
+    expect(view([checked(1, 123), 1], [failed, 5], [checked(6, 100), 6])).toMatchObject({ open: true, balance: 100 });
+    const closed = view([checked(1, 123), 1], [failed, 5]);
+    expect(closed.fingerprint).not.toBe(view([checked(1, 123), 1]).fingerprint);
+  });
+
+  it("treats an inconsistent check as a failure", () => {
+    expect(view([checked(1, 50), 1], [checked(2, 200, 100), 2])).toMatchObject({ open: false });
+    expect(view([checked(1, 50), 1], [{ ...checked(2, 10), observedAt: null }, 2])).toMatchObject({ open: false });
+  });
+
+  it("resets for a later period, ignores an earlier one, and holds periodless checks to the latest", () => {
+    const reset = view([checked(1, 0, 123, previous), 1], [checked(2, 123), 2]);
+    expect(reset).toMatchObject({ open: true, balance: 123 });
+    expect(view([checked(1, 0, 123, previous), 1], [checked(2, 123), 2], [checked(3, 0, 123, previous), 3])).toEqual(
+      reset,
+    );
+    expect(
+      view([checked(1, 0), 1], [checked(2, 123, 123, null), 2], [checked(3, 123, 123, previous), 3]),
+    ).toMatchObject({ balance: 0 });
+    // Periodless evidence before any period is known stays held once the period is learned.
+    expect(view([checked(1, 0, 123, null), 1], [checked(2, 123), 2])).toMatchObject({ balance: 0 });
+  });
+
+  it("carries a failure across a period change", () => {
+    expect(view([checked(1, 0, 123, previous), 1], [failed, 5], [checked(4, 123), 4])).toMatchObject({ open: false });
+    expect(view([checked(1, 0, 123, previous), 1], [failed, 5], [checked(6, 123), 6])).toMatchObject({
+      open: true,
+      balance: 123,
+    });
+  });
+
+  it("round-trips through its retained schema", () => {
+    const held = fold([checked(1, 100), 1], [failed, 2]);
+    expect(scrydexUsageAuthoritySchema.parse(JSON.parse(JSON.stringify(held)))).toEqual(held);
+  });
+});

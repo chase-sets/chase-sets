@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import * as domain from "../domain/count-acquisition";
 import * as period from "../domain/scrydex-billing-period";
+import * as usageAuthority from "../domain/scrydex-usage-authority";
 import { createCountStore } from "../read-model/count-store";
 import { guardDisabledMutant } from "./count-capture-mutants";
 import { periodAt, periodGateForTest, syntheticPeriod } from "./scrydex-period-fixture";
@@ -62,6 +64,21 @@ export function periodHistoryPool(initialUsage: unknown) {
       return rows([]);
     }
     if (sql.includes("catalog_scope_sync_count_capture_history")) return rows([{ credits: "0", uncertain: "0" }]);
+    // The retained authority is the conservative fold of the one usage observation set here.
+    if (sql.includes("FROM catalog_scope_sync_count_usage_authority"))
+      return rows(
+        usage === null
+          ? []
+          : [
+              {
+                payload: usageAuthority.foldScrydexUsage(
+                  usageAuthority.emptyScrydexUsageAuthority,
+                  usage as usageAuthority.ScrydexUsageObservation,
+                  periodAt,
+                ),
+              },
+            ],
+      );
     if (sql.includes("AS reserved")) return rows([{ debits: String(of("debit").length), reserved: "0" }]);
     if (sql.includes("a.event_kind='allocated'"))
       return rows(
@@ -133,6 +150,15 @@ export function periodStoreForTest(): typeof createCountStore {
     "../read-model/count-store.ts",
     ["evaluateScrydexBillingPeriod({", "periodGate({"],
     "createCountStore",
-    { randomUUID, z, withPgTransaction, ...domain, ...period, periodGate: periodGateForTest() },
+    {
+      randomUUID,
+      isDeepStrictEqual,
+      z,
+      withPgTransaction,
+      ...domain,
+      ...period,
+      ...usageAuthority,
+      periodGate: periodGateForTest(),
+    },
   );
 }

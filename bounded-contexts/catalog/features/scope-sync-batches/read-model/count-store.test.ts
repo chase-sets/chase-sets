@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import * as acquisition from "../domain/count-acquisition";
 import { scrydexBillingPeriodSchema } from "../domain/scrydex-billing-period";
+import * as usageAuthority from "../domain/scrydex-usage-authority";
 import { guardDisabledMutant } from "../tests/count-capture-mutants";
 import { periodAt, syntheticPeriod } from "../tests/scrydex-period-fixture";
 import { createCountStore } from "./count-store";
@@ -15,13 +17,17 @@ describe("count billing-period ledger query", () => {
       .mockResolvedValueOnce({
         rows: [
           {
-            payload: {
-              remainingCredits: 100_000,
-              totalCredits: 100_000,
-              observedAt: periodAt,
-              attemptState: "checked",
-              billingPeriod: syntheticPeriod,
-            },
+            payload: usageAuthority.foldScrydexUsage(
+              usageAuthority.emptyScrydexUsageAuthority,
+              {
+                remainingCredits: 100_000,
+                totalCredits: 100_000,
+                observedAt: periodAt,
+                attemptState: "checked",
+                billingPeriod: syntheticPeriod,
+              },
+              periodAt,
+            ),
           },
         ],
       })
@@ -35,7 +41,15 @@ describe("count billing-period ledger query", () => {
             "../read-model/count-store.ts",
             ["s->>'status' IS NULL AND (s->>'debitedAt')::timestamptz >= $4::timestamptz", "s->>'status' IS NULL"],
             "createCountStore",
-            { randomUUID, z, withPgTransaction, ...acquisition, scrydexBillingPeriodSchema },
+            {
+              randomUUID,
+              isDeepStrictEqual,
+              z,
+              withPgTransaction,
+              ...acquisition,
+              scrydexBillingPeriodSchema,
+              ...usageAuthority,
+            },
           )
         : createCountStore;
     const ledger = await createStore(pool, "synthetic-slot", () => periodAt).periodLedger("synthetic-current-run");

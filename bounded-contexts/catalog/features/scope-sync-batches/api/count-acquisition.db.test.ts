@@ -221,125 +221,181 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
     expect(f.send).toHaveBeenCalledTimes(cap);
     expect(await f.store.history()).toHaveLength(cap);
   });
-  it("a replica re-retaining an older checked usage observation keeps the newer authority", async () => {
-    const store = createCountStore(pools.catalog, slot, () => now);
-    const at = (msBeforeNow: number) => new Date(Date.parse(now) - msBeforeNow).toISOString();
-    const usage = (observedAt: string, remainingCredits: number, attemptState = "checked") =>
-      ({ remainingCredits, totalCredits: 50_000, observedAt, attemptState }) as ProviderUsageSnapshot;
-    const retained = async () =>
-      (
-        await pools.catalog.query<{ count: string }>(
-          "SELECT count(*)::text AS count FROM catalog_scope_sync_count_history WHERE event_kind='usage'",
-        )
-      ).rows[0]!.count;
-    // Replica B observed first; replica A's later observation then becomes the retained authority.
-    await store.retainUsage(usage(at(2_000), 49_987));
-    await store.retainUsage(usage(at(1_000), 49_986));
-    const newer = await store.authority();
-    expect(newer).toMatchObject({ headroom: 49_986, allowed: true });
-    // B's next usage read re-retains its older cached observation: not a new usage fact.
-    await store.retainUsage(usage(at(2_000), 49_987));
-    expect(await store.authority()).toEqual(newer);
-    expect(await retained()).toBe("2");
-    // A failed attempt still fails closed, and a later checked observation still replaces it.
-    await store.retainUsage(usage(at(1_000), 49_986, "unavailable"));
-    expect(await store.authority()).toMatchObject({ headroom: null, allowed: false });
-    await store.retainUsage(usage(at(500), 49_985));
-    expect(await store.authority()).toMatchObject({ headroom: 49_985, allowed: true });
-    expect(await retained()).toBe("4");
-  });
-  describe("retained usage keeps the most adverse checked balance of its billing period", () => {
+  describe("retained usage authority is the most conservative checked view of the latest period", () => {
+    const day = 86_400_000;
     const period = (startsMs: number, endsMs: number, overageCreditsConsumed = 0) => ({
       startsAt: new Date(startsMs).toISOString(),
       endsAt: new Date(endsMs).toISOString(),
       overageCreditsConsumed,
     });
-    const current = () => period(Date.parse(now) - 86_400_000, Date.parse(now) + 86_400_000);
+    const current = () => period(Date.parse(now) - day, Date.parse(now) + day);
     const at = (msBeforeNow: number) => new Date(Date.parse(now) - msBeforeNow).toISOString();
     const usage = (
       observedAt: string,
       remainingCredits: number,
-      billingPeriod: ReturnType<typeof period> | null = current(),
-      attemptState = "checked",
-    ) => ({ remainingCredits, totalCredits: 123, observedAt, attemptState, billingPeriod }) as ProviderUsageSnapshot;
-    const retainedRows = async () =>
-      Number(
-        (
-          await pools.catalog.query<{ count: string }>(
-            "SELECT count(*)::text AS count FROM catalog_scope_sync_count_history WHERE event_kind='usage'",
-          )
-        ).rows[0]!.count,
-      );
+      options: {
+        totalCredits?: number;
+        billingPeriod?: ReturnType<typeof period> | null;
+        attemptState?: ProviderUsageSnapshot["attemptState"];
+        attemptedAt?: string;
+      } = {},
+    ) =>
+      ({
+        remainingCredits,
+        totalCredits: options.totalCredits ?? 123,
+        observedAt,
+        attemptState: options.attemptState ?? "checked",
+        attemptedAt: options.attemptedAt ?? observedAt,
+        billingPeriod: options.billingPeriod === undefined ? current() : options.billingPeriod,
+      }) as ProviderUsageSnapshot;
+    const failed = (attemptedAt: string, lastCheckedAt: string) =>
+      usage(lastCheckedAt, 0, { attemptState: "unavailable", attemptedAt, billingPeriod: null });
     const gate = async (store: ReturnType<typeof createCountStore>) => {
-      const ledger = await store.periodLedger("synthetic-run");
-      return { balance: ledger.snapshot.balance, overage: ledger.snapshot.period?.overageCreditsConsumed };
+      const { snapshot } = await store.periodLedger("synthetic-run");
+      return {
+        allowance: snapshot.allowance,
+        balance: snapshot.balance,
+        overage: snapshot.period?.overageCreditsConsumed ?? null,
+      };
     };
+    const store = () => createCountStore(pools.catalog, slot, () => now);
+
+    it("keeps the authority when a replica re-retains an older cached observation", async () => {
+      const counts = store();
+      const total = { totalCredits: 50_000, billingPeriod: null };
+      await counts.retainUsage(usage(at(2_000), 49_987, total));
+      await counts.retainUsage(usage(at(1_000), 49_986, total));
+      const newer = await counts.authority();
+      expect(newer).toMatchObject({ headroom: 49_986, allowed: true });
+      await counts.retainUsage(usage(at(2_000), 49_987, total));
+      expect(await counts.authority()).toEqual(newer);
+    });
+
+    it("keeps the quote's fingerprint for newer equivalent evidence", async () => {
+      const counts = store();
+      await counts.retainUsage(usage(at(2_000), 123));
+      const before = await counts.authority();
+      await counts.retainUsage(usage(at(500), 123));
+      expect(await counts.authority()).toEqual(before);
+    });
 
     it("takes a lower balance stamped earlier by a skewed replica clock", async () => {
-      const store = createCountStore(pools.catalog, slot, () => now);
-      await store.retainUsage(usage(at(1_000), 123));
-      const before = await store.authority();
+      const counts = store();
+      await counts.retainUsage(usage(at(1_000), 123));
+      const before = await counts.authority();
       expect(before).toMatchObject({ headroom: 123, allowed: true });
-      await store.retainUsage(usage(at(1_500), 0));
-      const after = await store.authority();
+      await counts.retainUsage(usage(at(1_500), 0));
+      const after = await counts.authority();
       expect(after).toMatchObject({ headroom: 0, allowed: true });
       expect(after.fingerprint).not.toBe(before.fingerprint);
-      expect(await gate(store)).toEqual({ balance: 0, overage: 0 });
+      expect(await gate(counts)).toEqual({ allowance: 123, balance: 0, overage: 0 });
     });
 
-    it("takes more overage stamped earlier and closes headroom and the period gate", async () => {
-      const store = createCountStore(pools.catalog, slot, () => now);
-      await store.retainUsage(usage(at(1_000), 123));
-      const overage = { ...current(), overageCreditsConsumed: 9 };
-      await store.retainUsage(usage(at(1_500), 123, overage));
-      expect(await retainedRows()).toBe(2);
-      expect((await store.authority()).headroom).toBe(0);
-      expect(await gate(store)).toEqual({ balance: 0, overage: 9 });
-      // A later observation without the overage cannot erase it within the period.
-      await store.retainUsage(usage(at(500), 123));
-      expect((await store.authority()).headroom).toBe(0);
-      expect((await gate(store)).overage).toBe(9);
+    it("takes more overage stamped earlier and keeps it for the period", async () => {
+      const counts = store();
+      await counts.retainUsage(usage(at(1_000), 123));
+      await counts.retainUsage(usage(at(1_500), 123, { billingPeriod: { ...current(), overageCreditsConsumed: 9 } }));
+      expect((await counts.authority()).headroom).toBe(0);
+      expect(await gate(counts)).toEqual({ allowance: 123, balance: 0, overage: 9 });
+      await counts.retainUsage(usage(at(500), 123));
+      expect((await counts.authority()).headroom).toBe(0);
+      expect((await gate(counts)).overage).toBe(9);
     });
 
-    it("never restores a balance after a lower one, whatever the stamps", async () => {
-      const store = createCountStore(pools.catalog, slot, () => now);
+    it("never restores a balance after a lower one at equal or later stamps", async () => {
+      const counts = store();
       const stamp = at(1_000);
-      await store.retainUsage(usage(stamp, 123));
-      await store.retainUsage(usage(stamp, 0));
-      await store.retainUsage(usage(stamp, 123));
-      expect(await retainedRows()).toBe(2);
-      expect((await store.authority()).headroom).toBe(0);
-      // A skewed replica stamping its stale cache later is retained for freshness, not for its balance.
-      await store.retainUsage(usage(at(500), 123));
-      expect((await store.authority()).headroom).toBe(0);
-      expect((await gate(store)).balance).toBe(0);
+      await counts.retainUsage(usage(stamp, 123));
+      await counts.retainUsage(usage(stamp, 0));
+      await counts.retainUsage(usage(stamp, 123));
+      expect((await counts.authority()).headroom).toBe(0);
+      await counts.retainUsage(usage(at(500), 123));
+      expect((await counts.authority()).headroom).toBe(0);
+      expect((await gate(counts)).balance).toBe(0);
     });
 
-    it("keeps authority closed after a failed attempt until a newer success, held to the high-water mark", async () => {
-      const store = createCountStore(pools.catalog, slot, () => now);
-      await store.retainUsage(usage(at(2_000), 0));
-      await store.retainUsage(usage(at(1_500), 0, current(), "unavailable"));
-      expect(await store.authority()).toMatchObject({ headroom: null, allowed: false });
-      await store.retainUsage(usage(at(3_000), 123));
-      await store.retainUsage(usage(at(2_000), 0));
-      expect(await store.authority()).toMatchObject({ headroom: null, allowed: false });
-      await store.retainUsage(usage(at(500), 123));
-      expect(await store.authority()).toMatchObject({ headroom: 0, allowed: true });
+    it("never raises headroom with a stale allowance, in either order", async () => {
+      const lowFirst = store();
+      await lowFirst.retainUsage(usage(at(1_000), 100, { totalCredits: 1_000 }));
+      await lowFirst.retainUsage(usage(at(1_500), 49_000, { totalCredits: 50_000 }));
+      // The lowest allowance less the highest consumption (1,000) leaves nothing.
+      expect(await lowFirst.authority()).toMatchObject({ headroom: 0, allowed: true });
+      expect(await gate(lowFirst)).toEqual({ allowance: 1_000, balance: 0, overage: 0 });
+      await resetMultiContextTestSchemas(pools);
+      await pools.catalog.query(catalogModule.schemaSql);
+      const highFirst = store();
+      await highFirst.retainUsage(usage(at(1_000), 49_000, { totalCredits: 50_000 }));
+      await highFirst.retainUsage(usage(at(1_500), 0, { totalCredits: 1_000 }));
+      expect(await highFirst.authority()).toMatchObject({ headroom: 0, allowed: true });
+      expect(await gate(highFirst)).toEqual({ allowance: 1_000, balance: 0, overage: 0 });
     });
 
-    it("starts over in a new billing period and ignores a late observation from the previous one", async () => {
-      const store = createCountStore(pools.catalog, slot, () => now);
-      const day = 86_400_000;
+    it("refuses contradictory evidence that consumed more than the lowest allowance", async () => {
+      const counts = store();
+      await counts.retainUsage(usage(at(1_000), 1_000, { totalCredits: 50_000 }));
+      await counts.retainUsage(usage(at(1_500), 0, { totalCredits: 100 }));
+      expect(await counts.authority()).toMatchObject({ headroom: null, allowed: false });
+      expect((await gate(counts)).balance).toBeNull();
+    });
+
+    it("keeps authority closed after a failure until a strictly newer success", async () => {
+      const counts = store();
+      await counts.retainUsage(usage(at(2_000), 123));
+      await counts.retainUsage(failed(at(1_000), at(2_000)));
+      expect(await counts.authority()).toMatchObject({ headroom: null, allowed: false });
+      expect(await gate(counts)).toMatchObject({ allowance: null, balance: null });
+      // An older check, or one stamped at the failure, never reopens authority.
+      await counts.retainUsage(usage(at(1_500), 100));
+      await counts.retainUsage(usage(at(1_000), 100));
+      expect(await counts.authority()).toMatchObject({ headroom: null, allowed: false });
+      await counts.retainUsage(usage(at(500), 100));
+      expect(await counts.authority()).toMatchObject({ headroom: 100, allowed: true });
+    });
+
+    it("reopens after 0, a failure and an older cached 123 only at the lowest balance", async () => {
+      const counts = store();
+      await counts.retainUsage(usage(at(2_000), 0));
+      await counts.retainUsage(failed(at(1_500), at(2_000)));
+      await counts.retainUsage(usage(at(3_000), 123));
+      expect(await counts.authority()).toMatchObject({ headroom: null, allowed: false });
+      await counts.retainUsage(usage(at(500), 123));
+      expect(await counts.authority()).toMatchObject({ headroom: 0, allowed: true });
+    });
+
+    it("counts a periodless check toward the latest period and never an earlier period", async () => {
+      const counts = store();
       const previous = period(Date.parse(now) - 31 * day, Date.parse(now) - day / 2);
       const next = period(Date.parse(now) - day / 2, Date.parse(now) + 29 * day);
-      await store.retainUsage(usage(at(day), 0, previous));
-      await store.retainUsage(usage(at(1_000), 123, next));
-      expect((await store.authority()).headroom).toBe(123);
-      expect(await gate(store)).toEqual({ balance: 123, overage: 0 });
-      const rows = await retainedRows();
-      await store.retainUsage(usage(at(500), 0, previous));
-      expect(await retainedRows()).toBe(rows);
-      expect((await store.authority()).headroom).toBe(123);
+      const total = { totalCredits: 50_000 };
+      await counts.retainUsage(usage(at(1_000), 0, { ...total, billingPeriod: next }));
+      await counts.retainUsage(usage(at(800), 50_000, { ...total, billingPeriod: null }));
+      await counts.retainUsage(usage(at(500), 50_000, { ...total, billingPeriod: previous }));
+      expect(await counts.authority()).toMatchObject({ headroom: 0, allowed: true });
+      expect(await gate(counts)).toEqual({ allowance: 50_000, balance: 0, overage: 0 });
+    });
+
+    it("starts over in a new billing period, where usage legitimately resets", async () => {
+      const counts = store();
+      const previous = period(Date.parse(now) - 31 * day, Date.parse(now) - day / 2);
+      const next = period(Date.parse(now) - day / 2, Date.parse(now) + 29 * day);
+      await counts.retainUsage(usage(at(day), 0, { billingPeriod: { ...previous, overageCreditsConsumed: 4 } }));
+      await counts.retainUsage(usage(at(1_000), 123, { billingPeriod: next }));
+      const reset = await counts.authority();
+      expect(reset).toMatchObject({ headroom: 123, allowed: true });
+      expect(await gate(counts)).toEqual({ allowance: 123, balance: 123, overage: 0 });
+      await counts.retainUsage(usage(at(500), 0, { billingPeriod: previous }));
+      expect(await counts.authority()).toEqual(reset);
+    });
+
+    it("replays retained history for a slot whose usage predates the authority row", async () => {
+      const counts = store();
+      await counts.retainUsage(usage(at(2_000), 123));
+      await counts.retainUsage(usage(at(1_500), 0));
+      await pools.catalog.query("DELETE FROM catalog_scope_sync_count_usage_authority");
+      // Without the row authority is closed; the next retention replays history first.
+      expect(await counts.authority()).toMatchObject({ headroom: null, allowed: false });
+      await counts.retainUsage(usage(at(500), 123));
+      expect(await counts.authority()).toMatchObject({ headroom: 0, allowed: true });
     });
   });
   it("different quotes/replicas racing one exact query commit one debit and send", async () => {
@@ -553,6 +609,7 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
       ).toBe("complete");
       expect(fetch).toHaveBeenCalledTimes(2);
       await pools.catalog.query("DELETE FROM catalog_scope_sync_count_history WHERE event_kind='usage'");
+      await pools.catalog.query("DELETE FROM catalog_scope_sync_count_usage_authority");
       await pools.catalog.query(
         `INSERT INTO catalog_scope_sync_batches (batch_id,selection,budget,plan_fingerprint,preview,status,event_context,updated_at)
       VALUES ('synthetic-old','{}','{"creditedProviderRequestLimits":{"scrydex":100}}','synthetic','{}','completed','{}',$1::timestamptz)`,

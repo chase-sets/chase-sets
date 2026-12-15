@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ProviderUsageSnapshot } from "../../source-observations/api/provider-adapters/provider-adapter";
 import { evaluateScrydexBillingPeriod, scrydexBillingPeriodSchema } from "../domain/scrydex-billing-period";
+import {
+  emptyScrydexUsageAuthority,
+  foldScrydexUsage,
+  scrydexUsageAuthoritySchema,
+  scrydexUsageAuthorityView,
+  type ScrydexUsageAuthority,
+} from "../domain/scrydex-usage-authority";
 import {
   CountAcquisitionRefused,
   CountPeriodCapRefused,
@@ -57,35 +65,13 @@ const usageSchema = z
   })
   .strict();
 type Row = { event_id: string; payload: unknown; recorded_at: Date | string };
-type RetainedUsage = z.infer<typeof usageSchema>;
-/**
- * The most adverse checked usage retained for one billing period: the highest
- * consumption (allowance less remaining balance), the highest overage and the
- * newest observation time. Within a period consumption only grows, so lower
- * consumption seen later is a stale replica cache, never a refund; an allowance
- * increase still raises the balance. Failed attempts do not lower this mark. Checked
- * rows without a period count toward a period they were observed in, and a
- * checked observation without a period is held to every checked row retained.
- */
-type UsageHighWater = Readonly<{
-  consumedCredits: number | null;
-  overageCreditsConsumed: number;
-  newestObservedAt: string | null;
-}>;
-const usageHighWaterSql = `SELECT max((payload->>'totalCredits')::bigint - (payload->>'remainingCredits')::bigint)::text AS consumed,
-  COALESCE(max((payload->'billingPeriod'->>'overageCreditsConsumed')::bigint),0)::text AS overage,
-  max((payload->>'observedAt')::timestamptz) AS newest
-  FROM catalog_scope_sync_count_history
-  WHERE account_slot=$1 AND event_kind='usage' AND payload->>'attemptState'='checked'
-  AND ($2::text IS NULL
-    OR (payload->'billingPeriod'->>'startsAt' = $2::text AND payload->'billingPeriod'->>'endsAt' = $3::text)
-    OR (payload->'billingPeriod'->>'startsAt' IS NULL
-      AND (payload->>'observedAt')::timestamptz >= $2::timestamptz
-      AND (payload->>'observedAt')::timestamptz < $3::timestamptz))`;
-const usageConsumed = (usage: RetainedUsage) =>
-  usage.totalCredits === null || usage.remainingCredits === null ? null : usage.totalCredits - usage.remainingCredits;
-const observedAfter = (value: string | null, than: string | null) =>
-  value !== null && (than === null || Date.parse(value) > Date.parse(than));
+/** The usage the billing-period gate evaluates; it validates every field itself. */
+type PeriodLedgerSnapshot = {
+  allowance: number | null;
+  balance: number | null | undefined;
+  observedAt: string | null;
+  period: Readonly<{ startsAt: string; endsAt: string; overageCreditsConsumed: number }> | null | undefined;
+};
 export type CountStore = ReturnType<typeof createCountStore>;
 export function countAccountSlot(environment: string, revision: string): string {
   return countFingerprint({ provider: "scrydex", environment, revision });
@@ -195,74 +181,41 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
   }
   const allocationActive = (allocation: Allocation, at: string) =>
     allocation.endedAt === null && Date.parse(allocation.expiresAt) >= Date.parse(at);
-  async function usageHighWater(period: RetainedUsage["billingPeriod"], target: PgQueryable): Promise<UsageHighWater> {
-    const rows = await target.query<{ consumed: string | null; overage: string; newest: Date | string | null }>(
-      usageHighWaterSql,
-      [slot, period?.startsAt ?? null, period?.endsAt ?? null],
-    );
-    const row = rows.rows[0];
-    const consumed = row?.consumed === null || row?.consumed === undefined ? null : Number(row.consumed);
-    const overage = Number(row?.overage);
-    return {
-      consumedCredits: consumed !== null && Number.isSafeInteger(consumed) ? consumed : null,
-      // An unreadable overage is treated as consumed overage, which closes headroom.
-      overageCreditsConsumed: Number.isSafeInteger(overage) ? overage : 1,
-      newestObservedAt: row?.newest ? new Date(row.newest).toISOString() : null,
-    };
-  }
-  /**
-   * Whether a checked observation adds a usage fact. Each API replica caches its own
-   * observation and retains it on every usage read, stamped by its own clock, so
-   * order of observedAt is not provider order. An observation is skipped only when
-   * it is from an earlier billing period, or when it neither raises the period's
-   * consumption nor its overage and is no newer than every checked observation
-   * retained for the period (a replay or a stale cache). After a failed attempt the
-   * same rule means only a newer observation reopens authority.
-   */
-  async function usageAdvances(next: RetainedUsage, target: PgQueryable): Promise<boolean> {
-    const rows = await target.query<Row>(
-      `SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history
-      WHERE account_slot=$1 AND event_kind='usage' AND payload->>'attemptState'='checked' ORDER BY position DESC LIMIT 1`,
+  /** The retained usage authority; null when none was retained or it is unreadable, which closes authority. */
+  async function usageAuthority(target: PgQueryable): Promise<ScrydexUsageAuthority | null> {
+    const rows = await target.query<{ payload: unknown }>(
+      "SELECT payload FROM catalog_scope_sync_count_usage_authority WHERE account_slot=$1",
       [slot],
     );
-    const checked = usageSchema.safeParse(rows.rows[0]?.payload);
-    if (!checked.success) return true;
-    const period = next.billingPeriod ?? null;
-    const retainedPeriod = checked.data.billingPeriod ?? null;
-    if (period && retainedPeriod && Date.parse(period.endsAt) <= Date.parse(retainedPeriod.startsAt)) return false;
-    if (period?.startsAt !== retainedPeriod?.startsAt || period?.endsAt !== retainedPeriod?.endsAt) return true;
-    const mark = await usageHighWater(period, target);
-    const consumed = usageConsumed(next);
-    const adverse =
-      consumed === null ||
-      mark.consumedCredits === null ||
-      consumed > mark.consumedCredits ||
-      (period?.overageCreditsConsumed ?? 0) > mark.overageCreditsConsumed;
-    return adverse || observedAfter(next.observedAt, mark.newestObservedAt);
+    const parsed = scrydexUsageAuthoritySchema.safeParse(rows.rows[0]?.payload);
+    return parsed.success ? parsed.data : null;
   }
-  /** A checked balance held to its period's consumption high-water mark; overage leaves nothing. */
-  function effectiveRemaining(snapshot: RetainedUsage | null, highWater: UsageHighWater | null): number | null {
-    if (snapshot?.attemptState !== "checked" || snapshot.remainingCredits === null || snapshot.totalCredits === null)
-      return null;
-    if (!highWater || highWater.consumedCredits === null) return null;
-    if (highWater.overageCreditsConsumed > 0 || (snapshot.billingPeriod?.overageCreditsConsumed ?? 0) > 0) return 0;
-    return Math.max(0, Math.min(snapshot.remainingCredits, snapshot.totalCredits - highWater.consumedCredits));
+  /** Folds every retained usage row in order, for a slot whose authority predates the summary row. */
+  async function replayUsageAuthority(target: PgQueryable): Promise<ScrydexUsageAuthority> {
+    const rows = await target.query<Row>(
+      `SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history
+      WHERE account_slot=$1 AND event_kind='usage' ORDER BY position`,
+      [slot],
+    );
+    return rows.rows.reduce((held, row) => {
+      const usage = usageSchema.safeParse(row.payload);
+      const recordedAt = new Date(row.recorded_at).toISOString();
+      // A retained row does not carry its attempt time, so a failure is dated when it was recorded.
+      return foldScrydexUsage(
+        held,
+        usage.success
+          ? usage.data
+          : { attemptState: "unavailable", remainingCredits: null, totalCredits: null, observedAt: null },
+        recordedAt,
+      );
+    }, emptyScrydexUsageAuthority);
   }
   async function ledger(target: PgQueryable = db) {
-    const rows = await target.query<Row>(
-      `SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history
-      WHERE account_slot=$1 AND event_kind='usage' ORDER BY position DESC LIMIT 1`,
-      [slot],
-    );
+    const usage = await usageAuthority(target);
+    const view = scrydexUsageAuthorityView(usage);
     const at = now();
-    const usage = usageSchema.safeParse(rows.rows[0]?.payload);
-    const snapshot = usage.success ? usage.data : null;
-    const highWater =
-      snapshot?.attemptState === "checked" ? await usageHighWater(snapshot.billingPeriod ?? null, target) : null;
-    const remainingCredits = effectiveRemaining(snapshot, highWater);
-    const unreflectedSince = snapshot?.observedAt
-      ? new Date(Date.parse(snapshot.observedAt) - SCRYDEX_USAGE_LAG_MS).toISOString()
-      : null;
+    const checkedAt = usage?.checkedAt ?? null;
+    const unreflectedSince = checkedAt ? new Date(Date.parse(checkedAt) - SCRYDEX_USAGE_LAG_MS).toISOString() : null;
     const totals = await target.query<{ debits: string; reserved: string }>(
       `SELECT
       (SELECT count(*) FROM catalog_scope_sync_count_history WHERE account_slot=$1 AND event_kind='debit'
@@ -284,34 +237,29 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
       0,
     );
     const fresh =
-      snapshot?.observedAt &&
+      checkedAt !== null &&
       countTimeIsCurrent(
-        {
-          observedAt: snapshot.observedAt,
-          expiresAt: new Date(Date.parse(snapshot.observedAt) + 900_000).toISOString(),
-        },
+        { observedAt: checkedAt, expiresAt: new Date(Date.parse(checkedAt) + 900_000).toISOString() },
         at,
       );
+    const balance = view.balance;
     const valid =
       fresh &&
-      snapshot.attemptState === "checked" &&
-      snapshot.remainingCredits !== null &&
-      remainingCredits !== null &&
-      snapshot.totalCredits !== null &&
-      snapshot.remainingCredits <= snapshot.totalCredits &&
+      view.open &&
+      balance !== null &&
       Number.isSafeInteger(debits) &&
       Number.isSafeInteger(reserved) &&
       allocated !== undefined;
     return {
       at,
-      fingerprint: countFingerprint(snapshot),
-      observedAt: snapshot?.observedAt ?? null,
-      snapshot,
-      highWater,
-      remainingCredits,
+      fingerprint: view.fingerprint,
+      observedAt: checkedAt,
+      usage,
+      open: view.open,
+      balance,
       unreflectedCredits: valid ? debits + reserved + allocated! : null,
       // Unclamped: a negative value means retained commitments already exceed the usage snapshot.
-      net: valid ? Math.min(remainingCredits!, snapshot.totalCredits!) - debits - reserved - allocated! : null,
+      net: valid ? balance - debits - reserved - allocated! : null,
     };
   }
   /** Retained usage less unreflected debits, batch reservations and unconverted quote allocations. */
@@ -339,27 +287,20 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
       WHERE r.run_id<>$1 AND s->>'category'='usage'
       AND ((s->>'debitedAt')::timestamptz > $2::timestamptz
         OR (s->>'status' IS NULL AND (s->>'debitedAt')::timestamptz >= $4::timestamptz))`,
-      [runId, since, slot, current.snapshot?.billingPeriod?.startsAt ?? null],
+      [runId, since, slot, current.usage?.period?.startsAt ?? null],
     );
     const usageCredits = Number(usage.rows[0]?.credits);
     const uncertainCredits = Number(usage.rows[0]?.uncertain);
+    const snapshot: PeriodLedgerSnapshot = {
+      // The conservative aggregate: the period gate's consumption (allowance less
+      // balance) is never below the highest consumption retained for the period.
+      allowance: current.open ? current.usage!.allowance : null,
+      balance: current.balance,
+      observedAt: current.observedAt,
+      period: current.usage?.period ? { ...current.usage.period, overageCreditsConsumed: current.usage.overage } : null,
+    };
     return {
-      snapshot: {
-        allowance: current.snapshot?.attemptState === "checked" ? current.snapshot.totalCredits : null,
-        balance:
-          current.snapshot?.attemptState === "checked" ? current.remainingCredits : current.snapshot?.remainingCredits,
-        observedAt: current.observedAt,
-        period:
-          current.snapshot?.billingPeriod && current.highWater
-            ? {
-                ...current.snapshot.billingPeriod,
-                overageCreditsConsumed: Math.max(
-                  current.snapshot.billingPeriod.overageCreditsConsumed,
-                  current.highWater.overageCreditsConsumed,
-                ),
-              }
-            : current.snapshot?.billingPeriod,
-      },
+      snapshot,
       durableCredits:
         current.unreflectedCredits !== null &&
         Number.isSafeInteger(usageCredits) &&
@@ -811,16 +752,28 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
       const payload = parsed.success
         ? parsed.data
         : { remainingCredits: null, totalCredits: null, observedAt: null, attemptState: "unavailable" as const };
+      const attemptedAt =
+        snapshot.attemptedAt && z.iso.datetime({ offset: true }).safeParse(snapshot.attemptedAt).success
+          ? snapshot.attemptedAt
+          : now();
       await withPgTransaction(db, async (tx) => {
         await lockCountHeadroom(tx, slot);
+        const stored = await usageAuthority(tx);
+        const next = foldScrydexUsage(stored ?? (await replayUsageAuthority(tx)), payload, attemptedAt);
+        if (!stored || !isDeepStrictEqual(stored, next))
+          await tx.query(
+            `INSERT INTO catalog_scope_sync_count_usage_authority (account_slot,payload,updated_at)
+          VALUES ($1,$2::jsonb,$3::timestamptz)
+          ON CONFLICT (account_slot) DO UPDATE SET payload=EXCLUDED.payload,updated_at=EXCLUDED.updated_at`,
+            [slot, JSON.stringify(next), now()],
+          );
         const current = await tx.query<Row>(
           "SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history WHERE account_slot=$1 AND event_kind='usage' ORDER BY position DESC LIMIT 1",
           [slot],
         );
         const old = usageSchema.safeParse(current.rows[0]?.payload);
-        if (old.success && countFingerprint(old.data) === countFingerprint(payload)) return;
-        if (payload.attemptState === "checked" && !(await usageAdvances(payload, tx))) return;
-        await append("usage", payload, {}, tx);
+        if (!old.success || countFingerprint(old.data) !== countFingerprint(payload))
+          await append("usage", payload, {}, tx);
       });
     },
   };
