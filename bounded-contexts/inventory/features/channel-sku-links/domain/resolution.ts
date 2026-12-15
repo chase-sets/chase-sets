@@ -28,8 +28,45 @@ export type ChannelSkuCatalogTarget = Readonly<{
   productReferenceCatalogItemId: string | null;
 }>;
 
-/** Seller-facing question kinds. Each one has exactly one recovery action: pick an option. */
+/**
+ * The seller's own account-level statement about the form of their TCGplayer listings. Only
+ * `all-raw` and `raw-except-marked` (some are slabs, marked one by one, the rest raw) are evidence
+ * of a raw card; `some-graded` means the seller is still marking slabs, so nothing defaults yet.
+ */
+export type ChannelSkuFormAssertion = "all-raw" | "some-graded" | "raw-except-marked";
+export type ChannelSkuFormContext = Readonly<{
+  assertion: ChannelSkuFormAssertion | null;
+  assertedAt: string | null;
+  /** Chase Sets already stocks a graded unit of this Catalog Item for the seller: this SKU may be a slab. */
+  holdsGradedUnit: boolean;
+}>;
+export const noFormEvidence: ChannelSkuFormContext = { assertion: null, assertedAt: null, holdsGradedUnit: false };
+/** Why a matched link's form is what it is; kept on the link as its audit trail. */
+export type ChannelSkuFormEvidence =
+  | Readonly<{ source: "seller-answer" }>
+  | Readonly<{
+      source: "seller-confirmed-raw";
+      assertion: "all-raw" | "raw-except-marked";
+      assertedAt: string;
+      /** The form question this assertion answered, so revoking it can ask it again. */
+      dimensionId: string;
+      optionIds: readonly string[];
+    }>;
+export type ChannelSkuRawCandidate = Readonly<{
+  productId: string;
+  selectedOptions: readonly InventorySelectedOptionEntry[];
+}>;
+
+export function isRawDefault(assertion: ChannelSkuFormAssertion | null): assertion is "all-raw" | "raw-except-marked" {
+  return assertion === "all-raw" || assertion === "raw-except-marked";
+}
+
+/**
+ * Seller-facing question kinds. Each one has exactly one recovery action: pick an option, except
+ * `confirm-raw-listings`, which every SKU waiting on form shares: one account-level answer.
+ */
 export type ChannelSkuQuestion =
+  | "confirm-raw-listings"
   | "choose-form"
   | "choose-condition"
   | "choose-printing"
@@ -50,6 +87,8 @@ export type ChannelSkuResolution =
       catalogItemId: string;
       productId: string;
       selectedOptions: readonly InventorySelectedOptionEntry[];
+      /** Present when the item has a form: what proved it. */
+      formEvidence: ChannelSkuFormEvidence | null;
     }>
   | Readonly<{
       kind: "needs-you";
@@ -59,6 +98,8 @@ export type ChannelSkuResolution =
       /** The only options the seller may pick, in Catalog order: each one is still consistent with the facts. */
       optionIds: readonly string[];
       selectedOptions: readonly InventorySelectedOptionEntry[];
+      /** For `confirm-raw-listings` only: the Product this SKU becomes once the seller confirms raw cards. */
+      rawCandidate: ChannelSkuRawCandidate | null;
     }>
   | Readonly<{ kind: "excluded"; reason: ChannelSkuExclusion }>;
 
@@ -159,6 +200,7 @@ export function resolveChannelSku(
   facts: TcgplayerSkuFacts,
   target: ChannelSkuCatalogTarget | null,
   sellerSelection: readonly InventorySelectedOptionEntry[] = [],
+  form: ChannelSkuFormContext = noFormEvidence,
 ): ChannelSkuResolution {
   if (!target || target.status !== "active") return { kind: "excluded", reason: "not-in-catalog" };
   const schema = target.productSchema;
@@ -175,6 +217,21 @@ export function resolveChannelSku(
   const unsupported = unsupportedFact(schema, facts, languageCode, target.languageCode);
   if (unsupported) return { kind: "excluded", reason: unsupported };
   const selection: InventorySelectedOptionEntry[] = [];
+  let formEvidence: ChannelSkuFormEvidence | null = null;
+  const ask = (
+    question: ChannelSkuQuestion,
+    dimensionId: string,
+    optionIds: readonly string[],
+    rawCandidate: ChannelSkuRawCandidate | null = null,
+  ): ChannelSkuResolution => ({
+    kind: "needs-you",
+    question,
+    catalogItemId: target.catalogItemId,
+    dimensionId,
+    optionIds,
+    selectedOptions: [...selection],
+    rawCandidate,
+  });
   for (const kind of ["form", "condition", "printing", "language"] as const) {
     const dimension = findDimension(schema, kind);
     if (!dimension) {
@@ -199,23 +256,49 @@ export function resolveChannelSku(
     if (kind === "form") {
       // One TCGplayer SKU carries raw cards and graded slabs a seller lists under its condition,
       // so neither the condition nor Catalog's SKU reference proves the seller's item. Only the
-      // seller's answer does, among the forms the condition allows, even when only one fits.
+      // seller does: per SKU, or once for the account ("my TCGplayer listings are raw cards").
       if (referenced !== null && !optionIds.includes(referenced)) {
         return { kind: "excluded", reason: "catalog-reference-conflict" };
       }
       const chosen = sellerSelection.find((entry) => entry.dimensionId === dimension.dimensionId);
       if (chosen && optionIds.includes(chosen.optionId)) {
         selection.push({ dimensionId: dimension.dimensionId, optionId: chosen.optionId });
+        formEvidence = { source: "seller-answer" };
         continue;
       }
-      return {
-        kind: "needs-you",
-        question: questionFor[kind],
-        catalogItemId: target.catalogItemId,
-        dimensionId: dimension.dimensionId,
+      // A graded unit already in stock is evidence this SKU may be a slab: ask about this SKU itself.
+      if (form.holdsGradedUnit) return ask(questionFor.form, dimension.dimensionId, optionIds);
+      const rawOption = dimension.allowedOptions.find(
+        (option) => key(option.code) === "raw" && optionIds.includes(option.optionId),
+      );
+      if (isRawDefault(form.assertion) && form.assertedAt) {
+        // The seller said their listings are raw cards; an item that cannot be raw contradicts that.
+        if (!rawOption) return { kind: "excluded", reason: "condition-not-in-catalog" };
+        selection.push({ dimensionId: dimension.dimensionId, optionId: rawOption.optionId });
+        formEvidence = {
+          source: "seller-confirmed-raw",
+          assertion: form.assertion,
+          assertedAt: form.assertedAt,
+          dimensionId: dimension.dimensionId,
+          optionIds,
+        };
+        continue;
+      }
+      // Unanswered, or the seller is still marking slabs: held on the one account-level question,
+      // carrying the Product it becomes once raw is confirmed.
+      const ifRaw = rawOption
+        ? resolveChannelSku(facts, target, sellerSelection, {
+            assertion: "all-raw",
+            assertedAt: "1970-01-01T00:00:00.000Z",
+            holdsGradedUnit: false,
+          })
+        : null;
+      return ask(
+        "confirm-raw-listings",
+        dimension.dimensionId,
         optionIds,
-        selectedOptions: selection,
-      };
+        ifRaw?.kind === "matched" ? { productId: ifRaw.productId, selectedOptions: ifRaw.selectedOptions } : null,
+      );
     }
     if (optionIds.length === 1) {
       if (referenced !== null && referenced !== optionIds[0]) {
@@ -236,14 +319,7 @@ export function resolveChannelSku(
       selection.push({ dimensionId: dimension.dimensionId, optionId: chosen.optionId });
       continue;
     }
-    return {
-      kind: "needs-you",
-      question: questionFor[kind],
-      catalogItemId: target.catalogItemId,
-      dimensionId: dimension.dimensionId,
-      optionIds,
-      selectedOptions: selection,
-    };
+    return ask(questionFor[kind], dimension.dimensionId, optionIds);
   }
 
   // Dimensions TCGplayer does not report (for example an edition) come from the exact reference,
@@ -265,6 +341,7 @@ export function resolveChannelSku(
       catalogItemId: target.catalogItemId,
       productId: descriptor.productId,
       selectedOptions: descriptor.selection,
+      formEvidence,
     };
   } catch {
     return needsDetails(target, selection);
@@ -330,5 +407,6 @@ function needsDetails(
     dimensionId: missing.dimensionId,
     optionIds: missing.allowedOptions.map((option) => option.optionId),
     selectedOptions: selection.filter((entry) => record[entry.dimensionId] === entry.optionId),
+    rawCandidate: null,
   };
 }

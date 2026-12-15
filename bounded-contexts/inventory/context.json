@@ -758,13 +758,14 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/answer",
-        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/ignore"
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/ignore",
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/form"
       ],
       "visibleDestination": {
-        "description": "A seller answers one channel SKU question or ignores a SKU; the command is revision-guarded and returns the committed link revision and outcome so the review screen can act again or re-read the summary without trusting a stale list."
+        "description": "A seller answers one channel SKU question, ignores a SKU, or gives or revokes the one account-level answer about the form of their TCGplayer listings; each command is revision-guarded and returns the committed revision and outcome so the review screen can act again or re-read the summary without trusting a stale list."
       },
       "proof": {
-        "authoritativeResponse": "answer returns the resolved state and committed revision; ignore returns the saved flag and committed revision; a stale revision is refused with reason changed instead of overwriting newer link state.",
+        "authoritativeResponse": "answer returns the resolved state and committed revision; ignore returns the saved flag and committed revision; the form answer returns the committed statement revision and how many links it moved; a stale revision is refused with reason changed instead of overwriting newer link or statement state.",
         "tests": [
           "bounded-contexts/inventory/features/channel-sku-links/api/route.test.ts",
           "bounded-contexts/inventory/features/channel-sku-links/tests/channel-sku-links.db.test.ts"

@@ -7,6 +7,9 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
  * enriched again while an unchanged one is enriched once. `claim_generation` fences enrichment
  * work: each claim, reopening and deferral moves it, and only the newest claim's result may be
  * applied. `question_options` are the only answers a seller may give to an open question.
+ * `form_evidence` is the audit trail for a matched link's form (the seller's per-SKU answer, or
+ * their dated account-level statement that their listings are raw cards); `raw_candidate` is the
+ * Product a SKU held on that statement becomes once the seller makes it.
  */
 const channelSkuLinkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_links (
   account_id text NOT NULL,
@@ -24,6 +27,8 @@ const channelSkuLinkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_li
   selected_options jsonb NOT NULL DEFAULT '[]'::jsonb,
   product_id text NULL,
   seller_selection jsonb NOT NULL DEFAULT '[]'::jsonb,
+  form_evidence jsonb NULL,
+  raw_candidate jsonb NULL,
   ignored boolean NOT NULL DEFAULT false,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   claim_generation bigint NOT NULL DEFAULT 0 CHECK (claim_generation >= 0),
@@ -50,16 +55,35 @@ const channelSkuFenceTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_f
   PRIMARY KEY (account_id, provider_key, sku_id)
 )`;
 
+/**
+ * The seller's account-level statement about the form of their TCGplayer listings: one row per
+ * account and provider, created unanswered. A null `assertion` means not answered or revoked.
+ * Every resolution write holds this row `FOR SHARE` and every change holds it `FOR UPDATE`, so a
+ * link is never resolved against a statement that has since changed.
+ */
+const channelSkuFormAssertionTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_form_assertions (
+  account_id text NOT NULL,
+  provider_key text NOT NULL CHECK (provider_key = 'tcgplayer'),
+  assertion text NULL CHECK (assertion IN ('all-raw', 'some-graded', 'raw-except-marked')),
+  asserted_at timestamptz NULL,
+  asserted_by text NULL,
+  revision bigint NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, provider_key),
+  CHECK ((assertion IS NULL) = (asserted_at IS NULL) AND (assertion IS NULL) = (asserted_by IS NULL))
+)`;
+
 const dueIndex = `CREATE INDEX IF NOT EXISTS inventory_channel_sku_links_due_idx
   ON inventory_channel_sku_links (account_id, provider_key, next_attempt_at) WHERE state = 'matching'`;
 const dueIndexMigration = dueIndex.replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX CONCURRENTLY IF NOT EXISTS");
 
-export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${channelSkuFenceTable};`;
+export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};`;
 
 export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261214_inventory_channel_sku_links",
-    description: "Create account-scoped channel SKU links to exact Catalog Products and their SKU fences.",
-    statements: [channelSkuLinkTable, dueIndexMigration, channelSkuFenceTable],
+    description:
+      "Create account-scoped channel SKU links to exact Catalog Products, their SKU fences and the seller's form statement.",
+    statements: [channelSkuLinkTable, dueIndexMigration, channelSkuFenceTable, channelSkuFormAssertionTable],
   },
 ];

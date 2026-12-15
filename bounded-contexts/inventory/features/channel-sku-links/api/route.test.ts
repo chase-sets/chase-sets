@@ -8,6 +8,10 @@ function app(services: Partial<InventoryChannelSkuLinkServices>) {
   const root = new Hono<InventoryApiEnv>();
   root.use("*", async (c, next) => {
     c.set("actor", { accountId: "account-synthetic", permissions: ["inventory.view", "inventory.manage"] });
+    c.set("context", {
+      tenantId: "tnt-synthetic",
+      audit: { performedByUserId: "usr-synthetic" },
+    } as unknown as InventoryApiEnv["Variables"]["context"]);
     await next();
   });
   root.route("/channel-skus", inventoryChannelSkuLinkRoutes(services as InventoryChannelSkuLinkServices));
@@ -59,6 +63,30 @@ describe("channel SKU review HTTP route", () => {
 
     const badGroup = await routes.request("/channel-skus/items?group=matching");
     expect(badGroup.status).toBe(400);
+  });
+
+  it("records the seller's account-level form answer with who gave it, and refuses a stale or unknown one", async () => {
+    const setFormAssertion = vi.fn(async (input: { assertion: string | null }) =>
+      input.assertion === "all-raw"
+        ? { kind: "saved" as const, revision: 2, moved: 40 }
+        : { kind: "refused" as const, reason: "changed" as const },
+    );
+    const routes = app({ setFormAssertion } as never);
+    const saved = await routes.request("/channel-skus/tcgplayer/form", post({ assertion: "all-raw", revision: 0 }));
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ kind: "saved", revision: 2, moved: 40 });
+    expect(setFormAssertion).toHaveBeenCalledWith({
+      accountId: "account-synthetic",
+      actorId: "usr-synthetic",
+      assertion: "all-raw",
+      revision: 0,
+    });
+    // Revoking is the same command with no assertion.
+    const revoked = await routes.request("/channel-skus/tcgplayer/form", post({ assertion: null, revision: 2 }));
+    expect(revoked.status).toBe(409);
+    expect((await routes.request("/channel-skus/tcgplayer/form", post({ assertion: 3, revision: 2 }))).status).toBe(
+      400,
+    );
   });
 
   it("reads the summary and pages a group for the signed-in account only", async () => {

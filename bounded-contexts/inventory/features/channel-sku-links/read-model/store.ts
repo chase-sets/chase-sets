@@ -1,6 +1,7 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
+import type { ChannelSkuFormAssertion, ChannelSkuFormEvidence, ChannelSkuRawCandidate } from "../domain/resolution";
 
 export type ChannelSkuLinkState = "matching" | "matched" | "needs-you" | "excluded";
 export type ChannelSkuListing = Readonly<{
@@ -28,6 +29,8 @@ export type ChannelSkuLinkRow = Readonly<{
   selectedOptions: readonly InventorySelectedOptionEntry[];
   productId: string | null;
   sellerSelection: readonly InventorySelectedOptionEntry[];
+  formEvidence: ChannelSkuFormEvidence | null;
+  rawCandidate: ChannelSkuRawCandidate | null;
   ignored: boolean;
   attempts: number;
   claimGeneration: number;
@@ -50,6 +53,8 @@ type RawRow = Readonly<{
   selected_options: InventorySelectedOptionEntry[] | null;
   product_id: string | null;
   seller_selection: InventorySelectedOptionEntry[] | null;
+  form_evidence: ChannelSkuFormEvidence | null;
+  raw_candidate: ChannelSkuRawCandidate | null;
   ignored: boolean;
   attempts: number;
   claim_generation: string | number;
@@ -57,7 +62,7 @@ type RawRow = Readonly<{
 }>;
 
 const columns = `account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, reason, facts,
-  catalog_item_id, dimension_id, question_options, selected_options, product_id, seller_selection, ignored, attempts, claim_generation, revision`;
+  catalog_item_id, dimension_id, question_options, selected_options, product_id, seller_selection, form_evidence, raw_candidate, ignored, attempts, claim_generation, revision`;
 
 function toRow(row: RawRow): ChannelSkuLinkRow {
   return {
@@ -76,6 +81,8 @@ function toRow(row: RawRow): ChannelSkuLinkRow {
     selectedOptions: row.selected_options ?? [],
     productId: row.product_id,
     sellerSelection: row.seller_selection ?? [],
+    formEvidence: row.form_evidence,
+    rawCandidate: row.raw_candidate,
     ignored: row.ignored,
     attempts: Number(row.attempts),
     claimGeneration: Number(row.claim_generation),
@@ -249,6 +256,7 @@ export type ChannelSkuLinkWrite =
       catalogItemId: string;
       productId: string;
       selectedOptions: readonly InventorySelectedOptionEntry[];
+      formEvidence: ChannelSkuFormEvidence | null;
     }>
   | Readonly<{
       state: "needs-you";
@@ -258,6 +266,7 @@ export type ChannelSkuLinkWrite =
       dimensionId: string;
       questionOptions: readonly string[];
       selectedOptions: readonly InventorySelectedOptionEntry[];
+      rawCandidate: ChannelSkuRawCandidate | null;
     }>
   | Readonly<{ state: "excluded"; facts: TcgplayerSkuFacts | null; reason: string }>;
 
@@ -284,7 +293,7 @@ export async function writeChannelSkuResolution(
        state = $4, reason = $5, facts = $6::jsonb, catalog_item_id = $7, dimension_id = $8,
        selected_options = $9::jsonb, product_id = $10,
        seller_selection = COALESCE($11::jsonb, seller_selection),
-       question_options = $14::jsonb,
+       question_options = $14::jsonb, form_evidence = $15::jsonb, raw_candidate = $16::jsonb,
        revision = revision + 1, updated_at = $12
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3
        AND ($13::bigint IS NULL OR (state = 'matching' AND claim_generation = $13::bigint))`,
@@ -303,9 +312,182 @@ export async function writeChannelSkuResolution(
       input.now,
       input.claimGeneration ?? null,
       JSON.stringify(write.state === "needs-you" ? write.questionOptions : []),
+      write.state === "matched" && write.formEvidence ? JSON.stringify(write.formEvidence) : null,
+      write.state === "needs-you" && write.rawCandidate ? JSON.stringify(write.rawCandidate) : null,
     ],
   );
   return (result.rowCount ?? 0) === 1;
+}
+
+export type ChannelSkuFormAssertionRow = Readonly<{
+  assertion: ChannelSkuFormAssertion | null;
+  assertedAt: string | null;
+  revision: number;
+}>;
+
+type RawAssertion = Readonly<{
+  assertion: ChannelSkuFormAssertion | null;
+  asserted_at: Date | string | null;
+  revision: string | number;
+}>;
+
+function toAssertion(row: RawAssertion | undefined): ChannelSkuFormAssertionRow {
+  if (!row) return { assertion: null, assertedAt: null, revision: 0 };
+  return {
+    assertion: row.assertion,
+    assertedAt: row.asserted_at === null ? null : new Date(row.asserted_at).toISOString(),
+    revision: Number(row.revision),
+  };
+}
+
+/** True when the statement is still the one read at `revision` (0 is never answered, before or after its row exists). */
+function sameAssertion(current: ChannelSkuFormAssertionRow, revision: number): boolean {
+  return current.revision === revision || (revision === 0 && current.assertion === null && current.revision === 1);
+}
+
+/** The seller's form statement as it stands; revision 0 means never answered. */
+export async function readChannelSkuFormAssertion(
+  db: PgQueryable,
+  accountId: string,
+): Promise<ChannelSkuFormAssertionRow> {
+  const result = await db.query<RawAssertion>(
+    `SELECT assertion, asserted_at, revision FROM inventory_channel_sku_form_assertions
+     WHERE account_id = $1 AND provider_key = 'tcgplayer'`,
+    [accountId],
+  );
+  return toAssertion(result.rows[0]);
+}
+
+/**
+ * Locks the seller's form statement for the rest of the caller's transaction, creating it
+ * unanswered first so a statement made concurrently cannot slip past an absent row.
+ */
+async function lockChannelSkuFormAssertion(
+  db: PgQueryable,
+  accountId: string,
+  mode: "share" | "update",
+  now: string,
+): Promise<ChannelSkuFormAssertionRow> {
+  await db.query(
+    `INSERT INTO inventory_channel_sku_form_assertions (account_id, provider_key, updated_at)
+     VALUES ($1, 'tcgplayer', $2) ON CONFLICT (account_id, provider_key) DO NOTHING`,
+    [accountId, now],
+  );
+  const result = await db.query<RawAssertion>(
+    `SELECT assertion, asserted_at, revision FROM inventory_channel_sku_form_assertions
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' FOR ${mode === "share" ? "SHARE" : "UPDATE"}`,
+    [accountId],
+  );
+  return toAssertion(result.rows[0]);
+}
+
+/**
+ * Writes a resolution that was computed against the given form statement, holding that statement
+ * so it cannot change until the write commits. A statement changed since the resolution was
+ * computed refuses the write; the caller resolves again.
+ */
+export async function writeChannelSkuResolutionUnderAssertion(
+  pool: PgTransactionalPool,
+  input: Parameters<typeof writeChannelSkuResolution>[1] & Readonly<{ assertionRevision: number }>,
+): Promise<"written" | "stale" | "assertion-changed"> {
+  return withPgTransaction(pool, async (db) => {
+    const current = await lockChannelSkuFormAssertion(db, input.accountId, "share", input.now);
+    if (!sameAssertion(current, input.assertionRevision)) return "assertion-changed";
+    return (await writeChannelSkuResolution(db, input)) ? "written" : "stale";
+  });
+}
+
+/**
+ * Changes the seller's form statement and moves every link it decides, in one transaction under
+ * the SKUs' fences, so a stock commit sees either the old links or the new ones. A raw statement
+ * turns every SKU held on it into its raw Product (or reopens it for matching when it had none);
+ * leaving a raw statement puts every link it matched back on the account-level question. Each
+ * moved link gets a fresh claim generation, so no in-flight enrichment answer can land on it.
+ */
+export async function setChannelSkuFormAssertion(
+  pool: PgTransactionalPool,
+  input: Readonly<{
+    accountId: string;
+    assertion: ChannelSkuFormAssertion | null;
+    expectedRevision: number;
+    actorId: string;
+    now: string;
+  }>,
+): Promise<Readonly<{ kind: "saved"; revision: number; moved: number }> | Readonly<{ kind: "refused" }>> {
+  return withPgTransaction(pool, async (db) => {
+    const current = await lockChannelSkuFormAssertion(db, input.accountId, "update", input.now);
+    if (!sameAssertion(current, input.expectedRevision)) return { kind: "refused" } as const;
+    const wasRaw = current.assertion === "all-raw" || current.assertion === "raw-except-marked";
+    const nowRaw = input.assertion === "all-raw" || input.assertion === "raw-except-marked";
+    const updated = await db.query<{ revision: string }>(
+      `UPDATE inventory_channel_sku_form_assertions
+       SET assertion = $2, asserted_at = CASE WHEN $2::text IS NULL THEN NULL ELSE $3::timestamptz END,
+         asserted_by = CASE WHEN $2::text IS NULL THEN NULL ELSE $4 END, revision = revision + 1, updated_at = $3
+       WHERE account_id = $1 AND provider_key = 'tcgplayer'
+       RETURNING revision`,
+      [input.accountId, input.assertion, input.now, input.actorId],
+    );
+    const revision = Number(updated.rows[0]!.revision);
+    const affected = nowRaw === wasRaw ? (nowRaw ? "confirmed-raw" : null) : nowRaw ? "held-on-form" : "confirmed-raw";
+    if (affected === null) return { kind: "saved", revision, moved: 0 } as const;
+    const condition =
+      affected === "held-on-form"
+        ? "state = 'needs-you' AND reason = 'confirm-raw-listings'"
+        : "state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'";
+    const skus = await db.query<{ sku_id: string }>(
+      `SELECT sku_id FROM inventory_channel_sku_links
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND ${condition}`,
+      [input.accountId],
+    );
+    const skuIds = sortedSkuIds(skus.rows.map((row) => row.sku_id));
+    if (skuIds.length === 0) return { kind: "saved", revision, moved: 0 } as const;
+    await lockChannelSkuFences(db, input.accountId, skuIds);
+    const evidence = nowRaw ? { assertion: input.assertion, assertedAt: input.now } : null;
+    let statement: string;
+    if (affected === "held-on-form") {
+      statement = `UPDATE inventory_channel_sku_links SET
+         state = CASE WHEN raw_candidate IS NULL THEN 'matching' ELSE 'matched' END,
+         reason = NULL,
+         product_id = raw_candidate->>'productId',
+         selected_options = COALESCE(raw_candidate->'selectedOptions', '[]'::jsonb),
+         form_evidence = CASE WHEN raw_candidate IS NULL THEN NULL ELSE jsonb_build_object(
+           'source', 'seller-confirmed-raw', 'assertion', $3::text, 'assertedAt', $4::text,
+           'dimensionId', dimension_id, 'optionIds', question_options) END,
+         facts = CASE WHEN raw_candidate IS NULL THEN NULL ELSE facts END,
+         catalog_item_id = CASE WHEN raw_candidate IS NULL THEN NULL ELSE catalog_item_id END,
+         dimension_id = NULL, question_options = '[]'::jsonb, raw_candidate = NULL,
+         seller_selection = CASE WHEN raw_candidate IS NULL THEN '[]'::jsonb ELSE seller_selection END,
+         attempts = CASE WHEN raw_candidate IS NULL THEN 0 ELSE attempts END,
+         next_attempt_at = CASE WHEN raw_candidate IS NULL THEN $5::timestamptz ELSE next_attempt_at END,
+         claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $5
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'needs-you' AND reason = 'confirm-raw-listings'`;
+    } else if (nowRaw) {
+      // Raw stays the default; only the dated statement the evidence names changes.
+      statement = `UPDATE inventory_channel_sku_links SET
+         form_evidence = form_evidence || jsonb_build_object('assertion', $3::text, 'assertedAt', $4::text),
+         revision = revision + 1, updated_at = $5
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`;
+    } else {
+      statement = `UPDATE inventory_channel_sku_links SET
+         state = 'needs-you', reason = 'confirm-raw-listings',
+         raw_candidate = jsonb_build_object('productId', product_id, 'selectedOptions', selected_options),
+         dimension_id = form_evidence->>'dimensionId', question_options = form_evidence->'optionIds',
+         product_id = NULL, selected_options = '[]'::jsonb, form_evidence = NULL,
+         claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $5
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`;
+    }
+    const moved = await db.query(statement, [
+      input.accountId,
+      skuIds,
+      evidence?.assertion ?? null,
+      evidence?.assertedAt ?? null,
+      input.now,
+    ]);
+    return { kind: "saved", revision, moved: moved.rowCount ?? 0 } as const;
+  });
 }
 
 /**
@@ -345,13 +527,27 @@ export async function setChannelSkuLinkIgnored(
   return (result.rowCount ?? 0) === 1;
 }
 
-export type ChannelSkuLinkCounts = Readonly<{ matched: number; needsYou: number; excluded: number; matching: number }>;
+/** `awaitingForm` SKUs wait on the one account-level form question and are not in `needsYou`. */
+export type ChannelSkuLinkCounts = Readonly<{
+  matched: number;
+  needsYou: number;
+  awaitingForm: number;
+  excluded: number;
+  matching: number;
+}>;
 
 export async function countChannelSkuLinks(db: PgQueryable, accountId: string): Promise<ChannelSkuLinkCounts> {
-  const result = await db.query<{ matched: string; needs_you: string; excluded: string; matching: string }>(
+  const result = await db.query<{
+    matched: string;
+    needs_you: string;
+    awaiting_form: string;
+    excluded: string;
+    matching: string;
+  }>(
     `SELECT
        count(*) FILTER (WHERE state = 'matched' AND NOT ignored) AS matched,
-       count(*) FILTER (WHERE state = 'needs-you' AND NOT ignored) AS needs_you,
+       count(*) FILTER (WHERE state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored) AS needs_you,
+       count(*) FILTER (WHERE state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored) AS awaiting_form,
        count(*) FILTER (WHERE state = 'excluded' OR ignored) AS excluded,
        count(*) FILTER (WHERE state = 'matching' AND NOT ignored) AS matching
      FROM inventory_channel_sku_links WHERE account_id = $1`,
@@ -361,6 +557,7 @@ export async function countChannelSkuLinks(db: PgQueryable, accountId: string): 
   return {
     matched: Number(row?.matched ?? 0),
     needsYou: Number(row?.needs_you ?? 0),
+    awaitingForm: Number(row?.awaiting_form ?? 0),
     excluded: Number(row?.excluded ?? 0),
     matching: Number(row?.matching ?? 0),
   };
@@ -368,12 +565,20 @@ export async function countChannelSkuLinks(db: PgQueryable, accountId: string): 
 
 export async function listChannelSkuLinks(
   db: PgQueryable,
-  input: Readonly<{ accountId: string; group: "needs-you" | "excluded"; after: string | null; limit: number }>,
+  input: Readonly<{
+    accountId: string;
+    group: "needs-you" | "awaiting-form" | "excluded";
+    after: string | null;
+    limit: number;
+  }>,
 ): Promise<readonly ChannelSkuLinkRow[]> {
   const result = await db.query<RawRow>(
     `SELECT ${columns} FROM inventory_channel_sku_links
      WHERE account_id = $1
-       AND (CASE WHEN $2::text = 'needs-you' THEN state = 'needs-you' AND NOT ignored ELSE state = 'excluded' OR ignored END)
+       AND (CASE $2::text
+         WHEN 'needs-you' THEN state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored
+         WHEN 'awaiting-form' THEN state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored
+         ELSE state = 'excluded' OR ignored END)
        AND ($3::text IS NULL OR (length(sku_id), sku_id) > (length($3::text), $3::text))
      ORDER BY length(sku_id), sku_id
      LIMIT $4`,

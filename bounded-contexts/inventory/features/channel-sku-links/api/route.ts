@@ -19,7 +19,7 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
 
   app.get("/items", async (c) => {
     const group = c.req.query("group");
-    if (group !== "needs-you" && group !== "excluded") return c.json(refused, 400);
+    if (group !== "needs-you" && group !== "awaiting-form" && group !== "excluded") return c.json(refused, 400);
     const limit = c.req.query("limit");
     return c.json(
       await services.readReviewItems({
@@ -29,6 +29,25 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
         ...(limit ? { limit: Number(limit) } : {}),
       }),
     );
+  });
+
+  /** The seller's one answer for all their TCGplayer listings' form; `null` revokes it. */
+  app.post("/tcgplayer/form", async (c) => {
+    const input = body(await c.req.json().catch(() => null));
+    if (
+      !input ||
+      !(input.assertion === null || typeof input.assertion === "string") ||
+      typeof input.revision !== "number"
+    )
+      return c.json(refused, 400);
+    const result = await services.setFormAssertion({
+      accountId: c.get("actor").accountId,
+      actorId: c.get("context")?.audit.performedByUserId ?? "",
+      assertion: input.assertion,
+      revision: input.revision,
+    });
+    if (result.kind === "saved") return c.json(result);
+    return c.json({ ...refused, reason: result.reason }, result.reason === "invalid" ? 400 : 409);
   });
 
   app.post("/tcgplayer/:skuId/answer", async (c) => {

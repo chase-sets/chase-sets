@@ -16,6 +16,8 @@ export type ChannelSkuHeldReason =
  * (an import row's review message). Every reason has a sentence; none names an internal state.
  */
 const heldReasons: Readonly<Record<ChannelSkuHeldReason, string>> = {
+  "confirm-raw-listings":
+    "Confirm whether your TCGplayer listings are raw cards in your TCGplayer listing review to stock them.",
   "choose-form": "Confirm whether this is a raw card or a graded slab in your TCGplayer listing review to stock it.",
   "choose-condition": "Confirm this item's condition in your TCGplayer listing review to stock it.",
   "choose-printing": "Confirm which printing this is in your TCGplayer listing review to stock it.",
