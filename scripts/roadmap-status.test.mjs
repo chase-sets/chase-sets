@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   collectLiveMonthlyRefinedInventory,
   collectMonthlyRefinedInventory,
@@ -13,6 +13,7 @@ import {
 } from "./roadmap-status.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const NOW = Date.parse("2026-08-30T00:00:00Z");
 
 function refinedPage(nodes, issueCount = nodes.length, pageInfo = { hasNextPage: false, endCursor: null }) {
   return { issueCount, pageInfo, nodes };
@@ -34,29 +35,48 @@ describe("monthly refined-inventory cap authority", () => {
     expect(result.stdout).toBe("");
   });
 
-  it("collects two matching read-only searches, retrying rate limits without writing an issue", async () => {
-    const calls = [];
-    const result = await collectLiveMonthlyRefinedInventory({
-      repository: "chase-sets/chase-sets",
-      token: "fixture",
-      nowMs: Date.parse("2026-08-30T00:00:00Z"),
-      request: async (url, init) => {
-        expect(url).toBe("https://api.github.com/graphql");
-        expect(init.method).toBe("POST");
-        const { query, variables } = JSON.parse(init.body);
-        expect(query).toContain("search(query:");
-        expect(query).not.toMatch(/\bmutation\b/);
-        calls.push(variables);
-        if (calls.length === 1) return new Response(null, { status: 429, headers: { "retry-after": "0" } });
-        return Response.json({ data: { search: refinedPage([refinedNode(2, "2026-07-10T00:00:00Z")]) } });
-      },
-    });
-    expect(result.acceptedAttempts).toEqual([1, 2]);
-    expect(result.collection.count).toBe(1);
-    expect(calls).toEqual(Array(3).fill({ query: result.window.query, after: null }));
+  it.each([
+    [403, {}, 250, "You have exceeded a secondary rate limit"],
+    [403, { "retry-after": "0" }, 0],
+    [429, { "retry-after": "2" }, 2_000],
+    [429, { "retry-after": "10" }, 5_000],
+    [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(NOW / 1_000 + 3) }, 3_000],
+    [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(NOW / 1_000 - 1) }, 0],
+  ])("retries a read-only search after status %s and headers %j", async (status, headers, delay, message) => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation((callback) => originalSetTimeout(callback, 0));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      const calls = [];
+      const result = await collectLiveMonthlyRefinedInventory({
+        repository: "chase-sets/chase-sets",
+        token: "fixture",
+        nowMs: NOW,
+        request: async (url, init) => {
+          expect(url).toBe("https://api.github.com/graphql");
+          expect(init.method).toBe("POST");
+          const { query, variables } = JSON.parse(init.body);
+          expect(query).toContain("search(query:");
+          expect(query).not.toMatch(/\bmutation\b/);
+          calls.push(variables);
+          if (calls.length === 1) return Response.json({ message }, { status, headers });
+          return Response.json({ data: { search: refinedPage([refinedNode(2, "2026-07-10T00:00:00Z")]) } });
+        },
+      });
+      expect(result.acceptedAttempts).toEqual([1, 2]);
+      expect(result.collection.count).toBe(1);
+      expect(calls).toEqual(Array(3).fill({ query: result.window.query, after: null }));
+      expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([delay]);
+    } finally {
+      timer.mockRestore();
+      clock.mockRestore();
+    }
   });
 
-  it("does not retry a permission denial while collecting the probe", async () => {
+  it.each([
+    [403, {}, 1],
+    [429, { "retry-after": "0" }, 3],
+  ])("bounds requests on persistent status %s", async (status, headers, expectedCalls) => {
     let calls = 0;
     await expect(
       collectLiveMonthlyRefinedInventory({
@@ -64,11 +84,21 @@ describe("monthly refined-inventory cap authority", () => {
         token: "fixture",
         request: async () => {
           calls += 1;
-          return Response.json({ message: "Forbidden" }, { status: 403 });
+          return Response.json({ message: "Forbidden" }, { status, headers });
         },
       }),
-    ).rejects.toThrow("GitHub request failed: 403");
-    expect(calls).toBe(1);
+    ).rejects.toThrow(`GitHub request failed: ${status}`);
+    expect(calls).toBe(expectedCalls);
+  });
+
+  it("rejects a successful GraphQL response that omits the search result", async () => {
+    await expect(
+      collectLiveMonthlyRefinedInventory({
+        repository: "chase-sets/chase-sets",
+        token: "fixture",
+        request: async () => Response.json({ data: {} }),
+      }),
+    ).rejects.toMatchObject({ code: "ROADMAP_REFINED_INVENTORY_PAGE_INVALID" });
   });
 
   it("derives the exact UTC half-open trailing-28-day query and canonical LF identity bytes", async () => {
