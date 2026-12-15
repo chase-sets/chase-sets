@@ -35,6 +35,9 @@ type BatchOptions = Readonly<{
   productIds?: readonly number[];
   posture?: TcgplayerMarketObservationPosture;
   unitPrice?: string;
+  saleQuantity?: number;
+  listingPrice?: string;
+  listingShipping?: string;
 }>;
 
 /** A canonical secondary batch answering every product in the request. */
@@ -61,7 +64,7 @@ export function evidenceBatch(request: TcgplayerMarketObservationRequest, option
             variant: "Normal",
             language: "English",
             listingType: "ListingWithoutPhotos",
-            quantity: 1,
+            quantity: options.saleQuantity ?? 1,
             purchasePrice: options.unitPrice ?? "4.25",
             shippingPrice: "0.99",
             orderDate: "2026-10-06T18:30:00.000Z",
@@ -89,8 +92,8 @@ export function evidenceBatch(request: TcgplayerMarketObservationRequest, option
             condition: "Near Mint",
             printing: "Normal",
             language: "English",
-            price: "4.50",
-            sellerShippingPrice: "1.25",
+            price: options.listingPrice ?? "4.50",
+            sellerShippingPrice: options.listingShipping ?? "1.25",
           },
           {
             sellerOrdinal: 2,

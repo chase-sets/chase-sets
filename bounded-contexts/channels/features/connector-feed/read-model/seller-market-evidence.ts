@@ -4,9 +4,12 @@ import {
   parseTcgplayerMarketObservationRequest,
   type TcgplayerMarketObservationRequest,
 } from "@chase-sets/tcgplayer-market-observations";
-import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type {
+  ChannelSellerMarketEvidenceAdmittedPayload,
+  ChannelSellerMarketEvidenceWithdrawnPayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import { ConnectorPairingError } from "../domain/contracts";
-import { readHistorySeller } from "../../tcgplayer-orders/read-model/history";
+import { bindTcgplayerSeller, deleteTcgplayerSellerBindings } from "../../tcgplayer-orders/read-model/seller-binding";
 import {
   buildSellerMarketEvidenceRequest,
   parseSellerMarketEvidenceBatch,
@@ -24,7 +27,8 @@ export type SellerMarketEvidenceScope = Readonly<{
   pairingId: string;
   grantId: string;
 }>;
-export type SellerMarketEvidenceAdmission = "admitted" | "already-admitted";
+/** "seller-mismatch" commits the recorded mismatch; the caller then refuses the submission. */
+export type SellerMarketEvidenceAdmission = "admitted" | "already-admitted" | "seller-mismatch";
 type RequestRow = {
   pairing_id: string;
   grant_id: string;
@@ -103,20 +107,9 @@ export async function admitSellerMarketEvidence(
     throw new ConnectorPairingError("conflict");
   }
   const batch = parseSellerMarketEvidenceBatch(submission, request, now);
-  // Order history import reports the same connection-salted digest. Once it has seen
-  // the signed-in seller, market evidence must come from that same seller.
-  const historySeller = await readHistorySeller(db, scope.connectionId);
-  if (historySeller !== null && historySeller !== submission.seller)
-    throw new ConnectorPairingError("authorization-refused");
-  const bound = await db.query<{ seller_digest: string }>(
-    `INSERT INTO channel_seller_market_evidence_sellers (connection_id,account_id,seller_digest,bound_at)
-     VALUES ($1,$2,$3,$4)
-     ON CONFLICT (connection_id) DO UPDATE SET connection_id=EXCLUDED.connection_id
-     RETURNING seller_digest`,
-    [scope.connectionId, scope.accountId, submission.seller, now],
-  );
-  // The connection answers for one TCGplayer seller. Another signed-in account is refused.
-  if (bound.rows[0]?.seller_digest !== submission.seller) throw new ConnectorPairingError("authorization-refused");
+  // Order history import reports the same connection-salted digest into the same
+  // binding. The connection answers for one TCGplayer seller; another is refused.
+  if ((await bindTcgplayerSeller(db, scope, submission.seller, now)) === "mismatch") return "seller-mismatch";
   await db.query(
     `UPDATE channel_seller_market_evidence_requests SET admitted_digest=$2,admitted_at=$3 WHERE request_id=$1::uuid`,
     [submission.requestId, digest, now],
@@ -126,4 +119,35 @@ export async function admitSellerMarketEvidence(
     currencyCode: row.currency_code,
   });
   return "admitted";
+}
+
+/**
+ * Disconnect removes the connection's requests and seller binding in the disconnect
+ * transaction, and tells Pricing to delete the seller's projected rows for it. Nothing
+ * is published for a connection that never bound a seller or issued a request.
+ */
+export async function withdrawSellerMarketEvidence(
+  db: PgQueryable,
+  scope: Readonly<{ accountId: string; connectionId: string }>,
+  now: Date,
+  publish: (payload: ChannelSellerMarketEvidenceWithdrawnPayload) => Promise<void>,
+): Promise<void> {
+  const requests = await db.query(
+    "DELETE FROM channel_seller_market_evidence_requests WHERE connection_id=$1 AND account_id=$2",
+    [scope.connectionId, scope.accountId],
+  );
+  const bound = await deleteTcgplayerSellerBindings(db, scope);
+  if (!bound && (requests.rowCount ?? 0) === 0) return;
+  await publish({
+    accountId: scope.accountId,
+    connectionId: scope.connectionId,
+    reason: "disconnected",
+    withdrawnAt: now.toISOString(),
+  });
+}
+
+/** Account closure removes every request and binding the account holds. Pricing reacts to the closure itself. */
+export async function eraseAccountSellerMarketEvidence(db: PgQueryable, accountId: string): Promise<void> {
+  await db.query("DELETE FROM channel_seller_market_evidence_requests WHERE account_id=$1", [accountId]);
+  await deleteTcgplayerSellerBindings(db, { accountId });
 }

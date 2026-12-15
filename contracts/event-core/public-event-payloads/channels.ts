@@ -87,8 +87,19 @@ export type ChannelSellerMarketEvidenceAdmittedPayload = Readonly<{
     }>;
   }>[];
 }>;
+/**
+ * The seller disconnected the connection that admitted market evidence. Consumers
+ * delete every row they projected from that connection's evidence for the account.
+ */
+export type ChannelSellerMarketEvidenceWithdrawnPayload = Readonly<{
+  accountId: string;
+  connectionId: string;
+  reason: "disconnected";
+  withdrawnAt: string;
+}>;
 export type ChannelsEventPayloads = {
   "channels.order-fulfillment-observation.accepted": ChannelOrderFulfillmentAcceptedPayload;
   "channels.order-fulfillment-observation.status-changed": ChannelOrderFulfillmentStatusChangedPayload;
   "channels.seller-market-evidence.admitted": ChannelSellerMarketEvidenceAdmittedPayload;
+  "channels.seller-market-evidence.withdrawn": ChannelSellerMarketEvidenceWithdrawnPayload;
 };

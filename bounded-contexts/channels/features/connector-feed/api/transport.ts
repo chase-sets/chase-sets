@@ -234,7 +234,7 @@ export function createConnectorTransport(
         assertSellerMarketEvidenceSubmission(value, resolved.maxIngestBytes);
         const eventStore = deps.eventStore;
         if (!eventStore) throw new ConnectorPairingError("unavailable");
-        return deps.authority.withAuthority(
+        const admission = await deps.authority.withAuthority(
           { ...input, operation: "ingest" },
           async (authority, db) => {
             if (
@@ -245,7 +245,7 @@ export function createConnectorTransport(
             )
               throw new ConnectorPairingError("authorization-refused");
             const grant = authority.grant;
-            await admitSellerMarketEvidence(
+            return admitSellerMarketEvidence(
               db,
               {
                 connectionId: input.connectionId,
@@ -274,6 +274,9 @@ export function createConnectorTransport(
           },
           identify,
         );
+        // The mismatch commits first, so the seller's status shows why sync stopped.
+        if (admission === "seller-mismatch") throw new ConnectorPairingError("authorization-refused");
+        return;
       }
       if (value && typeof value === "object" && "inboundKind" in value && value.inboundKind === "order-history/v1") {
         assertClosedRecord(value, ["inboundKind", "lease", "result"], "history admission");

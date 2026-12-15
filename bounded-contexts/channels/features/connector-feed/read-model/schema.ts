@@ -66,12 +66,8 @@ const sellerMarketEvidence = [
   )`,
   `CREATE INDEX IF NOT EXISTS channel_seller_market_evidence_requests_connection_idx
     ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_sellers (
-    connection_id text PRIMARY KEY,
-    account_id text NOT NULL,
-    seller_digest text NOT NULL CHECK (seller_digest ~ '^[0-9a-f]{64}$'),
-    bound_at timestamptz NOT NULL
-  )`,
+  `CREATE INDEX IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
+    ON channel_seller_market_evidence_requests (expires_at, request_id)`,
 ] as const;
 export const connectorFeedSchemaSql =
   [...statements, actorCodeIndex, dispatchWindows, recoveryAfter, ...sellerMarketEvidence].join(";\n") + ";";
@@ -111,12 +107,13 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
   },
   {
     migrationId: "20261215_channels_seller_market_evidence",
-    description: "Bind seller-private market evidence requests to their pairing, grant and TCGplayer seller.",
+    description: "Bind seller-private market evidence requests to the pairing and grant they were issued to.",
     statements: [
       sellerMarketEvidence[0],
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_connection_idx
         ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
-      sellerMarketEvidence[2],
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
+        ON channel_seller_market_evidence_requests (expires_at, request_id)`,
     ],
   },
 ];

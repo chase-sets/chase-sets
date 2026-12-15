@@ -236,11 +236,16 @@ Connector read for that seller's own pricing. Channels issues each request to
 one connection, pairing and grant, naming the products, the endpoint policy and
 the currency, and admits one answer to it under that grant before it expires.
 The Connector removes the seller's own listings before numbering the other
-sellers, so the admitted fact carries no seller identity. The first admitted
-answer binds the connection to one TCGplayer seller digest, and must match the
-seller the order history import has confirmed; another signed-in account is
-refused. Channels publishes `channels.seller-market-evidence.admitted`
-for the seller's account only, and Pricing keeps it out of every shared estimate.
+sellers, so the admitted fact carries no seller identity. A token refresh keeps
+the grant, so outstanding requests stay answerable; a replaced or revoked grant
+cannot answer them. The connection's **TCGplayer Seller Binding** is shared with
+the order history import: whichever reports first binds the connection to one
+connection-salted seller digest, and either path refuses another signed-in
+seller, recording the mismatch for the seller's status view. Channels publishes
+`channels.seller-market-evidence.admitted` for the seller's account only, and
+Pricing keeps it out of every shared estimate. Disconnect deletes the requests
+and binding and publishes `channels.seller-market-evidence.withdrawn`; account
+closure deletes them too.
 
 ## External Order Reference
 

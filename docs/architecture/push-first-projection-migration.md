@@ -31,7 +31,7 @@ An explicit opt-out (`projectionPushOptOuts` in `projection-push-migration.ts`) 
 
 The validator also rejects opt-outs naming unknown projection groups and duplicates. **Current opt-out count: 0.** Every projection group on the platform is push-first eligible or enabled.
 
-## Projection Groups (196)
+## Projection Groups (198)
 
 Bold source contexts are staging-enabled in the registry. `Enabled` counts sources with relay fan-out enabled.
 
@@ -65,6 +65,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `channels:channel-listing-desired-state-reaction` | Channels | **catalog**, channels, **inventory**, **marketplace** | push-eligible | 3/4 |
 | `channels:channel-marketplace-publication-facts` | Channels | **marketplace** | push-enabled | 1/1 |
 | `channels:channel-owned-publication-state` | Channels | channels | push-eligible | 0/1 |
+| `channels:channel-seller-market-evidence-erasure` | Channels | **identity** | push-enabled | 1/1 |
 | `channels:ebay-seller-setup-reconciliation` | Channels | channels | push-eligible | 0/1 |
 | `channels:platform-policy-document-projection` | Channels | channels | push-eligible | 0/1 |
 | `channels:tcgplayer-csv-projection` | Channels | channels | push-eligible | 0/1 |
@@ -212,7 +213,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `pricing:pricing-market-input-projection` | Pricing | **marketplace** | push-enabled | 1/1 |
 | `pricing:pricing-market-trades-projection` | Pricing | authenticity, fulfillment, **identity**, **ordering**, **payments** | push-eligible | 3/5 |
 | `pricing:pricing-order-input-projection` | Pricing | **ordering** | push-enabled | 1/1 |
-| `pricing:pricing-seller-market-evidence-projection` | Pricing | channels | push-eligible | 0/1 |
+| `pricing:pricing-seller-market-evidence-projection` | Pricing | channels, **identity** | push-eligible | 1/2 |
 | `pricing:pricing-economics-overrides-projection` | Pricing | pricing | push-eligible | 0/1 |
 | `pricing:pricing-forecast-ledger-projection` | Pricing | pricing | push-eligible | 0/1 |
 | `pricing:pricing-repricing-evaluation-projection` | Pricing | pricing | push-eligible | 0/1 |

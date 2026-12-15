@@ -18,6 +18,21 @@ export const sellerMarketEvidenceCurrency = "USD";
 /** Clock skew allowed between the seller's browser and the database. */
 export const sellerMarketEvidenceClockToleranceMs = 120_000;
 export const sellerMarketEvidenceRequestLifetimeMs = 15 * 60_000;
+/** An answered or expired request is kept this long after expiry, for lost-response retries and audit. */
+export const sellerMarketEvidenceRequestRetentionSeconds = 7 * 86_400;
+/**
+ * Every number an admitted fact can carry, bounded before anything is appended. The
+ * shared contract allows any safe integer; the seller's projection stores Postgres
+ * integer and numeric(12,2) columns, and one durable fact out of range would stop it.
+ */
+export const sellerMarketEvidenceLimits = Object.freeze({
+  /** A single TCGplayer sale line; far above any real order. */
+  saleQuantity: 100_000,
+  /** Postgres integer. */
+  providerProductId: 2_147_483_647,
+  /** numeric(12,2): ten whole digits. Contract prices stop at 9999999.99. */
+  amountCents: 999_999_999_999,
+});
 
 export type SellerMarketEvidenceProduct = Readonly<{
   catalogItemId: string;
@@ -89,7 +104,12 @@ export function buildSellerMarketEvidenceRequest(
   if (input.products.length === 0) invalid();
   const ids = new Set<number>();
   for (const product of input.products) {
-    if (!CATALOG_ITEM.test(product.catalogItemId) || ids.has(product.providerProductId)) invalid();
+    if (
+      !CATALOG_ITEM.test(product.catalogItemId) ||
+      ids.has(product.providerProductId) ||
+      !within(product.providerProductId, 1, sellerMarketEvidenceLimits.providerProductId)
+    )
+      invalid();
     ids.add(product.providerProductId);
   }
   const products = [...input.products]
@@ -143,6 +163,7 @@ export function parseSellerMarketEvidenceBatch(
     }
   // A batch with nothing observed is not evidence of anything.
   if (capturedAt === null) invalid();
+  assertSellerMarketEvidenceBounds(batch);
   return { ...batch, capturedAt: new Date(capturedAt).toISOString() };
 }
 
@@ -196,6 +217,33 @@ export function sellerMarketEvidencePayload(
   };
 }
 
+/** Refuses the whole batch if any number would not fit the seller's projection. */
+export function assertSellerMarketEvidenceBounds(batch: TcgplayerMarketObservationBatch): void {
+  const limits = sellerMarketEvidenceLimits;
+  const amount = (value: number) => within(value, 0, limits.amountCents);
+  for (const product of batch.products as readonly SecondaryProduct[]) {
+    if (!within(product.productId, 1, limits.providerProductId)) invalid();
+    for (const sale of product.sales.rows)
+      if (
+        !within(sale.quantity, 0, limits.saleQuantity) ||
+        !amount(moneyToCents(sale.purchasePrice)) ||
+        !amount(moneyToCents(sale.shippingPrice))
+      )
+        invalid();
+    product.listings.rows.forEach((listing, index) => {
+      // Ordinals number the other sellers in order of appearance, so none exceeds the row count.
+      if (
+        !within(listing.sellerOrdinal, 1, index + 1) ||
+        !amount(moneyToCents(listing.price) + moneyToCents(listing.sellerShippingPrice))
+      )
+        invalid();
+    });
+  }
+}
+
+function within(value: number, min: number, max: number): boolean {
+  return Number.isSafeInteger(value) && value >= min && value <= max;
+}
 function moneyToCents(value: string): number {
   const [whole, fraction] = value.split(".");
   return Number(whole) * 100 + Number(fraction);

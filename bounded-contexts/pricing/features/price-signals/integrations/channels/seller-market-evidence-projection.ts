@@ -1,17 +1,59 @@
+import { extractIdFromStreamId } from "@chase-sets/event-core";
 import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { sellerMarketEvidenceRetentionSeconds } from "../../read-model/seller-market-evidence-retention-policy";
+
+type Events = Pick<
+  ChaseSetsEventPayloads,
+  "channels.seller-market-evidence.admitted" | "channels.seller-market-evidence.withdrawn" | "identity.account.closed"
+>;
 
 /**
  * Projects a seller's admitted TCGplayer market evidence into rows owned by that
  * seller. Nothing here writes the shared provider evidence, estimates or curves.
+ * Disconnect and account closure delete the rows; sales and asks cascade with their
+ * capture. Evidence older than the retention window is never projected, so a replay
+ * of the permanent event ledger cannot bring expired rows back.
  */
-export function buildPricingSellerMarketEvidenceProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
-  return defineProjectorHandlers<Pick<ChaseSetsEventPayloads, "channels.seller-market-evidence.admitted">>({
+export function buildPricingSellerMarketEvidenceProjectionHandlers(
+  db: PgQueryable,
+  now: () => Date = () => new Date(),
+): ProjectorHandlerMap {
+  return defineProjectorHandlers<Events>({
+    "channels.seller-market-evidence.withdrawn": async (event) => {
+      const { accountId, connectionId } = event.data;
+      if (typeof accountId !== "string" || accountId === "" || typeof connectionId !== "string")
+        throw new Error(`${event.type} must name the account and connection.`);
+      await db.query("DELETE FROM pricing_seller_market_captures WHERE seller_account_id=$1 AND connection_id=$2", [
+        accountId,
+        connectionId,
+      ]);
+    },
+    "identity.account.closed": async (event) => {
+      const accountId = extractIdFromStreamId(event.streamId, "identity.account-");
+      // Identity and Channels events reach this projection through separate checkpoints,
+      // so a rebuild can see the closure first. The watermark keeps earlier evidence out.
+      await db.query(
+        `INSERT INTO pricing_seller_market_account_erasures AS e (seller_account_id,erased_through) VALUES ($1,$2)
+         ON CONFLICT (seller_account_id) DO UPDATE SET erased_through=GREATEST(e.erased_through,EXCLUDED.erased_through)`,
+        [accountId, event.timing.recordedAt],
+      );
+      await db.query("DELETE FROM pricing_seller_market_captures WHERE seller_account_id=$1 AND recorded_at<=$2", [
+        accountId,
+        event.timing.recordedAt,
+      ]);
+    },
     "channels.seller-market-evidence.admitted": async (event) => {
       const data = event.data;
       if (typeof data.accountId !== "string" || data.accountId === "" || data.accountId !== event.audit.forAccountId)
         throw new Error(`${event.type} must belong to the account it names.`);
+      if (Date.parse(data.capturedAt) < now().getTime() - sellerMarketEvidenceRetentionSeconds * 1000) return;
+      const erased = await db.query(
+        "SELECT 1 FROM pricing_seller_market_account_erasures WHERE seller_account_id=$1 AND erased_through>=$2",
+        [data.accountId, event.timing.recordedAt],
+      );
+      if (erased.rows.length > 0) return;
       for (const product of data.products) {
         const key = [data.requestId, product.providerProductId] as const;
         const inserted = await db.query(

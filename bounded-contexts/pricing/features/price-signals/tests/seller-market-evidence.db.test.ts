@@ -7,10 +7,12 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { module as pricingModule } from "../../../index";
 import { buildPricingSellerMarketEvidenceProjectionHandlers } from "../integrations/channels/seller-market-evidence-projection";
 import { readSellerMarketEvidence } from "../read-model/seller-market-evidence-queries";
+import { pricingSellerMarketEvidenceRetentionSweeps } from "../read-model/seller-market-evidence-retention-policy";
 import { listProviderSaleEvidence, latestProviderMarketCapture } from "../read-model/provider-observation-queries";
 import { buildPricingOwnSaleObservationProjectionHandlers } from "../../own-sale-observations/integrations/inventory/projection";
 import { buildPricingInventoryInputProjectionHandlers } from "../../recommendations/integrations/source/source-projection";
@@ -103,10 +105,36 @@ describeDb("seller-private market evidence", () => {
     await pool.query(pricingModule.schemaSql);
   });
   afterAll(async () => closeMultiContextTestPools({ pricing: pool }));
-  const project = (payload: ChannelSellerMarketEvidenceAdmittedPayload, id = payload.requestId) =>
-    buildPricingSellerMarketEvidenceProjectionHandlers(pool)["channels.seller-market-evidence.admitted"]!(
-      event("channels.seller-market-evidence.admitted", id, payload.accountId, payload),
+  // A fixed projection clock, so the retention bound does not move under these fixtures.
+  const handlers = () =>
+    buildPricingSellerMarketEvidenceProjectionHandlers(pool, () => new Date("2026-10-08T00:00:00.000Z"));
+  const project = (
+    payload: ChannelSellerMarketEvidenceAdmittedPayload,
+    id = payload.requestId,
+    recordedAt = "2026-10-07T12:00:00.000Z",
+  ) =>
+    handlers()["channels.seller-market-evidence.admitted"]!(
+      event("channels.seller-market-evidence.admitted", id, payload.accountId, payload, recordedAt),
     );
+  const rows = async (accountId: string) =>
+    Object.fromEntries(
+      await Promise.all(
+        ["pricing_seller_market_captures", "pricing_seller_market_sales", "pricing_seller_market_asks"].map(
+          async (table) => [
+            table,
+            (
+              await pool.query<{ count: number }>(
+                `SELECT count(*)::integer AS count FROM ${table} WHERE seller_account_id=$1`,
+                [accountId],
+              )
+            ).rows[0]!.count,
+          ],
+        ),
+      ),
+    );
+  const none = { pricing_seller_market_captures: 0, pricing_seller_market_sales: 0, pricing_seller_market_asks: 0 };
+  const some = { pricing_seller_market_captures: 1, pricing_seller_market_sales: 1, pricing_seller_market_asks: 1 };
+  const sale = { unit: "4.00", soldAt: "2026-10-06T10:00:00.000Z" };
 
   it("keeps two sellers of one product from influencing each other's inputs or any shared evidence", async () => {
     await project(
@@ -235,9 +263,66 @@ describeDb("seller-private market evidence", () => {
   it("refuses an event that names a different account than its audit", async () => {
     const payload = admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", [], []);
     await expect(
-      buildPricingSellerMarketEvidenceProjectionHandlers(pool)["channels.seller-market-evidence.admitted"]!(
+      handlers()["channels.seller-market-evidence.admitted"]!(
         event("channels.seller-market-evidence.admitted", "req_a", "acc_seller_b", payload),
       ),
     ).rejects.toThrow("must belong to the account it names");
+  });
+
+  it("deletes a disconnected connection's rows and leaves every other connection's", async () => {
+    await project(admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]));
+    await project(admitted("acc_seller_b", "req_b", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]));
+    expect(await rows("acc_seller_a")).toEqual(some);
+    await handlers()["channels.seller-market-evidence.withdrawn"]!(
+      event("channels.seller-market-evidence.withdrawn", "withdrawn_a", "acc_seller_a", {
+        accountId: "acc_seller_a",
+        connectionId: "connection_acc_seller_a",
+        reason: "disconnected",
+        withdrawnAt: "2026-10-07T13:00:00.000Z",
+      }),
+    );
+    expect(await rows("acc_seller_a")).toEqual(none);
+    expect(await rows("acc_seller_b")).toEqual(some);
+  });
+
+  it("deletes a closed account's rows and keeps them out when a rebuild sees the closure first", async () => {
+    const payload = admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]);
+    await project(payload);
+    await project(admitted("acc_seller_b", "req_b", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]));
+    const closed = {
+      ...(event("identity.account.closed", "closed_a", "acc_seller_a", {}, "2026-10-07T13:00:00.000Z") as object),
+      streamId: "identity.account-acc_seller_a",
+    } as never;
+    await handlers()["identity.account.closed"]!(closed);
+    expect(await rows("acc_seller_a")).toEqual(none);
+    expect(await rows("acc_seller_b")).toEqual(some);
+    // Identity and Channels have separate checkpoints; a replayed admission from before the closure stays out.
+    await project(payload);
+    expect(await rows("acc_seller_a")).toEqual(none);
+    // Evidence admitted after a reactivation is the seller's again.
+    await project(
+      admitted("acc_seller_a", "req_a_later", "2026-10-07T14:00:00.000Z", [sale], ["5.00"]),
+      "req_a_later",
+      "2026-10-07T14:00:00.000Z",
+    );
+    expect(await rows("acc_seller_a")).toEqual(some);
+  });
+
+  it("never projects evidence older than the retention window and sweeps rows that age out", async () => {
+    // 181 days before the projection clock.
+    await project(admitted("acc_seller_a", "req_old", "2026-04-10T00:00:00.000Z", [sale], ["5.00"]));
+    expect(await rows("acc_seller_a")).toEqual(none);
+    await project(admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]));
+    await project(admitted("acc_seller_b", "req_b", "2026-10-07T10:00:00.000Z", [sale], ["5.00"]));
+    // The sweep measures against the database clock.
+    await pool.query(
+      "UPDATE pricing_seller_market_captures SET captured_at=now() - interval '181 days' WHERE request_id='req_a'",
+    );
+    await pool.query("UPDATE pricing_seller_market_captures SET captured_at=now() WHERE request_id='req_b'");
+    const [sweep] = pricingSellerMarketEvidenceRetentionSweeps;
+    expect(await executeRetentionSweepBatch(pool, sweep!)).toBe(1);
+    // Sales and asks go with their capture.
+    expect(await rows("acc_seller_a")).toEqual(none);
+    expect(await rows("acc_seller_b")).toEqual(some);
   });
 });

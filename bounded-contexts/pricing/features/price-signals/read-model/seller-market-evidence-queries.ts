@@ -32,11 +32,52 @@ export type SellerMarketEvidence = Readonly<{
 /** A TCGplayer sale and the seller's recorded order line for it are within this of each other. */
 export const ownSaleMatchWindowMs = 86_400_000;
 
+type MatchSale = Readonly<{ quantity: number; unitPriceCents: number; soldAtMs: number }>;
+
+/**
+ * Which market sales are the seller's own, as indexes into `market`. This is a
+ * heuristic: TCGplayer market sales carry no stable id, so an own sale can only be
+ * matched to a market sale with the same quantity and unit price sold within the window.
+ * Within each quantity and price group both lists are walked in time order and each own
+ * sale takes the earliest unmatched market sale it can reach. Because every own sale's
+ * window has the same width, this excludes as many market sales as any matching can,
+ * and no market sale is excluded twice.
+ */
+export function matchOwnSales(
+  market: readonly MatchSale[],
+  own: readonly MatchSale[],
+  windowMs: number = ownSaleMatchWindowMs,
+): ReadonlySet<number> {
+  const key = (sale: MatchSale) => `${sale.quantity}:${sale.unitPriceCents}`;
+  const groups = new Map<string, { market: number[]; own: number[] }>();
+  const group = (sale: MatchSale) => {
+    let found = groups.get(key(sale));
+    if (!found) groups.set(key(sale), (found = { market: [], own: [] }));
+    return found;
+  };
+  market.forEach((sale, index) => group(sale).market.push(index));
+  own.forEach((sale, index) => group(sale).own.push(index));
+  const excluded = new Set<number>();
+  for (const members of groups.values()) {
+    const marketOrder = members.market.sort((a, b) => market[a]!.soldAtMs - market[b]!.soldAtMs || a - b);
+    const ownOrder = members.own.sort((a, b) => own[a]!.soldAtMs - own[b]!.soldAtMs || a - b);
+    let next = 0;
+    for (const index of ownOrder) {
+      const at = own[index]!.soldAtMs;
+      // A market sale too early for this own sale is too early for every later one.
+      while (next < marketOrder.length && market[marketOrder[next]!]!.soldAtMs < at - windowMs) next++;
+      if (next < marketOrder.length && market[marketOrder[next]!]!.soldAtMs <= at + windowMs)
+        excluded.add(marketOrder[next++]!);
+    }
+  }
+  return excluded;
+}
+
 /**
  * One seller's private market evidence for one Catalog item. ADR 0028 keeps the
  * seller's own sales out of market evidence: TCGplayer lists them among recent sales
- * without saying whose they are, so each recorded own sale removes one matching
- * market sale (same quantity and unit price, sold within a day) and is never counted twice.
+ * without saying whose they are, so recorded own sales are matched to market sales by
+ * the heuristic in matchOwnSales and the matched market sales are left out.
  */
 export async function readSellerMarketEvidence(
   db: PgQueryable,
@@ -104,23 +145,18 @@ export async function readSellerMarketEvidence(
       soldAt: new Date(row.sold_at).toISOString(),
     })),
   );
-  const excluded = new Set<number>();
-  for (const sale of own.rows) {
-    const at = new Date(sale.sold_at).getTime();
-    let best: number | null = null;
-    for (const [index, candidate] of market.entries()) {
-      if (
-        excluded.has(index) ||
-        candidate.quantity !== sale.requested_quantity ||
-        cents(candidate.unitPriceAmount) !== cents(sale.unit_price_amount)
-      )
-        continue;
-      const distance = Math.abs(Date.parse(candidate.soldAt) - at);
-      if (distance > ownSaleMatchWindowMs) continue;
-      if (best === null || distance < Math.abs(Date.parse(market[best]!.soldAt) - at)) best = index;
-    }
-    if (best !== null) excluded.add(best);
-  }
+  const excluded = matchOwnSales(
+    market.map((sale) => ({
+      quantity: sale.quantity,
+      unitPriceCents: cents(sale.unitPriceAmount),
+      soldAtMs: Date.parse(sale.soldAt),
+    })),
+    own.rows.map((sale) => ({
+      quantity: sale.requested_quantity,
+      unitPriceCents: cents(sale.unit_price_amount),
+      soldAtMs: new Date(sale.sold_at).getTime(),
+    })),
+  );
   const [capture] = (
     await db.query<{ request_id: string; provider_product_id: number; captured_at: Date; listings_coverage: string }>(
       `SELECT capture.request_id, capture.provider_product_id, capture.captured_at, capture.listings_coverage

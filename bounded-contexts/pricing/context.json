@@ -390,9 +390,23 @@
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
       "eventTypes": [
-        "channels.seller-market-evidence.admitted"
+        "channels.seller-market-evidence.admitted",
+        "channels.seller-market-evidence.withdrawn"
       ],
       "order": 120,
+      "projectionHandlerSetNames": [
+        "pricing-seller-market-evidence-projection"
+      ]
+    },
+    {
+      "sourceContextName": "identity",
+      "projectionName": "pricing-seller-market-evidence-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "identity.account.closed"
+      ],
+      "order": 130,
       "projectionHandlerSetNames": [
         "pricing-seller-market-evidence-projection"
       ]
@@ -501,12 +515,14 @@
     {
       "projectionName": "pricing-seller-market-evidence-projection",
       "sourceContextNames": [
-        "channels"
+        "channels",
+        "identity"
       ],
       "ownedTables": [
         "pricing_seller_market_captures",
         "pricing_seller_market_sales",
-        "pricing_seller_market_asks"
+        "pricing_seller_market_asks",
+        "pricing_seller_market_account_erasures"
       ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"

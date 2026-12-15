@@ -176,6 +176,7 @@
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history-summary.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/recorded-facts.ts",
+    "bounded-contexts/channels/features/tcgplayer-orders/read-model/seller-binding.ts",
     "bounded-contexts/channels/support/seed-support/channel-publication-browser.ts",
     "bounded-contexts/checkout/features/cart/integrations/identity/identity-projection.ts",
     "bounded-contexts/checkout/features/cart/integrations/identity/identity-queries.ts",

@@ -1,4 +1,5 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import { tcgplayerSellerBindingBackfill, tcgplayerSellerBindingSchema } from "./seller-binding";
 
 const decoder = `CREATE OR REPLACE FUNCTION channel_tcgplayer_listing_sku(identity text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT AS $fn$
@@ -88,7 +89,14 @@ const historyTables = [
 const historyOverlap =
   "IF NOT EXISTS channel_order_observations_history_idx ON channel_order_observations (account_id,order_reference) WHERE order_reference IS NOT NULL";
 export const tcgplayerOrdersSchemaSql =
-  [decoder, ...tables, ...indexes, ...historyTables, `CREATE INDEX ${historyOverlap}`].join(";\n") + ";";
+  [
+    decoder,
+    ...tables,
+    ...indexes,
+    ...historyTables,
+    `CREATE INDEX ${historyOverlap}`,
+    tcgplayerSellerBindingSchema,
+  ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261008_channels_tcgplayer_orders",
@@ -119,5 +127,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261214_channels_order_history",
     description: "Store address-free rolling observations and immutable revisions separately from live sales.",
     statements: [...historyTables, `CREATE INDEX CONCURRENTLY ${historyOverlap}`],
+  },
+  {
+    migrationId: "20261215_channels_tcgplayer_seller_binding",
+    description: "Bind each TCGplayer connection to one seller for order history and market evidence alike.",
+    statements: [tcgplayerSellerBindingSchema, tcgplayerSellerBindingBackfill],
   },
 ];

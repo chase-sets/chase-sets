@@ -420,6 +420,15 @@
       ],
       "order": 63,
       "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
+    },
+    {
+      "sourceContextName": "identity",
+      "reactionName": "channel-seller-market-evidence-erasure",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["identity.account.closed"],
+      "order": 66,
+      "reactionHandlerSetNames": ["channel-seller-market-evidence-erasure"]
     }
   ],
   "projectionGroups": [
@@ -427,6 +436,15 @@
       "projectionName": "channel-fulfillment-observation-retry",
       "handlerKind": "reaction",
       "sourceContextNames": ["inventory", "channels"],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["identity"],
       "ownedTables": [],
       "sideEffectOnly": true,
       "requiredDuringBootstrap": false,

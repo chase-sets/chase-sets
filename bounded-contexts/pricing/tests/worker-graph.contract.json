@@ -600,7 +600,8 @@
       "subscriptionVersion": 1,
       "checkpointKey": "pricing-seller-market-evidence-projection:channels:v1",
       "handlers": {
-        "channels.seller-market-evidence.admitted": "<function>"
+        "channels.seller-market-evidence.admitted": "<function>",
+        "channels.seller-market-evidence.withdrawn": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -608,9 +609,30 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["channels.seller-market-evidence.admitted"],
+      "eventTypes": ["channels.seller-market-evidence.admitted", "channels.seller-market-evidence.withdrawn"],
       "streamPrefixes": "<undefined>",
       "order": 120
+    },
+    {
+      "subscriptionName": "pricing.seller-market-evidence-projection",
+      "handlerKind": "projection",
+      "projectionName": "pricing-seller-market-evidence-projection",
+      "sourceContextName": "identity",
+      "targetContextName": "pricing",
+      "subscriptionVersion": 1,
+      "checkpointKey": "pricing-seller-market-evidence-projection:identity:v1",
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "order": 130
     }
   ],
   "subscriptions": [
@@ -996,9 +1018,10 @@
       "projectionName": "pricing-seller-market-evidence-projection",
       "subscriptionVersion": 1,
       "handlers": {
-        "channels.seller-market-evidence.admitted": "<function>"
+        "channels.seller-market-evidence.admitted": "<function>",
+        "channels.seller-market-evidence.withdrawn": "<function>"
       },
-      "eventTypes": ["channels.seller-market-evidence.admitted"],
+      "eventTypes": ["channels.seller-market-evidence.admitted", "channels.seller-market-evidence.withdrawn"],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",
@@ -1008,6 +1031,26 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 120
+    },
+    {
+      "subscriptionName": "pricing.seller-market-evidence-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "identity",
+      "projectionName": "pricing-seller-market-evidence-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 130
     }
   ]
 }

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
 import { changeConnectorLivenessPairing } from "../read-model/liveness";
+import { withdrawSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import {
@@ -372,6 +373,18 @@ export function createConnectorFeedRuntime(
       await close(db, pairing);
     });
   }
+  // Seller market evidence is withdrawn in its own per-connection stream, inside the disconnect transaction.
+  async function withdrawEvidence(db: PgQueryable, scope: ConnectionQuery, context: EventStoreContext) {
+    await withdrawSellerMarketEvidence(db, scope, now(), async (payload) => {
+      await deps.eventStore.appendToStreamInTransaction(db, {
+        streamId: `channels.seller-market-evidence-withdrawn-${scope.connectionId}`,
+        expectedVersion: "no_stream",
+        events: [{ eventType: "channels.seller-market-evidence.withdrawn", payload }],
+        context,
+        wakeSourceContextName: "channels",
+      });
+    });
+  }
   async function disconnect(
     input: ConnectionQuery,
     context: EventStoreContext,
@@ -392,7 +405,10 @@ export function createConnectorFeedRuntime(
         async (db, state, version) => {
           const pairing = await latest(db, input.connectionId);
           if (pairing) await close(db, pairing);
-          if (state.status !== "disconnected") await deps.disconnectEffect?.(db, state, remoteRevocation);
+          if (state.status !== "disconnected") {
+            await deps.disconnectEffect?.(db, state, remoteRevocation);
+            await withdrawEvidence(db, checked, context);
+          }
           const newEvents = decideChannelConnection(state, { type: "DisconnectChannelConnection" });
           const storedEvents = newEvents.length
             ? await deps.eventStore.appendToStreamInTransaction(db, {

@@ -11,6 +11,7 @@ import {
   buildSellerMarketEvidenceRequest,
   isSellerMarketEvidenceSubmission,
   parseSellerMarketEvidenceBatch,
+  sellerMarketEvidenceLimits,
   sellerMarketEvidencePayload,
 } from "../domain/seller-market-evidence";
 import {
@@ -123,6 +124,36 @@ describe("seller market evidence admission rules", () => {
     expect(() =>
       sellerMarketEvidencePayload({ accountId: "acc", connectionId: "con" }, request, { "101": "cat" }, parsed),
     ).toThrow(refused("invalid-request"));
+  });
+  it("bounds every number before a fact can be appended", () => {
+    const batch = (options: Parameters<typeof evidenceBatch>[1]) =>
+      parseSellerMarketEvidenceBatch(
+        evidenceSubmission(request, { batch: evidenceBatch(request, options) }),
+        request,
+        now,
+      );
+    const items = { "101": "cat_evidence_a", "202": "cat_evidence_b" };
+    const reduce = (options: Parameters<typeof evidenceBatch>[1]) =>
+      sellerMarketEvidencePayload({ accountId: "acc", connectionId: "con" }, request, items, batch(options));
+    // Sale quantity: one row past Postgres integer would stop the projection for good.
+    expect(sellerMarketEvidenceLimits.saleQuantity).toBe(100_000);
+    for (const quantity of [0, sellerMarketEvidenceLimits.saleQuantity])
+      expect(reduce({ saleQuantity: quantity }).products[0]!.sales.rows[0]!.quantity).toBe(quantity);
+    for (const quantity of [sellerMarketEvidenceLimits.saleQuantity + 1, 2_147_483_647, 2_147_483_648])
+      expect(() => batch({ saleQuantity: quantity })).toThrow(refused("invalid-request"));
+    // The largest contract prices still fit numeric(12,2) once price and shipping are added.
+    const payload = reduce({ unitPrice: "9999999.99", listingPrice: "9999999.99", listingShipping: "9999999.99" });
+    expect(payload.products[0]!.listings.rows[0]!.deliveredAmount).toBe("19999999.98");
+    expect(payload.products[0]!.sales.rows[0]!.unitPriceAmount).toBe("9999999.99");
+    // Provider product ids are stored as Postgres integer.
+    const product = (providerProductId: number) => () =>
+      buildSellerMarketEvidenceRequest(request.requestId, issuedAt, {
+        products: [{ catalogItemId: "cat_limit", providerProductId, skuIds: [1] }],
+        posture: evidencePosture,
+      });
+    expect(product(sellerMarketEvidenceLimits.providerProductId)).not.toThrow();
+    for (const id of [0, sellerMarketEvidenceLimits.providerProductId + 1, 2 ** 53])
+      expect(product(id)).toThrow(refused("invalid-request"));
   });
 });
 
