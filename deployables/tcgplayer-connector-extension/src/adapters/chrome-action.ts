@@ -1,5 +1,16 @@
-import type { ConnectorBackgroundPorts, ConnectorStatus } from "@chase-sets/channels/client";
+import type { buildConnectorManifest, ConnectorBackgroundPorts, ConnectorStatus } from "@chase-sets/channels/client";
 import { chromeListener } from "./chrome-listener";
+
+type Hosts = Parameters<typeof buildConnectorManifest>[0]["hostRegistry"];
+const prompt = "Allow Chase Sets to read your TCGplayer orders";
+export function optionalHosts(hosts: Hosts, purpose: NonNullable<Hosts[number]["optional"]>, expectedCount: number) {
+  const origins = hosts.filter((host) => host.optional === purpose).map((host) => host.origin + "/*");
+  async function access() {
+    if (origins.length !== expectedCount || !chrome.permissions) return undefined;
+    return (await chrome.permissions.contains({ origins })) ? ("granted" as const) : ("required" as const);
+  }
+  return { access, request: async () => origins.length === expectedCount && chrome.permissions.request({ origins }) };
+}
 
 const badges = {
   unpaired: "",
@@ -13,16 +24,61 @@ const badges = {
   "upgrade-required": "!",
 } satisfies Record<ConnectorStatus["state"], string>;
 
-export function chromeAction(): ConnectorBackgroundPorts["action"] {
+export function chromeAction(orders = optionalHosts([], "order-history", 2)): ConnectorBackgroundPorts["action"] {
+  let displayed: string | undefined;
+  let useAccessPage = false;
+  const showAccessPage = async () => {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("order-access.html") });
+  };
   return {
     onClicked: (listener) => {
-      chrome.action.onClicked.addListener(chromeListener(listener));
+      chrome.action.onClicked.addListener(
+        chromeListener(async () => {
+          if (displayed === prompt && !useAccessPage) {
+            // Chrome requires the native request to precede every await.
+            if (await orders.request()) {
+              displayed = "paired-idle";
+              await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
+              await chrome.action.setTitle({ title: displayed });
+            } else {
+              useAccessPage = true;
+              await chrome.storage.session.set({ orderHistoryDeclined: true });
+              await showAccessPage();
+            }
+            return;
+          }
+          // A cold worker cannot recover its last prompt synchronously. Give
+          // the seller a fresh gesture rather than losing it across an await.
+          if (
+            displayed === prompt ||
+            (displayed === undefined && (await chrome.storage.session.get(["orderHistoryPrompt"])).orderHistoryPrompt)
+          ) {
+            await showAccessPage();
+            return;
+          }
+          await listener();
+        }),
+      );
     },
     setBadge: ({ state, stagedHold }) => chrome.action.setBadgeText({ text: stagedHold ? "!" : badges[state] }),
-    setTitle: ({ state, stagedHold }) =>
-      chrome.action.setTitle({
-        title: stagedHold ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ") : state,
-      }),
+    setTitle: async ({ state, stagedHold, needsHistoryAccess }) => {
+      const paired = state === "paired-idle" && !stagedHold;
+      const supported = paired && (await orders.access()) === "required";
+      const session = chrome.permissions
+        ? await chrome.storage.session.get(["orderHistoryPrompt", "orderHistoryDeclined"])
+        : {};
+      const show = supported && (needsHistoryAccess ?? session.orderHistoryPrompt);
+      useAccessPage = Boolean(show && session.orderHistoryDeclined);
+      displayed = stagedHold
+        ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
+        : show
+          ? prompt
+          : state;
+      if (show && !session.orderHistoryPrompt) await chrome.storage.session.set({ orderHistoryPrompt: true });
+      if (!show && session.orderHistoryPrompt)
+        await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
+      await chrome.action.setTitle({ title: displayed });
+    },
     openPage: async (url) => {
       await chrome.tabs.create({ url });
     },
