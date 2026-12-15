@@ -3170,7 +3170,7 @@ impl Pilot {
     }
 }
 
-/// Inventory's TCGplayer listing review (#12490): 412 listings ready to stock, 40 waiting on the
+/// Inventory's TCGplayer listing review (#12490): 412 listings linked, 40 waiting on the
 /// raw cards answer (`slab_seller` said some are slabs), listings that need a printing (two pages)
 /// and three it cannot stock. The awaiting list has two pages, the first read at `SLABS_READ_AT`.
 /// An answer sent with revision 99 is stale, and "the rest are raw" from any other look is refused.
@@ -3358,7 +3358,7 @@ async fn tcgplayer_listing_review_asks_one_raw_cards_question_and_keeps_held_lis
         "Umbreon ex",
         "Which printing is this listing?",
         "Reverse Holofoil",
-        "Show listings we can&#39;t stock yet (3)",
+        "Show listings we can&#39;t link yet (3)",
     ] {
         assert!(html.contains(text) || html.contains(&text.replace("&#39;", "'")), "{text}: {html}");
     }
@@ -3371,9 +3371,9 @@ async fn tcgplayer_listing_review_asks_one_raw_cards_question_and_keeps_held_lis
     let (_, _, held) = pilot.send(get(&format!("{SKU_REVIEW}?show=held"), Some("seller"))).await;
     for text in [
         "This printing isn&#39;t in the Chase Sets catalog for this card yet.",
-        "You chose not to stock this listing.",
-        "We can&#39;t stock this listing yet.",
-        "Stock this again",
+        "You chose not to link this listing.",
+        "We can&#39;t link this listing yet.",
+        "Link this again",
         "Show more",
     ] {
         assert!(held.contains(text) || held.contains(&text.replace("&#39;", "'")), "{text}: {held}");
@@ -3439,7 +3439,7 @@ async fn tcgplayer_listing_review_lets_a_slab_seller_mark_slabs_and_confirm_the_
 async fn tcgplayer_listing_review_turns_needs_you_pages_and_words_a_printing_confirmation() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get(SKU_REVIEW, Some("seller"))).await;
-    assert!(html.contains("needs=7001002") && html.contains("Ready to stock"), "{html}");
+    assert!(html.contains("needs=7001002") && html.contains("Linked"), "{html}");
     assert!(!html.contains(">Stocked<"), "nothing says stocked before it is: {html}");
     let (status, _, html) = pilot.send(get(&format!("{SKU_REVIEW}?needs=7001002"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -3461,7 +3461,7 @@ async fn tcgplayer_listing_answers_send_the_read_revision_and_draw_the_review_ag
     let (status, _, page) =
         pilot.send(post(SKU_REVIEW, "seller", "intent=answer&sku=7001001&option=opt_holo&revision=3&show=held", false)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(page.contains("Saved.") && page.contains("Stock this again"), "the open list stays open: {page}");
+    assert!(page.contains("Saved.") && page.contains("Link this again"), "the open list stays open: {page}");
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", "intent=ignore&sku=7001002&revision=99", true)).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(page.contains("This changed since you opened the page."), "{page}");

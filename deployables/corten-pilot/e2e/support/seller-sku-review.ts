@@ -231,9 +231,9 @@ async function answerRawCardsInOneTap(page: Page) {
     expect(writes).toEqual([
       { path: root + "/tcgplayer/form", body: { assertion: "all-raw", revision: 4, seenSince: null } },
     ]);
-    // Listings Chase Sets can't stock stay folded until asked for, in the seller's words.
+    // Listings Chase Sets can't link stay folded until asked for, in the seller's words.
     await expect(page.getByText("This printing isn't in the Chase Sets catalog for this card yet.")).toHaveCount(0);
-    await page.getByRole("link", { name: "Show listings we can't stock yet (1)" }).click();
+    await page.getByRole("link", { name: "Show listings we can't link yet (1)" }).click();
     await expect(page.getByText("This printing isn't in the Chase Sets catalog for this card yet.")).toBeVisible();
     await expect(page.getByText("printing-not-in-catalog")).toHaveCount(0);
   });
