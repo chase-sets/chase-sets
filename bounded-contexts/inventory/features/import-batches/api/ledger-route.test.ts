@@ -13,6 +13,25 @@ describe("switching inventory tools", () => {
   const portalHeader = tcgplayerLiveExportHeader.join(",");
   const portalRow =
     '12345,Magic,Set A,"Card, One",discarded title,1,Rare,Near Mint Foil,3.25,2.10,2.50,1.80,4,-2,4.2600,discarded photo';
+  it("reads the My Store variant without substituting its reserve or price for marketplace stock", () => {
+    const header = portalHeader.replace("Photo URL", "My Store Reserve Quantity,My Store Price,Photo URL");
+    const data = portalRow.replace("discarded photo", "3,4.85,discarded photo");
+    expect(parseLedger(header + "\n" + data)).toEqual(parseLedger(portalHeader + "\n" + portalRow));
+    expect(() => parseLedger(portalHeader.replace(" Id", " ID") + "\n" + portalRow)).toThrow(
+      expect.objectContaining({ reason: "portal-header" }),
+    );
+    expect(() => parseLedger(portalHeader + "\n")).toThrow(expect.objectContaining({ reason: "portal-empty" }));
+  });
+  it("requires a catalog match even for sold-out portal SKUs and reports a known empty target as zero", () => {
+    const { records } = parseLedger(portalHeader + "\n" + portalRow);
+    const sold = [{ ...records[0]!, quantity: 0 }];
+    expect(compareLedger(sold, [], 0).units.unresolved).toBe(1);
+    const target = { item: null, location: "", available: 0, skus: ["12345"] };
+    expect(compareLedger(sold, [target], 0).units.agree).toBe(1);
+    expect(compareLedger(records, [target], 0).differences).toMatchObject([
+      { reason: "quantity", available: 0, expected: 4, item: null },
+    ]);
+  });
   it("preserves the provider SKU and current balance, never applying pending edits or retaining seller notes", () => {
     const file = portalHeader + "\r\n" + portalRow;
     const imported = parseLedger("\uFEFF" + file);
@@ -184,6 +203,9 @@ describe("switching inventory tools", () => {
       });
     expect((await post("b")).status).toBe(403);
     expect((await post("a")).status).toBe(400);
+    const over = await post("a", "x".repeat(8 * 1024 * 1024 + 1));
+    expect(over.status).toBe(413);
+    expect(await over.json()).toMatchObject({ error: { reason: "file-limit" } });
     const refused = await post("a", ledgerHeader + "\n" + row.replace("4,2.50", "-2,2.50"));
     expect(await refused.json()).toMatchObject({ error: { row: 2, reason: "quantity" } });
     expect(app.routes.filter((route) => route.method === "POST")).toHaveLength(1);

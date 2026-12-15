@@ -72,7 +72,7 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
     await db.query<Run>(
       `INSERT INTO inventory_switch_runs AS r(account_id,run_id,source,as_of,parts,expected)
   VALUES($1,$2,$3,coalesce($4::timestamptz,(SELECT as_of FROM inventory_switch_runs WHERE account_id=$1 AND source=$3 LIMIT 1),clock_timestamp()),$5,$6) ON CONFLICT(account_id,source,as_of)
-  DO UPDATE SET touched_at=r.touched_at WHERE r.parts=$5 AND r.expected=$6 RETURNING *`,
+  DO UPDATE SET touched_at=clock_timestamp() WHERE r.parts=$5 AND r.expected=$6 RETURNING *`,
       [account, randomUUID(), run.source, run.asOf, run.parts, run.records],
     )
   ).rows;
@@ -175,18 +175,23 @@ async function holdings(db: PgQueryable, account: string, portalSkus: string[] |
  ), reserved AS (
   SELECT item_id,sum(quantity)::integer AS held FROM inventory_holds
   WHERE account_id=$1 AND status='active' GROUP BY item_id
+ ), active AS (
+  SELECT i.catalog_catalog_item_id AS catalog_item_id,i.selected_options,i.item_id,l.name,
+         i.total_quantity-coalesce(r.held,0) AS available
+  FROM inventory_items i
+  JOIN inventory_storage_locations l ON l.account_id=i.account_id AND l.storage_location_id=i.storage_location_id
+  LEFT JOIN reserved r ON r.item_id=i.item_id
+  WHERE i.account_id=$1 AND NOT l.is_archived AND i.graded_card IS NULL
  )
- SELECT jsonb_build_array(i.catalog_catalog_item_id,i.selected_options)::text AS target,i.item_id AS item,l.name AS location,i.total_quantity-coalesce(r.held,0) AS available,
+ SELECT jsonb_build_array(catalog_item_id,selected_options)::text AS target,i.item_id AS item,
+  coalesce(i.name,'') AS location,coalesce(i.available,0) AS available,
   coalesce(t.skus,ARRAY[]::text[]) AS skus,c.title,c.subtitle AS printing,c.language_code AS language,
-  ARRAY(SELECT o.label FROM jsonb_array_elements(i.selected_options) AS choice
+  ARRAY(SELECT o.label FROM jsonb_array_elements(selected_options) AS choice
    JOIN inventory_catalog_dimension_options o ON o.option_id=choice->>'optionId' WHERE o.label<>'') AS options
- FROM inventory_items i
- JOIN inventory_storage_locations l ON l.account_id=i.account_id AND l.storage_location_id=i.storage_location_id
- LEFT JOIN inventory_catalog_items c ON c.catalog_item_id=i.catalog_catalog_item_id
- LEFT JOIN reserved r ON r.item_id=i.item_id
- LEFT JOIN targets t ON t.catalog_item_id=i.catalog_catalog_item_id AND t.selected_options=i.selected_options
- WHERE i.account_id=$1 AND NOT l.is_archived AND i.graded_card IS NULL
- AND ($2::text[] IS NULL OR t.skus IS NOT NULL) ORDER BY l.name,i.item_id`,
+ FROM active i FULL JOIN targets t USING(catalog_item_id,selected_options)
+ LEFT JOIN inventory_catalog_items c USING(catalog_item_id)
+ WHERE ($2::text[] IS NULL AND i.item_id IS NOT NULL) OR ($2::text[] IS NOT NULL AND t.skus IS NOT NULL)
+ ORDER BY i.name,i.item_id`,
     [account, portalSkus?.map((sku) => "sku:" + sku) ?? null],
   );
   if (!portalSkus) return rows;

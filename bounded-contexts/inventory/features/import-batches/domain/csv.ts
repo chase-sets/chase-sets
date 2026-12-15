@@ -103,12 +103,16 @@ export function buildNativeInventoryExportCsv(rows: readonly NativeInventoryExpo
 }
 
 export function parseImportCsv(text: string): ImportCsvRow[] {
+  return parseImportCsvWithHeaders(text).rows;
+}
+
+export function parseImportCsvWithHeaders(text: string): { headers: string[]; rows: ImportCsvRow[] } {
   if (/[\u0000\uFFFD]/u.test(text)) {
     throw new Error("Import CSV contains invalid text encoding.");
   }
   const records = parseRecords(text);
   if (records.length === 0) {
-    return [];
+    return { headers: [], rows: [] };
   }
 
   const headers = records[0]?.map((header) => header.trim()) ?? [];
@@ -116,7 +120,7 @@ export function parseImportCsv(text: string): ImportCsvRow[] {
   if (headers.some((header) => !header) || new Set(normalizedHeaders).size !== headers.length) {
     throw new Error("Import CSV headers must be nonempty and unique.");
   }
-  return records.slice(1).flatMap((record, index) => {
+  const rows = records.slice(1).flatMap((record, index) => {
     if (record.every((value) => value.trim().length === 0)) {
       return [];
     }
@@ -133,6 +137,7 @@ export function parseImportCsv(text: string): ImportCsvRow[] {
 
     return [{ rowNumber: index + 2, values }];
   });
+  return { headers, rows };
 }
 
 function nativeInventoryExportOptionColumns(rows: readonly NativeInventoryExportRow[]) {

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { centsToMoneyAmount, tryMoneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import { parseReceiptCost } from "../../inventory-items/domain/receipt-cost";
 import { normalizeInventoryImportSellerSku } from "../read-model/account-sku-mappings";
-import { parseImportCsv } from "./csv";
+import { parseImportCsvWithHeaders, type ImportCsvRow } from "./csv";
 
 export const ledgerHeader =
   "format,source,asOf,part,parts,records,kind,recordId,revision,sellerSku,location,game,form,language,currency,quantity,price,costStatus,totalCost,occurredAt";
@@ -117,14 +117,16 @@ function exportedCard(value: string) {
 // Seller Portal provides no export timestamp, physical location or record
 // version. A content-addressed namespace keeps each file immutable. Slash is
 // deliberately outside the allowed seller-supplied ledger namespace.
-function snapshot(rows: ReturnType<typeof parseImportCsv>): LedgerChunk {
-  const columns = Object.keys(rows[0]!.values);
+function snapshot(headers: string[], rows: ImportCsvRow[]): LedgerChunk {
+  const columns = headers.filter((value) => value !== "My Store Reserve Quantity" && value !== "My Store Price");
   if (rows.length > 50000) throw new LedgerInputError(1, "file-limit");
   if (
+    headers.length - columns.length === 1 ||
     columns.length !== tcgplayerLiveExportHeader.length ||
     tcgplayerLiveExportHeader.some((value, index) => value !== columns[index])
   )
     throw new LedgerInputError(1, "portal-header");
+  if (!rows.length) throw new LedgerInputError(1, "portal-empty");
   const ids = new Set<string>();
   const records = rows.map(({ values, rowNumber }) =>
     checked(rowNumber, "portal-row", () => {
@@ -170,8 +172,8 @@ function snapshot(rows: ReturnType<typeof parseImportCsv>): LedgerChunk {
   };
 }
 export function parseLedger(text: string): LedgerChunk {
-  const rows = parseImportCsv(text);
-  if (rows[0] && Object.hasOwn(rows[0].values, "TCGplayer Id")) return snapshot(rows);
+  const { rows, headers } = parseImportCsvWithHeaders(text);
+  if (headers.some((name) => name.toLowerCase() === "tcgplayer id")) return snapshot(headers, rows);
   if (Buffer.byteLength(text) > 1048576) throw new LedgerInputError(1, "ledger-limit");
   if (!rows.length || rows.length > 1000) invalid();
   const run = checked(rows[0]!.rowNumber, "export", () => envelope(rows[0]!.values));
@@ -189,7 +191,13 @@ export function parseLedger(text: string): LedgerChunk {
   return { run, records };
 }
 type Card = { title?: string | null; printing?: string | null; language?: string | null; options?: string[] };
-export type Holding = Card & { combined?: boolean; item: string; location: string; available: number; skus: string[] };
+export type Holding = Card & {
+  combined?: boolean;
+  item: string | null;
+  location: string;
+  available: number;
+  skus: string[];
+};
 type Group = Pick<LedgerRow, "game" | "form" | "language" | "location" | "currency">;
 type Reason = "duplicate" | "unresolved" | "quantity" | "extra";
 type Difference = Card & {
@@ -224,11 +232,13 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
       const key = matchKey(sku, item.location);
       targets.set(key, targets.has(key) ? null : item);
     }
-  const references = new Map<string, number>();
+  // A linked product may have no item yet. Its aliases still identify the
+  // same target, but two different empty targets must never be merged.
+  const references = new Map<string | Holding, number>();
   const rows = stock.map((row) => {
     const key = matchKey(row.sku, row.location);
     const item = targets.get(key);
-    const ref = item ? "item:" + item.item : "sku:" + key;
+    const ref = item ?? key;
     references.set(ref, (references.get(ref) ?? 0) + 1);
     return { row, item, ref };
   });
@@ -236,7 +246,7 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
   const prices = { unpriced: 0, unverified: 0 };
   const groups = new Map<string, Group & { expected: number; available: number; differences: number }>();
   const differences: Difference[] = [];
-  const consumed = new Set<string>();
+  const consumed = new Set<Holding>();
   function group(dimensions: Group) {
     const key = JSON.stringify(dimensions);
     if (!groups.has(key)) groups.set(key, { ...dimensions, expected: 0, available: 0, differences: 0 });
@@ -250,15 +260,15 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
     if (price === null) prices.unpriced++;
     else prices.unverified++;
     const duplicate = references.get(ref)! > 1;
-    if (item && !consumed.has(item.item) && !duplicate) {
+    if (item && !consumed.has(item) && !duplicate) {
       totals.available += item.available;
-      consumed.add(item.item);
+      consumed.add(item);
     }
     let reason: Reason;
     if (duplicate) {
       units.duplicated++;
       reason = "duplicate";
-    } else if (!item && quantity === 0 && !targets.has(matchKey(sku, location))) {
+    } else if (!item && !row.sourceCard && quantity === 0 && !targets.has(matchKey(sku, location))) {
       units.agree++;
       continue;
     } else if (!item) {
@@ -286,10 +296,10 @@ export function compareLedger(stock: LedgerRow[], holdings: Holding[], offset: n
   }
   for (const item of holdings) {
     units.available += item.available;
-    if (consumed.has(item.item) || item.available === 0) continue;
+    if (consumed.has(item) || item.available === 0) continue;
     const totals = group({ game: "", form: "", language: "", currency: "", location: item.location });
     totals.available += item.available;
-    if (references.has("item:" + item.item)) continue;
+    if (references.has(item)) continue;
     totals.differences++;
     units.differ++;
     differences.push({

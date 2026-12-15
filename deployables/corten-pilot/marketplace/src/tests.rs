@@ -893,6 +893,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             if body == "conflict" {
                 return (StatusCode::CONFLICT, Json(json!({"error":{"reason":"out-of-order","part":2}}))).into_response();
             }
+            if body == "oversized" {
+                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            }
             return Json(json!({"run":run,"part":1,"accepted":58})).into_response();
         }
         if uri.query().unwrap_or_default().contains("run=96cc50fc") {
@@ -22032,7 +22035,21 @@ async fn switching_tools_keeps_a_portal_file_distinct_from_a_full_ledger() {
         assert!(copy.contains(expected), "{expected}: {copy}");
     }
     assert!(!copy.contains("Receipt lots:"));
+    assert!(copy.contains("TCGplayer file") && !copy.contains("Old tool") && !copy.contains("Records saved"));
     assert!(pilot.writes().is_empty());
+}
+
+#[tokio::test]
+async fn switching_tools_explains_the_file_limit_at_both_upload_boundaries() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/inventory/switching";
+    for body in [b"oversized".to_vec(), vec![b'x'; crate::imports::LIMITS.file + 1]] {
+        let request = post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "stock.csv", "text/csv", &body)]);
+        let (status, _, page) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(page.contains("This CSV is too large") && page.contains("whichever comes first"), "{page}");
+    }
+    assert_eq!(pilot.writes().len(), 1);
 }
 
 #[tokio::test]

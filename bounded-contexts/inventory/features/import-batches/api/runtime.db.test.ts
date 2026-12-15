@@ -186,8 +186,12 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
       `INSERT INTO inventory_holds(hold_id,account_id,item_id,quantity,reason) VALUES('hold',$1,'p1',1,'reserved')`,
       [accountId],
     );
+    await db.query(
+      "INSERT INTO inventory_catalog_items(catalog_item_id,status,title) VALUES('cat_empty','active','Known card')",
+    );
     await db.query(`INSERT INTO inventory_catalog_external_product_references(provider_key,external_key,catalog_item_id)
-      VALUES('tcgplayer','sku:12345','cat_active'),('tcgplayer','product:12345','cat_inactive'),('tcgplayer','sku:12346','cat_active')`);
+      VALUES('tcgplayer','sku:12345','cat_active'),('tcgplayer','product:12345','cat_inactive'),
+      ('tcgplayer','sku:12346','cat_active'),('tcgplayer','sku:12347','cat_empty')`);
     const line = "12345,Game,Set,Card,,1,Rare,Near Mint,3.25,2.10,2.50,1.80,6,-2,4.2600,";
     const app = new Hono<InventoryApiEnv>();
     app.use("*", async (c, next) => {
@@ -205,7 +209,7 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
       expect(response.status).toBe(200);
       return (await response.json()) as { run: string };
     };
-    const read = (run: string) =>
+    const read = (run: string | null) =>
       withPgTransaction(db, (tx) => ledgerSummary(tx, accountId, run, 0), { isolationLevel: "repeatable read" });
     const saved = await importFile(line);
     expect(await importFile(line)).toEqual(saved);
@@ -229,6 +233,18 @@ describeDb("Import Product durable maintenance AC-04 through AC-09", () => {
       status: "review",
       comparison: { units: { duplicated: 2, available: 6 } },
     });
+    const empty = await importFile(line.replace("12345", "12347"));
+    expect(await read(empty.run)).toMatchObject({
+      status: "review",
+      comparison: { differences: [{ reason: "quantity", item: null, title: "Known card", available: 0, expected: 6 }] },
+    });
+    const unknown = await importFile(line.replace("12345", "99999").replace("6,-2", "0,0"));
+    expect(await read(unknown.run)).toMatchObject({
+      status: "review",
+      comparison: { units: { unresolved: 1 }, differences: [{ reason: "unresolved", available: null }] },
+    });
+    expect(await importFile(line)).toEqual(saved);
+    expect(await read(null)).toMatchObject({ run: saved.run });
     expect((await db.query("SELECT * FROM inventory_item_ledger")).rows).toEqual([]);
   });
 
