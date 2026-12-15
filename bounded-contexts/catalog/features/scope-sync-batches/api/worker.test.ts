@@ -116,6 +116,23 @@ describe("Scope Sync Batch worker", () => {
     expect(repository.recordRunning).toHaveBeenCalledOnce();
   });
 
+  it("warns once without logging claim or error details when an active fanout loses ownership", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const worker = createScopeSyncBatchWorker({
+        repository: { claimNext: vi.fn().mockResolvedValue(claim()), recordTerminal: vi.fn(), recordRunning: vi.fn() },
+        enqueueCatalogSyncRun: vi.fn().mockRejectedValue(new RowLeaseLostError("internal_lease_table")),
+        getCatalogSyncRun: vi.fn(),
+      });
+      await worker.processNext({ claimOwnerId: "worker-1", claimTtlMs: 30_000 });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        "[catalog] Scope Sync fanout lost its lease; leaving the claim for recovery.",
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("enqueues one Scope Sync Run in one bounded turn", async () => {
     const recordRunning = vi.fn();
     const repository = {

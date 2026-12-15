@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
+import { RowLeaseLostError, RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
 import type { SourceObservationRouteServices } from "../route";
 import { SourceObservationIntegrationJobLifecycleCommandError } from "../runtime";
 import {
@@ -432,6 +432,21 @@ describe("source observation routes: integration and bulk review jobs", () => {
     await expect(response.json()).resolves.toEqual({
       error: { code: "sync_run_busy", message: "Another request is starting this sync. Try again shortly." },
     });
+  });
+
+  it("does not advertise an automatic retry after an in-progress sync loses its lease", async () => {
+    const app = buildApp({
+      enqueueCatalogSyncRun: vi.fn().mockRejectedValue(new RowLeaseLostError("internal_lease_table")),
+    } as unknown as SourceObservationRouteServices);
+    const response = await app.request("/source-observations/catalog-sync-scope/runs", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: { productDomain: "pokemon", reference: { kind: "expansion", scopeRecordId: "scope_pokemon_base_set" } },
+      }),
+      headers: { "content-type": "application/json" },
+    });
+    expect(response.status).toBe(500);
+    expect(response.headers.has("Retry-After")).toBe(false);
   });
 
   it("returns Catalog sync scope parent run progress", async () => {
