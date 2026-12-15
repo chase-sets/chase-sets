@@ -11,6 +11,7 @@ import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { RateLimitRuleResolver } from "@chase-sets/http/rate-limit";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
+import { createPolicyCache } from "@chase-sets/platform-policy/cache";
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { InventoryCurrentItemAuthority, InventoryItemGradedCardAuthority, ListingPhotoStorage } from "./index";
 import { createMarketplaceCommercialTermsResolver, type CommercialTermsResolver } from "../../api";
@@ -138,7 +139,8 @@ export function createMarketplaceServices(
   const db = pool as PgQueryable;
   const commercialTermsResolver = options.commercialTermsResolver ?? createMarketplaceCommercialTermsResolver(db);
   const notificationOutbox = options.notificationOutbox ?? createPostgresNotificationOutbox({ db });
-  const policies = createPolicyRuntime({ eventStore, db, commitSourceContextName: "marketplace" });
+  const cache = createPolicyCache();
+  const policies = createPolicyRuntime({ eventStore, db, cache, commitSourceContextName: "marketplace" });
   const listingEvidencePolicies = createListingEvidencePolicyRuntime({ db, policies });
   const deps = {
     ...(options.listingTargetAuthority ? { listingTargetAuthority: options.listingTargetAuthority } : {}),
@@ -198,7 +200,17 @@ export function createMarketplaceServices(
     inventoryDraftListingConsumer: createInventoryDraftListingConsumer({
       pool,
       eventStore,
-      createListings: (db, eventStore) => createMarketplaceListingRuntime({ ...deps, db, eventStore }),
+      createListings: (db, eventStore) => {
+        const policies = createPolicyRuntime({ eventStore, db, cache, commitSourceContextName: "marketplace" });
+        return createMarketplaceListingRuntime({
+          ...deps,
+          db,
+          eventStore,
+          policies,
+          listingEvidencePolicyEvaluator: createListingEvidencePolicyRuntime({ db, policies }),
+          commercialTermsResolver: options.commercialTermsResolver ?? createMarketplaceCommercialTermsResolver(db),
+        });
+      },
     }),
     managedOfferWork,
     listings,
