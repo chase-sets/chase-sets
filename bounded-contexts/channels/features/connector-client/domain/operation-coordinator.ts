@@ -7,6 +7,7 @@ import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import {
   stagedHoldReasons,
+  type StagedHoldReason,
   type ClaimedOperationReservation,
   type ClaimedSubjectOperation,
 } from "../../outbound-sync/domain/contracts";
@@ -81,6 +82,39 @@ type Ports = Readonly<{
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
 }>;
+
+/** The held reason of a run-less staged-import outcome, or null. */
+function stagedHoldOf(item: ExecutorResult["outcomes"][number]): StagedHoldReason | null {
+  if ("operationKind" in item || item.outcome.kind !== "abandoned") return null;
+  const code = item.outcome.reason.startsWith("staged-") ? item.outcome.reason.slice("staged-".length) : null;
+  return stagedHoldReasons.find((reason) => reason === code) ?? null;
+}
+
+/**
+ * A staged-import result that binds no run: every member held before any write, or every target
+ * already satisfied so no provider request was needed. Anything else needs a run settlement.
+ */
+function runlessStagedResult(result: ExecutorResult): "hold" | "satisfied" | null {
+  if (result.runSettlement || !result.outcomes.length) return null;
+  if (result.outcomes.every((item) => stagedHoldOf(item) !== null)) return "hold";
+  if (result.outcomes.every((item) => !("operationKind" in item) && item.outcome.kind === "applied"))
+    return "satisfied";
+  return null;
+}
+
+/**
+ * A captured run-less staged-import receipt. The dispatch path writes one only after the send handle
+ * proved that nothing was written and released the floor timing, so the receipt alone is enough here.
+ */
+function runlessStagedReceipt(executor: ConnectorExecutor | undefined, result: ExecutorResult) {
+  return executor?.providerRequests === "tcgplayer-staged-import" ? runlessStagedResult(result) : null;
+}
+
+/** The seller-facing hold for a run-less held result, counted from its first reason. */
+function runlessStagedHold(result: ExecutorResult): StagedHold {
+  const reason = stagedHoldOf(result.outcomes[0]!)!;
+  return stagedHold(reason, result.outcomes.filter((item) => stagedHoldOf(item) === reason).length);
+}
 
 export function createConnectorOperationCoordinator(ports: Ports) {
   const historyCache: HistoryCache = {};
@@ -734,9 +768,15 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         ),
         ...(settlements[0] ? { runSettlement: settlements[0] } : {}),
       };
-      if (executor?.unit === "reservation" && !result.runSettlement) refuse();
+      const runless = runlessStagedReceipt(executor, result);
+      if (executor?.unit === "reservation" && !result.runSettlement && !runless) refuse();
       state = await envelope(input, state, reservation, result);
-      return report(input, state, state.reservations.find((row) => row.reservationId === reservation.reservationId)!);
+      const reported = await report(
+        input,
+        state,
+        state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
+      );
+      return runless === "hold" ? { ...reported, stagedHold: runlessStagedHold(result) } : reported;
     }
     if (!executor) {
       state = await envelope(input, state, reservation, {
@@ -857,14 +897,20 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       await completeBasis?.(false);
       const result = parseExecutorResult(prepared.result);
       assertTotalResult(result, preparedMembers);
+      // A staged import refused before its timing was admitted holds every member without a run.
+      const held =
+        executor.providerRequests === "tcgplayer-staged-import" &&
+        !reservation.stagedImport &&
+        runlessStagedResult(result) === "hold";
       if (
-        result.outcomes.some(
-          (outcome) =>
-            (outcome.outcome.kind !== "rejected" || outcome.outcome.code !== "validation") &&
-            outcome.outcome.kind !== "order-pull-unknown" &&
-            !(outcome.outcome.kind === "live-export-unknown" && outcome.outcome.reason === "authority-unavailable"),
-        ) ||
-        (executor.unit === "reservation" && !result.runSettlement)
+        (!held &&
+          result.outcomes.some(
+            (outcome) =>
+              (outcome.outcome.kind !== "rejected" || outcome.outcome.code !== "validation") &&
+              outcome.outcome.kind !== "order-pull-unknown" &&
+              !(outcome.outcome.kind === "live-export-unknown" && outcome.outcome.reason === "authority-unavailable"),
+          )) ||
+        (!held && executor.unit === "reservation" && !result.runSettlement)
       )
         refuse();
       state = await envelope(input, state, reservation, {
@@ -876,7 +922,12 @@ export function createConnectorOperationCoordinator(ports: Ports) {
             .map((member) => member.receipt!.outcomes[0]),
         ],
       });
-      return report(input, state, state.reservations.find((row) => row.reservationId === reservation.reservationId)!);
+      const reported = await report(
+        input,
+        state,
+        state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
+      );
+      return held ? { ...reported, stagedHold: runlessStagedHold(result) } : reported;
     }
     if (
       run &&
@@ -950,14 +1001,23 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           members.some((original) => original.operationId === member.operationId),
         );
         assertTotalResult(result, dispatched);
-        if (executor.unit === "reservation" && !result.runSettlement) refuse();
+        // A staged import may bind no run only when nothing was written: a hold after reads alone,
+        // or already-satisfied targets with no provider request. Its own send handle proves which.
+        const runless = stagedImport ? runlessStagedResult(result) : null;
+        if (
+          runless === "satisfied" &&
+          (prepared.stagedImport?.composedRows !== 0 || (run && run.members.some((member) => member.csvRow)))
+        )
+          refuse();
+        if (executor.unit === "reservation" && !result.runSettlement && !runless) refuse();
         if (signal.aborted) throw new OperationProtocolError("incomplete-authority");
         const settlement = result.runSettlement;
         if (
           stagedImport &&
-          settlement?.fromState === "claimed" &&
-          settlement.toState === "validation-rejected" &&
-          settlement.uploadAttemptedAt === null
+          (runless ||
+            (settlement?.fromState === "claimed" &&
+              settlement.toState === "validation-rejected" &&
+              settlement.uploadAttemptedAt === null))
         )
           await stagedImport.refuseBeforeMutation();
         else await stagedImport?.finish();
