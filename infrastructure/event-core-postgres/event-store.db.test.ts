@@ -1211,6 +1211,26 @@ describeDb("postgres event store real database integration", () => {
     }
   });
 
+  it("keeps the caller transaction usable after a real horizon query error", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool, eventsTableName: "missing_event_table" });
+    await withPgTransaction(schema.pool, async (client) => {
+      await expect(store.readAll({}, client)).rejects.toThrow("gap-safe");
+      expect((await client.query("SELECT 1 AS ok")).rows).toEqual([{ ok: 1 }]);
+    });
+  });
+
+  it("rejects an already fixed snapshot before reading a transactional page", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool });
+    await withPgTransaction(
+      schema.pool,
+      async (client) => {
+        await expect(store.readAll({}, client)).rejects.toThrow("READ COMMITTED");
+        expect((await client.query("SELECT 1 AS ok")).rows).toEqual([{ ok: 1 }]);
+      },
+      { isolationLevel: "repeatable read" },
+    );
+  });
+
   it("does not let a catch-up checkpoint skip a lower in-flight global position", async () => {
     const store = createPostgresEventStore({ pool: schema.pool, createEventId });
     const lowPositionClient = await beginUncommittedAppendWithSharedFence(schema.pool, {

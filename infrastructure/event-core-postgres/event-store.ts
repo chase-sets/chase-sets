@@ -171,7 +171,11 @@ export type PostgresEventStoreConfig = Readonly<{
 }>;
 
 export interface PostgresEventStore extends EventStore {
-  /** Supply the open transaction for a pre-append read; never upgrade a held shared append fence. */
+  /**
+   * A supplied transaction must use READ COMMITTED so the page sees commits
+   * that the horizon waited for. Only call before appending: two holders of
+   * the shared append fence can deadlock trying to upgrade it to exclusive.
+   */
   readAll: (input?: ReadAllInput, transaction?: PgPoolClient) => Promise<readonly StoredEvent[]>;
   withOwnerPredicateWrite?<T>(work: (client: PgPoolClient) => Promise<T>): Promise<T>;
   appendToStreamInTransaction(client: PgQueryable, input: AppendToStreamInput): Promise<readonly StoredEvent[]>;
@@ -617,14 +621,9 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
         async () => {
           let safeHeadGlobalPosition: GlobalPosition;
           try {
-            // The horizon is a value, not a lock we need for the page. Roll back
-            // only its savepoint so other appends can proceed before our COMMIT.
-            if (transaction) await transaction.query("SAVEPOINT read_all_horizon");
-            safeHeadGlobalPosition = await readGapSafeEventStoreHead(transaction ?? pool, eventsTable);
-            if (transaction) {
-              await transaction.query("ROLLBACK TO SAVEPOINT read_all_horizon");
-              await transaction.query("RELEASE SAVEPOINT read_all_horizon");
-            }
+            safeHeadGlobalPosition = transaction
+              ? await readTransactionalHead(transaction, eventsTable)
+              : await readGapSafeEventStoreHead(pool, eventsTable);
           } catch (error) {
             throw normalizeEventStoreError(error, "Failed to read the gap-safe Event Store head.");
           }
@@ -674,23 +673,52 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
  * horizon. `schema.sql` enforces that storage invariant.
  */
 export async function readGapSafeEventStoreHead(
-  pool: PgTransactionalPool | PgPoolClient,
+  pool: PgTransactionalPool,
   eventsTableName = DEFAULT_EVENTS_TABLE,
 ): Promise<GlobalPosition> {
   const eventsTable = assertSqlIdentifier(eventsTableName);
-  const result = await pool.query<Readonly<{ head: string | number | bigint | null }>>(
-    `WITH append_fence AS MATERIALIZED (
-       SELECT pg_advisory_xact_lock($1::bigint)
-     )
-     SELECT COALESCE(
-              pg_sequence_last_value(pg_get_serial_sequence($2, 'global_position')::regclass),
-              0
-            )::text AS head
-     FROM append_fence`,
-    [EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY, eventsTable],
-  );
+  const result = await pool.query<Readonly<{ head: string | number | bigint | null }>>(gapSafeHeadSql(), [
+    EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
+    eventsTable,
+  ]);
 
   return parseGlobalPosition(String(result.rows[0]?.head ?? ZERO_GLOBAL_POSITION));
+}
+
+function gapSafeHeadSql(simpleQueryTable?: string) {
+  // The simple protocol cannot bind parameters. Only inline the constant
+  // fence key and a checked identifier, never an arbitrary SQL fragment.
+  const key = simpleQueryTable === undefined ? "$1" : `'${EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY}'`;
+  const table = simpleQueryTable === undefined ? "$2" : `'${assertSqlIdentifier(simpleQueryTable)}'`;
+  const isolation = simpleQueryTable === undefined ? "" : ", current_setting('transaction_isolation') AS isolation";
+  return `WITH append_fence AS MATERIALIZED (
+       SELECT pg_advisory_xact_lock(${key}::bigint)
+     )
+     SELECT COALESCE(
+              pg_sequence_last_value(pg_get_serial_sequence(${table}, 'global_position')::regclass),
+              0
+            )::text AS head${isolation}
+     FROM append_fence`;
+}
+
+async function readTransactionalHead(client: PgPoolClient, eventsTable: string): Promise<GlobalPosition> {
+  // One simple-protocol message releases the exclusive fence on the server
+  // without a round trip. pg returns one result per statement in order.
+  const release = "ROLLBACK TO SAVEPOINT read_all_horizon; RELEASE SAVEPOINT read_all_horizon";
+  const sql = `SAVEPOINT read_all_horizon; ${gapSafeHeadSql(eventsTable)}; ${release}`;
+  let results: unknown;
+  try {
+    results = await client.query(sql);
+  } catch (error) {
+    // A failed SELECT skips the remaining statements in the message.
+    await client.query(release);
+    throw error;
+  }
+  const row = Array.isArray(results) && results.length === 4 ? results[1]?.rows?.[0] : undefined;
+  if (typeof row?.head !== "string") throw new Error("Missing transaction-scoped event store horizon.");
+  if (row.isolation !== "read committed")
+    throw createEventStoreError("infrastructure_failure", "Transaction-scoped readAll requires READ COMMITTED.");
+  return parseGlobalPosition(row.head);
 }
 
 type AppendInTransactionArgs = Readonly<{
