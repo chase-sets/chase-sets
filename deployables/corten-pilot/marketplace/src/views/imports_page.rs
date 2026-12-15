@@ -82,6 +82,7 @@ pub fn ImportsPage<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a Imp
                     <p class={Muted}>{t.page_upload_review_and_commit_csv()}</p>
                 </div>
                 <nav class={Actions} aria-label={t.page_inventory_import()}>
+                    <a class={(Button, Secondary)} href={url::Ledger::default()}>{p.ledger_title()}</a>
                     <a class={(Button, Secondary)} href={url::Inventory::default()}>{t.page_inventory()}</a>
                     <a class={(Button, Secondary)} href={url::SellerListings::default()}>{t.page_listings()}</a>
                     <a class={(Button, Ghost)} href={url::Recommendations::default()}>{t.page_pricing()}</a>
@@ -90,8 +91,23 @@ pub fn ImportsPage<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a Imp
             <div class={Notices} role="status" aria-live="polite">
                 if let Some(error) = &screen.upload.error {
                     <div class={Notice} data-tone="danger" role="alert">
-                        <p class={Strong}>{t.page_import_failed()}</p>
-                        <p class={Muted}>{error}</p>
+                        <p class={Strong}>
+                            {if screen.upload.ebay_conflict { t.page_ebay_conflict() } else { t.page_import_failed() }}
+                        </p>
+                        if screen.upload.ebay_conflict {
+                            <ul class={(Muted, Conflicts)}>
+                                for problem in error.lines() {
+                                    <li>{problem}</li>
+                                }
+                            </ul>
+                            if screen.upload.csv_text.is_empty() {
+                                <p><a class={(Button, Secondary)} href="#import-file">{t.page_ebay_replace()}</a></p>
+                            } else {
+                                <p><a class={(Button, Secondary)} href="#import-rows">{t.page_ebay_review()}</a></p>
+                            }
+                        } else {
+                            <p class={Muted}>{error}</p>
+                        }
                     </div>
                 }
                 if screen.pending {
@@ -122,10 +138,12 @@ pub fn ImportsPage<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a Imp
                     </div>
                 }
             </div>
-            <div class={Notice} data-tone="info">
-                <p class={Strong}>{t.import_resume_title()}</p>
-                <p class={Muted}>{t.import_resume_description()}</p>
-            </div>
+            if !screen.upload.ebay_conflict {
+                <div class={Notice} data-tone="info">
+                    <p class={Strong}>{t.import_resume_title()}</p>
+                    <p class={Muted}>{t.import_resume_description()}</p>
+                </div>
+            }
             if expired {
                 <div class={Notice} data-tone="warning">
                     <p class={Strong}>{t.import_expired_title()}</p>
@@ -226,11 +244,12 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.page_csv_file()}</span>
-                    <input type="file" name={f.file} accept=".csv,text/csv">
+                    <input id="import-file" type="file" name={f.file} accept=".csv,text/csv">
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.page_csv_rows_input()}</span>
                     <textarea
+                        id="import-rows"
                         name={f.csv_text}
                         rows="8"
                         placeholder={t.page_csv_placeholder()}
@@ -240,7 +259,10 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                         {&u.csv_text}
                     </textarea>
                 </label>
-                <p id="import-csv-hint" class={Hint}>{t.page_csv_description()}</p>
+                <div id="import-csv-hint">
+                    <p class={(Hint, NativeHint)}>{t.page_csv_description()}</p>
+                    <p class={(Hint, EbayHint)}>{t.page_ebay_hint()}</p>
+                </div>
                 <div class={Actions}>
                     <button type="submit" class={Button} disabled={screen.location_writes_wait()}>
                         {t.page_validate_import()}

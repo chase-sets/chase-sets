@@ -170,6 +170,31 @@ describeDb("issue-7168 PostgreSQL authority", () => {
       CREATE TRIGGER issue7168_fail BEFORE INSERT ON event_store_events FOR EACH ROW EXECUTE FUNCTION issue7168_fail()`);
   }
 
+  it("restores the horizon backend's previous statement timeout before releasing the command", async () => {
+    const horizon = await pool.connect();
+    try {
+      await horizon.query("SET statement_timeout = '17s'");
+      let connections = 0;
+      const pinned: PgTransactionalPool = {
+        query: pool.query.bind(pool),
+        connect: async () => {
+          if (++connections === 1) return pool.connect();
+          return { query: horizon.query.bind(horizon), release() {} };
+        },
+      };
+      const identity = createIdentityMutationPersistence(pinned, raw, () => services.projectors);
+      await identity.transaction([], async (tx) => {
+        const rows = await tx.projectionPredicate("identity-membership-projection", [actor.accountId]);
+        expect(rows).toEqual([{ count: "2" }]);
+        expect(connections).toBe(2);
+        const setting = await horizon.query<{ statement_timeout: string }>("SHOW statement_timeout");
+        expect(setting.rows[0]?.statement_timeout).toBe("17s");
+      });
+    } finally {
+      horizon.release(new Error("Discard the test backend with its custom session timeout"));
+    }
+  });
+
   it("issue-7168-ac3-atomic-replay: seven owners, exact versions, no-op and original proof after loss", async () => {
     const cases: readonly MutationInput[] = [
       profile,
