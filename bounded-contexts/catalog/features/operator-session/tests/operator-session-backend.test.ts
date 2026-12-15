@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { guardSamePoolReentry } from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
+import { takeSamePoolReentryViolations } from "@chase-sets/event-core-postgres/same-pool-reentry-test-support";
 import { withOperatorSessionBackend } from "../api/operation";
 
 function failingBackend(
@@ -26,6 +28,19 @@ function failingBackend(
   };
   return { pool, release, statements };
 }
+
+it("tracks a raw-pool checkout from a transaction using the bound savepoint client", async () => {
+  const { pool } = failingBackend();
+  guardSamePoolReentry(pool);
+  await withOperatorSessionBackend(pool, (bound) =>
+    withPgTransaction(bound, async () => {
+      await bound.query("SELECT on held client");
+      const second = await pool.connect();
+      second.release();
+    }),
+  );
+  expect(takeSamePoolReentryViolations()).toHaveLength(1);
+});
 
 it("holds the lock in one transaction and runs nested transactions as savepoints inside it", async () => {
   const fake = failingBackend({ idleInTransactionSessionTimeoutMillis: 15_000 });

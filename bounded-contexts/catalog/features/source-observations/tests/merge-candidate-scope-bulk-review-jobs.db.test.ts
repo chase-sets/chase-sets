@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
-import { bootstrapContextDatabase, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  drainLocalProjectionHandlerSets,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -724,7 +728,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     await resetMultiContextTestSchemas({ catalog: pool });
     await bootstrapContextDatabase(catalogModule, pool);
     await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
-    services = createCatalogServices(pool);
+    services = createCatalogServices(createProjectionAwarePool(pool));
     store = createPostgresEventStore({ pool });
     await seedScopeRecord(pool, applicationScopeId);
   });
