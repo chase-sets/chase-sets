@@ -486,6 +486,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/lease.rs",
     "src/postgres/handler.rs",
     "src/postgres/recovery.rs",
+    "src/postgres/retry.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -514,6 +515,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_poison.rs",
       "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_replay.rs",
       "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_stream.rs",
+      "../../../../../../infrastructure/bounded-context-runtime/native/src/subscription_stream_retry.rs",
       "../../../../../../infrastructure/platform-runtime/native/Cargo.toml",
       "../../../../../../infrastructure/platform-runtime/native/src/lib.rs",
       "../../../../../../infrastructure/platform-runtime/native/src/worker_lease.rs",
