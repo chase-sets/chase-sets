@@ -291,11 +291,11 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "7bb55b0d712115177d722722ab04997d50e2ca940694b591f27128ffd8b55929",
+  manifest: "5d6902b749229ff6d46b7e70046f04d371daf329b7ca2b2fc70a53e197a8498b",
   consumers: {
-    "src/bin/discovery-projections.rs": "2ba276dbcfef62b55e36b8f83978098b04a855fcd31a0d58d13a7831f1ff8e24",
-    "src/projections/config.rs": "faf70cb469261e76f48f7b8bcca99d1b5d371896e10091970cda69e21b0562e6",
-    "src/projections/tests.rs": "d23c54c48ea04c71768fc994aafac9c7b85464bca89b943190b2cdf882bf30c9",
+    "src/bin/discovery-projections.rs": "e399f18e4b2e2c6c7ab135a223aa36739eea0b9d035b524ea069d3af93199060",
+    "src/projections/config.rs": "82e92bab57535a0cb1610bb6ca3c389da628f3c9725830d8bfee3b692bc2938f",
+    "src/projections/tests.rs": "6ff95c848eddec3ae79a98a2d360393d4d14911ac195c8159f7c2f72003dafb6",
   },
 };
 const searchWriter = {

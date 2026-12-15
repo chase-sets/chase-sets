@@ -1,6 +1,8 @@
-//! Private Unix sockets, one per hosted projection: the category projection
-//! always, the search projection only when the worker configures its socket.
-//! One exact ASCII line followed by EOF per connection. Each socket also takes
+//! Private Unix sockets (owner-only named pipes on a Windows development
+//! machine), one per hosted projection: the category projection always, the
+//! search projection only when the worker configures its socket. One exact ASCII
+//! line followed by EOF per connection; a named pipe cannot half-close, so there
+//! the line ends at its newline. Each socket also takes
 //! its recovery verb (`category.recover`, `search.recover`), one leased step of
 //! its group's reset and replay, and its rebuild verb (`category.rebuild`,
 //! `search.rebuild`), an operator's rebuild: the same step, resetting even a
@@ -13,19 +15,16 @@ use chase_sets_discovery_category_runner::postgres::{
 };
 use chase_sets_discovery_search_runner::postgres as search;
 use chase_sets_projection_runner::Replay;
+#[cfg(unix)]
 use std::{
     fs::{self, Metadata, Permissions},
-    future::Future,
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
-    path::Path,
-    process::ExitCode,
-    sync::Arc,
-    time::Duration,
 };
+use std::{future::Future, path::Path, process::ExitCode, sync::Arc, time::Duration};
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
-    signal::unix::{SignalKind, signal},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::watch,
     task::JoinSet,
     time::timeout,
@@ -33,6 +32,9 @@ use tokio::{
 
 #[path = "../projections/config.rs"]
 mod config;
+#[cfg(windows)]
+#[path = "../projections/pipe.rs"]
+mod pipe;
 #[cfg(test)]
 #[path = "../projections/tests.rs"]
 mod tests;
@@ -232,7 +234,55 @@ fn fingerprint(build: &str, r: &Replay, setting: &str, binding: &str) -> Option<
     (line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
-async fn write(mut stream: UnixStream, response: String) {
+/// A bound endpoint that yields one connection per accept.
+trait Accept {
+    type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
+    fn accept(&mut self) -> impl Future<Output = std::io::Result<Self::Stream>>;
+}
+
+#[cfg(unix)]
+impl Accept for UnixListener {
+    type Stream = UnixStream;
+    async fn accept(&mut self) -> std::io::Result<UnixStream> {
+        UnixListener::accept(self).await.map(|(stream, _)| stream)
+    }
+}
+
+#[cfg(windows)]
+impl Accept for pipe::PipeListener {
+    type Stream = tokio::net::windows::named_pipe::NamedPipeServer;
+    async fn accept(&mut self) -> std::io::Result<Self::Stream> {
+        pipe::PipeListener::accept(self).await
+    }
+}
+
+/// A named pipe has no half-close, so its frame ends at the first newline.
+const NEWLINE_FRAMES: bool = cfg!(windows);
+
+/// Reads one frame of at most `limit` bytes plus one: to EOF, or with
+/// `newline` to the end of the read that delivers the first newline, so bytes
+/// sent with the line still make the frame refuse.
+async fn read_frame<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    limit: usize,
+    newline: bool,
+    buf: &mut Vec<u8>,
+) -> std::io::Result<()> {
+    let mut frame = stream.take(limit as u64 + 1);
+    if !newline {
+        return frame.read_to_end(buf).await.map(drop);
+    }
+    let mut chunk = [0u8; 512];
+    loop {
+        let read = frame.read(&mut chunk).await?;
+        buf.extend_from_slice(&chunk[..read]);
+        if read == 0 || chunk[..read].contains(&b'\n') {
+            return Ok(());
+        }
+    }
+}
+
+async fn write<S: AsyncWrite + Unpin>(mut stream: S, response: String) {
     let _ = timeout(IO_LIMIT, stream.write_all(response.as_bytes())).await;
 }
 
@@ -279,12 +329,12 @@ fn retry_stream(frame: &[u8], verb: &str, fingerprint: &str) -> Option<String> {
         .filter(|id| !id.contains('\0'))
 }
 
-async fn request(
-    mut stream: UnixStream,
+async fn request<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
     verb: &'static str,
     recover: Option<Verbs>,
     fingerprint: Arc<str>,
-) -> Option<(UnixStream, Kind)> {
+) -> Option<(S, Kind)> {
     let mut buf = Vec::new();
     // A pass runs only for a worker that expects exactly this host: the run frame
     // repeats the worker's expected fingerprint, so a host that replaced the one
@@ -301,8 +351,11 @@ async fn request(
             verb.len() + 2 + 2 * STREAM_ID_LIMIT + fingerprint.len()
         }));
     // The extra byte rejects trailing input without waiting for an unbounded EOF.
-    let mut frame = (&mut stream).take(longest as u64 + 1);
-    let read = timeout(IO_LIMIT, frame.read_to_end(&mut buf)).await;
+    let read = timeout(
+        IO_LIMIT,
+        read_frame(&mut stream, longest, NEWLINE_FRAMES, &mut buf),
+    )
+    .await;
     if matches!(read, Ok(Ok(_))) {
         if buf == run.as_bytes() {
             return Some((stream, Kind::Run));
@@ -327,9 +380,13 @@ async fn request(
     None
 }
 
-type Admitted = Option<(UnixStream, Kind)>;
+type Admitted<S> = Option<(S, Kind)>;
 
-fn respond(clients: &mut JoinSet<Admitted>, stream: UnixStream, response: String) {
+fn respond<S: AsyncWrite + Unpin + Send + 'static>(
+    clients: &mut JoinSet<Admitted<S>>,
+    stream: S,
+    response: String,
+) {
     clients.spawn(async move {
         write(stream, response).await;
         None
@@ -337,8 +394,8 @@ fn respond(clients: &mut JoinSet<Admitted>, stream: UnixStream, response: String
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn serve<F: Future<Output = Outcome>, G: Future<Output = StepOutcome>>(
-    listener: UnixListener,
+async fn serve<L: Accept, F: Future<Output = Outcome>, G: Future<Output = StepOutcome>>(
+    mut listener: L,
     verb: &'static str,
     fingerprint: Arc<str>,
     run: impl Fn() -> F,
@@ -353,7 +410,7 @@ async fn serve<F: Future<Output = Outcome>, G: Future<Output = StepOutcome>>(
     let mut waiters = Vec::new();
     let mut waiting = Kind::Run;
     // Requests admitted during a flight, in arrival order.
-    let mut next: Vec<(UnixStream, Kind)> = Vec::new();
+    let mut next: Vec<(L::Stream, Kind)> = Vec::new();
     let mut flight: Option<Flight<F, G>> = None;
     let mut shutdown = std::pin::pin!(shutdown);
     let mut stopped = false;
@@ -436,7 +493,7 @@ async fn serve<F: Future<Output = Outcome>, G: Future<Output = StepOutcome>>(
             }
             accepted = listener.accept(), if !stopped && clients.len() + waiters.len() + next.len() < CLIENTS => {
                 match accepted {
-                    Ok((stream, _)) => { clients.spawn(request(stream, verb, recover_verbs, fingerprint.clone())); }
+                    Ok(stream) => { clients.spawn(request(stream, verb, recover_verbs, fingerprint.clone())); }
                     Err(_) => {
                         status = Err(());
                         stopped = true;
@@ -447,11 +504,23 @@ async fn serve<F: Future<Output = Outcome>, G: Future<Output = StepOutcome>>(
     }
 }
 
+#[cfg(unix)]
+type Listener = UnixListener;
+#[cfg(unix)]
+type Mark = Metadata;
+#[cfg(windows)]
+type Listener = pipe::PipeListener;
+/// A pipe instance closes with its handle; nothing is left to remove.
+#[cfg(windows)]
+type Mark = ();
+
+#[cfg(unix)]
 fn effective_uid() -> u32 {
     // SAFETY: geteuid takes no arguments and has no preconditions.
     unsafe { libc::geteuid() }
 }
 
+#[cfg(unix)]
 fn private_directory(path: &Path, uid: u32) -> Result<(), ()> {
     let dir = fs::symlink_metadata(path.parent().ok_or(())?).map_err(|_| ())?;
     // No other principal may reach the socket between bind and chmod.
@@ -461,6 +530,31 @@ fn private_directory(path: &Path, uid: u32) -> Result<(), ()> {
     Ok(())
 }
 
+/// The socket must go in a private directory this user owns.
+#[cfg(unix)]
+fn private_endpoint(path: &Path) -> Result<(), ()> {
+    private_directory(path, effective_uid())
+}
+
+/// A pipe name has no directory; its own DACL keeps other users out.
+#[cfg(windows)]
+fn private_endpoint(_: &Path) -> Result<(), ()> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn bind_private(path: &Path) -> Result<(Listener, Mark), ()> {
+    pipe::PipeListener::bind(path)
+        .map(|listener| (listener, ()))
+        .map_err(|_| ())
+}
+
+#[cfg(windows)]
+fn remove_bound(_: &Path, (): &Mark) -> Result<(), ()> {
+    Ok(())
+}
+
+#[cfg(unix)]
 fn bind_private(path: &Path) -> Result<(UnixListener, Metadata), ()> {
     let uid = effective_uid();
     private_directory(path, uid)?;
@@ -480,12 +574,14 @@ fn bind_private(path: &Path) -> Result<(UnixListener, Metadata), ()> {
     Ok((listener, bound))
 }
 
+#[cfg(unix)]
 fn same_socket(bound: &Metadata, current: &Metadata) -> bool {
     current.file_type().is_socket()
         && bound.uid() == current.uid()
         && (bound.dev(), bound.ino()) == (current.dev(), current.ino())
 }
 
+#[cfg(unix)]
 fn remove_bound(path: &Path, bound: &Metadata) -> Result<(), ()> {
     if !same_socket(bound, &fs::symlink_metadata(path).map_err(|_| ())?) {
         return Err(());
@@ -506,7 +602,7 @@ fn owner_id(projection: &str) -> Result<String, ()> {
 /// pass deadlines fire first; reaching this one counts as an uncertain drain.
 const PASS_LIMIT: Duration = Duration::from_secs(75);
 
-type Bound = (UnixListener, Metadata);
+type Bound = (Listener, Mark);
 
 /// Binds the category socket and, when configured, the search socket. If the
 /// search bind fails, the category socket is removed again: the host serves
@@ -571,11 +667,51 @@ struct SearchHost<'a> {
     aliases: bool,
 }
 
+/// SIGTERM asks the host to drain and exit.
+#[cfg(unix)]
+struct Termination(tokio::signal::unix::Signal);
+
+#[cfg(unix)]
+impl Termination {
+    fn new() -> Result<Self, ()> {
+        use tokio::signal::unix::{SignalKind, signal};
+        signal(SignalKind::terminate()).map(Self).map_err(|_| ())
+    }
+
+    async fn recv(&mut self) {
+        let _ = self.0.recv().await;
+    }
+}
+
+/// Windows has no SIGTERM (a kill is immediate), so the end of standard input
+/// asks the host to drain and exit: the worker closes it, or its own exit does.
+/// A host started without a standard input stream exits at once.
+#[cfg(windows)]
+struct Termination(watch::Receiver<bool>);
+
+#[cfg(windows)]
+impl Termination {
+    fn new() -> Result<Self, ()> {
+        let (closed, receiver) = watch::channel(false);
+        std::thread::Builder::new()
+            .spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                closed.send_replace(true);
+            })
+            .map_err(|_| ())?;
+        Ok(Self(receiver))
+    }
+
+    async fn recv(&mut self) {
+        let _ = self.0.wait_for(|closed| *closed).await;
+    }
+}
+
 async fn host() -> Result<(), ()> {
-    let mut term = signal(SignalKind::terminate()).map_err(|_| ())?;
+    let mut term = Termination::new()?;
     let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let path = Path::new(&config.socket);
-    private_directory(path, effective_uid())?;
+    private_endpoint(path)?;
     let binding = config.binding();
     let attested: Arc<str> = fingerprint(
         BUILD,
@@ -590,7 +726,7 @@ async fn host() -> Result<(), ()> {
         None => None,
         Some(s) => {
             let path = Path::new(&s.socket);
-            private_directory(path, effective_uid())?;
+            private_endpoint(path)?;
             Some(SearchHost {
                 path,
                 attested: fingerprint(

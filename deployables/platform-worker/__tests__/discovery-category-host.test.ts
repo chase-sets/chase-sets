@@ -1159,6 +1159,7 @@ describe("Discovery category host supervisor", () => {
       socketRoot: root,
       buildFile: join(root, "missing-build-file"),
       local,
+      platform: "linux",
     });
     expect(host.build).toBe("unversioned");
     expect(launched).toEqual([local.binary]);
@@ -1166,6 +1167,59 @@ describe("Discovery category host supervisor", () => {
     const stopping = host.stop();
     children[0]!.exit(0);
     await expect(stopping).resolves.toBe(true);
+  });
+
+  it("runs a Windows development host on fresh named pipes and stops it by closing its input", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const spawned: { stdio?: unknown; windowsHide?: boolean }[] = [];
+    const ended: number[] = [];
+    const local = {
+      binary: join(root, "discovery-projections.exe"),
+      ca: join(root, "dev-ca.pem"),
+      deploymentEnvironment: "dev" as const,
+    };
+    const start = () =>
+      startDiscoveryCategoryHost({
+        urls,
+        logger,
+        spawnProcess: ((binary: string, args: string[], options: { stdio?: unknown; windowsHide?: boolean }) => {
+          spawned.push(options);
+          const child = spawnProcess(binary, args, options as never) as unknown as FakeChild;
+          const index = children.length - 1;
+          Object.assign(child, { stdin: Object.assign(new EventEmitter(), { end: () => ended.push(index) }) });
+          return child;
+        }) as never,
+        socketRoot: root,
+        local,
+        search: { aliases: true },
+        platform: "win32",
+      });
+    const host = await start();
+    const pipe = /^\\\\\.\\pipe\\chase-sets-(category|search)-([0-9a-f]{32})$/u;
+    const [, , suffix] = pipe.exec(host.socket)!;
+    expect(pipe.exec(host.search!.socket)?.slice(1)).toEqual(["search", suffix]);
+    expect(children[0]!.env).toMatchObject({
+      DISCOVERY_CATEGORY_SOCKET: host.socket,
+      DISCOVERY_SEARCH_SOCKET: host.search!.socket,
+    });
+    expect(spawned[0]).toMatchObject({ stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    // No private directory: the pipes' own DACL keeps other users out.
+    expect((await promisify(readdir)(root)).filter((name) => name.startsWith("chase"))).toEqual([]);
+    // Nothing answers on these names, so the host is not ready.
+    await expect(host.waitForSocket(300)).resolves.toBe(false);
+
+    const stopping = host.stop();
+    expect(ended).toEqual([0]);
+    expect(children[0]!.signals).toEqual([]);
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+    // Every start names new pipes.
+    const again = await start();
+    expect(again.socket).not.toBe(host.socket);
+    const stoppingAgain = again.stop();
+    children[1]!.exit(0);
+    await expect(stoppingAgain).resolves.toBe(true);
   });
 
   it("does not restart a host after stop and reports an unclean exit", async () => {
@@ -1251,7 +1305,7 @@ describe("Discovery category host supervisor", () => {
       control: { query: async () => ({ rows: [] }) } as never,
       logger: recording,
       local,
-      launch: { spawnProcess, socketRoot: root },
+      launch: { spawnProcess, socketRoot: root, platform: "linux" },
     });
     await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
     children[0]!.exit(0);

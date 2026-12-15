@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -269,7 +270,45 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   search?: Readonly<{ aliases: boolean }>;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
+  /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
+  platform?: NodeJS.Platform;
 }>;
+
+/**
+ * Where the host listens. A deployed host, and a development stack's on Linux or
+ * macOS, binds Unix sockets in a private directory. A development stack's on
+ * Windows binds owner-only named pipes under fresh random names; it stops when its
+ * standard input closes, since Windows has no SIGTERM.
+ */
+async function hostEndpoints(options: DiscoveryCategoryHostOptions) {
+  if (options.local && (options.platform ?? process.platform) === "win32") {
+    const suffix = randomBytes(16).toString("hex");
+    return {
+      directory: undefined,
+      socket: `\\\\.\\pipe\\chase-sets-category-${suffix}`,
+      searchSocket: `\\\\.\\pipe\\chase-sets-search-${suffix}`,
+      pipes: true,
+    };
+  }
+  // mkdtemp creates the directory 0700 for this uid, which the host requires.
+  const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
+  return {
+    directory,
+    socket: join(directory, "host.sock"),
+    searchSocket: join(directory, "search.sock"),
+    pipes: false,
+  };
+}
+
+/** Whether a named pipe answers a liveness probe; a pipe has no file to stat. */
+function pipeAnswers(path: string) {
+  return createProjectionSocket(path, "category")
+    .probe("live", AbortSignal.timeout(1_000))
+    .then(
+      () => true,
+      () => false,
+    );
+}
 
 /**
  * Runs the native category host as a supervised child on a private socket. An
@@ -281,15 +320,16 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
-  // mkdtemp creates the directory 0700 for this uid, which the host requires.
-  const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
-  const socket = join(directory, "host.sock");
-  const search = options.search && { socket: join(directory, "search.sock"), aliases: options.search.aliases };
+  const { directory, socket, searchSocket, pipes } = await hostEndpoints(options);
+  const removeDirectory = () => (directory ? rm(directory, { recursive: true, force: true }) : Promise.resolve());
+  const search = options.search && { socket: searchSocket, aliases: options.search.aliases };
   const env = categoryHostEnvironment(socket, targets, options.environment, search, options.local);
   // The host binds both sockets or neither, so it is ready only once every one exists.
   const sockets = search ? [socket, search.socket] : [socket];
   const bound = async () => {
-    for (const path of sockets) if (!(await stat(path).catch(() => undefined))?.isSocket()) return false;
+    for (const path of sockets) {
+      if (pipes ? !(await pipeAnswers(path)) : !(await stat(path).catch(() => undefined))?.isSocket()) return false;
+    }
     return true;
   };
   let child: ChildProcess | undefined;
@@ -302,13 +342,20 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   // do not leave the host running unsupervised or its directory behind.
   const onProcessExit = () => {
     child?.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
+    if (directory) rmSync(directory, { recursive: true, force: true });
   };
   const processEvents = options.processEvents ?? process;
   processEvents.once("exit", onProcessExit);
 
   const run = () => {
-    const current = launch(binary, [], { env, stdio: "ignore" });
+    // A pipe host drains and exits once its standard input closes.
+    const current = launch(binary, [], {
+      env,
+      stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
+      windowsHide: true,
+    });
+    // A host that already exited closes its end; the write side then errors, not the worker.
+    current.stdin?.on("error", () => {});
     const startedAt = Date.now();
     child = current;
     exited = new Promise((resolve) => {
@@ -326,8 +373,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       if (Date.now() - startedAt >= HEALTHY_RUN_MS) failures = 0;
       failures += 1;
       restarts += 1;
-      // Only this child could have bound here, and it has exited.
-      for (const path of sockets) await unlink(path).catch(() => {});
+      // Only this child could have bound here, and it has exited. A pipe left with it.
+      if (!pipes) for (const path of sockets) await unlink(path).catch(() => {});
       const delay = restartDelay();
       options.logger.error("Discovery category host exited; restarting.", {
         type: "discovery-category-host.exited",
@@ -389,7 +436,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   } catch {
     // A spawn that throws synchronously (its message can echo the environment).
     processEvents.removeListener("exit", onProcessExit);
-    await rm(directory, { recursive: true, force: true });
+    await removeDirectory();
     throw new Error("Discovery category host could not be spawned.");
   }
   options.logger.info("Discovery category host started.", { type: "discovery-category-host.started", build });
@@ -433,7 +480,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       let clean = false;
       if (current) {
         if (current.exitCode === null && current.signalCode === null) {
-          current.kill("SIGTERM");
+          if (pipes) current.stdin?.end();
+          else current.kill("SIGTERM");
           const timer = setTimeout(() => current.kill("SIGKILL"), STOP_GRACE_MS);
           timer.unref?.();
           clean = (await exited) === 0;
@@ -446,7 +494,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       // The host has exited, so an unanswered pass no longer holds sessions.
       await options.admission?.exited();
       processEvents.removeListener("exit", onProcessExit);
-      await rm(directory, { recursive: true, force: true });
+      await removeDirectory();
       return clean;
     },
   };
@@ -1012,7 +1060,10 @@ export async function startDiscoveryCategoryNative(
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
     /** Test seams only; deployed wiring uses the image paths. */
-    launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
+    launch?: Pick<
+      DiscoveryCategoryHostOptions,
+      "buildFile" | "spawnProcess" | "socketRoot" | "environment" | "platform"
+    > &
       Readonly<{ readyTimeoutMs?: number }>;
   }>,
 ): Promise<DiscoveryCategoryNative> {

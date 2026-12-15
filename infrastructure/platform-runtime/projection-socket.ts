@@ -264,6 +264,7 @@ export function createProjectionSocket(path: string, projection: HostProjection)
   const recover = `${projection}.recover` as const;
   const rebuild = `${projection}.rebuild` as const;
   const retry = `${projection}.retry` as const;
+  const pipe = path.startsWith("\\\\.\\pipe\\");
   let busy = false;
   const request = async (
     verb:
@@ -306,7 +307,11 @@ export function createProjectionSocket(path: string, projection: HostProjection)
           resolve(frame);
           socket.destroy();
         });
-        socket.end(argument === undefined ? verb + "\n" : `${verb} ${argument}`);
+        const line = argument === undefined ? verb + "\n" : `${verb} ${argument}`;
+        // A named pipe (a Windows development host) cannot half-close: ending it closes
+        // the reply's way back too, so the host reads the frame to its newline instead.
+        if (pipe) socket.write(line);
+        else socket.end(line);
       });
     } catch {
       throw unavailable();
