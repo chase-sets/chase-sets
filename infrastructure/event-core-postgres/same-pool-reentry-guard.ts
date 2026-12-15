@@ -43,9 +43,6 @@ export type SamePoolReentryAllowance = Readonly<{
 }>;
 
 const reentryIssue = "https://github.com/chase-sets/chase-sets/issues/12536";
-const catalogSync =
-  "bounded-contexts/catalog/features/source-observations/api/source-observation-catalog-sync-run-runtime.ts";
-const durableJobs = "infrastructure/platform-runtime/durable-job-store.ts";
 
 /**
  * Accepted same-pool checkouts. Production entries name the exact call path; test entries name the test file and,
@@ -55,6 +52,17 @@ const durableJobs = "infrastructure/platform-runtime/durable-job-store.ts";
 export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   {
     sites: [
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "connectBounded" },
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "readIdentityHorizon" },
+      { path: "bounded-contexts/identity/features/account-management/api/fences.ts", function: "projectionPredicate" },
+    ],
+    reason:
+      "Accepted contention (item 6): Identity's separate horizon transaction releases the global append fence before " +
+      "the command continues. Identity has 2 production and 3 staging backends. The manual outer BEGIN is not instrumented.",
+    issue: reentryIssue,
+  },
+  {
+    sites: [
       {
         path: "bounded-contexts/checkout/features/cart/read-model/seller-options-readiness.db.test.ts",
         function: "commitResetIndependently",
@@ -62,49 +70,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       { path: "infrastructure/bounded-context-runtime/projection-groups.ts", function: "reset" },
     ],
     reason:
-      "Deliberate mutant: commit a Checkout reset independently so the rollback oracle observes the surviving rows.",
-    issue: reentryIssue,
-  },
-  ...[
-    { path: catalogSync, function: "findReusableCatalogSyncRun" },
-    { path: durableJobs, function: "enqueue" },
-    { path: durableJobs, function: "get" },
-    { path: catalogSync, function: "resolveCatalogScopeSyncFastForwardJobId" },
-    {
-      path: "bounded-contexts/catalog/features/source-observations/api/source-observation-integration-job-runtime.ts",
-      function: "enqueueSetNames",
-    },
-    { path: catalogSync, function: "completeCatalogSyncRunFanout" },
-    {
-      path: "bounded-contexts/catalog/features/scope-sync-state/read-model/queries.ts",
-      function: "upsertCatalogScopeSyncUnitState",
-    },
-  ].map((site) => ({
-    sites: [{ path: catalogSync, function: "fanout" }, site],
-    reason:
-      "Known production reentry: browser sync holds the per-request Catalog advisory transaction across sequential " +
-      "job and scope-state checkouts. Four concurrent requests can exhaust production's four backends (staging: six).",
-    issue: reentryIssue,
-  })),
-  {
-    sites: [{ path: "infrastructure/platform-runtime/agent-guardrails.ts", function: "resolveMandate" }],
-    reason:
-      "Known production reentry: the agent spend policy transaction resolves the grant mandate through the " +
-      "Postgres directory on the same control pool (platform-api wires both to pools.control; control pool size 3 in " +
-      "production, 4 in staging), so it contends rather than deadlocks until more than size checkouts overlap.",
-    issue: reentryIssue,
-  },
-  {
-    sites: [
-      { path: "bounded-contexts/catalog/features/scope-sync-batches/api/count-runtime.ts" },
-      {
-        path: "bounded-contexts/catalog/features/source-observations/api/providers/scrydex/adapter.ts",
-        function: "readScrydexCountSource",
-      },
-    ],
-    reason:
-      "Accepted contention (item 6): Scope Sync Batch confirmation rereads Scrydex count sources through the Catalog " +
-      "pool inside its reservation transaction.",
+      "Deliberate mutant: commit a Checkout reset independently so the rollback oracle observes the committed reset.",
     issue: reentryIssue,
   },
   {

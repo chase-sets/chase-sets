@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Order access | Chase Sets</title>
+    <style>
+      body {
+        font: 1rem/1.5 system-ui;
+        color: #1d183f;
+        background: #f8f5f1;
+      }
+      main {
+        max-width: 28rem;
+        margin: 12vh auto;
+        padding: 2rem;
+        border: 1px solid #e5ded4;
+        border-radius: 1rem;
+        background: white;
+      }
+      h1 {
+        font-size: 1.5rem;
+        line-height: 1.25;
+      }
+      button {
+        border: none;
+        border-radius: 0.5rem;
+        padding: 0.8rem 1.25rem;
+        color: white;
+        background: #4338ca;
+        font: inherit;
+        cursor: pointer;
+      }
+    </style>
+    <script defer src="order-access.js"></script>
+  </head>
+  <body>
+    <main>
+      <strong>Chase Sets</strong>
+      <h1>Allow Chase Sets to read your TCGplayer orders</h1>
+      <p role="status">
+        Your paired browser can check past orders automatically. This won’t change your stock or create shipments.
+      </p>
+      <button type="button" disabled>Allow</button>
+      <p><a href="{{platformOrigin}}/account/channels">Go to Chase Sets</a></p>
+    </main>
+  </body>
+</html>

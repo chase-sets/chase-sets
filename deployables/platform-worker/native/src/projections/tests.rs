@@ -124,7 +124,7 @@ async fn probes_and_refusals_never_dispatch() {
         let (a, b) = UnixStream::pair().unwrap();
         let (response, dispatch) = tokio::join!(
             send(a, frame),
-            request(b, "category.run", Arc::from("fingerprint fixture\n"))
+            request(b, "category.run", None, Arc::from("fingerprint fixture\n"))
         );
         assert_eq!(response, expected);
         assert!(dispatch.is_none());
@@ -135,7 +135,7 @@ async fn probes_and_refusals_never_dispatch() {
         .unwrap();
     a.shutdown().await.unwrap();
     assert!(
-        request(b, "category.run", Arc::from("fingerprint fixture\n"))
+        request(b, "category.run", None, Arc::from("fingerprint fixture\n"))
             .await
             .is_some()
     );
@@ -163,7 +163,7 @@ async fn probes_and_refusals_never_dispatch() {
                 }
                 response
             },
-            request(b, verb, Arc::from("fingerprint fixture\n"))
+            request(b, verb, None, Arc::from("fingerprint fixture\n"))
         );
         assert_eq!(dispatch.is_some(), outcome.is_none(), "{verb} {frame}");
         if let Some(expected) = outcome.filter(|expected| !expected.is_empty()) {
@@ -322,6 +322,7 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
         "category.run",
         Arc::from("fingerprint fixture\n"),
         run,
+        no_recovery(),
         async {
             stop.notified().await;
             stopping.notify_one();
@@ -435,6 +436,7 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
                 processed: 1,
             }))
         },
+        no_recovery(),
         async {
             stop.notified().await;
             stopping.notify_one();
@@ -495,6 +497,7 @@ async fn pair_service<F: Future<Output = Outcome>>(
         verb,
         Arc::from("fingerprint fixture\n"),
         run,
+        no_recovery(),
         wait_stop(stopping),
         || {
             stop.send_replace(true);
@@ -658,4 +661,175 @@ async fn a_failed_search_bind_removes_the_category_socket() {
     };
     remove_bound(&category, &bound).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[tokio::test]
+async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
+    for (projection, other) in [("category", "search"), ("search", "category")] {
+        let run = format!("{projection}.run");
+        let verb = format!("{projection}.recover");
+        let recover: Option<&'static str> = Some(Box::leak(verb.clone().into_boxed_str()));
+        let frames = [
+            (
+                format!("{verb} fingerprint fixture\n"),
+                recover,
+                Some(Kind::Recover),
+            ),
+            (
+                format!("{run} fingerprint fixture\n"),
+                recover,
+                Some(Kind::Run),
+            ),
+            (format!("{verb} fingerprint fixture\n"), None, None),
+            (format!("{verb} fingerprint other\n"), recover, None),
+            (format!("{verb} fingerprint fixture"), recover, None),
+            (format!("{verb} fingerprint fixture\nX"), recover, None),
+            (format!("{verb}\n"), recover, None),
+            (
+                format!("{other}.recover fingerprint fixture\n"),
+                recover,
+                None,
+            ),
+            (format!("{other}.run fingerprint fixture\n"), recover, None),
+        ];
+        let run: &'static str = Box::leak(run.into_boxed_str());
+        for (frame, offered, expected) in frames {
+            let (a, b) = UnixStream::pair().unwrap();
+            let (response, dispatch) = tokio::join!(
+                async {
+                    let mut a = a;
+                    a.write_all(frame.as_bytes()).await.unwrap();
+                    a.shutdown().await.unwrap();
+                    let mut response = String::new();
+                    // An admitted request gets no reply until its flight settles.
+                    if expected.is_none() {
+                        let _ = a.read_to_string(&mut response).await;
+                    }
+                    response
+                },
+                request(b, run, offered, Arc::from("fingerprint fixture\n"))
+            );
+            assert_eq!(dispatch.map(|(_, kind)| kind), expected, "{frame}");
+            if expected.is_none() {
+                assert!(response.is_empty() || response == "refused\n", "{frame}");
+            }
+        }
+    }
+}
+
+#[test]
+fn recovery_replies_name_the_owner_fence_and_step() {
+    let step = |step| {
+        recovery_reply(Ok(Some(Recovered {
+            owner_id: "native-category-test".into(),
+            fencing_token: 7,
+            step,
+        })))
+    };
+    assert_eq!(
+        step(Recovery::Current),
+        "recovery native-category-test 7 current\n"
+    );
+    assert_eq!(
+        step(Recovery::Reset),
+        "recovery native-category-test 7 reset\n"
+    );
+    assert_eq!(
+        step(Recovery::Replayed {
+            checkpoint: 40,
+            processed: 3
+        }),
+        "recovery native-category-test 7 replayed 40 3\n"
+    );
+    assert_eq!(
+        step(Recovery::Completed { checkpoint: 40 }),
+        "recovery native-category-test 7 completed 40\n"
+    );
+    assert_eq!(recovery_reply(Ok(None)), "contended\n");
+    assert_eq!(recovery_reply(Err(Error::Generation)), "failed\n");
+}
+
+#[tokio::test]
+async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
+    let path = std::env::temp_dir().join(format!("category-mixed-{}.sock", std::process::id()));
+    let listener = UnixListener::bind(&path).unwrap();
+    let admitted = Notify::new();
+    let (started, release, stop) = (Notify::new(), Notify::new(), Notify::new());
+    let order = std::cell::RefCell::new(Vec::new());
+    let run = || {
+        let pass = order.borrow().len() as i64 + 1;
+        order.borrow_mut().push("run");
+        let (started, release) = (&started, &release);
+        async move {
+            if pass == 1 {
+                started.notify_one();
+                release.notified().await;
+            }
+            applied("test", pass)
+        }
+    };
+    let recover = || {
+        let token = order.borrow().len() as i64 + 1;
+        order.borrow_mut().push("recover");
+        async move {
+            Ok(Some(Recovered {
+                owner_id: "test".into(),
+                fencing_token: token,
+                step: Recovery::Reset,
+            }))
+        }
+    };
+    let server = serve(
+        listener,
+        "category.run",
+        Arc::from("fingerprint fixture\n"),
+        run,
+        Some(("category.recover", recover)),
+        stop.notified(),
+        || {},
+        &admitted,
+    );
+    let connect = |frame: &'static str| {
+        let path = path.clone();
+        async move { send(UnixStream::connect(&path).await.unwrap(), frame).await }
+    };
+    let client = async {
+        let first = tokio::spawn(connect("category.run fingerprint fixture\n"));
+        admitted.notified().await;
+        started.notified().await;
+        let recovering = tokio::spawn(connect("category.recover fingerprint fixture\n"));
+        admitted.notified().await;
+        let later = tokio::spawn(connect("category.run fingerprint fixture\n"));
+        admitted.notified().await;
+        let also = tokio::spawn(connect("category.recover fingerprint fixture\n"));
+        admitted.notified().await;
+        release.notify_one();
+        let replies = [
+            first.await.unwrap(),
+            recovering.await.unwrap(),
+            later.await.unwrap(),
+            also.await.unwrap(),
+        ];
+        stop.notify_one();
+        replies
+    };
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(server, client)
+    })
+    .await;
+    std::fs::remove_file(path).unwrap();
+    let (done, replies) = result.unwrap();
+    assert_eq!(done, Ok(()));
+    // Both recovery requests arrived during the first pass and share one step,
+    // which runs before the pass requested after the first of them.
+    assert_eq!(
+        replies,
+        [
+            "applied test 1 10 1\n",
+            "recovery test 2 reset\n",
+            "applied test 3 30 1\n",
+            "recovery test 2 reset\n",
+        ]
+    );
+    assert_eq!(*order.borrow(), ["run", "recover", "run"]);
 }

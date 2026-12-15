@@ -31,8 +31,8 @@ export type TcgplayerSealedProductObservationRecorder = (
     context: EventStoreContext;
     scopeMapping?: ProviderScopeMappingRow;
   }>,
-  backend?: PgTransactionalPool,
-  transaction?: PgQueryable,
+  backend: PgTransactionalPool | undefined,
+  transaction: PgQueryable,
 ) => Promise<TcgplayerSealedProductObservationResult>;
 
 export type SealedAnswerReceipt =

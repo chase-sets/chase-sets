@@ -10,13 +10,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[path = "pass_tests.rs"]
 mod tests;
 
+/// The receipt, and whether the pass found the subscription caught up (an
+/// empty page up to the source head) rather than applying events.
 pub(crate) async fn pass<P: Projection>(
     s: &Source,
     t: &mut Target<'_, P>,
     owner: &str,
     token: i64,
-    active: &impl Fn() -> bool,
-) -> Result<Receipt, Error> {
+    active: &(impl Fn() -> bool + ?Sized),
+) -> Result<(Receipt, bool), Error> {
     let config = P::REPLAY;
     let lease = SubscriptionCheckpointLease {
         projection: config.projection,
@@ -41,11 +43,11 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
     config: Replay,
     t: &mut T,
     lease: SubscriptionCheckpointLease<'_>,
-    active: &impl Fn() -> bool,
+    active: &(impl Fn() -> bool + ?Sized),
     recovery: impl AsyncFn(&T, &'static str, &str) -> Result<Option<CheckpointRecoveryRow>, Error>,
     head: impl AsyncFn(&'static str, i64, &'static str) -> Result<Option<String>, Error>,
     events: impl AsyncFnOnce(EventPageStatement<'_>) -> Result<Vec<Fact>, Error>,
-) -> Result<Receipt, Error> {
+) -> Result<(Receipt, bool), Error> {
     let mut started_without_checkpoint = false;
     let prep = prepare_subscription_replay(
         config.checkpoint,
@@ -79,7 +81,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
             .unwrap_or_default()
             .as_millis() as i64
     };
-    let (checkpoint, processed, first_chunk) = match page.into_idle() {
+    let (checkpoint, processed, first_chunk, idle) = match page.into_idle() {
         Ok(idle) => {
             let r = idle
                 .settle(lease, &mut clock, now, true, active, async |op| {
@@ -87,7 +89,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                 })
                 .await
                 .map_err(|_| Error::Cursor)?;
-            (r.last_global_position, 0, false)
+            (r.last_global_position, 0, false, true)
         }
         Err(page) => {
             let r = page
@@ -134,6 +136,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                 r.last_checkpointed_global_position,
                 r.processed,
                 first_chunk,
+                false,
             )
         }
     };
@@ -146,8 +149,11 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
     if !active() || confirmed.recovery_required || !matches {
         return Err(Error::Cursor);
     }
-    Ok(Receipt::Applied {
-        checkpoint,
-        processed,
-    })
+    Ok((
+        Receipt::Applied {
+            checkpoint,
+            processed,
+        },
+        idle,
+    ))
 }

@@ -20,7 +20,12 @@ import {
 } from "@chase-sets/inventory/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as channelsModule } from "../../../index";
+import { Hono } from "hono";
+import { buildChannelsApi, type ChannelsApiEnv } from "../../../api";
+import { historyHeader } from "../domain/history-file";
 import { createTcgplayerOrderRuntime } from "../api/runtime";
+import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
+import { historySummary } from "../read-model/history-summary";
 import {
   composeTcgplayerOrderInbound,
   type TcgplayerOrderObservation,
@@ -92,6 +97,233 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await seed();
   });
   afterAll(async () => closeMultiContextTestPools(pools));
+  it("ends a pass with visible gaps for unreadable pages, malformed details and exhausted retries", async () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const db = pools.channels;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number) => withPgTransaction(db, (tx) => claimHistory(tx, scope, "granted", at(seconds)));
+    const finish = async (seconds: number, result: Parameters<typeof settleHistory>[3]) => {
+      const work = (await claim(seconds))!;
+      await withPgTransaction(db, (tx) => settleHistory(tx, scope, work.lease, result, at(seconds + 12)));
+      return work;
+    };
+    const scan = async () => (await db.query("SELECT status FROM channel_order_history_scans")).rows[0];
+    await db.query(
+      "INSERT INTO channel_order_history_members(connection_id,order_number,scan_id) VALUES($1,'PRIOR',$2)",
+      [scope.connectionId, crypto.randomUUID()],
+    );
+    const prior = async () =>
+      (await db.query("SELECT order_number FROM channel_order_history_members WHERE order_number='PRIOR'")).rows;
+    expect(await finish(0, { kind: "unreadable" })).toMatchObject({ offset: 0 });
+    expect(await finish(23, { kind: "unreadable" })).toMatchObject({ offset: 20 });
+    expect(await scan()).toEqual({ status: "gaps" });
+    expect(await prior()).toHaveLength(1);
+    await finish(3700, { kind: "page", seller: "a".repeat(64), references: ["A", "B"], total: 2 });
+    expect(await finish(3723, { kind: "unreadable" })).toMatchObject({ orderNumber: "A" });
+    for (const at of [3746, 4060, 4374])
+      expect(await finish(at, { kind: "unavailable" })).toMatchObject({ orderNumber: "B" });
+    expect(await scan()).toEqual({ status: "gaps" });
+    expect(await prior()).toHaveLength(0);
+    expect(await claim(8000)).toMatchObject({ offset: 0, orderNumber: null });
+  });
+  it("admits the seller file through the real Channels route and replays only its original receipt", async () => {
+    const { services } = await canaryConnector();
+    const app = new Hono<ChannelsApiEnv>();
+    const actor = {
+      accountId: "account-1",
+      permissions: ["channels.view", "orders.view", "listings.view", "orders.manage"],
+    };
+    app.use("*", async (c, next) => {
+      c.set("actor", actor);
+      await next();
+    });
+    app.route("/api/channels", buildChannelsApi(services));
+    const attempt = crypto.randomUUID();
+    const body =
+      historyHeader + ",Currency,Refund Amount USD\nFILE-1,2026-09-10T10:00:00Z,Completed - Paid,200,3,4.01,USD,0.25";
+    const post = (csv = body, key: string = attempt) =>
+      app.request("/api/channels/order-history", {
+        method: "POST",
+        body: csv,
+        headers: { "Content-Type": "text/csv", "Idempotency-Key": key },
+      });
+    expect((await post()).status).toBe(403);
+    actor.permissions.push("channels.manage");
+    expect((await post(body + "\ninvalid")).status).toBe(400);
+    for (let i = 0; i < 2; i++) expect(await (await post()).json()).toEqual({ inserted: 1, unchanged: 0 });
+    expect((await post(body.replace("4.01", "3.01"))).status).toBe(409);
+    expect(await (await post(body, crypto.randomUUID())).json()).toEqual({ inserted: 0, unchanged: 1 });
+    expect(await (await app.request("/api/channels/order-history")).json()).toMatchObject({
+      count: 1,
+      items: [{ source: "file", itemTotal: "4.01", refund: "0.25" }],
+    });
+    expect(await historySummary(pools.channels, actor.accountId, 100)).toMatchObject({ count: 1, items: [] });
+    expect(await sales()).toHaveLength(0);
+  });
+  it("freezes unique references across overlapping pages and age-outs, and rechecks only changed summaries", async () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const db = pools.channels;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number) => withPgTransaction(db, (tx) => claimHistory(tx, scope, "granted", at(seconds)));
+    const seller = "a".repeat(64);
+    const page = async (seconds: number, references: string[], total: number, offset: number, changed = "") => {
+      const work = (await claim(seconds))!;
+      expect(work).toMatchObject({ orderNumber: null, offset });
+      await withPgTransaction(db, (tx) =>
+        settleHistory(
+          tx,
+          scope,
+          work.lease,
+          {
+            kind: "page",
+            seller,
+            references,
+            total,
+            signatures: references.map((ref) => (ref === changed ? "b" : "a").repeat(64)),
+          },
+          at(seconds + 12),
+        ),
+      );
+    };
+    await page(0, ["A", "B", "C"], 4, 0);
+    // A has aged out; the second page overlaps C and the denominator falls.
+    await page(23, ["C", "D"], 3, 2);
+    expect((await db.query("SELECT checked,total FROM channel_order_history_scans")).rows).toEqual([
+      { checked: 0, total: 4 },
+    ]);
+    for (const [index, orderNumber] of ["A", "B", "C", "D"].entries()) {
+      const seconds = 46 + index * 23;
+      const work = (await claim(seconds))!;
+      expect(work.orderNumber).toBe(orderNumber);
+      await withPgTransaction(db, (tx) =>
+        settleHistory(
+          tx,
+          scope,
+          work.lease,
+          {
+            kind: "detail",
+            seller,
+            order: {
+              orderNumber,
+              soldAt: order.soldAt,
+              status: "completed",
+              lines: order.lines,
+              gross: 2000,
+              fees: null,
+              shipping: null,
+              refund: 0,
+            },
+          },
+          at(seconds + 12),
+        ),
+      );
+    }
+    expect(await claim(429)).toBeNull();
+    await page(3800, ["D", "C", "B", "E"], 4, 0, "D");
+    expect((await db.query("SELECT checked,total FROM channel_order_history_scans")).rows).toEqual([
+      { checked: 2, total: 4 },
+    ]);
+    expect((await claim(3823))?.orderNumber).toBe("D");
+    expect((await historySummary(db, scope.accountId, 0)).count).toBe(4);
+  });
+  it("does not let an unreadable detail strand later orders or count toward observed coverage", async () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const db = pools.channels;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number) => withPgTransaction(db, (tx) => claimHistory(tx, scope, "granted", at(seconds)));
+    const page = await claim(0);
+    await withPgTransaction(db, (tx) =>
+      settleHistory(
+        tx,
+        scope,
+        page!.lease,
+        { kind: "page", seller: "b".repeat(64), references: ["A", "B"], total: 2 },
+        at(12),
+      ),
+    );
+    const first = await claim(23);
+    expect(first?.orderNumber).toBe("A");
+    await withPgTransaction(db, (tx) => settleHistory(tx, scope, first!.lease, { kind: "unavailable" }, at(35)));
+    expect(await claim(46)).toBeNull();
+    const second = await claim(336);
+    expect(second?.orderNumber).toBe("B");
+    await withPgTransaction(db, (tx) => settleHistory(tx, scope, second!.lease, { kind: "missing" }, at(350)));
+    const retry = await claim(361);
+    expect(retry?.orderNumber).toBe("A");
+    await withPgTransaction(db, (tx) => settleHistory(tx, scope, retry!.lease, { kind: "missing" }, at(372)));
+    expect((await db.query("SELECT status,checked FROM channel_order_history_scans")).rows).toEqual([
+      { status: "gaps", checked: 0 },
+    ]);
+    expect(await claim(3973)).toMatchObject({ offset: 0, orderNumber: null });
+  });
+  it("fences rolling history and immutable revisions, never creates a sale, and yields to late live intake", async () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const seller = "a".repeat(64);
+    const db = pools.channels;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number) => withPgTransaction(db, (tx) => claimHistory(tx, scope, "granted", at(seconds)));
+    const snapshot = await effects();
+    const page = await claim(0);
+    expect(page?.orderNumber).toBeNull();
+    expect(await claim(1)).toBeNull();
+    await withPgTransaction(db, (tx) =>
+      settleHistory(
+        tx,
+        scope,
+        page!.lease,
+        { kind: "page", seller, references: [order.orderNumber], total: 1 },
+        at(12),
+      ),
+    );
+    expect(await claim(21)).toBeNull();
+    const work = await claim(23);
+    expect(work?.orderNumber).toBe(order.orderNumber);
+    const history = {
+      orderNumber: order.orderNumber,
+      soldAt: order.soldAt,
+      status: "delivered" as const,
+      lines: [...order.lines, ...order.lines],
+      gross: 4000,
+      shipping: 0,
+      fees: 450,
+      refund: 125,
+    };
+    const deliver = () =>
+      withPgTransaction(db, (tx) =>
+        settleHistory(tx, scope, work!.lease, { kind: "detail", seller, order: history }, at(35)),
+      );
+    await deliver();
+    await expect(deliver()).rejects.toThrow("conflict");
+    expect(await recordHistory(db, scope.accountId, history, at(40), crypto.randomUUID())).toBe(0);
+    expect(
+      await recordHistory(
+        db,
+        scope.accountId,
+        { ...history, status: "cancelled", refund: 4000 },
+        at(45),
+        crypto.randomUUID(),
+      ),
+    ).toBe(1);
+    expect(await recordHistory(db, scope.accountId, history, at(46), null)).toBe(0);
+    expect((await db.query("SELECT revision FROM channel_order_history_revisions ORDER BY revision")).rows).toEqual([
+      { revision: 1 },
+      { revision: 2 },
+    ]);
+    expect(await historySummary(db, scope.accountId, 0)).toMatchObject({
+      count: 1,
+      items: [{ quantity: 4, refund: "40.00", status: "cancelled" }],
+    });
+    expect((await historySummary(db, "another-account", 0)).count).toBe(0);
+    expect(await effects()).toEqual(snapshot);
+    expect(await sales()).toHaveLength(0);
+    await admit(order);
+    await runtime().interpretConnection(scope.connectionId);
+    expect(await sales()).toHaveLength(1);
+    expect((await historySummary(db, scope.accountId, 0)).count).toBe(0);
+    await recordHistory(db, scope.accountId, history, at(60), crypto.randomUUID());
+    expect((await historySummary(db, scope.accountId, 0)).count).toBe(0);
+    expect(await sales()).toHaveLength(1);
+  });
   it("claims one exact founder page, survives lost post/report, and commits stock and sale economics exactly once", async () => {
     const startedAt = Date.now();
     vi.useFakeTimers({ toFake: ["Date"] });

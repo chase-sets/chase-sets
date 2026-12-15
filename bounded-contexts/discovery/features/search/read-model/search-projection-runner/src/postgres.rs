@@ -1,9 +1,14 @@
 use crate::{REPLAY, envelope::plan};
-use chase_sets_discovery_search_projection::apply::{self, BUDGET, Cursor, Reply, Transaction};
-pub use chase_sets_projection_runner::postgres::{Applied, Endpoint, Error, Receipt};
+use chase_sets_discovery_search_projection::apply::{
+    self, BUDGET, Cursor, Reply, Transaction, rebuild::rebuild,
+};
+pub use chase_sets_projection_runner::postgres::{
+    Applied, Endpoint, Error, Receipt, Recovered, Recovery,
+};
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection},
+    recovery::Reset,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
@@ -44,6 +49,17 @@ pub async fn run_fenced(
     aliases: bool,
 ) -> Result<Option<Applied>, Error> {
     postgres::run_fenced(Search { aliases }, endpoints.into(), owner).await
+}
+
+/// One leased step of the group's reset and replay (see `recover_fenced`). A
+/// reset rebuilds and swaps the search index from the mirrors in its own
+/// transaction, as the incumbent's `rebuildDiscoverySearchIndex` does.
+pub async fn recover_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    aliases: bool,
+) -> Result<Option<Recovered>, Error> {
+    postgres::recover_fenced(Search { aliases }, endpoints.into(), owner).await
 }
 
 // The backend is synchronous and needs each result to choose its next statement.
@@ -103,44 +119,79 @@ async fn load(handler: &mut Handler<'_>) -> Result<Cursor, Error> {
     })
 }
 
+/// Runs the synchronous backend on a blocking thread and answers its statements
+/// on the handler's transaction, in order.
+async fn drive<T: Send + 'static>(
+    handler: &mut Handler<'_>,
+    work: impl FnOnce(&mut Port) -> Result<T, apply::Error<Error>> + Send + 'static,
+) -> Result<T, Error> {
+    let allowance = handler.allowance().map_or(0, |n| n as usize);
+    let (tx, mut requests) = mpsc::channel(1);
+    let worker = tokio::task::spawn_blocking(move || {
+        work(&mut Port(tx, allowance)).map_err(|e| match e {
+            apply::Error::Port(error) => error,
+            _ => Error::Handler,
+        })
+    });
+    let mut prepared = HashMap::new();
+    while let Some(request) = requests.recv().await {
+        match request {
+            Request::Query(sql, values, reply) => {
+                let result = statements::query(handler, &mut prepared, sql, &values).await;
+                reply.send(result).map_err(|_| Error::State)?;
+            }
+            Request::Load(reply) => {
+                reply.send(load(handler).await).map_err(|_| Error::State)?;
+            }
+            Request::Save(cursor, count, reply) => {
+                let site = postgres::Cursor {
+                    id: cursor.cursor_id,
+                    completed: cursor.completed,
+                };
+                let result = handler.save_cursor(site, count).await;
+                reply.send(result).map_err(|_| Error::State)?;
+            }
+        }
+    }
+    worker.await.map_err(|_| Error::State)?
+}
+
+// The incumbent's reset also rebinds the public suggestion and similar-items
+// reader views when they exist. That path is not proven natively, so a reset
+// with either view installed is refused and the worker's TypeScript recovery
+// runs instead. The view lifecycle lock keeps an installer out until this
+// transaction ends; the rebuild takes it again (reentrant) before its own probe.
+const VIEW_LIFECYCLE: &str = "SELECT pg_advisory_xact_lock(hashtextextended('discovery-suggestion-reader-view-lifecycle', 0))";
+const NO_READER_VIEWS: &str = "SELECT to_regclass('public.discovery_suggestion_items') IS NULL AND to_regclass('public.discovery_similar_items_reader') IS NULL";
+
 struct Search {
     aliases: bool,
 }
 impl Projection for Search {
     const REPLAY: Replay = REPLAY;
+    // context.json: discovery-search-item-projection resets by generation cutover,
+    // with rebuildDiscoverySearchIndex as its own reset.
+    const RESET: Option<Reset> = Some(Reset::GenerationCutover);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let plan = plan(row).map_err(|_| Error::Handler)?;
         let aliases = self.aliases;
-        let allowance = handler.allowance().map_or(0, |n| n as usize);
-        let (tx, mut requests) = mpsc::channel(1);
-        let worker = tokio::task::spawn_blocking(move || {
-            apply::apply(&mut Port(tx, allowance), &plan, aliases).map_err(|e| match e {
-                apply::Error::Port(error) => error,
-                _ => Error::Handler,
-            })
-        });
-        let mut prepared = HashMap::new();
-        while let Some(request) = requests.recv().await {
-            match request {
-                Request::Query(sql, values, reply) => {
-                    let result = statements::query(handler, &mut prepared, sql, &values).await;
-                    reply.send(result).map_err(|_| Error::State)?;
-                }
-                Request::Load(reply) => {
-                    reply.send(load(handler).await).map_err(|_| Error::State)?;
-                }
-                Request::Save(cursor, count, reply) => {
-                    let site = postgres::Cursor {
-                        id: cursor.cursor_id,
-                        completed: cursor.completed,
-                    };
-                    let result = handler.save_cursor(site, count).await;
-                    reply.send(result).map_err(|_| Error::State)?;
-                }
-            }
-        }
         // Handler::finish derives the page outcome from the saved cursor.
-        worker.await.map_err(|_| Error::State)??;
-        Ok(())
+        drive(handler, move |port| {
+            apply::apply(port, &plan, aliases).map(drop)
+        })
+        .await
+    }
+    async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
+        let lock = handler.prepare(VIEW_LIFECYCLE).await?;
+        handler.query(&lock, &[]).await?;
+        let probe = handler.prepare(NO_READER_VIEWS).await?;
+        let rows = handler.query(&probe, &[]).await?;
+        match rows.as_slice() {
+            [row] if matches!(row.try_get::<_, bool>(0), Ok(true)) => {}
+            [_] => return Err(Error::Handler),
+            _ => return Err(Error::State),
+        }
+        let aliases = self.aliases;
+        drive(handler, move |port| rebuild(port, aliases)).await
     }
 }

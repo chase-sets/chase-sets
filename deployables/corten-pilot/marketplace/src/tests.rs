@@ -542,6 +542,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
             "merchant" => actor(&["orders.view", "orders.manage", "listings.view"]),
+            "history_seller" => actor(&["orders.view","orders.manage","listings.view","channels.view","channels.manage"]),
             "sync_hold" | "sync_clear" | "sync_down" | "sync_slow" | "no_channel" | "orders_down" => {
                 actor(&["orders.view", "listings.view", "channels.view"])
             }
@@ -739,6 +740,20 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if let Some(answer) = notification_center(session, &method, uri.path(), &headers, &body) {
         return answer;
+    }
+    if uri.path() == "/api/channels/order-history" && method == Method::POST {
+        assert_eq!(headers["content-type"], "text/csv");
+        assert!(headers.contains_key("idempotency-key"));
+        return Json(json!({"inserted":1,"unchanged":1})).into_response();
+    }
+    if uri.path() == "/api/channels/order-history" && method == Method::GET {
+        return Json(json!({
+            "history":{"status":"importing","checked":31,"total":50,"percent":62},
+            "count":2,"items":[
+                {"source":"connector","orderNumber":"SHOP-312","soldAt":"2026-12-12T12:00:00Z","status":"delivered","quantity":3,"gross":"28.35","itemTotal":"27.00","shipping":"1.35","fees":"3.75","refund":"4.50"},
+                {"source":"file","orderNumber":"SHOP-294","soldAt":"2026-12-06T12:00:00Z","status":"cancelled","quantity":1,"gross":null,"itemTotal":"9.00","shipping":null,"fees":null,"refund":"9.00"}
+            ],"next":null,"previous":null
+        })).into_response();
     }
     // Before Ordering's, whose sales path is a prefix of the seller's shipments.
     if uri.path() == "/api/marketplace/account/sales/channel-picks/ready" && method == Method::GET {
@@ -951,6 +966,32 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if method == Method::GET && session == "batches_dark" && uri.path() == IMPORT_BATCHES {
         return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests.");
+    }
+    if uri.path() == "/api/inventory/switching-tools" {
+        let run = "72e6989d-631e-4c14-ab10-6711ba21969a";
+        if method == Method::POST {
+            assert!(headers.contains_key("inventory-mutation-attempt"));
+            assert_eq!(headers["content-type"], "text/csv");
+            if body == "conflict" {
+                return (StatusCode::CONFLICT, Json(json!({"error":{"reason":"out-of-order","part":2}}))).into_response();
+            }
+            return Json(json!({"run":run,"part":1,"accepted":58})).into_response();
+        }
+        return Json(json!({
+            "run":run,"source":"Card-Shop","status":"review","asOf":"2026-12-11T16:10:00.000Z","staged":58,"expected":58,
+            "history":{"orders":12,"receipts":8,"pending":3},"excludedUnits":17,
+            "comparison":{
+                "units":{"agreeingUnits":120,"expected":127,"available":125},"differenceCount":2,"offset":0,"groupOffset":0,
+                "differences":[
+                    {"reason":"quantity","sku":"M21-141-NM","location":"Shelf A","expected":6,"available":5,"price":"4.50","currency":"USD","item":"item-m21","title":"Ember Hound","printing":"Core Set 2021","language":"en","options":["Near Mint","Foil"]},
+                    {"reason":"unresolved","sku":"SV-073-HOLO","location":"Case 2","expected":1,"available":null,"price":"15.25","currency":"USD"}
+                ],
+                "groups":[
+                    {"game":"Magic","form":"Raw","language":"English","location":"Shelf A","currency":"USD","expected":96,"available":95},
+                    {"game":"Pokémon","form":"Holo","language":"English","location":"Case 2","currency":"USD","expected":31,"available":30}
+                ]
+            }
+        })).into_response();
     }
     if let Some(answer) = imports_api(&method, &uri, &headers, &body) {
         return answer;
@@ -8587,6 +8628,7 @@ async fn sales_shows_only_current_inventory_holds_to_channel_viewers_without_hid
     }
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/connections/sync/holds"));
     let (_, _, html) = pilot.send(get("/account/sales", Some("sync_hold"))).await;
+    assert!(html.contains(r#"href="/account/sales/history""#), "{html}");
     let visible = text(&html);
     assert!(visible.contains("TCGplayer inventory All automatic TCGplayer inventory changes are paused."), "{visible}");
     assert!(visible.contains("Sign in to TCGplayer. Automatic retries can take up to 6 hours"), "{visible}");
@@ -9298,6 +9340,37 @@ fn center_writes(pilot: &Pilot) -> Vec<(String, String, String)> {
             (c.path.trim_start_matches(SELLER_SHIPMENTS).to_owned(), attempt, c.body)
         })
         .collect()
+}
+
+#[tokio::test]
+async fn imported_order_history_is_read_only_and_counts_observed_orders() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/history";
+    let (status, _, page) = pilot.send(get(uri, Some("history_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let copy = text(&page);
+    for fact in
+        ["Checked 31 of 50", "62%", "SHOP-312", "$4.50", "Cancelled", "never change your stock", "Add older orders from a CSV"]
+    {
+        assert!(copy.contains(fact), "{fact}: {copy}");
+    }
+    assert!(!page.contains("/cancel") && !page.contains("Start packing"));
+    assert!(copy.contains("Imported file"));
+    for script in [true, false] {
+        let mut upload = post_multipart(
+            uri,
+            "history_seller",
+            &[("attempt", &new_attempt())],
+            &[("file", "orders.csv", "text/csv", b"synthetic")],
+        );
+        if script {
+            upload.headers_mut().insert("corten", "action".parse().unwrap());
+        }
+        let (status, _, answer) = pilot.send(upload).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(answer.contains("Already recorded: 1"), "{answer}");
+    }
+    assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -22172,6 +22245,39 @@ async fn the_payment_methods_are_an_accounts_with_orders_view() {
 }
 
 const IMPORT_BATCHES: &str = "/api/inventory/import-batches";
+
+#[tokio::test]
+async fn switching_tools_compares_without_committing_inventory() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/inventory/switching";
+    let (status, _, page) = pilot.send(get(uri, Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let copy = text(&page);
+    for fact in
+        ["Some stock needs a closer look", "M21-141-NM", "$4.50", "No unique stock match", "Switching is off", "Receipt lots: 8"]
+    {
+        assert!(copy.contains(fact), "{fact}: {copy}");
+    }
+    assert!(!page.contains("/commit"));
+    assert!(copy.contains("Near Mint · Foil · English") && copy.contains("archived locations: 17"), "{copy}");
+    for script in [true, false] {
+        let mut upload =
+            post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "ledger.csv", "text/csv", b"ledger")]);
+        if script {
+            upload.headers_mut().insert("corten", "action".parse().unwrap());
+        }
+        let (status, _, answer) = pilot.send(upload).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(answer.contains("Records saved for comparison."), "{answer}");
+    }
+    let conflict =
+        post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "ledger.csv", "text/csv", b"conflict")]);
+    let (status, _, answer) = pilot.send(conflict).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(answer.contains("Upload part 2 next"), "{answer}");
+    assert!(pilot.writes().iter().all(|c| c.path == "/api/inventory/switching-tools"));
+    assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
+}
 const IMPORTS_SCREEN: &str = "/account/inventory/imports";
 
 /// An import batch as Inventory reads it, saying Commit can run while accepted rows are left in an
@@ -22293,6 +22399,15 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
         }
         ("POST", "") => {
             let sent: Value = serde_json::from_str(body).unwrap_or_default();
+            if sent["sourceKey"] == "ebay-csv"
+                && sent["csvText"].as_str().is_some_and(|text| text.contains("Certification Number"))
+            {
+                return Some(refusal(
+                    StatusCode::BAD_REQUEST,
+                    "ebay_import_conflict",
+                    "Rows 2 and 3 have the same grader and certificate number. Keep one row for this card.\nRows 4 and 5 share an eBay listing. Keep one row per item and variation, even across storage locations.",
+                ));
+            }
             if attempt.is_empty() || sent["csvText"].as_str().is_some_and(|t| t.contains("bad")) {
                 return Some(refusal(
                     StatusCode::BAD_REQUEST,
@@ -22383,6 +22498,7 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
     assert_eq!(paths, [format!("{IMPORT_BATCHES}?limit=25&offset=0")], "the 25 latest, nothing else of imports");
     let shown = text(&html);
     assert!(shown.contains("Recent imports"), "{shown}");
+    assert!(shown.contains("Use Item number and Variation details"), "{shown}");
     assert!(
         html.contains(r#"href="/account/inventory/imports/imb_1""#)
             && html.contains(r#"href="/account/inventory/imports/imb_done""#),
@@ -22555,6 +22671,26 @@ async fn a_new_import_is_sent_once_with_its_attempt_from_a_file_or_pasted_rows()
         body,
         json!({ "csvText": "sku,quantity\nB-2,1", "sourceKey": "native-csv", "quantityMode": "add", "defaultStorageLocationId": null })
     );
+}
+
+#[tokio::test]
+async fn an_ebay_import_conflict_points_to_the_rows_or_the_file_without_starting_a_job() {
+    let pilot = Pilot::new().await;
+    let attempt = new_attempt();
+    let csv = "Item number,Title,Professional Grader,Certification Number,Available quantity\n101,Charizard,PSA,00123456,1\n102,Charizard,PSA,00123456,1\n103,Pikachu,,,2\n103,Pikachu,,,2";
+    let fields = [("attempt", attempt.as_str()), ("sourceKey", "ebay-csv"), ("csvText", csv)];
+    let (status, _, html) = pilot.send(post_multipart(IMPORTS_SCREEN, "seller", &fields, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("Check your eBay rows before adding stock Rows 2 and 3 have the same grader"));
+    assert!(html.contains("<li>Rows 4 and 5 share an eBay listing."));
+    assert!(html.contains(r##"href="#import-rows""##) && html.contains(csv));
+    assert!(!html.contains("Resume an import"));
+    let fields = [("attempt", attempt.as_str()), ("sourceKey", "ebay-csv"), ("csvText", "not the chosen source")];
+    let (status, _, html) =
+        pilot.send(post_multipart(IMPORTS_SCREEN, "seller", &fields, &[("file", "cards.csv", "text/csv", csv.as_bytes())])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r##"href="#import-file""##) && html.contains("Choose corrected file"));
+    assert!(!html.contains("not the chosen source") && !html.contains("00123456"));
 }
 
 #[tokio::test]

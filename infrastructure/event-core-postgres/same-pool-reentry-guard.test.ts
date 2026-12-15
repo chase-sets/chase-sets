@@ -146,6 +146,15 @@ describe("same-pool reentry guard", () => {
     );
   });
 
+  it("limits Identity's accepted contention to the projection horizon checkout", () => {
+    const path = "/repo/bounded-contexts/identity/features/account-management/api/fences.ts";
+    const stack = ["connectBounded", "readIdentityHorizon", "Object.projectionPredicate"]
+      .map((name) => `    at ${name} (${path}:1:1)`)
+      .join("\n");
+    expect(samePoolReentryAllowed(stack)).toBe(true);
+    expect(samePoolReentryAllowed(stack.replace("readIdentityHorizon", "otherRead"))).toBe(false);
+  });
+
   it("rejects draft reentry and limits the review exception to the intentional race", () => {
     const drafts = "bounded-contexts/marketplace/features/listings/api";
     const reviews = "bounded-contexts/marketplace/features/reviews";
@@ -168,6 +177,13 @@ describe("same-pool reentry guard", () => {
     expect(samePoolReentryAllowed(`${review}\n${race.replace("racePublicationWithHeldRefresh", "anotherTest")}`)).toBe(
       false,
     );
+  });
+
+  it("rejects nested Catalog browser fanout checkouts", () => {
+    const fanout =
+      "    at fanout (/repo/bounded-contexts/catalog/features/source-observations/api/source-observation-catalog-sync-run-runtime.ts:640:7)";
+    const enqueue = "    at Object.enqueue (/repo/infrastructure/platform-runtime/durable-job-store.ts:330:7)";
+    expect(samePoolReentryAllowed(`${fanout}\n${enqueue}`)).toBe(false);
   });
 
   it("only permits the Checkout inner-commit mutant behind the reset alias", () => {

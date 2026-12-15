@@ -6,12 +6,30 @@ export type ProjectionReply =
   | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; checkpoint: bigint; processed: number }>
   | Readonly<{ kind: "contended" | "failed" }>;
 
+/**
+ * One leased step of a hosted group's reset and replay: `current` (nothing to
+ * recover), `reset` (a rebuild started), `replayed` (not caught up yet) or
+ * `completed` (the rebuilt generation is active).
+ */
+export type RecoveryReply =
+  | Readonly<{
+      kind: "recovery";
+      ownerId: string;
+      fencingToken: bigint;
+      step: "current" | "reset" | "replayed" | "completed";
+      checkpoint?: bigint;
+      processed?: number;
+    }>
+  | Readonly<{ kind: "contended" | "failed" }>;
+
 export type ProjectionPort = Readonly<{
   probe: (verb: "live" | "ready", signal: AbortSignal) => Promise<void>;
   /** The host's fingerprint line, answered only after its startup verification. */
   attest: (signal: AbortSignal) => Promise<string>;
   /** Runs one pass only if the host still attests exactly `fingerprint`. */
   run: (fingerprint: string, signal: AbortSignal) => Promise<ProjectionReply>;
+  /** One recovery step, on a socket whose host recovers its group; same fingerprint rule. */
+  recover?: (fingerprint: string, signal: AbortSignal) => Promise<RecoveryReply>;
 }>;
 
 // A request arriving during another client's pass waits for a second 75 s envelope.
@@ -126,6 +144,35 @@ function parseReply(frame: string, projection: HostProjection): ProjectionReply 
   return { kind: "applied", ownerId: match[1]!, fencingToken, checkpoint, processed };
 }
 
+// Replay passes for up to half the host's 40 s pass deadline: at most a few
+// hundred pages, each of at most PAGE_LIMIT events. Each socket's owner names
+// its projection, as for a pass.
+const RECOVERY = {
+  category:
+    /^recovery (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
+  search:
+    /^recovery (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
+} as const;
+
+function parseRecovery(frame: string, projection: HostProjection): RecoveryReply {
+  if (frame === "contended\n") return { kind: "contended" };
+  if (frame === "failed\n") return { kind: "failed" };
+  const match = RECOVERY[projection].exec(frame);
+  if (!match) throw unavailable();
+  const fencingToken = BigInt(match[2]!);
+  const checkpoint = match[4] ?? match[6];
+  if (fencingToken > MAX_I64 || (checkpoint !== undefined && BigInt(checkpoint) > MAX_I64)) throw unavailable();
+  const step = match[3]!.split(" ")[0] as "current" | "reset" | "replayed" | "completed";
+  return {
+    kind: "recovery",
+    ownerId: match[1]!,
+    fencingToken,
+    step,
+    ...(checkpoint === undefined ? {} : { checkpoint: BigInt(checkpoint) }),
+    ...(match[5] === undefined ? {} : { processed: Number(match[5]) }),
+  };
+}
+
 export function createCategoryProjectionSocket(path: string): ProjectionPort {
   return createProjectionSocket(path, "category");
 }
@@ -133,9 +180,10 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
 /** A client for one projection's socket on the native host; it sends only that projection's run verb. */
 export function createProjectionSocket(path: string, projection: HostProjection): ProjectionPort {
   const run = `${projection}.run` as const;
+  const recover = `${projection}.recover` as const;
   let busy = false;
   const request = async (
-    verb: `${HostProjection}.run` | "fingerprint" | "live" | "ready",
+    verb: `${HostProjection}.run` | `${HostProjection}.recover` | "fingerprint" | "live" | "ready",
     signal: AbortSignal,
     argument?: string,
   ) => {
@@ -149,7 +197,7 @@ export function createProjectionSocket(path: string, projection: HostProjection)
           socket.destroy();
           reject(unavailable());
         };
-        const timer = setTimeout(fail, verb === run ? PASS_DEADLINE_MS : 5_000);
+        const timer = setTimeout(fail, verb === run || verb === recover ? PASS_DEADLINE_MS : 5_000);
         signal.addEventListener("abort", fail, { once: true });
         socket.once("error", fail);
         socket.once("close", () => {
@@ -186,6 +234,12 @@ export function createProjectionSocket(path: string, projection: HostProjection)
     run: async (fingerprint, signal) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
       return parseReply(await request(run, signal, fingerprint), projection);
+    },
+    // The host recovers each group it serves: category by replay alone, search
+    // by rebuilding its index from the mirrors and replaying (generation cutover).
+    recover: async (fingerprint, signal) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      return parseRecovery(await request(recover, signal, fingerprint), projection);
     },
   };
 }
