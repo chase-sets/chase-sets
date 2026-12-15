@@ -1,0 +1,308 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { vi } from "vitest";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
+import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+import { browserPayloadDigest, type ExecutorResult, type OperationUnit } from "../domain/operation-protocol";
+import type { StagedBasisRun } from "../domain/staged-basis";
+import { tcgplayerStagedImportCandidateClassification } from "../domain/tcgplayer-staged-import-classification";
+import {
+  createTcgplayerStagedImportExecutor,
+  type TcgplayerStagedImportBracketDecision,
+} from "../domain/tcgplayer-staged-import-executor";
+import { tcgplayerStagedImportGrammarVersion } from "../domain/tcgplayer-staged-import-qualification";
+import type { ClaimedOperationOutcome } from "../../outbound-sync/domain/contracts";
+import { floorFixture } from "./staged-import-floor-test-support";
+
+export const header = [...tcgplayerLiveExportHeader];
+/** Seller cells that must never reach the journal, a report or a decision. */
+export const privateSentinel = "private-sentinel-title";
+export const continuationSentinel = "continuation-sentinel-4711";
+
+/** A founder-session record shaped exactly like the one the qualification window must produce. */
+export function syntheticQualification(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    grammarVersion: tcgplayerStagedImportGrammarVersion,
+    source: "founder-session",
+    providerBuild: "synthetic-build-1",
+    recordedAt: "2026-12-15T00:00:00.000Z",
+    captureDigest: "e".repeat(64),
+    classification: { ...tcgplayerStagedImportCandidateClassification, source: "founder-session" },
+    hops: {
+      priorRead: { maximumDurationMs: 30_000 },
+      initialize: { maximumDurationMs: 30_000 },
+      upload: { maximumDurationMs: 30_000 },
+      finalize: { maximumDurationMs: 30_000 },
+      finalRead: { maximumDurationMs: 30_000 },
+    },
+    acknowledgement: {
+      initialize: { status: 200, contentType: "application/json" },
+      upload: { status: 200, contentType: "application/json" },
+      finalize: { status: 200, contentType: "application/json" },
+    },
+    continuation: { kind: "json-field", field: "stagedPricingUploadId" },
+    readbackHeader: header,
+    ...overrides,
+  };
+}
+
+type Row = Record<string, string>;
+function row(id: string, title: string, total: number, price: string): Row {
+  const cells: Row = Object.fromEntries(header.map((column) => [column, ""]));
+  return {
+    ...cells,
+    "TCGplayer Id": id,
+    "Product Line": "Synthetic Line",
+    "Set Name": "Synthetic Set",
+    "Product Name": "Synthetic Product " + id,
+    Title: title,
+    Number: "001",
+    Rarity: "Common",
+    Condition: "Near Mint",
+    "TCG Market Price": "2.00",
+    "Total Quantity": String(total),
+    "Add to Quantity": "0",
+    "TCG Marketplace Price": price,
+  };
+}
+const csvCell = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
+
+/**
+ * Stand-in Staged provider on loopback. It models the readback verdict's Staged semantics:
+ * finalize applies uploaded rows (Total += Add to Quantity, Add to Quantity shows the delta, price set).
+ */
+export function standInProvider() {
+  const state = {
+    rows: [row("101", privateSentinel, 3, "1.15"), row("102", "unchanged", 1, "1.00")],
+    uploads: [] as URLSearchParams[],
+    log: [] as string[],
+    cookies: [] as (string | undefined)[],
+    reads: 0,
+    /** Mutate the staged state when the nth read (1-based) is about to be served. */
+    beforeRead: new Map<number, (rows: Row[]) => void>(),
+    readStatus: new Map<number, number>(),
+    initialize: { status: 200, body: JSON.stringify({ stagedPricingUploadId: continuationSentinel }) },
+    uploadStatus: 200,
+    dropUpload: false,
+    applyOnFinalize: true,
+    finalized: 0,
+  };
+  const csv = () =>
+    [header.join(","), ...state.rows.map((item) => header.map((column) => csvCell(item[column] ?? "")).join(","))].join(
+      "\r\n",
+    );
+  async function body(req: IncomingMessage) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+  }
+  const json = (res: ServerResponse, status: number, value: string) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(value);
+  };
+  const server = createServer(async (req, res) => {
+    state.log.push(`${req.method} ${req.url}`);
+    state.cookies.push(req.headers.cookie);
+    const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    if (req.method === "GET" && path === "/Admin/Pricing/DownloadStagedInventoryExportCSV") {
+      state.reads += 1;
+      state.beforeRead.get(state.reads)?.(state.rows);
+      const status = state.readStatus.get(state.reads) ?? 200;
+      res.writeHead(status, { "Content-Type": "text/csv", "X-Stand-In-Rows": String(state.rows.length) });
+      res.end(status === 200 ? csv() : "");
+      return;
+    }
+    const form = await body(req);
+    if (req.method === "POST" && path === "/admin/pricing/initializeexportcsv") {
+      json(res, state.initialize.status, state.initialize.body);
+      return;
+    }
+    if (req.method === "POST" && path === "/admin/pricing/uploadexportcsv") {
+      if (state.dropUpload) {
+        req.socket.destroy();
+        return;
+      }
+      state.uploads.push(form);
+      json(res, state.uploadStatus, "{}");
+      return;
+    }
+    if (req.method === "POST" && path === "/admin/pricing/finalizeexportcsv") {
+      state.finalized += 1;
+      if (state.applyOnFinalize)
+        for (const upload of state.uploads)
+          for (let index = 0; upload.has(`data[${index}][Id]`); index += 1) {
+            const target = state.rows.find((item) => item["TCGplayer Id"] === upload.get(`data[${index}][Id]`));
+            if (!target) continue;
+            const delta = Number(upload.get(`data[${index}][AddToQuantity]`));
+            target["Total Quantity"] = String(Number(target["Total Quantity"]) + delta);
+            target["Add to Quantity"] = String(delta);
+            target["TCG Marketplace Price"] = upload.get(`data[${index}][MyPrice]`) ?? "";
+          }
+      json(res, 200, "{}");
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  return {
+    state,
+    async start() {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("loopback-unavailable");
+      return `http://127.0.0.1:${address.port}`;
+    },
+    stop: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+/** Synthetic run law: the shape a server-bound connector run settles with. Not production mapping. */
+export function syntheticSettle(
+  unit: OperationUnit,
+  run: StagedBasisRun,
+  decision: TcgplayerStagedImportBracketDecision,
+): ExecutorResult {
+  const composed = new Set(run.members.filter((member) => member.csvRow).map((member) => member.operationId));
+  const outcomes = unit.members.map((member): ClaimedOperationOutcome => {
+    if (!("desiredStateSequence" in member)) throw new Error("listing fixture received a connection subject");
+    const fence = {
+      operationId: member.operationId,
+      attemptId: member.attemptId,
+      claimGeneration: member.claimGeneration,
+      desiredStateSequence: member.desiredStateSequence,
+    };
+    const applied = {
+      kind: "applied",
+      result: { kind: "succeeded", externalListingId: "synthetic-external" },
+    } as const;
+    if (!composed.has(member.operationId) || decision.kind === "staged" || decision.kind === "already-satisfied")
+      return { ...fence, outcome: applied };
+    if (decision.kind === "refused-before-mutation")
+      return { ...fence, outcome: { kind: "rejected", code: "validation" } };
+    return { ...fence, outcome: { kind: "outcome-unknown" } };
+  });
+  const base = {
+    runId: "synthetic-run",
+    verificationSnapshotId: null,
+    verificationSnapshotGeneration: null,
+    importSummary: null,
+  } as const;
+  if (decision.kind === "refused-before-mutation" || decision.kind === "already-satisfied")
+    return {
+      outcomes,
+      runSettlement: {
+        ...base,
+        expectedRunRevision: 1,
+        fromState: "claimed",
+        toState: decision.kind === "already-satisfied" ? "applied" : "validation-rejected",
+        uploadAttemptedAt: null,
+        uploadFileName: null,
+        stagedReadback: null,
+      },
+    };
+  return {
+    outcomes,
+    runSettlement: {
+      ...base,
+      expectedRunRevision: 2,
+      fromState: "awaiting-verification",
+      toState: decision.kind === "staged" ? "applied" : "application-unknown",
+      uploadAttemptedAt: decision.uploadAttemptedAt,
+      uploadFileName: decision.uploadFileName,
+      stagedReadback: decision.readback,
+    },
+  };
+}
+
+/** The real coordinator, the real executor and the floor-paced send, against the loopback stand-in. */
+export async function executorFixture(origin: string, provider: ReturnType<typeof standInProvider>) {
+  const f = await floorFixture([1], ["read"]);
+  const first = f.claim.operations[0]!;
+  if (first.payload.kind !== "draft") throw new Error("missing-draft");
+  const second = {
+    ...first,
+    operationId: "operation-2",
+    attemptId: "attempt-2",
+    listingId: "listing-2",
+    channelListingId: "link-2",
+    payload: { kind: "draft" as const, draft: { ...first.payload.draft, channelListingId: "link-2" } },
+  };
+  second.payloadDigest = await browserPayloadDigest(second.payload);
+  const operations = [first, second];
+  f.claims[0] = { ...f.claim, operations };
+  const members = operations.map((op, i) => ({
+    operationId: op.operationId,
+    attemptId: op.attemptId,
+    claimGeneration: String(op.claimGeneration),
+    payloadDigest: op.payloadDigest,
+    desiredStateSequence: String(op.desiredStateSequence),
+    channelListingId: op.channelListingId,
+    listingRevision: String(op.listingRevision),
+    externalListingId: tcgplayerExternalListingId("product:" + (101 + i), "Near Mint") as string | null,
+    current: true,
+  }));
+  const settings = {
+    pairingId: "pairing-1",
+    proofHeader: header as string[],
+    /** Reads (1-based) whose completeness discriminator is withheld. */
+    withholdProof: new Set<number>(),
+    beforeSend: new Map<string, () => void>(),
+  };
+  let proofReads = 0;
+  const decisions: TcgplayerStagedImportBracketDecision[] = [];
+  const settle = vi.fn((unit: OperationUnit, run: StagedBasisRun, decision: TcgplayerStagedImportBracketDecision) => {
+    decisions.push(decision);
+    return syntheticSettle(unit, run, decision);
+  });
+  const basisUrl = `${origin}/Admin/Pricing/DownloadStagedInventoryExportCSV`;
+  const executor = createTcgplayerStagedImportExecutor({
+    qualification: syntheticQualification(),
+    providerOrigin: origin,
+    clock: { now: f.now },
+    settle,
+    basis: {
+      url: basisUrl,
+      inspect: (headers) => {
+        proofReads += 1;
+        if (settings.withholdProof.has(proofReads)) return null;
+        const rows = Number(headers.get("x-stand-in-rows"));
+        return {
+          connectionId: f.input.connectionId,
+          pairingId: settings.pairingId,
+          header: settings.proofHeader,
+          expectedRows: rows,
+        };
+      },
+    },
+  });
+  const providerRequests: Request[] = [];
+  const request = vi.fn(async (req: Request) => {
+    if (req.url.startsWith(origin)) {
+      providerRequests.push(req.clone());
+      const path = new URL(req.url).pathname;
+      settings.beforeSend.get(path)?.();
+      return fetch(req);
+    }
+    if (new URL(req.url).searchParams.has("basis")) {
+      const dispatch = await (await f.request(req)).json();
+      return Response.json({ dispatch, maxRows: 500, members });
+    }
+    return f.request(req);
+  });
+  const ports = { ...f.ports, request, executors: [executor] };
+  return {
+    ...f,
+    provider,
+    settings,
+    decisions,
+    settle,
+    executor,
+    providerRequests,
+    request,
+    ports,
+    run: () => createConnectorOperationCoordinator(ports).coordinate(f.input),
+    /** A fresh coordinator over the same IndexedDB, as after a browser restart or worker eviction. */
+    restart: () => createConnectorOperationCoordinator(ports).coordinate(f.input),
+  };
+}
