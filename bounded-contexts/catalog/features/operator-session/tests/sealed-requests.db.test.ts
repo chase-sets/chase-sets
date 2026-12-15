@@ -198,6 +198,16 @@ describeDb("durable Scope Sync sealed requests", () => {
       code: "provider-response-unqualified",
       endpointCode: "invalid-response",
     });
+    // A close whose COMMIT fails logs nothing; only the committed retry does.
+    await h.pool.query(`CREATE FUNCTION refuse_failure_receipt() RETURNS trigger LANGUAGE plpgsql AS $fn$
+      BEGIN IF NEW.receipt->>'kind' = 'failure' THEN RAISE EXCEPTION 'synthetic receipt failure'; END IF;
+      RETURN NEW; END $fn$`);
+    await h.pool.query(`CREATE CONSTRAINT TRIGGER refuse_failure_receipt AFTER UPDATE ON catalog_set_name_requests
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_failure_receipt()`);
+    expect((await h.send(failure)).status).toBe(503);
+    expect(failureLines(warn)).toEqual([]);
+    expect(await h.snapshot()).toMatchObject({ status: "running" });
+    await h.pool.query("DROP TRIGGER refuse_failure_receipt ON catalog_set_name_requests");
     expect(await (await h.send(failure)).json()).toEqual(JSON.parse(failure));
     expect(await h.settle()).toMatchObject({
       status: "failed",

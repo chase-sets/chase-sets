@@ -9,6 +9,7 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import { emitDurableJobWorkSignal } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogObservationRequestSource } from "../../operator-session/api/market-observations";
+import { afterOperatorSessionCommit } from "../../operator-session/api/operation";
 import { OperatorSessionRequestError } from "../../operator-session/api/request";
 import type { TcgplayerSetNameRequestAnswer } from "../../operator-session/api/set-name-observations";
 import type {
@@ -82,6 +83,34 @@ export function createSetNameRequestRuntime(deps: {
   const now = async (db: PgQueryable) =>
     (await db.query<{ now: Date }>("SELECT clock_timestamp() AS now")).rows[0]!.now;
 
+  // Failure lines queued by `transition`, written only once their transaction commits.
+  const failureLogs = new WeakMap<PgQueryable, (() => void)[]>();
+  function transaction<T>(pool: PgTransactionalPool, work: (db: PgQueryable) => Promise<T>) {
+    const logs: (() => void)[] = [];
+    return withPgTransaction(
+      pool,
+      (db) => {
+        failureLogs.set(db, logs);
+        return work(db);
+      },
+      {
+        afterCommit: async () => {
+          const flush = () => {
+            for (const log of logs) {
+              try {
+                log();
+              } catch {
+                // Best effort: a failed log line must not fail a committed close.
+              }
+            }
+          };
+          // On an operator-session lock pool this commit only released a savepoint.
+          if (!afterOperatorSessionCommit(pool, flush)) flush();
+        },
+      },
+    );
+  }
+
   const lockExecution = (db: PgQueryable, key: string) =>
     db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`catalog-set-names:${key}`]);
 
@@ -148,7 +177,7 @@ export function createSetNameRequestRuntime(deps: {
     );
     await emitDurableJobWorkSignal(db, signals, "durable-job-store", jobId, Number(event.rows[0]!.sequence));
     await updateLinkedScopes(db, job);
-    if (status === "failed" && failure) logFailure(job, reason, failure);
+    if (status === "failed" && failure) failureLogs.get(db)?.push(() => logFailure(job, reason, failure));
     return job;
   }
 
@@ -201,7 +230,7 @@ export function createSetNameRequestRuntime(deps: {
   }
 
   const current: CatalogObservationRequestSource = ({ grant, environment }) =>
-    withPgTransaction(deps.pool, async (db) => {
+    transaction(deps.pool, async (db) => {
       await assertLiveGrant(db, grant.grantId);
       const row = (
         await db.query<RequestRow>(
@@ -246,7 +275,7 @@ export function createSetNameRequestRuntime(deps: {
     });
 
   const answer: TcgplayerSetNameRequestAnswer = (input) =>
-    withPgTransaction(input.backend ?? deps.pool, async (db) => {
+    transaction(input.backend ?? deps.pool, async (db) => {
       await assertLiveGrant(db, input.grant.grantId);
       const row = (
         await db.query<RequestRow>("SELECT * FROM catalog_set_name_requests WHERE request_id = $1 FOR UPDATE", [
@@ -293,7 +322,7 @@ export function createSetNameRequestRuntime(deps: {
 
   const answerSealed: TcgplayerSealedRequestAnswer = async (input) => {
     const { receipt, committedEvents } = await runWithEventCommitMetadata(async () => {
-      const receipt = await withPgTransaction(input.backend ?? deps.pool, (db) => settleSealed(db, input));
+      const receipt = await transaction(input.backend ?? deps.pool, (db) => settleSealed(db, input));
       return { receipt, committedEvents: getEventCommitMetadata().committedEvents };
     });
     recordCommittedEvents(committedEvents);
@@ -361,7 +390,7 @@ export function createSetNameRequestRuntime(deps: {
       context: EventStoreContext;
       productLineId: number;
     }) =>
-      withPgTransaction(deps.pool, async (db) => {
+      transaction(deps.pool, async (db) => {
         const key = createHash("sha256")
           .update(
             stableJsonStringify({
@@ -412,7 +441,7 @@ export function createSetNameRequestRuntime(deps: {
         return toSourceObservationIntegrationJob(job);
       }),
     advance: () =>
-      withPgTransaction(deps.pool, async (db) => {
+      transaction(deps.pool, async (db) => {
         const lock = await db.query<{ locked: boolean }>("SELECT pg_try_advisory_xact_lock(84518452) AS locked");
         if (!lock.rows[0]?.locked) return 0;
         const active = (
@@ -451,7 +480,7 @@ export function createSetNameRequestRuntime(deps: {
         return 1;
       }),
     cancel: (jobId: string) =>
-      withPgTransaction(deps.pool, async (db) => {
+      transaction(deps.pool, async (db) => {
         const row = await currentRequestForJob(db, jobId);
         if (row && !row.closed_at)
           return toSourceObservationIntegrationJob(
@@ -466,7 +495,7 @@ export function createSetNameRequestRuntime(deps: {
         );
       }),
     retry: (jobId: string) =>
-      withPgTransaction(deps.pool, async (db) => {
+      transaction(deps.pool, async (db) => {
         const row = await currentRequestForJob(db, jobId);
         const jobStore = store(db);
         const job = await jobStore.get(jobId);
@@ -500,8 +529,8 @@ export function createSetNameRequestRuntime(deps: {
 }
 
 // One structured line per failed extension child: identifiers and closed-set codes
-// only, never provider text, grant ids or seller data. Written inside the closing
-// transaction, so a later rollback would leave a line for a failure that did not commit.
+// only, never provider text, grant ids or seller data. Best effort: written after the
+// closing transaction commits, so a rolled-back close logs nothing.
 function logFailure(
   job: SourceObservationIntegrationDurableJobRecord,
   failureCode: string | null,

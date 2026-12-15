@@ -15,6 +15,21 @@ const grantLockId = "84518450";
 export const observationWriteLockId = "84518451";
 const unavailable = () => new OperatorSessionRequestError("custody-unavailable", 503);
 let savepointSequence = 0;
+// Work queued by code running inside a bound lock transaction, run once that transaction commits.
+const afterLockCommit = new WeakMap<PgTransactionalPool, (() => void)[]>();
+
+/**
+ * Queues `run` until the operator-session lock transaction behind `pool` commits, when
+ * `pool` is one bound by `withOperatorSessionBackend`; a transaction opened on it only
+ * releases a savepoint. Returns false for any other pool. `run` is best effort: it is
+ * skipped when the lock transaction is discarded, and its errors are ignored.
+ */
+export function afterOperatorSessionCommit(pool: PgTransactionalPool, run: () => void): boolean {
+  const queue = afterLockCommit.get(pool);
+  if (!queue) return false;
+  queue.push(run);
+  return true;
+}
 
 function transactionCommand(text: string): "BEGIN" | "COMMIT" | "ROLLBACK" | "OTHER" | null {
   const normalized = text.trim().replace(/;$/, "").replace(/\s+/g, " ").toUpperCase();
@@ -49,6 +64,8 @@ export async function withOperatorSessionBackend<T>(
   let released = false;
   let expired = false;
   let workFailed = false;
+  let committed = false;
+  const committedWork: (() => void)[] = [];
   let openSavepoints = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -165,6 +182,7 @@ export async function withOperatorSessionBackend<T>(
       },
       idleInTransactionSessionTimeoutMillis: pool.idleInTransactionSessionTimeoutMillis,
     };
+    afterLockCommit.set(bound, committedWork);
     const idleTimeout = pool.idleInTransactionSessionTimeoutMillis;
     while (!locked) {
       // Each attempt is its own transaction, so a waiter never pins a backend between attempts.
@@ -200,6 +218,7 @@ export async function withOperatorSessionBackend<T>(
       if (locked && !poisoned) {
         try {
           await client.query("COMMIT");
+          committed = true;
         } catch {
           poisoned = true;
         }
@@ -208,6 +227,14 @@ export async function withOperatorSessionBackend<T>(
       // Releasing with an error destroys the connection, which ends an uncommitted transaction and its lock.
       client.release(poisoned ? unavailable() : undefined);
     }
+    if (committed)
+      for (const run of committedWork) {
+        try {
+          run();
+        } catch {
+          // Best effort: work after commit must not fail a committed operation.
+        }
+      }
     if (poisoned && !workFailed) throw unavailable();
   }
 }
