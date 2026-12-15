@@ -369,7 +369,7 @@ const feedRowWriter = {
     "examples/feed_row_projection_runner_parity.rs": "22f0e0893737461d49596ed9464272d8bcf05a8a1191d539d656b9a92573fb0d",
     "src/envelope.rs": "53b80a5bd20940f4cbbccb4108c2d73c4f8fc66486e9dcf624bf8125262200da",
     "src/lib.rs": "5fb2bf43df3a9f3974a428dca09bb4064f2d2477c97c3b7a1fc7fcbd4a2fb5bc",
-    "src/postgres.rs": "0bb1b101f54b8a1042e2468197155a0932f1f54668d366197d78ca5eea4ea51a",
+    "src/postgres.rs": "9c6a04cedc2e77a726734ad8c1ee69d2378e72fe47ccf30c05c0dd8a10309a9e",
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },
 };

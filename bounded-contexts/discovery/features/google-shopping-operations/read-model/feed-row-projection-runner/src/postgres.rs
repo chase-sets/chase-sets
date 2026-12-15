@@ -1,4 +1,5 @@
 use crate::{REPLAY, envelope::plan};
+use chase_sets_discovery_google_shopping_feed_row_projection::DecodeError;
 use chase_sets_discovery_google_shopping_feed_row_projection::apply::{
     self, BUDGET, Cursor, Reply, Transaction,
 };
@@ -179,7 +180,13 @@ impl Projection for FeedRows {
     // replay alone; its rows are upserts keyed by listing.
     const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-        let plan = plan(row).map_err(|_| Error::Handler)?;
+        let plan = plan(row).map_err(|e| match e {
+            // The incumbent's stream-id extraction throws too.
+            DecodeError::WrongStream => Error::Handler,
+            // A null or non-text item id the incumbent no-ops on or binds as
+            // text, or an envelope the runner never builds: stall, not quarantine.
+            DecodeError::InvalidPayload(_) | DecodeError::UnknownEvent => Error::State,
+        })?;
         let indexing = self.indexing;
         // Handler::finish derives the page outcome from the saved cursor.
         drive(handler, move |port| {

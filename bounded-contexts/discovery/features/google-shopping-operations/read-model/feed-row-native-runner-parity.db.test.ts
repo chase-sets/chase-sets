@@ -466,6 +466,7 @@ it.skipIf(!config)(
         // full budget, so the big event's first chunk stays whole and pending.
         const small = await item("item_a", "metadata-revised");
         const queued = await item("item_big", "metadata-revised");
+        // A receipt's count is events applied, or listings refreshed once a pass cascades.
         expect(await probe({})).toBe("applied " + small.position + " 2");
         expect(await cursors(native)).toEqual([
           { projection_key: key, event_id: queued.eventId, cascade_ordinal: 0, cursor_id: null, completed: false },
