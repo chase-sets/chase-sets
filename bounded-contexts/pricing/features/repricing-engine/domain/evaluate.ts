@@ -40,9 +40,10 @@ import type {
   GuardrailDefinition,
 } from "../../repricing-policies/domain/guardrails/registry";
 import { filterCompetingAskOutliers } from "./competing-ask-outliers";
-import type {
-  ShippingBaskets,
-  ShippingThresholdTrace,
+import {
+  usesShippingThreshold,
+  type ShippingBaskets,
+  type ShippingThresholdTrace,
 } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 
 export type RepricingInputState = "present" | "stale" | "absent" | "currency-incomplete" | "currency-mismatch";
@@ -939,7 +940,7 @@ function captureGuardrailEvidence(
       })),
     hardAskOutlierPriceRatio: snapshot.hardAskOutlierPriceRatio,
     curve,
-    ...(directive.guardrails?.some((entry) => entry.kind === "shipping-threshold-snap")
+    ...(directive.guardrails?.some(usesShippingThreshold)
       ? {
           shipping: {
             baskets: snapshot.shippingBaskets ?? null,
