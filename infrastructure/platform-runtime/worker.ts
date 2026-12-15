@@ -561,7 +561,9 @@ export function createNativeProjectionDispatchRecovery(
     } catch (error) {
       if (error instanceof ProjectionDispatchBusyError || !options.fallback || signal.aborted) throw error;
       options.onFallback?.(error);
-      await clearReadiness();
+      // Tracked, so stop() cannot report a clean drain while this delete can still
+      // land after a handback; refused once the dispatcher is stopping.
+      await dispatch.track(clearReadiness).catch(() => {});
       return options.fallback(signal);
     }
   };
