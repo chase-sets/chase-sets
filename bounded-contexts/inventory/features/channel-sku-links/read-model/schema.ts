@@ -80,7 +80,20 @@ const dueIndex = `CREATE INDEX IF NOT EXISTS inventory_channel_sku_links_due_idx
   ON inventory_channel_sku_links (account_id, provider_key, next_attempt_at) WHERE state = 'matching'`;
 const dueIndexMigration = dueIndex.replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX CONCURRENTLY IF NOT EXISTS");
 
-export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};`;
+/**
+ * The newest channel export whose rows opened links, per account and connection, by the channel's
+ * admission order. Rows from an older export never reopen links a newer one already opened.
+ */
+const channelSkuListingMarkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_listing_marks (
+  account_id text NOT NULL,
+  provider_key text NOT NULL CHECK (provider_key = 'tcgplayer'),
+  connection_id text NOT NULL,
+  export_sequence bigint NOT NULL CHECK (export_sequence >= 1),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, provider_key, connection_id)
+)`;
+
+export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};\n${channelSkuListingMarkTable};`;
 
 export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -88,5 +101,10 @@ export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration
     description:
       "Create account-scoped channel SKU links to exact Catalog Products, their SKU fences and the seller's form statement.",
     statements: [channelSkuLinkTable, dueIndexMigration, channelSkuFenceTable, channelSkuFormAssertionTable],
+  },
+  {
+    migrationId: "20261215_inventory_channel_sku_listing_marks",
+    description: "Record the newest channel export that opened SKU links, so an older export cannot reopen them.",
+    statements: [channelSkuListingMarkTable],
   },
 ];

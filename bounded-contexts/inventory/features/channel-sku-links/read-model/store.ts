@@ -134,12 +134,31 @@ export async function openChannelSkuLinks(
     accountId: string;
     connectionId: string;
     skus: readonly Readonly<{ skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>[];
+    /**
+     * The channel's admission order of the export these rows came from. An export older than one
+     * already noted for the connection opens nothing (null is returned), so a late delivery can
+     * never put earlier evidence back over later evidence.
+     */
+    exportSequence?: string;
     now: string;
   }>,
-): Promise<number> {
+): Promise<number | null> {
   if (input.skus.length === 0) return 0;
   const skus = [...input.skus].sort((left, right) => compareSku(left.skuId, right.skuId));
   return withPgTransaction(pool, async (db) => {
+    if (input.exportSequence !== undefined) {
+      // Held until this transaction ends, so a newer export's links wait for these and never the reverse.
+      const marked = await db.query(
+        `INSERT INTO inventory_channel_sku_listing_marks AS mark (account_id, provider_key, connection_id, export_sequence, updated_at)
+         VALUES ($1, 'tcgplayer', $2, $3::bigint, $4)
+         ON CONFLICT (account_id, provider_key, connection_id) DO UPDATE SET
+           export_sequence = EXCLUDED.export_sequence, updated_at = EXCLUDED.updated_at
+         WHERE mark.export_sequence <= EXCLUDED.export_sequence
+         RETURNING export_sequence`,
+        [input.accountId, input.connectionId, input.exportSequence, input.now],
+      );
+      if (marked.rows.length === 0) return null;
+    }
     await lockChannelSkuFences(
       db,
       input.accountId,
@@ -270,6 +289,69 @@ export async function readTcgplayerProductIdsForSkus(
     if (productId) products.set(row.sku_key.slice("sku:".length), productId);
   }
   return products;
+}
+
+/**
+ * Hands out due matching work for one TCGplayer product at a time: the first due SKU and the other
+ * due SKUs whose Catalog SKU reference names the same Catalog Item, so one product-detail read
+ * answers all of them. A SKU the mirror does not reference is handed out alone. Claiming moves
+ * attempts and the claim generation exactly as `claimDueChannelSkuLinks` does.
+ */
+export async function claimDueChannelSkuLinksForOneProduct(
+  pool: PgTransactionalPool,
+  input: Readonly<{ accountId: string; limit: number; leaseUntil: string; now: string }>,
+): Promise<readonly ChannelSkuLinkRow[]> {
+  return withPgTransaction(pool, async (db) => {
+    const first = await db.query<{ sku_id: string; catalog_item_id: string | null }>(
+      `SELECT link.sku_id, reference.catalog_item_id
+       FROM inventory_channel_sku_links AS link
+       LEFT JOIN inventory_catalog_external_product_references AS reference
+         ON reference.provider_key = 'tcgplayer' AND reference.external_key = 'sku:' || link.sku_id
+       WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer'
+         AND link.state = 'matching' AND NOT link.ignored AND link.next_attempt_at <= $2
+       ORDER BY link.next_attempt_at, length(link.sku_id), link.sku_id
+       LIMIT 1
+       FOR UPDATE OF link SKIP LOCKED`,
+      [input.accountId, input.now],
+    );
+    const head = first.rows[0];
+    if (!head) return [];
+    const skuIds = [head.sku_id];
+    if (head.catalog_item_id !== null && input.limit > 1) {
+      const siblings = await db.query<{ sku_id: string }>(
+        `SELECT link.sku_id
+         FROM inventory_channel_sku_links AS link
+         JOIN inventory_catalog_external_product_references AS reference
+           ON reference.provider_key = 'tcgplayer' AND reference.external_key = 'sku:' || link.sku_id
+         WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id <> $3
+           AND link.state = 'matching' AND NOT link.ignored AND link.next_attempt_at <= $2
+           AND reference.catalog_item_id = $4
+         ORDER BY length(link.sku_id), link.sku_id
+         LIMIT $5
+         FOR UPDATE OF link SKIP LOCKED`,
+        [input.accountId, input.now, head.sku_id, head.catalog_item_id, input.limit - 1],
+      );
+      skuIds.push(...siblings.rows.map((row) => row.sku_id));
+    }
+    const result = await db.query<RawRow>(
+      `UPDATE inventory_channel_sku_links AS link
+       SET attempts = link.attempts + 1, claim_generation = link.claim_generation + 1,
+         next_attempt_at = $3, updated_at = $4
+       WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
+       RETURNING link.*`,
+      [input.accountId, skuIds, input.leaseUntil, input.now],
+    );
+    return result.rows.map(toRow).sort((left, right) => compareSku(left.skuId, right.skuId));
+  });
+}
+
+/** Whether the account has any channel SKU link at all. */
+export async function hasChannelSkuLinks(db: PgQueryable, accountId: string): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1 FROM inventory_channel_sku_links WHERE account_id = $1 AND provider_key = 'tcgplayer' LIMIT 1`,
+    [accountId],
+  );
+  return result.rows.length > 0;
 }
 
 /** Whether any of the account's SKUs is still waiting to be read, due now or later. */

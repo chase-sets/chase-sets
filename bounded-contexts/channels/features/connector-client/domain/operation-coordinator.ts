@@ -1141,9 +1141,8 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           const skuHeader = response.headers.get("X-Channel-Sku-Reads");
           if (skuReads === "granted" && skuHeader) {
             try {
-              const results = await readSkus(parseSkuReadWork(JSON.parse(skuHeader)), {
+              const { results, retryAfterSeconds } = await readSkus(parseSkuReadWork(JSON.parse(skuHeader)), {
                 request: ports.request,
-                wait,
                 permitted: async () =>
                   (await authority(input)) === "paired-idle" && (await ports.skuAccess?.()) === "granted",
               });
@@ -1151,7 +1150,11 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 const admitted = await request(
                   input,
                   "ingest",
-                  { inboundKind: "sku-facts/v1", results },
+                  {
+                    inboundKind: "sku-facts/v1",
+                    results,
+                    ...(retryAfterSeconds === null ? {} : { retryAfterSeconds }),
+                  },
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };

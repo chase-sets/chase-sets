@@ -8,11 +8,16 @@ import { assertClosedRecord } from "../../connections/domain/validation";
  * SKU reads let the seller's paired connector observe what TCGplayer's own product detail says
  * about each listed SKU (condition, printing, language), so Inventory can link the SKU to an exact
  * Catalog Product. Chase Sets never reads TCGplayer itself: the server only hands out bounded work
- * and admits closed results. A claim carries at most `skuReadsPerClaim` SKUs; the connector reads
- * each distinct product once, a second apart.
+ * and admits closed results. A claim carries the SKUs of exactly one product, at most
+ * `skuReadsPerClaim` of them, so it costs the connector one provider request. Claims share the
+ * connection's provider dispatch window with order history, so the connection's combined reads
+ * wait `skuReadCooldownMs` between them, or longer when TCGplayer asks the connector to back off.
  */
 export const skuReadsPerClaim = 20;
-export const skuReadLeaseSeconds = 600;
+export const skuReadLeaseSeconds = 120;
+export const skuReadCooldownMs = 10_000;
+/** The longest backoff a connector's report of TCGplayer's Retry-After may impose on the connection. */
+export const skuReadMaxRetryAfterSeconds = 3_600;
 
 export type SkuReadWork = Readonly<{ skuId: string; productId: string; evidenceDigest: string; claim: number }>;
 /** `incomplete` covers throttles, refusals, timeouts and anything else that is not an answer. */
@@ -33,9 +38,13 @@ export type ChannelSkuReadPort = Readonly<{
       accountId: string;
       connectionId: string;
       listings: readonly Readonly<{ skuId: string; listing: SkuListing }>[];
+      /** The export's admission order: an export older than one already noted opens nothing. */
+      exportSequence: string;
     }>,
   ): Promise<unknown>;
   pending(accountId: string): Promise<boolean>;
+  /** Whether the account has any SKU link yet. */
+  linked(accountId: string): Promise<boolean>;
   claim(
     input: Readonly<{ accountId: string; limit: number; leaseSeconds: number }>,
   ): Promise<readonly Readonly<{ skuId: string; evidenceDigest: string; claim: number; productId: string | null }>[]>;
@@ -71,14 +80,16 @@ function bounded<T extends { skuId: string }>(value: unknown, read: (entry: unkn
   return entries;
 }
 
-/** The claim's work list: closed records, one per SKU, at most one claim's worth. */
+/** The claim's work list: closed records, one per SKU of a single product, at most one claim's worth. */
 export function parseSkuReadWork(value: unknown): readonly SkuReadWork[] {
-  return bounded(value, (entry) => {
+  const work = bounded(value, (entry) => {
     assertClosedRecord(entry, ["skuId", "productId", "evidenceDigest", "claim"], "SKU read work");
     const { productId } = entry;
     if (typeof productId !== "string" || !ID.test(productId)) invalid();
     return { ...identity(entry), productId };
   });
+  if (new Set(work.map((item) => item.productId)).size !== 1) invalid();
+  return work;
 }
 
 function outcome(value: unknown, skuId: string): SkuReadOutcome {
@@ -92,6 +103,27 @@ function outcome(value: unknown, skuId: string): SkuReadOutcome {
   if ((kind !== "sku-absent" && kind !== "unreadable" && kind !== "incomplete") || Object.hasOwn(value, "facts"))
     invalid();
   return { kind };
+}
+
+export type SkuReadAdmission = Readonly<{ results: readonly SkuReadResult[]; retryAfterSeconds: number | null }>;
+
+/**
+ * A connector's report: its results, and the backoff TCGplayer asked for when it throttled the
+ * read (whole seconds from its Retry-After), which the server applies to the whole connection.
+ */
+export function parseSkuReadAdmission(value: unknown): SkuReadAdmission {
+  assertClosedRecord(value, ["inboundKind", "results", "retryAfterSeconds"], "SKU read admission");
+  if (value.inboundKind !== "sku-facts/v1") invalid();
+  const { retryAfterSeconds } = value;
+  if (
+    retryAfterSeconds !== undefined &&
+    (typeof retryAfterSeconds !== "number" ||
+      !Number.isSafeInteger(retryAfterSeconds) ||
+      retryAfterSeconds < 1 ||
+      retryAfterSeconds > 86_400)
+  )
+    invalid();
+  return { results: parseSkuReadResults(value.results), retryAfterSeconds: retryAfterSeconds ?? null };
 }
 
 /** A connector's results: closed records naming the claimed SKU, one per SKU, at most one claim's worth. */

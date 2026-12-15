@@ -139,6 +139,66 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(true);
   });
 
+  it("hands out one TCGplayer product's due SKUs per read claim", async () => {
+    const service = links();
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'sku:7001001', 'cat_eevee'), ('tcgplayer', 'sku:7001002', 'cat_two'),
+         ('tcgplayer', 'sku:7001003', 'cat_eevee')`,
+    );
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'product:620001', 'cat_two')`,
+    );
+    expect(await service.hasLinks({ accountId: "acc_seller" })).toBe(false);
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: ["7001001", "7001002", "7001003", "7001004"].map((skuId) => ({ skuId, listing: listing("Eevee ex") })),
+    });
+    const claim = () => service.claimProductReadWork({ accountId: "acc_seller", limit: 20, leaseSeconds: 120 });
+    const named = async () => (await claim()).map(({ skuId, productId, claim }) => ({ skuId, productId, claim }));
+    expect(await named()).toEqual([
+      { skuId: "7001001", productId: "610001", claim: 1 },
+      { skuId: "7001003", productId: "610001", claim: 1 },
+    ]);
+    expect(await named()).toEqual([{ skuId: "7001002", productId: "620001", claim: 1 }]);
+    // A SKU the mirror does not reference is handed out alone, never guessed.
+    expect(await named()).toEqual([{ skuId: "7001004", productId: null, claim: 1 }]);
+    expect(await claim()).toEqual([]);
+    expect(await service.hasLinks({ accountId: "acc_seller" })).toBe(true);
+    expect(await service.hasLinks({ accountId: "acc_other" })).toBe(false);
+  });
+
+  it("never lets an older export reopen links a newer one already opened", async () => {
+    const service = links();
+    const note = (exportSequence: string, productName: string) =>
+      service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: [{ skuId: "7001001", listing: listing(productName) }],
+        exportSequence,
+      });
+    expect(await note("5", "Eevee ex")).toEqual({ opened: 1 });
+    expect(await note("4", "Eevee ex (Reprint)")).toEqual({ opened: 0, superseded: true });
+    expect((await claimAll()).map((entry) => entry.evidenceDigest)).toEqual([
+      channelSkuEvidenceDigest(listing("Eevee ex")),
+    ]);
+    // The same export again, and a newer one, still apply.
+    expect(await note("5", "Eevee ex")).toEqual({ opened: 0 });
+    expect(await note("6", "Eevee ex (Reprint)")).toEqual({ opened: 1 });
+    // Another connection keeps its own order.
+    expect(
+      await service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_2",
+        listings: [{ skuId: "7001009", listing: listing("Eevee ex") }],
+        exportSequence: "1",
+      }),
+    ).toEqual({ opened: 1 });
+    await expect(note("0", "Eevee ex")).rejects.toThrow();
+  });
+
   it("enriches each listed SKU once and again only when its row evidence changes", async () => {
     const service = links();
     const listed = [

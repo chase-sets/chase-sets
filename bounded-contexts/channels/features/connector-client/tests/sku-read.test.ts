@@ -1,13 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
-import { readSkus } from "../domain/sku-read";
+import { readSkus, retryAfterSeconds } from "../domain/sku-read";
 
 const digest = "d".repeat(64);
 const work = [
   { skuId: "7001", productId: "610001", evidenceDigest: digest, claim: 3 },
   { skuId: "7002", productId: "610001", evidenceDigest: digest, claim: 4 },
-  { skuId: "7003", productId: "620001", evidenceDigest: digest, claim: 5 },
 ];
 const detail = {
   productId: 610001,
@@ -56,19 +55,14 @@ describe("paired SKU reads", () => {
     );
   });
 
-  it("reads each product once without the seller's session and posts only each SKU's facts", async () => {
-    const { f, coordinator, requests, wait } = await fixture("granted", (request) =>
-      request.url.includes("/610001/")
-        ? Response.json(detail)
-        : Response.json({ ...detail, productId: 999999, skus: [{ sku: 7003, condition: "Near Mint" }] }),
-    );
+  it("reads the claimed product once without the seller's session, without waiting, and posts only each SKU's facts", async () => {
+    const { f, coordinator, requests, wait } = await fixture("granted", () => Response.json(detail));
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
     const reads = requests.filter((request) => request.url.startsWith("https://mp-search-api.tcgplayer.com/"));
     expect(reads.map((request) => [request.method, request.url, request.credentials, request.redirect])).toEqual([
       ["GET", "https://mp-search-api.tcgplayer.com/v2/product/610001/details", "omit", "error"],
-      ["GET", "https://mp-search-api.tcgplayer.com/v2/product/620001/details", "omit", "error"],
     ]);
-    expect(wait).toHaveBeenCalledWith(1_000, expect.any(AbortSignal));
+    expect(wait).not.toHaveBeenCalled();
     const ingest = requests.at(-1)!;
     expect(ingest.url).toMatch(/\/ingest$/);
     const text = await ingest.text();
@@ -94,40 +88,70 @@ describe("paired SKU reads", () => {
         },
         // The product's full SKU list does not name it.
         { skuId: "7002", evidenceDigest: digest, claim: 4, outcome: { kind: "sku-absent" } },
-        // A detail for another product proves nothing about the SKU.
-        { skuId: "7003", evidenceDigest: digest, claim: 5, outcome: { kind: "unreadable" } },
       ],
+    });
+  });
+
+  it("passes TCGplayer's Retry-After to the server with the unanswered SKUs", async () => {
+    const { f, coordinator, requests } = await fixture(
+      "granted",
+      () => new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+    );
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(await requests.at(-1)!.json()).toEqual({
+      inboundKind: "sku-facts/v1",
+      results: work.map(({ skuId, claim }) => ({
+        skuId,
+        evidenceDigest: digest,
+        claim,
+        outcome: { kind: "incomplete" },
+      })),
+      retryAfterSeconds: 120,
     });
   });
 });
 
 describe("product reads", () => {
   const permitted = async () => true;
-  it("stops at a throttle and reports every unread SKU as incomplete", async () => {
-    const request = vi.fn(async () => new Response(null, { status: 429 }));
-    const results = await readSkus(work, { request, wait: async () => {}, permitted });
+  it("reports a throttle's Retry-After and every unread SKU as incomplete", async () => {
+    const request = vi.fn(async () => new Response(null, { status: 503, headers: { "retry-after": "30" } }));
+    const read = await readSkus(work, { request, permitted });
     expect(request).toHaveBeenCalledOnce();
-    expect(results.map((result) => result.outcome)).toEqual([
-      { kind: "incomplete" },
-      { kind: "incomplete" },
-      { kind: "incomplete" },
-    ]);
+    expect(read).toEqual({
+      results: work.map(({ skuId, claim }) => ({
+        skuId,
+        evidenceDigest: digest,
+        claim,
+        outcome: { kind: "incomplete" },
+      })),
+      retryAfterSeconds: 30,
+    });
   });
-  it("reads nothing once access is withdrawn, and treats a failure or a bad body as no answer", async () => {
+  it("reads Retry-After as seconds or a date, and backs off a minute when it is missing or unusable", () => {
+    const now = Date.parse("2026-12-15T12:00:00Z");
+    expect(retryAfterSeconds("45", now)).toBe(45);
+    expect(retryAfterSeconds("Tue, 15 Dec 2026 12:05:00 GMT", now)).toBe(300);
+    expect(retryAfterSeconds(null, now)).toBe(60);
+    expect(retryAfterSeconds("0", now)).toBe(60);
+    expect(retryAfterSeconds("soon", now)).toBe(60);
+    expect(retryAfterSeconds("999999999", now)).toBe(86_400);
+  });
+  it("reads nothing once access is withdrawn or the work names more than one product", async () => {
     const none = vi.fn(async () => Response.json(detail));
-    expect(
-      (await readSkus(work, { request: none, wait: async () => {}, permitted: async () => false })).map(
-        (result) => result.outcome.kind,
-      ),
-    ).toEqual(["incomplete", "incomplete", "incomplete"]);
+    const kinds = async (items: typeof work, allowed = permitted) =>
+      (await readSkus(items, { request: none, permitted: allowed })).results.map((result) => result.outcome.kind);
+    expect(await kinds(work, async () => false)).toEqual(["incomplete", "incomplete"]);
+    expect(await kinds([work[0]!, { ...work[1]!, productId: "620001" }])).toEqual(["incomplete", "incomplete"]);
     expect(none).not.toHaveBeenCalled();
-    const flaky = vi.fn(async (request: Request) =>
-      request.url.includes("/610001/")
-        ? new Response(null, { status: 503 })
-        : new Response("<html>", { headers: { "content-type": "text/html" } }),
-    );
-    expect(
-      (await readSkus(work, { request: flaky, wait: async () => {}, permitted })).map((result) => result.outcome.kind),
-    ).toEqual(["incomplete", "incomplete", "unreadable"]);
+  });
+  it("treats a failure as no answer, and a bad body or another product's detail as unreadable", async () => {
+    const outcome = async (response: Response) =>
+      (await readSkus(work, { request: async () => response, permitted })).results.map((result) => result.outcome.kind);
+    expect(await outcome(new Response(null, { status: 500 }))).toEqual(["incomplete", "incomplete"]);
+    expect(await outcome(new Response("<html>", { headers: { "content-type": "text/html" } }))).toEqual([
+      "unreadable",
+      "unreadable",
+    ]);
+    expect(await outcome(Response.json({ ...detail, productId: 999999 }))).toEqual(["unreadable", "unreadable"]);
   });
 });

@@ -120,8 +120,9 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
     noteListed: (input: Parameters<InventoryChannelSkuLinkServices["noteListedSkus"]>[0]) =>
       links().noteListedSkus(input),
     pending: (accountId: string) => links().hasEnrichmentWork({ accountId }),
-    claim: (input: Parameters<InventoryChannelSkuLinkServices["claimEnrichmentWork"]>[0]) =>
-      links().claimEnrichmentWork(input),
+    linked: (accountId: string) => links().hasLinks({ accountId }),
+    claim: (input: Parameters<InventoryChannelSkuLinkServices["claimProductReadWork"]>[0]) =>
+      links().claimProductReadWork(input),
     record: (input: Parameters<InventoryChannelSkuLinkServices["recordEnrichment"]>[0]) =>
       links().recordEnrichment(input),
   };

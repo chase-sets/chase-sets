@@ -18,12 +18,104 @@ const facts = { skuId: "7001", productId: "610001", condition: "Near Mint", prin
 const work = { skuId: "7001", productId: "610001", evidenceDigest: digest, claim: 3 };
 const result = { skuId: "7001", evidenceDigest: digest, claim: 3, outcome: { kind: "observed", facts } };
 
-function harness(options: Readonly<{ paused?: boolean; member?: boolean; granted?: boolean }> = {}) {
+type HarnessOptions = Readonly<{
+  paused?: boolean;
+  member?: boolean;
+  granted?: boolean;
+  inactive?: boolean;
+  exported?: boolean;
+  windowClosed?: boolean;
+  duplicate?: boolean;
+}>;
+type Issued = {
+  pairingId: string;
+  grantId: string;
+  accountId: string;
+  skuId: string;
+  productId: string;
+  evidenceDigest: string;
+  claim: number;
+  lease: string;
+  leaseUntil: Date;
+};
+
+/** A fake of the queries SKU reads make: pairings, connections, exports, the dispatch window and issued claims. */
+function harness(options: HarnessOptions = {}) {
   const sql: string[] = [];
+  const issued: Issued[] = [];
+  const completed: number[] = [];
   const db: PgTransactionalPool = {
-    query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (text) => {
+    query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (text, params = []) => {
       sql.push(text);
+      const value = params as unknown[];
       if (text.includes("SELECT sku_reads_granted")) return { rows: [{ sku_reads_granted: options.granted === true }] };
+      if (text.includes("FROM channel_connections WHERE connection_id=$1 AND account_id=$2"))
+        return { rows: options.inactive ? [] : [{ "?column?": 1 }] };
+      if (text.includes("event_kind='export' LIMIT 1")) return { rows: options.exported ? [{ "?column?": 1 }] : [] };
+      if (text.includes("SELECT 1 FROM channel_connector_dispatch_windows"))
+        return { rows: options.windowClosed ? [{ "?column?": 1 }] : [] };
+      if (text.includes("INSERT INTO channel_connector_dispatch_windows(connection_id"))
+        return { rows: [{ nonce: value[2] }] };
+      if (text.includes("UPDATE channel_connector_dispatch_windows")) {
+        completed.push(Number(value[5]));
+        return { rows: [{ nonce: value[3] }] };
+      }
+      if (text.includes("DELETE FROM channel_connector_sku_read_claims WHERE")) return { rows: [] };
+      if (text.includes("INSERT INTO channel_connector_sku_read_claims")) {
+        const items = JSON.parse(String(value[4])) as {
+          sku_id: string;
+          product_id: string;
+          evidence_digest: string;
+          claim: number;
+        }[];
+        for (const item of items)
+          issued.push({
+            pairingId: String(value[1]),
+            grantId: String(value[2]),
+            accountId: String(value[3]),
+            skuId: item.sku_id,
+            productId: item.product_id,
+            evidenceDigest: item.evidence_digest,
+            claim: Number(item.claim),
+            lease: String(value[5]),
+            leaseUntil: value[6] as Date,
+          });
+        return { rows: [] };
+      }
+      if (text.includes("DELETE FROM channel_connector_sku_read_claims AS issued")) {
+        const [, pairingId, grantId, accountId, skus, claims, digests, at] = value as [
+          string,
+          string,
+          string,
+          string,
+          string[],
+          number[],
+          string[],
+          Date,
+        ];
+        const rows = [];
+        for (const [index, skuId] of skus.entries()) {
+          const at_ = issued.findIndex(
+            (item) =>
+              item.pairingId === pairingId &&
+              item.grantId === grantId &&
+              item.accountId === accountId &&
+              item.skuId === skuId &&
+              item.claim === claims[index] &&
+              item.evidenceDigest === digests[index] &&
+              item.leaseUntil > at,
+          );
+          if (at_ < 0) continue;
+          const [hit] = issued.splice(at_, 1);
+          rows.push({ sku_id: hit!.skuId, product_id: hit!.productId, lease: hit!.lease });
+        }
+        return { rows };
+      }
+      if (text.includes("SELECT provider_event_id"))
+        return { rows: options.duplicate ? [{ provider_event_id: "x" }] : [] };
+      if (text.includes("INSERT INTO channel_connector_inbound_events"))
+        return { rows: options.duplicate ? [] : [{ provider_event_id: value[0] }] };
+      if (text.includes("SELECT admitted_sequence::text")) return { rows: [{ admitted_sequence: "42" }] };
       return { rows: [{ revision: 2, pairing_id: "pair_test" }] };
     }),
     connect: async (): Promise<never> => {
@@ -56,6 +148,7 @@ function harness(options: Readonly<{ paused?: boolean; member?: boolean; granted
   const port = {
     noteListed: vi.fn<ChannelSkuReadPort["noteListed"]>().mockResolvedValue({ opened: 1 }),
     pending: vi.fn<ChannelSkuReadPort["pending"]>().mockResolvedValue(true),
+    linked: vi.fn<ChannelSkuReadPort["linked"]>().mockResolvedValue(true),
     claim: vi.fn<ChannelSkuReadPort["claim"]>().mockResolvedValue([]),
     record: vi.fn<ChannelSkuReadPort["record"]>().mockResolvedValue({}),
   };
@@ -82,7 +175,15 @@ function harness(options: Readonly<{ paused?: boolean; member?: boolean; granted
     skuReads: port,
     now: () => new Date("2026-10-07T12:00:00Z"),
   });
-  return { services, port, sql, input: { token: "synthetic", connectionId: "connection_test" }, identify: vi.fn() };
+  return {
+    services,
+    port,
+    sql,
+    issued,
+    completed,
+    input: { token: "synthetic", connectionId: "connection_test" },
+    identify: vi.fn(),
+  };
 }
 
 function exportValue(rows: readonly Record<string, string>[]) {
@@ -141,6 +242,12 @@ describe("connector SKU read contract", () => {
 
 describe("connector SKU reads", () => {
   const claim = { capabilities: ["tcgplayer-live-export"], skuReads: "required" };
+  const granted = { ...claim, skuReads: "granted" };
+  const ingestResults = (results: readonly unknown[], extra: Record<string, unknown> = {}) => ({
+    inboundKind: "sku-facts/v1",
+    results,
+    ...extra,
+  });
 
   it("asks for access only while SKUs are waiting, and records that the connector cannot read yet", async () => {
     const h = harness();
@@ -151,33 +258,55 @@ describe("connector SKU reads", () => {
     expect(await h.services.claim(h.input, claim, h.identify, true)).not.toHaveProperty("skuReads");
   });
 
-  it("hands a granted connector only SKUs whose product is named, and retries the rest later", async () => {
+  it("offers a connector with only order access the upgrade once the seller has exported and has no links", async () => {
+    const h = harness({ exported: true });
+    h.port.pending.mockResolvedValue(false);
+    h.port.linked.mockResolvedValueOnce(false);
+    expect(await h.services.claim(h.input, claim, h.identify, true)).toMatchObject({ skuReads: "permission" });
+    // Already linked, or nothing exported yet: nothing to ask for.
+    expect(await h.services.claim(h.input, claim, h.identify, true)).not.toHaveProperty("skuReads");
+    const fresh = harness({ exported: false });
+    fresh.port.pending.mockResolvedValue(false);
+    fresh.port.linked.mockResolvedValue(false);
+    expect(await fresh.services.claim(fresh.input, claim, fresh.identify, true)).not.toHaveProperty("skuReads");
+  });
+
+  it("hands a granted connector one named product's SKUs, bound to its pairing and grant, and retries the rest later", async () => {
     const h = harness();
     h.port.claim.mockResolvedValueOnce([
       { skuId: "7001", productId: "610001", evidenceDigest: digest, claim: 3 },
       { skuId: "7002", productId: null, evidenceDigest: digest, claim: 4 },
+      { skuId: "7003", productId: "620001", evidenceDigest: digest, claim: 5 },
     ]);
-    const claimed = await h.services.claim(h.input, { ...claim, skuReads: "granted" }, h.identify, true);
+    const claimed = await h.services.claim(h.input, granted, h.identify, true);
     expect(claimed).toMatchObject({ skuReads: [work] });
-    expect(h.port.claim).toHaveBeenCalledWith({ accountId: "acc_test", limit: skuReadsPerClaim, leaseSeconds: 600 });
+    expect(h.port.claim).toHaveBeenCalledWith({ accountId: "acc_test", limit: skuReadsPerClaim, leaseSeconds: 120 });
     expect(h.port.record).toHaveBeenCalledWith({
       accountId: "acc_test",
-      results: [{ skuId: "7002", evidenceDigest: digest, claim: 4, outcome: { kind: "incomplete" } }],
+      results: [
+        { skuId: "7002", evidenceDigest: digest, claim: 4, outcome: { kind: "incomplete" } },
+        { skuId: "7003", evidenceDigest: digest, claim: 5, outcome: { kind: "incomplete" } },
+      ],
     });
+    expect(h.issued).toMatchObject([{ pairingId: "pair_test", grantId: "grant_test", accountId: "acc_test", ...work }]);
+  });
+
+  it("claims nothing while the connection's provider window is closed", async () => {
+    const h = harness({ windowClosed: true });
+    expect(await h.services.claim(h.input, granted, h.identify, true)).not.toHaveProperty("skuReads");
+    expect(h.port.claim).not.toHaveBeenCalled();
   });
 
   it("never offers reads to a paused connection, and an Inventory failure costs only the reads", async () => {
     const paused = harness({ paused: true });
     expect(await paused.services.claim(paused.input, claim, paused.identify, true)).not.toHaveProperty("skuReads");
     expect(paused.port.pending).not.toHaveBeenCalled();
+    const former = harness({ member: false });
+    expect(await former.services.claim(former.input, granted, former.identify, true)).not.toHaveProperty("skuReads");
+    expect(former.port.claim).not.toHaveBeenCalled();
     const failing = harness();
     failing.port.claim.mockRejectedValueOnce(new Error("inventory down"));
-    const claimed = await failing.services.claim(
-      failing.input,
-      { ...claim, skuReads: "granted" },
-      failing.identify,
-      true,
-    );
+    const claimed = await failing.services.claim(failing.input, granted, failing.identify, true);
     expect(claimed).toMatchObject({ reservation: null });
     expect(claimed).not.toHaveProperty("skuReads");
   });
@@ -200,64 +329,118 @@ describe("connector SKU reads", () => {
         body: JSON.stringify({ skuReads: "granted" }),
       });
     services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, skuReads: [work] });
-    const granted = await post();
-    expect(JSON.parse(granted.headers.get("X-Channel-Sku-Reads")!)).toEqual([work]);
-    expect(await granted.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+    const response = await post();
+    expect(JSON.parse(response.headers.get("X-Channel-Sku-Reads")!)).toEqual([work]);
+    expect(await response.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
     services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, skuReads: "permission" });
     const asked = await post();
     expect(asked.headers.get("X-Channel-Sku-Reads-Access")).toBe("required");
     expect(asked.headers.has("X-Channel-Sku-Reads")).toBe(false);
   });
 
-  it("admits closed results for the authority's account only", async () => {
-    const h = harness();
+  it("admits a closed result once, only for the work issued to this pairing and grant", async () => {
+    const h = harness({ granted: true });
     for (const invalid of [
-      { inboundKind: "sku-facts/v1", results: [result], detail: "{}" },
-      {
-        inboundKind: "sku-facts/v1",
-        results: [{ ...result, outcome: { kind: "observed", facts: { ...facts, skuId: "1" } } }],
-      },
+      ingestResults([result], { detail: "{}" }),
+      ingestResults([{ ...result, outcome: { kind: "observed", facts: { ...facts, skuId: "1" } } }]),
+      ingestResults([result], { retryAfterSeconds: 0 }),
     ])
       await expect(h.services.ingest(h.input, invalid, h.identify)).rejects.toMatchObject({ code: "invalid-request" });
     expect(h.sql).toEqual([]);
-    await h.services.ingest(h.input, { inboundKind: "sku-facts/v1", results: [result] }, h.identify);
+    // Nothing was issued: refused.
+    await expect(h.services.ingest(h.input, ingestResults([result]), h.identify)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    h.port.claim.mockResolvedValueOnce([{ ...work }]);
+    await h.services.claim(h.input, granted, h.identify, true);
+    await h.services.ingest(h.input, ingestResults([result]), h.identify);
     expect(h.port.record).toHaveBeenCalledWith({ accountId: "acc_test", results: [result] });
-    const outsider = harness({ member: false });
-    await expect(
-      outsider.services.ingest(outsider.input, { inboundKind: "sku-facts/v1", results: [result] }, outsider.identify),
-    ).rejects.toBeInstanceOf(ConnectorPairingError);
-    expect(outsider.port.record).not.toHaveBeenCalled();
+    expect(h.completed).toEqual([10_000]);
+    // A replay finds the claim consumed.
+    await expect(h.services.ingest(h.input, ingestResults([result]), h.identify)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(h.port.record).toHaveBeenCalledOnce();
   });
 
-  it("opens links from an export only for a connector that can read them, and never fails the export", async () => {
+  it("drops an observation of another product than the one issued", async () => {
+    const h = harness({ granted: true });
+    h.port.claim.mockResolvedValueOnce([{ ...work }]);
+    await h.services.claim(h.input, granted, h.identify, true);
+    const other = { ...result, outcome: { kind: "observed", facts: { ...facts, productId: "620001" } } };
+    await h.services.ingest(h.input, ingestResults([other]), h.identify);
+    expect(h.port.record).not.toHaveBeenCalled();
+    expect(h.issued).toEqual([]);
+  });
+
+  it("refuses results from a pairing that never granted reads or a member who left", async () => {
+    for (const options of [{ granted: false }, { granted: true, member: false }, { granted: true, paused: true }]) {
+      const h = harness(options);
+      await expect(h.services.ingest(h.input, ingestResults([result]), h.identify)).rejects.toMatchObject({
+        code: "authorization-refused",
+      });
+      expect(h.port.record).not.toHaveBeenCalled();
+    }
+  });
+
+  it("stretches the connection's cooldown to TCGplayer's Retry-After, at most an hour", async () => {
+    const h = harness({ granted: true });
+    const incomplete = { ...result, outcome: { kind: "incomplete" } };
+    for (const retryAfterSeconds of [120, 86_400]) {
+      h.port.claim.mockResolvedValueOnce([{ ...work }]);
+      await h.services.claim(h.input, granted, h.identify, true);
+      await h.services.ingest(h.input, ingestResults([incomplete], { retryAfterSeconds }), h.identify);
+    }
+    expect(h.completed).toEqual([120_000, 3_600_000]);
+  });
+
+  describe("exports", () => {
     const value = exportValue([
       row("7001"),
       row("7002", { "Product Name": "x".repeat(257) }),
       row("7003", { Condition: "Near Mint" }),
       row("7003", { Condition: "Lightly Played" }),
     ]);
-    const notGranted = harness();
-    await notGranted.services.ingest(notGranted.input, value, notGranted.identify);
-    expect(notGranted.port.noteListed).not.toHaveBeenCalled();
-    const granted = harness({ granted: true });
-    granted.port.noteListed.mockRejectedValueOnce(new Error("inventory down"));
-    await expect(granted.services.ingest(granted.input, value, granted.identify)).resolves.toBeUndefined();
-    // A field Inventory would refuse, or a SKU listed twice with different evidence, is left out.
-    expect(granted.port.noteListed).toHaveBeenCalledWith({
-      accountId: "acc_test",
-      connectionId: "connection_test",
-      listings: [
-        {
-          skuId: "7001",
-          listing: {
-            productLine: "Pokemon",
-            setName: "Prismatic Evolutions",
-            productName: "Eevee ex",
-            number: "167/131",
-            condition: "Near Mint Holofoil",
+
+    it("open links, in admission order, only for a connector that can read them, and never fail the export", async () => {
+      const notGranted = harness();
+      await notGranted.services.ingest(notGranted.input, value, notGranted.identify);
+      expect(notGranted.port.noteListed).not.toHaveBeenCalled();
+      const h = harness({ granted: true });
+      h.port.noteListed.mockRejectedValueOnce(new Error("inventory down"));
+      await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
+      // A field Inventory would refuse, or a SKU listed twice with different evidence, is left out.
+      expect(h.port.noteListed).toHaveBeenCalledWith({
+        accountId: "acc_test",
+        connectionId: "connection_test",
+        exportSequence: "42",
+        listings: [
+          {
+            skuId: "7001",
+            listing: {
+              productLine: "Pokemon",
+              setName: "Prismatic Evolutions",
+              productName: "Eevee ex",
+              number: "167/131",
+              condition: "Near Mint Holofoil",
+            },
           },
-        },
-      ],
+        ],
+      });
+    });
+
+    it("open nothing for a duplicate delivery, a paused or inactive connection, or a former member", async () => {
+      for (const options of [
+        { granted: true, duplicate: true },
+        { granted: true, member: false },
+        { granted: true, paused: true },
+        { granted: true, inactive: true },
+      ]) {
+        const h = harness(options);
+        // The export itself is still admitted.
+        await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
+        expect(h.port.noteListed).not.toHaveBeenCalled();
+      }
     });
   });
 });
