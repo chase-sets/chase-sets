@@ -125,6 +125,7 @@ export function createConnectorTransport(
             accountId: authority.accountId,
             accessExpiresAtMs,
             paused: authority.connectionState === "paused",
+            active: authority.connectionState === "active",
             pairingId: authority.pairingId,
             canaryGrantId:
               value.readyToShipCanary && authority.grant.userId === deps.readyToShipCanaryOwnerUserId
@@ -155,8 +156,15 @@ export function createConnectorTransport(
               capabilities: value.capabilities ?? [],
               ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
             });
+      // Lets a connector confirm, between provider reads, that the server still authorizes them.
+      const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
       if (!reservation && !admission.paused && insufficient())
-        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          requiredLeaseMs: resolved.leaseMs,
+          connectionState,
+        };
       const permission = value.history;
       const history =
         !reservation &&
@@ -245,6 +253,7 @@ export function createConnectorTransport(
           inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
           history,
           marketEvidence,
+          connectionState,
         };
       }
       return {
@@ -252,6 +261,7 @@ export function createConnectorTransport(
         pollWindowSeconds: resolved.pollWindowSeconds,
         ...(history ? { history } : {}),
         ...(marketEvidence ? { marketEvidence } : {}),
+        connectionState,
       };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {

@@ -186,6 +186,8 @@ function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["cl
       response.headers.set("X-Channel-Provider-Window", result.providerWindow);
     if (result.requiredLeaseMs !== undefined)
       response.headers.set("X-Channel-Required-Lease-Ms", String(result.requiredLeaseMs));
+    if ("connectionState" in result && result.connectionState)
+      response.headers.set("X-Channel-Connection-State", result.connectionState);
     return response;
   }
   // Serialize each bounded producer member once. A million-member policy must not hit a smaller whole-response/string cap.

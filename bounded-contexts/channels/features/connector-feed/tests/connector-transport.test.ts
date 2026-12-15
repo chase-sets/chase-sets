@@ -149,6 +149,17 @@ it("signals market evidence access or hands over the issued request in a header,
   expect(await issued.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
 });
 
+it("tells a heartbeat whether the server still holds the connection active", async () => {
+  const route = http();
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, connectionState: "active" });
+  expect((await route.request("claim")).headers.get("X-Channel-Connection-State")).toBe("active");
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, connectionState: "inactive" });
+  const inactive = await route.request("claim");
+  expect(inactive.headers.get("X-Channel-Connection-State")).toBe("inactive");
+  expect(await inactive.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+  expect((await route.request("claim")).headers.has("X-Channel-Connection-State")).toBe(false);
+});
+
 describe("connector-policy-manual-ingest-parity", () => {
   it("shares ingest defaults and independently names policy keys", () => {
     expect(connectorTransportPolicy.defaultValue).toEqual(connectorPolicyDefaults);

@@ -15,6 +15,7 @@ import * as stagedBasis from "../domain/staged-basis";
 import * as historyRead from "../domain/history-read";
 import * as providerBudget from "../domain/provider-budget";
 import * as marketEvidenceRead from "../domain/market-evidence-read";
+import * as serverAuthorityFence from "../domain/server-authority-fence";
 import * as marketEvidenceWork from "../../connector-feed/domain/seller-market-evidence-work";
 import * as stagedHolds from "../../outbound-sync/domain/staged-hold";
 import * as stagedImportFit from "../domain/staged-import-fit";
@@ -58,6 +59,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
         if (specifier === "./history-read") return historyRead;
         if (specifier === "./provider-budget") return providerBudget;
         if (specifier === "./market-evidence-read") return marketEvidenceRead;
+        if (specifier === "./server-authority-fence") return serverAuthorityFence;
         if (specifier === "../../connector-feed/domain/seller-market-evidence-work") return marketEvidenceWork;
         if (specifier === "../../outbound-sync/domain/staged-hold") return stagedHolds;
         if (specifier === "../../outbound-sync/domain/contracts") return outboundContracts;

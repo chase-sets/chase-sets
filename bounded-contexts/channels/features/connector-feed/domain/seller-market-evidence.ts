@@ -10,14 +10,18 @@ import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/eve
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertClosedRecord } from "../../connections/domain/validation";
 import { ConnectorPairingError } from "./contracts";
+import {
+  sellerMarketEvidenceClockToleranceMs,
+  sellerMarketEvidenceCoverageReconciles,
+} from "./seller-market-evidence-work";
+
+export { sellerMarketEvidenceClockToleranceMs };
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 // A seller's paired extension reads TCGplayer market prices for that seller only.
 // Chase Sets issues each request and admits a result only for the request it issued.
 export const sellerMarketEvidenceInboundKind = "seller-market-evidence/v1";
 export const sellerMarketEvidenceCurrency = "USD";
-/** Clock skew allowed between the seller's browser and the database. */
-export const sellerMarketEvidenceClockToleranceMs = 120_000;
 export const sellerMarketEvidenceRequestLifetimeMs = 15 * 60_000;
 /** An answered or expired request is kept this long after expiry, for lost-response retries and audit. */
 export const sellerMarketEvidenceRequestRetentionSeconds = 7 * 86_400;
@@ -198,6 +202,7 @@ export function parseSellerMarketEvidenceBatch(
     }
   // A batch with nothing observed is not evidence of anything.
   if (capturedAt === null) invalid();
+  if (!(batch.products as readonly SecondaryProduct[]).every(sellerMarketEvidenceCoverageReconciles)) invalid();
   assertSellerMarketEvidenceBounds(batch);
   return { ...batch, capturedAt: new Date(capturedAt).toISOString() };
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { canonicalizeTcgplayerMarketObservationBatch } from "@chase-sets/tcgplayer-market-observations";
 import { marketEvidenceSellerDigest } from "../domain/market-evidence";
 import { readSellerMarketEvidence } from "../domain/market-evidence-read";
 import {
@@ -256,6 +257,60 @@ describe("seller market evidence reader", () => {
     expect(first!.listings.rows).toHaveLength(1);
   });
 
+  it("does not call coverage complete when the rows read fall short of the reported total", async () => {
+    const h = harness({
+      sales: () => json({ previousPage: "", nextPage: "", resultCount: 1, totalResults: 99, data: [sale()] }),
+      listings: () => json({ results: [{ totalResults: 99, results: [ask("own-key", 3), ask("rival", 4)] }] }),
+    });
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
+    if (result.kind !== "submission") throw new Error(result.kind);
+    const [first] = parseSellerMarketEvidenceBatch(result.submission, request, h.at()).products as never as {
+      sales: { coverage: string; returnedCount: number };
+      listings: { coverage: string; returnedCount: number };
+    }[];
+    expect(first!.sales).toMatchObject({ coverage: "inconsistent", returnedCount: 1 });
+    expect(first!.listings).toMatchObject({ coverage: "inconsistent", returnedCount: 2 });
+  });
+
+  it("the server refuses a batch that claims complete coverage for part of the reported results", async () => {
+    const h = harness({});
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
+    if (result.kind !== "submission") throw new Error(result.kind);
+    expect(() => parseSellerMarketEvidenceBatch(result.submission, request, h.at())).not.toThrow();
+    const forge = (
+      change: (product: { sales: Record<string, unknown>; listings: Record<string, unknown> }) => void,
+    ) => {
+      const batch = JSON.parse(result.submission.batch);
+      change(batch.products[0]);
+      return { ...result.submission, batch: canonicalizeTcgplayerMarketObservationBatch(batch) };
+    };
+    const short = [
+      forge((product) => Object.assign(product.sales, { firstReportedTotal: 99, lastReportedTotal: 99 })),
+      forge((product) =>
+        Object.assign(product.sales, { returnedCount: 99, firstReportedTotal: 99, lastReportedTotal: 99 }),
+      ),
+      forge((product) => Object.assign(product.listings, { reportedTotal: 99 })),
+    ];
+    for (const submission of short) expect(() => parseSellerMarketEvidenceBatch(submission, request, h.at())).toThrow();
+  });
+
+  it("reads nothing for a request dated beyond the clock tolerance in the future", async () => {
+    const h = harness({});
+    const future = buildSellerMarketEvidenceRequest(
+      request.requestId,
+      new Date(Date.parse(issuedAt) + 3_600_000).toISOString(),
+      {
+        products: [{ catalogItemId: "cat_a", providerProductId: 101, skuIds: [1001] }],
+        posture: sellerMarketEvidencePosture,
+      },
+    );
+    expect(await readSellerMarketEvidence({ request: future, seller: null }, connectionId, h.ports)).toEqual({
+      kind: "unavailable",
+    });
+    expect(h.reads).toEqual([]);
+    expect(h.slots).toEqual([]);
+  });
+
   it("stops reading when the connector loses access or pairing mid-request", async () => {
     let checks = 0;
     const h = harness({}, async () => ++checks < 3);
@@ -383,24 +438,44 @@ describe("paired market evidence reads", () => {
   async function grantedMarketFixture(
     provider: (input: Request) => Response,
     create = createConnectorOperationCoordinator,
+    options: Readonly<{
+      /** How far each budget wait moves the clock, standing in for a long wait for a slot. */
+      waitMs?: number;
+      /** The server's answer to a heartbeat (a claim without the dispatch protocol). */
+      heartbeat?: () => Response;
+      access?: () => "granted" | "required";
+      issuedOffsetMs?: number;
+    }> = {},
   ) {
     const f = await coordinatorFixture();
-    const issued = buildSellerMarketEvidenceRequest(crypto.randomUUID(), new Date(f.now()).toISOString(), {
-      products: [{ catalogItemId: "cat_a", providerProductId: 101, skuIds: [1001] }],
-      posture: sellerMarketEvidencePosture,
-    });
+    const issued = buildSellerMarketEvidenceRequest(
+      crypto.randomUUID(),
+      new Date(f.now() + (options.issuedOffsetMs ?? 0)).toISOString(),
+      {
+        products: [{ catalogItemId: "cat_a", providerProductId: 101, skuIds: [1001] }],
+        posture: sellerMarketEvidencePosture,
+      },
+    );
     const platform: Request[] = [];
     const reads: Request[] = [];
     const coordinator = create({
       ...f.ports,
-      marketEvidenceAccess: async () => "granted",
-      wait: async (ms) => f.setNow(f.now() + ms),
+      marketEvidenceAccess: async () => options.access?.() ?? "granted",
+      wait: async (ms) => f.setNow(f.now() + (options.waitMs ?? ms)),
       request: async (input) => {
         if (new URL(input.url).hostname.endsWith("tcgplayer.com")) {
           reads.push(input);
           return provider(input);
         }
         platform.push(input);
+        if (input.url.endsWith("/claim") && input.headers.get("X-Channel-Dispatch-Protocol") !== "1")
+          return (
+            options.heartbeat?.() ??
+            Response.json(
+              { reservation: null, pollWindowSeconds: 60 },
+              { headers: { "X-Channel-Connection-State": "active" } },
+            )
+          );
         if (input.url.endsWith("/claim"))
           return Response.json(
             { reservation: null, pollWindowSeconds: 60 },
@@ -457,5 +532,76 @@ describe("paired market evidence reads", () => {
     await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
     expect(provider).not.toHaveBeenCalled();
     expect(m.platform.map((input) => new URL(input.url).pathname)).toEqual([expect.stringMatching(/\/claim$/)]);
+  });
+
+  const healthy = (input: Request) =>
+    input.url.includes("auth-detail")
+      ? json({ seller: { sellerKey: "private-seller-key" } })
+      : input.url.includes("latestsales")
+        ? json({ previousPage: "", nextPage: "", resultCount: 1, totalResults: 1, data: [sale()] })
+        : json({ results: [{ totalResults: 2, results: [ask("private-seller-key", 3), ask("rival", 4)] }] });
+  const paths = (requests: Request[]) => requests.map((input) => new URL(input.url).pathname);
+
+  it("stops every read once the server no longer authorizes the connection after a long budget wait", async () => {
+    const revoked = {
+      waitMs: 40_000,
+      heartbeat: () => Response.json({ code: "invalid-credential" }, { status: 401 }),
+    };
+    const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, revoked);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    // The session read came right after the claim confirmed the connection. The slot for the
+    // sales read opened 40 s later, so it checked with the server, was refused and read nothing more.
+    expect(paths(m.reads)).toEqual(["/account/auth-detail"]);
+    expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/), expect.stringMatching(/\/claim$/)]);
+    expect(m.platform[1]!.headers.get("X-Channel-Dispatch-Protocol")).toBeNull();
+    // Without the server check in the slot, the local state alone lets both reads through.
+    const unfenced = mutatedStagedImport({
+      coordinator: [
+        [
+          ".assertFresh(input.connectionId, () => serverActive(input))",
+          ".assertFresh(input.connectionId, async () => true)",
+        ],
+      ],
+    });
+    const control = await grantedMarketFixture(healthy, unfenced.createConnectorOperationCoordinator, revoked);
+    await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
+    expect(paths(control.reads)).toEqual([
+      "/account/auth-detail",
+      "/v2/product/101/latestsales",
+      "/v1/product/101/listings",
+    ]);
+  });
+
+  it("keeps reading after a stale confirmation when the server answers active, and checks only when stale", async () => {
+    const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, { waitMs: 40_000 });
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(paths(m.reads)).toEqual(["/account/auth-detail", "/v2/product/101/latestsales", "/v1/product/101/listings"]);
+    const heartbeats = m.platform.filter((input) => input.url.endsWith("/claim")).slice(1);
+    expect(heartbeats).toHaveLength(2);
+    expect(m.platform.at(-1)!.url).toMatch(/\/ingest$/);
+    // Within the bound no check is made.
+    const quick = await grantedMarketFixture(healthy);
+    await quick.coordinator.coordinate({ ...quick.f.input, reason: "work" });
+    expect(paths(quick.platform)).toEqual([expect.stringMatching(/\/claim$/), expect.stringMatching(/\/ingest$/)]);
+  });
+
+  it("does not answer when market access is withdrawn while the last page is read", async () => {
+    let read = 0;
+    const provider = (input: Request) => {
+      read++;
+      return healthy(input);
+    };
+    const options = { access: () => (read >= 3 ? ("required" as const) : ("granted" as const)) };
+    const m = await grantedMarketFixture(provider, createConnectorOperationCoordinator, options);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(m.reads).toHaveLength(3);
+    expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/)]);
+    read = 0;
+    const unchecked = mutatedStagedImport({
+      coordinator: [['result.kind === "submission" && (await answerable())', 'result.kind === "submission"']],
+    });
+    const control = await grantedMarketFixture(provider, unchecked.createConnectorOperationCoordinator, options);
+    await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
+    expect(control.platform.at(-1)!.url).toMatch(/\/ingest$/);
   });
 });
