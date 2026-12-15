@@ -2,14 +2,14 @@ import { Hono } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
 import type { createChannelPickReader } from "../read-model/pick-orders";
 import type { PickSelection } from "./pick-contract";
+import type { createPickSession } from "./pick-session";
 import { t } from "../ui/localization/translator";
 
 function isSelection(input: unknown): input is PickSelection {
   if (
     !input ||
     typeof input !== "object" ||
-    Object.keys(input).some((key) => key !== "recordIds" && key !== "counts" && key !== "detail") ||
-    ("detail" in input && (typeof input.detail !== "string" || !/^(?:all|[a-f0-9]{64})$/.test(input.detail))) ||
+    Object.keys(input).some((key) => key !== "recordIds" && key !== "counts") ||
     !("recordIds" in input) ||
     !Array.isArray(input.recordIds) ||
     !input.recordIds.length ||
@@ -38,7 +38,9 @@ function isSelection(input: unknown): input is PickSelection {
   );
 }
 
-export function createChannelPickRoutes(reader: ReturnType<typeof createChannelPickReader>) {
+export function createChannelPickRoutes(
+  reader: ReturnType<typeof createChannelPickReader> & { session?: ReturnType<typeof createPickSession> },
+) {
   const app = new Hono<FulfillmentApiEnv>();
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "private, no-store");
@@ -63,6 +65,67 @@ export function createChannelPickRoutes(reader: ReturnType<typeof createChannelP
         { error: { code: result.error, message: t("fulfillment.features.channelFulfillment.picks.refresh") } },
         409,
       );
+    return c.json(result);
+  });
+  app.post("/session", async (c) => {
+    const actor = c.get("actor")!;
+    const context = c.get("context");
+    if (
+      !context ||
+      context.audit.performedByUserId !== actor.userId ||
+      context.audit.forAccountId !== actor.accountId ||
+      context.tenantId !== actor.tenantId
+    )
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const request: unknown = await c.req.json().catch(() => null);
+    if (!request || typeof request !== "object" || Array.isArray(request))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const { revision, replace, ...selection } = request as Record<string, unknown>;
+    const writing = revision !== undefined;
+    if (writing && !actor.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    if (
+      !isSelection(selection) ||
+      (revision !== undefined && (typeof revision !== "string" || !/^[0-9a-f]{64}$/.test(revision))) ||
+      writing !== (selection.counts !== undefined) ||
+      (replace !== undefined && (replace !== true || !writing))
+    )
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const result = await reader.session?.(actor, context, selection, revision, replace === true);
+    if (!result) return c.json({ error: { code: "pick_sources_unavailable" } }, 503);
+    if ("error" in result) {
+      if (result.error === "invalid_counts")
+        return c.json(
+          {
+            error: {
+              code: result.error,
+              message: t("fulfillment.features.channelFulfillment.picks.counts"),
+              nextAction: t("fulfillment.features.channelFulfillment.picks.checkCounts"),
+            },
+          },
+          400,
+        );
+      return c.json(
+        {
+          error: {
+            code: result.error,
+            message:
+              result.error === "progress_changed"
+                ? t("fulfillment.features.channelFulfillment.picks.changed")
+                : result.error === "rows_changed"
+                  ? t("fulfillment.features.channelFulfillment.picks.rowsChanged")
+                  : result.error === "selection_in_use"
+                    ? t("fulfillment.features.channelFulfillment.picks.inUse")
+                    : t("fulfillment.features.channelFulfillment.picks.stale"),
+            nextAction:
+              result.error === "selection_in_use"
+                ? t("fulfillment.features.channelFulfillment.picks.resumeSaved")
+                : t("fulfillment.features.channelFulfillment.picks.refresh"),
+          },
+        },
+        409,
+      );
+    }
     return c.json(result);
   });
   app.post("/preview", async (c) => {

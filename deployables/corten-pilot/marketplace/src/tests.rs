@@ -542,6 +542,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
             "merchant" => actor(&["orders.view", "orders.manage", "listings.view"]),
+            "sync_hold" | "sync_clear" | "sync_down" | "sync_slow" | "no_channel" | "orders_down" => {
+                actor(&["orders.view", "listings.view", "channels.view"])
+            }
             "looker" => actor(&["orders.view"]),
             // The account's shipments, as a buyer and as the seller who sends them.
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
@@ -680,6 +683,28 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = pricing_health(session, &method, &uri, &body) {
         return answer;
     }
+    if uri.path() == SALES_API && session == "orders_down" {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if uri.path() == "/api/channels/connections" && session == "no_channel" {
+        return Json(json!({ "items": [] })).into_response();
+    }
+    if uri.path() == "/api/channels/connections/sync/holds" && method == Method::GET {
+        return match session {
+            "sync_hold" | "orders_down" => Json(json!({ "items": [
+                { "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running." },
+                { "heldListings": 2, "summary": "2 listings on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reviewListings": true },
+                { "heldListings": 1, "summary": "1 listing on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_active" },
+                { "heldListings": 4, "summary": "4 listings on hold. Chase Sets can't create new listings on TCGplayer yet.", "nextAction": "We'll check again for a matching listing. Other listings can sync." }
+            ] })).into_response(),
+            "sync_slow" => {
+                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                Json(json!({ "items": [] })).into_response()
+            }
+            "sync_clear" => Json(json!({ "items": [] })).into_response(),
+            _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        };
+    }
     if let Some(answer) = channels_api(&method, &uri, &body) {
         return answer;
     }
@@ -739,6 +764,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         };
         return Json(json!({
             "orderCount":2, "quantity":3, "blockedCount":blocked.len(), "blocked":blocked, "nextCursor":null,"needsOwner":uri.query()==Some("cursor=scoped"),
+            "resume":[
+                {"recordIds":["first","second"],"references":["SHOP-31","SHOP-32"]},
+                {"recordIds":["a","b","c","d","e"],"references":["SHOP-41","SHOP-42","SHOP-43","SHOP-44","SHOP-45"]}
+            ],
             "items":[
                 {"recordId":"first","externalOrderReference":"SHOP-31","quantity":2},
                 {"recordId":"second","externalOrderReference":"SHOP-32","quantity":1}
@@ -746,15 +775,54 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         }))
         .into_response();
     }
-    if uri.path() == "/api/marketplace/account/sales/channel-picks/preview" && method == Method::POST {
+    if uri.path() == "/api/marketplace/account/sales/channel-picks/session" && method == Method::POST {
         let sent: Value = serde_json::from_str(&body).unwrap();
-        if sent["detail"] == "stale" {
+        assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
+        // The second order names the case: `stale`, `down`, `legacy`, `shared` (in another saved
+        // list) or `max` (the largest list, 50,000 rows).
+        let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
+        if sent.get("counts").is_some() {
+            assert_eq!(session, "shipper");
+            if sent["revision"] == "moved" {
+                return refusal(StatusCode::CONFLICT, "rows_changed", "An item changed.");
+            }
+            if sent["revision"] != "version1" {
+                return refusal(StatusCode::CONFLICT, "progress_changed", "Someone else updated this list.");
+            }
+            if case == "shared" && sent["replace"] != true {
+                return refusal(StatusCode::CONFLICT, "selection_in_use", "In another saved list.");
+            }
+        }
+        if case == "stale" {
             return (StatusCode::CONFLICT,Json(json!({"error":{"code":"selection_unavailable","message":"This order changed.","nextAction":"Check the order."}}))).into_response();
         }
-        if sent["detail"] == "down" {
+        if case == "down" {
             return refusal(StatusCode::SERVICE_UNAVAILABLE, "pick_sources_unavailable", "Internal failure");
         }
-        assert_eq!(sent["recordIds"], json!(["first", "second"]));
+        if case == "max" {
+            let rows: Vec<Value> = (0..50_000)
+                .map(|i| {
+                    json!({
+                        "rowId":format!("{i:064x}"),"locationCode":"Main","bin":format!("B-{:05}", i / 10),
+                        "itemTitle":"Monkey D. Luffy (Alternate Art) - Romance Dawn Booster Pack Promotional Card",
+                        "orderReferences":["SHOP-31"],"sku":format!("9009876{i:05}"),"condition":"Near Mint",
+                        "printing":"Normal","language":"English","quantity":1,"pickedQuantity":0,
+                        "shortageQuantity":0,"refusedQuantity":0,"shortage":null,
+                        "allocations":[{"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":1}]
+                    })
+                })
+                .collect();
+            let saved = sent["counts"].as_array().map_or(0, Vec::len);
+            return Json(json!({
+                "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":50_000,"revision":"version1",
+                "status":"ready","remainingQuantity":50_000,"pickedQuantity":0,"shortageQuantity":0,
+                "nextAction":format!("Saved {saved} rows."),"rows":rows
+            }))
+            .into_response();
+        }
+        if !matches!(case.as_str(), "legacy" | "shared") {
+            assert_eq!(sent["recordIds"], json!(["first", "second"]));
+        }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
         if picked > 2 {
             return (
@@ -772,17 +840,16 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "quantity":3, "pickedQuantity":picked, "shortageQuantity":1,"refusedQuantity":1,
             "shortage":{"reason":"One copy is missing.","nextAction":"Review stock before packing."}
         });
-        if sent["detail"] == "legacy" {
+        if case == "legacy" {
             row.as_object_mut().unwrap().remove("orderReferences");
         }
-        if matches!(sent["detail"].as_str(), Some("all" | "luffy")) {
-            row["allocations"] = json!([
-                {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
-                {"externalOrderReference":"SHOP-32","packageNumber":1,"quantity":1}
-            ]);
-        }
+        row["allocations"] = json!([
+            {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
+            {"externalOrderReference":"SHOP-32","packageNumber":1,"quantity":1}
+        ]);
         return Json(json!({
-            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,
+            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,"revision":"version1",
+            "replacesSaved":case == "shared" && sent["replace"] != true,
             "status":"short","remainingQuantity":2-picked,
             "pickedQuantity":picked,"shortageQuantity":1, "nextAction":"Review the missing copy before packing.",
             "rows":[row]
@@ -8516,6 +8583,42 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
 }
 
 #[tokio::test]
+async fn sales_shows_only_current_inventory_holds_to_channel_viewers_without_hiding_orders() {
+    let pilot = Pilot::new().await;
+    for (path, session) in [("/account/sales", "merchant"), ("/account/purchases", "sync_hold")] {
+        let (status, _, html) = pilot.send(get(path, Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(!html.contains("TCGplayer inventory"), "{html}");
+    }
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/connections/sync/holds"));
+    let (_, _, html) = pilot.send(get("/account/sales", Some("sync_hold"))).await;
+    let visible = text(&html);
+    assert!(visible.contains("TCGplayer inventory All automatic TCGplayer inventory changes are paused."), "{visible}");
+    assert!(visible.contains("Sign in to TCGplayer. Automatic retries can take up to 6 hours"), "{visible}");
+    let (_, details) = html.split_once("<details").unwrap();
+    assert!(text(details).contains("3 more holds 2 listings on hold."), "{details}");
+    assert!(details.contains(r#"href="/account/listings""#), "{details}");
+    assert!(details.contains(r#"href="http://localhost:7753/account/channels/conn_active""#), "{details}");
+    assert!(visible.contains("Open order"), "{visible}");
+    let (_, _, html) = pilot.send(get("/account/sales", Some("sync_clear"))).await;
+    assert!(html.contains("Open order") && !html.contains("TCGplayer inventory"), "{html}");
+    let (status, _, html) = pilot.send(get("/account/sales", Some("sync_down"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Inventory status is unavailable") && html.contains("Open order"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/sales", Some("no_channel"))).await;
+    assert!(html.contains("Open order") && !html.contains("TCGplayer inventory"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/sales", Some("sync_slow"))).await;
+    assert!(html.contains("Inventory status is unavailable") && html.contains("Open order"), "{html}");
+    let (status, _, _) = pilot.send(get("/account/sales", Some("orders_down"))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let mut req = get("/account/purchases", Some("sync_hold"));
+    req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
+    let (_, _, body) = pilot.send(req).await;
+    let data = &serde_json::from_str::<Value>(&body).unwrap()["data"];
+    assert!(data.get("orders").is_some() && data.get("syncHolds").is_none() && data.get("syncUnavailable").is_none());
+}
+
+#[tokio::test]
 async fn a_sale_card_shows_the_sellers_payout_and_a_data_client_gets_the_list() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/sales", Some("merchant"))).await;
@@ -9235,11 +9338,11 @@ async fn pick_list_retries_only_temporary_catch_up_and_keeps_the_selection() {
 async fn pick_list_refusals_keep_the_form_and_show_the_recovery_action() {
     let pilot = Pilot::new().await;
     let uri = "/account/sales/shipments/pick-list";
-    let draft = "order=first&order=second&row=luffy&label=Luffy&missing=1&query=SHOP-32";
+    let draft = "order=first&row=luffy&label=Luffy&missing=1&query=SHOP-32&revision=version1&start=0";
     for (entry, message) in [
-        ("picked=3", "Review the quantities."),
-        ("picked=2&detail=stale", "Check the order."),
-        ("picked=2&detail=down", "Your counts are still here."),
+        ("order=second&picked=3", "Review the quantities."),
+        ("order=stale&picked=2", "Check the order."),
+        ("order=down&picked=2", "Your counts are still here."),
     ] {
         let body = format!("{draft}&{entry}");
         let (status, _, page) = pilot.send(post(uri, "shipper", &body, false)).await;
@@ -9250,7 +9353,8 @@ async fn pick_list_refusals_keep_the_form_and_show_the_recovery_action() {
                 && page.contains("SHOP-32")
                 && page.contains("Picked for Luffy")
                 && page.contains("Missing for Luffy")
-                && page.contains(r#"name="order" value="second""#),
+                && page.contains(r#"name="order" value="first""#)
+                && page.contains(r#"name="start" value="0""#),
             "{page}"
         );
         let (status, _, patch) = pilot.send(post(uri, "shipper", &body, true)).await;
@@ -9260,41 +9364,135 @@ async fn pick_list_refusals_keep_the_form_and_show_the_recovery_action() {
 }
 
 #[tokio::test]
-async fn pick_list_keeps_counts_through_search_pictures_and_disclosing_the_package_split() {
+async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_copy_goes() {
     let pilot = Pilot::new().await;
     let uri = "/account/sales/shipments/pick-list";
     let (status, _, html) = pilot.send(get(uri, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("SHOP-31") && html.contains("Start picking"), "{html}");
+    // Every saved list names its orders: two by name, then how many more, with the rest disclosed.
+    let saved = text(&html);
+    assert!(saved.contains("Orders SHOP-31 and SHOP-32") && saved.contains("Orders SHOP-41, SHOP-42 and 3 more"), "{saved}");
+    assert!(saved.contains("Show every order") && saved.contains("Order SHOP-45"), "{saved}");
+    assert_eq!(html.matches("Resume picking").count(), 2);
     let selected = "order=first&order=second";
-    let (status, _, _) = pilot.send(post(uri, "tracker", selected, false)).await;
+    let (status, _, view) = pilot.send(post(uri, "tracker", selected, false)).await;
     assert_eq!(status, StatusCode::OK, "read-only fulfillment users can preview picks");
+    assert!(view.contains("readonly") && !view.contains("name=\"revision\""));
+    let (status, _, _) = pilot.send(post(uri, "tracker", "order=first&revision=version1", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _, _) = pilot.send(post(uri, "seller", selected, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("<table") && html.contains("Show packages") && !html.contains("SHOP-31"), "{html}");
-    assert!(text(&html).contains("One copy is missing."));
-    let counted = format!("{selected}&row=luffy&picked=2&missing=1");
+    // Where each copy goes is always on the row, with no button to show it.
+    assert!(html.contains("<table") && text(&html).contains("Order SHOP-31 · Package 1 · Quantity: 2"), "{html}");
+    assert!(!html.contains("Show packages") && text(&html).contains("One copy is missing."));
+    assert!(html.contains(r#"name="revision" value="version1""#) && !html.contains(r#"name="replace""#));
+    assert!(html.contains(r#"id="picked-luffy""#) && html.contains(r#"id="missing-luffy""#), "{html}");
+    assert!(html.contains("Saving…") && !view.contains("Saving…"), "only editors save as they go");
+    // The form keeps its id through every patch, so a save queued behind another finds it.
+    let (before, _) = html.split_once(r#"name="start" value="0""#).unwrap();
+    let form = before.rsplit_once("<form").map(|(_, tag)| tag.split_once('>').unwrap().0).unwrap();
+    assert!(form.contains(" id=\"") && form.contains("data-patch"), "{form}");
+    let behind = format!("{selected}&row=luffy&picked=2&missing=1&revision=version0");
+    let (status, _, replaced) = pilot.send(post(uri, "shipper", &behind, true)).await;
+    // A real 409: the runtime drops a save queued behind the refused one.
+    assert_eq!(status, StatusCode::CONFLICT, "{replaced}");
+    assert!(replaced.contains("Counts changed on another device") && replaced.contains("2 left to pick"), "{replaced}");
+    assert!(replaced.contains(r#"name="revision" value="version1""#), "{replaced}");
+    assert!(replaced.contains("hold"), "every count goes back to the latest: {replaced}");
+    let (status, _, page) = pilot.send(post(uri, "shipper", &behind, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("Counts changed on another device"), "{page}");
+    // A count made before its item changed is refused as a conflict too, with the latest counts.
+    let moved = format!("{selected}&row=luffy&picked=2&missing=1&revision=moved");
+    let (status, _, page) = pilot.send(post(uri, "shipper", &moved, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("An item on this list changed") && page.contains(r#"value="version1""#), "{page}");
+    assert!(page.contains("hold"), "{page}");
+    let counted = format!("{selected}&row=luffy&picked=2&missing=1&revision=version1");
     let (_, _, filtered) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here"), false)).await;
-    assert!(filtered.contains("No items match") && filtered.contains(r#"name="picked" value="2""#), "{filtered}");
-    let (_, _, pictures) =
-        pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650&detail=luffy"), false)).await;
+    assert!(filtered.contains("No items match") && !filtered.contains(r#"name="picked""#), "{filtered}");
+    let (_, _, pictures) = pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650"), false)).await;
     assert!(
         pictures.contains(r#"alt="""#)
             && pictures.contains("SHOP-31")
             && pictures.contains("SHOP-32")
-            && pictures.contains("Done, 1 missing"),
+            && pictures.contains("Done, 1 missing")
+            && text(&pictures).contains("2 of 3 picked"),
         "{pictures}"
     );
+    // The paper list: every row by shelf with a box to tick, and no fields however long it is.
     let (_, _, print) = pilot.send(post(uri, "shipper", &format!("{counted}&query=not-here&detail=all"), true)).await;
     assert!(print.contains("Print pick list") && print.contains("SHOP-32") && print.contains("English"), "{print}");
-    assert!(print.contains("Quantity: 2") && print.contains("not-here"));
+    assert!(print.contains("Quantity: 2") && print.contains("not-here") && print.contains(r#"scope="colgroup""#));
+    assert!(text(&print).contains("Main · A-02") && !print.contains(r#"name="picked""#), "{print}");
     let (_, _, by_order) = pilot.send(post(uri, "shipper", &format!("{counted}&query=SHOP-32"), false)).await;
-    let (status, _, legacy) = pilot.send(post(uri, "shipper", &format!("{counted}&detail=legacy"), false)).await;
+    let (status, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(legacy.contains("Monkey D. Luffy"), "{legacy}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
+    // A save keeps the rows of the search and view last asked for: what is still being typed or
+    // chosen changes them only when the picker asks for it (Update list).
+    let typing = format!("{counted}&query=not-here&view=pictures&applied_query=&applied_view=table&applied=1");
+    let (_, _, kept) = pilot.send(post(uri, "shipper", &typing, false)).await;
+    assert!(kept.contains(r#"name="picked""#) && kept.contains("<table") && !kept.contains("No items match"), "{kept}");
+    assert!(kept.contains(r#"value="not-here""#) && kept.contains(r#"name="applied_query" value="""#), "{kept}");
+    let (_, _, asked) = pilot.send(post(uri, "shipper", &format!("{typing}&apply=1"), false)).await;
+    assert!(asked.contains("No items match") && asked.contains(r#"name="applied_query" value="not-here""#), "{asked}");
+    assert!(asked.contains(r#"name="applied_view" value="pictures""#), "{asked}");
+}
+
+#[tokio::test]
+async fn pick_list_replaces_another_saved_list_only_after_saying_so() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/pick-list";
+    let selected = "order=first&order=shared";
+    let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("Some of these orders are in another saved pick list."), "{html}");
+    assert!(html.contains("Resume the saved list instead") && html.contains(r#"name="replace" value="1""#));
+    let (_, _, view) = pilot.send(post(uri, "tracker", selected, false)).await;
+    assert!(!view.contains("another saved pick list") && !view.contains(r#"name="replace""#), "{view}");
+    // A page drawn without the notice cannot take the orders: the latest list says so, as a 409.
+    let unannounced = format!("{selected}&row=luffy&picked=1&missing=1&revision=version1");
+    let (status, _, page) = pilot.send(post(uri, "shipper", &unannounced, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains(r#"name="replace" value="1""#) && page.contains("another saved pick list"), "{page}");
+    let (status, _, saved) = pilot.send(post(uri, "shipper", &format!("{unannounced}&replace=1"), true)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!saved.contains("another saved pick list") && saved.contains("1 left to pick"), "{saved}");
+}
+
+#[tokio::test]
+async fn the_largest_pick_list_draws_and_posts_one_page_of_rows_through_the_form_limit() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/pick-list";
+    let selected = "order=first&order=max";
+    let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(html.matches(r#"name="picked""#).count(), 100);
+    assert!(text(&html).contains("Items 1–100 of 50000") && html.contains("Next items") && !html.contains("Previous items"));
+    // What a browser without the script posts: every field the page drew, with each count changed.
+    let label = "Monkey D. Luffy (Alternate Art) - Romance Dawn Booster Pack Promotional Card";
+    let mut body = format!("{selected}&revision=version1&start=0&query=&view=table");
+    for i in 0..100 {
+        let sku = format!("9009876{i:05}");
+        let label =
+            percent_encoding::utf8_percent_encode(&format!("{label} · {sku}"), percent_encoding::NON_ALPHANUMERIC).to_string();
+        body.push_str(&format!("&row={i:064x}&label={label}&picked=1&missing=0"));
+    }
+    assert!(body.len() < 2 * 1024 * 1024 / 20, "one page posts well under the form limit: {}", body.len());
+    let (status, _, saved) = pilot.send(post(uri, "shipper", &body, true)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(saved.contains("Saved 100 rows."), "only the page's rows go to the API");
+    let (_, _, last) = pilot.send(post(uri, "shipper", &format!("{selected}&start=0&turn=49900"), false)).await;
+    assert!(
+        text(&last).contains("Items 49901–50000 of 50000") && last.contains("Previous items") && !last.contains("Next items")
+    );
+    let (_, _, beyond) = pilot.send(post(uri, "shipper", &format!("{selected}&start=99999"), false)).await;
+    assert!(text(&beyond).contains("Items 49901–50000 of 50000"), "a page past the end shows the last");
 }
 
 #[tokio::test]

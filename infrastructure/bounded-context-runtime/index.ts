@@ -1,6 +1,10 @@
 export * from "./api-mounts";
 export * from "./inline-apply";
-export { createProjectionAwarePool, runInProjectionDbContext } from "./projection-transactions";
+export {
+  createProjectionAwarePool,
+  runInProjectionDbContext,
+  withProjectionTransaction,
+} from "./projection-transactions";
 export {
   bootstrapContextDatabase,
   composeModuleSchemaSql,

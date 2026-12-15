@@ -4,7 +4,14 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelPackagePlanPorts } from "../api/package-plan-ports";
-import type { ChannelPickPorts, PickBlock, PickProduct, PickSelection, ReadyPickOrder } from "../api/pick-contract";
+import type {
+  ChannelPickPorts,
+  PickBlock,
+  PickCount,
+  PickProduct,
+  PickSelection,
+  ReadyPickOrder,
+} from "../api/pick-contract";
 import { t } from "../ui/localization/translator";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
@@ -313,12 +320,12 @@ export function createChannelPickReader(db: PgQueryable, store: Store, ports: Po
   }
   return {
     listReady: (access: Access, cursor?: string) => readyQueue(db, ports, access, cursor),
-    async select(access: Access, input: PickSelection) {
+    async select(access: Access, input: PickSelection, saved: readonly PickCount[] = [], exact = false) {
       const resolved = await read(access, input.recordIds);
       if (!resolved) return null;
       const { orders } = resolved;
       if (orders.length !== input.recordIds.length) return { error: "selection_unavailable" } as const;
-      return consolidatePicks(orders, input.counts ?? [], input.detail) ?? ({ error: "invalid_counts" } as const);
+      return consolidatePicks(orders, input.counts ?? [], saved, exact) ?? ({ error: "invalid_counts" } as const);
     },
   };
 }

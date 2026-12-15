@@ -623,6 +623,25 @@
       }
     },
     {
+      "id": "fulfillment.channel-pick-session",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-route.ts:POST /session"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the saved pick list with its counts, shortages and the revision the next save must name."
+      },
+      "proof": {
+        "authoritativeResponse": "The route appends the counts to the selected orders' private pick-session streams, rechecking each stream and record version in one transaction, and returns the list rebuilt from those committed counts with the new revision. A save naming an older revision is refused with progress_changed so another device's counts are never replaced.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/picks.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/records.db.test.ts"
+        ]
+      }
+    },
+    {
       "id": "fulfillment.channel-postage-review",
       "owner": "fulfillment",
       "risk": "important",

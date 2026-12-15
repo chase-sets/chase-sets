@@ -5,6 +5,7 @@ import { buildChannelObservationHandlers } from "../integrations/observations";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelPickPorts } from "./pick-contract";
+import { createPickSession } from "./pick-session";
 import {
   createChannelPickReader,
   readReadyChannelRecords,
@@ -61,8 +62,9 @@ export function createChannelFulfillmentRuntime(
     ports,
   );
   const provider = ports?.postageLabelProvider;
+  const reader = createChannelPickReader(pool, store, ports ?? {});
   return {
-    picks: createChannelPickReader(pool, store, ports ?? {}),
+    picks: { ...reader, session: createPickSession(pool, store, reader) },
     postage: createChannelPostage({
       store,
       records: async (access, recordIds) =>

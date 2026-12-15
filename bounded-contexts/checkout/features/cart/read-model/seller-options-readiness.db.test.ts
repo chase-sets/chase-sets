@@ -2440,7 +2440,9 @@ describeDb("seller-options revision rebuild from source history", () => {
     await expect(
       run("bootstrap", {
         ...group,
-        reset: (context) => withPgTransaction(databases.checkout, (db) => group.reset(context, { db })),
+        reset: function commitResetIndependently(context) {
+          return withPgTransaction(databases.checkout, (db) => group.reset(context, { db }));
+        },
         subscriptionRunners: group.subscriptionRunners.map((runner) =>
           runner !== lastRunner
             ? runner
