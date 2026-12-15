@@ -245,7 +245,8 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
       );
       if (!remaining.rows.length) {
         status = !pageGap && checked === total ? "sampled" : "gaps";
-        await db.query("DELETE FROM channel_order_history_members WHERE connection_id=$1 AND scan_id<>$2", key);
+        if (!pageGap)
+          await db.query("DELETE FROM channel_order_history_members WHERE connection_id=$1 AND scan_id<>$2", key);
         // An empty work queue says nothing about orders omitted by a moving window.
         total = null;
         delay = 3_600_000;

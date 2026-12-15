@@ -144,7 +144,11 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
             const origins = connectorHostRegistry.filter((host) => host.optional).map((host) => host.origin + "/*");
             if (origins.length !== 3) throw new Error("connector-order-origins-refused");
             const source = (name: string) => readFileSync(resolve(import.meta.dirname, "src", name), "utf8");
-            this.emitFile({ type: "asset", fileName: "order-access.html", source: source("order-access.html") });
+            this.emitFile({
+              type: "asset",
+              fileName: "order-access.html",
+              source: source("order-access.html").replace("{{platformOrigin}}", input.platformOrigin),
+            });
             this.emitFile({
               type: "asset",
               fileName: "order-access.js",

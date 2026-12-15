@@ -493,6 +493,32 @@ describe("Discovery category host admission", () => {
     expect(calls).toEqual([acquire]);
   });
 
+  it("admits a recovery step like a pass, and offers none when the host has none", async () => {
+    expect(
+      admittedHostPort(
+        socket(async () => {}),
+        createHostAdmission(leases().port, "worker-a"),
+      ).recover,
+    ).toBe(undefined);
+    const step = { kind: "recovery", ownerId: "o", fencingToken: 1n, step: "reset" } as const;
+    let recovered = 0;
+    const recovering = (acquire: () => boolean) =>
+      admittedHostPort(
+        {
+          ...(socket(async () => {}) as object),
+          recover: async () => {
+            recovered++;
+            return step;
+          },
+        } as never,
+        createHostAdmission(leases({ acquire }).port, "worker-a"),
+      );
+    await expect(recovering(() => false).recover!("fp", live())).resolves.toEqual({ kind: "contended" });
+    expect(recovered).toBe(0);
+    await expect(recovering(() => true).recover!("fp", live())).resolves.toEqual(step);
+    expect(recovered).toBe(1);
+  });
+
   it("gives a waiting pass for the host's other projection the next turn instead of contention", async () => {
     const { calls, port } = leases();
     const admission = createHostAdmission(port, "worker-a");
