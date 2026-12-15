@@ -530,7 +530,9 @@ export function createEasyPostPostageLabelProvider(
       });
       const body = (await response.json().catch(() => null)) as EasyPostShipment | null;
       if (response.ok && body?.postage_label) return mapBoughtShipment(body, providerMode);
-      // EasyPost never buys one shipment twice; for one already bought, its label is the answer.
+      // EasyPost never buys one shipment twice: its Errors Guide documents SHIPMENT.POSTAGE.EXISTS
+      // for a shipment already bought and SHIPMENT.PURCHASE.IN_PROGRESS for one being bought. For
+      // one already bought, its label is the answer; anything else stays unknown to the caller.
       if (easyPostErrorCode(body) === "SHIPMENT.POSTAGE.EXISTS") {
         const bought = await easyPostRequest<EasyPostShipment>(path, { method: "GET" });
         if (bought.postage_label) return mapBoughtShipment(bought, providerMode);

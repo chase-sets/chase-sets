@@ -424,6 +424,8 @@
     "buying": "Buying labels. Keep this page open, or press Continue.",
     "continue": "Continue",
     "check": "Check label",
+    "support": "Still not confirmed? Email support about order {reference}",
+    "mail_subject": "Label purchase not confirmed for order {reference}",
     "state_waiting": "Waiting",
     "state_buying": "Buying",
     "state_bought": "Bought",

@@ -592,6 +592,7 @@ describe("seller batch postage", () => {
     ["USD 3.005", { productAmount: "3.005", currencyCode: "USD" }, "parcel", "its value could not be verified."],
     ["USD 3", { productAmount: "3", currencyCode: "USD" }, "letter", null],
     ["no currency", { productAmount: "3.00", currencyCode: "" }, "parcel", "its value could not be verified."],
+    ["no amount", { productAmount: undefined, currencyCode: "USD" }, "parcel", "its value could not be verified."],
   ] as const)("ships %s untracked only below a verified USD 50.00", async (_name, value, mailpiece, note) => {
     const { accept, postage } = setup();
     const id = await accept("letter", value);

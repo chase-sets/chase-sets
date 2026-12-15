@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{ApiError, Method},
-    app::{FULFILLMENT_MANAGE, Shared, read_failed, url},
+    app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed, url},
     auth::{Shipper, Viewer},
     picks::Ready,
     text::Pilot,
@@ -351,12 +351,13 @@ fn answer(
 
 fn show(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen) -> HtmlResult {
     let t: Pilot = req.t();
+    let support = viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE);
     if let Some(script) = req.action() {
-        return script.patch(html! { <PostagePage t={t} input={input} screen={screen} /> });
+        return script.patch(html! { <PostagePage t={t} input={input} screen={screen} support={support} /> });
     }
     req.page(html! {
         <Layout req={req} viewer={Some(viewer)} title={t.postage_title()} head="">
-            <PostagePage t={t} input={input} screen={screen} />
+            <PostagePage t={t} input={input} screen={screen} support={support} />
         </Layout>
     })
 }
