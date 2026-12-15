@@ -226,6 +226,7 @@ describe("account policy controls", () => {
     const path = policy + "/shipping-terms";
     const terms = { ruleIndex: 0, threshold: "5.00", enabled: true };
     const levels = Array.from({ length: 40 }, (_, index) => ({
+      orderId: `ord_${index}`,
       subtotal: index < 20 ? 499 : 500,
       netCents: index < 20 ? -13 : 74,
       allocations: [{ sku: "not-in-response", netCents: 0 }],
@@ -246,7 +247,7 @@ describe("account policy controls", () => {
     expect(unsure.shippingTerms[0]).not.toHaveProperty("suggestedThreshold");
     const many = Array.from({ length: 400 }, (_, index) => {
       const subtotal = 150 + Math.round((index * 1_350) / 399);
-      return { subtotal, netCents: subtotal < 500 ? -13 : 74, allocations: [] };
+      return { orderId: `ord_many_${index}`, subtotal, netCents: subtotal < 500 ? -13 : 74, allocations: [] };
     });
     spy.mockImplementationOnce(async () => () => ({ eligibleOrders: 410, observations: many, samples }));
     const blank = await (await api.request(policy)).json();
