@@ -37,6 +37,22 @@ describe("postgres event store", () => {
     expect(client.calls).toHaveLength(1);
   });
 
+  it("reads the gap-safe horizon and page on the supplied client without keeping the exclusive fence", async () => {
+    const { pool, calls } = createReadPool();
+    const client = createReadPool({ safeHeadGlobalPosition: "17" });
+    const store = createPostgresEventStore({ pool });
+    await expect(store.readAll({ limit: 7 }, { query: client.pool.query, release: vi.fn() })).resolves.toEqual([]);
+    expect(calls).toEqual([]);
+    expect(client.calls.map(({ sql }) => sql)).toEqual([
+      "SAVEPOINT read_all_horizon",
+      expect.stringContaining("pg_advisory_xact_lock("),
+      "ROLLBACK TO SAVEPOINT read_all_horizon",
+      "RELEASE SAVEPOINT read_all_horizon",
+      expect.stringContaining("events.global_position"),
+    ]);
+    expect(client.calls[4].params).toEqual(["0", "17", 7]);
+  });
+
   it("defaults readStream and readAll to the documented read page size", async () => {
     const { pool, calls } = createReadPool();
     const store = createPostgresEventStore({ pool });

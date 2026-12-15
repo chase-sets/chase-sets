@@ -7,7 +7,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { CommercialTermsResolver } from "../../../api";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
@@ -45,10 +45,12 @@ const terms: CommercialTermsResolver = {
 describeDb("issue-7169-c4-draft-receipt PostgreSQL", () => {
   let pools: ReturnType<typeof createMultiContextTestPools<"marketplace">>;
   let pool: PgTransactionalPool;
+  let marketplaceUrl: string;
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(adminUrl!, ["marketplace"], "marketplace_c4_receipt");
     await ensureMultiContextTestDatabases(adminUrl!, urls);
     pools = createMultiContextTestPools(urls);
+    marketplaceUrl = urls.marketplace;
     pool = pools.marketplace;
   });
   beforeEach(async () => {
@@ -102,6 +104,15 @@ describeDb("issue-7169-c4-draft-receipt PostgreSQL", () => {
       },
     };
   }
+
+  it("creates and replays a draft with only the receipt connection available", async ({ onTestFinished }) => {
+    const single = createPgPool(marketplaceUrl, { max: 1, connectionTimeoutMillis: 3000 });
+    onTestFinished(() => closeMultiContextTestPools({ marketplace: single }));
+    const consumer = services(single).inventoryDraftListingConsumer;
+    const receipt = await consumer.accept(draftMessage(), draftContext);
+    expect(await consumer.accept(draftMessage(), draftContext)).toEqual(receipt);
+    expect(await counts()).toMatchObject({ drafts: 1, receipts: 1, facts: 2 });
+  });
 
   it("coalesces concurrent independent connections and day-after delivery into exactly one receipt and draft", async () => {
     const consumer = services(pool).inventoryDraftListingConsumer;

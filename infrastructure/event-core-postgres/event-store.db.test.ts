@@ -1194,6 +1194,23 @@ describeDb("postgres event store real database integration", () => {
     ]);
   });
 
+  it("releases the gap-safe head fence before the caller appends or commits", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool, createEventId });
+    const writer = await schema.pool.connect();
+    try {
+      await withPgTransaction(schema.pool, async (reader) => {
+        expect(await store.readAll({ limit: 1 }, reader)).toEqual([]);
+        const result = await writer.query<{ acquired: boolean }>(
+          "SELECT pg_try_advisory_xact_lock_shared($1::bigint) AS acquired",
+          [EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY],
+        );
+        expect(result.rows[0]?.acquired).toBe(true);
+      });
+    } finally {
+      writer.release();
+    }
+  });
+
   it("does not let a catch-up checkpoint skip a lower in-flight global position", async () => {
     const store = createPostgresEventStore({ pool: schema.pool, createEventId });
     const lowPositionClient = await beginUncommittedAppendWithSharedFence(schema.pool, {

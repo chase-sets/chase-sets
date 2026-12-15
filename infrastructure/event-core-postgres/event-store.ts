@@ -171,6 +171,8 @@ export type PostgresEventStoreConfig = Readonly<{
 }>;
 
 export interface PostgresEventStore extends EventStore {
+  /** Supply the open transaction for a pre-append read; never upgrade a held shared append fence. */
+  readAll: (input?: ReadAllInput, transaction?: PgPoolClient) => Promise<readonly StoredEvent[]>;
   withOwnerPredicateWrite?<T>(work: (client: PgPoolClient) => Promise<T>): Promise<T>;
   appendToStreamInTransaction(client: PgQueryable, input: AppendToStreamInput): Promise<readonly StoredEvent[]>;
   /**
@@ -598,7 +600,7 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
 
     readStream: (input) => readStream(pool, input),
 
-    readAll: async (input?: ReadAllInput) => {
+    readAll: async (input?: ReadAllInput, transaction?: PgPoolClient) => {
       const atOrBeforeGlobalPosition =
         input?.atOrBeforeGlobalPosition === undefined ? undefined : parseGlobalPosition(input.atOrBeforeGlobalPosition);
       const afterGlobalPosition = input?.afterGlobalPosition ?? ZERO_GLOBAL_POSITION;
@@ -615,7 +617,14 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
         async () => {
           let safeHeadGlobalPosition: GlobalPosition;
           try {
-            safeHeadGlobalPosition = await readGapSafeEventStoreHead(pool, eventsTable);
+            // The horizon is a value, not a lock we need for the page. Roll back
+            // only its savepoint so other appends can proceed before our COMMIT.
+            if (transaction) await transaction.query("SAVEPOINT read_all_horizon");
+            safeHeadGlobalPosition = await readGapSafeEventStoreHead(transaction ?? pool, eventsTable);
+            if (transaction) {
+              await transaction.query("ROLLBACK TO SAVEPOINT read_all_horizon");
+              await transaction.query("RELEASE SAVEPOINT read_all_horizon");
+            }
           } catch (error) {
             throw normalizeEventStoreError(error, "Failed to read the gap-safe Event Store head.");
           }
@@ -630,7 +639,7 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
           }
 
           try {
-            const result = await pool.query<DbEventRow>(
+            const result = await (transaction ?? pool).query<DbEventRow>(
               buildReadAllSql(eventsTable, input),
               buildReadAllParams({
                 afterGlobalPosition,
@@ -665,7 +674,7 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
  * horizon. `schema.sql` enforces that storage invariant.
  */
 export async function readGapSafeEventStoreHead(
-  pool: PgTransactionalPool,
+  pool: PgTransactionalPool | PgPoolClient,
   eventsTableName = DEFAULT_EVENTS_TABLE,
 ): Promise<GlobalPosition> {
   const eventsTable = assertSqlIdentifier(eventsTableName);

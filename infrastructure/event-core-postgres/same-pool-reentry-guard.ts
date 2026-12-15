@@ -43,8 +43,6 @@ export type SamePoolReentryAllowance = Readonly<{
 }>;
 
 const reentryIssue = "https://github.com/chase-sets/chase-sets/issues/12536";
-const listingRuntime = "bounded-contexts/marketplace/features/listings/api/runtime.ts";
-const draftConsumer = "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer.ts";
 const catalogSync =
   "bounded-contexts/catalog/features/source-observations/api/source-observation-catalog-sync-run-runtime.ts";
 const durableJobs = "infrastructure/platform-runtime/durable-job-store.ts";
@@ -67,19 +65,6 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       "Deliberate mutant: commit a Checkout reset independently so the rollback oracle observes the surviving rows.",
     issue: reentryIssue,
   },
-  ...[
-    { path: "bounded-contexts/marketplace/features/listing-evidence-policy/api/runtime.ts", function: "evaluate" },
-    { path: listingRuntime, function: "discoverInventoryListingIds" },
-  ].map((site) => ({
-    sites: [
-      { path: draftConsumer },
-      { path: listingRuntime, function: "createBatchDraftListingFromInventorySnapshot" },
-      site,
-    ],
-    reason:
-      "Known production reentry: inventory draft delivery reads evidence policy and global listing history through the Marketplace pool (size 3).",
-    issue: reentryIssue,
-  })),
   ...[
     { path: catalogSync, function: "findReusableCatalogSyncRun" },
     { path: durableJobs, function: "enqueue" },
