@@ -550,6 +550,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
             "pick_support" => actor(&["fulfillment.view", "support.view","support.manage"]),
             "pick_support_view" => actor(&["fulfillment.view", "support.view"]),
+            "label_support" => actor(&["fulfillment.view", "fulfillment.manage", "support.view", "support.manage"]),
             // A seller who may see the shipments but not pack them.
             "tracker" => actor(&["fulfillment.view"]),
             // An account that may change its shipping addresses (`watcher` may only read them).
@@ -25894,6 +25895,13 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     assert!(shown.contains("The rate changed for 1 package, so it was not bought. Review the new total."), "{shown}");
     assert!(problems.contains(r#"name="step" value="check""#) && problems.contains(&format!(r#"name="record" value="{a}""#)));
     assert!(shown.contains("Review 1 more label") && !shown.contains("Keep this page open"), "a finished batch stops");
+    // Checking never ends by itself, so a seller who may contact support can always ask about it.
+    assert!(!problems.contains("mailto:"), "no support draft without support access: {problems}");
+    let (_, _, helped) = pilot.send(post(uri, "label_support", &confirm('c'), false)).await;
+    let draft = "mailto:support@chasesets.com?subject=Label%20purchase%20not%20confirmed%20for%20order%20SHOP-51";
+    assert!(helped.contains(draft), "{helped}");
+    assert!(text(&helped).contains("Still not confirmed? Email support about order SHOP-51"), "{helped}");
+    assert_eq!(helped.matches("mailto:").count(), 1, "only the package being checked: {helped}");
 
     let check = format!("{}&record={a}", confirm('c').replace("step=buy", "step=check"));
     let (_, _, checked) = pilot.send(post(uri, "shipper", &check, true)).await;

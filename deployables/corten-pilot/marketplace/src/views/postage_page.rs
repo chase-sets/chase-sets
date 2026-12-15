@@ -59,7 +59,7 @@ fn recovery(t: Pilot, reason: &str, action: &str) -> String {
 }
 
 #[component(css, js)]
-pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen) -> impl Patch {
+pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, support: bool) -> impl Patch {
     html! {
         <section id={PostagePageId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.postage_back()}</a></div>
@@ -67,7 +67,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen) ->
             match screen {
                 Screen::Choose(choice,can_buy) => { <Choose t={t} input={input} choice={choice} can_buy={*can_buy} /> }
                 Screen::Review(preview,notice) => { <Review t={t} preview={preview} notice={notice.as_deref()} /> }
-                Screen::Progress(batch) => { <Track t={t} batch={batch} /> }
+                Screen::Progress(batch) => { <Track t={t} batch={batch} support={support} /> }
                 Screen::Unconfirmed => {
                     <div role="alert" class={Warning}><p>{t.postage_unconfirmed()}</p></div>
                     if !input.batch.is_empty() {
@@ -246,7 +246,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
 }
 
 #[component(css = PostagePage, js = PostagePage)]
-fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
+fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
     let f = PostageInput::FIELDS;
     let (attention, bought): (Vec<&BatchPackage>, Vec<&BatchPackage>) =
         batch.packages.iter().filter(|package| package.state != "waiting").partition(|package| package.state != "bought");
@@ -317,6 +317,9 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
                                     {t.postage_check()}
                                 </button>
                             </form>
+                            if let Some(draft) = support.then(||help(t,&package.package.external_order_reference)).flatten() {
+                                <a href={&draft}>{t.postage_support(&package.package.external_order_reference)}</a>
+                            }
                         } else if let Some(action) = &package.next_action {
                             <p class={Muted}>{action}</p>
                         }
@@ -358,6 +361,11 @@ fn Track<'a>(t: Pilot, batch: &'a Batch) -> impl Render {
             <a href={url::Postage{batch:None}}>{t.postage_start_over()}</a>
         </div>
     }
+}
+
+/// A draft email to support about a label that stays unconfirmed: checking never ends by itself.
+fn help(t: Pilot, reference: &str) -> Option<String> {
+    super::pick_page::support_mailto(reference, &t.postage_mail_subject(reference).to_string())
 }
 
 fn state(t: Pilot, code: &str) -> String {
