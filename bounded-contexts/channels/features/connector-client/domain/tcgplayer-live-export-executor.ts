@@ -63,19 +63,22 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
   async function download(
     attempt: LiveExportAttempt,
     signal: AbortSignal,
+    execution: LiveExportExecution,
   ): Promise<Readonly<{ reason: "session-lost" | "download-unproven" }> | Readonly<{ bytes: Uint8Array }>> {
     const { limits, bounds } = attempt.payload;
     let response: Response;
     try {
-      response = await ports.request(
-        new Request(url, {
-          method: authority.method,
-          credentials: authority.credentials,
-          redirect: authority.redirect,
-          // Custody: the export plaintext stays in worker memory, never in the browser HTTP cache.
-          cache: "no-store",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(bounds.fetchTimeoutMs)]),
-        }),
+      response = await execution.download(() =>
+        ports.request(
+          new Request(url, {
+            method: authority.method,
+            credentials: authority.credentials,
+            redirect: authority.redirect,
+            // Custody: the export plaintext stays in worker memory, never in the browser HTTP cache.
+            cache: "no-store",
+            signal: AbortSignal.any([signal, AbortSignal.timeout(bounds.fetchTimeoutMs)]),
+          }),
+        ),
       );
     } catch {
       return { reason: "download-unproven" };
@@ -266,7 +269,7 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
       const { payload } = attempt;
       const budget = AbortSignal.any([signal, AbortSignal.timeout(payload.bounds.budgetMs)]);
       await execution.guard();
-      const fetched = await download(attempt, budget);
+      const fetched = await download(attempt, budget, execution);
       if (!("bytes" in fetched)) return unknown(attempt, fetched.reason);
       const downloadedAt = new Date(ports.clock.now()).toISOString();
       const byteLength = fetched.bytes.byteLength;

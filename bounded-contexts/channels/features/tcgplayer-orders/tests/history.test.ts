@@ -132,7 +132,7 @@ describe("paired history reads", () => {
       const coordinator = createConnectorOperationCoordinator({
         ...f.ports,
         historyAccess: async () => "granted",
-        wait: async () => {},
+        wait: async (ms) => f.setNow(f.now() + ms),
         request: async (req) =>
           req.url.endsWith("/claim")
             ? Response.json(
@@ -154,10 +154,11 @@ describe("paired history reads", () => {
     const f = await coordinatorFixture();
     let access: "required" | "granted" = "required";
     const requests: Request[] = [];
+    const wait = vi.fn(async (ms: number) => f.setNow(f.now() + ms));
     const coordinator = createConnectorOperationCoordinator({
       ...f.ports,
       historyAccess: async () => access,
-      wait: async () => {},
+      wait,
       request: async (request) => {
         requests.push(request);
         if (request.url.endsWith("/claim")) {
@@ -186,6 +187,7 @@ describe("paired history reads", () => {
     access = "granted";
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
     expect(requests).toHaveLength(6);
+    expect(wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
     const last = requests[5]!;
     expect(last.url).toMatch(/\/ingest$/);
     const body = await last.json();
@@ -203,8 +205,7 @@ describe("paired history reads", () => {
         ? Response.json({ seller: { sellerKey: "private marker" } })
         : Response.json(next),
     );
-    const wait = vi.fn(async () => {});
-    return { request, wait, now: () => 0, permitted: async () => true };
+    return { request, now: () => 0, permitted: async () => true };
   }
   it("caches only for this scan, excludes buyer fields from signatures and distinguishes a missing detail from an outage", async () => {
     const summary = {
@@ -224,7 +225,7 @@ describe("paired history reads", () => {
     await readHistory(work, "connection", ports, cache);
     expect(ports.request).toHaveBeenCalledTimes(3);
     await readHistory({ ...work, scanId: crypto.randomUUID() }, "connection", ports, cache);
-    expect(ports.wait).toHaveBeenCalledTimes(2);
+    expect(ports.request.mock.calls.filter(([request]) => request.url.includes("auth-detail"))).toHaveLength(2);
     for (const status of [404, 429, 500, 503, 0]) {
       const failing = fixture(detail);
       failing.request.mockImplementation(async (req) => {
@@ -237,12 +238,11 @@ describe("paired history reads", () => {
       });
     }
   });
-  it("only sends the seller key to the browser's list read, spaces the reads, strips addresses and sends no platform bearer", async () => {
+  it("only sends the seller key to the browser's list read, strips addresses and sends no platform bearer", async () => {
     const ports = fixture({ orders: [{ ...detail }], totalOrders: 1 });
     const page = await readHistory(work, "connection", ports);
     expect(page).toMatchObject({ kind: "page", references: ["SHOP-101"], total: 1 });
     expect(JSON.stringify(page)).not.toContain("private marker");
-    expect(ports.wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
     const search = ports.request.mock.calls[1]![0];
     expect(search.method).toBe("POST");
     expect(await search.json()).toMatchObject({

@@ -24,6 +24,43 @@ const previousStores = ["raw-exports", "operation-attempts", "reservations"] as 
 export const connectorStores = [...previousStores, "replay-receipts"] as const;
 export const receiptLimit = 160_000;
 
+// Timing metadata has no replay authority. Keep it independent of journal
+// schema upgrades and commit each debit before the provider effect can start.
+export async function changeProviderBudget<T>(
+  indexedDB: IDBFactory,
+  connectionId: string,
+  change: (previous: unknown) => { next?: unknown; result: T },
+): Promise<T> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open("connector-provider-timing", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("budgets");
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction("budgets", "readwrite", { durability: "strict" });
+      const store = tx.objectStore("budgets");
+      const read = store.get(connectionId);
+      let value: T;
+      tx.oncomplete = () => resolve(value);
+      tx.onabort = () => reject(tx.error ?? new Error("provider-budget-unavailable"));
+      read.onsuccess = () => {
+        try {
+          const { next, result } = change(read.result);
+          if (next) store.put(next, connectionId);
+          value = result;
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export function openConnectorDatabase(indexedDB: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(connectorDatabaseName, connectorDatabaseVersion);

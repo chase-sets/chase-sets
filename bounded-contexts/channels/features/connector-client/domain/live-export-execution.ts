@@ -11,6 +11,7 @@ type Ports = Readonly<{
   current(): LiveExportAttempt;
   save(handoff: LiveExportHandoff): Promise<void>;
   fence(): Promise<boolean>;
+  download(read: () => Promise<Response>): Promise<Response>;
   post(body: string, signal: AbortSignal): Promise<Response>;
   now(): number;
   signal: AbortSignal;
@@ -30,6 +31,11 @@ export function createLiveExportExecution(ports: Ports) {
     return member;
   };
   return {
+    download: (read: () => Promise<Response>) =>
+      ports.download(async () => {
+        await guard();
+        return read();
+      }),
     guard: async (): Promise<void> => {
       await guard();
     },

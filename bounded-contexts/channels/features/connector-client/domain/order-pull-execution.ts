@@ -24,6 +24,7 @@ type Ports = Readonly<{
   save(handoff: OrderPullHandoff): Promise<void>;
   fence(): Promise<boolean>;
   recoverRead<T>(read: () => Promise<T>): Promise<T>;
+  provider<T>(read: () => Promise<T>): Promise<T>;
   recoveryReservedAt?: string;
   now(): number;
   signal: AbortSignal;
@@ -191,13 +192,18 @@ export function createOrderPullExecution(ports: Ports) {
         const handoff = member.handoff;
         if (!handoff) refuse();
         await check(handoff.authority.providerCallTimeoutMs + handoff.authority.reportTimeoutMs);
-        const providerRead = async () => {
-          await consume("providerCalls");
-          const signal = AbortSignal.any([ports.signal, AbortSignal.timeout(handoff.authority.providerCallTimeoutMs)]);
-          const result = await read(signal);
-          if (signal.aborted) throw new OperationProtocolError("stale-fence");
-          return result;
-        };
+        const providerRead = () =>
+          ports.provider(async () => {
+            await check(handoff.authority.providerCallTimeoutMs + handoff.authority.reportTimeoutMs);
+            await consume("providerCalls");
+            const signal = AbortSignal.any([
+              ports.signal,
+              AbortSignal.timeout(handoff.authority.providerCallTimeoutMs),
+            ]);
+            const result = await read(signal);
+            if (signal.aborted) throw new OperationProtocolError("stale-fence");
+            return result;
+          });
         const result =
           member.state === "outcome-unknown" ? await ports.recoverRead(providerRead) : await providerRead();
         await check(handoff.authority.reportTimeoutMs);
@@ -240,11 +246,13 @@ export function createOrderPullExecution(ports: Ports) {
         try {
           const observation =
             typeof observationOrReread === "function"
-              ? await ports.recoverRead(async () => {
-                  if (signal.aborted) throw new OperationProtocolError("stale-fence");
-                  await consume("providerCalls");
-                  return observationOrReread(signal);
-                })
+              ? await ports.recoverRead(() =>
+                  ports.provider(async () => {
+                    if (signal.aborted) throw new OperationProtocolError("stale-fence");
+                    await consume("providerCalls");
+                    return observationOrReread(signal);
+                  }),
+                )
               : observationOrReread;
           bytes = await reconstructFulfillmentPost(reference, selectedPost, observation);
         } catch (error) {
