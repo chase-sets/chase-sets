@@ -12,6 +12,7 @@ import {
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
   createProjectionDispatchRecovery,
+  createNativeProjectionDispatchRecovery,
   startProjectionDispatchPump,
   type ProjectionPort,
   type ProjectionDispatch,
@@ -144,6 +145,7 @@ function selectedProjection(
     run: vi.fn<ProjectionPort["run"]>(async () => applied(10n)),
     probe: vi.fn<ProjectionPort["probe"]>(async () => {}),
     attest: vi.fn<ProjectionPort["attest"]>(async () => fingerprint),
+    recover: vi.fn<NonNullable<ProjectionPort["recover"]>>(async () => ({ kind: "contended" as const })),
   };
   const publish = vi.fn(async () => true);
   const dispatch = createProjectionDispatch({
@@ -366,6 +368,137 @@ describe("delegated projection wakes", () => {
     await expect(recover(new AbortController().signal)).rejects.toThrow("belongs to another revision");
     expect(f.leases.released).toBe(1);
     expect(f.projection.resetCount()).toBe(0);
+  });
+  it("recovers natively in leased steps until completed, each with a fence above every earlier one", async () => {
+    const f = selectedProjection();
+    const step = (s: "reset" | "replayed" | "completed" | "current") => async () => ({
+      kind: "recovery" as const,
+      ownerId: "native-category-" + "a".repeat(32),
+      fencingToken: ++f.state.token,
+      step: s,
+    });
+    await expect(f.dispatch.recoverStep(new AbortController().signal)).rejects.toBeInstanceOf(
+      ProjectionDispatchBusyError,
+    );
+    f.port.recover
+      .mockImplementationOnce(step("reset"))
+      .mockImplementationOnce(step("replayed"))
+      .mockImplementationOnce(step("completed"));
+    const recover = createNativeProjectionDispatchRecovery(f.dispatch);
+    expect(await recover(new AbortController().signal)).toBe(true);
+    expect(f.port.recover).toHaveBeenCalledTimes(3);
+    expect(f.port.recover).toHaveBeenCalledWith(f.fingerprint, expect.anything());
+    expect(f.port.attest).toHaveBeenCalledTimes(3);
+    expect(f.port.run).not.toHaveBeenCalled();
+    // A pass afterwards needs a fence above the recovery's.
+    const recovered = f.state.token;
+    f.port.run.mockImplementationOnce(async () => ({ ...f.applied(10n), fencingToken: recovered }));
+    await expect(f.dispatch.pass()).rejects.toThrow("handback required");
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    f.port.recover.mockImplementationOnce(step("current"));
+    expect(await recover(new AbortController().signal)).toBe(true);
+    // A step that reuses a fence, or a host attesting another build, is refused.
+    f.port.recover.mockImplementationOnce(async () => ({
+      ...(await step("reset")()),
+      fencingToken: f.state.token - 1n,
+    }));
+    await expect(recover(new AbortController().signal)).rejects.toThrow("handback required");
+    f.port.attest.mockResolvedValueOnce("fingerprint v1 build=other\n");
+    const calls = f.port.recover.mock.calls.length;
+    await expect(recover(new AbortController().signal)).rejects.toThrow("handback required");
+    expect(f.port.recover).toHaveBeenCalledTimes(calls);
+  });
+  it("clears readiness on a native reset, records it once recovered, and fails a recovery that leaves the group unrecovered", async () => {
+    const f = selectedProjection();
+    const step = (s: "reset" | "replayed" | "completed" | "current") => async () => ({
+      kind: "recovery" as const,
+      ownerId: "native-category-" + "a".repeat(32),
+      fencingToken: ++f.state.token,
+      step: s,
+    });
+    const cleared: (readonly string[])[] = [];
+    const workSignalStore = {
+      ...f.store.store,
+      clearCheckpointReadiness: async (input: Readonly<{ checkpointKeys: readonly string[] }>) => {
+        cleared.push(input.checkpointKeys);
+        return input.checkpointKeys.length;
+      },
+    };
+    const recover = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore });
+    f.port.recover
+      .mockImplementationOnce(step("reset"))
+      .mockImplementationOnce(step("replayed"))
+      .mockImplementationOnce(step("completed"));
+    expect(await recover(new AbortController().signal)).toBe(true);
+    expect(cleared).toEqual([[f.binding.checkpointKey]]);
+    expect(f.store.readiness.map((r) => r.checkpointKey)).toEqual([f.binding.checkpointKey]);
+    // A host that reports the group recovered while it still needs recovery fails
+    // the call, so the pump backs off or falls back; readiness is not recorded.
+    // Any step that finds recovery due clears readiness, so a reset whose reply
+    // was lost cannot leave a stale position behind.
+    f.state.recovery = true;
+    f.port.recover.mockImplementationOnce(step("completed"));
+    await expect(recover(new AbortController().signal)).rejects.toThrow("left the group unrecovered");
+    expect(cleared).toHaveLength(2);
+    f.state.recovery = false;
+    f.state.rebuilding = 1;
+    f.port.recover.mockImplementationOnce(step("current"));
+    await expect(recover(new AbortController().signal)).rejects.toThrow("left the group unrecovered");
+    f.state.rebuilding = undefined;
+    expect(f.store.readiness).toHaveLength(1);
+    // A current group keeps its readiness; contention touches nothing.
+    expect(cleared).toHaveLength(2);
+    expect(await recover(new AbortController().signal)).toBe(false);
+    expect(cleared).toHaveLength(2);
+    // One reset per call (a second means the replay itself keeps failing), and
+    // readiness is cleared once per call.
+    f.port.recover.mockImplementationOnce(step("reset")).mockImplementationOnce(step("reset"));
+    await expect(recover(new AbortController().signal)).rejects.toThrow("reset twice");
+    expect(cleared).toHaveLength(3);
+    // A failed step clears readiness before the TypeScript fallback finishes the rebuild.
+    const fallback = vi.fn(async () => true);
+    const withFallback = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore, fallback });
+    f.port.recover.mockResolvedValueOnce({ kind: "failed" });
+    expect(await withFallback(new AbortController().signal)).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(cleared).toHaveLength(4);
+    // Readiness is best-effort: a failing store never fails the recovery.
+    workSignalStore.clearCheckpointReadiness = async () => {
+      throw new Error("store down");
+    };
+    workSignalStore.recordCheckpointReady = async () => {
+      throw new Error("store down");
+    };
+    f.port.recover.mockImplementationOnce(step("reset")).mockImplementationOnce(step("completed"));
+    expect(await recover(new AbortController().signal)).toBe(true);
+  });
+  it("reports native contention, and falls back to TypeScript only when a native step fails", async () => {
+    const f = selectedProjection();
+    const fallback = vi.fn(async () => true);
+    const onFallback = vi.fn();
+    const recover = createNativeProjectionDispatchRecovery(f.dispatch, { fallback, onFallback });
+    expect(await recover(new AbortController().signal)).toBe(false);
+    expect(fallback).not.toHaveBeenCalled();
+    f.port.recover.mockResolvedValueOnce({ kind: "failed" });
+    expect(await recover(new AbortController().signal)).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(onFallback).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("failed") }));
+    // Local admission pressure is not a failure: it never falls back.
+    let release!: () => void;
+    const held = f.dispatch.exclusive(() => new Promise<void>((resolve) => (release = resolve)));
+    await expect(recover(new AbortController().signal)).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+    release();
+    await held;
+    expect(fallback).toHaveBeenCalledTimes(1);
+    const { recover: _, ...noRecovery } = f.port;
+    const plain = createProjectionDispatch({
+      projectionGroups: [f.group],
+      binding: f.binding,
+      port: noRecovery,
+      publish: vi.fn(async () => true),
+      host: f.host,
+    });
+    expect(() => createNativeProjectionDispatchRecovery(plain)).toThrow("does not recover");
   });
   it("waits for the group lease and holds this worker's passes off while it recovers", async () => {
     const f = selectedProjection();

@@ -1,8 +1,9 @@
 //! Private Unix sockets, one per hosted projection: the category projection
 //! always, the search projection only when the worker configures its socket.
-//! One exact ASCII line followed by EOF per connection. Readiness is local
+//! One exact ASCII line followed by EOF per connection. The category socket
+//! also takes `category.recover`, one leased step of its reset and replay. Readiness is local
 //! admission after startup verification, not projection freshness.
-use chase_sets_discovery_category_runner::postgres::{self, Applied, Error};
+use chase_sets_discovery_category_runner::postgres::{self, Applied, Error, Recovered, Recovery};
 use chase_sets_discovery_search_runner::postgres as search;
 use chase_sets_projection_runner::Replay;
 use std::{
@@ -39,6 +40,7 @@ const BUILD: &str = match option_env!("CHASE_SETS_BUILD_ID") {
     None => "unversioned",
 };
 type Outcome = Result<Option<Applied>, Error>;
+type RecoveryOutcome = Result<Option<Recovered>, Error>;
 
 fn reply(result: Outcome) -> String {
     match result {
@@ -49,6 +51,74 @@ fn reply(result: Outcome) -> String {
         Ok(None) => "contended\n".into(),
         Err(_) => "failed\n".into(),
     }
+}
+
+/// One leased recovery step: `recovery <owner> <token> <step>`.
+fn recovery_reply(result: RecoveryOutcome) -> String {
+    let Ok(Some(Recovered {
+        owner_id,
+        fencing_token,
+        step,
+    })) = result
+    else {
+        return match result {
+            Ok(None) => "contended\n".into(),
+            _ => "failed\n".into(),
+        };
+    };
+    let step = match step {
+        Recovery::Current => "current".into(),
+        Recovery::Reset => "reset".into(),
+        Recovery::Replayed {
+            checkpoint,
+            processed,
+        } => format!("replayed {checkpoint} {processed}"),
+        Recovery::Completed { checkpoint } => format!("completed {checkpoint}"),
+    };
+    format!("recovery {owner_id} {fencing_token} {step}\n")
+}
+
+/// Control allows immediate reacquisition by the same owner. Never reuse it
+/// after an uncertain drain or an unconfirmed release.
+fn retires<T>(result: &Result<T, Error>) -> bool {
+    matches!(result, Err(Error::Drain | Error::Lease))
+}
+
+/// What a socket admits: its pass, or (category only) a leased recovery step.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Run,
+    Recover,
+}
+
+/// The work in flight; it settles to its reply and whether it retires the owner.
+enum Flight<F, G> {
+    Run(std::pin::Pin<Box<F>>),
+    Recover(std::pin::Pin<Box<G>>),
+}
+impl<F: Future<Output = Outcome>, G: Future<Output = RecoveryOutcome>> Flight<F, G> {
+    async fn settle(&mut self) -> (String, bool) {
+        match self {
+            Flight::Run(pass) => {
+                let result = pass.await;
+                let retire = retires(&result);
+                (reply(result), retire)
+            }
+            Flight::Recover(step) => {
+                let result = step.await;
+                let retire = retires(&result);
+                (recovery_reply(result), retire)
+            }
+        }
+    }
+}
+
+/// A socket's recovery verb and step, when it serves one.
+type Recover<H> = Option<(&'static str, H)>;
+
+/// For a socket that serves no recovery.
+fn no_recovery() -> Recover<fn() -> std::future::Ready<RecoveryOutcome>> {
+    None
 }
 
 /// What this host would run, against what: its build, the runner's replay
@@ -97,18 +167,26 @@ fn search_setting(aliases: bool) -> &'static str {
 async fn request(
     mut stream: UnixStream,
     verb: &'static str,
+    recover: Option<&'static str>,
     fingerprint: Arc<str>,
-) -> Option<UnixStream> {
+) -> Option<(UnixStream, Kind)> {
     let mut buf = Vec::new();
     // A pass runs only for a worker that expects exactly this host: the run frame
     // repeats the worker's expected fingerprint, so a host that replaced the one
-    // the worker attested refuses instead of running.
+    // the worker attested refuses instead of running. So does a recovery step.
     let run = format!("{verb} {fingerprint}");
+    let recovery = recover.map(|verb| format!("{verb} {fingerprint}"));
+    let longest = run.len().max(recovery.as_ref().map_or(0, String::len));
     // The extra byte rejects trailing input without waiting for an unbounded EOF.
-    let mut frame = (&mut stream).take(run.len() as u64 + 1);
+    let mut frame = (&mut stream).take(longest as u64 + 1);
     let read = timeout(IO_LIMIT, frame.read_to_end(&mut buf)).await;
-    if matches!(read, Ok(Ok(_))) && buf == run.as_bytes() {
-        return Some(stream);
+    if matches!(read, Ok(Ok(_))) {
+        if buf == run.as_bytes() {
+            return Some((stream, Kind::Run));
+        }
+        if recovery.is_some_and(|recovery| buf == recovery.as_bytes()) {
+            return Some((stream, Kind::Recover));
+        }
     }
     let response = match (read, buf.as_slice()) {
         (Ok(Ok(_)), b"live\n") => "live\n",
@@ -120,26 +198,34 @@ async fn request(
     None
 }
 
-fn respond(clients: &mut JoinSet<Option<UnixStream>>, stream: UnixStream, response: String) {
+type Admitted = Option<(UnixStream, Kind)>;
+
+fn respond(clients: &mut JoinSet<Admitted>, stream: UnixStream, response: String) {
     clients.spawn(async move {
         write(stream, response).await;
         None
     });
 }
 
-async fn serve<F: Future<Output = Outcome>>(
+#[allow(clippy::too_many_arguments)]
+async fn serve<F: Future<Output = Outcome>, G: Future<Output = RecoveryOutcome>>(
     listener: UnixListener,
     verb: &'static str,
     fingerprint: Arc<str>,
     run: impl Fn() -> F,
+    recover: Recover<impl Fn() -> G>,
     shutdown: impl Future<Output = ()>,
     on_stop: impl Fn(),
     #[cfg(test)] admitted: &tokio::sync::Notify,
 ) -> Result<(), ()> {
+    let recover_verb = recover.as_ref().map(|(verb, _)| *verb);
     let mut clients = JoinSet::new();
+    // The admitted group the next flight answers, all of one kind.
     let mut waiters = Vec::new();
-    let mut next = Vec::new();
-    let mut flight: Option<std::pin::Pin<Box<F>>> = None;
+    let mut waiting = Kind::Run;
+    // Requests admitted during a flight, in arrival order.
+    let mut next: Vec<(UnixStream, Kind)> = Vec::new();
+    let mut flight: Option<Flight<F, G>> = None;
     let mut shutdown = std::pin::pin!(shutdown);
     let mut stopped = false;
     let mut signalled = false;
@@ -152,9 +238,9 @@ async fn serve<F: Future<Output = Outcome>>(
                 on_stop();
             }
             if flight.is_none() {
-                next.append(&mut waiters);
+                next.extend(waiters.drain(..).map(|stream| (stream, waiting)));
             }
-            for stream in next.drain(..) {
+            for (stream, _) in next.drain(..) {
                 respond(&mut clients, stream, "failed\n".into());
             }
             if flight.is_none() && clients.is_empty() {
@@ -166,31 +252,44 @@ async fn serve<F: Future<Output = Outcome>>(
             () = &mut shutdown, if !stopped => stopped = true,
             // A group is only scheduled until its first poll. Shutdown above
             // wins before that poll; only an already started pass must drain.
-            result = async { flight.get_or_insert_with(|| Box::pin(run())).await }, if !waiters.is_empty() => {
+            (response, retire) = async {
+                flight
+                    .get_or_insert_with(|| match (waiting, &recover) {
+                        (Kind::Recover, Some((_, step))) => Flight::Recover(Box::pin(step())),
+                        _ => Flight::Run(Box::pin(run())),
+                    })
+                    .settle()
+                    .await
+            }, if !waiters.is_empty() => {
                 flight = None;
-                // Control allows immediate reacquisition by the same owner. Never
-                // reuse it after an uncertain drain or an unconfirmed release.
-                if matches!(result, Err(Error::Drain | Error::Lease)) {
+                if retire {
                     stopped = true;
                     status = Err(());
                 }
-                let response = reply(result);
                 for stream in waiters.drain(..) {
                     respond(&mut clients, stream, response.clone());
                 }
-                if !stopped && !next.is_empty() {
-                    std::mem::swap(&mut waiters, &mut next);
+                // The oldest queued request's kind forms the next group; the
+                // other kind keeps its place for the flight after it.
+                if !stopped && let Some(&(_, kind)) = next.first() {
+                    waiting = kind;
+                    let (now, later) = std::mem::take(&mut next)
+                        .into_iter()
+                        .partition::<Vec<_>, _>(|(_, k)| *k == kind);
+                    waiters.extend(now.into_iter().map(|(stream, _)| stream));
+                    next = later;
                 }
             }
             Some(client) = clients.join_next(), if !clients.is_empty() => {
-                if let Ok(Some(stream)) = client {
+                if let Ok(Some((stream, kind))) = client {
                     if stopped {
                         respond(&mut clients, stream, "failed\n".into());
-                    } else if flight.is_some() {
+                    } else if flight.is_some() || (!waiters.is_empty() && kind != waiting) {
                         // The active pass may already have read its Catalog horizon.
                         // Only a pass started after admission can answer this request.
-                        next.push(stream);
+                        next.push((stream, kind));
                     } else {
+                        waiting = kind;
                         waiters.push(stream);
                     }
                     #[cfg(test)]
@@ -199,7 +298,7 @@ async fn serve<F: Future<Output = Outcome>>(
             }
             accepted = listener.accept(), if !stopped && clients.len() + waiters.len() + next.len() < CLIENTS => {
                 match accepted {
-                    Ok((stream, _)) => { clients.spawn(request(stream, verb, fingerprint.clone())); }
+                    Ok((stream, _)) => { clients.spawn(request(stream, verb, recover_verb, fingerprint.clone())); }
                     Err(_) => {
                         status = Err(());
                         stopped = true;
@@ -401,6 +500,7 @@ async fn host() -> Result<(), ()> {
                             .await
                             .unwrap_or(Err(Error::Drain))
                         },
+                        no_recovery(),
                         wait_stop(stopping),
                         || {
                             stop.send_replace(true);
@@ -430,6 +530,16 @@ async fn host() -> Result<(), ()> {
                         .await
                         .unwrap_or(Err(Error::Drain))
                 },
+                // A crash, revision change or unfinished rebuild: one leased step
+                // of the group's reset and replay, serialized with its passes.
+                Some(("category.recover", || async {
+                    timeout(
+                        PASS_LIMIT,
+                        postgres::recover_fenced(config.endpoints(), &owner),
+                    )
+                    .await
+                    .unwrap_or(Err(Error::Drain))
+                })),
                 wait_stop(stopping),
                 || {
                     stop.send_replace(true);

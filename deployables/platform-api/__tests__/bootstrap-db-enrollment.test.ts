@@ -677,9 +677,10 @@ const postCaptureOfferConsent = {
   },
 };
 // Cases whose bodies changed after the frozen capture: each keeps the capture's measured duration under the
-// identity of its current body. The first two gained Catalog Product Measure reaction assertions; the seed-command
-// case's Measure Profile fixture stopped declaring a product kind as a Physical Flag; the payout-fee console case
-// gained a Wallet Adjustment limits revision through the policy console.
+// identity of its current body. Display Templates now uses projection-aware Catalog services. The concurrent and
+// context-owned bootstraps gained Catalog Product Measure reaction assertions; the seed-command case's Measure
+// Profile fixture stopped declaring a product kind as a Physical Flag; the payout-fee console case gained a Wallet
+// Adjustment limits revision through the policy console.
 const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freeze({
   "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path": "fbdf7c6c33801817",
   "payout-fee-console-and-resolve bootstraps every whitelisted value in the production landing profile":
