@@ -629,13 +629,14 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /batch",
-        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /preview"
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /preview",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ready"
       ],
       "visibleDestination": {
-        "description": "The seller receives the selected orders' label quotes and total, or a confirmed batch's per-package purchase state."
+        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total, or a confirmed batch's per-package purchase state."
       },
       "proof": {
-        "authoritativeResponse": "These reads write nothing. The preview quotes each package without buying and returns a digest of exactly what was reviewed; the batch read rebuilds each package's state from its durable purchase record.",
+        "authoritativeResponse": "These reads write nothing. The ready list leaves out orders whose label is bought or being bought; the preview quotes each package without buying and returns a digest of exactly what was reviewed; the batch read rechecks every order against the caller's location scope and rebuilds each package's state from its durable purchase record.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
         ]
@@ -654,7 +655,7 @@
         "description": "The seller receives the confirmed batch with each package's committed purchase state, label and tracking."
       },
       "proof": {
-        "authoritativeResponse": "The confirmation is stored once per reviewed attempt and refused when rates or orders changed. Each package is bought under one durable purchase operation keyed by batch and order, with a single active label per order; a repeated or resumed request continues the same operations and an unknown outcome is only resolved by asking the provider, never by buying again. The response is rebuilt from those committed operations.",
+        "authoritativeResponse": "The confirmation is stored once per reviewed attempt and refused when rates or orders changed. Each package is bought under one durable purchase operation keyed by batch and order, with a single active label per order. The provider shipment is recorded on that operation before anything is bought, and every later attempt buys only that shipment, which the provider never buys twice. Only test-mode shipments at the reviewed price are bought. An unknown outcome stays checking until that shipment shows a label; time never closes it. A ledger write that fails stops the batch. The response is rebuilt from those committed operations.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
         ]

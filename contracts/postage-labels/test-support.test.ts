@@ -40,7 +40,7 @@ describe("sandbox postage label adapter", () => {
     expect(label.labelDocumentUrl).toContain("shp_test_123");
   });
 
-  it("quotes the price a purchase charges and refuses before buying above a reviewed price", async () => {
+  it("quotes the price a purchase charges, buys a shipment once and refuses above a reviewed price", async () => {
     const provider = createSandboxPostageLabelProvider();
     const address = {
       name: "A",
@@ -66,15 +66,25 @@ describe("sandbox postage label adapter", () => {
     };
     const quote = await provider.quoteUspsLabel!(request);
     expect(quote).toMatchObject({ postageAmountCents: 73, postageCurrency: "USD", serviceLevel: "First" });
-    const bought = await provider.purchaseUspsLabel({ ...request, idempotencyKey: "k1", maxPostageAmountCents: 73 });
-    expect(bought.postageAmountCents).toBe(73);
+    const letter = await provider.createUspsShipment!({ ...request, idempotencyKey: "k1" });
+    await expect(provider.retrieveUspsShipment!(letter)).resolves.toBeNull();
+    const buy = {
+      providerShipmentId: letter.providerShipmentId,
+      serviceLevel: "First",
+      maxPostage: { amountCents: 73, currency: "USD" },
+    };
+    const bought = await provider.buyUspsShipment!(buy);
+    expect(bought).toMatchObject({ postageAmountCents: 73, trackingIdentifier: null });
+    await expect(provider.buyUspsShipment!(buy)).resolves.toBe(bought);
+    await expect(provider.retrieveUspsShipment!(letter)).resolves.toBe(bought);
+    const parcel = await provider.createUspsShipment!({
+      ...request,
+      serviceLevel: "USPS_GROUND_ADVANTAGE",
+      idempotencyKey: "k2",
+    });
     await expect(
-      provider.purchaseUspsLabel({
-        ...request,
-        serviceLevel: "USPS_GROUND_ADVANTAGE",
-        idempotencyKey: "k2",
-        maxPostageAmountCents: 73,
-      }),
+      provider.buyUspsShipment!({ ...buy, providerShipmentId: parcel.providerShipmentId }),
     ).rejects.toMatchObject({ name: "postage_rate_changed", quotedAmountCents: 73, currentAmountCents: 499 });
+    await expect(provider.retrieveUspsShipment!(parcel)).resolves.toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import type {
   PostageProviderWebhookGateway,
   PostageProviderMode,
 } from "@chase-sets/postage-labels";
-import { PostageLabelProviderError, PostageRateChangedError } from "@chase-sets/postage-labels";
+import { PostageLabelProviderError, PostageLiveModeError, PostageRateChangedError } from "@chase-sets/postage-labels";
 
 function normalizeText(value: string, fieldName: string) {
   const normalized = value.trim();
@@ -99,6 +99,25 @@ function providerCapabilityError(
     providerName: "easypost",
     providerMode,
   });
+}
+
+type BoughtPostageLabel = Awaited<ReturnType<NonNullable<PostageLabelProvider["buyUspsShipment"]>>>;
+
+/** A provider amount as exact cents: digits with at most two decimals. Never rounds; anything else is null. */
+function exactCents(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value).trim());
+  if (!match) return null;
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
+function easyPostErrorCode(body: unknown) {
+  if (typeof body !== "object" || body === null || !("error" in body)) return null;
+  const error = (body as { error?: unknown }).error;
+  return typeof error === "object" && error !== null && "code" in error
+    ? String((error as { code?: unknown }).code)
+    : null;
 }
 
 function providerInsuranceMatches(requestedAmount: string, providerAmount: unknown) {
@@ -236,6 +255,24 @@ function mapPurchasedShipment(
   };
 }
 
+/** A shipment that has a label is bought, whether or not its tracking number is back yet. */
+function mapBoughtShipment(shipment: EasyPostShipment, providerMode: PostageProviderMode): BoughtPostageLabel {
+  const label = shipment.postage_label;
+  return {
+    providerName: "easypost",
+    providerMode: shipment.mode ?? providerMode,
+    providerShipmentId: shipment.id,
+    providerLabelId: label?.id ?? shipment.id,
+    carrierName: shipment.selected_rate?.carrier ?? "USPS",
+    serviceLevel: shipment.selected_rate?.service ?? "USPS",
+    labelDocumentUrl: label?.label_pdf_url ?? label?.label_url ?? null,
+    trackingIdentifier: shipment.tracking_code || null,
+    postageAmountCents: exactCents(shipment.selected_rate?.rate),
+    postageCurrency: shipment.selected_rate?.currency ?? null,
+    purchasedAt: new Date().toISOString(),
+  };
+}
+
 function postageAddressFromEasyPost(address: EasyPostAddress, fallback: PostageAddress): PostageAddress {
   return {
     name: normalizeOptionalText(address.name) ?? fallback.name,
@@ -339,6 +376,14 @@ export function createEasyPostPostageLabelProvider(
     return parseEasyPostResponse<T>(response, providerMode);
   }
 
+  function liveModeError() {
+    return new PostageLiveModeError({
+      message: "Only test-mode labels can be bought here.",
+      providerName: "easypost",
+      providerMode,
+    });
+  }
+
   async function createRatedShipment(
     request: Omit<Parameters<PostageLabelProvider["purchaseUspsLabel"]>[0], "idempotencyKey"> &
       Readonly<{ idempotencyKey: string | null }>,
@@ -395,7 +440,7 @@ export function createEasyPostPostageLabelProvider(
     async quoteUspsLabel(request) {
       // Creating a shipment returns its rates and buys nothing.
       const { selectedRate } = await createRatedShipment({ ...request, idempotencyKey: null });
-      const cents = moneyToCents(selectedRate.rate);
+      const cents = exactCents(selectedRate.rate);
       if (cents === null) {
         throw providerCapabilityError("usps-rate", "EasyPost returned a USPS rate without an amount.", providerMode);
       }
@@ -410,19 +455,6 @@ export function createEasyPostPostageLabelProvider(
     },
     async purchaseUspsLabel(request) {
       const { shipment, selectedRate } = await createRatedShipment(request);
-      if (request.maxPostageAmountCents != null) {
-        const cents = moneyToCents(selectedRate.rate);
-        if (cents === null || cents > request.maxPostageAmountCents) {
-          // Refused before /buy: nothing was bought.
-          throw new PostageRateChangedError({
-            message: "The USPS rate is above the reviewed price.",
-            quotedAmountCents: request.maxPostageAmountCents,
-            currentAmountCents: cents,
-            providerName: "easypost",
-            providerMode,
-          });
-        }
-      }
 
       const purchased = await easyPostRequest<EasyPostShipment>(`/shipments/${shipment.id}/buy`, {
         method: "POST",
@@ -452,6 +484,70 @@ export function createEasyPostPostageLabelProvider(
       }
       validateProviderInsurance(request.insuranceAmount, shipment.insurance, providerMode);
       return mapPurchasedShipment(shipment, shipment.selected_rate ?? null, providerMode);
+    },
+    async createUspsShipment(request) {
+      // Only test labels are bought this way: a live key never gets as far as a shipment.
+      if (providerMode !== "test") throw liveModeError();
+      const { shipment } = await createRatedShipment(request);
+      if (shipment.mode !== "test") throw liveModeError();
+      return { providerName: "easypost", providerMode: "test", providerShipmentId: shipment.id };
+    },
+    async buyUspsShipment(request) {
+      const path = `/shipments/${encodeURIComponent(request.providerShipmentId)}`;
+      const shipment = await easyPostRequest<EasyPostShipment>(path, { method: "GET" });
+      // Everything below is checked before /buy, so a refusal here has bought nothing.
+      if (providerMode !== "test" || shipment.mode !== "test") throw liveModeError();
+      if (shipment.postage_label) return mapBoughtShipment(shipment, providerMode);
+      const normalizedService = request.serviceLevel.trim().toLowerCase();
+      const rate = (shipment.rates ?? []).find(
+        (candidate) =>
+          candidate.carrier.toLowerCase() === "usps" && candidate.service.toLowerCase() === normalizedService,
+      );
+      if (!rate) {
+        throw providerCapabilityError(
+          "usps-service-level",
+          `USPS service level ${request.serviceLevel} is not available for this shipment.`,
+          providerMode,
+        );
+      }
+      const cents = exactCents(rate.rate);
+      if (rate.currency !== request.maxPostage.currency || cents === null || cents > request.maxPostage.amountCents) {
+        throw new PostageRateChangedError({
+          message: "The USPS rate is not the reviewed price.",
+          quotedAmountCents: request.maxPostage.amountCents,
+          currentAmountCents: rate.currency === request.maxPostage.currency ? cents : null,
+          providerName: "easypost",
+          providerMode,
+        });
+      }
+      const response = await fetchImpl(`${apiBaseUrl}${path}/buy`, {
+        method: "POST",
+        headers: { Authorization: authorization, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rate: { id: rate.id },
+          ...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),
+        }),
+      });
+      const body = (await response.json().catch(() => null)) as EasyPostShipment | null;
+      if (response.ok && body?.postage_label) return mapBoughtShipment(body, providerMode);
+      // EasyPost never buys one shipment twice; for one already bought, its label is the answer.
+      if (easyPostErrorCode(body) === "SHIPMENT.POSTAGE.EXISTS") {
+        const bought = await easyPostRequest<EasyPostShipment>(path, { method: "GET" });
+        if (bought.postage_label) return mapBoughtShipment(bought, providerMode);
+      }
+      throw new PostageLabelProviderError({
+        kind: "provider",
+        message: response.ok ? "EasyPost did not return the bought label." : getEasyPostErrorMessage(body),
+        providerName: "easypost",
+        providerMode,
+      });
+    },
+    async retrieveUspsShipment(request) {
+      const shipment = await easyPostRequest<EasyPostShipment>(
+        `/shipments/${encodeURIComponent(request.providerShipmentId)}`,
+        { method: "GET" },
+      );
+      return shipment.postage_label ? mapBoughtShipment(shipment, providerMode) : null;
     },
     async voidLabel(request) {
       const refunded = await easyPostRequest<EasyPostShipment>(`/shipments/${request.providerShipmentId}/refund`, {

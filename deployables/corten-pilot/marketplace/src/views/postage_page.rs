@@ -1,6 +1,7 @@
-//! Buy labels (Fulfillment's channel postage). Choose ready orders, then one review: the package
-//! count and total first, the funding line, each service's subtotal, what cannot get a label and
-//! why, and one button that buys them all. Each package's service and price fold under the total.
+//! Buy labels (Fulfillment's channel postage). Choose ready orders, with any unfinished batch first,
+//! then one review: the package count and total first, the funding line, each service's subtotal,
+//! why each parcel is not a letter, what cannot get a label and why, and one button that buys them
+//! all. Each package's service and price fold under the total.
 //! Then the batch's progress: how many are bought, each problem once with its next step, the
 //! packages that need the seller, and the bought labels folded below. Every action is a form that
 //! works without a script; with one, an unfinished batch continues by itself. One column on a
@@ -17,7 +18,7 @@ use platform::ui::{
 use crate::{
     app::url,
     picks::Ready,
-    postage::{Batch, BatchPackage, PostageInput, Preview, Screen},
+    postage::{Batch, BatchPackage, Choice, PostageInput, Preview, Screen},
     text::{Pilot, pilot},
 };
 
@@ -44,6 +45,15 @@ fn package_line(t: Pilot, order: &str, code: &str, cents: i64) -> String {
     t.postage_package_line(pilot::PostagePackageLine { order, service: service(t, code), price: dollars(t, cents) }).to_string()
 }
 
+/// A batch's orders as a seller scans them: up to three by reference, then how many more.
+fn orders(t: Pilot, references: &[String]) -> String {
+    if references.len() <= 3 {
+        return t.postage_orders(&references.join(", ")).to_string();
+    }
+    t.postage_orders_more(pilot::PostageOrdersMore { list: references[..2].join(", "), count: references.len() as u64 - 2 })
+        .to_string()
+}
+
 fn recovery(t: Pilot, reason: &str, action: &str) -> String {
     t.postage_recovery(pilot::PostageRecovery { reason, action }).to_string()
 }
@@ -55,7 +65,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen) ->
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.postage_back()}</a></div>
             <h1 class={Title}>{t.postage_title()}</h1>
             match screen {
-                Screen::Choose(ready,can_buy) => { <Choose t={t} ready={ready} can_buy={*can_buy} /> }
+                Screen::Choose(choice,can_buy) => { <Choose t={t} input={input} choice={choice} can_buy={*can_buy} /> }
                 Screen::Review(preview,notice) => { <Review t={t} preview={preview} notice={notice.as_deref()} /> }
                 Screen::Progress(batch) => { <Track t={t} batch={batch} /> }
                 Screen::Unconfirmed => {
@@ -91,12 +101,35 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
 }
 
 #[component(css = PostagePage)]
-fn Choose<'a>(t: Pilot, ready: &'a Ready, can_buy: bool) -> impl Render {
+fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bool) -> impl Render {
     let f = PostageInput::FIELDS;
+    let ready: &Ready = &choice.ready;
+    // Orders chosen on earlier pages stay chosen; this page's own boxes decide the rest.
+    let carried: Vec<&String> =
+        input.order.iter().filter(|id| !ready.items.iter().any(|order| &order.record_id == *id)).collect();
     html! {
+        if !choice.unfinished.is_empty() {
+            <section class={Panel}>
+                <h2>{t.postage_unfinished(choice.unfinished.len() as u64)}</h2>
+                for batch in &choice.unfinished {
+                    <div class={Row}>
+                        <strong>{orders(t, &batch.orders)}</strong>
+                        <span>
+                            {t.postage_progress(pilot::PostageProgress{bought:batch.bought_count,total:batch.package_count}).to_string()}
+                        </span>
+                        if batch.checking_count > 0 {
+                            <span class={Badge}>{t.postage_checking_count(batch.checking_count)}</span>
+                        }
+                        <a href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_open_batch()}</a>
+                    </div>
+                }
+            </section>
+        }
         <form method="post" action={url::Postage{batch:None}} class={Panel}>
             <h2>{t.postage_ready(&ready.order_count.to_string())}</h2>
-            if ready.items.is_empty() {
+            for id in &carried { <input type="hidden" name={f.order} value={*id}> }
+            if !carried.is_empty() { <p class={Muted}>{t.postage_carried(carried.len() as u64)}</p> }
+            if ready.items.is_empty() && carried.is_empty() {
                 <p>{t.postage_empty()}</p>
             } else {
                 <p class={Muted}>{t.postage_choose()}</p>
@@ -106,12 +139,27 @@ fn Choose<'a>(t: Pilot, ready: &'a Ready, can_buy: bool) -> impl Render {
                         <span>{t.postage_order(&order.external_order_reference)}</span>
                     </label>
                 }
-                <input type="hidden" name={f.step} value="review">
                 if can_buy {
                     <div class={Confirm}>
-                        <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                        <button
+                            class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                            type="submit"
+                            name={f.step}
+                            value="review"
+                        >
                             {t.postage_review()}
                         </button>
+                        if let Some(next) = &ready.next_cursor {
+                            <input type="hidden" name={f.cursor} value={next}>
+                            <button
+                                class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                type="submit"
+                                name={f.step}
+                                value="more"
+                            >
+                                {t.postage_more_orders()}
+                            </button>
+                        }
                     </div>
                 } else {
                     <p class={Warning}>{t.postage_ask_owner()}</p>
@@ -128,6 +176,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
     let headline = t.postage_headline(pilot::PostageHeadline { count: preview.package_count, total: &total }).to_string();
     let buy = t.postage_buy(pilot::PostageBuy { count: preview.package_count, total: &total }).to_string();
     let excluded = t.postage_excluded(preview.excluded.len() as u64).to_string();
+    let notes: Vec<&String> = preview.packages.iter().flat_map(|package| package.notes.iter()).collect();
     let funding = match (preview.funding.kind.as_str(), preview.funding.balance_after_cents) {
         ("test", _) => Some(t.postage_test_funding().to_owned()),
         ("wallet", Some(after)) if after >= 0 => Some(t.postage_balance_after(&dollars(t, after)).to_string()),
@@ -150,16 +199,18 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
                     </li>
                 }
             </ul>
+            if !notes.is_empty() {
+                <ul class={Lines}>
+                    for note in &notes { <li>{*note}</li> }
+                </ul>
+            }
             if !preview.packages.is_empty() {
                 <details class={Packages}>
                     <summary>{t.postage_packages()}</summary>
                     <ul class={Lines}>
                         for package in &preview.packages {
                             <li>
-                                <span>
-                                    {package_line(t,&package.external_order_reference,&package.service,package.amount_cents)}
-                                </span>
-                                for note in &package.notes { <span class={Muted}>{note}</span> }
+                                {package_line(t,&package.external_order_reference,&package.service,package.amount_cents)}
                             </li>
                         }
                     </ul>

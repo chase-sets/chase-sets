@@ -421,6 +421,16 @@
     "unconfirmed": "We couldn’t confirm what was bought. Continue to see each label. You will not be charged twice.",
     "unavailable": "We couldn’t reach shipping right now. Try again in a moment.",
     "rates_unavailable": "We couldn’t get USPS rates right now. Nothing was bought. Try again in a moment.",
-    "batch_missing": "We couldn’t find that batch."
+    "batch_missing": "We couldn’t find that batch.",
+    "unfinished_one": "{count} unfinished batch",
+    "unfinished_other": "{count} unfinished batches",
+    "orders": "Orders {list}",
+    "orders_more": "Orders {list} and {count} more",
+    "checking_count_one": "{count} label being checked",
+    "checking_count_other": "{count} labels being checked",
+    "open_batch": "Open batch",
+    "carried_one": "{count} order chosen on earlier pages.",
+    "carried_other": "{count} orders chosen on earlier pages.",
+    "more_orders": "Show more orders"
   }
 }

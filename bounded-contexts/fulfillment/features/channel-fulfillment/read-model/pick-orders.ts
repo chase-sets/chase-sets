@@ -74,6 +74,60 @@ async function readRecordEntry(store: Store, access: Access, authority: Authorit
   return entry;
 }
 
+/**
+ * Which of these records the caller may see, in any state: the seller's own, with every line inside
+ * the caller's location scope. A record that cannot be read whole is not visible to a scoped caller.
+ */
+export async function visibleChannelRecords(
+  db: PgQueryable,
+  store: Store,
+  access: Access,
+  recordIds: readonly string[],
+): Promise<Set<string>> {
+  const visible = new Set<string>();
+  if (!recordIds.length) return visible;
+  const { rows } = await db.query<Authority>(
+    `SELECT channel_fulfillment_record_id,tenant_id FROM fulfillment_channel_fulfillment_record_tenant_resolutions
+     WHERE seller_account_id=$1 AND status='resolved' AND tenant_id IS NOT NULL
+       AND channel_fulfillment_record_id=ANY($2::text[])`,
+    [access.accountId, recordIds],
+  );
+  const scope = access.locationScope;
+  for (const row of rows) {
+    const id = row.channel_fulfillment_record_id;
+    if (scope === undefined) {
+      visible.add(id);
+      continue;
+    }
+    const history = await readCompleteStream(store, { streamId: `fulfillment.channel-fulfillment-record-${id}` });
+    const record = readChannelRecordSnapshot(history) as ChannelFulfillmentRecordSnapshot | undefined;
+    if (
+      history[0]?.tenantId === row.tenant_id &&
+      record?.channelFulfillmentRecordId === id &&
+      record.sellerAccountId === access.accountId &&
+      record.lines.length &&
+      record.lines.every((line) => Array.isArray(scope) && scope.includes(line.storageLocationId))
+    )
+      visible.add(id);
+  }
+  return visible;
+}
+
+/** The ids of a seller's most recently confirmed postage batches in one tenant, newest first. */
+export async function recentPostageBatches(
+  db: PgQueryable,
+  input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
+): Promise<string[]> {
+  const prefix = "fulfillment.channel-postage-batch-";
+  const { rows } = await db.query<{ stream_id: string }>(
+    `SELECT stream_id FROM event_store_events
+     WHERE tenant_id=$1 AND event_type='fulfillment.channel-postage-batch.confirmed' AND for_account_id=$2
+     ORDER BY global_position DESC LIMIT $3`,
+    [input.tenantId, input.accountId, input.limit],
+  );
+  return rows.filter((row) => row.stream_id.startsWith(prefix)).map((row) => row.stream_id.slice(prefix.length));
+}
+
 /** The seller's selected records that are still theirs, active and in the caller's location scope. */
 export async function readChannelRecords(
   db: PgQueryable,

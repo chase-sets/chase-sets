@@ -1,4 +1,4 @@
-import type { PostageLabelProvider, PurchasedPostageLabel } from "@chase-sets/postage-labels";
+import type { BoughtPostageLabel, PostageLabelProvider } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
 
 /** One package's funding, keyed by the purchase operation that spends it. */
@@ -24,7 +24,7 @@ export type LabelFundingSource =
 export type ChannelLabelFunding = Readonly<{
   source(sellerAccountId: string): Promise<LabelFundingSource>;
   reserve(hold: LabelFundingHold): Promise<"held" | "insufficient" | "unavailable">;
-  settle(hold: LabelFundingHold, label: PurchasedPostageLabel): Promise<void>;
+  settle(hold: LabelFundingHold, label: BoughtPostageLabel): Promise<void>;
   release(hold: LabelFundingHold): Promise<void>;
 }>;
 
@@ -86,7 +86,7 @@ export type PostagePreview = Readonly<{
   byService: readonly Readonly<{ service: ChannelPostageService; count: number; totalCents: number }>[];
   funding: PostageFunding;
   canBuy: boolean;
-  blocker?: Readonly<{ code: "funding-unavailable" | "nothing"; reason: string; nextAction: string }>;
+  blocker?: Readonly<{ code: "test-only" | "funding-unavailable" | "nothing"; reason: string; nextAction: string }>;
 }>;
 
 export type PostageBatchPackage = PostagePackageView &
@@ -118,6 +118,16 @@ export type PostageBatch = Readonly<{
   packages: readonly PostageBatchPackage[];
   /** One line per kind of problem, in the seller's words. */
   notices: readonly PostageNotice[];
+}>;
+
+/** A recent batch the seller has not finished: labels still to buy, or purchases being checked. */
+export type UnfinishedPostageBatch = Readonly<{
+  attempt: string;
+  packageCount: number;
+  boughtCount: number;
+  checkingCount: number;
+  /** Its orders' references, in batch order. */
+  orders: readonly string[];
 }>;
 
 export type PostageNotice = Readonly<{

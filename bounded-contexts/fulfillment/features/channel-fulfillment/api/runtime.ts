@@ -5,7 +5,13 @@ import { buildChannelObservationHandlers } from "../integrations/observations";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelPickPorts } from "./pick-contract";
-import { createChannelPickReader, readReadyChannelRecords } from "../read-model/pick-orders";
+import {
+  createChannelPickReader,
+  readReadyChannelRecords,
+  recentPostageBatches,
+  visibleChannelRecords,
+} from "../read-model/pick-orders";
+import { readyQueue } from "../read-model/pick-queue";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import {
   claimAmbiguousPostageOperation,
@@ -14,6 +20,7 @@ import {
   expireInvokingPostageOperation,
   findActivePostagePurchases,
   findPostageOperationsByDigests,
+  releasePostageOperationClaim,
   reservePostageOperation,
   transitionPostageOperation,
 } from "../../shipments/read-model/postage-operation-authority";
@@ -27,6 +34,7 @@ function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations
     claimReserved: (operation) => claimReservedPostageOperation(pool, operation),
     claimFinalization: (operation) => claimPostageOperationForFinalization(pool, operation),
     claimAmbiguous: (operation) => claimAmbiguousPostageOperation(pool, operation),
+    release: (claim) => releasePostageOperationClaim(pool, claim),
     transition: (input) => transitionPostageOperation(pool, input),
     expireInvoking: (operationId, tenantId) => expireInvokingPostageOperation(pool, operationId, tenantId),
     byDigests: (input) => findPostageOperationsByDigests(pool, { ...input, subjectKind }),
@@ -59,6 +67,9 @@ export function createChannelFulfillmentRuntime(
       store,
       records: async (access, recordIds) =>
         (await readReadyChannelRecords(pool, store, ports ?? {}, access, recordIds)) ?? [],
+      visible: (access, recordIds) => visibleChannelRecords(pool, store, access, recordIds),
+      recentBatches: (input) => recentPostageBatches(pool, input),
+      queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
       operations: postgresPostageOperations(pool),
       provider,
       funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),

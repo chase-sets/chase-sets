@@ -8,6 +8,7 @@ type Postage = ReturnType<typeof createChannelPostage>;
 const recordId = /^cfr_[a-f0-9]{64}$/;
 const attemptId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const digestValue = /^[a-f0-9]{64}$/;
+const cursorValue = /^[a-f0-9]{128}$/;
 
 function body(input: unknown, keys: readonly string[]): Record<string, unknown> | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -102,6 +103,19 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     if (!postage) return failure(c, "sources_unavailable");
     return next();
+  });
+  app.post("/ready", async (c) => {
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const sent = await c.req.json().catch(() => null);
+    const input = body(sent, ["cursor"]) ?? body(sent, []);
+    if (!input || ("cursor" in input && (typeof input.cursor !== "string" || !cursorValue.test(input.cursor))))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const result = await postage!.ready(scope.actor, scope.context, input.cursor as string | undefined);
+    if (!result) return failure(c, "sources_unavailable");
+    if ("error" in result)
+      return failure(c, result.error === "pick_summary_catching_up" ? "sources_unavailable" : "selection_unavailable");
+    return c.json(result);
   });
   app.post("/preview", async (c) => {
     const input = body(await c.req.json().catch(() => null), ["recordIds"]);

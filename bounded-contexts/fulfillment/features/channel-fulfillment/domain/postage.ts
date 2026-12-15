@@ -43,6 +43,21 @@ function address(
   };
 }
 
+/** A TCGplayer order ships untracked only below this verified product value, in US cents. */
+const letterValueLimitCents = 5000;
+
+/**
+ * The order's product value in whole US cents, or null when it cannot be verified: another or no
+ * currency, or an amount that is not a plain decimal of at most two places. No rate is guessed.
+ */
+export function verifiedUsdCents(record: Pick<ChannelFulfillmentRecordSnapshot, "productAmount" | "currencyCode">) {
+  if (record.currencyCode !== "USD" || typeof record.productAmount !== "string") return null;
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(record.productAmount);
+  if (!match) return null;
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
 export type ChannelLabelPlan = Readonly<{
   service: ChannelPostageService;
   mailpiece: "letter" | "parcel";
@@ -55,7 +70,8 @@ export type ChannelLabelPlan = Readonly<{
 /**
  * The one label a record's committed plan calls for, or why it cannot be bought here. A package
  * ships from exactly one location, keeps the plan's signature and insurance requirements, and is
- * never bought as a letter when the plan says parcel.
+ * never bought as a letter when the plan says parcel. An untracked letter also needs a verified
+ * product value strictly below USD 50.00; anything else ships tracked.
  */
 export function channelLabelPlan(
   record: ChannelFulfillmentRecordSnapshot,
@@ -75,7 +91,10 @@ export function channelLabelPlan(
     return { excluded: "ship-from" };
   const policy = plan.postagePolicySnapshot;
   if (policy?.insuranceRequired && !policy.insuredValueAmount) return { excluded: "insurance" };
-  const letter = pkg.mailpieceClass === "letter" && !policy?.parcelRequired;
+  const value = verifiedUsdCents(record);
+  const valueReason =
+    value === null ? "value-unverified" : value >= letterValueLimitCents ? "declared-value-requires-parcel" : null;
+  const letter = pkg.mailpieceClass === "letter" && !policy?.parcelRequired && !valueReason;
   const labelPackage: PostagePackage = letter
     ? {
         mailpieceClass: "letter",
@@ -96,7 +115,9 @@ export function channelLabelPlan(
   return {
     service,
     mailpiece: letter ? "letter" : "parcel",
-    parcelReasons: letter ? [] : (policy?.parcelReasons ?? []),
+    parcelReasons: letter
+      ? []
+      : [...new Set([...(policy?.parcelReasons ?? []), ...(valueReason ? [valueReason] : [])])],
     signature,
     request: {
       subjectKind: "channel-fulfillment-record",
@@ -132,6 +153,14 @@ export function postageBatchId(sellerAccountId: string, attempt: string) {
   return "cpb_" + createHash("sha256").update(`channel-postage-batch/v1\n${sellerAccountId}\n${attempt}`).digest("hex");
 }
 
+/**
+ * The label target one package's purchase holds. Test labels hold their own target, so a test
+ * label never blocks or stands in for a real one.
+ */
+export function purchaseTarget(recordId: string, mode: string) {
+  return mode === "production" ? `purchase:${recordId}:initial` : `purchase:${recordId}:test`;
+}
+
 /** The command key of one package's purchase within one confirmed batch. */
 export function packageKeyDigest(batch: string, recordId: string) {
   return createHash("sha256").update(`channel-postage-package/v1\n${batch}\n${recordId}`).digest("hex");
@@ -145,7 +174,8 @@ export type NotBoughtReason =
   | "service-unavailable"
   | "elsewhere"
   | "not-purchased"
-  | "unavailable";
+  | "unavailable"
+  | "test-only";
 
 /** What a seller can rely on for one package, read from its purchase's durable state. */
 export function packageState(
@@ -174,6 +204,7 @@ export function packageState(
         "active-target-conflict": "elsewhere",
         "provider-not-purchased": "not-purchased",
         "order-unavailable": "unavailable",
+        "test-only": "test-only",
       };
       return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };
     }

@@ -8,18 +8,19 @@ import type {
   ChannelOrderFulfillmentAcceptedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import {
+  PostageLabelProviderError,
+  PostageLiveModeError,
   PostageRateChangedError,
+  type BoughtPostageLabel,
   type PostageLabelProvider,
   type PostageProviderMode,
-  type PurchaseUspsLabelRequest,
-  type PurchasedPostageLabel,
 } from "@chase-sets/postage-labels";
 import type { FulfillmentApiEnv } from "../../../api";
 import type {
   ClaimedPostageOperation,
   PostageOperationAuthority,
 } from "../../shipments/read-model/postage-operation-authority";
-import { createChannelPostage, type PostageOperations } from "../api/postage";
+import { createChannelPostage, type PostageOperations, type PostageQueue } from "../api/postage";
 import {
   createTestModeLabelFunding,
   type ChannelLabelFunding,
@@ -32,9 +33,9 @@ import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers } from "../integrations/observations";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
-import { accepted, ports } from "./fixtures";
+import { accepted as fixture, ports } from "./fixtures";
 
-const seller = accepted.accountId;
+const seller = fixture.accountId;
 const actor = {
   accountId: seller,
   tenantId: "tnt_identity",
@@ -52,6 +53,7 @@ const tenant = "tnt_channels_worker";
 const acceptedType = "channels.order-fulfillment-observation.accepted";
 const recordPrefix = "fulfillment.channel-fulfillment-record-";
 const labelType = "fulfillment.channel-fulfillment-record.label-attached";
+const confirmedType = "fulfillment.channel-postage-batch.confirmed";
 const active = new Set(["reserved", "invoking", "ambiguous", "provider-succeeded", "effect-applied"]);
 
 /** The purchase ledger's rules, in memory: one operation per key and one active label per order. */
@@ -130,6 +132,11 @@ function memoryOperations(clock: () => Date) {
     claimReserved: async (operation) => claim(operation, "reserved"),
     claimFinalization: async (operation) => claim(operation, "provider-succeeded"),
     claimAmbiguous: async (operation) => claim(operation, "ambiguous"),
+    async release(held) {
+      const row = rows.get(held.operation_id);
+      if (row?.claim_token === held.claim_token && row.lifecycle_generation === held.lifecycle_generation)
+        save({ ...row, claim_token: null, claim_expires_at: null });
+    },
     async transition(input) {
       const row = rows.get(input.claim.operation_id);
       if (
@@ -171,27 +178,61 @@ function memoryOperations(clock: () => Date) {
           row.seller_account_id === sellerAccountId &&
           keyDigests.includes(row.key_digest),
       ),
-    active: async ({ tenantId, sellerAccountId, subjectIds }) =>
+    active: async ({ sellerAccountId, subjectIds }) =>
       [...rows.values()].filter(
         (row) =>
-          row.tenant_id === tenantId &&
-          row.seller_account_id === sellerAccountId &&
-          subjectIds.includes(row.subject_id) &&
-          active.has(row.status),
+          row.seller_account_id === sellerAccountId && subjectIds.includes(row.subject_id) && active.has(row.status),
       ),
   };
-  return { operations, rows };
+  return {
+    operations,
+    rows,
+    at: (subjectId: string) => [...rows.values()].filter((row) => row.subject_id === subjectId),
+  };
 }
 
-type Behavior = (request: PurchaseUspsLabelRequest, count: number) => "buy" | "fail" | "refuse-rate" | Promise<"buy">;
+type Outcome = "buy" | "lost" | "dropped" | "slow" | "refuse-rate" | "lost-tracking" | Promise<"buy">;
 
-/** A test-mode provider that records every purchase so a second charge is visible. */
+type FakeShipment = {
+  id: string;
+  subjectId: string;
+  serviceLevel: string;
+  mode: PostageProviderMode;
+  label: BoughtPostageLabel | null;
+  buying: boolean;
+};
+
+/**
+ * A test-mode provider that behaves like EasyPost: a shipment is created without buying, and a
+ * shipment is bought at most once. Buying a bought shipment answers with its label; buying one
+ * whose purchase is still running is refused. Every label it ever makes is a charge.
+ */
 function fakeProvider(mode: PostageProviderMode = "test") {
   const rates: Record<string, number> = { First: 73, GroundAdvantage: 499, Priority: 1045 };
-  const purchases: PurchaseUspsLabelRequest[] = [];
-  const bought = new Map<string, PurchasedPostageLabel>();
-  let behavior: Behavior = () => "buy";
-  let recover: (key: string) => PurchasedPostageLabel | null | undefined = (key) => bought.get(key) ?? null;
+  const shipments = new Map<string, FakeShipment>();
+  const charges: string[] = [];
+  const buys: string[] = [];
+  const finishing: (() => void)[] = [];
+  let shipmentMode: PostageProviderMode = mode;
+  let behavior: (subjectId: string) => Outcome = () => "buy";
+  let retrieveDown = false;
+  const charge = (shipment: FakeShipment, tracking = true) => {
+    charges.push(shipment.subjectId);
+    shipment.label = {
+      providerName: "sandbox-usps",
+      providerMode: shipment.mode,
+      providerShipmentId: shipment.id,
+      providerLabelId: `pl_${shipment.id}`,
+      carrierName: "USPS",
+      serviceLevel: shipment.serviceLevel,
+      labelDocumentUrl: `https://sandbox.chasesets.test/labels/${shipment.id}.pdf`,
+      trackingIdentifier: tracking ? `9400${String(charges.length).padStart(18, "0")}` : null,
+      postageAmountCents: rates[shipment.serviceLevel]!,
+      postageCurrency: "USD",
+      purchasedAt: "2026-12-14T12:00:00.000Z",
+    };
+    return shipment.label;
+  };
   const provider: PostageLabelProvider = {
     providerName: "sandbox-usps",
     providerMode: mode,
@@ -203,49 +244,79 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       postageAmountCents: rates[request.serviceLevel]!,
       postageCurrency: "USD",
     })),
-    purchaseUspsLabel: vi.fn(async (request) => {
-      purchases.push(request);
-      const label: PurchasedPostageLabel = {
-        providerName: "sandbox-usps",
-        providerMode: mode,
-        providerShipmentId: `shp_${purchases.length}`,
-        providerLabelId: `pl_${request.idempotencyKey}`,
-        carrierName: "USPS",
+    createUspsShipment: vi.fn(async (request) => {
+      if (mode !== "test") throw new PostageLiveModeError({ message: "Live key." });
+      const id = `shp_${shipments.size + 1}`;
+      shipments.set(id, {
+        id,
+        subjectId: request.subjectId,
         serviceLevel: request.serviceLevel,
-        providerRateId: null,
-        labelReference: `ref_${purchases.length}`,
-        labelDocumentUrl: `https://sandbox.chasesets.test/labels/${request.subjectId}.pdf`,
-        trackingIdentifier: `9400${String(purchases.length).padStart(18, "0")}`,
-        postageAmountCents: rates[request.serviceLevel]!,
-        postageCurrency: "USD",
-        purchasedAt: "2026-12-14T12:00:00.000Z",
-      };
-      const decided = behavior(request, purchases.length);
-      if (decided === "refuse-rate")
+        mode: shipmentMode,
+        label: null,
+        buying: false,
+      });
+      return { providerName: "sandbox-usps", providerMode: mode, providerShipmentId: id };
+    }),
+    buyUspsShipment: vi.fn(async (request) => {
+      buys.push(request.providerShipmentId);
+      const shipment = shipments.get(request.providerShipmentId);
+      if (!shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Not found" });
+      if (shipment.mode !== "test") throw new PostageLiveModeError({ message: "Live shipment." });
+      if (shipment.label) return shipment.label;
+      if (shipment.buying)
+        throw new PostageLabelProviderError({ kind: "provider", message: "SHIPMENT.PURCHASE.IN_PROGRESS" });
+      const outcome = behavior(shipment.subjectId);
+      if (outcome === "refuse-rate" || rates[shipment.serviceLevel]! > request.maxPostage.amountCents)
         throw new PostageRateChangedError({
           message: "Rate went up.",
-          quotedAmountCents: request.maxPostageAmountCents ?? 0,
-          currentAmountCents: (request.maxPostageAmountCents ?? 0) + 50,
+          quotedAmountCents: request.maxPostage.amountCents,
+          currentAmountCents: request.maxPostage.amountCents + 50,
         });
-      // The provider has bought it; a lost or slow response does not undo that.
-      bought.set(request.idempotencyKey, label);
-      if ((await decided) === "fail") throw new Error("socket hang up");
-      return label;
+      if (outcome === "buy") return charge(shipment);
+      if (outcome === "dropped") throw new Error("connect ECONNREFUSED");
+      if (outcome === "lost") {
+        charge(shipment);
+        throw new Error("socket hang up");
+      }
+      if (outcome === "lost-tracking") {
+        charge(shipment, false);
+        throw new Error("socket hang up");
+      }
+      shipment.buying = true;
+      if (outcome === "slow") {
+        // The request gives up; the provider finishes the purchase later.
+        finishing.push(() => {
+          shipment.buying = false;
+          charge(shipment);
+        });
+        throw new Error("request timed out");
+      }
+      await outcome;
+      shipment.buying = false;
+      return charge(shipment);
     }),
-    recoverPurchasedUspsLabel: vi.fn(async ({ idempotencyKey }) => {
-      const found = recover(idempotencyKey);
-      if (found === undefined) throw new Error("provider unavailable");
-      return found;
+    retrieveUspsShipment: vi.fn(async ({ providerShipmentId }) => {
+      const shipment = shipments.get(providerShipmentId);
+      if (retrieveDown || !shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
+      return shipment.label;
+    }),
+    purchaseUspsLabel: vi.fn(async () => {
+      throw new Error("Channel postage never buys through purchaseUspsLabel.");
     }),
     voidLabel: vi.fn(),
   };
   return {
     provider,
-    purchases,
     rates,
-    bought,
-    setBehavior: (next: Behavior) => void (behavior = next),
-    setRecover: (next: typeof recover) => void (recover = next),
+    shipments,
+    charges,
+    buys,
+    chargesFor: (subjectId: string) => charges.filter((id) => id === subjectId).length,
+    shipmentsFor: (subjectId: string) => [...shipments.values()].filter((s) => s.subjectId === subjectId).length,
+    setBehavior: (next: (subjectId: string) => Outcome) => void (behavior = next),
+    setRetrieveDown: (down: boolean) => void (retrieveDown = down),
+    setShipmentMode: (next: PostageProviderMode) => void (shipmentMode = next),
+    finishSlow: () => finishing.splice(0).forEach((finish) => finish()),
   };
 }
 
@@ -304,26 +375,67 @@ function setup(
   );
   const receive = buildChannelObservationHandlers(store, store.appendToStream, resolvers);
   const unavailable = new Set<string>();
+  const history = async (id: string) => (await store.readAll()).filter((event) => event.streamId === recordPrefix + id);
   const records = vi.fn(async (_access: unknown, ids: readonly string[]): Promise<ChannelRecordEntry[]> => {
-    const events = await store.readAll();
-    return ids.flatMap((id) => {
-      const history = events.filter((event) => event.streamId === recordPrefix + id);
-      if (!history.length || unavailable.has(id)) return [];
-      return [
-        {
-          record: readChannelRecordSnapshot(history) as ChannelFulfillmentRecordSnapshot,
-          tenantId: tenant,
-          version: history.at(-1)!.streamVersion,
-          labeled: history.some((event) => event.eventType === labelType),
-        },
-      ];
-    });
+    const entries: ChannelRecordEntry[] = [];
+    for (const id of ids) {
+      const events = await history(id);
+      if (!events.length || unavailable.has(id)) continue;
+      entries.push({
+        record: readChannelRecordSnapshot(events) as ChannelFulfillmentRecordSnapshot,
+        tenantId: tenant,
+        version: events.at(-1)!.streamVersion,
+        labeled: events.some((event) => event.eventType === labelType),
+      });
+    }
+    return entries;
   });
+  /** The seller's records whose every line is inside the caller's scope, in any state. */
+  const visible = async (access: { accountId: string; locationScope?: readonly string[] }, ids: readonly string[]) => {
+    const seen = new Set<string>();
+    for (const id of ids) {
+      const record = readChannelRecordSnapshot(await history(id)) as ChannelFulfillmentRecordSnapshot | undefined;
+      if (
+        record?.sellerAccountId === access.accountId &&
+        (!access.locationScope || record.lines.every((line) => access.locationScope!.includes(line.storageLocationId)))
+      )
+        seen.add(id);
+    }
+    return seen;
+  };
+  const recentBatches = async ({
+    tenantId,
+    accountId,
+    limit,
+  }: {
+    tenantId: string;
+    accountId: string;
+    limit: number;
+  }) =>
+    (await store.readAll())
+      .filter(
+        (event) => event.eventType === confirmedType && event.tenantId === tenantId && event.forAccountId === accountId,
+      )
+      .reverse()
+      .slice(0, limit)
+      .map((event) => event.streamId.replace("fulfillment.channel-postage-batch-", ""));
+  const accepted: string[] = [];
+  /** The pick queue, in acceptance order, fifty to a page. */
+  const queue: PostageQueue = async (_access, cursor, exclude) => {
+    const skipped = await exclude(accepted);
+    const left = accepted.filter((id) => !skipped.has(id) && !unavailable.has(id));
+    const start = cursor ? Number(cursor) : 0;
+    const items = left.slice(start, start + 50).map((recordId) => ({ recordId }));
+    return { orderCount: left.length, items, nextCursor: start + 50 < left.length ? String(start + 50) : null };
+  };
   const provider = fakeProvider(options.mode);
   const ledger = memoryOperations(clock);
   const postage = createChannelPostage({
     store,
     records,
+    visible,
+    recentBatches,
+    queue,
     operations: ledger.operations,
     provider: provider.provider,
     funding: options.funding ?? createTestModeLabelFunding(provider.provider),
@@ -333,11 +445,14 @@ function setup(
   });
   let orders = 0;
   /** A small order ships as a letter; a valuable one must ship as a parcel. */
-  const accept = async (kind: "letter" | "parcel" = "letter") => {
-    const line = accepted.lines[0]!;
+  const accept = async (
+    kind: "letter" | "parcel" = "letter",
+    value: Partial<Pick<ChannelOrderFulfillmentAcceptedPayload, "productAmount" | "currencyCode">> = {},
+  ) => {
+    const line = fixture.lines[0]!;
     const reference = `order-${++orders}`;
     const data: ChannelOrderFulfillmentAcceptedPayload = {
-      ...accepted,
+      ...fixture,
       externalOrderReference: reference,
       lines: [
         {
@@ -346,7 +461,8 @@ function setup(
           unitPriceAmount: kind === "letter" ? "1.50" : line.unitPriceAmount,
         },
       ],
-      productAmount: kind === "letter" ? "3.00" : accepted.productAmount,
+      productAmount: kind === "letter" ? "3.00" : fixture.productAmount,
+      ...value,
     };
     await receive[acceptedType]!(
       buildTransportEvent(acceptedType, data, {
@@ -354,21 +470,25 @@ function setup(
         audit: { performedByUserId: "usr_worker", forAccountId: seller },
       }),
     );
-    return channelFulfillmentRecordId(data);
+    const id = channelFulfillmentRecordId(data);
+    accepted.push(id);
+    return id;
   };
   const labels = async (id?: string) =>
     (await store.readAll()).filter(
       (event) => event.eventType === labelType && (!id || event.streamId === recordPrefix + id),
     );
-  const buyAll = async (recordIds: string[]) => {
+  const confirm = async (recordIds: string[]) => {
     const preview = (await postage.preview(actor, recordIds)) as PostagePreview;
-    const batch = (await postage.buy(actor, context, {
-      recordIds,
-      attempt: preview.attempt,
-      digest: preview.digest,
-    })) as PostageBatch;
-    return { preview, batch };
+    return { preview, input: { recordIds, attempt: preview.attempt, digest: preview.digest } };
   };
+  const buyAll = async (recordIds: string[]) => {
+    const { preview, input } = await confirm(recordIds);
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    return { preview, batch, input };
+  };
+  const check = async (attempt: string, recordId: string) =>
+    (await postage.check(actor, context, attempt, recordId)) as PostageBatch;
   return {
     store,
     postage,
@@ -378,13 +498,15 @@ function setup(
     unavailable,
     accept,
     labels,
+    confirm,
     buyAll,
+    check,
     advance: (ms: number) => void (now = new Date(now.getTime() + ms)),
   };
 }
 
 describe("seller batch postage", () => {
-  it("reviews one letter with its service, price and total, then buys and records exactly one label", async () => {
+  it("reviews one letter with its service, price and total, then buys exactly one test label", async () => {
     const { accept, postage, provider, labels, buyAll } = setup();
     const id = await accept("letter");
     const preview = (await postage.preview(actor, [id])) as PostagePreview;
@@ -399,20 +521,29 @@ describe("seller batch postage", () => {
     });
     expect(preview.packages[0]).toMatchObject({ recordId: id, mailpiece: "letter", service: "First", amountCents: 73 });
     expect(JSON.stringify(preview)).not.toContain("1 Test St");
-    expect(provider.purchases).toHaveLength(0);
+    expect(provider.shipments.size).toBe(0);
 
     const { batch } = await buyAll([id]);
     expect(batch).toMatchObject({ packageCount: 1, boughtCount: 1, paidCents: 73, done: true, notices: [] });
-    expect(batch.packages[0]).toMatchObject({ state: "bought", trackingIdentifier: expect.stringMatching(/^9400/) });
-    expect(provider.purchases).toHaveLength(1);
-    expect(provider.purchases[0]).toMatchObject({ serviceLevel: "First", labelSize: "7x3", maxPostageAmountCents: 73 });
-    expect(await labels(id)).toHaveLength(1);
+    expect(batch.packages[0]).toMatchObject({ state: "bought", labelUrl: expect.stringContaining("shp_1") });
+    // A letter's barcode is never shown as tracking.
+    expect(batch.packages[0]).not.toHaveProperty("trackingIdentifier");
+    expect(provider.provider.createUspsShipment).toHaveBeenCalledWith(
+      expect.objectContaining({ serviceLevel: "First", labelSize: "7x3" }),
+    );
+    expect(provider.buys).toEqual(["shp_1"]);
+    expect(provider.provider.buyUspsShipment).toHaveBeenCalledWith(
+      expect.objectContaining({ providerShipmentId: "shp_1", maxPostage: { amountCents: 73, currency: "USD" } }),
+    );
+    expect(provider.charges).toEqual([id]);
+    // A test label stays on the purchase ledger and the batch; the order's record never carries it.
+    expect(await labels(id)).toHaveLength(0);
 
     const again = (await postage.preview(actor, [id])) as PostagePreview;
     expect(again).toMatchObject({ packageCount: 0, canBuy: false, excluded: [{ recordId: id, code: "labeled" }] });
   });
 
-  it("defaults each package to its plan's service and explains why a parcel is not a letter", async () => {
+  it("defaults each package to its plan's service, shows parcel tracking and says why it is a parcel", async () => {
     const { accept, postage, buyAll } = setup();
     const letter = await accept("letter");
     const parcel = await accept("parcel");
@@ -422,20 +553,41 @@ describe("seller batch postage", () => {
       ["parcel", "GroundAdvantage", 499],
     ]);
     expect(preview.totalCents).toBe(572);
-    expect(preview.packages[1]!.notes.join(" ")).toMatch(/parcel/);
+    expect(preview.packages[1]!.notes).toContain("Order order-2 is $50.00 or more, so it ships tracked.");
     const { batch } = await buyAll([letter, parcel]);
     expect(batch).toMatchObject({ boughtCount: 2, paidCents: 572, done: true });
+    expect(batch.packages[1]!.trackingIdentifier).toMatch(/^9400/);
+  });
+
+  it.each([
+    ["USD 49.99", { productAmount: "49.99", currencyCode: "USD" }, "letter", null],
+    ["USD 50.00", { productAmount: "50.00", currencyCode: "USD" }, "parcel", "is $50.00 or more, so it ships tracked."],
+    ["CAD 3.00", { productAmount: "3.00", currencyCode: "CAD" }, "parcel", "its value could not be verified."],
+    ["USD 3.005", { productAmount: "3.005", currencyCode: "USD" }, "parcel", "its value could not be verified."],
+    ["USD 3", { productAmount: "3", currencyCode: "USD" }, "letter", null],
+    ["no currency", { productAmount: "3.00", currencyCode: "" }, "parcel", "its value could not be verified."],
+  ] as const)("ships %s untracked only below a verified USD 50.00", async (_name, value, mailpiece, note) => {
+    const { accept, postage } = setup();
+    const id = await accept("letter", value);
+    const preview = (await postage.preview(actor, [id])) as PostagePreview;
+    expect(preview.packages[0]).toMatchObject({
+      mailpiece,
+      service: mailpiece === "letter" ? "First" : "GroundAdvantage",
+    });
+    if (note) expect(preview.packages[0]!.notes.join(" ")).toContain(note);
+    else expect(preview.packages[0]!.notes).toEqual([]);
   });
 
   it("buys a hundred packages in one confirmation and refuses more than a hundred", async () => {
-    const { accept, postage, provider, buyAll } = setup({ concurrency: 8 });
+    const { accept, provider, buyAll, postage } = setup({ concurrency: 8 });
     const ids: string[] = [];
     for (let index = 0; index < 100; index++) ids.push(await accept(index % 10 ? "letter" : "parcel"));
     const { preview, batch } = await buyAll(ids);
     expect(preview.packageCount).toBe(100);
     expect(batch).toMatchObject({ packageCount: 100, boughtCount: 100, done: true });
-    expect(new Set(provider.purchases.map((request) => request.subjectId)).size).toBe(100);
-    expect(provider.purchases).toHaveLength(100);
+    expect(new Set(provider.charges).size).toBe(100);
+    expect(provider.charges).toHaveLength(100);
+    expect(provider.shipments.size).toBe(100);
 
     const app = new Hono<FulfillmentApiEnv>()
       .use("*", async (c, next) => {
@@ -453,17 +605,16 @@ describe("seller batch postage", () => {
   });
 
   it("never buys twice when the same confirmation is sent again, at the same time or later", async () => {
-    const { accept, postage, provider, labels } = setup();
+    const { accept, postage, provider, confirm } = setup();
     const ids = [await accept(), await accept(), await accept("parcel")];
-    const preview = (await postage.preview(actor, ids)) as PostagePreview;
-    const confirm = { recordIds: ids, attempt: preview.attempt, digest: preview.digest };
+    const { input } = await confirm(ids);
     const [first, second] = (await Promise.all([
-      postage.buy(actor, context, confirm),
-      postage.buy(actor, context, confirm),
+      postage.buy(actor, context, input),
+      postage.buy(actor, context, input),
     ])) as PostageBatch[];
-    const third = (await postage.buy(actor, context, confirm)) as PostageBatch;
-    expect(provider.purchases).toHaveLength(3);
-    expect(await labels()).toHaveLength(3);
+    const third = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(provider.charges).toHaveLength(3);
+    expect(provider.shipments.size).toBe(3);
     expect(third).toMatchObject({ boughtCount: 3, done: true });
     expect([first!.batch, second!.batch, third.batch].every((batch) => batch === third.batch)).toBe(true);
 
@@ -474,30 +625,22 @@ describe("seller batch postage", () => {
   });
 
   it("refuses a confirmation whose rates changed since review and returns the new total without buying", async () => {
-    const { accept, postage, provider } = setup();
+    const { accept, postage, provider, confirm } = setup();
     const id = await accept();
-    const preview = (await postage.preview(actor, [id])) as PostagePreview;
+    const { input } = await confirm([id]);
     provider.rates.First = 78;
-    const result = await postage.buy(actor, context, {
-      recordIds: [id],
-      attempt: preview.attempt,
-      digest: preview.digest,
-    });
+    const result = await postage.buy(actor, context, input);
     expect(result).toMatchObject({ error: "rates_changed", preview: { totalCents: 78 } });
-    expect(provider.purchases).toHaveLength(0);
+    expect(provider.shipments.size).toBe(0);
   });
 
   it("does not buy a package whose rate rose after confirmation and releases its hold", async () => {
     const money = wallet(10_000);
-    const { accept, postage, provider } = setup({ funding: money.funding });
+    const { accept, postage, provider, confirm } = setup({ funding: money.funding });
     const ids = [await accept(), await accept()];
-    const preview = (await postage.preview(actor, ids)) as PostagePreview;
-    provider.setBehavior((request) => (request.subjectId === ids[1] ? "refuse-rate" : "buy"));
-    const batch = (await postage.buy(actor, context, {
-      recordIds: ids,
-      attempt: preview.attempt,
-      digest: preview.digest,
-    })) as PostageBatch;
+    const { input } = await confirm(ids);
+    provider.setBehavior((subjectId) => (subjectId === ids[1] ? "refuse-rate" : "buy"));
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
     expect(batch.packages.map((pkg) => [pkg.state, pkg.reason])).toEqual([
       ["bought", undefined],
       ["not-bought", "rate-changed"],
@@ -510,9 +653,9 @@ describe("seller batch postage", () => {
 
   it("buys what the wallet covers, in order, and says how many it covered", async () => {
     const money = wallet(160);
-    const { accept, postage, provider } = setup({ funding: money.funding });
+    const { accept, postage, provider, confirm } = setup({ funding: money.funding });
     const ids = [await accept(), await accept(), await accept()];
-    const preview = (await postage.preview(actor, ids)) as PostagePreview;
+    const { preview, input } = await confirm(ids);
     expect(preview.funding).toEqual({
       kind: "wallet",
       availableCents: 160,
@@ -520,165 +663,252 @@ describe("seller batch postage", () => {
       coversCount: 2,
     });
     expect(preview.canBuy).toBe(true);
-    const batch = (await postage.buy(actor, context, {
-      recordIds: ids,
-      attempt: preview.attempt,
-      digest: preview.digest,
-    })) as PostageBatch;
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
     expect(batch).toMatchObject({ boughtCount: 2, notBoughtCount: 1, done: true });
     expect(batch.packages[2]).toMatchObject({ state: "not-bought", reason: "funding-insufficient" });
     expect(batch.notices[0]).toMatchObject({
       code: "funding-insufficient",
       message: "Your wallet covered 2 of 3 labels.",
     });
-    expect(provider.purchases).toHaveLength(2);
+    expect(provider.charges).toHaveLength(2);
   });
 
   it("refuses an order cancelled before confirmation and skips one cancelled after it", async () => {
-    const { accept, postage, provider, unavailable } = setup({ concurrency: 1 });
+    const { accept, postage, provider, unavailable, confirm } = setup({ concurrency: 1 });
     const ids = [await accept(), await accept()];
-    const preview = (await postage.preview(actor, ids)) as PostagePreview;
+    const { input } = await confirm(ids);
     unavailable.add(ids[1]!);
-    const refused = await postage.buy(actor, context, {
-      recordIds: ids,
-      attempt: preview.attempt,
-      digest: preview.digest,
-    });
-    expect(refused).toEqual({ error: "selection_unavailable" });
+    expect(await postage.buy(actor, context, input)).toEqual({ error: "selection_unavailable" });
 
     unavailable.clear();
-    const second = (await postage.preview(actor, ids)) as PostagePreview;
-    provider.setBehavior((request) => {
-      if (request.subjectId === ids[0]) unavailable.add(ids[1]!);
+    const second = await confirm(ids);
+    provider.setBehavior((subjectId) => {
+      if (subjectId === ids[0]) unavailable.add(ids[1]!);
       return "buy";
     });
-    const batch = (await postage.buy(actor, context, {
-      recordIds: ids,
-      attempt: second.attempt,
-      digest: second.digest,
-    })) as PostageBatch;
+    const batch = (await postage.buy(actor, context, second.input)) as PostageBatch;
     expect(batch.packages.map((pkg) => pkg.state)).toEqual(["bought", "not-bought"]);
     expect(batch.packages[1]).toMatchObject({ reason: "unavailable" });
-    expect(provider.purchases).toHaveLength(1);
+    expect(provider.charges).toEqual([ids[0]]);
   });
 
-  it("keeps an unknown outcome on hold, never rebuys it, and settles it once the provider answers", async () => {
+  it("keeps a lost answer checking, never rebuys it, and records the label the provider bought", async () => {
     const money = wallet(10_000);
-    const { accept, postage, provider, labels, advance } = setup({ funding: money.funding });
+    const { accept, postage, provider, buyAll, check } = setup({ funding: money.funding });
     const ids = [await accept(), await accept()];
-    const preview = (await postage.preview(actor, ids)) as PostagePreview;
-    const confirm = { recordIds: ids, attempt: preview.attempt, digest: preview.digest };
-    provider.setBehavior((request) => (request.subjectId === ids[0] ? "fail" : "buy"));
-    const batch = (await postage.buy(actor, context, confirm)) as PostageBatch;
+    provider.setBehavior((subjectId) => (subjectId === ids[0] ? "lost" : "buy"));
+    const { batch, input, preview } = await buyAll(ids);
     expect(batch.packages[0]).toMatchObject({ state: "checking", nextAction: "Check the label." });
     expect(batch.notices).toEqual([
       expect.objectContaining({
         code: "checking",
         message: "1 label purchase could not be confirmed. You have not been charged twice.",
+        nextAction: "Check each one below. Checking never buys a second label.",
       }),
     ]);
     expect(batch.done).toBe(true);
 
-    const resumed = (await postage.buy(actor, context, confirm)) as PostageBatch;
+    const resumed = (await postage.buy(actor, context, input)) as PostageBatch;
     expect(resumed.packages[0]!.state).toBe("checking");
-    expect(provider.purchases).toHaveLength(2);
+    expect(provider.shipmentsFor(ids[0]!)).toBe(1);
     expect(money.released.size).toBe(0);
 
     // The provider is unreachable: nothing changes.
-    provider.setRecover(() => undefined);
-    expect(((await postage.check(actor, context, preview.attempt, ids[0]!)) as PostageBatch).packages[0]!.state).toBe(
-      "checking",
-    );
-    // The provider did buy it: record and charge it once.
-    provider.setRecover((key) => provider.bought.get(key) ?? null);
-    advance(61_000);
-    const checked = (await postage.check(actor, context, preview.attempt, ids[0]!)) as PostageBatch;
+    provider.setRetrieveDown(true);
+    expect((await check(preview.attempt, ids[0]!)).packages[0]!.state).toBe("checking");
+    // The provider did buy it: record and charge it once, without buying again.
+    provider.setRetrieveDown(false);
+    const checked = await check(preview.attempt, ids[0]!);
     expect(checked.packages[0]).toMatchObject({ state: "bought" });
     expect(checked).toMatchObject({ boughtCount: 2, checkingCount: 0, notices: [] });
-    await postage.check(actor, context, preview.attempt, ids[0]!);
-    expect(await labels(ids[0])).toHaveLength(1);
+    await check(preview.attempt, ids[0]!);
     expect(money.settled.size).toBe(2);
-    expect(provider.purchases).toHaveLength(2);
+    expect(provider.chargesFor(ids[0]!)).toBe(1);
+    expect(provider.buys.filter((id) => id === "shp_1")).toHaveLength(1);
   });
 
-  it("closes an unknown outcome as not bought only after the provider has had time to finish", async () => {
+  it("waits out a slow purchase on its one shipment, however long it takes, and charges it once", async () => {
     const money = wallet(10_000);
-    const { accept, postage, provider, advance } = setup({ funding: money.funding });
-    const id = await accept();
-    const preview = (await postage.preview(actor, [id])) as PostagePreview;
-    provider.setBehavior(() => "fail");
-    await postage.buy(actor, context, { recordIds: [id], attempt: preview.attempt, digest: preview.digest });
-    provider.setRecover(() => null);
-    advance(61_000);
-    expect(((await postage.check(actor, context, preview.attempt, id)) as PostageBatch).packages[0]!.state).toBe(
-      "checking",
-    );
-    advance(5 * 60_000);
-    const closed = (await postage.check(actor, context, preview.attempt, id)) as PostageBatch;
-    expect(closed.packages[0]).toMatchObject({ state: "not-bought", reason: "not-purchased" });
-    expect(money.released.size).toBe(1);
-    expect(money.available()).toBe(10_000);
-
-    // A fresh review may now buy it, once.
-    provider.setBehavior(() => "buy");
-    const retry = (await postage.preview(actor, [id])) as PostagePreview;
-    expect(retry.canBuy).toBe(true);
-    const bought = (await postage.buy(actor, context, {
-      recordIds: [id],
-      attempt: retry.attempt,
-      digest: retry.digest,
-    })) as PostageBatch;
-    expect(bought.packages[0]!.state).toBe("bought");
+    const { accept, postage, provider, buyAll, check, advance } = setup({ funding: money.funding });
+    const id = await accept("parcel");
+    provider.setBehavior(() => "slow");
+    const { batch, preview } = await buyAll([id]);
+    expect(batch.packages[0]!.state).toBe("checking");
+    // Still being bought: buying that shipment again is refused, so it keeps checking.
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("checking");
+    advance(6 * 60 * 60_000);
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("checking");
+    // A fresh review cannot buy it again while it is checking.
+    expect(((await postage.preview(actor, [id])) as PostagePreview).excluded).toEqual([
+      expect.objectContaining({ code: "busy" }),
+    ]);
+    provider.finishSlow();
+    const done = await check(preview.attempt, id);
+    expect(done.packages[0]).toMatchObject({ state: "bought", trackingIdentifier: expect.stringMatching(/^9400/) });
+    expect(provider.charges).toEqual([id]);
+    expect(provider.shipments.size).toBe(1);
+    expect(money.released.size).toBe(0);
+    expect(money.settled.size).toBe(1);
   });
 
-  it("resumes after a crash mid-purchase without buying again", async () => {
-    const { accept, postage, provider, ledger, labels, advance } = setup();
+  it("buys the same shipment again when the first request never reached the provider", async () => {
+    const { accept, provider, buyAll, check } = setup();
+    const id = await accept();
+    provider.setBehavior(() => "dropped");
+    const { batch, preview } = await buyAll([id]);
+    expect(batch.packages[0]!.state).toBe("checking");
+    provider.setBehavior(() => "buy");
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
+    expect(provider.buys).toEqual(["shp_1", "shp_1"]);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("counts a label whose tracking has not come back as bought", async () => {
+    const { accept, provider, buyAll, check } = setup();
+    const id = await accept("parcel");
+    provider.setBehavior(() => "lost-tracking");
+    const { preview } = await buyAll([id]);
+    const checked = await check(preview.attempt, id);
+    expect(checked.packages[0]).toMatchObject({ state: "bought", labelUrl: expect.stringContaining("shp_1") });
+    expect(checked.packages[0]).not.toHaveProperty("trackingIdentifier");
+    expect(provider.buys).toEqual(["shp_1"]);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("resumes after a crash mid-purchase without a second shipment or a second charge", async () => {
+    const { accept, postage, provider, ledger, advance, confirm, check } = setup();
     const ids = [await accept(), await accept()];
-    const preview = (await postage.preview(actor, ids)) as PostagePreview;
-    const confirm = { recordIds: ids, attempt: preview.attempt, digest: preview.digest };
+    const { input, preview } = await confirm(ids);
     // The process stops while the provider call for the first package is in flight.
     let stop: () => void = () => {};
-    provider.setBehavior(
-      (request) =>
-        new Promise<"buy">((resolve) => {
-          if (request.subjectId === ids[0]) stop = () => resolve("buy");
-          else resolve("buy");
-        }),
+    provider.setBehavior((subjectId) =>
+      subjectId === ids[0] ? new Promise<"buy">((resolve) => (stop = () => resolve("buy"))) : "buy",
     );
-    const pending = postage.buy(actor, context, confirm);
-    await vi.waitFor(() => expect(provider.purchases).toHaveLength(2));
+    const pending = postage.buy(actor, context, input);
+    await vi.waitFor(() => expect(provider.charges).toHaveLength(1));
     const during = (await postage.batch(actor, context, preview.attempt)) as PostageBatch;
     expect(during.packages[0]!.state).toBe("buying");
     // After the purchase claim lapses, the package is checked rather than bought again.
     advance(61_000);
-    const resumed = (await postage.buy(actor, context, confirm)) as PostageBatch;
+    const resumed = (await postage.buy(actor, context, input)) as PostageBatch;
     expect(resumed.packages[0]!.state).toBe("checking");
-    expect(provider.purchases).toHaveLength(2);
-    const checked = (await postage.check(actor, context, preview.attempt, ids[0]!)) as PostageBatch;
-    expect(checked.packages[0]!.state).toBe("bought");
+    expect((await check(preview.attempt, ids[0]!)).packages[0]!.state).toBe("checking");
     stop();
     await pending;
-    expect(await labels(ids[0])).toHaveLength(1);
-    expect(provider.purchases).toHaveLength(2);
+    expect((await check(preview.attempt, ids[0]!)).packages[0]!.state).toBe("bought");
+    expect(provider.chargesFor(ids[0]!)).toBe(1);
+    expect(provider.shipmentsFor(ids[0]!)).toBe(1);
     expect([...ledger.rows.values()].every((row) => row.status === "effect-applied")).toBe(true);
   });
 
-  it("refuses to buy with a production provider until wallet funding exists, before any purchase", async () => {
-    const { accept, postage, provider } = setup({ mode: "production" });
+  it("stops starting purchases for the whole batch when the ledger cannot confirm a write", async () => {
+    const { accept, postage, provider, ledger, confirm } = setup({ concurrency: 2 });
+    const ids = [await accept(), await accept(), await accept(), await accept()];
+    const { input } = await confirm(ids);
+    const reserve = ledger.operations.reserve;
+    let failed = false;
+    (ledger.operations as { reserve: typeof reserve }).reserve = async (request) => {
+      if (request.subjectId === ids[1] && !failed) {
+        failed = true;
+        throw new Error("connection terminated");
+      }
+      return reserve(request);
+    };
+    await expect(postage.buy(actor, context, input)).rejects.toThrow("connection terminated");
+    // The worker that was already buying finished; no other purchase started after the failure.
+    expect(provider.charges).toEqual([ids[0]]);
+    expect(ledger.at(ids[2]!)).toEqual([]);
+    expect(ledger.at(ids[3]!)).toEqual([]);
+    const finished = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(finished).toMatchObject({ boughtCount: 4, done: true });
+    expect(provider.charges.toSorted()).toEqual([...ids].sort());
+  });
+
+  it.each([
+    ["the shipment it recorded", { from: "reserved", to: "reserved" }],
+    ["the purchase it started", { from: "reserved", to: "invoking" }],
+  ] as const)("never buys again after a lost acknowledgement of %s", async (_name, lost) => {
+    const { accept, postage, provider, ledger, advance, confirm, check } = setup();
     const id = await accept();
-    const preview = (await postage.preview(actor, [id])) as PostagePreview;
-    expect(preview).toMatchObject({
-      canBuy: false,
-      funding: { kind: "unavailable" },
-      blocker: { code: "funding-unavailable" },
-    });
-    const result = await postage.buy(actor, context, {
+    const { input, preview } = await confirm([id]);
+    const transition = ledger.operations.transition;
+    let dropped = false;
+    (ledger.operations as { transition: typeof transition }).transition = async (request) => {
+      const saved = await transition(request);
+      if (!dropped && request.from === lost.from && request.to === lost.to) {
+        dropped = true;
+        throw new Error("connection reset after commit");
+      }
+      return saved;
+    };
+    await expect(postage.buy(actor, context, input)).rejects.toThrow("connection reset after commit");
+    expect(provider.buys).toEqual([]);
+    advance(61_000);
+    const resumed = (await postage.buy(actor, context, input)) as PostageBatch;
+    const settled = resumed.packages[0]!.state === "checking" ? await check(preview.attempt, id) : resumed;
+    expect(settled.packages[0]!.state).toBe("bought");
+    expect(provider.shipments.size).toBe(1);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("refuses live postage: a live provider before any shipment, and a live shipment before buying", async () => {
+    const live = setup({ mode: "production" });
+    const id = await live.accept();
+    const preview = (await live.postage.preview(actor, [id])) as PostagePreview;
+    expect(preview).toMatchObject({ canBuy: false, blocker: { code: "test-only" } });
+    const result = await live.postage.buy(actor, context, {
       recordIds: [id],
       attempt: preview.attempt,
       digest: preview.digest,
     });
     expect(result).toMatchObject({ error: "cannot_buy" });
-    expect(provider.purchases).toHaveLength(0);
+    expect(live.provider.shipments.size).toBe(0);
+
+    const money = wallet(10_000);
+    const test = setup({ funding: money.funding });
+    const order = await test.accept();
+    test.provider.setShipmentMode("production");
+    const { batch } = await test.buyAll([order]);
+    expect(batch.packages[0]).toMatchObject({ state: "not-bought", reason: "test-only" });
+    expect(test.provider.charges).toEqual([]);
+    expect(money.released.size).toBe(1);
+  });
+
+  it("shows a batch, its labels and its checks only to a caller who may still see every order", async () => {
+    const { accept, postage, buyAll, provider } = setup();
+    const id = await accept();
+    provider.setBehavior(() => "lost");
+    const { input, preview } = await buyAll([id]);
+    const scoped = { ...actor, locationScope: ["loc_other"] };
+    expect(await postage.batch(scoped, context, preview.attempt)).toBeNull();
+    expect(await postage.check(scoped, context, preview.attempt, id)).toBeNull();
+    expect(await postage.buy(scoped, context, input)).toEqual({ error: "selection_unavailable" });
+    expect(provider.provider.retrieveUspsShipment).not.toHaveBeenCalled();
+    const inScope = { ...actor, locationScope: ["loc_1"] };
+    expect(await postage.batch(inScope, context, preview.attempt)).toMatchObject({ checkingCount: 1 });
+  });
+
+  it("chooses from ready orders without a label and finds an unfinished batch again", async () => {
+    const { accept, postage, provider, buyAll } = setup();
+    const ids: string[] = [];
+    for (let index = 0; index < 53; index++) ids.push(await accept());
+    provider.setBehavior((subjectId) => (subjectId === ids[1] ? "lost" : "buy"));
+    const { preview } = await buyAll([ids[0]!, ids[1]!]);
+    const first = (await postage.ready(actor, context)) as {
+      orderCount: number;
+      items: { recordId: string }[];
+      nextCursor: string | null;
+      unfinished: unknown[];
+    };
+    expect(first.orderCount).toBe(51);
+    expect(first.items).toHaveLength(50);
+    expect(first.items.map((item) => item.recordId)).not.toContain(ids[0]);
+    expect(first.items.map((item) => item.recordId)).not.toContain(ids[1]);
+    expect(first.unfinished).toEqual([
+      { attempt: preview.attempt, packageCount: 2, boughtCount: 1, checkingCount: 1, orders: ["order-1", "order-2"] },
+    ]);
+    const next = (await postage.ready(actor, context, first.nextCursor!)) as typeof first;
+    expect(next.items.map((item) => item.recordId)).toEqual([ids[52]]);
   });
 
   it("lets only managers buy and only the confirming seller read a batch", async () => {
@@ -702,20 +932,24 @@ describe("seller batch postage", () => {
         body: JSON.stringify(body),
       });
     const viewer = { ...actor, permissions: ["fulfillment.view"] };
+    const ready = await post(viewer, "/ready", {});
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toMatchObject({ orderCount: 1, unfinished: [] });
+    expect((await post(viewer, "/ready", { cursor: "nope" })).status).toBe(400);
     const reviewed = await post(viewer, "/preview", { recordIds: [id] });
     expect(reviewed.status).toBe(200);
     expect(reviewed.headers.get("Cache-Control")).toContain("no-store");
     const preview = (await reviewed.json()) as PostagePreview;
-    const confirm = { recordIds: [id], attempt: preview.attempt, digest: preview.digest };
-    expect((await post(viewer, "/buy", confirm)).status).toBe(403);
-    expect((await post(actor, "/buy", { ...confirm, extra: 1 })).status).toBe(400);
-    const bought = await post(actor, "/buy", confirm);
+    const confirmation = { recordIds: [id], attempt: preview.attempt, digest: preview.digest };
+    expect((await post(viewer, "/buy", confirmation)).status).toBe(403);
+    expect((await post(actor, "/buy", { ...confirmation, extra: 1 })).status).toBe(400);
+    const bought = await post(actor, "/buy", confirmation);
     expect(bought.status).toBe(200);
     expect(((await bought.json()) as PostageBatch).boughtCount).toBe(1);
     expect((await post(actor, "/batch", { attempt: preview.attempt })).status).toBe(200);
     expect((await post({ ...actor, accountId: "acc_other" }, "/batch", { attempt: preview.attempt })).status).toBe(404);
     // A new attempt with the old review is refused: the order now has its label.
-    const stale = await post(actor, "/buy", { ...confirm, attempt: randomUUID() });
+    const stale = await post(actor, "/buy", { ...confirmation, attempt: randomUUID() });
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({
       error: { code: "rates_changed" },

@@ -25576,6 +25576,20 @@ fn postage_api(action: &str, body: &str) -> Response {
     let records: Vec<String> =
         sent["recordIds"].as_array().map(|ids| ids.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
     match action {
+        "ready" => {
+            let later = sent["cursor"].is_string();
+            let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference,"quantity":1});
+            Json(json!({
+                "blockedCount":0,"orderCount":3,"quantity":3,"blocked":[],
+                "items":if later { json!([order('c', "SHOP-62")]) } else { json!([order('a', "SHOP-51"), order('b', "SHOP-52")]) },
+                "nextCursor":if later { Value::Null } else { json!("0".repeat(128)) },
+                "unfinished":if later { json!([]) } else { json!([{
+                    "attempt":"123e4567-e89b-42d3-a456-426614174000","packageCount":5,"boughtCount":3,"checkingCount":1,
+                    "orders":["SHOP-41","SHOP-42","SHOP-43","SHOP-44","SHOP-45"]
+                }]) }
+            }))
+            .into_response()
+        }
         "preview" if records.contains(&id('d')) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"error":{"code":"rates_unavailable","message":"We couldn’t get USPS rates right now.","nextAction":"Try again in a moment."}})),
@@ -25616,9 +25630,21 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
     let (a, b, e) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)), format!("cfr_{}", "e".repeat(64)));
     let (status, _, choose) = pilot.send(get(uri, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{choose}");
-    assert!(choose.contains("SHOP-31") && choose.contains("Review labels") && choose.contains(r#"value="review""#), "{choose}");
+    assert!(choose.contains("SHOP-51") && choose.contains("Review labels") && choose.contains(r#"value="review""#), "{choose}");
+    let shown = text(&choose);
+    assert!(shown.contains("1 unfinished batch") && shown.contains("Orders SHOP-41, SHOP-42 and 3 more"), "{shown}");
+    assert!(shown.contains("3 of 5 bought") && shown.contains("1 label being checked") && shown.contains("Open batch"));
+    assert!(choose.contains("batch=123e4567-e89b-42d3-a456-426614174000") && shown.contains("Show more orders"));
     let (_, _, viewer) = pilot.send(get(uri, Some("tracker"))).await;
     assert!(viewer.contains("Ask the account owner to buy labels.") && !viewer.contains("Review labels"), "{viewer}");
+    assert!(!viewer.contains("Show more orders"), "{viewer}");
+    let more = format!("step=more&order={a}&order={b}&cursor={}", "0".repeat(128));
+    let (status, _, next) = pilot.send(post(uri, "shipper", &more, false)).await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert!(text(&next).contains("2 orders chosen on earlier pages.") && next.contains("SHOP-62"), "{next}");
+    assert!(next.contains(&format!(r#"type="hidden" name="order" value="{a}""#)) && !next.contains("Show more orders"));
+    let (_, _, bad_page) = pilot.send(post(uri, "shipper", "step=more&cursor=next", false)).await;
+    assert!(text(&bad_page).contains("We couldn’t reach shipping right now."), "{bad_page}");
     let (status, _, _) = pilot.send(post(uri, "tracker", &format!("step=review&order={a}"), false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "buying labels needs fulfillment.manage");
 
@@ -25631,6 +25657,8 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
     assert!(shown.contains("Buy 2 labels for $5.72") && shown.contains("1 order can’t get a label here"), "{shown}");
     assert!(shown.contains("Order SHOP-59 has no single ship-from address. Check its storage locations in Inventory."));
     assert!(review.contains("<details") && shown.contains("Order SHOP-52: Ground Advantage parcel, $4.99"));
+    let reason = review.find("Order SHOP-52 ships as a parcel because of its value.").expect("the parcel's reason is shown");
+    assert!(reason < review.find("<details").unwrap(), "a parcel's reason is never folded away: {review}");
     assert!(review.contains(r#"name="digest" value="ffff"#) && review.contains(r#"name="step" value="buy""#));
     assert_eq!(review.matches(r#"name="order""#).count(), 3, "the confirmation names exactly the reviewed orders");
     let (_, _, patch) = pilot.send(post(uri, "shipper", &selected, true)).await;

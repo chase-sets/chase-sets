@@ -21,7 +21,6 @@ use crate::{
 };
 
 const ROOT: &str = "/api/marketplace/account/sales/channel-postage";
-const READY: &str = "/api/marketplace/account/sales/channel-picks/ready";
 /// Quoting a hundred packages, or buying one request's share of them, can outlast the client's 10 s.
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -34,6 +33,29 @@ pub struct PostageInput {
     pub batch: String,
     pub digest: String,
     pub record: String,
+    /** Where the next page of ready orders starts. */
+    pub cursor: String,
+}
+
+/// The ready orders still without a label, one page at a time, and the seller's unfinished batches.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Choice {
+    #[serde(flatten)]
+    pub ready: Ready,
+    #[serde(default)]
+    pub unfinished: Vec<Unfinished>,
+}
+
+/// A recent batch with labels still to buy or being checked, found again without its link.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unfinished {
+    pub attempt: String,
+    pub package_count: u64,
+    pub bought_count: u64,
+    pub checking_count: u64,
+    pub orders: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -129,7 +151,7 @@ pub struct Batch {
 
 pub enum Screen {
     /// Ready orders to choose from, and whether this seller may buy.
-    Choose(Ready, bool),
+    Choose(Choice, bool),
     /// The reviewed batch, with why it was shown again when the API refused a confirmation.
     Review(Preview, Option<String>),
     Progress(Batch),
@@ -184,6 +206,9 @@ pub(crate) async fn act(
     if input.order.iter().any(|id| !record_id(id)) || (!input.record.is_empty() && !record_id(&input.record)) {
         return unavailable(t.postage_select());
     }
+    if !input.cursor.is_empty() && !cursor(&input.cursor) {
+        return unavailable(t.postage_unavailable());
+    }
     match input.step.as_str() {
         "review" | "buy" if input.order.is_empty() => unavailable(t.postage_select()),
         "review" => {
@@ -212,24 +237,21 @@ pub(crate) async fn act(
     }
 }
 
+/// The ready orders to choose from. Orders chosen on earlier pages ride along in `input.order`.
 async fn choose(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, input: &PostageInput) -> HtmlResult {
     let t: Pilot = req.t();
-    let caller = config.platform.caller(headers, config.proto, None);
-    let response = match caller.request(Method::GET, READY, "fulfillment").send().await {
-        Ok(response) => response,
-        Err(error) => return read_failed(req, Some(viewer), error.into(), None),
-    };
-    let status = response.status();
-    if status.is_success() {
-        return match response.json().await {
-            Ok(ready) => show(req, viewer, input, &Screen::Choose(ready, viewer.actor.can(FULFILLMENT_MANAGE))),
-            Err(error) => read_failed(req, Some(viewer), error.into(), None),
-        };
+    let body = if input.cursor.is_empty() { json!({}) } else { json!({ "cursor": input.cursor }) };
+    match call(config, headers, "ready", &body).await {
+        Ok((status, value)) if status.is_success() => match serde_json::from_value(value) {
+            Ok(choice) => show(req, viewer, input, &Screen::Choose(choice, viewer.actor.can(FULFILLMENT_MANAGE))),
+            Err(_) => read_failed(req, Some(viewer), unreadable(), None),
+        },
+        Ok((status, _)) if matches!(status.as_u16(), 400 | 409 | 503) => {
+            show(req, viewer, input, &Screen::Unavailable(t.postage_unavailable().to_owned()))
+        }
+        Ok((status, _)) => read_failed(req, Some(viewer), ApiError::Status { status, code: None, message: String::new() }, None),
+        Err(()) => show(req, viewer, input, &Screen::Unavailable(t.postage_unavailable().to_owned())),
     }
-    if status == StatusCode::CONFLICT || status == StatusCode::SERVICE_UNAVAILABLE {
-        return show(req, viewer, input, &Screen::Unavailable(t.postage_unavailable().to_owned()));
-    }
-    read_failed(req, Some(viewer), ApiError::Status { status, code: None, message: String::new() }, None)
 }
 
 /// Sends one postage request; `Err` when no answer came, so the outcome is unknown.
@@ -306,6 +328,10 @@ fn record_id(id: &str) -> bool {
     id.len() == 68 && id.starts_with("cfr_") && id[4..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+fn cursor(value: &str) -> bool {
+    value.len() == 128 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -328,5 +354,6 @@ mod tests {
         assert!(!super::attempt_id("123e4567e89b42d3a456426614174000"));
         assert!(super::digest(&"f".repeat(64)));
         assert!(!super::digest("f"));
+        assert!(super::cursor(&"0".repeat(128)) && !super::cursor("next"));
     }
 }

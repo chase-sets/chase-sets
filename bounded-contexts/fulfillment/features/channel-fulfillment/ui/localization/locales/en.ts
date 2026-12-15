@@ -44,7 +44,9 @@ export const channelFulfillmentEnglishTranslations = {
     "You can review rates now. Buying opens when wallet funding is available.",
   "fulfillment.features.channelFulfillment.postage.nothing": "None of the selected orders can get a label here.",
   "fulfillment.features.channelFulfillment.postage.nothingAction": "Select orders that are ready to ship.",
-  "fulfillment.features.channelFulfillment.postage.noteValue": "Order {order} ships as a parcel because of its value.",
+  "fulfillment.features.channelFulfillment.postage.noteValue": "Order {order} is $50.00 or more, so it ships tracked.",
+  "fulfillment.features.channelFulfillment.postage.noteValueUnverified":
+    "Order {order} cannot ship as a letter because its value could not be verified.",
   "fulfillment.features.channelFulfillment.postage.noteFaster":
     "Order {order} ships as a parcel because the buyer chose faster shipping.",
   "fulfillment.features.channelFulfillment.postage.noteProduct":
@@ -56,6 +58,14 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.checking":
     "We're confirming whether order {order}'s label was bought. You have not been charged twice.",
   "fulfillment.features.channelFulfillment.postage.checkingAction": "Check the label.",
+  "fulfillment.features.channelFulfillment.postage.checkingNoticeAction":
+    "Check each one below. Checking never buys a second label.",
+  "fulfillment.features.channelFulfillment.postage.testOnly":
+    "Order {order} was not bought because only test labels can be bought here.",
+  "fulfillment.features.channelFulfillment.postage.testOnlyAction": "Nothing was charged.",
+  "fulfillment.features.channelFulfillment.postage.liveUnavailable": "Buying real postage here is not turned on yet.",
+  "fulfillment.features.channelFulfillment.postage.liveUnavailableAction":
+    "You can review rates now. Buying opens when live labels are turned on.",
   "fulfillment.features.channelFulfillment.postage.rateChanged":
     "The rate for order {order} changed, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.rateChangedAction": "Review the new total.",
