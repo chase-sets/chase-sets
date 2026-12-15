@@ -1230,6 +1230,8 @@ describe("Discovery category host supervisor", () => {
     expect(children[1]!.signals).toEqual([]);
     children[1]!.exit(0);
     await expect(stopping).resolves.toBe(true);
+    expect(host.socket).not.toBe(retired.category);
+    expect(host.search!.socket).not.toBe(retired.search);
     // Every start names new pipes.
     const again = await start();
     expect(again.socket).not.toBe(host.socket);

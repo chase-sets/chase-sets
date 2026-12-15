@@ -517,6 +517,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
         }
       }
       child = undefined;
+      // No pipe name outlives the host that bound it, even after a requested stop.
+      if (pipes) names = pipeNames();
       // The host has exited, so an unanswered pass no longer holds sessions.
       await options.admission?.exited();
       processEvents.removeListener("exit", onProcessExit);
