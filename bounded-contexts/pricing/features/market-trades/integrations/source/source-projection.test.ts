@@ -18,11 +18,65 @@ function createRecordingDb() {
 }
 
 describe("pricing market-trades source projection", () => {
+  it("rejects duplicate or non-Stripe payouts and projects disputes, voids and shipment cancellations", async () => {
+    const { calls, db } = createRecordingDb();
+    const handlers = shippingEvidenceHandlers(db);
+    const send = (type: string, data: object) =>
+      handlers[type]!({
+        id: type,
+        type,
+        data,
+        streamVersion: 7,
+        timing: { recordedAt: "2026-01-01T00:00:00Z" },
+      } as never);
+    const payout = { orderId: "order", sellerAccountId: "seller", sellerShippingPayoutAmount: "1.00" };
+    const capture = { orderIds: ["order"], currencyCode: "usd" };
+    await send("payments.payment-captured", { ...capture, processorName: "stripe", sellerPayouts: [payout, payout] });
+    await send("payments.payment-captured", { ...capture, processorName: "fake", sellerPayouts: [payout] });
+    expect(calls).toHaveLength(0);
+    await send("payments.payment-disputed", { orderIds: ["order", "order2"] });
+    await send("fulfillment.shipment.label-voided", { shipmentId: "shipment" });
+    await send("fulfillment.shipment.cancelled", { shipmentId: "shipment" });
+    expect(calls.map(({ params }) => [params[0], JSON.parse(String(params[2]))])).toEqual([
+      ["order", { kind: "excluded" }],
+      ["order2", { kind: "excluded" }],
+      ["shipment", { kind: "void", shipmentId: "shipment", version: 7 }],
+      ["shipment", { kind: "excluded", shipmentId: "shipment" }],
+    ]);
+  });
+  it.each([
+    [2, 1],
+    [1, 2],
+    [2, 2],
+  ])("does not guess a package for a plan with count %i and %i entries", async (packageCount, entries) => {
+    const { calls, db } = createRecordingDb();
+    await shippingEvidenceHandlers(db)["fulfillment.shipment.created"]!({
+      id: "event",
+      timing: { recordedAt: "2026-01-01T00:00:00Z" },
+      data: {
+        shipmentId: "s",
+        orderId: "o",
+        sellerAccountId: "seller",
+        lines: [{ orderLineId: "l", quantity: 1 }],
+        shippingPlanSnapshot: {
+          packageCount,
+          packages: Array.from({ length: entries }, (_, i) => ({ packageId: "p" + i })),
+        },
+      },
+    } as never);
+    expect(JSON.parse(String(calls[0]!.params[2])).packageId).toBeNull();
+  });
   it("records only native payout, package membership and hashed production labels; test labels disqualify the shipment", async () => {
     const { calls, db } = createRecordingDb();
     const handlers = shippingEvidenceHandlers(db);
     const send = async (type: string, data: object) =>
-      handlers[type]!({ id: "event", type, data, timing: { recordedAt: "2026-01-01T00:00:00Z" } } as never);
+      handlers[type]!({
+        id: "event",
+        type,
+        data,
+        streamVersion: 3,
+        timing: { recordedAt: "2026-01-01T00:00:00Z" },
+      } as never);
     await send("payments.payment-captured", {
       orderIds: ["order", "order"],
       processorName: "stripe",
@@ -62,6 +116,7 @@ describe("pricing market-trades source projection", () => {
       { kind: "excluded", shipmentId: "shipment" },
       {
         kind: "label",
+        version: 3,
         shipmentId: "shipment",
         currency: "USD",
         cents: 246,

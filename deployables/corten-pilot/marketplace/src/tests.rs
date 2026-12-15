@@ -15434,7 +15434,7 @@ fn repricing_policy_stand() -> Value {
     json!({
         "shippingTerms": [{"revision":1,"ruleIndex":0,"enabled":true,"multiple":false,
             "currencyCode":"USD","threshold":"5.00","costBelow":"","costAbove":"","costSource":"orders",
-            "eligibleOrders":63,"observedOrders":58,"observedBelow":"0.00","observedAbove":"0.53"}],
+            "eligibleOrders":63,"observedOrders":58,"observedBelow":"0.00","observedAbove":"0.53","nearbySalesNeeded":8}],
         "policyId": "pol_1", "accountId": "acct_1", "name": "Track", "scope": { "kind": "all-listings" },
         "excludedListingIds": ["lst_8", "lst_9"], "maxChangesPerDay": 250, "status": "active",
         "createdAt": "2026-10-20T08:00:00.000Z", "updatedAt": "2026-10-28T08:00:00.000Z",
@@ -16119,6 +16119,7 @@ async fn shipping_costs_show_the_sellers_coverage_and_do_not_post_estimates_as_o
     let page = "/account/desk/repricing/pol_1";
     let (_, _, html) = pilot.send(get(&format!("{page}?after=lst_2"), Some("pricer"))).await;
     assert!(text(&html).contains("From your orders"));
+    assert!(text(&html).contains("pricing will adjust once 8 more nearby sales are recorded"));
     assert!(text(&html).contains("58 of 63 delivered orders"));
     assert!(html.contains(r#"placeholder="0.53""#));
     let edit = "intent=shipping-terms&shippingRevision=1&shippingRule=0&threshold=5.00&costBelow=&costAbove=&shippingEnabled=yes";

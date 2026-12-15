@@ -22,13 +22,13 @@ const sample: ShippingOrder = {
     },
   ],
   postage: [
-    { kind: "label", shipmentId, label: "first", currency: "USD", cents: 201 },
+    { kind: "label", shipmentId, label: "first", currency: "USD", cents: 201, version: 3 },
     { kind: "count", shipmentId, count: 1 },
   ],
 };
 const calculate = (input: Partial<ShippingOrder> = {}) => netShipping({ ...sample, ...input }, "seller", "USD");
 const original = sample.postage[0]!;
-const replacement = { kind: "label", shipmentId, label: "second", currency: "USD", cents: 198 } as const;
+const replacement = { kind: "label", shipmentId, label: "second", currency: "USD", cents: 198, version: 5 } as const;
 const refund = { kind: "refund", shipmentId, label: "first", refunded: true } as const;
 describe("seller postage evidence", () => {
   it("attributes the shipping payout, not the protection charge, and conserves every cent across SKUs", () => {
@@ -66,6 +66,7 @@ describe("seller postage evidence", () => {
     expect(calculate({ lines, facts, postage: postage.map((label) => ({ ...label, label: "same" })) })).toBeNull();
   });
   it("keeps one charge per label and distinguishes pending, rejected and refunded replacements in either event order", () => {
+    expect(calculate({ postage: [original, refund, { ...refund, refunded: false }, replacement] })).toBeNull();
     expect(calculate({ postage: [original, replacement] })).toBeNull();
     expect(calculate({ postage: [refund, original] })).toBeNull();
     expect(calculate({ postage: [refund, original, replacement, refund] })?.netCents).toBe(98);
@@ -74,7 +75,20 @@ describe("seller postage evidence", () => {
     expect(calculate({ postage: [original, { ...refund, label: "unknown" }] })).toBeNull();
     expect(calculate({ postage: [original, { ...replacement, label: "first" }] })).toBeNull();
   });
+  it("requires a replacement after the latest void even when label events arrive out of order", () => {
+    const voided = { kind: "void", shipmentId, version: 4 } as const;
+    const first = { ...original, version: 3 };
+    expect(calculate({ postage: [voided, first] })).toBeNull();
+    expect(calculate({ postage: [{ ...replacement, version: 5 }, refund, voided, first] })?.netCents).toBe(98);
+    expect(
+      calculate({ postage: [{ ...replacement, version: 5 }, refund, { ...voided, version: 6 }, first] }),
+    ).toBeNull();
+  });
   it("never guesses which package, seller or currency paid a cost", () => {
+    expect(
+      calculate({ facts: sample.facts.map((fact) => (fact.kind === "package" ? { ...fact, packageId: null } : fact)) }),
+    ).toBeNull();
+    expect(calculate({ facts: [...sample.facts, sample.facts[1]!] })).toBeNull();
     expect(netShipping(sample, "other", "USD")).toBeNull();
     expect(netShipping(sample, "seller", "CAD")).toBeNull();
     expect(calculate({ postage: [{ ...replacement, currency: "CAD" }] })).toBeNull();

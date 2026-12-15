@@ -7681,6 +7681,8 @@ pub struct ShippingTerms {
     pub cost_below: Option<String>,
     pub cost_above: Option<String>,
     pub cost_source: Option<String>,
+    pub evidence_unavailable: Option<bool>,
+    pub nearby_sales_needed: Option<u64>,
     pub eligible_orders: Option<u64>,
     pub observed_orders: Option<u64>,
     pub observed_below: Option<String>,

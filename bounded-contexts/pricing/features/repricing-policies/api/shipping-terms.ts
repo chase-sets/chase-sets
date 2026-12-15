@@ -8,10 +8,22 @@ import { z } from "zod";
 import type { RepricingPolicyState, RepricingRule, ReviseRepricingPolicyCommand } from "../domain/domain";
 import { PolicyControlValidationError } from "./runtime";
 import { shippingBands } from "../../market-trades/domain/net-shipping";
+import { nearbyShippingSamples } from "../domain/guardrails/shipping-threshold-snap";
 import type { ShippingCoverage } from "../../market-trades/read-model/shipping-evidence";
 
 const shipping = (rule: RepricingRule) =>
   rule.directive.guardrails?.find((entry) => entry.kind === "shipping-threshold-snap");
+
+export function shippingCurrencies(policy: RepricingPolicyState) {
+  return [
+    ...new Set(
+      policy.rules.flatMap((rule) => {
+        const guard = shipping(rule);
+        return rule.directive.currencyCode && guard?.thresholdsCents.length === 1 ? [rule.directive.currencyCode] : [];
+      }),
+    ),
+  ];
+}
 
 export function shippingTerms(
   policy: RepricingPolicyState,
@@ -23,10 +35,14 @@ export function shippingTerms(
     if (!currencyCode) return [];
     const guard = shipping(rule);
     const multiple = !!guard && (guard.thresholdsCents === "founder-usd" || guard.thresholdsCents.length > 1);
-    const evidence = coverage?.(currencyCode);
+    const evidence = guard && !multiple ? coverage?.(currencyCode) : undefined;
     const estimates =
       !multiple && guard && evidence ? shippingBands(evidence.observations, Number(guard.thresholdsCents[0])) : null;
     const manual = guard && !guard.costSource;
+    const needed =
+      guard?.costSource === "orders" && guard.enabled !== false && estimates?.netCostCents && evidence
+        ? guard.minimumSamples - nearbyShippingSamples(evidence.samples, Number(guard.thresholdsCents[0])).sampleCount
+        : 0;
     return [
       {
         ruleIndex,
@@ -40,9 +56,11 @@ export function shippingTerms(
               threshold: guard ? centsToMoneyAmount(Number(guard.thresholdsCents[0])) : "",
               costBelow: manual ? centsToSignedMoneyAmount(guard.netCostCents[0]!) : "",
               costAbove: manual ? centsToSignedMoneyAmount(guard.netCostCents[1]!) : "",
-              costSource: manual ? "manual" : estimates?.netCostCents ? "orders" : "waiting",
-              eligibleOrders: evidence?.eligibleOrders ?? 0,
-              observedOrders: evidence?.observations.length ?? 0,
+              costSource: manual ? "manual" : !evidence ? undefined : estimates?.netCostCents ? "orders" : "waiting",
+              evidenceUnavailable: !!guard && !evidence,
+              nearbySalesNeeded: needed > 0 ? needed : undefined,
+              eligibleOrders: evidence?.eligibleOrders,
+              observedOrders: evidence?.observations.length,
               belowOrders: estimates?.below,
               aboveOrders: estimates?.above,
               observedBelow: estimates?.netCostCents ? centsToSignedMoneyAmount(estimates.netCostCents[0]!) : null,

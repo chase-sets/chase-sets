@@ -103,8 +103,11 @@ the estimates. Multi-band schedules retain their existing amounts.
 
 The shipping evidence projection joins order lines with package membership, confirmed
 production label charges, terminal label refunds and the actual shipping payout. The
-buyer charge can include protection the seller never received. Cancelled, refunded,
-test, unmatched or ambiguous shipments do not supply costs. Each package must have
+buyer charge can include protection the seller never received. Cancelled, disputed,
+refunded, test, unmatched or ambiguous shipments do not supply costs. A label void
+requires a later replacement on the same shipment and a resolved refund. If the
+evidence read fails, the editor still shows the saved terms without estimates.
+Each package must have
 explicit membership: a plan with several packages but no line-to-package map is not
 split by guesswork. No addresses, tracking numbers or buyer identifiers are recorded.
 The example compares 600 through 660 cents with 599 and 4500 through 4950 with 4499.

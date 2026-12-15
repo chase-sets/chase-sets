@@ -70,6 +70,24 @@ describeDb("pricing market-trades tape-integrity SQL persistence boundary (#4304
     await closeMultiContextTestPools(pools);
   });
 
+  it("filters the seller before the 500-order cap and checks every line for seller, delivery and exclusion", async () => {
+    const db = pools.pricing;
+    await db.query(`INSERT INTO pricing_market_trades
+      (order_id,line_id,inventory_item_id,seller_account_id,buyer_account_id,catalog_catalog_item_id,
+       product_id,unit_price_amount,currency_code,quantity,sale_channel,shipment_id,sold_at,settled_at,updated_at,excluded,exclusion_reason)
+      SELECT 'ord'||n,'line','sku',CASE WHEN n>6 THEN 'other' ELSE 'seller' END,'buyer','cat','product',
+        5,'USD',1,'listing','ship'||n,now()-CASE WHEN n>6 THEN interval '1 hour' ELSE interval '1 day' END,
+        now()-interval '30 minutes',now()-interval '30 minutes',false,NULL FROM generate_series(1,506) n
+      UNION ALL
+      SELECT 'ord'||n,'second','sku',CASE WHEN n=2 THEN 'other' ELSE 'seller' END,'buyer','cat','product',
+        5,'USD',1,'listing','ship'||n,now()-interval '1 day',
+        CASE WHEN n<>3 THEN now()-interval '30 minutes' END,now()-interval '30 minutes',n>=4,
+        CASE n WHEN 4 THEN 'refunded' WHEN 5 THEN 'fraud-flagged' WHEN 6 THEN 'self-dealing' END
+        FROM generate_series(2,6) n`);
+    const coverage = await readShippingEvidencePage(db, [{ seller: "seller", currency: "USD" }], 30);
+    expect(coverage("seller", "USD").eligibleOrders).toBe(1);
+  });
+
   it("joins only the seller's delivered native baskets, deduplicates replay and removes refunded orders", async () => {
     const db = pools.pricing;
     await db.query(`INSERT INTO pricing_market_trades
@@ -78,7 +96,13 @@ describeDb("pricing market-trades tape-integrity SQL persistence boundary (#4304
       VALUES ('ord','line','sku','seller','buyer','cat','product',5,'USD',1,'listing','shipment',now(),now(),now())`);
     const handlers = shippingEvidenceHandlers(db);
     const project = (type: string, data: object) =>
-      handlers[type]!({ id: type, type, data, timing: { recordedAt: "2026-01-01T00:00:00Z" } } as never);
+      handlers[type]!({
+        id: type,
+        type,
+        data,
+        streamVersion: 3,
+        timing: { recordedAt: "2026-01-01T00:00:00Z" },
+      } as never);
     const read = async (seller = "seller", currency = "USD") =>
       (await readShippingEvidencePage(db, [{ seller, currency }], 30))(seller, currency);
     const label = {

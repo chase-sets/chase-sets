@@ -193,6 +193,32 @@ describe("account policy controls", () => {
       { ...custom, enabled: false, thresholdsCents: [700], netCostCents: [0, 106] },
     ]);
   });
+  it("refuses orders mode with several thresholds on the full policy editor", async () => {
+    const { app } = await fixture();
+    const rule = dryRunBody.rules[0]!;
+    const guard = {
+      kind: "shipping-threshold-snap",
+      costSource: "orders",
+      thresholdsCents: [500, 600],
+      netCostCents: [],
+      minimumSamples: 20,
+      rangeBps: 1000,
+    };
+    const revise = () =>
+      app().request(
+        "/policies/rpp_synthetic_7911/revise",
+        post({
+          ...dryRunBody,
+          name: "Revised",
+          rules: [{ ...rule, directive: { ...rule.directive, guardrails: [guard] } }],
+        }),
+      );
+    const result = await revise();
+    expect(result.status).toBe(400);
+    expect(await result.json()).toMatchObject({ error: { code: "validation_failed" } });
+    guard.thresholdsCents = [500];
+    expect((await revise()).status).toBe(200);
+  });
   it("learns costs after a threshold-only edit, keeps missing evidence inert, and lets a seller override and restore it", async () => {
     const { app, services } = await fixture(createConfigurationPoolFixture());
     const api = app();
@@ -204,19 +230,32 @@ describe("account policy controls", () => {
       netCents: index < 20 ? -13 : 74,
       allocations: [{ sku: "not-in-response", netCents: 0 }],
     }));
+    const samples = [
+      { unitCents: 250, remainingCents: 100, units: 12 },
+      { unitCents: 1001, remainingCents: 0, units: 40 },
+    ];
     const spy = vi.spyOn(services, "shippingCoverage").mockImplementation(async (seller, currencies) => {
       expect(seller).toBe("acc_7910");
       expect(currencies).toEqual(["USD"]);
-      return () => ({ eligibleOrders: 45, observations: levels, samples: [] });
+      return () => ({ eligibleOrders: 45, observations: levels, samples });
     });
     expect((await app("acc_other").request(policy)).status).toBe(404);
+    const blank = await (await api.request(policy)).json();
+    expect(blank.shippingTerms[0]).not.toHaveProperty("costSource");
     expect(spy).not.toHaveBeenCalled();
     expect((await api.request(path, post({ ...terms, revision: 1 }, "orders-first"))).status).toBe(200);
+    spy.mockRejectedValueOnce(new Error("private DB failure"));
+    const failed = await api.request(policy);
+    expect(failed.status).toBe(200);
+    const readable = await failed.json();
+    expect(readable).toMatchObject({ shippingTerms: [{ threshold: "5.00", evidenceUnavailable: true }] });
+    expect(JSON.stringify(readable)).not.toContain("private DB failure");
     const detail = await (await api.request(policy)).json();
     expect(detail).toMatchObject({
       shippingTerms: [
         {
           costSource: "orders",
+          nearbySalesNeeded: 8,
           observedBelow: "-0.13",
           observedAbove: "0.74",
           costBelow: "",
@@ -229,6 +268,8 @@ describe("account policy controls", () => {
       ],
     });
     expect(JSON.stringify(detail)).not.toContain("not-in-response");
+    samples[0]!.units = 20;
+    expect((await (await api.request(policy)).json()).shippingTerms[0]).not.toHaveProperty("nearbySalesNeeded");
     levels.pop();
     expect(await (await api.request(policy)).json()).toMatchObject({
       shippingTerms: [{ costSource: "waiting", observedAbove: null, observedBelow: null }],

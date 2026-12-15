@@ -405,7 +405,8 @@
       "filterToEventTypes": true,
       "eventTypes": [
         "payments.payment-captured",
-        "payments.payment-refunded"
+        "payments.payment-refunded",
+        "payments.payment-disputed"
       ],
       "order": 130,
       "projectionHandlerSetNames": [
@@ -422,6 +423,7 @@
         "fulfillment.shipment.package-prepared",
         "fulfillment.shipment.cancelled",
         "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-voided",
         "fulfillment.shipment.label-refund-status-recorded"
       ],
       "order": 140,

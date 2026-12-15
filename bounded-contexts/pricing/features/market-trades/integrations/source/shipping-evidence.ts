@@ -16,7 +16,10 @@ type Inputs = Pick<
   | "fulfillment.shipment.label-attached"
   | "fulfillment.shipment.label-refund-status-recorded"
   | "fulfillment.shipment.cancelled"
->;
+> & {
+  "payments.payment-disputed": Readonly<{ orderIds: readonly string[] }>;
+  "fulfillment.shipment.label-voided": Readonly<{ shipmentId: string }>;
+};
 const cents = (value?: string) => Number(tryMoneyToCents(value ?? "") ?? -1n);
 const labelKey = (id: string) => createHash("sha256").update(id).digest("hex");
 
@@ -65,6 +68,9 @@ export function shippingEvidenceHandlers(db: PgQueryable) {
       const { data } = event;
       for (const orderId of data.orderIds) await record(event, orderId, { kind: "excluded" });
     },
+    "payments.payment-disputed": async (event) => {
+      for (const orderId of event.data.orderIds) await record(event, orderId, { kind: "excluded" });
+    },
     "fulfillment.shipment.created": async (event) => {
       const { data } = event;
       const plan = data.shippingPlanSnapshot;
@@ -84,6 +90,12 @@ export function shippingEvidenceHandlers(db: PgQueryable) {
       }),
     "fulfillment.shipment.cancelled": async (event) =>
       record(event, event.data.shipmentId, { kind: "excluded", shipmentId: event.data.shipmentId }),
+    "fulfillment.shipment.label-voided": async (event) =>
+      record(event, event.data.shipmentId, {
+        kind: "void",
+        shipmentId: event.data.shipmentId,
+        version: event.streamVersion,
+      }),
     "fulfillment.shipment.label-attached": async (event) => {
       const { data } = event;
       const shipmentId = data.shipmentId;
@@ -92,6 +104,7 @@ export function shippingEvidenceHandlers(db: PgQueryable) {
         return record(event, shipmentId, { kind: "excluded", shipmentId });
       await record(event, shipmentId, {
         kind: "label",
+        version: event.streamVersion,
         shipmentId,
         label: labelKey(label),
         cents: data.postageAmountCents,

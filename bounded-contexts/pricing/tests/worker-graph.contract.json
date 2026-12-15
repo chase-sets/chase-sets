@@ -33,7 +33,8 @@
       "checkpointKey": "pricing-shipping-evidence-projection:payments:v1",
       "handlers": {
         "payments.payment-captured": "<function>",
-        "payments.payment-refunded": "<function>"
+        "payments.payment-refunded": "<function>",
+        "payments.payment-disputed": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -41,7 +42,7 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["payments.payment-captured", "payments.payment-refunded"],
+      "eventTypes": ["payments.payment-captured", "payments.payment-refunded", "payments.payment-disputed"],
       "streamPrefixes": "<undefined>",
       "order": 130
     },
@@ -58,6 +59,7 @@
         "fulfillment.shipment.package-prepared": "<function>",
         "fulfillment.shipment.cancelled": "<function>",
         "fulfillment.shipment.label-attached": "<function>",
+        "fulfillment.shipment.label-voided": "<function>",
         "fulfillment.shipment.label-refund-status-recorded": "<function>"
       },
       "inlineApply": false,
@@ -71,6 +73,7 @@
         "fulfillment.shipment.package-prepared",
         "fulfillment.shipment.cancelled",
         "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-voided",
         "fulfillment.shipment.label-refund-status-recorded"
       ],
       "streamPrefixes": "<undefined>",
@@ -697,9 +700,10 @@
       "subscriptionVersion": 1,
       "handlers": {
         "payments.payment-captured": "<function>",
-        "payments.payment-refunded": "<function>"
+        "payments.payment-refunded": "<function>",
+        "payments.payment-disputed": "<function>"
       },
-      "eventTypes": ["payments.payment-captured", "payments.payment-refunded"],
+      "eventTypes": ["payments.payment-captured", "payments.payment-refunded", "payments.payment-disputed"],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",
@@ -721,6 +725,7 @@
         "fulfillment.shipment.package-prepared": "<function>",
         "fulfillment.shipment.cancelled": "<function>",
         "fulfillment.shipment.label-attached": "<function>",
+        "fulfillment.shipment.label-voided": "<function>",
         "fulfillment.shipment.label-refund-status-recorded": "<function>"
       },
       "eventTypes": [
@@ -728,6 +733,7 @@
         "fulfillment.shipment.package-prepared",
         "fulfillment.shipment.cancelled",
         "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-voided",
         "fulfillment.shipment.label-refund-status-recorded"
       ],
       "streamPrefixes": "<undefined>",

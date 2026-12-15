@@ -1501,13 +1501,21 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                 <summary>{t.detail_shipping_title(&summary)}</summary>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
                                 if !terms.multiple {
-                                    <p class={Strong}>
-                                        {match terms.cost_source.as_deref() {
-                                            Some("orders") => t.detail_shipping_orders(),
-                                            Some("waiting") => t.detail_shipping_waiting(),
-                                            _ => t.detail_shipping_manual(),
-                                        }}
-                                    </p>
+                                    if let Some(source) = terms.cost_source.as_deref() {
+                                        <p class={Strong}>
+                                            {match source {
+                                                "orders" => t.detail_shipping_orders(),
+                                                "waiting" => t.detail_shipping_waiting(),
+                                                _ => t.detail_shipping_manual(),
+                                            }}
+                                        </p>
+                                    }
+                                    if terms.evidence_unavailable == Some(true) {
+                                        <p class={Hint}>{t.detail_shipping_unavailable()}</p>
+                                    }
+                                    if let Some(needed) = terms.nearby_sales_needed {
+                                        <p class={Hint}>{t.detail_shipping_nearby(needed)}</p>
+                                    }
                                     if let (Some(observed), Some(total)) = (terms.observed_orders, terms.eligible_orders) {
                                         <p class={Hint}>
                                             {t.detail_shipping_coverage(crate::text::repricing_msg::DetailShippingCoverage {

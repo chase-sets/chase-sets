@@ -10,7 +10,8 @@ export type OrderFact =
 export type ShipmentFact = Readonly<{ shipmentId: string }> &
   (
     | { kind: "count"; count: number }
-    | { kind: "label"; label: string; cents: number; currency: string }
+    | { kind: "label"; label: string; cents: number; currency: string; version: number }
+    | { kind: "void"; version: number }
     | { kind: "refund"; label: string; refunded: boolean }
     | { kind: "excluded" }
   );
@@ -24,9 +25,13 @@ export type ShippingOrder = Readonly<{
 function postageCents(facts: ShipmentFact[], currency: string) {
   const labels = new Map<string, number>();
   const refunds = new Map<string, boolean>();
+  let lastVoid = 0;
+  let lastPurchase = 0;
   for (const fact of facts) {
     if (fact.kind === "excluded" || (fact.kind === "count" && fact.count !== 1)) return null;
+    if (fact.kind === "void") lastVoid = Math.max(lastVoid, fact.version);
     if (fact.kind === "label") {
+      lastPurchase = Math.max(lastPurchase, fact.version);
       if (!fact.label || fact.currency !== currency || !Number.isSafeInteger(fact.cents) || fact.cents <= 0)
         return null;
       if (labels.has(fact.label) && labels.get(fact.label) !== fact.cents) return null;
@@ -37,6 +42,9 @@ function postageCents(facts: ShipmentFact[], currency: string) {
       refunds.set(fact.label, fact.refunded);
     }
   }
+  // A void names the shipment but not the label. Only a later attachment
+  // on that same stream supplies postage for the delivered package.
+  if (!(lastPurchase > lastVoid)) return null;
   // A replacement cannot stand in for a pending refund. A rejected refund
   // leaves the original charge on the seller's bill.
   if (
