@@ -18,6 +18,9 @@ ALTER TABLE inventory_catalog_items
 ALTER TABLE inventory_catalog_items
   ADD COLUMN IF NOT EXISTS card_variant text NULL;
 
+ALTER TABLE inventory_catalog_items
+  ADD COLUMN IF NOT EXISTS card_number text NULL;
+
 CREATE INDEX IF NOT EXISTS inventory_catalog_items_blueprint_idx
   ON inventory_catalog_items (blueprint_id);
 
@@ -107,10 +110,12 @@ export const inventoryCatalogItemSchemaMigrations: readonly BcSchemaMigration[] 
   },
   {
     migrationId: "20261215_inventory_catalog_items_card_variant",
-    description: "Mirror each Catalog Item's Card Variant so a channel SKU's printing can be proven against it.",
+    description:
+      "Mirror each Catalog Item's Card Variant and card number so a channel SKU's printing and card can be checked against them.",
     statements: [
       "SET LOCAL lock_timeout = '5s';",
       "ALTER TABLE inventory_catalog_items ADD COLUMN IF NOT EXISTS card_variant text NULL;",
+      "ALTER TABLE inventory_catalog_items ADD COLUMN IF NOT EXISTS card_number text NULL;",
     ],
   },
 ];

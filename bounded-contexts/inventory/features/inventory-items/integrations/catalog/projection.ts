@@ -6,18 +6,52 @@ import {
   CATALOG_ITEM_STREAM_PREFIX,
   buildCatalogMirrorProjectionHandlers,
 } from "@chase-sets/event-core-postgres/catalog-mirror";
+import { reopenChannelSkuLinksOnCatalogEvidenceChange } from "../../../channel-sku-links/api/catalog-evidence";
+
+type CardEvidenceField = "cardVariant" | "cardNumber";
 
 /**
- * The Card Variant field fact in a Catalog field-value event, read by narrowing rather than a cast:
- * null for any other field. `value` is absent for a cleared field.
+ * The card evidence field fact in a Catalog field-value event, read by narrowing rather than a
+ * cast: null for any other field. `value` is absent for a cleared field.
  */
-function cardVariantFact(data: unknown): Readonly<{ value: unknown }> | null {
+function cardEvidenceFact(data: unknown): Readonly<{ field: CardEvidenceField; value: unknown }> | null {
   if (typeof data !== "object" || data === null || !("fieldId" in data)) return null;
-  if (data.fieldId !== catalogSeedIds.fields.cardVariant) return null;
-  return { value: "value" in data ? data.value : undefined };
+  const field =
+    data.fieldId === catalogSeedIds.fields.cardVariant
+      ? "cardVariant"
+      : data.fieldId === catalogSeedIds.fields.cardNumber
+        ? "cardNumber"
+        : null;
+  if (!field) return null;
+  return { field, value: "value" in data ? data.value : undefined };
+}
+
+/** Any value but non-blank text reads as no evidence. */
+function cardEvidenceText(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 export function buildInventoryCatalogItemProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
+  /**
+   * Mirrors one card evidence field. Only an actual change touches channel SKU links: the item row
+   * is written first, so a link resolution holding the row waits for it or is reopened after it.
+   */
+  async function mirrorCardEvidence(itemId: string, field: CardEvidenceField, value: string | null) {
+    const changed =
+      field === "cardVariant"
+        ? await db.query(
+            `UPDATE inventory_catalog_items SET card_variant = $2
+             WHERE catalog_item_id = $1 AND card_variant IS DISTINCT FROM $2::text`,
+            [itemId, value],
+          )
+        : await db.query(
+            `UPDATE inventory_catalog_items SET card_number = $2
+             WHERE catalog_item_id = $1 AND card_number IS DISTINCT FROM $2::text`,
+            [itemId, value],
+          );
+    if ((changed.rowCount ?? 0) > 0) await reopenChannelSkuLinksOnCatalogEvidenceChange(db, itemId);
+  }
+
   return {
     ...buildCatalogMirrorProjectionHandlers(db, {
       tablePrefix: "inventory_catalog",
@@ -100,23 +134,19 @@ export function buildInventoryCatalogItemProjectionHandlers(db: PgQueryable): Pr
         [providerKey, externalKey],
       );
     },
-    // Only the Card Variant field is mirrored: it is a channel SKU's evidence of the printing an item
-    // without a printing dimension stands for. Any value but a string reads as no evidence.
+    // Only card evidence is mirrored: the Card Variant proves the printing of an item without a
+    // printing dimension, and the card number tells a channel listing for another card apart.
     "catalog.catalog-item.field-value-set": async (event) => {
-      const fact = cardVariantFact(event.data);
+      const fact = cardEvidenceFact(event.data);
       if (!fact) return;
       const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);
-
-      await db.query(`UPDATE inventory_catalog_items SET card_variant = $2 WHERE catalog_item_id = $1`, [
-        itemId,
-        typeof fact.value === "string" && fact.value.trim() ? fact.value.trim() : null,
-      ]);
+      await mirrorCardEvidence(itemId, fact.field, cardEvidenceText(fact.value));
     },
     "catalog.catalog-item.field-value-cleared": async (event) => {
-      if (!cardVariantFact(event.data)) return;
+      const fact = cardEvidenceFact(event.data);
+      if (!fact) return;
       const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);
-
-      await db.query(`UPDATE inventory_catalog_items SET card_variant = NULL WHERE catalog_item_id = $1`, [itemId]);
+      await mirrorCardEvidence(itemId, fact.field, null);
     },
     "catalog.catalog-item.gtin-linked": async (event) => {
       const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);

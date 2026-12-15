@@ -62,7 +62,8 @@ export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = O
  * writes to the item's Card Variant field. Catalog's TCGdex profile names these labels; a Catalog
  * test keeps this list in step with it. An empty list is a known variant that proves no TCGplayer
  * printing (a 1st Edition or Poke Ball card is not a plain Normal or Holofoil SKU). A label not
- * listed here, including another provider's, is not printing evidence.
+ * listed here, including another provider's and one Catalog could not classify, is not printing
+ * evidence either way.
  */
 export const catalogCardVariantPrintings = [
   { label: "Standard Set", printingKeys: ["normal"] },
@@ -72,20 +73,20 @@ export const catalogCardVariantPrintings = [
   { label: "Premium Parallel Set - Poke Ball", printingKeys: [] },
   { label: "Premium Parallel Set - Master Ball", printingKeys: [] },
 ] as const satisfies readonly Readonly<{ label: string; printingKeys: readonly string[] }>[];
-/** Catalog labels an unrecognized TCGdex variant with this prefix: a variant, but no known printing. */
+/** Catalog labels an unrecognized TCGdex variant with this prefix: a variant whose printing is unknown. */
 export const catalogUnclassifiedCardVariantPrefix = "Unclassified Variant";
 
 /**
  * The TCGplayer printing keys an item's card variant proves: null when the label carries no
- * printing evidence either way, empty when the variant is known but matches no TCGplayer printing.
+ * printing evidence either way (no label, another provider's, or one Catalog could not classify),
+ * empty when the variant is known but matches no TCGplayer printing.
  */
 export function catalogCardVariantPrintingKeys(cardVariant: string | null): readonly string[] | null {
   if (cardVariant === null) return null;
   const value = normalizeTcgplayerOptionName(cardVariant);
   if (!value) return null;
   const known = catalogCardVariantPrintings.find((entry) => normalizeTcgplayerOptionName(entry.label) === value);
-  if (known) return known.printingKeys;
-  return value.startsWith(normalizeTcgplayerOptionName(catalogUnclassifiedCardVariantPrefix)) ? [] : null;
+  return known ? known.printingKeys : null;
 }
 
 export const tcgplayerLanguageSynonyms = [

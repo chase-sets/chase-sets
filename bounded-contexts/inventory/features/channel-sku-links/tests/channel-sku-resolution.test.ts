@@ -6,7 +6,12 @@ import {
   tcgplayerYugiohPrintingSynonyms,
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
-import { resolveChannelSku, type ChannelSkuCatalogTarget } from "../domain/resolution";
+import {
+  channelSkuPrintingConfirmationDimensionId,
+  channelSkuPrintingConfirmationOptionId,
+  resolveChannelSku,
+  type ChannelSkuCatalogTarget,
+} from "../domain/resolution";
 import type {
   InventoryProductDimension,
   InventoryProductSchema,
@@ -138,6 +143,7 @@ function target(overrides: Partial<ChannelSkuCatalogTarget> = {}): ChannelSkuCat
     exactSelection: null,
     productReferenceCatalogItemId: "cat_eevee",
     cardVariant: null,
+    cardNumber: null,
     ...overrides,
   };
 }
@@ -387,10 +393,18 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
   });
 
   it("holds out a printing or condition the Catalog Item cannot represent", () => {
-    const conditionOnly = target({ productSchema: schema(condition) });
+    const conditionOnly = target({ productSchema: schema(condition), cardVariant: "Standard Set" });
     expect(resolveChannelSku(facts, conditionOnly)).toEqual({ kind: "excluded", reason: "printing-not-in-catalog" });
     expect(resolveChannelSku({ ...facts, printing: "Normal" }, conditionOnly)).toMatchObject({ kind: "matched" });
     const sealed = target({ productSchema: null });
+    // A sealed product has no printing to prove: a neutral one fits it, any other is held out.
+    expect(resolveChannelSku({ ...facts, condition: "Sealed", printing: "Normal" }, sealed)).toMatchObject({
+      kind: "matched",
+    });
+    expect(resolveChannelSku({ ...facts, condition: "Sealed", printing: "Holofoil" }, sealed)).toEqual({
+      kind: "excluded",
+      reason: "printing-not-in-catalog",
+    });
     expect(resolveChannelSku({ ...facts, condition: "Sealed", printing: "Sealed" }, sealed)).toEqual({
       kind: "matched",
       catalogItemId: "cat_eevee",
@@ -444,7 +458,8 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
 });
 
 describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => {
-  const seededTarget = () => target({ productSchema: seededCardSchema() });
+  // A Standard Set card: its variant proves the Normal printing these SKUs report.
+  const seededTarget = () => target({ productSchema: seededCardSchema(), cardVariant: "Standard Set" });
   const allConditionIds = Object.values(seededConditionId);
   const raw = [{ dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.raw }];
   const graded = [{ dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.graded }];
@@ -540,9 +555,12 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
       const slab = { ...facts, condition, printing: "Normal" };
       expect(resolveChannelSku(slab, seededTarget())).toEqual(heldOnForm(conditionId));
       // Catalog's SKU reference describes the provider product, not the seller's item: no form evidence.
-      expect(resolveChannelSku(slab, target({ productSchema: seededCardSchema(), exactSelection: [...raw] }))).toEqual(
-        heldOnForm(conditionId),
-      );
+      expect(
+        resolveChannelSku(
+          slab,
+          target({ productSchema: seededCardSchema(), cardVariant: "Standard Set", exactSelection: [...raw] }),
+        ),
+      ).toEqual(heldOnForm(conditionId));
       // "Some are graded": nothing defaults while the seller marks slabs.
       const marking = { ...allRaw, assertion: "some-graded" } as const;
       expect(resolveChannelSku(slab, seededTarget(), [], marking)).toEqual(heldOnForm(conditionId));
@@ -627,12 +645,14 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
       };
     };
     const nm = { ...facts, condition: "NM", printing: "Normal" };
-    expect(resolveChannelSku(nm, target({ productSchema: narrow(["raw"]) }))).toEqual({
+    expect(resolveChannelSku(nm, target({ productSchema: narrow(["raw"]), cardVariant: "Standard Set" }))).toEqual({
       ...heldOnForm(seeded.condition.optionIds.nearMint),
       optionIds: [seeded.form.optionIds.raw],
     });
     // A seller whose listings are raw cards cannot be selling a graded-only item.
-    expect(resolveChannelSku(nm, target({ productSchema: narrow(["graded"]) }), [], allRaw)).toEqual({
+    expect(
+      resolveChannelSku(nm, target({ productSchema: narrow(["graded"]), cardVariant: "Standard Set" }), [], allRaw),
+    ).toEqual({
       kind: "excluded",
       reason: "condition-not-in-catalog",
     });
@@ -642,7 +662,7 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
     });
   });
 
-  it("holds out a printing on a seeded card, which models no printing, before asking anything", () => {
+  it("holds out a printing a seeded card's variant rules out, before asking anything", () => {
     expect(resolveChannelSku({ ...facts, condition: "NM", printing: "Holofoil" }, seededTarget())).toEqual({
       kind: "excluded",
       reason: "printing-not-in-catalog",
@@ -674,11 +694,10 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Standard Set", ["Holofoil", "Reverse Holofoil", "1st Edition", "Unlimited"]],
         ["Standard Set Foil", ["Normal", "Reverse Holofoil", "Foil Etched"]],
         ["Parallel Set - Reverse Foil", ["Normal", "Holofoil"]],
-        // Known variants that are no plain TCGplayer printing, and a variant Catalog could not classify.
+        // Known variants that are no plain TCGplayer printing.
         ["1st Edition", ["Normal", "Holofoil", "1st Edition"]],
         ["Premium Parallel Set - Poke Ball", ["Normal", "Holofoil", "Reverse Holofoil"]],
         ["Premium Parallel Set - Master Ball", ["Normal", "Holofoil", "Reverse Holofoil"]],
-        ["Unclassified Variant - Cosmos Holo", ["Normal", "Holofoil"]],
       ] as const;
       for (const [cardVariant, printings] of cases) {
         for (const printing of printings) {
@@ -692,21 +711,178 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
       }
     });
 
-    it("reads a label that is not printing evidence as no evidence: only a Normal printing fits", () => {
-      for (const cardVariant of [null, "Standard", "Character", "Unclassified Scrydex Variant - Foil"]) {
-        expect(resolveChannelSku(sku("Normal"), variantTarget(cardVariant))).toEqual(heldOnForm(nearMint));
-        for (const printing of ["Holofoil", "Foil", "Reverse Holofoil"]) {
-          expect(resolveChannelSku(sku(printing), variantTarget(cardVariant), [], allRaw)).toEqual({
-            kind: "excluded",
-            reason: "printing-not-in-catalog",
+    it("asks the seller about a printing nothing proves, never assuming Normal", () => {
+      const unproven = [
+        null,
+        "Standard",
+        "Character",
+        "Unclassified Variant - Cosmos Holo",
+        "Unclassified Scrydex Variant - Foil",
+      ];
+      for (const cardVariant of unproven) {
+        for (const printing of ["Normal", "Holofoil", "Foil", "Reverse Holofoil"]) {
+          const confirm = channelSkuPrintingConfirmationOptionId(printing);
+          // The form question comes first, and a raw confirmation alone does not make it a Product.
+          expect(resolveChannelSku(sku(printing), variantTarget(cardVariant))).toEqual(heldOnForm(null));
+          const asked = {
+            kind: "needs-you",
+            question: "choose-printing",
+            catalogItemId: "cat_eevee",
+            dimensionId: channelSkuPrintingConfirmationDimensionId,
+            optionIds: [confirm],
+            selectedOptions: [
+              { dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.raw },
+              { dimensionId: seeded.condition.dimensionId, optionId: nearMint },
+            ],
+            rawCandidate: null,
+          };
+          expect(resolveChannelSku(sku(printing), variantTarget(cardVariant), [], allRaw)).toEqual(asked);
+          const confirmed = [{ dimensionId: channelSkuPrintingConfirmationDimensionId, optionId: confirm }];
+          expect(resolveChannelSku(sku(printing), variantTarget(cardVariant), confirmed, allRaw)).toEqual(
+            confirmedRaw(nearMint),
+          );
+          // A confirmation answers for the printing it named, never for another one.
+          const other = printing === "Normal" ? "Holofoil" : "Normal";
+          expect(resolveChannelSku(sku(other), variantTarget(cardVariant), confirmed, allRaw)).toMatchObject({
+            kind: "needs-you",
+            question: "choose-printing",
+            optionIds: [channelSkuPrintingConfirmationOptionId(other)],
           });
         }
+        // A printing the vocabulary does not know is held out, not asked about.
+        expect(resolveChannelSku(sku("Foil Etched"), variantTarget(cardVariant), [], allRaw)).toEqual({
+          kind: "excluded",
+          reason: "printing-not-in-catalog",
+        });
       }
     });
 
     it("never lets a Card Variant stand in for a printing dimension the item does model", () => {
       const modelled = target({ productSchema: schema(condition, printing), cardVariant: "Standard Set Foil" });
       expect(resolveChannelSku({ ...facts, printing: "Normal" }, modelled)).toMatchObject({ kind: "matched" });
+    });
+  });
+
+  describe("an item that models its printing twice, as a Printing and a Finish", () => {
+    const finish = dimension("dim_finish", "Finish", [
+      ["normal", "Normal"],
+      ["foil", "Foil"],
+    ]);
+    const twice = (overrides: Partial<ChannelSkuCatalogTarget> = {}) =>
+      target({ productSchema: schema(condition, printing, finish), ...overrides });
+
+    it("proves an option in each from the SKU's printing", () => {
+      expect(resolveChannelSku(facts, twice())).toMatchObject({
+        kind: "matched",
+        selectedOptions: [
+          { dimensionId: "dim_condition", optionId: "opt_near-mint" },
+          { dimensionId: "dim_printing", optionId: "opt_holofoil" },
+          { dimensionId: "dim_finish", optionId: "opt_foil" },
+        ],
+      });
+    });
+
+    it("holds out a Holofoil SKU whose exact reference selects Normal in both", () => {
+      const exactSelection = [
+        { dimensionId: "dim_condition", optionId: "opt_near-mint" },
+        { dimensionId: "dim_printing", optionId: "opt_normal" },
+        { dimensionId: "dim_finish", optionId: "opt_normal" },
+      ];
+      for (const cardVariant of [null, "Standard Set Foil", "Standard Set"]) {
+        expect(resolveChannelSku(facts, twice({ exactSelection, cardVariant }))).toEqual({
+          kind: "excluded",
+          reason: "catalog-reference-conflict",
+        });
+      }
+      // A reference that disagrees in only one of them is no better.
+      expect(
+        resolveChannelSku(
+          facts,
+          twice({
+            exactSelection: [
+              { dimensionId: "dim_printing", optionId: "opt_holofoil" },
+              { dimensionId: "dim_finish", optionId: "opt_normal" },
+            ],
+          }),
+        ),
+      ).toEqual({ kind: "excluded", reason: "catalog-reference-conflict" });
+    });
+
+    it("holds out a SKU whose printing names no option in one of them, whatever the seller picks", () => {
+      const etchedOnly = dimension("dim_finish", "Finish", [["etched", "Etched"]]);
+      const mismatched = target({ productSchema: schema(condition, printing, etchedOnly) });
+      expect(resolveChannelSku(facts, mismatched)).toEqual({ kind: "excluded", reason: "printing-not-in-catalog" });
+      expect(resolveChannelSku(facts, mismatched, [{ dimensionId: "dim_finish", optionId: "opt_etched" }])).toEqual({
+        kind: "excluded",
+        reason: "printing-not-in-catalog",
+      });
+    });
+
+    it("asks the seller when the printing names two options of one of them", () => {
+      const holoOrFoilFinish = dimension("dim_finish", "Finish", [
+        ["holofoil", "Holofoil"],
+        ["foil", "Foil"],
+      ]);
+      const ambiguous = target({ productSchema: schema(condition, printing, holoOrFoilFinish) });
+      expect(resolveChannelSku(facts, ambiguous)).toMatchObject({
+        kind: "needs-you",
+        question: "choose-printing",
+        dimensionId: "dim_finish",
+        optionIds: ["opt_holofoil", "opt_foil"],
+      });
+      expect(resolveChannelSku(facts, ambiguous, [{ dimensionId: "dim_finish", optionId: "opt_foil" }])).toMatchObject({
+        kind: "matched",
+        productId: expect.stringContaining("dim_finish:opt_foil"),
+      });
+    });
+  });
+
+  describe("cross-checking the listing's card number", () => {
+    const numbered = (cardNumber: string | null) => target({ cardNumber });
+
+    it("links a listing whose number is the item's, however either writes it", () => {
+      for (const [listing, item] of [
+        ["025/165", "25"],
+        ["25", "025/165"],
+        ["TG05/TG30", "TG5"],
+        ["SWSH050", "SWSH050"],
+        ["LOB-EN001", "LOB-001"],
+      ] as const) {
+        expect(resolveChannelSku(facts, numbered(item), [], undefined, listing)).toMatchObject({ kind: "matched" });
+      }
+    });
+
+    it("holds out a listing for another card number before asking anything", () => {
+      for (const [listing, item] of [
+        ["026/165", "25"],
+        ["TG06/TG30", "TG5"],
+        ["4", "40"],
+      ] as const) {
+        expect(resolveChannelSku(facts, numbered(item), [], undefined, listing)).toEqual({
+          kind: "excluded",
+          reason: "catalog-reference-conflict",
+        });
+        expect(
+          resolveChannelSku(
+            { ...facts, printing: "Normal" },
+            target({ productSchema: seededCardSchema(), cardNumber: item }),
+            [],
+            undefined,
+            listing,
+          ),
+        ).toEqual({ kind: "excluded", reason: "catalog-reference-conflict" });
+      }
+    });
+
+    it("proves nothing either way when either side has no number", () => {
+      for (const [listing, item] of [
+        [null, "25"],
+        ["", "25"],
+        ["025/165", null],
+        ["Promo", "25"],
+      ] as const) {
+        expect(resolveChannelSku(facts, numbered(item), [], undefined, listing)).toMatchObject({ kind: "matched" });
+      }
     });
   });
 

@@ -32,6 +32,8 @@ export type ChannelSkuCatalogTarget = Readonly<{
    * is the only evidence of which printing the item stands for; null or unknown labels prove none.
    */
   cardVariant: string | null;
+  /** The item's Catalog card number, when Catalog set one: a listing with another number is another card. */
+  cardNumber: string | null;
 }>;
 
 /**
@@ -127,6 +129,16 @@ const dimensionNames: Readonly<Record<FactDimension, readonly string[]>> = {
   printing: ["printing", "finish"],
   language: ["language"],
 };
+/**
+ * The question asked when an item models no printing and nothing proves which printing it stands
+ * for: the seller confirms their listing's own printing is this item. It is no Catalog dimension,
+ * and its one option names the SKU's printing, so an answer never carries over to another printing.
+ */
+export const channelSkuPrintingConfirmationDimensionId = "channel-sku:printing";
+export function channelSkuPrintingConfirmationOptionId(printing: string): string {
+  return `printing:${key(printing)}`;
+}
+
 /** Values that carry no distinction when the Catalog Item has no dimension for them. */
 const neutralValues: Readonly<Record<"condition" | "printing", readonly string[]>> = {
   condition: ["sealed", "unopened"],
@@ -137,13 +149,20 @@ function key(value: string): string {
   return normalizeTcgplayerOptionName(value);
 }
 
-function findDimension(schema: InventoryProductSchema | null, kind: FactDimension): InventoryProductDimension | null {
-  if (!schema) return null;
+/**
+ * Every dimension of the item that a fact speaks to, in schema order. An item may model a printing
+ * twice (a Printing and a Finish): the fact must then prove an option in each, so none is filled
+ * from anything but the fact itself.
+ */
+function findDimensions(
+  schema: InventoryProductSchema | null,
+  kind: FactDimension,
+): readonly InventoryProductDimension[] {
+  if (!schema) return [];
   const names = new Set(dimensionNames[kind].map(key));
-  const matches = schema.dimensions.filter(
+  return schema.dimensions.filter(
     (dimension) => names.has(key(dimension.dimensionName)) || names.has(key(dimension.dimensionId)),
   );
-  return matches.length === 1 ? matches[0]! : null;
 }
 
 /**
@@ -210,13 +229,16 @@ function allowed(
  * the vocabulary does not know, or that names no option of the item, holds the SKU out; no seller
  * answer can override it. Only a fact that names two options of the item is a question, and the
  * seller picks only between those. An exact reference is never trusted on its own: every fact must
- * agree with it. Nothing is matched by title and no language is assumed.
+ * agree with it, and a listing whose card number differs from the item's is another card. Nothing
+ * is matched by title and no language is assumed.
  */
 export function resolveChannelSku(
   facts: TcgplayerSkuFacts,
   target: ChannelSkuCatalogTarget | null,
   sellerSelection: readonly InventorySelectedOptionEntry[] = [],
   form: ChannelSkuFormContext = noFormEvidence,
+  /** The card number on the seller's listing, when the channel's export gave one. */
+  listingNumber: string | null = null,
 ): ChannelSkuResolution {
   if (!target || target.status !== "active") return { kind: "excluded", reason: "not-in-catalog" };
   const schema = target.productSchema;
@@ -228,6 +250,8 @@ export function resolveChannelSku(
   ) {
     return { kind: "excluded", reason: "catalog-reference-conflict" };
   }
+  if (!sameCardNumber(listingNumber, target.cardNumber))
+    return { kind: "excluded", reason: "catalog-reference-conflict" };
   const languageCode = languageCodeOf(facts.language);
   // Every fact is checked before anything is asked, so a seller never answers for a SKU that is held out.
   const unsupported = unsupportedFact(schema, facts, languageCode, target.languageCode, target.cardVariant);
@@ -248,23 +272,11 @@ export function resolveChannelSku(
     selectedOptions: [...selection],
     rawCandidate,
   });
-  for (const kind of ["form", "condition", "printing", "language"] as const) {
-    const dimension = findDimension(schema, kind);
-    if (!dimension) {
-      if (kind === "language") {
-        if (languageCode === null || languageCode !== target.languageCode.trim().toLowerCase()) {
-          return { kind: "excluded", reason: "language-not-in-catalog" };
-        }
-        continue;
-      }
-      if (kind === "form") continue;
-      if (!fitsItemWithoutDimension(kind, facts, target.cardVariant)) {
-        return { kind: "excluded", reason: exclusionFor[kind] };
-      }
-      continue;
-    }
+
+  /** Fills one dimension from the facts; a resolution ends matching here, null moves on. */
+  const decide = (kind: FactDimension, dimension: InventoryProductDimension): ChannelSkuResolution | null => {
     // A dimension an earlier answer switched off (a slab's raw condition) is not asked or filled.
-    if (!isDimensionActive(dimension, selectionEntriesToRecord(selection))) continue;
+    if (!isDimensionActive(dimension, selectionEntriesToRecord(selection))) return null;
     const referenced = exact?.find((entry) => entry.dimensionId === dimension.dimensionId)?.optionId ?? null;
     const optionIds = namedOptions(dimension, optionKeysFor(kind, facts, languageCode));
     if (optionIds.length === 0) return { kind: "excluded", reason: exclusionFor[kind] };
@@ -279,7 +291,7 @@ export function resolveChannelSku(
       if (chosen && optionIds.includes(chosen.optionId)) {
         selection.push({ dimensionId: dimension.dimensionId, optionId: chosen.optionId });
         formEvidence = { source: "seller-answer" };
-        continue;
+        return null;
       }
       // A graded unit already in stock, or the seller's own earlier mark, is evidence this SKU may be
       // a slab: ask about this SKU itself, whatever the account-level statement says.
@@ -298,17 +310,23 @@ export function resolveChannelSku(
           dimensionId: dimension.dimensionId,
           optionIds,
         };
-        continue;
+        return null;
       }
       // Unanswered, or the seller is still marking slabs: held on the one account-level question,
       // carrying the Product it becomes once raw is confirmed.
       const ifRaw = rawOption
-        ? resolveChannelSku(facts, target, sellerSelection, {
-            assertion: "all-raw",
-            assertedAt: "1970-01-01T00:00:00.000Z",
-            holdsGradedUnit: false,
-            sellerMarkedSlab: false,
-          })
+        ? resolveChannelSku(
+            facts,
+            target,
+            sellerSelection,
+            {
+              assertion: "all-raw",
+              assertedAt: "1970-01-01T00:00:00.000Z",
+              holdsGradedUnit: false,
+              sellerMarkedSlab: false,
+            },
+            listingNumber,
+          )
         : null;
       return ask(
         "confirm-raw-listings",
@@ -322,7 +340,7 @@ export function resolveChannelSku(
         return { kind: "excluded", reason: "catalog-reference-conflict" };
       }
       selection.push({ dimensionId: dimension.dimensionId, optionId: optionIds[0]! });
-      continue;
+      return null;
     }
     // The fact names more than one option of this item: only the seller can say which.
     if (referenced !== null && !optionIds.includes(referenced)) {
@@ -334,9 +352,42 @@ export function resolveChannelSku(
         return { kind: "excluded", reason: "catalog-reference-conflict" };
       }
       selection.push({ dimensionId: dimension.dimensionId, optionId: chosen.optionId });
-      continue;
+      return null;
     }
     return ask(questionFor[kind], dimension.dimensionId, optionIds);
+  };
+
+  for (const kind of ["form", "condition", "printing", "language"] as const) {
+    const dimensions = findDimensions(schema, kind);
+    if (dimensions.length === 0) {
+      if (kind === "language") {
+        if (languageCode === null || languageCode !== target.languageCode.trim().toLowerCase()) {
+          return { kind: "excluded", reason: "language-not-in-catalog" };
+        }
+        continue;
+      }
+      if (kind === "form") continue;
+      if (kind === "condition") {
+        if (!sealedValue("condition", facts.condition)) return { kind: "excluded", reason: exclusionFor.condition };
+        continue;
+      }
+      const fit = printingWithoutDimension(facts, target.cardVariant);
+      if (fit === "excluded") return { kind: "excluded", reason: exclusionFor.printing };
+      if (fit === "ask") {
+        // Nothing proves which printing this card stands for, so its listing's printing never
+        // defaults to it: the seller confirms, once, that this listing is this card.
+        const optionId = channelSkuPrintingConfirmationOptionId(facts.printing);
+        const confirmed = sellerSelection.some(
+          (entry) => entry.dimensionId === channelSkuPrintingConfirmationDimensionId && entry.optionId === optionId,
+        );
+        if (!confirmed) return ask(questionFor.printing, channelSkuPrintingConfirmationDimensionId, [optionId]);
+      }
+      continue;
+    }
+    for (const dimension of dimensions) {
+      const decided = decide(kind, dimension);
+      if (decided) return decided;
+    }
   }
 
   // Dimensions TCGplayer does not report (for example an edition) come from the exact reference,
@@ -374,39 +425,60 @@ function unsupportedFact(
   cardVariant: string | null,
 ): ChannelSkuExclusion | null {
   for (const kind of ["form", "condition", "printing", "language"] as const) {
-    const dimension = findDimension(schema, kind);
-    if (dimension) {
+    const dimensions = findDimensions(schema, kind);
+    // Two form dimensions leave no single question a seller could answer.
+    if (kind === "form" && dimensions.length > 1) return "catalog-reference-conflict";
+    for (const dimension of dimensions) {
       if (namedOptions(dimension, optionKeysFor(kind, facts, languageCode)).length === 0) return exclusionFor[kind];
-    } else if (kind === "language") {
+    }
+    if (dimensions.length > 0 || kind === "form") continue;
+    if (kind === "language") {
       if (languageCode === null || languageCode !== itemLanguageCode.trim().toLowerCase()) return exclusionFor[kind];
-    } else if (kind !== "form") {
-      if (!fitsItemWithoutDimension(kind, facts, cardVariant)) return exclusionFor[kind];
+    } else if (kind === "condition") {
+      if (!sealedValue("condition", facts.condition)) return exclusionFor[kind];
+    } else if (printingWithoutDimension(facts, cardVariant) === "excluded") {
+      return exclusionFor[kind];
     }
   }
   return null;
 }
 
+function sealedValue(kind: "condition" | "printing", value: string): boolean {
+  return neutralValues[kind].some((neutral) => key(neutral) === key(value));
+}
+
 /**
- * Whether a condition or printing fact fits an item with no dimension for it. Without other
- * evidence only a neutral value fits (a Normal printing, a sealed condition). An item whose Card
- * Variant names its printing (a Standard Set Foil card is a Holofoil one) fits exactly the SKUs
- * whose printing means that, and a known variant naming no TCGplayer printing fits none, Normal
- * included.
+ * Whether a SKU's printing fits an item with no printing dimension. An item whose Card Variant
+ * names its printing (a Standard Set Foil card is a Holofoil one) fits exactly the SKUs whose
+ * printing means that, and a known variant naming no TCGplayer printing fits none. A sealed
+ * product has no printing to prove, so only a neutral one (Normal, Sealed) fits it. For a card
+ * whose variant proves nothing (none, another provider's label, or one Catalog could not classify)
+ * a printing the vocabulary knows is asked about, never assumed to be Normal.
  */
-function fitsItemWithoutDimension(
-  kind: "condition" | "printing",
-  facts: TcgplayerSkuFacts,
-  cardVariant: string | null,
-): boolean {
-  if (kind === "printing") {
-    const proven = catalogCardVariantPrintingKeys(cardVariant);
-    if (proven !== null) {
-      const named = new Set(tcgplayerOptionKeysFor(facts.printing, tcgplayerAnyPrintingSynonyms).map(key));
-      return proven.some((printing) => named.has(key(printing)));
-    }
-  }
-  const value = key(kind === "condition" ? facts.condition : facts.printing);
-  return neutralValues[kind].some((neutral) => key(neutral) === value);
+function printingWithoutDimension(facts: TcgplayerSkuFacts, cardVariant: string | null): "fits" | "ask" | "excluded" {
+  const named = new Set(tcgplayerOptionKeysFor(facts.printing, tcgplayerAnyPrintingSynonyms).map(key));
+  const proven = catalogCardVariantPrintingKeys(cardVariant);
+  if (proven !== null) return proven.some((printing) => named.has(key(printing))) ? "fits" : "excluded";
+  if (sealedValue("condition", facts.condition)) return sealedValue("printing", facts.printing) ? "fits" : "excluded";
+  return named.size > 0 ? "ask" : "excluded";
+}
+
+/**
+ * Whether a listing's card number can be this item's. Numbers are compared by their last run of
+ * digits before any set total (`025/165` and `25` agree, `TG05` and `TG5` agree), so differing
+ * notation never holds a card out while a different card number always does. Either side
+ * missing, or carrying no digits, proves nothing.
+ */
+function sameCardNumber(listingNumber: string | null, itemNumber: string | null): boolean {
+  const listing = cardNumberDigits(listingNumber);
+  const item = cardNumberDigits(itemNumber);
+  return listing === null || item === null || listing === item;
+}
+
+function cardNumberDigits(value: string | null): string | null {
+  const runs = value?.split("/")[0]?.match(/\d+/g);
+  const last = runs?.[runs.length - 1];
+  return last ? last.replace(/^0+(?=\d)/, "") : null;
 }
 
 /** The language code a TCGplayer language name or abbreviation (`EN`) means, or null when unknown. */

@@ -9,6 +9,8 @@ class ProjectionDb implements PgQueryable {
   public readonly externalProductReferences = new Map<string, unknown>();
   public readonly externalCatalogItemReferences = new Map<string, unknown>();
   public readonly catalogItems = new Map<string, Record<string, unknown>>();
+  /** Catalog Items whose channel SKU links were reopened, in order. */
+  public readonly reopenedFor: string[] = [];
 
   async query<Row = Record<string, unknown>>(
     sql: string,
@@ -51,10 +53,18 @@ class ProjectionDb implements PgQueryable {
       return { rows: [], rowCount: 1 };
     }
 
-    if (sql.includes("SET card_variant")) {
-      const item = this.catalogItems.get(String(values[0]));
-      if (item) item.card_variant = sql.includes("card_variant = $2") ? values[1] : null;
-      return { rows: [], rowCount: item ? 1 : 0 };
+    for (const column of ["card_variant", "card_number"]) {
+      if (sql.includes(`SET ${column} = $2`)) {
+        const item = this.catalogItems.get(String(values[0]));
+        const changed = Boolean(item) && (item![column] ?? null) !== values[1];
+        if (changed) item![column] = values[1];
+        return { rows: [], rowCount: changed ? 1 : 0 };
+      }
+    }
+
+    if (sql.includes("UPDATE inventory_channel_sku_links")) {
+      this.reopenedFor.push(String(values[0]));
+      return { rows: [], rowCount: 0 };
     }
 
     if (sql.includes("INSERT INTO inventory_catalog_external_product_references")) {
@@ -252,5 +262,46 @@ describe("inventory catalog item projection", () => {
       event("catalog.catalog-item.field-value-cleared", { fieldId: cardVariant }),
     );
     expect(db.catalogItems.get("cat_1")).toMatchObject({ card_variant: null });
+  });
+
+  it("mirrors the card number, and reopens the item's channel SKU links only when card evidence changes", async () => {
+    const db = new ProjectionDb();
+    const handlers = buildInventoryCatalogItemProjectionHandlers(db);
+    const { cardVariant, cardNumber } = catalogSeedIds.fields;
+    await handlers["catalog.catalog-item.created"]!(
+      event("catalog.catalog-item.created", { itemId: "cat_1", title: "Pikachu", subtitle: null }),
+    );
+
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      event("catalog.catalog-item.field-value-set", { fieldId: cardNumber, value: " 025/165 " }),
+    );
+    expect(db.catalogItems.get("cat_1")).toMatchObject({ card_number: "025/165" });
+    expect(db.reopenedFor).toEqual(["cat_1"]);
+
+    // The same value again, or another field, changes no evidence.
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      event("catalog.catalog-item.field-value-set", { fieldId: cardNumber, value: "025/165" }),
+    );
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      event("catalog.catalog-item.field-value-set", { fieldId: catalogSeedIds.fields.cardName, value: "Raichu" }),
+    );
+    expect(db.reopenedFor).toEqual(["cat_1"]);
+
+    // A changed variant, and each clear, reopens them.
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      event("catalog.catalog-item.field-value-set", { fieldId: cardVariant, value: "Standard Set Foil" }),
+    );
+    await handlers["catalog.catalog-item.field-value-cleared"]!(
+      event("catalog.catalog-item.field-value-cleared", { fieldId: cardVariant }),
+    );
+    await handlers["catalog.catalog-item.field-value-cleared"]!(
+      event("catalog.catalog-item.field-value-cleared", { fieldId: cardNumber }),
+    );
+    expect(db.catalogItems.get("cat_1")).toMatchObject({ card_variant: null, card_number: null });
+    expect(db.reopenedFor).toEqual(["cat_1", "cat_1", "cat_1", "cat_1"]);
+    await handlers["catalog.catalog-item.field-value-cleared"]!(
+      event("catalog.catalog-item.field-value-cleared", { fieldId: cardNumber }),
+    );
+    expect(db.reopenedFor).toHaveLength(4);
   });
 });

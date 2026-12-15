@@ -12,6 +12,7 @@ import type {
   InventorySelectedOptionEntry,
 } from "../../inventory-items/integrations/catalog/versioning";
 import {
+  channelSkuPrintingConfirmationDimensionId,
   resolveChannelSku,
   type ChannelSkuCatalogTarget,
   type ChannelSkuFormAssertion,
@@ -142,7 +143,12 @@ function sellerOptions(options: readonly InventoryProductOption[]) {
   });
 }
 
-function writeFor(facts: TcgplayerSkuFacts, resolution: ChannelSkuResolution): ChannelSkuLinkWrite {
+/** `targetItemId` is the Catalog Item the facts were checked against, kept on an exclusion so a Catalog change can reopen it. */
+function writeFor(
+  facts: TcgplayerSkuFacts,
+  resolution: ChannelSkuResolution,
+  targetItemId: string | null,
+): ChannelSkuLinkWrite {
   if (resolution.kind === "matched") {
     return {
       state: "matched",
@@ -165,7 +171,7 @@ function writeFor(facts: TcgplayerSkuFacts, resolution: ChannelSkuResolution): C
       rawCandidate: resolution.rawCandidate,
     };
   }
-  return { state: "excluded", facts, reason: resolution.reason };
+  return { state: "excluded", facts, reason: resolution.reason, catalogItemId: targetItemId };
 }
 
 export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLinkDeps) {
@@ -186,6 +192,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       exactSelection: exact ? exact.selected_options : null,
       productReferenceCatalogItemId: product?.catalog_item_id ?? null,
       cardVariant: item.card_variant ?? null,
+      cardNumber: item.card_number ?? null,
     };
   }
 
@@ -194,7 +201,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
    * changed in between is never applied over; the SKU is then resolved again against the new one.
    * Each attempt reads the statement before graded stock, and a raw match is rechecked against
    * graded stock under the statement lock before it is written, so graded stock that arrives while
-   * the SKU is being resolved is never matched as raw.
+   * the SKU is being resolved is never matched as raw. Each attempt also reads the Catalog Item
+   * afresh, and the write holds it unchanged, so printing evidence Catalog changes meanwhile is
+   * never written over.
    */
   async function resolveAndWrite(
     row: ChannelSkuLinkRow,
@@ -205,25 +214,34 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
   ) {
     const sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : [];
     const sellerMarkedSlab = row.sellerMarkedSlab || ("markSlab" in fence && fence.markSlab);
-    const target = await catalogTarget(facts);
     for (let attempt = 0; attempt < 3; attempt++) {
+      const target = await catalogTarget(facts);
       const statement = await readChannelSkuFormAssertion(deps.db, row.accountId);
       const graded = target
         ? await holdsGradedChannelSkuUnit(deps.db, { accountId: row.accountId, catalogItemId: target.catalogItemId })
         : false;
-      const resolution = resolveChannelSku(facts, target, sellerSelection, {
-        assertion: statement.assertion,
-        assertedAt: statement.assertedAt,
-        holdsGradedUnit: graded,
-        sellerMarkedSlab,
-      });
+      const resolution = resolveChannelSku(
+        facts,
+        target,
+        sellerSelection,
+        {
+          assertion: statement.assertion,
+          assertedAt: statement.assertedAt,
+          holdsGradedUnit: graded,
+          sellerMarkedSlab,
+        },
+        row.listing.number || null,
+      );
       const written = await writeChannelSkuResolutionUnderAssertion(deps.db, {
         accountId: row.accountId,
         skuId: row.skuId,
         revision: row.revision,
-        write: writeFor(facts, resolution),
+        write: writeFor(facts, resolution, target?.catalogItemId ?? null),
         ...fence,
         assertionRevision: statement.revision,
+        catalogEvidence: target
+          ? { catalogItemId: target.catalogItemId, cardVariant: target.cardVariant, cardNumber: target.cardNumber }
+          : null,
         now: now(),
       });
       if (written === "written") return resolution;
@@ -235,6 +253,24 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
   async function reviewItem(row: ChannelSkuLinkRow): Promise<ChannelSkuReviewItem> {
     const base = { skuId: row.skuId, revision: row.revision, listing: row.listing };
     if (row.ignored) return { ...base, reason: "ignored", action: { kind: "include-again" } };
+    if (row.state === "needs-you" && row.dimensionId === channelSkuPrintingConfirmationDimensionId && row.facts) {
+      // No Catalog dimension: the one option is the listing's own printing, named as TCGplayer names
+      // it, and the screen words the question from the reason.
+      const optionId = row.questionOptions[0];
+      if (optionId && row.questionOptions.length === 1) {
+        return {
+          ...base,
+          reason: channelSkuHeldReason(row.reason, "choose-printing"),
+          action: {
+            kind: "choose-option",
+            dimensionId: row.dimensionId,
+            dimensionName: "",
+            options: [{ optionId, label: row.facts.printing }],
+          },
+        };
+      }
+      return { ...base, reason: "not-in-catalog", action: { kind: "ignore" } };
+    }
     if (row.state === "needs-you" && row.catalogItemId && row.dimensionId) {
       const item = await deps.catalogItems.getCatalogItem(row.catalogItemId);
       const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
@@ -409,12 +445,15 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       if (!row || row.revision !== input.revision) return { kind: "refused", reason: "changed" } as const;
       if (row.state !== "needs-you" || !row.dimensionId || !row.facts)
         return { kind: "refused", reason: "not-asked" } as const;
-      const item = row.catalogItemId ? await deps.catalogItems.getCatalogItem(row.catalogItemId) : null;
+      if (!row.questionOptions.includes(input.optionId))
+        return { kind: "refused", reason: "option-not-allowed" } as const;
+      // The printing confirmation is no Catalog dimension; the resolver accepts it only for the
+      // SKU's current printing.
+      const confirmation = row.dimensionId === channelSkuPrintingConfirmationDimensionId;
+      const item =
+        row.catalogItemId && !confirmation ? await deps.catalogItems.getCatalogItem(row.catalogItemId) : null;
       const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
-      if (
-        !row.questionOptions.includes(input.optionId) ||
-        !dimension?.allowedOptions.some((option) => option.optionId === input.optionId)
-      )
+      if (!confirmation && !dimension?.allowedOptions.some((option) => option.optionId === input.optionId))
         return { kind: "refused", reason: "option-not-allowed" } as const;
       const selection = [
         ...row.sellerSelection.filter((entry) => entry.dimensionId !== row.dimensionId),
@@ -423,8 +462,8 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       // Answering a form question with anything but Raw marks the SKU as a slab for good, so changed
       // listing evidence later asks again instead of defaulting it to raw.
       const formQuestion = row.reason === "confirm-raw-listings" || row.reason === "choose-form";
-      const chosen = dimension.allowedOptions.find((option) => option.optionId === input.optionId);
-      const markSlab = formQuestion && chosen?.code.trim().toLowerCase() !== "raw";
+      const chosen = dimension?.allowedOptions.find((option) => option.optionId === input.optionId);
+      const markSlab = formQuestion && !confirmation && chosen?.code.trim().toLowerCase() !== "raw";
       const resolution = await resolveAndWrite(row, row.facts, { sellerSelection: selection, markSlab });
       if (!resolution) return { kind: "refused", reason: "changed" } as const;
       return { kind: "answered", state: resolution.kind, revision: row.revision + 1 } as const;

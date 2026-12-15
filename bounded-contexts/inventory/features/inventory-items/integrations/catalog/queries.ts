@@ -14,6 +14,8 @@ export type InventoryCatalogItemSnapshot = Readonly<{
   updated_at: string;
   /** The item's Catalog Card Variant label, when Catalog set one; absent from reads that predate it. */
   card_variant?: string | null;
+  /** The item's Catalog card number, when Catalog set one; absent from reads that predate it. */
+  card_number?: string | null;
   /**
    * Option identities that make this product Graded (see `inventoryGradedSelections`), computed by the
    * catalog-item HTTP read and never stored. Absent from servers that predate it.
@@ -53,6 +55,7 @@ type InventoryCatalogItemRow = Readonly<{
   product_schema: unknown;
   updated_at: string;
   card_variant?: string | null;
+  card_number?: string | null;
 }>;
 
 type InventoryExternalProductReferenceRow = Omit<InventoryExternalProductReference, "selected_options"> &
@@ -97,7 +100,8 @@ export async function getInventoryCatalogItem(
        status,
        product_schema,
        updated_at,
-       card_variant
+       card_variant,
+       card_number
      FROM inventory_catalog_items
      WHERE catalog_item_id = $1`,
     [itemId],
