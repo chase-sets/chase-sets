@@ -1147,7 +1147,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
                 input.connectionId,
                 {
                   // The fence runs immediately before exactly one provider request. This is the
-                  // shape the shared per-connection request budget wraps (#12497).
+                  // shape the shared per-connection request budget wraps.
                   send: async (_endpoint, signal, build, fence) => {
                     await fence();
                     signal.throwIfAborted();
