@@ -193,7 +193,7 @@ const listingCases: [string, Facts, boolean?][] = [
           variants: [
             variant("https://images.chasesets.com/a.jpg", 300),
             variant("https://images.chasesets.com/b.jpg", "Infinity", { density: 1 }),
-            variant("https://images.chasesets.com/c.jpg", "Infinity", { density: 2 }),
+            variant("http://images.chasesets.com/c.jpg", "Infinity", { density: 2 }),
           ],
         },
       ],
@@ -207,7 +207,7 @@ const listingCases: [string, Facts, boolean?][] = [
         {
           variants: [
             variant("https://images.chasesets.com/a.jpg", "wide"),
-            variant("https://images.chasesets.com/b.jpg", 300),
+            variant("https://images.chasesets.com/b.jpg", 300, { density: 2 }),
           ],
         },
       ],
@@ -221,8 +221,9 @@ const listingCases: [string, Facts, boolean?][] = [
         {
           variants: [
             variant("https://images.chasesets.com/low.jpg", -1e308),
-            variant("https://images.chasesets.com/first.jpg", 1e308),
-            variant("https://images.chasesets.com/second.jpg", 1e308),
+            variant("http://images.chasesets.com/first.jpg", 1e308),
+            variant("http://images.chasesets.com/second.jpg", 1e308),
+            variant("https://images.chasesets.com/middle.jpg", 300),
           ],
         },
       ],

@@ -53,8 +53,11 @@ and a disposable PostgreSQL parity run, as for the category and search groups.
 - **URLs.** Image URLs are parsed with the `url` crate, a WHATWG implementation,
   and its host string stands in for `URL.hostname`. Unlike Node, it validates
   ASCII `xn--` labels (`https://xn--a.com/x` parses in Node). A reached
-  candidate that fails IDNA is a refusal, not `invalid-image-url`. Other parse
-  failures and every other host form checked in review matched Node.
+  candidate that fails IDNA is a refusal, not `invalid-image-url`, including
+  the many IDNA failures Node also rejects, so the refusal is broader than the
+  disagreement. Other parse failures and every other host form checked in review
+  matched Node. Unicode table drift could still let this accept a host Node
+  rejects.
 
 Before cutover, census stored listing and item rows for these shapes, as the
 category and search groups did for their events.
