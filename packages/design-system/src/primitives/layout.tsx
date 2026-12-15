@@ -1059,13 +1059,6 @@ export const MountPoint = forwardRef(function MountPoint(
   );
 });
 
-export type SlotProps = MountPointProps;
-
-/** Semantic alias for behavior-only mount points such as observer sentinels. */
-export const Slot = forwardRef(function Slot(props: SlotProps, ref: Ref<HTMLDivElement>) {
-  return <MountPoint {...props} ref={ref} />;
-});
-
 export function renderOptionalNode(node?: ReactNode): ReactNode {
   return node ?? null;
 }

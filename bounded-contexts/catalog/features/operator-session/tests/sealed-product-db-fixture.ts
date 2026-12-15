@@ -5,6 +5,7 @@ import {
   createPostgresEventStore,
   createPostgresProjectionStore,
   type PgTransactionalPool,
+  withPgTransaction,
 } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
 import { seedCatalogDatabase } from "../../../support/authoring-support/seed";
@@ -69,14 +70,17 @@ export async function composeSealedProducts(pool: PgTransactionalPool) {
       const result = await withOperatorSessionBackend(
         pool,
         (backend) =>
-          record(
-            {
-              post: parsed.post,
-              unitKey,
-              provenance,
-              context: operatorExtensionContext(provenance),
-            },
-            backend,
+          withPgTransaction(backend, (db) =>
+            record(
+              {
+                post: parsed.post,
+                unitKey,
+                provenance,
+                context: operatorExtensionContext(provenance),
+              },
+              backend,
+              db,
+            ),
           ),
         observationWriteLockId,
       );

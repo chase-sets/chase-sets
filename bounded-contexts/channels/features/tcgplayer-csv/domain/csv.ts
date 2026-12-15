@@ -98,7 +98,7 @@ export function serializeCsv(header: readonly string[], rows: readonly Readonly<
     .join("\r\n");
 }
 
-function tokenizeLogicalRecords(input: string, maxRecords: number): TokenizedCsv {
+export function tokenizeLogicalRecords(input: string, maxRecords: number): TokenizedCsv {
   const records: string[][] = [];
   let record: string[] = [];
   let field = "";

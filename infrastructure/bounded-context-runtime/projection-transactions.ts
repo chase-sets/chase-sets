@@ -13,8 +13,15 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import {
+  runInGuardedTransaction,
+  samePoolReentryGuardActive,
+} from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 
 const projectionDbContext = new AsyncLocalStorage<PgQueryable>();
+// Production builds handlers over a projection-aware facade but opens the transaction on its raw pool.
+// Fixtures built only on a raw pool do not have this routing. Do not mask any enclosing transaction there.
+const projectionPools = samePoolReentryGuardActive ? new WeakSet<PgTransactionalPool>() : undefined;
 type BackendReleaseWork = Readonly<{ key: string; run: (retrying: boolean) => Promise<void> }>;
 const projectionBackendReleaseWork = new AsyncLocalStorage<BackendReleaseWork[]>();
 // Each distinct key gets one retry, so the bound grows with the distinct conflicts a projection meets. A key first
@@ -39,7 +46,7 @@ export type ProjectionTransactionControl = Readonly<{
 }>;
 
 export function createProjectionAwarePool<TPool extends PgTransactionalPool>(pool: TPool): TPool {
-  return new Proxy(pool, {
+  const facade = new Proxy(pool, {
     get(target, property, receiver) {
       if (property === "independentConnectionPool") return target.independentConnectionPool ?? target;
       if (property === "deferUntilBackendReleased") {
@@ -67,6 +74,9 @@ export function createProjectionAwarePool<TPool extends PgTransactionalPool>(poo
       return typeof value === "function" ? value.bind(target) : value;
     },
   }) as TPool;
+  projectionPools?.add(pool);
+  projectionPools?.add(facade);
+  return facade;
 }
 
 export function runInProjectionDbContext<T>(db: PgQueryable, work: () => T): T {
@@ -204,7 +214,9 @@ async function runProjectionTransaction<T>(
     }
 
     context?.throwIfLeaseLost?.();
-    const result = await abortGate.run(() => work(client));
+    const result = await abortGate.run(() =>
+      projectionPools?.has(pool) ? runInGuardedTransaction(client, () => work(client)) : work(client),
+    );
     context?.throwIfLeaseLost?.();
     timeoutGuard();
     mutableClient.query = originalQuery;

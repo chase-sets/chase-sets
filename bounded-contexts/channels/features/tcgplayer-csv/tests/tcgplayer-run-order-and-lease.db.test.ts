@@ -7,7 +7,12 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPostgresEventStore, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPgPool,
+  createPostgresEventStore,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { parseGlobalPosition, type EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { module as channelsModule } from "../../../index";
@@ -49,6 +54,7 @@ const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for Channels DB tests in CI.");
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 let pools: Readonly<Record<"channels", PgTransactionalPool>>;
+let channelsUrl: string;
 
 describe("snapshot-read-cap-boundary input", () => {
   it("rejects invalid caps and unknown fields on both paths before SQL", async () => {
@@ -73,6 +79,7 @@ describe("snapshot-read-cap-boundary input", () => {
 describeDb("tcgplayer-run-order-and-lease", () => {
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["channels"], "tcgplayer_run_order");
+    channelsUrl = urls.channels;
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
   });
@@ -117,6 +124,77 @@ describeDb("tcgplayer-run-order-and-lease", () => {
     ]);
     expect(result?.composition.batch).not.toBeNull();
     await expectNoProjectedLinks();
+  });
+
+  // Transaction pooling keeps a lock only for the transaction that took it, so composition must exclude through a
+  // transaction-scoped lock on its own transaction and release it at commit (#12537).
+  it("tcgplayer-compose-xact-lock waits on the composition lock and releases it at commit", async () => {
+    const services = createOwnedRuntime();
+    const listing = xactLockListing("synthetic-xact", "product:99009197");
+    await seedProductionCompositionFacts([listing], { projectLinks: false });
+    await seedProductReference(listing, "sku:synthetic-xact");
+    await ingestStaged(services, "synthetic-xact-basis", [["99009197", "Near Mint", "2", "0", "0.26"]], 1);
+    await appendAndEnqueueDesiredState(services, listing);
+    const lockKey = "tcgplayer-run:connection-production";
+    const holder = await pools.channels.connect();
+    let composing: ReturnType<typeof services.tcgplayerCsv.composeTcgplayerSyncRun> | undefined;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lockKey]);
+      composing = services.tcgplayerCsv.composeTcgplayerSyncRun(
+        composeInput("synthetic-xact-run", "connector", "synthetic-connector"),
+        testContext,
+      );
+      composing.catch(() => undefined);
+      await vi.waitFor(
+        async () => expect(await compositionLocks(lockKey)).toEqual([{ granted: false }, { granted: true }]),
+        { timeout: 10_000 },
+      );
+      expect((await pools.channels.query("SELECT count(*)::int AS runs FROM channel_sync_runs")).rows).toEqual([
+        { runs: 0 },
+      ]);
+      await holder.query("COMMIT");
+    } finally {
+      await holder.query("ROLLBACK").catch(() => undefined);
+      holder.release();
+    }
+    expect((await composing)?.run.state).toBe("composed");
+    expect(await compositionLocks(lockKey)).toEqual([]);
+  });
+
+  it("tcgplayer-compose-xact-lock excludes a racing composition on one shared connection", async () => {
+    const listing = xactLockListing("synthetic-shared", "product:99009196");
+    await seedProductionCompositionFacts([listing], { projectLinks: false });
+    await seedProductReference(listing, "sku:synthetic-shared");
+    await ingestStaged(
+      createOwnedRuntime(),
+      "synthetic-shared-basis",
+      [["99009196", "Near Mint", "2", "0", "0.26"]],
+      1,
+    );
+    await appendAndEnqueueDesiredState(createOwnedRuntime(), listing);
+    // One client stands in for Channels' size-1 PgBouncer pool: a session lock would be reentrant on it, and a
+    // composition that held its client outside the transaction would leave the racing one only a checkout timeout.
+    const single = createPgPool(channelsUrl, { max: 1, connectionTimeoutMillis: 10_000 });
+    try {
+      const raced = await Promise.allSettled([
+        createOwnedRuntime(undefined, { db: single }).tcgplayerCsv.composeTcgplayerSyncRun(
+          composeInput("synthetic-shared-one", "connector", "synthetic-connector-one"),
+          testContext,
+        ),
+        createOwnedRuntime(undefined, { db: single }).tcgplayerCsv.composeTcgplayerSyncRun(
+          composeInput("synthetic-shared-two", "connector", "synthetic-connector-two"),
+          testContext,
+        ),
+      ]);
+      expect(raced.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(raced.find((result) => result.status === "rejected")).toMatchObject({
+        reason: expect.objectContaining({ code: "run-outstanding" }),
+      });
+    } finally {
+      await (single as unknown as { end(): Promise<void> }).end();
+    }
+    expect(await compositionLocks("tcgplayer-run:connection-production")).toEqual([]);
   });
 
   it.each([0, 1, 2])("tcgplayer-compose-reference-controls preserves catalog cardinality %i", async (count) => {
@@ -2141,19 +2219,22 @@ type ProductionListingFixture = Readonly<{
 
 function createOwnedRuntime(
   now?: string,
-  { recordLinkOutcomes = false }: Readonly<{ recordLinkOutcomes?: boolean }> = {},
+  {
+    recordLinkOutcomes = false,
+    db = pools.channels,
+  }: Readonly<{ recordLinkOutcomes?: boolean; db?: PgTransactionalPool }> = {},
 ) {
-  const eventStore = createPostgresEventStore({ pool: pools.channels });
+  const eventStore = createPostgresEventStore({ pool: db });
   const compositionProfiles = createChannelCompositionProfileRegistry(tcgplayerCompositionProfiles);
   const listingComposition = createChannelListingCompositionRuntime({
-    db: pools.channels,
+    db,
     eventStore,
     transactionalEventStore: eventStore,
     profiles: compositionProfiles,
   });
   const outboundSync = createOutboundSyncRuntime(
     {
-      db: pools.channels,
+      db,
       ...(now ? { clock: { now: () => new Date(now) } } : {}),
       recordOutcome: recordLinkOutcomes
         ? createChannelListingPublicationOutcomeRecorder(listingComposition)
@@ -2168,7 +2249,7 @@ function createOwnedRuntime(
     listingComposition,
     outboundSync,
     tcgplayerCsv: createTcgplayerCsvRuntime({
-      db: pools.channels,
+      db,
       eventStore,
       transactionalEventStore: eventStore,
       outboundSync,
@@ -2177,6 +2258,34 @@ function createOwnedRuntime(
       compositionProfiles,
     }),
   };
+}
+
+function xactLockListing(suffix: string, externalKey: string) {
+  return {
+    listingId: `${suffix}-listing`,
+    channelListingId: `${suffix}-channel-listing`,
+    catalogItemId: `${suffix}-catalog`,
+    externalKey,
+    gradedCard: null,
+  };
+}
+
+// Advisory locks other sessions hold or await on this database for one composition key.
+async function compositionLocks(lockKey: string) {
+  return (
+    await pools.channels.query<{ granted: boolean }>(
+      `SELECT l.granted
+       FROM pg_locks l
+       WHERE l.locktype = 'advisory'
+         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         AND l.classid::bigint = (hashtextextended($1, 0) >> 32) & 4294967295
+         AND l.objid::bigint = hashtextextended($1, 0) & 4294967295
+         AND l.objsubid = 1
+         AND l.pid <> pg_backend_pid()
+       ORDER BY l.granted`,
+      [lockKey],
+    )
+  ).rows;
 }
 
 function composeInput(runId: string, claimantKind: "connector" | "manual", claimantId: string) {

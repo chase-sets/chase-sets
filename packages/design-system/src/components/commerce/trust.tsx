@@ -2,7 +2,7 @@ import type { MouseEventHandler, ReactNode } from "react";
 import { Icon, type IconName } from "../../icons";
 import { cx } from "../../utils/cx";
 import { Grid, IconRow, Stack } from "../../primitives/layout";
-import { Badge, Progress } from "../feedback";
+import { Progress } from "../feedback";
 import { Card } from "../data-display/card";
 import { hasReviewCount, normalizeRatingValue, type TrustTone } from "./shared";
 
@@ -45,14 +45,6 @@ export interface NamedTrustBadgeProps {
 
 export function VerifiedAccountBadge({ label, className }: NamedTrustBadgeProps) {
   return <TrustBadge className={className}>{label}</TrustBadge>;
-}
-
-export function OrderProtectionBadge({ label, className }: NamedTrustBadgeProps) {
-  return (
-    <TrustBadge tone="protection" className={className}>
-      {label}
-    </TrustBadge>
-  );
 }
 
 export function SecurePaymentCue({ label, className }: NamedTrustBadgeProps) {

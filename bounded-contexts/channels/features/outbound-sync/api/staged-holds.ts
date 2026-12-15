@@ -21,20 +21,22 @@ export async function retryAfterConnectorRecovery(
 }
 
 export async function readStagedHolds(db: PgQueryable, scope: { accountId: string; connectionId?: string }) {
-  const result = await db.query<{ reason: string; listings: number }>(
-    `SELECT o.last_rejection_code AS reason, count(DISTINCT o.listing_id)::int AS listings
+  const result = await db.query<{ reason: string; listings: number; reconnect_id: string | null }>(
+    `SELECT o.last_rejection_code AS reason, count(DISTINCT o.listing_id)::int AS listings,
+       CASE WHEN o.last_rejection_code='staged-session' THEN c.connection_id END AS reconnect_id
      FROM channel_connections c JOIN channel_outbound_operations o USING (connection_id)
      WHERE c.account_id=$1 AND c.provider_key='tcgplayer' AND c.status='active'
        AND ($2::text IS NULL OR c.connection_id=$2)
        AND o.status IN ('pending','in-flight') AND o.last_rejection_code = ANY($3::text[])
-     GROUP BY o.last_rejection_code`,
+     GROUP BY o.last_rejection_code, reconnect_id ORDER BY reconnect_id`,
     [scope.accountId, scope.connectionId ?? null, stagedHoldReasons.map((reason) => `staged-${reason}`)],
   );
   const actionable: readonly StagedHoldReason[] = ["signIn", "session", "pending", "invalid", "absent", "duplicate"];
   return stagedHoldReasons
     .flatMap((reason) => {
-      const row = result.rows.find((row) => row.reason === `staged-${reason}`);
-      return row ? [{ reason, listings: row.listings }] : [];
+      return result.rows
+        .filter((row) => row.reason === `staged-${reason}`)
+        .map((row) => ({ reason, listings: row.listings, reconnectId: row.reconnect_id }));
     })
     .sort(
       (a, b) =>

@@ -3,6 +3,7 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import {
   bootstrapContextDatabase,
+  createProjectionAwarePool,
   createSubscriptionRunner,
   drainLocalProjectionHandlerSets,
 } from "@chase-sets/bounded-context-runtime";
@@ -60,6 +61,7 @@ type StoredEventInput = Readonly<{ eventType: string; payload: JsonObject }>;
 
 describeDb("promoted Source Observation scenario seed database lifecycle", () => {
   let pool: PgTransactionalPool;
+  const servicesForProjection = () => createCatalogServices(createProjectionAwarePool(pool));
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "catalog_scenario_observation_seed");
@@ -77,7 +79,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   it("matches the shipped One Piece raw SKU to its promoted printing and language, never item defaults", async () => {
     await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["scenario-seed"] });
     const catalogItemId = catalogSeedIds.items.onePieceLuffyRomanceDawn;
-    await createCatalogServices(pool).productMeasures.resolveCatalogItemMeasures(catalogItemId);
+    await servicesForProjection().productMeasures.resolveCatalogItemMeasures(catalogItemId);
     const fixture = tcgplayerOnePieceSingleCardProofDetail;
     const sku = String(fixture.skus[0]!.sku);
     const result = await pool.query<{ product_id: string }>(
@@ -136,7 +138,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
 
   async function historicalMigrationFixture() {
     await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     const blueprints = await pool.query<{ key: string; blueprint_id: BlueprintId }>(
       "SELECT key, blueprint_id FROM catalog_blueprints",
     );
@@ -347,7 +349,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
 
   for (const initialHistory of ["empty", "recorded-only"] as const) {
     it(`converges ${initialHistory} history and preserves one record plus one promotion across repeats`, async () => {
-      const services = createCatalogServices(pool);
+      const services = servicesForProjection();
       await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
       const evidence = await buildCatalogBrowserE2ePromotedObservationSeedEvidence(pool);
       if (initialHistory === "recorded-only") {
@@ -390,7 +392,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
 
   for (const poisonCase of poisonCases) {
     it(`fails deterministically for ${poisonCase} history and does not append a repair promotion`, async () => {
-      const services = createCatalogServices(pool);
+      const services = servicesForProjection();
       await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
       const evidence = await buildCatalogBrowserE2ePromotedObservationSeedEvidence(pool);
       const history = poisonedHistory(poisonCase, evidence.recordCommand, evidence.promotionCommand);
@@ -505,7 +507,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
         converges: true,
       },
     ] as const)("retries $case history before probing the seed", async (scenario) => {
-      const services = createCatalogServices(pool);
+      const services = servicesForProjection();
       await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
       const evidence = await buildCatalogBrowserE2ePromotedObservationSeedEvidence(pool);
       const history =
@@ -631,7 +633,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("older-revision promoted stream reconciles or refuses naming the differing field path", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
     const evidence = await buildCatalogBrowserE2ePromotedObservationSeedEvidence(pool);
     const recorded = commandEvents(evidence.recordCommand);
@@ -667,7 +669,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     // Promotion-side drift cannot be reconciled without promoting twice, so it is refused by name.
     await resetMultiContextTestSchemas({ catalog: pool });
     await bootstrapContextDatabase(catalogModule, pool);
-    const refusingServices = createCatalogServices(pool);
+    const refusingServices = servicesForProjection();
     await appendCatalogItemLifecycle(pool, refusingServices, catalogSeedIds.items.pikachuJungle);
     await appendObservationHistory(pool, [record, mutateEvent(promoted, { promotionPlanFingerprint: "f".repeat(64) })]);
     const countBefore = await observationEventCount(pool);
@@ -679,7 +681,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("promotion fingerprint refusal names expected and actual bounded scalar values", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
     const evidence = await buildCatalogBrowserE2ePromotedObservationSeedEvidence(pool);
     const recorded = commandEvents(evidence.recordCommand);
@@ -698,7 +700,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("promotion fingerprint refusal marks a truncated scalar without printing the full value", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
     const evidence = await buildCatalogBrowserE2ePromotedObservationSeedEvidence(pool);
     const recorded = commandEvents(evidence.recordCommand);
@@ -717,7 +719,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("requireSeedState mutant that accepts any state fails the poison matrix", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
     const evidence = await buildCatalogBrowserE2ePromotedObservationSeedEvidence(pool);
     const expectedRecordedState = commandEvents(evidence.recordCommand).state;
@@ -773,7 +775,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("fails before observation append when another Catalog Item exists but the exact target is absent", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, "cat_seed_other_item");
 
     await expect(seedPromotedSourceObservationScenario(services)).rejects.toThrow(
@@ -783,11 +785,11 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("repairs the exact target through the sibling scenario seed even when another Catalog Item already exists", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, "cat_seed_other_item");
 
     await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["scenario-seed"] });
-    const refreshedServices = createCatalogServices(pool);
+    const refreshedServices = servicesForProjection();
     await drainLocalProjectionHandlerSets("catalog", pool, refreshedServices.sourceObservations.projectors);
 
     const target = await pool.query<{ status: string }>("SELECT status FROM catalog_items WHERE catalog_item_id = $1", [
@@ -818,7 +820,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
       status: "changed",
       promotedCatalogItemId: catalogSeedIds.items.pikachuJungle,
     });
-    await drainLocalProjectionHandlerSets("catalog", pool, createCatalogServices(pool).sourceObservations.projectors);
+    await drainLocalProjectionHandlerSets("catalog", pool, servicesForProjection().sourceObservations.projectors);
     expect(await projectedObservation(pool, catalogBrowserE2eChangedObservation.observationId)).toMatchObject({
       status: "changed",
       promoted_catalog_item_id: catalogSeedIds.items.pikachuJungle,
@@ -830,7 +832,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("resumes a changed seed whose append committed before its acknowledgement was lost", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
     const commandHandler = services.sourceObservations.commandHandler;
     const interrupted = {
@@ -859,7 +861,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("refuses a concurrent append between the changed seed's prefix proof and its command commit", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
     const commandHandler = services.sourceObservations.commandHandler;
     const competing = {
@@ -897,7 +899,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
   });
 
   it("refuses a malformed partial changed history without appending a repair", async () => {
-    const services = createCatalogServices(pool);
+    const services = servicesForProjection();
     await appendCatalogItemLifecycle(pool, services, catalogSeedIds.items.pikachuJungle);
     const evidence = await buildCatalogBrowserE2eChangedObservationSeedEvidence(pool);
     const recorded = commandEvents(evidence.recordCommand).events[0]!;

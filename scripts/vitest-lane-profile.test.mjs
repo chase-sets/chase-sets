@@ -10,6 +10,8 @@ import {
   defineBoundedContextTestConfig,
   defineWorkspaceTestConfig,
   resolveVitestLaneProfile,
+  samePoolReentryGuardTestEnv,
+  samePoolReentrySetupPath,
 } from "../vitest.shared.mjs";
 import { defineScriptsTestConfig } from "../vitest.scripts.config.mjs";
 import { heavySlotVitestGlobalSetupPath } from "./lib/heavy-slot.mjs";
@@ -113,9 +115,18 @@ test("keeps the default and hosted workspace profile byte-semantically strict", 
       hookTimeout: 120_000,
       testTimeout: 120_000,
       globalSetup: [heavySlotVitestGlobalSetupPath],
+      setupFiles: [samePoolReentrySetupPath],
+      env: samePoolReentryGuardTestEnv,
       exclude: [...configDefaults.exclude, "**/dist/**"],
     });
   }
+});
+
+test("workspace env overrides cannot opt out of the shared reentry guard", () => {
+  const config = defineWorkspaceTestConfig({
+    test: { env: { CHASE_SETS_PG_SAME_POOL_REENTRY_GUARD: "0", LOCAL_FIXTURE: "1" } },
+  });
+  assert.deepEqual(config.test.env, { ...samePoolReentryGuardTestEnv, LOCAL_FIXTURE: "1" });
 });
 
 test("keeps the default and hosted scripts profile byte-semantically strict", () => {
@@ -203,6 +214,8 @@ test("applies the lane profile once to every shared-config consumer and the scri
     include: ["**/*.test.ts", "**/*.test.tsx"],
     ...laneProfile,
     globalSetup: [heavySlotVitestGlobalSetupPath],
+    setupFiles: [samePoolReentrySetupPath],
+    env: samePoolReentryGuardTestEnv,
     exclude: [...configDefaults.exclude, "**/dist/**"],
   });
   assert.deepEqual(defineBoundedContextTestConfig().test.include, boundedContextTestInclude);

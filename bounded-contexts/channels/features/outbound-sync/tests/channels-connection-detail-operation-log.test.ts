@@ -8,10 +8,42 @@ import type { ChannelConnectionServices } from "../../connections/domain/contrac
 import { createUnavailableListingCompositionServices } from "../../listing-composition/tests/service-stub";
 import { OutboundSyncError, type OutboundSyncServices } from "../domain/contracts";
 import { createUnavailableOutboundSyncServices } from "./test-support";
+import { readStagedHolds } from "../api/staged-holds";
 
 const marketplaceOpenApiPath = path.resolve(import.meta.dirname, "../../../../../docs/api/marketplace.openapi.json");
 
 describe("channels-connection-detail-operation-log", () => {
+  it("shows seller action first, then ranks each group by listing count", async () => {
+    const query = vi.fn().mockResolvedValue({
+      rows: [
+        { reason: "staged-unavailable", listings: 30, reconnect_id: null },
+        { reason: "staged-invalid", listings: 2, reconnect_id: null },
+        { reason: "staged-signIn", listings: 3, reconnect_id: null },
+        { reason: "staged-session", listings: 1, reconnect_id: "own" },
+        { reason: "staged-unlinked", listings: 4, reconnect_id: null },
+      ],
+    });
+    const holds = await readStagedHolds({ query }, { accountId: "acc-owner" });
+    expect(holds.map(({ reason }) => reason)).toEqual(["signIn", "invalid", "session", "unavailable", "unlinked"]);
+    expect(holds[2]?.reconnectId).toBe("own");
+  });
+
+  it("reads inventory holds only for the signed-in Channels viewer and refuses account overrides", async () => {
+    const items = [{ heldListings: 1, summary: "1 listing on hold.", nextAction: "We'll retry automatically." }];
+    const readInventorySyncHolds = vi.fn(async () => items);
+    const services = { ...createUnavailableOutboundSyncServices(), readInventorySyncHolds };
+    const path = "/api/channels/connections/sync/holds";
+    const app = createApp(connections(), services);
+    expect((await createApp(connections(), services, []).request(path)).status).toBe(403);
+    expect((await app.request(path + "?accountId=foreign")).status).toBe(400);
+    expect(readInventorySyncHolds).not.toHaveBeenCalled();
+    const response = await app.request(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ items });
+    expect(readInventorySyncHolds).toHaveBeenCalledWith("acc-owner");
+  });
+
   it("authenticates through the Channels API and returns a complete account-scoped result", async () => {
     const readLog = vi.fn(async () => ({ items: [], completeness: { kind: "complete" as const, total: 0 } }));
     const readSummary = vi.fn(async () => ({
@@ -155,10 +187,14 @@ function readOutboundConnectionSchema() {
   return document.components.schemas.OutboundConnection;
 }
 
-function createApp(connectionsService: ChannelConnectionServices, outboundSync: OutboundSyncServices) {
+function createApp(
+  connectionsService: ChannelConnectionServices,
+  outboundSync: OutboundSyncServices,
+  permissions = ["channels.view"],
+) {
   const app = new Hono<ChannelsApiEnv>();
   app.use("*", async (c, next) => {
-    c.set("actor", { accountId: "acc-owner", permissions: ["channels.view"] });
+    c.set("actor", { accountId: "acc-owner", permissions });
     await next();
   });
   app.route(

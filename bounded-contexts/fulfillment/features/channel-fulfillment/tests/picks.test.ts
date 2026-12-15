@@ -6,6 +6,7 @@ import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-c
 import type { FulfillmentApiEnv } from "../../../api";
 import type { ChannelPickList, ChannelPickPorts } from "../api/pick-contract";
 import { createChannelPickRoutes } from "../api/pick-route";
+import { createPickSession, countEvents } from "../api/pick-session";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers } from "../integrations/observations";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
@@ -53,6 +54,20 @@ function setup(unrepairable?: string) {
   const candidates: ChannelOrderFulfillmentAcceptedPayload[] = [];
   let failed = false;
   const query = vi.fn(async (_sql: string, values: readonly unknown[]) => {
+    if (_sql.includes("FROM unnest($1::text[]) AS selected")) {
+      const events = await store.readAll();
+      return {
+        rows: (values[0] as string[]).map((id) => {
+          const last = events.filter((e) => e.streamId === "fulfillment.channel-pick-session-" + id).at(-1);
+          return {
+            id,
+            record_version: events.filter((e) => e.streamId === "fulfillment.channel-fulfillment-record-" + id).length,
+            version: last?.streamVersion ?? 0,
+            payload: last && last.forAccountId === values[1] && last.tenantId === values[2] ? last.payload : null,
+          };
+        }),
+      };
+    }
     const [seller, requested] = values as [string, string[]];
     if (_sql.includes("SET pick_summary=jsonb_build_object('repairFailedAt'")) {
       if (failed || !unrepairable || !requested.includes(unrepairable)) return { rows: [] };
@@ -77,9 +92,20 @@ function setup(unrepairable?: string) {
                   history,
                 ) as import("@chase-sets/event-core/public-event-payloads").ChannelFulfillmentRecordSnapshot;
                 if (scope && record.lines.some((line) => !scope.includes(line.storageLocationId))) return [];
+                const last = events
+                  .filter(
+                    (e) =>
+                      e.streamId === "fulfillment.channel-pick-session-" + id &&
+                      e.tenantId === values[3] &&
+                      e.forAccountId === seller,
+                  )
+                  .at(-1);
                 return [
                   {
                     id,
+                    batch: last?.payload.batch,
+                    size: last?.payload.size,
+                    position: last?.globalPosition,
                     summary: {
                       recordId: id,
                       connectionId: record.connectionId,
@@ -135,19 +161,259 @@ function setup(unrepairable?: string) {
     new Hono<FulfillmentApiEnv>()
       .use("*", async (c, next) => {
         c.set("actor", current);
+        c.set(
+          "context",
+          current
+            ? {
+                tenantId: current.tenantId as never,
+                audit: { performedByUserId: current.userId as never, forAccountId: current.accountId as never },
+              }
+            : null,
+        );
         await next();
       })
-      .route(base, createChannelPickRoutes(reader));
+      .route(
+        base,
+        createChannelPickRoutes({
+          ...reader,
+          session: createPickSession({ query: query as PgQueryable["query"] }, store, reader),
+        }),
+      );
   const preview = (body: unknown, current: Actor = actor) =>
     app(current).request(base + "/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  return { app, accept, preview, reader, sales, products, query, store, resolvers, ids };
+  const session = (
+    body: unknown,
+    current: Actor = { ...actor, permissions: ["fulfillment.view", "fulfillment.manage"] },
+  ) =>
+    app(current).request(base + "/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  return { app, accept, preview, reader, sales, products, query, store, resolvers, ids, session };
 }
 
 describe("seller channel picks", () => {
+  it("restores a shortage and package split across devices, without overwriting another count or writing packing facts", async () => {
+    const { accept, app, session, store } = setup();
+    const recordIds = [await accept(), await accept({ ...accepted, externalOrderReference: "second" })];
+    const initial = (await (await session({ recordIds })).json()) as ChannelPickList & { revision: string };
+    const counts = [{ rowId: initial.rows[0]!.rowId, pickedQuantity: 3, shortageQuantity: 1 }];
+    const request = { recordIds, counts, revision: initial.revision };
+    expect((await session(request, actor)).status).toBe(403);
+    expect((await session({ ...request, revision: undefined })).status).toBe(400);
+    const unknown = { rowId: "f".repeat(64), pickedQuantity: 0, shortageQuantity: 0 };
+    expect((await session({ ...request, counts: [unknown] })).status).toBe(400);
+    expect((await session({ ...request, detail: "all" })).status).toBe(400);
+    expect((await session({ ...request, replace: false })).status).toBe(400);
+    expect((await session({ recordIds, replace: true })).status).toBe(400);
+    expect((await session({ ...request, counts: [{ ...counts[0], pickedQuantity: 4 }] })).status).toBe(400);
+    const saved = (await (await session(request)).json()) as ChannelPickList & { revision: string };
+    expect(saved).toMatchObject({ pickedQuantity: 3, shortageQuantity: 1, remainingQuantity: 0, readyToPack: false });
+    expect(saved.revision).not.toBe(initial.revision);
+    expect((await session(request)).status).toBe(200);
+    const other = { ...actor, userId: "usr_other", sessionId: "another" };
+    const page = await (await app(other).request(base + "/ready")).json();
+    expect(page).toMatchObject({ resume: [{ recordIds, references: ["synthetic-order", "second"] }] });
+    const resumed = await (await session({ recordIds: [...recordIds].reverse() }, other)).json();
+    expect(resumed).toMatchObject({
+      revision: saved.revision,
+      shortageQuantity: 1,
+      rows: [{ allocations: [{ quantity: 2 }, { quantity: 2 }] }],
+    });
+    expect((await session({ ...request, counts: [{ ...counts[0], pickedQuantity: 2 }] })).status).toBe(409);
+    const history = await store.readAll();
+    expect(
+      history
+        .slice(2)
+        .map((e) => e.eventType)
+        .sort(),
+    ).toEqual(["fulfillment.channel-pick-session.counted", "fulfillment.channel-pick-session.joined"]);
+    expect(history.slice(2).every((e) => e.performedByUserId === actor.userId)).toBe(true);
+    expect(JSON.stringify(history.slice(2))).not.toMatch(/shipTo|shipFrom|Recipient|Address|postalCode|saleKey/);
+  });
+  it("saves nothing for a list that has not been counted yet", async () => {
+    const { accept, app, session, store } = setup();
+    const recordIds = [await accept()];
+    const initial = (await (await session({ recordIds })).json()) as ChannelPickList & { revision: string };
+    const before = (await store.readAll()).length;
+    const counts = initial.rows.map((row) => ({ rowId: row.rowId, pickedQuantity: 0, shortageQuantity: 0 }));
+    const untouched = await session({ recordIds, counts, revision: initial.revision });
+    expect(untouched.status).toBe(200);
+    expect(await untouched.json()).toMatchObject({ revision: initial.revision, pickedQuantity: 0 });
+    expect((await store.readAll()).length).toBe(before);
+    expect(await (await app(actor).request(base + "/ready")).json()).toMatchObject({ resume: [] });
+  });
+  it("starts no saved list while counts still match the server's defaults, including refused shortages", async () => {
+    const { accept, app, session, store } = setup();
+    const recordIds = [await accept({ ...accepted, externalOrderReference: "short" })];
+    const initial = (await (await session({ recordIds })).json()) as ChannelPickList & { revision: string };
+    expect(initial.rows[0]).toMatchObject({ refusedQuantity: 1, shortageQuantity: 1, pickedQuantity: 0 });
+    const before = (await store.readAll()).length;
+    const defaults = initial.rows.map(({ rowId, pickedQuantity, shortageQuantity }) => ({
+      rowId,
+      pickedQuantity,
+      shortageQuantity,
+    }));
+    // A search or a view change posts the defaults, or nothing at all: neither is the seller's edit.
+    for (const counts of [defaults, []]) {
+      const response = await session({ recordIds, counts, revision: initial.revision });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ revision: initial.revision, shortageQuantity: 1 });
+    }
+    expect((await store.readAll()).length).toBe(before);
+    expect(await (await app(actor).request(base + "/ready")).json()).toMatchObject({ resume: [] });
+  });
+  it("saves only the rows a picker changed and keeps every other saved count", async () => {
+    const { accept, session } = setup();
+    const line = accepted.lines[0]!;
+    const recordIds = [
+      await accept({
+        ...accepted,
+        lines: [
+          line,
+          {
+            ...line,
+            inventoryItemId: "inv_2",
+            productId: "prod_2",
+            saleKey: { ...line.saleKey, orderLineIdentity: "other" },
+          },
+        ],
+      }),
+    ];
+    type Saved = ChannelPickList & { revision: string };
+    const initial = (await (await session({ recordIds })).json()) as Saved;
+    const [first, second] = initial.rows.map((row) => row.rowId);
+    const count = (rowId: string | undefined) => ({ rowId, pickedQuantity: 1, shortageQuantity: 0 });
+    const one = (await (
+      await session({ recordIds, counts: [count(first)], revision: initial.revision })
+    ).json()) as Saved;
+    expect(one.rows.map((row) => row.pickedQuantity)).toEqual([1, 0]);
+    const two = (await (await session({ recordIds, counts: [count(second)], revision: one.revision })).json()) as Saved;
+    expect(two.rows.map((row) => row.pickedQuantity)).toEqual([1, 1]);
+    const resumed = (await (await session({ recordIds })).json()) as Saved;
+    expect(resumed).toMatchObject({ revision: two.revision, pickedQuantity: 2 });
+  });
+  it("never lets a stale or unannounced save split another saved list, and replaces one only when told", async () => {
+    const { accept, app, session } = setup();
+    type Saved = ChannelPickList & { revision: string; replacesSaved?: boolean };
+    const read = async (recordIds: string[]) => (await (await session({ recordIds })).json()) as Saved;
+    const counts = (list: Saved, picked: number) =>
+      list.rows.map((row) => ({ rowId: row.rowId, pickedQuantity: picked, shortageQuantity: row.shortageQuantity }));
+    const save = (recordIds: string[], list: Saved, picked: number, replace?: true) =>
+      session({ recordIds, counts: counts(list, picked), revision: list.revision, ...(replace ? { replace } : {}) });
+    const a = await accept();
+    const b = await accept({ ...accepted, externalOrderReference: "second" });
+    const both = [a, b];
+    const opened = await read([b]);
+    const saved = (await (await save(both, await read(both), 1)).json()) as Saved;
+    // Opened before B joined the list: refused, so the list stays whole.
+    expect((await save([b], opened, 1, true)).status).toBe(409);
+    const told = await read([b]);
+    expect(told).toMatchObject({ replacesSaved: true, pickedQuantity: 0 });
+    // A save of the whole list changes only its first order's stream, yet B's page goes stale too.
+    const again = (await (await save(both, saved, 2)).json()) as Saved;
+    expect(again).toMatchObject({ pickedQuantity: 2, quantity: 4 });
+    expect(again).not.toHaveProperty("replacesSaved");
+    expect((await save([b], told, 1, true)).status).toBe(409);
+    const current = await read([b]);
+    const unannounced = await save([b], current, 1);
+    expect(unannounced.status).toBe(409);
+    expect(await unannounced.json()).toMatchObject({ error: { code: "selection_in_use" } });
+    expect(await (await app(actor).request(base + "/ready")).json()).toMatchObject({ resume: [{ recordIds: both }] });
+    expect(await read(both)).toMatchObject({ pickedQuantity: 2 });
+    const replaced = await save([b], current, 1, true);
+    expect(replaced.status).toBe(200);
+    expect(await replaced.json()).not.toHaveProperty("replacesSaved");
+    // The whole list's last page cannot save over the replacement, and nothing restores half of it.
+    expect((await save(both, again, 3)).status).toBe(409);
+    expect(await (await app(actor).request(base + "/ready")).json()).toMatchObject({ resume: [{ recordIds: [b] }] });
+    expect(await read(both)).toMatchObject({ pickedQuantity: 0, replacesSaved: true });
+    expect(await read([b])).toMatchObject({ pickedQuantity: 1 });
+  });
+  it("leaves an order out of every saved list once the list it was on is replaced without it", async () => {
+    const { accept, session } = setup();
+    type Saved = ChannelPickList & { revision: string; replacesSaved?: boolean };
+    const read = async (recordIds: string[]) => (await (await session({ recordIds })).json()) as Saved;
+    const save = (recordIds: string[], list: Saved, replace?: true) =>
+      session({
+        recordIds,
+        counts: list.rows.map((row) => ({ rowId: row.rowId, pickedQuantity: 1, shortageQuantity: 0 })),
+        revision: list.revision,
+        ...(replace ? { replace } : {}),
+      });
+    const a = await accept();
+    const b = await accept({ ...accepted, externalOrderReference: "second" });
+    expect((await save([a, b], await read([a, b]))).status).toBe(200);
+    const alone = await read([a]);
+    expect(alone).toMatchObject({ replacesSaved: true });
+    expect((await save([a], alone, true)).status).toBe(200);
+    const left = await read([b]);
+    expect(left).not.toHaveProperty("replacesSaved");
+    expect(left).toMatchObject({ pickedQuantity: 0 });
+    expect((await save([b], left)).status).toBe(200);
+    expect(await read([a])).toMatchObject({ pickedQuantity: 1 });
+  });
+  it("refuses a count made before its item changed rather than erasing the saved count", async () => {
+    const { accept, session } = setup();
+    type Saved = ChannelPickList & { revision: string };
+    const recordIds = [await accept()];
+    const initial = (await (await session({ recordIds })).json()) as Saved;
+    const rowId = initial.rows[0]!.rowId;
+    const count = (id: string, pickedQuantity: number) => [{ rowId: id, pickedQuantity, shortageQuantity: 0 }];
+    const saved = (await (
+      await session({ recordIds, counts: count(rowId, 2), revision: initial.revision })
+    ).json()) as Saved;
+    expect(saved).toMatchObject({ pickedQuantity: 2 });
+    // The same work under other evidence: a page drawn before the item was corrected.
+    const before = rowId.slice(0, 32) + "0".repeat(32);
+    const refused = await session({ recordIds, counts: count(before, 0), revision: saved.revision });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "rows_changed" } });
+    expect(await (await session({ recordIds })).json()).toMatchObject({ revision: saved.revision, pickedQuantity: 2 });
+  });
+  it("never restores a partially visible group and resets progress after changed evidence or selection", async () => {
+    const { accept, app, session, products } = setup();
+    const recordIds = [
+      await accept(),
+      await accept({
+        ...accepted,
+        externalOrderReference: "other",
+        lines: [{ ...accepted.lines[0]!, storageLocationId: "loc_2" }],
+      }),
+    ];
+    const initial = (await (await session({ recordIds })).json()) as ChannelPickList & { revision: string };
+    const counts = initial.rows.map((row) => ({ rowId: row.rowId, pickedQuantity: 2, shortageQuantity: 0 }));
+    expect((await session({ recordIds, counts, revision: initial.revision })).status).toBe(200);
+    const restricted = { ...actor, locationScope: ["loc_1"] };
+    expect((await session({ recordIds }, restricted)).status).toBe(409);
+    expect((await session({ recordIds }, { ...actor, accountId: "different" })).status).toBe(409);
+    expect((await app(restricted).request(base + "/ready")).status).toBe(200);
+    expect(await (await app(restricted).request(base + "/ready")).json()).toMatchObject({ resume: [] });
+    expect(await (await session({ recordIds: [recordIds[0]] })).json()).toMatchObject({ pickedQuantity: 0 });
+    products.mockImplementation(async (inputs) =>
+      inputs.map((p) => ({ ...p, printing: "Normal", condition: "Near Mint", language: "English" })),
+    );
+    expect(await (await session({ recordIds })).json()).toMatchObject({ pickedQuantity: 0, readyToPack: false });
+  });
+  it("keeps even the largest pick update below the event size and read page limits", () => {
+    const events = countEvents(
+      "batch",
+      Array.from({ length: 100 }, (_, i) => "cfr_" + String(i).padStart(64, "f")),
+      Array.from({ length: 50000 }, (_, i) => ({
+        rowId: String(i).padStart(64, "0"),
+        pickedQuantity: Number.MAX_SAFE_INTEGER,
+        shortageQuantity: Number.MAX_SAFE_INTEGER,
+      })),
+    );
+    expect(events.length).toBeLessThanOrEqual(500);
+    expect(events.every((e) => Buffer.byteLength(JSON.stringify(e.payload)) <= 65536)).toBe(true);
+    expect(events.at(-1)?.payload.parts).toBe(events.length - 1);
+  });
   it("groups exact variants by shelf in natural order, with every order and package allocation and no buyer data", async () => {
     const { accept, preview, resolvers, products } = setup();
     const line = accepted.lines[0]!;
@@ -182,15 +448,16 @@ describe("seller channel picks", () => {
       remainingQuantity: 7,
       nextAction: "Review missing items before packing.",
     });
-    expect(summary.rows[0]).not.toHaveProperty("allocations");
     expect(summary.rows[0]?.shortage).toMatchObject({
       reason: "There was not enough stock when this order was recorded.",
     });
-    const response = await preview({ recordIds, detail: summary.rows[0]?.rowId });
+    // Where each copy goes is a decision fact, so every row carries it without asking.
+    expect(summary.rows.map((row) => row.allocations.length)).toEqual([2, 1, 1]);
+    expect((await preview({ recordIds, detail: "all" })).status).toBe(400);
+    const response = await preview({ recordIds });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toContain("no-store");
     const result = (await response.json()) as ChannelPickList;
-    expect(result.rows[1]).not.toHaveProperty("allocations");
     expect(result).toMatchObject({ quantity: 8, shortageQuantity: 1, pickedQuantity: 0, readyToPack: false });
     expect(result.rows.map((row) => [row.bin, row.sku, row.printing, row.quantity])).toEqual([
       ["Shelf 2", "101", "Foil", 4],
@@ -463,6 +730,7 @@ describe("seller channel picks", () => {
     });
     for (const locationScope of [[], ["elsewhere"]])
       expect(await reader.listReady({ ...actor, locationScope })).toEqual({
+        resume: [],
         items: [],
         blocked: [],
         quantity: 0,

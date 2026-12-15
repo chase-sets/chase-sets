@@ -20,11 +20,16 @@ pub struct PickListId;
 
 #[component(css, js)]
 pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl Patch {
+    let notice = match screen {
+        Screen::Refused(message) => message.as_str(),
+        Screen::List(list) => list.notice.as_deref().unwrap_or_default(),
+        _ => "",
+    };
     html! {
         <section id={PickListId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.picks_back()}</a></div>
             <h1 class={Title}>{t.picks_title()}</h1>
-            <PickNotice message={if let Screen::Refused(message) = screen { message.as_str() } else { "" }} />
+            <PickNotice message={notice} />
             match screen {
                 Screen::Preparing{delay,attempt} => {
                     <p role="status">{t.picks_preparing()}</p>
@@ -75,7 +80,13 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                 for id in &input.order { <input type="hidden" name={f.order} value={id}> }
                 <input type="hidden" name={f.query} value={&input.query}>
                 <input type="hidden" name={f.view} value={&input.view}>
+                <input type="hidden" name={f.applied_query} value={input.shown_query()}>
+                <input type="hidden" name={f.applied_view} value={input.shown_view()}>
+                <input type="hidden" name={f.applied} value="1">
                 <input type="hidden" name={f.detail} value={&input.detail}>
+                if let Some(revision) = &input.revision { <input type="hidden" name={f.revision} value={revision}> }
+                if let Some(replace) = &input.replace { <input type="hidden" name={f.replace} value={replace}> }
+                if let Some(start) = input.start { <input type="hidden" name={f.start} value={start.to_string()}> }
                 if !input.row.is_empty() { <h2>{t.picks_draft()}</h2> }
                 for (index,id) in input.row.iter().enumerate() {
                     <input type="hidden" name={f.row} value={id}>
@@ -136,6 +147,30 @@ fn support_draft(t: Pilot, reference: &str) -> Option<String> {
 fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool) -> impl Render {
     let f = PickInput::FIELDS;
     html! {
+        if input.order.is_empty() && !page.resume.is_empty() {
+            <section class={Panel}>
+                <h2>{t.picks_saved()}</h2>
+                for saved in &page.resume {
+                    <form method="post" action={url::PickList} data-patch class={Tools}>
+                        for id in &saved.record_ids { <input type="hidden" name={f.order} value={id}> }
+                        <div class={Field}>
+                            <strong>{orders_named(t, &saved.references)}</strong>
+                            if saved.references.len() > 2 {
+                                <details>
+                                    <summary>{t.picks_saved_all()}</summary>
+                                    <ul class={References}>
+                                        for reference in &saved.references { <li>{t.picks_order(reference)}</li> }
+                                    </ul>
+                                </details>
+                            }
+                        </div>
+                        <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
+                            {t.picks_resume()}
+                        </button>
+                    </form>
+                }
+            </section>
+        }
         <form method="post" action={url::PickList} data-patch class={Panel}>
             <h2>{t.picks_ready_summary(pilot::PicksReadySummary{orders:page.order_count,units:page.quantity})}</h2>
             if !input.order.is_empty() {
@@ -197,6 +232,16 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
     }
 }
 
+/// The orders of a saved list, named as a seller knows them: the first two, then how many more.
+fn orders_named(t: Pilot, references: &[String]) -> String {
+    match references {
+        [] => String::new(),
+        [first] => t.picks_order(first).to_string(),
+        [first, second] => t.picks_saved_pair(pilot::PicksSavedPair { first, second }).to_string(),
+        [first, second, rest @ ..] => t.picks_saved_more(pilot::PicksSavedMore { first, second, count: rest.len() }).to_string(),
+    }
+}
+
 fn matches(row: &Row, query: &str) -> bool {
     query.is_empty()
         || [&row.bin, &row.location_code, &row.item_title, &row.sku, &row.condition]
@@ -207,12 +252,18 @@ fn matches(row: &Row, query: &str) -> bool {
             .any(|text| text.to_lowercase().contains(query))
 }
 
-#[component(css = PickPage)]
+#[derive(Id)]
+struct PickFormId;
+
+/// The rows one page of the list shows. A page, and what its form posts, stay small on any list.
+const PAGE: usize = 100;
+
+#[component(css = PickPage,js=PickPage)]
 fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
     let f = PickInput::FIELDS;
-    let pictures = input.view == "pictures";
-    let query = input.query.trim().to_lowercase();
     let printing = input.detail == "all";
+    let pictures = input.shown_view() == "pictures";
+    let query = input.shown_query().trim().to_lowercase();
     let tone = match list.status.as_str() {
         "blocked" | "short" => ProgressTone::Warning,
         "picked" => ProgressTone::Success,
@@ -224,10 +275,20 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
         0 => t.picks_done().to_owned(),
         left => t.picks_left(&left.to_string()).to_string(),
     };
-    let (visible, hidden): (Vec<_>, Vec<_>) = list.rows.iter().partition(|row| printing || matches(row, &query));
+    let matching: Vec<&Row> = list.rows.iter().filter(|row| printing || matches(row, &query)).collect();
+    let last = matching.len().saturating_sub(1) / PAGE * PAGE;
+    // A newly asked-for search starts at its first page.
+    let searched = input.apply.is_some() && input.applied.is_some() && input.applied_query != input.query;
+    let first = if searched { None } else { input.start };
+    let start = if printing { 0 } else { (input.turn.or(first).unwrap_or_default() / PAGE * PAGE).min(last) };
+    let end = if printing { matching.len() } else { (start + PAGE).min(matching.len()) };
+    let total = matching.len();
+    let shown: Vec<&Row> = matching[start..end].to_vec();
+    // After a 409 the page waits for the picker's next change rather than sending counts typed
+    // before they saw the latest ones.
+    let hold = if list.conflict { "hold" } else { "save" };
     html! {
         <div class={Panel}>
-            <strong role="status">{progress}</strong>
             <div class={Summary}>
                 <span>{t.picks_summary(pilot::PicksSummary{label:t.picks_orders(),value:list.order_count})}</span>
                 <span>{t.picks_summary(pilot::PicksSummary{label:t.picks_packages(),value:list.package_count})}</span>
@@ -239,16 +300,31 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:list.blocked_count})}</strong>
                 }
             </div>
-            <progress
-                class={Progress {size:ProgressSize::Md,tone}}
-                max={list.quantity}
-                value={list.quantity.saturating_sub(list.remaining_quantity)}
-                aria-label={t.picks_progress()}
-            ></progress>
             <strong>{&list.next_action}</strong>
+            if list.replaces_saved && list.can_update {
+                <div class={Warning}>
+                    <p>{t.picks_replaces()}</p>
+                    <a href={url::PickList}>{t.picks_see_saved()}</a>
+                </div>
+            }
         </div>
-        <form method="post" action={url::PickList} data-patch class={Page}>
+        <form
+            id={PickFormId}
+            method="post"
+            action={url::PickList}
+            data-patch
+            class={Page}
+            on:connect={js::autosave(target,signal,hold,f.row,f.label,f.picked,f.missing)}
+        >
+            if list.can_update {
+                <input type="hidden" name={f.revision} value={&list.revision}>
+                if list.replaces_saved { <input type="hidden" name={f.replace} value="1"> }
+            }
             for id in &input.order { <input type="hidden" name={f.order} value={id}> }
+            if !printing { <input type="hidden" name={f.start} value={start.to_string()}> }
+            <input type="hidden" name={f.applied_query} value={input.shown_query()}>
+            <input type="hidden" name={f.applied_view} value={input.shown_view()}>
+            <input type="hidden" name={f.applied} value="1">
             <div class={Tools}>
                 <label class={Field}>
                     {t.picks_search()}
@@ -257,11 +333,16 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                 <label class={Field}>
                     {t.picks_view()}
                     <select class={Input {}} name={f.view}>
-                        <option value="table" selected={!pictures}>{t.picks_table()}</option>
-                        <option value="pictures" selected={pictures}>{t.picks_pictures()}</option>
+                        <option value="table" selected={input.view != "pictures"}>{t.picks_table()}</option>
+                        <option value="pictures" selected={input.view == "pictures"}>{t.picks_pictures()}</option>
                     </select>
                 </label>
-                <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                <button
+                    class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                    type="submit"
+                    name={f.apply}
+                    value="1"
+                >
                     {t.picks_update()}
                 </button>
                 if printing {
@@ -277,21 +358,13 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     </button>
                 }
             </div>
-            <p class={Help}>{t.picks_session()}</p>
-            if visible.is_empty() { <p role="status">{t.picks_none()}</p> }
-            for row in hidden {
-                <input type="hidden" name={f.row} value={&row.row_id}>
-                <input
-                    type="hidden"
-                    name={f.label}
-                    value={t.picks_variant(pilot::PicksVariant{first:&row.item_title,second:&row.sku}).to_string()}
-                >
-                <input type="hidden" name={f.picked} value={row.picked_quantity.to_string()}>
-                <input type="hidden" name={f.missing} value={row.shortage_quantity.to_string()}>
-            }
-            if pictures {
+            <p class={Help}>{if list.can_update { t.picks_session() } else {t.picks_read_only()}}</p>
+            if total == 0 { <p role="status">{t.picks_none()}</p> }
+            if printing {
+                <Sheet t={t} rows={&shown} />
+            } else if pictures {
                 <div class={Pictures}>
-                    for row in visible {
+                    for row in &shown {
                         <article class={Panel}>
                             <img
                                 class={Photo}
@@ -302,7 +375,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                             <strong>{t.picks_shelf(pilot::PicksShelf{location:&row.location_code,bin:&row.bin})}</strong>
                             <Identity t={t} row={row} />
                             <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_needed(),value:row.quantity})}</strong>
-                            <Counts t={t} row={row} />
+                            <Counts t={t} row={row} can_update={list.can_update} />
                         </article>
                     }
                 </div>
@@ -318,30 +391,135 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                             </tr>
                         </thead>
                         <tbody>
-                            for row in visible {
+                            for row in &shown {
                                 <tr>
                                     <th scope="row">
                                         {t.picks_shelf(pilot::PicksShelf{location:&row.location_code,bin:&row.bin})}
                                     </th>
-                                    <td><Identity t={t} row={row} /></td>
+                                    <td>
+                                        <img
+                                            class={Thumb}
+                                            src={&on_marketplace(row.image_url.as_deref().unwrap_or(DEFAULT_PRODUCT_IMAGE))}
+                                            alt=""
+                                            loading="lazy"
+                                        >
+                                        <Identity t={t} row={row} />
+                                    </td>
                                     <td>
                                         <CellLabel>{t.picks_needed()}</CellLabel>
                                         {row.quantity}
                                     </td>
-                                    <td><Counts t={t} row={row} /></td>
+                                    <td><Counts t={t} row={row} can_update={list.can_update} /></td>
                                 </tr>
                             }
                         </tbody>
                     </table>
                 </Table>
             }
+            if !printing && total > PAGE {
+                <div class={Tools}>
+                    <span>
+                        {t.picks_showing(pilot::PicksShowing{from:start + 1,to:end,total})}
+                    </span>
+                    if start > 0 {
+                        <button
+                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                            type="submit"
+                            name={f.turn}
+                            value={(start - PAGE).to_string()}
+                        >
+                            {t.picks_previous()}
+                        </button>
+                    }
+                    if end < total {
+                        <button
+                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                            type="submit"
+                            name={f.turn}
+                            value={end.to_string()}
+                        >
+                            {t.picks_next()}
+                        </button>
+                    }
+                </div>
+            }
             <div class={Tools}>
-                <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
-                    {t.picks_update()}
-                </button>
+                if list.can_update {
+                    <button
+                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        type="submit"
+                        name={f.apply}
+                        value="1"
+                        on:connect={js::conceal(target)}
+                    >
+                        {t.picks_update()}
+                    </button>
+                } else {
+                    <button
+                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        type="submit"
+                        name={f.apply}
+                        value="1"
+                    >
+                        {t.picks_update()}
+                    </button>
+                }
                 <a href={url::PickList}>{t.picks_change()}</a>
             </div>
+            <div class={Footer}>
+                <strong role="status">{progress}</strong>
+                <progress
+                    class={Progress {size:ProgressSize::Md,tone}}
+                    max={list.quantity}
+                    value={list.quantity.saturating_sub(list.remaining_quantity)}
+                    aria-label={t.picks_progress()}
+                ></progress>
+                if list.can_update { <span class={Saving} aria-hidden="true">{t.picks_saving()}</span> }
+            </div>
         </form>
+    }
+}
+
+/// The paper list: every row by shelf, a box to tick, and where each copy goes. No fields, so the
+/// form posts the same few values however long the list is.
+#[component(css = PickPage)]
+fn Sheet<'a>(t: Pilot, rows: &'a [&'a Row]) -> impl Render {
+    let shelves: Vec<(Option<String>, &Row)> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let first = index == 0 || rows[index - 1].location_code != row.location_code || rows[index - 1].bin != row.bin;
+            let shelf = t.picks_shelf(pilot::PicksShelf { location: &row.location_code, bin: &row.bin }).to_string();
+            (first.then_some(shelf), *row)
+        })
+        .collect();
+    html! {
+        <Table layout={TableLayout::Stack}>
+            <table class={Paper}>
+                <thead>
+                    <tr>
+                        <th scope="col">{t.picks_picked()}</th>
+                        <th scope="col">{t.picks_card()}</th>
+                        <th scope="col">{t.picks_needed()}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    for (shelf, row) in &shelves {
+                        if let Some(shelf) = shelf {
+                            <tr><th scope="colgroup" colspan="3">{shelf}</th></tr>
+                        }
+                        <tr>
+                            <td><span class={Tick}></span></td>
+                            <td><Identity t={t} row={row} /></td>
+                            <td>
+                                <CellLabel>{t.picks_needed()}</CellLabel>
+                                {row.quantity}
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </Table>
     }
 }
 
@@ -352,7 +530,6 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
         .iter()
         .chain(row.language.iter())
         .fold(row.condition.clone(), |first, second| t.picks_variant(pilot::PicksVariant { first, second }).to_string());
-    let f = PickInput::FIELDS;
     html! {
         <div class={Field}>
             <strong>{&row.item_title}</strong>
@@ -364,28 +541,17 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
                     <p>{&block.next_action}</p>
                 </div>
             }
-            if row.allocations.is_empty() {
-                <button
-                    type="submit"
-                    class={Button {variant:ButtonVariant::Link,size:ButtonSize::Sm}}
-                    name={f.detail}
-                    value={&row.row_id}
-                >
-                    {t.picks_split()}
-                </button>
-            } else {
-                for allocation in &row.allocations {
-                    <span>
-                        {t.picks_allocation(pilot::PicksAllocation{order:&allocation.external_order_reference,package:allocation.package_number,quantity:allocation.quantity})}
-                    </span>
-                }
+            for allocation in &row.allocations {
+                <span>
+                    {t.picks_allocation(pilot::PicksAllocation{order:&allocation.external_order_reference,package:allocation.package_number,quantity:allocation.quantity})}
+                </span>
             }
         </div>
     }
 }
 
 #[component(css = PickPage, js = PickPage)]
-fn Counts<'a>(t: Pilot, row: &'a Row) -> impl Render {
+fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
     let f = PickInput::FIELDS;
     let (picked, missing, warning) = refs();
     let item = t.picks_variant(pilot::PicksVariant { first: &row.item_title, second: &row.sku }).to_string();
@@ -398,6 +564,8 @@ fn Counts<'a>(t: Pilot, row: &'a Row) -> impl Render {
                     {t.picks_picked()}
                     <input
                         ref={picked}
+                        id={&format!("picked-{}", row.row_id)}
+                        readonly={!can_update}
                         class={Input {}}
                         type="number"
                         name={f.picked}
@@ -413,6 +581,8 @@ fn Counts<'a>(t: Pilot, row: &'a Row) -> impl Render {
                     {t.picks_missing()}
                     <input
                         ref={missing}
+                        id={&format!("missing-{}", row.row_id)}
+                        readonly={!can_update}
                         class={Input {}}
                         type="number"
                         name={f.missing}
@@ -426,15 +596,17 @@ fn Counts<'a>(t: Pilot, row: &'a Row) -> impl Render {
                 </label>
             </div>
             <div class={Warning} ref={warning} role="alert" hidden>{t.picks_over()}</div>
-            <button
-                type="button"
-                hidden
-                class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
-                on:connect={js::reveal(target)}
-                on:click={js::complete(picked,missing,warning)}
-            >
-                {t.picks_all()}
-            </button>
+            if can_update {
+                <button
+                    type="button"
+                    hidden
+                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                    on:connect={js::reveal(target)}
+                    on:click={js::complete(picked,missing,warning)}
+                >
+                    {t.picks_all()}
+                </button>
+            }
             if let Some(shortage) = &row.shortage {
                 <div class={Warning}>
                     <strong>{&shortage.reason}</strong>

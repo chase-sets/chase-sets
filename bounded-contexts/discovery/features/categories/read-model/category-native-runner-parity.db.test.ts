@@ -22,8 +22,10 @@ import {
   IDLE_HOST_PASS_INTERVAL_MS,
   createProjectionReceiptPublisher,
   createCheckpointReadinessRecorder,
+  createProjectionDispatchRecovery,
   createProjectionGroupWorkerRunner,
   createWorkerRunnerLoop,
+  ProjectionDispatchRecoveryRequiredError,
   startProjectionDispatchPump,
   tryRunWithRenewedLease,
 } from "@chase-sets/platform-runtime/worker";
@@ -198,6 +200,7 @@ it.skipIf(!config?.host)(
           let supersede = false;
           let clock = 0;
           let owner = "";
+          let hostCalls = 0;
           const binding = {
             ...target,
             subscriptionVersion: 2,
@@ -236,6 +239,7 @@ it.skipIf(!config?.host)(
             port: {
               ...adapter,
               run: async (expected, signal) => {
+                hostCalls++;
                 const result = await adapter.run(expected, signal);
                 if (result.kind === "applied") {
                   owner = result.ownerId;
@@ -320,6 +324,50 @@ it.skipIf(!config?.host)(
             clock += IDLE_HOST_PASS_INTERVAL_MS;
             expect(await dispatch.pass()).toMatchObject({ kind: "applied", processed: 0 });
             expect(await checkpoint(native)).toEqual(stable);
+            // Crash recovery empties the unlogged read model and recovery marker and
+            // keeps the logged checkpoint. The same dispatcher asks for recovery
+            // without calling the host; the leased TypeScript reset and replay
+            // restores the rows, and the next pass adopts the new generation.
+            const recovered = await data(native);
+            const generationOf = async () =>
+              (
+                await native.query<{ active_generation: string; state: string }>(
+                  "SELECT active_generation::text,state FROM event_projection_group_generations WHERE projection_name=$1",
+                  [identity],
+                )
+              ).rows[0]!;
+            const crashed = await generationOf();
+            await native.query(
+              "TRUNCATE discovery_categories, discovery_category_catalog_categories, discovery_category_catalog_items, event_projection_recovery_markers",
+            );
+            const hostRuns = hostCalls;
+            await expect(dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+            expect(hostCalls).toBe(hostRuns);
+            const recover = createProjectionDispatchRecovery(dispatch, {
+              controlPlane: plane,
+              workerId: "worker-recovery",
+              leaseTtlMs: 30_000,
+              leaseRenewIntervalMs: 10_000,
+            });
+            await leased(control, async () => {
+              // Another holder keeps the lease: recovery waits without touching the group.
+              expect(await recover(AbortSignal.timeout(30_000))).toBe(false);
+            });
+            expect(await recover(AbortSignal.timeout(30_000))).toBe(true);
+            expect(await data(native)).toEqual(recovered);
+            await untouched(native);
+            expect(await checkpoint(native)).toMatchObject({
+              pos: stable!.pos,
+              marker: stable!.pos,
+              owner: "worker-recovery",
+            });
+            const after = await generationOf();
+            expect(after.state).toBe("active");
+            expect(BigInt(after.active_generation)).toBeGreaterThan(BigInt(crashed.active_generation));
+            clock += IDLE_HOST_PASS_INTERVAL_MS;
+            expect(await dispatch.pass()).toMatchObject({ kind: "applied", processed: 0 });
+            expect(await checkpoint(native)).toMatchObject({ pos: stable!.pos, marker: stable!.pos });
+            expect(await token(control)).toBeGreaterThan(BigInt(stable!.token));
             const published = await plane.listProjectionStatusSnapshots();
             supersede = true;
             clock += IDLE_HOST_PASS_INTERVAL_MS;

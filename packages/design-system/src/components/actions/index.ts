@@ -42,15 +42,8 @@ export type { PaginationProps } from "./pagination";
 export { PageStepper } from "./page-stepper";
 export type { PageStepperItem, PageStepperProps } from "./page-stepper";
 
-export { BrandLink, TopNav, SideNav, BottomNav, NavRail } from "./navigation";
-export type {
-  BrandLinkProps,
-  NavigationItem,
-  TopNavProps,
-  SideNavProps,
-  BottomNavProps,
-  NavRailProps,
-} from "./navigation";
+export { TopNav, SideNav, BottomNav, NavRail } from "./navigation";
+export type { NavigationItem, TopNavProps, SideNavProps, BottomNavProps, NavRailProps } from "./navigation";
 
 export { CopyButton } from "./copy-button";
 export type { CopyButtonProps } from "./copy-button";

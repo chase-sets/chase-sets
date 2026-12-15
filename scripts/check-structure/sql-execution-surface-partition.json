@@ -172,6 +172,8 @@
     "bounded-contexts/channels/features/tcgplayer-csv/read-model/projection.ts",
     "bounded-contexts/channels/features/tcgplayer-csv/read-model/queries.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/api/runtime.ts",
+    "bounded-contexts/channels/features/tcgplayer-orders/read-model/history-summary.ts",
+    "bounded-contexts/channels/features/tcgplayer-orders/read-model/history.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/recorded-facts.ts",
     "bounded-contexts/channels/support/seed-support/channel-publication-browser.ts",
     "bounded-contexts/checkout/features/cart/integrations/identity/identity-projection.ts",
@@ -270,6 +272,7 @@
     "bounded-contexts/discovery/support/market-support/queries.ts",
     "bounded-contexts/discovery/support/runtime-support/search-identity-terms-population.ts",
     "bounded-contexts/discovery/support/runtime-support/slugs.ts",
+    "bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-session.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-orders.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-queue.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/projection.ts",
@@ -580,6 +583,7 @@
     "infrastructure/event-core-postgres/postgres-db-test-support.ts",
     "infrastructure/event-core-postgres/projection-helpers.ts",
     "infrastructure/event-core-postgres/projection-store.ts",
+    "infrastructure/event-core-postgres/row-lease.ts",
     "infrastructure/event-core-postgres/types.ts",
     "infrastructure/notification-outbox/index.ts",
     "infrastructure/platform-policy/projection.ts",
@@ -609,7 +613,7 @@
     "infrastructure/platform-runtime/realtime-stream-limiter.ts"
   ],
   "unresolvedMemberRoots": {
-    "count": 292,
+    "count": 293,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -641,6 +645,7 @@
       "bounded-contexts/channels/features/listing-composition/api/route.ts": 2,
       "bounded-contexts/channels/features/manual-sync/api/route.ts": 1,
       "bounded-contexts/channels/features/outbound-sync/api/route.ts": 4,
+      "bounded-contexts/channels/features/tcgplayer-orders/api/history-route.ts": 1,
       "bounded-contexts/checkout/features/command-attempts/api/route.ts": 2,
       "bounded-contexts/checkout/features/sell-list/api/route.ts": 2,
       "bounded-contexts/collections/features/saved-lists/api/query-route.ts": 1,

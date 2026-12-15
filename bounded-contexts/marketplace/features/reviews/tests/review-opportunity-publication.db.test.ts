@@ -379,7 +379,7 @@ describeDb("canonical opportunity publication persistence", () => {
     const result = await Promise.all([publication().run(context), publication().run(context)]);
     expect(result.reduce((a, b) => a + b, 0)).toBe(1);
     const before = (await facts())[0]!.payload.generation;
-    await withPgTransaction(pool, async (db) => {
+    await withPgTransaction(pool, async function racePublicationWithHeldRefresh(db) {
       await db.query("UPDATE marketplace_review_eligibility_pages SET submission_state='held' WHERE order_id='ord_1'");
       expect(await publication().run(context)).toBe(0);
     });
