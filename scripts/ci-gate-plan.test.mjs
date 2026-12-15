@@ -1312,6 +1312,8 @@ describe("shared CI gate plan", () => {
       "infrastructure/bounded-context-runtime/native/src/lib.rs",
       "infrastructure/platform-runtime/native/src/lib.rs",
       "infrastructure/event-core-postgres/native-read-model/src/lib.rs",
+      "bounded-contexts/discovery/support/runtime-support/slug-backend/src/lib.rs",
+      "infrastructure/bounded-context-runtime/projection-groups.ts",
     ];
     const nearMisses = [
       "README.md",
@@ -1369,7 +1371,7 @@ describe("shared CI gate plan", () => {
     expect(job).toContain("run: cargo build --locked --features discovery-projections --bin discovery-projections");
     expect(job).toContain("CHASE_SETS_DEV_DISCOVERY_HOST: native");
     const hostCacheKey =
-      "key: native-discovery-host-v1-${{ runner.os }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}";
+      "key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}";
     expect(job).toContain(hostCacheKey);
     const hostCacheWorkflow = readFileSync(".github/workflows/native-discovery-host-cache.yml", "utf8");
     expect(parseYaml(hostCacheWorkflow).on.push.branches).toEqual(["main"]);

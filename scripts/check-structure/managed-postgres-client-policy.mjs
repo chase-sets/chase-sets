@@ -215,7 +215,7 @@ const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
   manifest: "95636b7496a24c923b0947efb739bf787d051ab36a7238f594bc2e3ef9ebb15a",
   statements: {
-    "src/recovery.rs": "55514138bc5be6df4c88f67f4f4699b334d0b2ad5660bfed9fe1c99467a2a5a0",
+    "src/recovery.rs": "9e18ee3868b2a0f6adf2293f767b6f96c407ea896a15977abb0c2a4fcaece022",
     "src/lib.rs": "968f1c52f413655480e1b46f6fcc09e0dc5fd49841325e31023b0362a0873126",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",

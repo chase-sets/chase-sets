@@ -165,6 +165,8 @@ const cortenMarketplaceBrowserPatterns = [
   /^deployables\/platform-worker\/native\/(?!.*\.md$)/,
   /^deployables\/platform-worker\/src\/(?:discovery-category-host|config|main)\.ts$/,
   /^infrastructure\/platform-runtime\/(?:projection-dispatch|worker)\.ts$/,
+  /^infrastructure\/bounded-context-runtime\/projection-groups\.ts$/,
+  /^bounded-contexts\/discovery\/support\/runtime-support\/slug-backend\/(?!.*\.md$)/,
   /^bounded-contexts\/discovery\/features\/(?:categories|search)\/read-model\/(?:category|search)-projection-(?:runner|backend)\/(?!.*\.md$)/,
   /^bounded-contexts\/identity\/features\/founders-cohort\/read-model\/founders-cohort-worker\/(?!.*\.md$)/,
   /^infrastructure\/bounded-context-runtime\/native(?:-projection-runner)?\/(?!.*\.md$)/,

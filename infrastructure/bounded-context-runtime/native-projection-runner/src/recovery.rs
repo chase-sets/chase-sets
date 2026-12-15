@@ -53,7 +53,7 @@ pub enum Step {
     Reset,
     /// Continue this revision's rebuild into the generation.
     Replay(i64),
-    /// Another build owns the group, or it was never bootstrapped: hand back.
+    /// Another build owns the group, or its state needs an operator: hand back.
     Refuse,
 }
 

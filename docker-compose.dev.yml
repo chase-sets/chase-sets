@@ -21,6 +21,8 @@ services:
           (
           cd "$$tls"
           umask 077
+          # The CA key never outlives this subshell, even when a later step fails.
+          trap 'rm -f ca.key' EXIT
           # Quiet on success (openssl req prints key-generation progress), the whole output on failure.
           run() { out=$$("$$@" 2>&1) || { printf '%s\n' "$$out" >&2; return 1; }; }
           run openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
