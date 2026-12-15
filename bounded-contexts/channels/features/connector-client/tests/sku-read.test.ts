@@ -32,13 +32,16 @@ async function fixture(
     monotonicMs = deliveredAfterMs,
     providerWallMs = 0,
     permissionMs = 0,
+    serverBehindMs = 0,
     create = createConnectorOperationCoordinator,
   }: {
     answeringMs?: number;
     monotonicMs?: number;
     providerWallMs?: number;
-    /** How long the transport's browser permission check takes, before its last deadline check. */
-    permissionMs?: number;
+    /** How long the transport's browser permission check takes, before its last deadline check: per request, or for each. */
+    permissionMs?: number | readonly number[];
+    /** How far the platform's clock is behind the browser's. */
+    serverBehindMs?: number;
     create?: typeof createConnectorOperationCoordinator;
   } = {},
 ) {
@@ -46,6 +49,7 @@ async function fixture(
   const requests: Request[] = [];
   const sentAt: number[] = [];
   let leaseMs = 120_000;
+  let permissionChecks = 0;
   let monotonic = 0;
   // A wait passes time on both clocks.
   const wait = vi.fn(async (ms: number) => {
@@ -64,20 +68,23 @@ async function fixture(
         const answeredAt = f.now() + answeringMs;
         f.setNow(answeredAt + deliveredAfterMs);
         monotonic += monotonicMs;
+        const serverAt = answeredAt - serverBehindMs;
         return Response.json(
           { reservation: null, pollWindowSeconds: 60 },
           {
             headers: {
-              "X-Channel-Server-Time": new Date(answeredAt).toISOString(),
+              "X-Channel-Server-Time": new Date(serverAt).toISOString(),
               "X-Channel-Sku-Reads-Access": "required",
-              "X-Channel-Sku-Reads": JSON.stringify({ expiresAt: answeredAt + leaseMs, items: work }),
+              "X-Channel-Sku-Reads": JSON.stringify({ expiresAt: serverAt + leaseMs, items: work }),
             },
           },
         );
       }
       if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
-      f.setNow(f.now() + permissionMs);
-      monotonic += permissionMs;
+      const checking = typeof permissionMs === "number" ? permissionMs : (permissionMs[permissionChecks] ?? 0);
+      permissionChecks += 1;
+      f.setNow(f.now() + checking);
+      monotonic += checking;
       if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
       sentAt.push(f.now());
       // The provider answers at once; the wall clock may be corrected meanwhile.
@@ -234,6 +241,41 @@ describe("paired SKU reads", () => {
       { kind: "incomplete" },
       { kind: "incomplete" },
     ]);
+  });
+
+  it("spaces reads from when the last one was sent, not when its slot was granted", async () => {
+    // The first read's permission check takes 9 s; the next has none.
+    const { f, coordinator, sentAt } = await fixture("granted", () => Response.json(detail), 0, {
+      permissionMs: [9_000, 0],
+    });
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(sentAt).toHaveLength(2);
+    expect(sentAt[1]! - sentAt[0]!).toBe(10_000);
+  });
+
+  it("holds a throttle's HTTP-date Retry-After by the platform's clock, not a browser clock running ahead", async () => {
+    // The browser runs a minute ahead; TCGplayer asks for ten minutes by date.
+    let until = "";
+    let throttle = true;
+    const { f, coordinator, requests } = await fixture(
+      "granted",
+      () => (throttle ? new Response(null, { status: 429, headers: { "retry-after": until } }) : Response.json(detail)),
+      0,
+      { serverBehindMs: 60_000 },
+    );
+    until = new Date(f.now() - 60_000 + 600_000).toUTCString();
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    // The server is told the same ten minutes the connector keeps.
+    expect(await requests.at(-1)!.json()).toMatchObject({ inboundKind: "sku-facts/v1", retryAfterSeconds: 600 });
+    throttle = false;
+    f.setNow(f.now() + 541_000);
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(await lastClaim(requests)).not.toHaveProperty("skuReads");
+    expect(providerReads(requests)).toHaveLength(1);
+    f.setNow(f.now() + 60_000);
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(providerReads(requests)).toHaveLength(2);
   });
 
   it("neither claims nor reads SKUs while a throttle cools down, and resumes after it", async () => {

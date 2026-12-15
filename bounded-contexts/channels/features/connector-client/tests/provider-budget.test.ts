@@ -153,6 +153,49 @@ describe("one TCGplayer budget per browser connection", () => {
     expect(await f.restart().ready("a", ["detail"])).toBe(true);
     expect(send).toHaveBeenCalledTimes(2);
   });
+  it("holds an HTTP-date Retry-After by the platform's clock for every reader", async () => {
+    const f = fixture();
+    // The browser runs a minute ahead of the platform; TCGplayer asks for ten minutes by date.
+    const serverNow = () => f.now() - 60_000;
+    const until = new Date(serverNow() + 600_000).toUTCString();
+    const budget = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      serverNow,
+      wait: f.wait,
+      request: async () => new Response(null, { status: 429, headers: { "retry-after": until } }),
+    });
+    await budget.run("a", "history", "search", signal, (send) => send(new Request("https://synthetic.invalid/")));
+    f.advance(541_000);
+    expect(await budget.ready("a", ["search"])).toBe(false);
+    f.advance(60_000);
+    expect(await budget.ready("a", ["search"])).toBe(true);
+  });
+
+  it("spaces the next slot from when a delayed request was actually sent", async () => {
+    const f = fixture();
+    const sent: number[] = [];
+    const budget = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      // The first request's transport takes 9 s (its permission check), then asks beforeSend and fetches.
+      request: async (_req, options) => {
+        if (!sent.length) f.advance(9_000);
+        if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+        sent.push(f.now());
+        return new Response();
+      },
+    });
+    const read = (lane: "skus" | "orders") =>
+      budget.run("a", lane, lane === "skus" ? "product" : "detail", signal, (send) =>
+        send(new Request("https://synthetic.invalid/")),
+      );
+    await read("skus");
+    await read("orders");
+    expect(sent[1]! - sent[0]!).toBe(10_000);
+  });
+
   it("caps Retry-After, heals a backwards clock step and clears the failure counter on success", async () => {
     const f = fixture();
     const read = (status: number, after = "0") =>

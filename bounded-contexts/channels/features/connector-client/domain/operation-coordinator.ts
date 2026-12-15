@@ -168,9 +168,23 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           { once: true },
         );
       }));
+  // The platform's time from its latest stamped reply, plus only monotonic time since: neither a
+  // browser clock running ahead nor one set forward can shorten a throttle read against it.
+  let platformClock: { time: number; received: ReturnType<typeof mark> } | undefined;
+  const serverNow = () =>
+    platformClock
+      ? platformClock.time +
+        (platformClock.received.monotonic === undefined
+          ? 0
+          : Math.max(
+              0,
+              (ports.clock.monotonic?.() ?? platformClock.received.monotonic) - platformClock.received.monotonic,
+            ))
+      : ports.clock.now();
   const budget = createProviderBudget({
     indexedDB: ports.indexedDB,
     now: () => ports.clock.now(),
+    serverNow,
     wait,
     request: transport.request,
   });
@@ -222,7 +236,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     body: object | string,
     signal?: AbortSignal,
   ) {
-    return ports.request(
+    const response = await ports.request(
       new Request(
         `${origin.origin}/channel-connector/oauth/connections/${encodeURIComponent(input.connectionId)}/${action === "heartbeat" ? "claim" : action}`,
         {
@@ -242,6 +256,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         },
       ),
     );
+    const time = serverTime(response);
+    if (time) platformClock = { time: Date.parse(time), received: mark() };
+    return response;
   }
   async function authority(input: CoordinatorInput) {
     return input.authority ? input.authority() : "absent";

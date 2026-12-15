@@ -1,5 +1,6 @@
 import { tcgplayerSkuFactsFromProductDetail } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { SkuReadAdmission, SkuReadClaim, SkuReadOutcome } from "../../connector-feed/domain/sku-reads";
+import { budgetedRetryAfterSeconds, retryAfterSeconds as parseRetryAfter } from "./provider-budget";
 
 type Ports = {
   /**
@@ -37,12 +38,15 @@ class Throttled extends Error {
 class Unreadable extends Error {}
 class Expired extends Error {}
 
-/** TCGplayer's Retry-After, in whole seconds from now: delta seconds or an HTTP date. */
+/**
+ * The backoff to report for TCGplayer's Retry-After, in whole seconds: delta seconds or an HTTP date
+ * read against server time `now`, a minute when it is missing or unusable, at most a day.
+ */
 export function retryAfterSeconds(value: string | null, now: number): number {
-  const text = value?.trim() ?? "";
-  const seconds = /^\d{1,9}$/.test(text) ? Number(text) : Math.ceil((Date.parse(text) - now) / 1000);
-  if (!Number.isFinite(seconds) || seconds < 1) return defaultThrottleSeconds;
-  return Math.min(seconds, maxRetryAfterSeconds);
+  return reportable(parseRetryAfter(value, now));
+}
+function reportable(seconds: number | null): number {
+  return seconds === null || seconds < 1 ? defaultThrottleSeconds : Math.min(seconds, maxRetryAfterSeconds);
 }
 
 /**
@@ -73,8 +77,14 @@ async function readDetail(productId: string, expiresAt: number, ports: Ports): P
   } catch {
     throw new Error("sku-read-unavailable");
   }
-  if (response.status === 429 || response.status === 503)
-    throw new Throttled(retryAfterSeconds(response.headers.get("retry-after"), ports.retryNow()));
+  if (response.status === 429 || response.status === 503) {
+    // Report the delta the provider budget kept for this throttle, so the server and the
+    // connector back off alike; read it here only if the budget never saw the response.
+    const kept = budgetedRetryAfterSeconds(response);
+    throw new Throttled(
+      reportable(kept !== undefined ? kept : parseRetryAfter(response.headers.get("retry-after"), ports.retryNow())),
+    );
+  }
   if (response.status !== 200 || response.redirected) throw new Error("sku-read-unavailable");
   if (!response.body || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? ""))
     throw new Unreadable();

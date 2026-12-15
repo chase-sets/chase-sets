@@ -41,6 +41,11 @@ type Ports = {
   indexedDB: IDBFactory;
   request?: ProviderRequest;
   now(): number;
+  /**
+   * The platform's time now, as best the connector knows it: an HTTP-date Retry-After is read
+   * against it, so a browser clock that runs ahead cannot shorten a throttle. Defaults to `now`.
+   */
+  serverNow?(): number;
   wait(ms: number, signal: AbortSignal): Promise<void>;
 };
 
@@ -77,12 +82,21 @@ function rank(job: Job, now: number) {
   return job.lane === "market" && now - job.queuedAt >= 6 * interval ? 1 : priority[job.lane];
 }
 
-function retryAfter(response: unknown, now: number) {
-  if (!(response instanceof Response)) return 0;
-  const header = response.headers.get("retry-after");
-  if (!header) return 0;
-  const until = /^\d+$/.test(header) ? now + Number(header) * 1000 : Date.parse(header);
-  return Number.isNaN(until) ? 0 : Math.min(now + maxCooldown, until);
+/**
+ * A Retry-After header as whole seconds from `serverNow`: delta seconds as given, an HTTP date read
+ * against the platform's clock (never below zero). Null when it is missing or unreadable.
+ */
+export function retryAfterSeconds(header: string | null, serverNow: number): number | null {
+  const text = header?.trim() ?? "";
+  if (/^\d+$/.test(text)) return Math.min(Number(text), Number.MAX_SAFE_INTEGER);
+  const until = Date.parse(text);
+  return text && Number.isFinite(until) ? Math.max(0, Math.ceil((until - serverNow) / 1000)) : null;
+}
+// Each throttle's Retry-After, read once right after its response, so a reader reports the delta the budget kept.
+const normalized = new WeakMap<Response, number | null>();
+/** The Retry-After seconds the budget recorded for this response, or undefined if it never saw it. */
+export function budgetedRetryAfterSeconds(response: Response): number | null | undefined {
+  return normalized.has(response) ? normalized.get(response)! : undefined;
 }
 
 // The server retains due work and leases. Never replay a request from storage:
@@ -129,23 +143,50 @@ export function createProviderBudget(ports: Ports) {
         let value: unknown;
         let failed = true;
         let granted = true;
+        // When the request actually left: the transport asks `beforeSend` last, directly before fetch.
+        let dispatched: number | undefined;
+        // Read against the platform's clock right after the response, before anything else can wait.
+        const normalize = (response: Response) => {
+          if (!normalized.has(response))
+            normalized.set(
+              response,
+              retryAfterSeconds(response.headers.get("retry-after"), (ports.serverNow ?? ports.now)()),
+            );
+          return response;
+        };
         try {
-          value = await job.send(async (...args) => {
+          value = await job.send(async (req, options) => {
             if (!granted || !ports.request) throw new Error("provider-slot-refused");
             granted = false;
             job.signal.throwIfAborted();
-            return ports.request(...args);
+            dispatched = ports.now();
+            return normalize(
+              await ports.request(req, {
+                ...options,
+                beforeSend: () => {
+                  if (options?.beforeSend && !options.beforeSend()) return false;
+                  dispatched = ports.now();
+                  return true;
+                },
+              }),
+            );
           });
+          if (value instanceof Response) normalize(value);
           failed = value instanceof Response && !value.ok && value.status !== 404;
         } finally {
           granted = false;
           await change(id, (state, now) => {
+            // The slot was debited when it was granted, but the transport's own checks (permission)
+            // can delay the fetch: space the next slot from when this request was actually sent.
+            const spaced = dispatched !== undefined && state.next < dispatched + interval;
+            if (spaced) state.next = dispatched! + interval;
             const previous = state.retry[job.endpoint];
-            if (failed && job.signal.aborted) return { result: undefined };
+            if (failed && job.signal.aborted) return { result: undefined, ...(spaced ? { next: state } : {}) };
             if (failed) {
               const failures = Math.min(8, (previous?.failures ?? 0) + 1);
               const delay = Math.min(maxCooldown, 30_000 * 2 ** (failures - 1));
-              const retryAt = retryAfter(value, now);
+              const seconds = value instanceof Response ? (normalized.get(value) ?? null) : null;
+              const retryAt = seconds === null ? 0 : now + Math.min(maxCooldown, seconds * 1000);
               const due = Math.max(previous?.due ?? 0, now + delay, retryAt);
               state.retry[job.endpoint] = { failures, due };
               if ((value instanceof Response && value.status === 429) || retryAt > now) {
@@ -155,7 +196,7 @@ export function createProviderBudget(ports: Ports) {
               }
             } else if (previous && previous.due <= now) {
               delete state.retry[job.endpoint];
-            } else return { result: undefined };
+            } else return { result: undefined, ...(spaced ? { next: state } : {}) };
             return { result: undefined, next: state };
           });
         }
