@@ -123,40 +123,98 @@ describe("seller postage evidence", () => {
         return { subtotal, netCents: cost(subtotal) + ((i % 3) - 1) * 4 };
       });
     const letterUnderFive = (subtotal: number) => (subtotal < 500 ? -10 : 95);
+    // Seeded histories of 200 to 500 orders, $1 to $200 spread evenly on a log scale, as
+    // sellers of singles see them, each order's cost drawn by `cost`.
+    const random = (seed: number) => () => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const normal = (next: () => number) => Math.sqrt(-2 * Math.log(next() + 1e-12)) * Math.cos(2 * Math.PI * next());
+    const history = (seed: number, cost: (subtotal: number, next: () => number) => number) => {
+      const next = random(seed);
+      return Array.from({ length: 200 + Math.floor(next() * 301) }, () => {
+        const subtotal = Math.round(100 * 200 ** next());
+        return { subtotal, netCents: Math.round(cost(subtotal, next)) };
+      });
+    };
 
-    it("finds where a letter becomes a tracked parcel and says how much more it costs", () => {
-      const history = orders(200, 150, 1_500, letterUnderFive);
-      expect(suggestedShippingThreshold(history)).toMatchObject({ thresholdCents: 500, stepCents: 105 });
+    it("finds where a letter becomes a tracked parcel and reports what the saved rule would use", () => {
+      // Half the orders search and half confirm, so a step needs about 40 orders on each side.
+      const suggestion = suggestedShippingThreshold(orders(400, 150, 1_500, letterUnderFive));
+      const rule = shippingBands(orders(400, 150, 1_500, letterUnderFive), 500).netCostCents;
+      expect(suggestion).toEqual({ thresholdCents: 500, netCostCents: rule });
       // The seller's own step, wherever it is: not a universal $5.
-      const twenty = orders(200, 600, 6_000, (subtotal) => (subtotal < 2_000 ? 40 : 410));
-      expect(suggestedShippingThreshold(twenty)).toMatchObject({ thresholdCents: 2_000, stepCents: 370 });
+      const twenty = orders(400, 600, 6_000, (subtotal) => (subtotal < 2_000 ? 40 : 410));
+      expect(suggestedShippingThreshold(twenty)).toMatchObject({ thresholdCents: 2_000 });
     });
 
-    it("needs enough orders on both sides of the step", () => {
-      const below = orders(20, 250, 499, letterUnderFive);
-      const above = orders(20, 500, 1_000, letterUnderFive);
-      expect(suggestedShippingThreshold([...below, ...above])).toMatchObject({
-        thresholdCents: 500,
-        below: 20,
-        above: 20,
-      });
-      expect(suggestedShippingThreshold([...below.slice(1), ...above])).toBeNull();
-      expect(suggestedShippingThreshold([...below, ...above.slice(1)])).toBeNull();
+    it("needs enough orders on both sides to find a step and confirm it on orders it did not search", () => {
+      const step = (count: number) => [
+        ...orders(count, 250, 499, letterUnderFive),
+        ...orders(count, 500, 1_000, letterUnderFive),
+      ];
+      expect(suggestedShippingThreshold(step(60))).toMatchObject({ thresholdCents: 500 });
+      expect(suggestedShippingThreshold(step(20))).toBeNull();
       expect(suggestedShippingThreshold([])).toBeNull();
     });
 
-    it("suggests nothing for a flat cost, a step too small to matter, or noise", () => {
-      expect(suggestedShippingThreshold(orders(200, 150, 1_500, () => 60))).toBeNull();
-      expect(suggestedShippingThreshold(orders(200, 150, 1_500, (subtotal) => (subtotal < 500 ? 0 : 20)))).toBeNull();
-      // A large but inconsistent difference is not a step the seller's terms explain.
-      const noisy = orders(200, 150, 1_500, (subtotal) => (subtotal % 7 < 3 ? -400 : 400));
-      expect(suggestedShippingThreshold(noisy)).toBeNull();
+    it("does not mistake a cost that rises smoothly with order value for a threshold", () => {
+      const linear = Array.from({ length: 200 }, (_, i) => {
+        const subtotal = 100 + Math.round((i * 4_900) / 199);
+        return { subtotal, netCents: Math.round(subtotal / 10) };
+      });
+      expect(suggestedShippingThreshold(linear)).toBeNull();
+      const noisy = Array.from({ length: 200 }, (_, seed) =>
+        suggestedShippingThreshold(history(39_000 + seed, (subtotal, next) => subtotal / 10 + 20 * normal(next))),
+      );
+      expect(noisy.filter(Boolean)).toEqual([]);
     });
 
-    it("ignores a cost that falls at a threshold and orders above the scanned range", () => {
+    it("suggests nothing when the saved rule's averages over all orders would not show the step", () => {
+      // A clear step at $5 nearby, but orders well above it cost nothing, so all orders at or
+      // above $5 average less than those below: the rule would estimate a lower cost, not more.
+      const local = (scale: number) => [
+        ...orders(20 * scale, 350, 499, () => 50),
+        ...orders(20 * scale, 500, 750, () => 150),
+        ...orders(100 * scale, 1_500, 2_000, () => 0),
+      ];
+      expect(shippingBands(local(1), 500).netCostCents).toEqual([50, 25]);
+      expect(suggestedShippingThreshold(local(1))).toBeNull();
+      expect(suggestedShippingThreshold(local(3))).toBeNull();
+    });
+
+    it("suggests nothing for a flat cost, a step too small to matter, noise, or a cost that falls", () => {
+      expect(suggestedShippingThreshold(orders(200, 150, 1_500, () => 60))).toBeNull();
+      expect(suggestedShippingThreshold(orders(200, 150, 1_500, (subtotal) => (subtotal < 500 ? 0 : 20)))).toBeNull();
+      const noisy = orders(200, 150, 1_500, (subtotal) => (subtotal % 7 < 3 ? -400 : 400));
+      expect(suggestedShippingThreshold(noisy)).toBeNull();
       expect(suggestedShippingThreshold(orders(200, 150, 1_500, (subtotal) => (subtotal < 500 ? 95 : -10)))).toBeNull();
       const large = orders(200, 150_000, 400_000, (subtotal) => (subtotal < 200_000 ? 0 : 900));
       expect(suggestedShippingThreshold(large)).toBeNull();
+    });
+
+    it("suggests a threshold for well under 1% of histories whose cost does not depend on order value", () => {
+      const costs = [
+        (_: number, next: () => number) => 40 + 60 * normal(next),
+        (_: number, next: () => number) => (next() < 0.5 ? -10 + 15 * normal(next) : 95 + 30 * normal(next)),
+        (_: number, next: () => number) => (next() < 0.8 ? 0 : 400) + 10 * normal(next),
+      ];
+      const suggested = costs.flatMap((cost, kind) =>
+        Array.from({ length: 500 }, (_, seed) => suggestedShippingThreshold(history(1_000 * kind + seed, cost))),
+      );
+      expect(suggested).toHaveLength(1_500);
+      expect(suggested.filter(Boolean).length).toBeLessThanOrEqual(1);
+    });
+
+    it("places a real step at its own threshold or nowhere, never a unit off", () => {
+      const at = (seed: number, cost: (subtotal: number, next: () => number) => number) =>
+        Array.from({ length: 200 }, (_, i) => suggestedShippingThreshold(history(seed + i, cost))?.thresholdCents);
+      const five = at(9_000, (subtotal, next) => (subtotal < 500 ? -10 : 95) + 30 * normal(next));
+      const twenty = at(19_000, (subtotal, next) => (subtotal < 2_000 ? 40 : 410) + 40 * normal(next));
+      expect(new Set(five.filter(Boolean))).toEqual(new Set([500]));
+      expect(new Set(twenty.filter(Boolean))).toEqual(new Set([2_000]));
+      expect(five.filter(Boolean).length).toBeGreaterThan(120);
+      expect(twenty.filter(Boolean).length).toBeGreaterThan(120);
     });
   });
 });

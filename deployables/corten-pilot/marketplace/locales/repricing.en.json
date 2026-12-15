@@ -601,7 +601,7 @@
   "detail.shipping.stale": "Your pricing settings changed. Review the latest terms and try again.",
   "detail.shipping.none": "Add a shipping threshold to compare prices automatically.",
   "detail.shipping.suggested": "{status}, your orders suggest {threshold}",
-  "detail.shipping.suggestion": "Your orders of {threshold} or more cost about {step} more each to ship. Turn this on to price one cent below it when that earns more.",
+  "detail.shipping.suggestion": "Your recent orders average {below} in net shipping cost below {threshold} and {above} at or above it. Turn this on to price one cent below it when that earns more.",
   "detail.shipping.on": "On",
   "detail.shipping.off": "Off",
   "activity.column.clamps": "Limits applied",

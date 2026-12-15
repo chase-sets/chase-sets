@@ -75,7 +75,8 @@ export function shippingTerms(
               ...(suggestion
                 ? {
                     suggestedThreshold: centsToMoneyAmount(suggestion.thresholdCents),
-                    suggestedStep: centsToSignedMoneyAmount(suggestion.stepCents),
+                    suggestedBelow: centsToSignedMoneyAmount(suggestion.netCostCents[0]),
+                    suggestedAbove: centsToSignedMoneyAmount(suggestion.netCostCents[1]),
                   }
                 : {}),
               eligibleOrders: evidence?.eligibleOrders,

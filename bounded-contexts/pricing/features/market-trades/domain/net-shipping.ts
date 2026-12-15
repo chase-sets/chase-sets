@@ -162,47 +162,130 @@ export function shippingBands(observations: readonly Observed[], threshold: numb
 /** The largest order subtotal scanned for a suggested threshold: 1,000 in the currency's units. */
 const suggestionCeilingCents = 100_000;
 
+// Running sums of subtotal (in whole currency units, to keep squares small) and net cost over
+// orders sorted by subtotal, so any subtotal range is a difference of two entries.
+function runningSums(orders: readonly Observed[]) {
+  const sorted = [...orders].sort((a, b) => a.subtotal - b.subtotal);
+  const sums = [[0, 0, 0, 0, 0, 0]];
+  for (const { subtotal, netCents } of sorted) {
+    const [n, x, y, xx, xy, yy] = sums.at(-1)!;
+    const at = subtotal / 100;
+    sums.push([n! + 1, x! + at, y! + netCents, xx! + at * at, xy! + at * netCents, yy! + netCents * netCents]);
+  }
+  const index = (cents: number) => {
+    let [low, high] = [0, sorted.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (sorted[middle]!.subtotal < cents) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  return { sums, index };
+}
+
+// A straight line through the orders with subtotals in [from, to), read at `at`: what an order
+// right at that subtotal costs judging from that side alone, the variance of that reading, and
+// the squared distance of the orders from the line.
+function edgeCost(running: ReturnType<typeof runningSums>, from: number, to: number, at: number, minimum: number) {
+  const [i, j] = [running.index(from), running.index(to)];
+  const n = j - i;
+  if (n < Math.max(minimum, 3)) return null;
+  const [, sx, sy, sxx, sxy, syy] = running.sums[j]!.map((value, k) => value - running.sums[i]![k]!);
+  const edge = at / 100;
+  const meanX = sx! / n - edge;
+  const meanY = sy! / n;
+  const cxx = sxx! - sx! ** 2 / n;
+  const cxy = sxy! - (sx! * sy!) / n;
+  const cyy = Math.max(syy! - sy! ** 2 / n, 0);
+  // Orders all at one subtotal have no trend to adjust for; their mean is the reading.
+  if (cxx <= 1e-9 * n) return { cost: meanY, variance: cyy / (n - 1) / n, squares: cyy };
+  const slope = cxy / cxx;
+  const squares = Math.max(cyy - slope * cxy, 0);
+  return { cost: meanY - slope * meanX, variance: (squares / (n - 2)) * (1 / n + meanX ** 2 / cxx), squares };
+}
+
+// How far cost jumps at `threshold`, fitting a line on each side from half the threshold up to it
+// and from it up to twice it, and that jump in standard errors. A cost that rises smoothly with
+// order value has no jump, only a slope.
+function jumpAt(running: ReturnType<typeof runningSums>, threshold: number, minimum: number) {
+  const below = edgeCost(running, Math.ceil(threshold / 2), threshold, threshold, minimum);
+  const above = below && edgeCost(running, threshold, threshold * 2 + 1, threshold, minimum);
+  if (!below || !above) return null;
+  const jump = above.cost - below.cost;
+  const error = Math.sqrt(below.variance + above.variance);
+  return { jump, score: error > 0 ? jump / error : jump > 0 ? Infinity : -Infinity };
+}
+
+// Where in whole currency units, within two of `threshold`, the orders break most clearly, or
+// null when the orders cannot tell it from the units next to it: lines fitted on each side of
+// each candidate over one shared range, the break the one they fit best by a clear margin.
+function locate(running: ReturnType<typeof runningSums>, threshold: number) {
+  const [from, to] = [Math.ceil(Math.max(threshold - 200, 100) / 2), (threshold + 200) * 2 + 1];
+  const fits = [-200, -100, 0, 100, 200]
+    .map((offset) => threshold + offset)
+    .filter((at) => at >= 100)
+    .map((at) => {
+      const [below, above] = [edgeCost(running, from, at, at, 3), edgeCost(running, at, to, at, 3)];
+      return { at, squares: below && above ? below.squares + above.squares : Infinity };
+    });
+  const best = fits.reduce((a, b) => (b.squares < a.squares ? b : a));
+  const count = running.index(to) - running.index(from);
+  const noise = best.squares / Math.max(count - 4, 1);
+  const next = fits.filter((fit) => Math.abs(fit.at - best.at) === 100);
+  // Each neighbor must fit worse by what about three orders on the wrong side would cost.
+  return next.length && next.every((fit) => fit.squares - best.squares >= 9 * noise) && Number.isFinite(best.squares)
+    ? best.at
+    : null;
+}
+
 /**
- * The whole-currency subtotal where the seller's own net shipping cost per order steps up most
- * clearly, or null when no step stands out. Each candidate compares orders from half the
- * threshold up to it with orders from it up to twice it, the same window the snap guardrail
- * reads nearby sales from. A step must rest on `minimum` orders on each side, be at least
- * `minimumStepCents`, and be at least three standard errors, so noise and a smooth rise in
- * cost with order value suggest nothing. The clearest step wins; ties keep the larger step,
- * then the lower threshold.
+ * A shipping threshold the seller's own orders show, or null. A wrong suggestion costs more than
+ * none, so it has to pass three tests:
+ *
+ * 1. Half the orders (every other one) must show a jump in net shipping cost per order at a
+ *    whole-currency subtotal, on lines fitted to each side so a smooth rise with order value is
+ *    not mistaken for a step. The jump must be at least `minimumStepCents` and four standard
+ *    errors, the clearest one scanned.
+ * 2. All the orders must place the break at one whole-currency subtotal, fitting clearly better
+ *    there than a unit either side, so few orders near the step cannot shift the threshold.
+ *    The other half must then show the same jump at that threshold, at least
+ *    `minimumStepCents` and three standard errors, so a threshold found by searching many is
+ *    confirmed by data the search never saw.
+ * 3. The saved rule compares the average cost of all recent orders below the threshold with all
+ *    at or above it (`shippingBands`). That step must agree: positive, at least
+ *    `minimumStepCents`, and between half and twice the jump. The suggestion reports those
+ *    averages, which are what the rule would use.
  */
 export function suggestedShippingThreshold(observations: readonly Observed[], minimum = 20, minimumStepCents = 25) {
   const orders = observations.filter(
     (order) => Number.isSafeInteger(order.subtotal) && order.subtotal > 0 && Number.isSafeInteger(order.netCents),
   );
+  const [search, check] = [0, 1].map((half) => runningSums(orders.filter((_, i) => i % 2 === half))) as [
+    ReturnType<typeof runningSums>,
+    ReturnType<typeof runningSums>,
+  ];
   const highest = Math.min(
     orders.reduce((max, order) => Math.max(max, order.subtotal), 0),
     suggestionCeilingCents,
   );
-  const spread = (side: readonly Observed[], mean: number) =>
-    side.reduce((sum, order) => sum + (order.netCents - mean) ** 2, 0) / (side.length - 1) / side.length;
-  let best: { thresholdCents: number; step: number; score: number; below: Observed[]; above: Observed[] } | null = null;
+  let best: { threshold: number; jump: number; score: number } | null = null;
   for (let threshold = 100; threshold <= highest; threshold += 100) {
-    const low = Math.ceil(threshold / 2);
-    const below = orders.filter((order) => order.subtotal >= low && order.subtotal < threshold);
-    const above = orders.filter((order) => order.subtotal >= threshold && order.subtotal <= threshold * 2);
-    if (below.length < minimum || above.length < minimum) continue;
-    const [belowMean, aboveMean] = [below, above].map(
-      (side) => side.reduce((sum, order) => sum + order.netCents, 0) / side.length,
-    ) as [number, number];
-    const step = aboveMean - belowMean;
-    const error = Math.sqrt(spread(below, belowMean) + spread(above, aboveMean));
-    if (step < minimumStepCents || step < 3 * error) continue;
-    const score = error === 0 ? Number.POSITIVE_INFINITY : step / error;
-    if (!best || score > best.score || (score === best.score && step > best.step))
-      best = { thresholdCents: threshold, step, score, below, above };
+    const found = jumpAt(search, threshold, minimum);
+    if (!found || found.jump < minimumStepCents || found.score < 4) continue;
+    if (!best || found.score > best.score || (found.score === best.score && found.jump > best.jump))
+      best = { threshold, ...found };
   }
   if (!best) return null;
-  const { thresholdCents, below, above } = best;
-  return {
-    thresholdCents,
-    stepCents: meanCents(above) - meanCents(below),
-    below: below.length,
-    above: above.length,
-  };
+  const all = runningSums(orders);
+  const threshold = locate(all, best.threshold);
+  if (threshold === null) return null;
+  const confirmed = jumpAt(check, threshold, minimum);
+  if (!confirmed || confirmed.jump < minimumStepCents || confirmed.score < 3) return null;
+  const whole = jumpAt(all, threshold, minimum);
+  const rule = shippingBands(orders, threshold).netCostCents;
+  if (!whole || !rule) return null;
+  const step = rule[1]! - rule[0]!;
+  if (step < minimumStepCents || step < whole.jump / 2 || step > whole.jump * 2) return null;
+  return { thresholdCents: threshold, netCostCents: [rule[0]!, rule[1]!] as const };
 }

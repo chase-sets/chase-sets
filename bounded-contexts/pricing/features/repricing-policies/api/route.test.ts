@@ -240,11 +240,24 @@ describe("account policy controls", () => {
       return () => ({ eligibleOrders: 45, observations: levels, samples });
     });
     expect((await app("acc_other").request(policy)).status).toBe(404);
+    // With no threshold yet, a step the seller's own orders show is suggested, with the averages
+    // the saved rule would apply. The levels above are too few to find and confirm one.
+    const unsure = await (await api.request(policy)).json();
+    expect(unsure.shippingTerms[0]).not.toHaveProperty("suggestedThreshold");
+    const many = Array.from({ length: 400 }, (_, index) => {
+      const subtotal = 150 + Math.round((index * 1_350) / 399);
+      return { subtotal, netCents: subtotal < 500 ? -13 : 74, allocations: [] };
+    });
+    spy.mockImplementationOnce(async () => () => ({ eligibleOrders: 410, observations: many, samples }));
     const blank = await (await api.request(policy)).json();
     expect(blank.shippingTerms[0]).not.toHaveProperty("costSource");
-    // With no threshold yet, the seller's own orders suggest one, and nothing else is claimed.
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(blank.shippingTerms[0]).toMatchObject({ threshold: "", suggestedThreshold: "5.00", suggestedStep: "0.87" });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(blank.shippingTerms[0]).toMatchObject({
+      threshold: "",
+      suggestedThreshold: "5.00",
+      suggestedBelow: "-0.13",
+      suggestedAbove: "0.74",
+    });
     expect(blank.shippingTerms[0]).not.toHaveProperty("eligibleOrders");
     spy.mockRejectedValueOnce(new Error("private DB failure"));
     const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});

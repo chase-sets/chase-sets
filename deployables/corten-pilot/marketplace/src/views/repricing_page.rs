@@ -1509,11 +1509,12 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                 <summary>{t.detail_shipping_title(&summary)}</summary>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
                                 if !terms.multiple {
-                                    if let (Some(threshold), Some(step)) = (&terms.suggested_threshold, &terms.suggested_step) {
+                                    if let (Some(threshold), Some(below), Some(above)) = (&terms.suggested_threshold, &terms.suggested_below, &terms.suggested_above) {
                                         <p class={Strong}>
                                             {t.detail_shipping_suggestion(crate::text::repricing_msg::DetailShippingSuggestion {
                                                 threshold: &money(t,threshold,Some(&terms.currency_code)),
-                                                step: &money(t,step,Some(&terms.currency_code)),
+                                                below: &money(t,below,Some(&terms.currency_code)),
+                                                above: &money(t,above,Some(&terms.currency_code)),
                                             })}
                                         </p>
                                     }

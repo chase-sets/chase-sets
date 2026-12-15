@@ -15531,7 +15531,7 @@ fn repricing_suggested_stand() -> Value {
     let mut policy = repricing_policy_stand();
     policy["policyId"] = json!("pol_5");
     policy["shippingTerms"] = json!([{"revision":1,"ruleIndex":0,"enabled":true,"multiple":false,"currencyCode":"USD",
-        "threshold":"","costBelow":"","costAbove":"","suggestedThreshold":"5.00","suggestedStep":"0.87"}]);
+        "threshold":"","costBelow":"","costAbove":"","suggestedThreshold":"5.00","suggestedBelow":"0.12","suggestedAbove":"0.99"}]);
     policy
 }
 
@@ -16183,14 +16183,17 @@ async fn shipping_terms_without_a_threshold_offer_the_one_the_sellers_orders_sug
     assert!(!details.split('>').next().unwrap().contains("open"), "{details}");
     assert!(
         text(details).contains(
-            "Your orders of $5.00 or more cost about $0.87 more each to ship. Turn this on to price one cent below it when that earns more."
+            "Your recent orders average $0.12 in net shipping cost below $5.00 and $0.99 at or above it. Turn this on to price one cent below it when that earns more."
         ),
         "{details}"
     );
     // One Save turns it on at the suggested threshold, with the costs learned from orders.
     assert!(details.contains(r#"name="threshold""#) && details.contains(r#"value="5.00""#), "{details}");
     assert!(details.contains(r#"name="shippingEnabled" value="yes" checked"#), "{details}");
-    assert!(!details.contains(r#"placeholder="0.87""#) && !details.contains(r#"value="0.87""#), "{details}");
+    // The averages are what orders show, not overrides: the cost fields stay blank.
+    for amount in ["0.12", "0.99"] {
+        assert!(!details.contains(&format!(r#"value="{amount}""#)), "{details}");
+    }
     // With a threshold set, the suggestion is gone.
     let (_, _, set) = pilot.send(get("/account/desk/repricing/pol_1", Some("pricer"))).await;
     assert!(!text(&set).contains("your orders suggest"), "{set}");

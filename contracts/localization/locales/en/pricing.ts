@@ -752,7 +752,7 @@ export const pricingEnglishTranslations = {
     "Add a shipping threshold to compare prices automatically.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.suggested": "{status}, your orders suggest {threshold}",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.suggestion":
-    "Your orders of {threshold} or more cost about {step} more each to ship. Turn this on to price one cent below it when that earns more.",
+    "Your recent orders average {below} in net shipping cost below {threshold} and {above} at or above it. Turn this on to price one cent below it when that earns more.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.on": "On",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.off": "Off",
   "pricing.features.repricingPolicies.ui.activity.column.clamps": "Limits applied",
