@@ -33,8 +33,8 @@ describe("staged-import-floor-owner-inventory", () => {
     expect(guard).toContain("ports.request(new Request(request, { signal: combined }))");
     const compose = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/compose.ts"), "utf8");
     expect(compose).toContain("coordinate: coordinator.coordinate");
-    expect(compose).toContain(
-      "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock })",
+    expect(compose.replace(/\s+/g, " ")).toContain(
+      "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock, historyAccess: orders.access, })",
     );
   });
   it("enrolls the exact DB producer test and excludes it from local non-DB unit tests", () => {

@@ -123,6 +123,15 @@ function http() {
   };
 }
 
+it("signals an eligible permission request without returning provider work or changing the claim body", async () => {
+  const route = http();
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, history: "permission" });
+  const result = await route.request("claim", { history: "required" });
+  expect(result.headers.get("X-Channel-History-Access")).toBe("required");
+  expect(result.headers.has("X-Channel-History")).toBe(false);
+  expect(await result.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+});
+
 describe("connector-policy-manual-ingest-parity", () => {
   it("shares ingest defaults and independently names policy keys", () => {
     expect(connectorTransportPolicy.defaultValue).toEqual(connectorPolicyDefaults);
