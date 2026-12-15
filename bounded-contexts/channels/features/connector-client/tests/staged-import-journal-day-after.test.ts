@@ -20,7 +20,10 @@ const reconcileUnrouted = [
   "return undefined;",
 ] as const;
 const reconcileUnreleasable = ["assertStagedImportTimingTransition(reservation.stagedImport, released);", ""] as const;
-const hop = () => new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", { redirect: "error" });
+const hop = () =>
+  new Request("https://synthetic-provider.invalid/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+    redirect: "error",
+  });
 
 async function fixture(durations = [1000, 1000]) {
   const f = await floorFixture(durations, (["read", "mutation"] as const).slice(0, durations.length));
