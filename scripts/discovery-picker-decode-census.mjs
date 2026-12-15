@@ -29,7 +29,15 @@ export const PICKER_EVENT_TYPES = Object.freeze([
   "collections.saved-list.line-reordered",
 ]);
 const DEFAULT_PAGE_SIZE = 500;
-const OUTCOME = /^(?:accepted|deferred|refused:(?:wrong-stream|unreadable-payload|[A-Za-z]{1,40}:[a-z0-9-]{1,40}))$/u;
+// Stalls stop a whole projection rather than one stream: the native runner's
+// page read cannot parse the payload, or the incumbent's page read refuses a
+// payload that is not a JSON object (event-store.ts toJsonObject).
+const NATIVE_STALL = "native-stalls:unreadable-payload";
+const INCUMBENT_STALL = "incumbent-stalls:payload-not-object";
+const OUTCOME = new RegExp(
+  `^(?:accepted|deferred|${NATIVE_STALL}|${INCUMBENT_STALL}|refused:(?:wrong-stream|[A-Za-z]{1,40}:[a-z0-9-]{1,40}))$`,
+  "u",
+);
 const LITERAL = /^[a-z.-]+$/u;
 
 // One ordered pass through a cursor in the read-only snapshot: the decoder
@@ -44,6 +52,12 @@ WHERE event_type IN (${PICKER_EVENT_TYPES.map((type) => {
 }).join(", ")})
 ORDER BY global_position`;
 const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM event_store_events";
+// The incumbent's page read also refuses a metadata value that is not an
+// object; the native runner never reads metadata.
+const METADATA_SQL = `SELECT count(*)::text AS events
+FROM event_store_events
+WHERE event_type IN (${PICKER_EVENT_TYPES.map((type) => `'${type}'`).join(", ")})
+  AND jsonb_typeof(metadata) <> 'object'`;
 
 // The incumbent (integrations/collections/projection.ts) binds these through
 // node-postgres into text parameters, so a number, boolean, object or array is
@@ -51,7 +65,7 @@ const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM ev
 const TEXT_FIELDS = new Set(["ownerAccountId", "title", "lineId"]);
 // Bound into timestamptz columns, so the server parses the coerced text.
 const TIMESTAMP_FIELDS = new Set(["createdAt", "changedAt", "archivedAt", "addedAt"]);
-const MISSING = new Set(["null", "absent", "payload-not-object"]);
+const MISSING = new Set(["null", "absent"]);
 const CREATED = "collections.saved-list.created";
 
 /**
@@ -151,6 +165,10 @@ export async function readCollectionsEvents(client, { pageSize, write }) {
   try {
     await client.query("SET LOCAL statement_timeout = '300s'");
     const head = (await client.query(HEAD_SQL)).rows[0]?.head ?? "0";
+    const metadataNotObject = Number((await client.query(METADATA_SQL)).rows[0]?.events ?? Number.NaN);
+    if (!Number.isSafeInteger(metadataNotObject) || metadataNotObject < 0) {
+      throw Object.assign(new Error("census metadata count invalid"), { classification: "census-row-invalid" });
+    }
     await client.query(CURSOR_SQL);
     let last = "0";
     let events = 0;
@@ -163,7 +181,7 @@ export async function readCollectionsEvents(client, { pageSize, write }) {
       }
       if (rows.length < pageSize) break;
     }
-    return { head, events, lastPosition: last };
+    return { head, events, lastPosition: last, metadataNotObject };
   } finally {
     await client.query("ROLLBACK").catch(() => {});
   }
@@ -209,17 +227,18 @@ export function parseDecoderReport(text, expectedEvents) {
       events: entry.events,
       streams: entry.streams,
     };
-    return entry.outcome === "deferred"
-      ? classified
-      : { ...classified, incumbent: incumbentOutcome(entry.eventType, entry.outcome) };
+    return entry.outcome.startsWith("refused:")
+      ? { ...classified, incumbent: incumbentOutcome(entry.eventType, entry.outcome) }
+      : classified;
   });
   if (total !== expectedEvents) refuse();
-  // Each stream is quarantined by its first refusal; a later unreadable payload
-  // in that stream is still a refused event, so streams never exceed events.
-  const refusedEvents = classes
-    .filter((entry) => entry.outcome.startsWith("refused:"))
-    .reduce((sum, entry) => sum + entry.events, 0);
-  if (report.refusedStreams > refusedEvents || (refusedEvents > 0 && report.refusedStreams < 1)) refuse();
+  // Each stream is quarantined by the native runner's first refusal, which may
+  // sit inside an incumbent stall (a non-object payload the plan refuses), so
+  // quarantined streams never exceed those events.
+  const sum = (filter) => classes.filter(filter).reduce((acc, entry) => acc + entry.events, 0);
+  const refusedEvents = sum((entry) => entry.outcome.startsWith("refused:"));
+  const quarantining = refusedEvents + sum((entry) => entry.outcome === INCUMBENT_STALL);
+  if (report.refusedStreams > quarantining || (refusedEvents > 0 && report.refusedStreams < 1)) refuse();
   return { classes, refusedStreams: report.refusedStreams };
 }
 
@@ -228,8 +247,16 @@ export function buildDiscoveryPickerDecodeCensus({ environment, checkedAt, decod
   const sum = (filter) => classes.filter(filter).reduce((total, entry) => total + entry.events, 0);
   const refused = sum((entry) => entry.outcome.startsWith("refused:"));
   const deferred = sum((entry) => entry.outcome === "deferred");
+  const nativeStalls = sum((entry) => entry.outcome === NATIVE_STALL);
+  const incumbentStalls = sum((entry) => entry.outcome === INCUMBENT_STALL);
+  const metadataNotObject = read?.metadataNotObject ?? 0;
+  const stalls = nativeStalls + incumbentStalls + metadataNotObject;
   const divergent = sum((entry) => entry.incumbent === "ts-applies" || entry.incumbent === "unknown");
   const events = read?.events ?? 0;
+  let result = "clean";
+  if (error) result = "failure";
+  else if (divergent > 0 || stalls > 0) result = "divergent";
+  else if (refused > 0) result = "incumbent-also-refuses";
   return {
     schemaVersion: DISCOVERY_PICKER_DECODE_CENSUS_VERSION,
     environment,
@@ -247,8 +274,10 @@ export function buildDiscoveryPickerDecodeCensus({ environment, checkedAt, decod
       deferred: "events after a stream's first refusal, which the native runner would hold behind that quarantine",
       incumbent:
         "ts-applies: the TypeScript projection applies the event; ts-poisons: it quarantines it too; unknown: not characterized",
-      unreadablePayload:
-        "refused:unreadable-payload is pass-blocking, not a quarantine: the runner cannot read the page, so the projection stalls at that event",
+      stalls:
+        "native-stalls:unreadable-payload blocks the native pass, not one stream: its page read cannot parse the payload, which the incumbent reads; incumbent-stalls:payload-not-object and metadataNotObject block the incumbent's pass at that event today, while the native runner plans the payload and never reads metadata",
+      divergence:
+        "refusedWhereIncumbentAppliesOrUnknown counts refused events only; events deferred behind them are not attributed",
       scope:
         "accepted events still bind their timestamps and identifiers as text; a value PostgreSQL cannot parse is rejected by both runners alike and is not counted here",
     },
@@ -265,15 +294,18 @@ export function buildDiscoveryPickerDecodeCensus({ environment, checkedAt, decod
     },
     summary: {
       events,
-      accepted: events - refused - deferred,
+      accepted: events - refused - deferred - nativeStalls - incumbentStalls,
       refused,
       deferred,
       refusedStreams: report?.refusedStreams ?? 0,
       refusedWhereIncumbentAppliesOrUnknown: divergent,
+      nativeStalls,
+      incumbentStalls,
+      metadataNotObject,
     },
     classes,
     ...(error ? { error } : {}),
-    result: error ? "failure" : refused === 0 ? "clean" : divergent > 0 ? "divergent" : "incumbent-also-refuses",
+    result,
   };
 }
 

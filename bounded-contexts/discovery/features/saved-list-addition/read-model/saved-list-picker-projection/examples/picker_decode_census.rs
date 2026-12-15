@@ -8,6 +8,11 @@
 //! Payload values, stream identifiers and event identifiers never reach the
 //! output; a refusal is described only by the field name and the JSON shape
 //! found there.
+//!
+//! Two classes stop a whole projection rather than one stream, so they are
+//! counted apart from refusals: `native-stalls:unreadable-payload` (the native
+//! runner's page read cannot parse it) and `incumbent-stalls:payload-not-object`
+//! (the incumbent's page read requires an object; the native runner plans it).
 use chase_sets_discovery_saved_list_picker_projection::{Event, Refusal, Timing, plan};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -185,9 +190,21 @@ fn census(input: impl BufRead) -> Result<Value, &'static str> {
         events += 1;
         // The runner reads every fetched payload, including events it will
         // defer, so a payload its own JSON read cannot parse fails the pass even
-        // in an already-quarantined stream. It is classified, not fatal here.
+        // in an already-quarantined stream; it quarantines nothing. Likewise the
+        // incumbent's page read refuses a non-object payload before any
+        // handler, in any stream. Both are classified, not fatal here.
         let outcome = match serde_json::from_str::<Value>(payload) {
-            Err(_) => "refused:unreadable-payload".to_owned(),
+            Err(_) => "native-stalls:unreadable-payload".to_owned(),
+            Ok(data) if !data.is_object() => {
+                // The native runner still plans it, and quarantines its stream
+                // if the plan refuses, so later events are deferred there.
+                if !refused_streams.contains(&header.stream_id)
+                    && classify(&header, data)?.starts_with("refused:")
+                {
+                    refused_streams.insert(header.stream_id.clone());
+                }
+                "incumbent-stalls:payload-not-object".to_owned()
+            }
             Ok(_) if refused_streams.contains(&header.stream_id) => "deferred".to_owned(),
             Ok(data) => classify(&header, data)?,
         };
@@ -254,26 +271,37 @@ mod tests {
             line(EVENT_TYPES[2], "collections.other-zq-secret-d", "1", r#"{"archivedAt": "a"}"#),
             line(EVENT_TYPES[4], "collections.saved-list-zq-secret-e", "1", r#"{"changedAt": false}"#),
             line(EVENT_TYPES[7], "collections.saved-list-zq-secret-f", "2147483648", r#"{"lineId": "l", "changedAt": "c"}"#),
+            // Unreadable stalls the native pass but quarantines nothing.
             line(EVENT_TYPES[8], "collections.saved-list-zq-secret-g", "1", "[[[[[[[[[["),
             line(EVENT_TYPES[8], "collections.saved-list-zq-secret-g", "2", "{}"),
             // Unreadable after its stream is quarantined: the runner still reads it.
             line(EVENT_TYPES[8], "collections.saved-list-zq-secret-b", "3", "[["),
+            // Non-object payloads stall the incumbent; natively a touch fact is
+            // planned with its recorded time and a line fact is refused.
+            line(EVENT_TYPES[4], "collections.saved-list-zq-secret-h", "1", "[]"),
+            line(EVENT_TYPES[4], "collections.saved-list-zq-secret-h", "2", "{}"),
+            line(EVENT_TYPES[5], "collections.saved-list-zq-secret-i", "1", "\"zq-secret\""),
+            line(EVENT_TYPES[4], "collections.saved-list-zq-secret-i", "2", "{}"),
         ]
         .concat();
         let report = census(input.as_bytes()).unwrap();
         assert_eq!(
             report,
-            json!({"events": 12, "refusedStreams": 6, "classes": [
+            json!({"events": 16, "refusedStreams": 6, "classes": [
                 {"eventType": "collections.saved-list.archived", "outcome": "refused:wrong-stream", "events": 1, "streams": 1},
+                {"eventType": "collections.saved-list.cover-changed", "outcome": "accepted", "events": 1},
+                {"eventType": "collections.saved-list.cover-changed", "outcome": "deferred", "events": 1, "streams": 1},
+                {"eventType": "collections.saved-list.cover-changed", "outcome": "incumbent-stalls:payload-not-object", "events": 1, "streams": 1},
                 {"eventType": "collections.saved-list.cover-changed", "outcome": "refused:changedAt:boolean", "events": 1, "streams": 1},
                 {"eventType": "collections.saved-list.created", "outcome": "accepted", "events": 1},
                 {"eventType": "collections.saved-list.created", "outcome": "refused:ownerAccountId:int32", "events": 1, "streams": 1},
                 {"eventType": "collections.saved-list.details-changed", "outcome": "deferred", "events": 1, "streams": 1},
                 {"eventType": "collections.saved-list.line-added", "outcome": "accepted", "events": 1},
+                {"eventType": "collections.saved-list.line-added", "outcome": "incumbent-stalls:payload-not-object", "events": 1, "streams": 1},
                 {"eventType": "collections.saved-list.line-changed", "outcome": "refused:trackedQuantity:integer-text", "events": 1, "streams": 1},
                 {"eventType": "collections.saved-list.line-removed", "outcome": "refused:streamVersion:integer-out-of-int32", "events": 1, "streams": 1},
-                {"eventType": "collections.saved-list.line-reordered", "outcome": "deferred", "events": 1, "streams": 1},
-                {"eventType": "collections.saved-list.line-reordered", "outcome": "refused:unreadable-payload", "events": 2, "streams": 2},
+                {"eventType": "collections.saved-list.line-reordered", "outcome": "accepted", "events": 1},
+                {"eventType": "collections.saved-list.line-reordered", "outcome": "native-stalls:unreadable-payload", "events": 2, "streams": 2},
                 {"eventType": "collections.saved-list.visibility-changed", "outcome": "accepted", "events": 1},
             ]})
         );

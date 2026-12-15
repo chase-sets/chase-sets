@@ -157,6 +157,7 @@ jobs:
           const s = record.summary;
           console.log(`- Events: ${s.events} (accepted ${s.accepted}, refused ${s.refused}, deferred behind a refusal ${s.deferred})`);
           console.log(`- Refused streams: ${s.refusedStreams}; refused where the incumbent applies or is uncharacterized: ${s.refusedWhereIncumbentAppliesOrUnknown}`);
+          console.log(`- Whole-pass stalls: native unreadable payloads ${s.nativeStalls}; incumbent non-object payloads ${s.incumbentStalls} and metadata ${s.metadataNotObject}`);
           for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
             const incumbent = entry.incumbent ? ` (incumbent: ${entry.incumbent})` : "";
             console.log(`- ${entry.eventType} ${entry.outcome}${incumbent}: ${entry.events} events in ${entry.streams} streams`);

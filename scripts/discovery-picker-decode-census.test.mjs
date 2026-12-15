@@ -26,7 +26,7 @@ const row = (position, payload = '{"title": "t"}', type = CREATED, version = "1"
   payload,
 });
 
-function fakeClient(pages, { failOn } = {}) {
+function fakeClient(pages, { failOn, metadataNotObject = "0" } = {}) {
   const queries = [];
   let page = 0;
   return {
@@ -36,6 +36,7 @@ function fakeClient(pages, { failOn } = {}) {
       queries.push({ sql, params });
       if (failOn && sql.includes(failOn)) throw Object.assign(new Error("boom"), { code: "57014" });
       if (sql.includes("max(global_position)")) return { rows: [{ head: "900" }] };
+      if (sql.includes("jsonb_typeof(metadata)")) return { rows: [{ events: metadataNotObject }] };
       if (sql.startsWith("FETCH")) return { rows: pages[page++] ?? [] };
       return { rows: [] };
     },
@@ -109,7 +110,7 @@ describe("discovery picker decode census", () => {
     const client = fakeClient([[row(5), row(7)], [row(9)]]);
     const lines = [];
     const read = await readCollectionsEvents(client, { pageSize: 2, write: async (line) => lines.push(line) });
-    expect(read).toEqual({ head: "900", events: 3, lastPosition: "9" });
+    expect(read).toEqual({ head: "900", events: 3, lastPosition: "9", metadataNotObject: 0 });
     expect(lines).toHaveLength(3);
     const sql = client.queries.map((query) => query.sql);
     expect(sql[0]).toBe("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -118,6 +119,9 @@ describe("discovery picker decode census", () => {
     for (const type of PICKER_EVENT_TYPES) expect(cursor).toContain(`'${type}'`);
     expect(cursor).toContain("stream_version::text AS stream_version");
     expect(cursor).toMatch(/ORDER BY global_position$/u);
+    const metadata = sql.find((text) => text.includes("jsonb_typeof(metadata) <> 'object'"));
+    for (const type of PICKER_EVENT_TYPES) expect(metadata).toContain(`'${type}'`);
+    expect(sql.indexOf(metadata)).toBeLessThan(sql.indexOf(cursor));
     expect(sql.filter((text) => text.startsWith("FETCH"))).toEqual([
       "FETCH FORWARD 2 FROM picker_census",
       "FETCH FORWARD 2 FROM picker_census",
@@ -128,13 +132,18 @@ describe("discovery picker decode census", () => {
     const failing = fakeClient([], { failOn: "FETCH" });
     await expect(readCollectionsEvents(failing, { pageSize: 2, write: async () => {} })).rejects.toThrow("boom");
     expect(failing.queries.at(-1).sql).toBe("ROLLBACK");
+    const garbled = fakeClient([], { metadataNotObject: "x" });
+    await expect(readCollectionsEvents(garbled, { pageSize: 2, write: async () => {} })).rejects.toThrow(
+      "census metadata count invalid",
+    );
+    expect(garbled.queries.at(-1).sql).toBe("ROLLBACK");
   });
 
   it("names what the incumbent does with each characterized refusal", () => {
     for (const type of PICKER_EVENT_TYPES) {
       expect(incumbentOutcome(type, "refused:wrong-stream"), type).toBe("ts-poisons");
       expect(incumbentOutcome(type, "refused:streamVersion:integer-out-of-int32"), type).toBe("ts-poisons");
-      expect(incumbentOutcome(type, "refused:unreadable-payload"), type).toBe("unknown");
+      expect(incumbentOutcome(type, "refused:lineId:payload-not-object"), type).toBe("unknown");
     }
     // Text parameters coerce any present scalar or structure.
     for (const [type, field] of [
@@ -150,7 +159,7 @@ describe("discovery picker decode census", () => {
       }
     }
     // An INSERT always meets the NOT NULL columns; an UPDATE only when the row exists.
-    for (const shape of ["null", "absent", "payload-not-object"]) {
+    for (const shape of ["null", "absent"]) {
       expect(incumbentOutcome(CREATED, `refused:ownerAccountId:${shape}`)).toBe("ts-poisons");
       expect(incumbentOutcome(CREATED, `refused:title:${shape}`)).toBe("ts-poisons");
       expect(incumbentOutcome(CREATED, `refused:createdAt:${shape}`)).toBe("ts-poisons");
@@ -209,10 +218,18 @@ describe("discovery picker decode census", () => {
       refusedStreams: 1,
       classes: [accepted, { ...refusedClass, incumbent: "ts-applies" }, deferred],
     });
-    const unreadable = { eventType: LINE_REMOVED, outcome: "refused:unreadable-payload", events: 1, streams: 1 };
+    const unreadable = { eventType: LINE_REMOVED, outcome: "native-stalls:unreadable-payload", events: 1, streams: 1 };
     const sameStream = { events: 4, refusedStreams: 1, classes: [accepted, refusedClass, unreadable] };
     expect(parseDecoderReport(JSON.stringify(sameStream), 4).refusedStreams).toBe(1);
+    expect(parseDecoderReport(JSON.stringify(sameStream), 4).classes.at(-1)).toEqual(unreadable);
     expect(() => parseDecoderReport(JSON.stringify({ ...sameStream, refusedStreams: 3 }), 4)).toThrow(
+      "census decoder report invalid",
+    );
+    // A non-object payload the plan refuses quarantines its stream inside an incumbent stall.
+    const stall = { eventType: LINE_ADDED, outcome: "incumbent-stalls:payload-not-object", events: 1, streams: 1 };
+    const stalled = { events: 4, refusedStreams: 2, classes: [accepted, refusedClass, stall] };
+    expect(parseDecoderReport(JSON.stringify(stalled), 4).classes.at(-1)).toEqual(stall);
+    expect(() => parseDecoderReport(JSON.stringify({ ...stalled, refusedStreams: 3 }), 4)).toThrow(
       "census decoder report invalid",
     );
     const variants = [
@@ -235,6 +252,11 @@ describe("discovery picker decode census", () => {
         ...valid,
         classes: [accepted, deferred, { ...refusedClass, outcome: "refused:unknown-event" }],
       }),
+      JSON.stringify({
+        ...valid,
+        classes: [accepted, deferred, { ...refusedClass, outcome: "refused:unreadable-payload" }],
+      }),
+      JSON.stringify({ ...valid, classes: [accepted, deferred, { ...refusedClass, outcome: "native-stalls:other" }] }),
       JSON.stringify({ ...valid, classes: [accepted, deferred, { ...refusedClass, streams: 2 }] }),
       JSON.stringify({ ...valid, classes: [accepted, deferred, { ...refusedClass, streams: undefined }] }),
       JSON.stringify({ ...valid, classes: [accepted, accepted], refusedStreams: 0 }),
@@ -271,6 +293,23 @@ describe("discovery picker decode census", () => {
       summary: { refused: 2, refusedWhereIncumbentAppliesOrUnknown: 1 },
       result: "divergent",
     });
+    const stalled = { eventType: COVER, outcome: "incumbent-stalls:payload-not-object", events: 1, streams: 1 };
+    expect(build(report([accepted(3), stalled]))).toMatchObject({
+      summary: { accepted: 3, refused: 0, incumbentStalls: 1, nativeStalls: 0, metadataNotObject: 0 },
+      result: "divergent",
+    });
+    const unreadable = { eventType: COVER, outcome: "native-stalls:unreadable-payload", events: 1, streams: 1 };
+    expect(build(report([accepted(3), unreadable]))).toMatchObject({
+      summary: { accepted: 3, nativeStalls: 1 },
+      result: "divergent",
+    });
+    expect(
+      buildDiscoveryPickerDecodeCensus({
+        ...base,
+        read: { ...read, metadataNotObject: 2 },
+        report: parseDecoderReport(report([accepted(4)]), 4),
+      }),
+    ).toMatchObject({ summary: { accepted: 4, metadataNotObject: 2 }, result: "divergent" });
     const failed = buildDiscoveryPickerDecodeCensus({ ...base, error: { classification: "postgres-query-failed" } });
     expect(failed).toMatchObject({ result: "failure", error: { classification: "postgres-query-failed" } });
   });
