@@ -396,6 +396,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   return {
     build,
     socket,
+    /** A development stack's own build (see loadDiscoveryLocalHost); never true for a deployed worker. */
+    development: options.local !== undefined,
     /** The search socket and the setting its passes attest, when selected. */
     search: search && {
       socket: search.socket,
@@ -513,10 +515,16 @@ export function timedHostPort(
 }
 
 /** The dispatcher that hands the category group to the native host. */
+/** Only a development stack's own host may attest the unversioned build. */
+function developmentBuild(host: Readonly<{ build: string; development?: boolean }>) {
+  return host.development === true && host.build === LOCAL_HOST_BUILD ? { allowUnversioned: true } : {};
+}
+
 export function createDiscoveryCategoryDispatch(
   input: Readonly<{
     projectionGroups: readonly ContextProjectionGroup[];
-    host: Pick<DiscoveryCategoryHost, "build" | "socket" | "databases">;
+    host: Pick<DiscoveryCategoryHost, "build" | "socket" | "databases"> &
+      Partial<Pick<DiscoveryCategoryHost, "development">>;
     control: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
     logger?: HostLogger;
@@ -528,7 +536,7 @@ export function createDiscoveryCategoryDispatch(
     binding: DISCOVERY_CATEGORY_PROJECTION_BINDING,
     port: admittedHostPort(timedHostPort(createCategoryProjectionSocket(input.host.socket), observe), input.admission),
     publish: createProjectionReceiptPublisher(input.control),
-    host: { build: input.host.build, databases: input.host.databases },
+    host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
     leaseHeld: discoveryCategoryLeaseHeld(input.control),
   });
 }
@@ -541,7 +549,8 @@ export function createDiscoveryCategoryDispatch(
 export function createDiscoverySearchDispatch(
   input: Readonly<{
     projectionGroups: readonly ContextProjectionGroup[];
-    host: Pick<DiscoveryCategoryHost, "build" | "search" | "databases">;
+    host: Pick<DiscoveryCategoryHost, "build" | "search" | "databases"> &
+      Partial<Pick<DiscoveryCategoryHost, "development">>;
     control: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
     logger?: HostLogger;
@@ -555,7 +564,12 @@ export function createDiscoverySearchDispatch(
     binding: DISCOVERY_SEARCH_PROJECTION_BINDING,
     port: admittedHostPort(timedHostPort(createProjectionSocket(search.socket, "search"), observe), input.admission),
     publish: createProjectionReceiptPublisher(input.control),
-    host: { build: input.host.build, databases: input.host.databases, setting: search.setting },
+    host: {
+      build: input.host.build,
+      databases: input.host.databases,
+      setting: search.setting,
+      ...developmentBuild(input.host),
+    },
     leaseHeld: projectionLeaseHeld(input.control, DISCOVERY_SEARCH_PROJECTION_BINDING),
   });
 }
@@ -1001,7 +1015,7 @@ export async function startDiscoveryCategoryNative(
   const admission = startup.admission;
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
-  let stage: "host" | "dispatcher" | "ready" = "host";
+  let stage: "host" | "dispatcher" | "ready" | "search" = "host";
   try {
     const launch = {
       ...input.launch,
@@ -1023,6 +1037,7 @@ export async function startDiscoveryCategoryNative(
     if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
       throw new Error("Discovery category host did not become ready.");
     if (!input.search) return { state: "native", host, dispatch };
+    stage = "search";
     try {
       const searchDispatch = createDiscoverySearchDispatch({
         projectionGroups: input.projectionGroups,
@@ -1032,7 +1047,9 @@ export async function startDiscoveryCategoryNative(
         logger: input.logger,
       });
       return { state: "native", host, dispatch, searchDispatch };
-    } catch {
+    } catch (error) {
+      // A development stack that asked for the native host fails instead (below).
+      if (input.local) throw error;
       // The category group stays native; nothing ever reaches the search socket.
       input.logger.error("Discovery search dispatcher refused at boot; the TypeScript runner keeps the group.", {
         type: "discovery-search-host.boot_refused",
@@ -1047,6 +1064,9 @@ export async function startDiscoveryCategoryNative(
       stage,
       hostStoppedCleanly: clean,
     });
+    // A development stack asked for its own native host, so a silent TypeScript run would hide the
+    // refusal its browser tests exist to catch. A deployed worker keeps serving on TypeScript.
+    if (input.local) throw new Error(`The development stack's native Discovery host refused at boot (${stage}).`);
     return { state: "fallback" };
   } finally {
     // The first verification is over, or the host is stopped.

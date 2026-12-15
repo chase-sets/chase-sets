@@ -69,8 +69,9 @@ function selectedProjection(
     token: 1n,
     marker: 9n,
     owner: "old",
-    generation: "1",
-    revision: 1,
+    /** Null for a group no build has bootstrapped (no generation row). */
+    generation: "1" as string | null,
+    revision: 1 as number | null,
     recovery: false,
     /** A rebuild in progress toward this revision, or none. */
     rebuilding: undefined as number | undefined,
@@ -109,12 +110,14 @@ function selectedProjection(
     refreshStatus: async () => ({
       ...original.getStatus(),
       storedProjectionRevision: state.revision,
-      ...(state.rebuilding === undefined
-        ? { revisionSyncToken: { activeGeneration: state.generation } }
-        : {
-            revisionSyncToken: { generation: state.generation, startedAt: "2026-06-10 12:00:00+00" },
-            rebuildingProjectionRevision: state.rebuilding,
-          }),
+      ...(state.generation === null
+        ? { revisionSyncToken: null }
+        : state.rebuilding === undefined
+          ? { revisionSyncToken: { activeGeneration: state.generation } }
+          : {
+              revisionSyncToken: { generation: state.generation, startedAt: "2026-06-10 12:00:00+00" },
+              rebuildingProjectionRevision: state.rebuilding,
+            }),
       ...(state.recovery ? { recoveryRequired: true } : {}),
     }),
   };
@@ -339,6 +342,18 @@ describe("delegated projection wakes", () => {
     expect(f.store.completions).toEqual([]);
     f.state.recovery = false;
     expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+  });
+  it("asks for recovery on a group no build has bootstrapped, never on a revision without a generation", async () => {
+    const f = selectedProjection();
+    f.state.generation = null;
+    f.state.revision = null;
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    f.state.revision = 1;
+    const orphan = f.dispatch.pass();
+    await expect(orphan).rejects.toThrow("handback required");
+    await expect(orphan).rejects.not.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+    expect(f.port.run).not.toHaveBeenCalled();
+    expect(f.publish).not.toHaveBeenCalled();
   });
   it("recovers only its own revision: a newer stored or rebuilding revision refuses instead", async () => {
     const f = selectedProjection();

@@ -183,6 +183,17 @@ describe("worktree sandbox", () => {
       "before client fan-out",
     );
     expect(() => assertSandboxPostgresSettings({}, compose)).toThrow();
+    // The TLS settings are fixed to the files the entrypoint makes; nothing else is free text.
+    expect(compose).toContain('"ssl=on"');
+    for (const [from, to] of [
+      ['"ssl=on"', '"ssl=off"'],
+      ["ssl_key_file=/var/lib/postgresql/tls/server.key", "ssl_key_file=/tmp/server.key"],
+      ['"reserved_connections=0"', '"reserved_connections=zero"'],
+    ]) {
+      expect(() => configuredSandboxPostgresSettings(compose.replace(from, to))).toThrow(
+        "Invalid sandbox Postgres setting",
+      );
+    }
     expect(() =>
       readSandboxPostgresSettings({
         invocation: { command: "docker", args: [] },

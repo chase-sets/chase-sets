@@ -250,6 +250,15 @@ export function createProjectionDispatch(
       const revision = await bounded(group.refreshStatus({ captureRevisionSyncToken: true }), signal);
       check();
       const token = revision.revisionSyncToken;
+      // A group no build has bootstrapped yet (a new database: no generation row and
+      // no revision) starts with the leased recovery, which rebuilds it from the
+      // start, as the incumbent's first sync does.
+      if (
+        token === null &&
+        revision.storedProjectionRevision === null &&
+        revision.rebuildingProjectionRevision === undefined
+      )
+        throw new ProjectionDispatchRecoveryRequiredError();
       if (!token || !projectionRecoveryOwned(revision, binding.projectionRevision)) refuse();
       if (
         !("activeGeneration" in token) ||

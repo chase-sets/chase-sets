@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +24,10 @@ import {
   createMarketplaceDevProcessDefinition,
   createPublicWebDevProcessDefinition,
   isBrowserE2eTarget,
+  readSandboxPostgresCa,
   readSandboxPostgresSettings,
+  devDiscoveryHostWorkerEnv,
+  resolveDevDiscoveryHost,
 } from "./dev-system-config.mjs";
 import { readEnvFile } from "./lib/env.mjs";
 import {
@@ -557,7 +560,23 @@ function printDevUrls(targetName, selectedProcesses, includePortal = false) {
   console.log("");
 }
 
+// The sandbox Postgres CA, for the native Discovery host's verified connections. The file is public.
+function writeSandboxPostgresCa() {
+  const pem = readSandboxPostgresCa({ invocation: dockerComposeInvocation, env: { ...process.env, ...sandboxEnv } });
+  const directory = path.join(rootDir, "artifacts", "dev-postgres", sandbox.id);
+  mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, "ca.crt");
+  writeFileSync(file, pem);
+  return file;
+}
+
 async function runDev(targetName = "all") {
+  const discoveryHost = resolveDevDiscoveryHost();
+  if (discoveryHost && !existsSync(discoveryHost.binary)) {
+    throw new Error(
+      `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native.`,
+    );
+  }
   const lifecycleRecorder = isBrowserE2eTarget(targetName)
     ? createBrowserE2eLifecycleRecorder({
         filePath: resolveBrowserE2eEvidencePaths(sandbox).lifecyclePath,
@@ -571,6 +590,15 @@ async function runDev(targetName = "all") {
     prefixedConsole("bootstrap", `Primed projection wake relay cursors at ${primedCount} seeded context event heads.`);
   }
   const selectedProcesses = applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName));
+  const worker = discoveryHost && selectedProcesses.find(({ name }) => name === "platform-worker");
+  if (worker) {
+    // In place: the Stripe listener below refreshes env on these same definitions.
+    worker.env = {
+      ...worker.env,
+      ...devDiscoveryHostWorkerEnv({ binary: discoveryHost.binary, ca: writeSandboxPostgresCa(), sandbox }),
+    };
+    prefixedConsole("dev", "platform-worker runs the native Discovery category and search projections.");
+  }
 
   if (targetName === browserE2eProductionTarget) {
     for (const build of browserE2eProductionBuilds) {

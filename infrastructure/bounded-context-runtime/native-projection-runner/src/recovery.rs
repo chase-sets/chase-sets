@@ -63,8 +63,9 @@ pub enum Step {
 /// rebuild left `failed` is refused, as the worker's dispatcher refuses it: it
 /// needs a handback and an operator's repair. A crash during a rebuild (its
 /// recovery marker gone) restarts the rebuild, as the incumbent's runner does.
-/// A missing revision row resets too: harmless for a replay-only group, and the
-/// dispatcher refuses that state before asking for recovery.
+/// A missing revision row resets too: harmless for a replay-only group. A group
+/// with neither a generation row nor a revision (a new database) starts its
+/// first rebuild; the dispatcher asks for recovery in exactly that state.
 pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Step {
     let Ok(own) = i32::try_from(revision) else {
         return Step::Refuse;
@@ -73,7 +74,14 @@ pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Ste
         return Step::Refuse;
     }
     let Some(generation) = &state.generation else {
-        return Step::Refuse;
+        // A group no build has bootstrapped (a new database) starts its first
+        // rebuild, as the incumbent's first sync does. A stored revision with no
+        // generation row is refused.
+        return if state.revision.is_none() {
+            Step::Reset
+        } else {
+            Step::Refuse
+        };
     };
     match (
         generation.state.as_str(),

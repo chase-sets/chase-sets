@@ -157,9 +157,16 @@ const catalogUatSyntheticPatterns = [
 // the Corten pilot's marketplace, which serves production. A change to the pilot's marketplace or platform
 // code, its build inputs, those specs and their support modules or the dev-system target that boots it can
 // turn them red. The Bounded Context, route and spec ownership in e2e-suites.mjs selects it too, wherever
-// that ownership picked a marketplace suite before the Corten marketplace replaced marketplace-web.
+// that ownership picked a marketplace suite before the Corten marketplace replaced marketplace-web. Its worker
+// runs the native Discovery host against the sandbox Postgres's TLS, so the host, the runners and the
+// connector it builds from, and that Postgres's definition select it as well.
 const cortenMarketplaceBrowserPatterns = [
   /^deployables\/corten-pilot\/(?:marketplace|platform)\/(?!.*\.md$)/,
+  /^deployables\/platform-worker\/native\/(?!.*\.md$)/,
+  /^bounded-contexts\/discovery\/features\/(?:categories|search)\/read-model\/(?:category|search)-projection-runner\/(?!.*\.md$)/,
+  /^infrastructure\/bounded-context-runtime\/native-projection-runner\/(?!.*\.md$)/,
+  /^infrastructure\/event-core-postgres\/native\/(?!.*\.md$)/,
+  /^docker-compose\.dev\.yml$/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/(?!admin\/|public\/|account-payment-stripe-embed\.uat\.spec\.ts$|support\/stripe-embed-uat-identity\.ts$)/,

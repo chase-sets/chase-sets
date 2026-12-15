@@ -1294,11 +1294,19 @@ describe("shared CI gate plan", () => {
       "scripts/dev-system.mjs",
       "scripts/dev-system-config.mjs",
       "scripts/platform-compose-ingress.mjs",
+      "deployables/platform-worker/native/src/bin/discovery-projections.rs",
+      "deployables/platform-worker/native/Cargo.lock",
+      "bounded-contexts/discovery/features/categories/read-model/category-projection-runner/src/lib.rs",
+      "bounded-contexts/discovery/features/search/read-model/search-projection-runner/src/lib.rs",
+      "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres.rs",
+      "infrastructure/event-core-postgres/native/src/lib.rs",
+      "docker-compose.dev.yml",
     ];
     const nearMisses = [
       "README.md",
       "deployables/corten-pilot/README.md",
       "deployables/corten-pilot/marketplace/NOTES.md",
+      "deployables/platform-worker/native/README.md",
       "deployables/corten-pilot/admin/src/app.rs",
       "deployables/corten-pilot/public/src/home.rs",
       "deployables/corten-pilot/scripts/other.mjs",
@@ -1343,6 +1351,9 @@ describe("shared CI gate plan", () => {
     expect(readFileSync(".github/workflows/corten-pilot.yml", "utf8")).toContain("    runs-on: ubuntu-24.04\n");
     expect(job).toContain("run: cargo build --locked -p corten-pilot-marketplace");
     expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-marketplace");
+    // Its worker runs the native Discovery host it builds.
+    expect(job).toContain("run: cargo build --locked --features discovery-projections --bin discovery-projections");
+    expect(job).toContain("CHASE_SETS_DEV_DISCOVERY_HOST: native");
     expect(job).not.toContain("PLAYWRIGHT_SKIP_WEB_SERVER");
     expect(job).toContain("--project=marketplace-chromium --project=marketplace-mobile");
     expect(requiredNeeds(headWorkflow)).toContain("corten-marketplace-browser");
