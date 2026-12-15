@@ -626,7 +626,7 @@ export async function reopenChannelSkuLinksForCatalogItem(
        question_options = '[]'::jsonb, selected_options = '[]'::jsonb, product_id = NULL,
        seller_selection = '[]'::jsonb, form_evidence = NULL, raw_candidate = NULL,
        attempts = 0, claim_generation = link.claim_generation + 1,
-       next_attempt_at = $2, revision = link.revision + 1, updated_at = $2
+       next_attempt_at = $2, revision = link.revision + 1, updated_at = GREATEST(link.updated_at, $2::timestamptz)
      FROM fenced
      WHERE link.account_id = fenced.account_id AND link.provider_key = fenced.provider_key
        AND link.sku_id = fenced.sku_id

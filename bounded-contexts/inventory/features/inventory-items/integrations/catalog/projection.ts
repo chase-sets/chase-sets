@@ -35,8 +35,14 @@ export function buildInventoryCatalogItemProjectionHandlers(db: PgQueryable): Pr
   /**
    * Mirrors one card evidence field. Only an actual change touches channel SKU links: the item row
    * is written first, so a link resolution holding the row waits for it or is reopened after it.
+   * Reopened links are due again from the event's recorded time, like the mirror's other writes.
    */
-  async function mirrorCardEvidence(itemId: string, field: CardEvidenceField, value: string | null) {
+  async function mirrorCardEvidence(
+    itemId: string,
+    field: CardEvidenceField,
+    value: string | null,
+    recordedAt: string,
+  ) {
     const changed =
       field === "cardVariant"
         ? await db.query(
@@ -49,7 +55,7 @@ export function buildInventoryCatalogItemProjectionHandlers(db: PgQueryable): Pr
              WHERE catalog_item_id = $1 AND card_number IS DISTINCT FROM $2::text`,
             [itemId, value],
           );
-    if ((changed.rowCount ?? 0) > 0) await reopenChannelSkuLinksOnCatalogEvidenceChange(db, itemId);
+    if ((changed.rowCount ?? 0) > 0) await reopenChannelSkuLinksOnCatalogEvidenceChange(db, itemId, recordedAt);
   }
 
   return {
@@ -140,13 +146,13 @@ export function buildInventoryCatalogItemProjectionHandlers(db: PgQueryable): Pr
       const fact = cardEvidenceFact(event.data);
       if (!fact) return;
       const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);
-      await mirrorCardEvidence(itemId, fact.field, cardEvidenceText(fact.value));
+      await mirrorCardEvidence(itemId, fact.field, cardEvidenceText(fact.value), event.timing.recordedAt);
     },
     "catalog.catalog-item.field-value-cleared": async (event) => {
       const fact = cardEvidenceFact(event.data);
       if (!fact) return;
       const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);
-      await mirrorCardEvidence(itemId, fact.field, null);
+      await mirrorCardEvidence(itemId, fact.field, null, event.timing.recordedAt);
     },
     "catalog.catalog-item.gtin-linked": async (event) => {
       const itemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);
