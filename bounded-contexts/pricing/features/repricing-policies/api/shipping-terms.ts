@@ -39,10 +39,11 @@ export function shippingTerms(
     const estimates =
       !multiple && guard && evidence ? shippingBands(evidence.observations, Number(guard.thresholdsCents[0])) : null;
     const manual = guard && !guard.costSource;
-    const needed =
+    const nearby =
       guard?.costSource === "orders" && guard.enabled !== false && estimates?.netCostCents && evidence
-        ? guard.minimumSamples - nearbyShippingSamples(evidence.samples, Number(guard.thresholdsCents[0])).sampleCount
-        : 0;
+        ? nearbyShippingSamples(evidence.samples, Number(guard.thresholdsCents[0]))
+        : undefined;
+    const needed = nearby && guard ? guard.minimumSamples - nearby.sampleCount : 0;
     return [
       {
         ruleIndex,
@@ -57,8 +58,14 @@ export function shippingTerms(
               costBelow: manual ? centsToSignedMoneyAmount(guard.netCostCents[0]!) : "",
               costAbove: manual ? centsToSignedMoneyAmount(guard.netCostCents[1]!) : "",
               costSource: manual ? "manual" : !evidence ? undefined : estimates?.netCostCents ? "orders" : "waiting",
-              evidenceUnavailable: !!guard && !evidence,
-              nearbySalesNeeded: needed > 0 ? needed : undefined,
+              evidenceUnavailable: guard?.costSource === "orders" && !evidence,
+              ...(needed > 0 && nearby
+                ? {
+                    nearbySalesNeeded: needed,
+                    nearbyMinimum: centsToMoneyAmount(nearby.minimum),
+                    nearbyMaximum: centsToMoneyAmount(nearby.maximum),
+                  }
+                : {}),
               eligibleOrders: evidence?.eligibleOrders,
               observedOrders: evidence?.observations.length,
               belowOrders: estimates?.below,

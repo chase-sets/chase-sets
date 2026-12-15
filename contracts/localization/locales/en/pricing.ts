@@ -728,11 +728,12 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.costs":
     "Leave both costs blank to use your orders. To override, enter both amounts after subtracting the shipping payment you keep.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.orders": "From your orders",
-  "pricing.features.repricingPolicies.ui.policyDetail.shipping.unavailable": "Evidence unavailable",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.unavailable":
+    "We couldn't load your order shipping costs. Your saved settings still apply.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.nearbyOther":
-    "Using your order costs; pricing will adjust once {count} more nearby sales are recorded.",
+    "Your price stays as set until {count} more sales between {minimum} and {maximum} have shipping costs.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.nearbyOne":
-    "Using your order costs; pricing will adjust once {count} more nearby sale is recorded.",
+    "Your price stays as set until {count} more sale between {minimum} and {maximum} has shipping costs.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.waiting":
     "Your policy price stays in place until 20 orders on each side of your threshold have shipping costs.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.manual": "Using your own amounts",

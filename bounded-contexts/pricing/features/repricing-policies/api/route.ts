@@ -148,7 +148,10 @@ export function createRepricingPolicyRoutes(
     const policy = configuration.installedState ?? loaded.state;
     const currencies = shippingCurrencies(policy);
     const coverage = currencies.length
-      ? await services.shippingCoverage(accountId, currencies).catch(() => undefined)
+      ? await services.shippingCoverage(accountId, currencies).catch(() => {
+          console.warn("pricing.shipping-evidence.read-failed");
+          return undefined;
+        })
       : undefined;
     return c.json({
       ...policy,

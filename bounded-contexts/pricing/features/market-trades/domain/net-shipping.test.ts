@@ -80,9 +80,7 @@ describe("seller postage evidence", () => {
     const first = { ...original, version: 3 };
     expect(calculate({ postage: [voided, first] })).toBeNull();
     expect(calculate({ postage: [{ ...replacement, version: 5 }, refund, voided, first] })?.netCents).toBe(98);
-    expect(
-      calculate({ postage: [{ ...replacement, version: 5 }, refund, { ...voided, version: 6 }, first] }),
-    ).toBeNull();
+    expect(calculate({ postage: [replacement, refund, { ...voided, version: 6 }, first, voided] })).toBeNull();
   });
   it("never guesses which package, seller or currency paid a cost", () => {
     expect(

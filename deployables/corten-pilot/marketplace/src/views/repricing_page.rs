@@ -1501,7 +1501,15 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                 <summary>{t.detail_shipping_title(&summary)}</summary>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
                                 if !terms.multiple {
-                                    if let Some(source) = terms.cost_source.as_deref() {
+                                    if let (Some(needed), Some(minimum), Some(maximum)) = (terms.nearby_sales_needed, &terms.nearby_minimum, &terms.nearby_maximum) {
+                                        <p class={Strong}>
+                                            {t.detail_shipping_nearby(crate::text::repricing_msg::DetailShippingNearby {
+                                                count: needed,
+                                                minimum: &money(t,minimum,Some(&terms.currency_code)),
+                                                maximum: &money(t,maximum,Some(&terms.currency_code)),
+                                            })}
+                                        </p>
+                                    } else if let Some(source) = terms.cost_source.as_deref() {
                                         <p class={Strong}>
                                             {match source {
                                                 "orders" => t.detail_shipping_orders(),
@@ -1512,9 +1520,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                     }
                                     if terms.evidence_unavailable == Some(true) {
                                         <p class={Hint}>{t.detail_shipping_unavailable()}</p>
-                                    }
-                                    if let Some(needed) = terms.nearby_sales_needed {
-                                        <p class={Hint}>{t.detail_shipping_nearby(needed)}</p>
                                     }
                                     if let (Some(observed), Some(total)) = (terms.observed_orders, terms.eligible_orders) {
                                         <p class={Hint}>

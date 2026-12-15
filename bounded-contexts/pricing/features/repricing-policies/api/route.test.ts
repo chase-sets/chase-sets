@@ -245,7 +245,11 @@ describe("account policy controls", () => {
     expect(spy).not.toHaveBeenCalled();
     expect((await api.request(path, post({ ...terms, revision: 1 }, "orders-first"))).status).toBe(200);
     spy.mockRejectedValueOnce(new Error("private DB failure"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const failed = await api.request(policy);
+    const warnings = [...warn.mock.calls];
+    warn.mockRestore();
+    expect(warnings).toEqual([["pricing.shipping-evidence.read-failed"]]);
     expect(failed.status).toBe(200);
     const readable = await failed.json();
     expect(readable).toMatchObject({ shippingTerms: [{ threshold: "5.00", evidenceUnavailable: true }] });
@@ -256,6 +260,8 @@ describe("account policy controls", () => {
         {
           costSource: "orders",
           nearbySalesNeeded: 8,
+          nearbyMinimum: "2.50",
+          nearbyMaximum: "10.00",
           observedBelow: "-0.13",
           observedAbove: "0.74",
           costBelow: "",
@@ -270,8 +276,11 @@ describe("account policy controls", () => {
     expect(JSON.stringify(detail)).not.toContain("not-in-response");
     samples[0]!.units = 20;
     expect((await (await api.request(policy)).json()).shippingTerms[0]).not.toHaveProperty("nearbySalesNeeded");
-    levels.pop();
-    expect(await (await api.request(policy)).json()).toMatchObject({
+    samples[0]!.units = 12;
+    const last = levels.pop()!;
+    const insufficient = await (await api.request(policy)).json();
+    expect(insufficient.shippingTerms[0]).not.toHaveProperty("nearbySalesNeeded");
+    expect(insufficient).toMatchObject({
       shippingTerms: [{ costSource: "waiting", observedAbove: null, observedBelow: null }],
     });
     expect((await api.request(path, post({ ...terms, revision: 2, costBelow: "-1.01" }, "incomplete"))).status).toBe(
@@ -284,10 +293,22 @@ describe("account policy controls", () => {
     expect(await (await api.request(policy)).json()).toMatchObject({
       shippingTerms: [{ costSource: "manual", costBelow: "-1.01", costAbove: "2.00" }],
     });
+    spy.mockRejectedValueOnce(new Error("read failed"));
+    const manualWarning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const manual = await (await api.request(policy)).json();
+    manualWarning.mockRestore();
+    expect(manual.shippingTerms[0]).toMatchObject({ costSource: "manual", evidenceUnavailable: false });
     expect((await api.request(path, post({ ...terms, revision: 3 }, "restore"))).status).toBe(200);
     expect(await (await api.request(policy)).json()).toMatchObject({
       shippingTerms: [{ costSource: "waiting", costBelow: "", costAbove: "" }],
     });
+    levels.push(last);
+    expect(
+      (await api.request(path, post({ revision: 4, ruleIndex: 0, enabled: false }, "disable-orders"))).status,
+    ).toBe(200);
+    const disabled = (await (await api.request(policy)).json()).shippingTerms[0];
+    expect(disabled).toMatchObject({ enabled: false, costSource: "orders", observedOrders: 40 });
+    expect(disabled).not.toHaveProperty("nearbySalesNeeded");
   });
   it("revises only the seller's shipping terms and retains them across opt-out and reactivation", async () => {
     const { app, services } = await fixture(createConfigurationPoolFixture());

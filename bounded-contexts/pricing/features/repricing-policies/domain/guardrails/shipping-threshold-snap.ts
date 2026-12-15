@@ -82,8 +82,10 @@ export const shippingThresholdTraceSchema = z.strictObject({
 export type ShippingThresholdTrace = Readonly<z.infer<typeof shippingThresholdTraceSchema>>;
 
 export function nearbyShippingSamples(source: ShippingBaskets["samples"], threshold: number) {
-  const samples = source.filter(({ unitCents }) => unitCents * 2 >= threshold && unitCents <= threshold * 2);
-  return { samples, sampleCount: samples.reduce((total, sample) => total + sample.units, 0) };
+  const minimum = Math.ceil(threshold / 2);
+  const maximum = threshold * 2;
+  const samples = source.filter(({ unitCents }) => unitCents >= minimum && unitCents <= maximum);
+  return { minimum, maximum, samples, sampleCount: samples.reduce((total, sample) => total + sample.units, 0) };
 }
 
 export const shippingThresholdSnap: GuardrailDefinition = {
