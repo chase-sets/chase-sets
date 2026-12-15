@@ -1051,14 +1051,15 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // reviewed deployables/*/e2e/ ruling covers. marketplace-web's copy and its channel connection
       // browser seed left with that deployable. The worker's channels-reconciliation-runners.ts sale recorder
       // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names.
-      discovered: 176,
-      persistentCount: 171,
+      discovered: 177,
+      persistentCount: 172,
       ruledCount: 5,
     });
   });
 
-  it("classifies the Inventory browser seed caller and feature seed IDs as persistence-sensitive", () => {
+  it("classifies Catalog card rules, the Inventory browser seed and feature seed IDs as persistence-sensitive", () => {
     for (const filePath of [
+      "bounded-contexts/catalog/support/seed-support/card-dimension-rules.ts",
       "bounded-contexts/inventory/support/seed-support/restock-recovery-browser.ts",
       "bounded-contexts/inventory/features/restock-decisions/integrations/seed/ids.ts",
     ]) {
