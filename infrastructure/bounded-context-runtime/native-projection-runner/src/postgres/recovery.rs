@@ -245,8 +245,14 @@ async fn reset<P: Projection>(
         .query_one(recovery::RESET_PATH, &[&session.schema])
         .await
         .map_err(|_| Error::Database)?;
+    // The reset shares the replay's pass budget, checked before each statement,
+    // so an overrun rolls back and releases the lease instead of reaching the
+    // host's request limit.
+    let deadline = Some(Instant::now() + config.pass_timeout);
     projection
-        .reset(&mut Handler::new(client, active, None, "", &config, false))
+        .reset(&mut Handler::new(
+            client, active, deadline, "", &config, false,
+        ))
         .await?;
     lease()?;
     client

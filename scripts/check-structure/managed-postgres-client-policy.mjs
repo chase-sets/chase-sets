@@ -215,7 +215,7 @@ const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
   manifest: "95636b7496a24c923b0947efb739bf787d051ab36a7238f594bc2e3ef9ebb15a",
   statements: {
-    "src/recovery.rs": "b322152aae237c0c4b4868cc7da18bd276b3e26cc83c49384accccea39567bb1",
+    "src/recovery.rs": "473b908d33786e6126a6d653c1f7345d1f4df02df0da71319ff9edcee65beeb0",
     "src/lib.rs": "968f1c52f413655480e1b46f6fcc09e0dc5fd49841325e31023b0362a0873126",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
@@ -253,7 +253,7 @@ const projectionRunner = {
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
   },
   consumers: {
-    "src/postgres/recovery.rs": "2a66c719ee0c8412fbb0db1f71c03db6bf00f547b045ce60bf62c3f8bd513abb",
+    "src/postgres/recovery.rs": "023120c07ac4e87d7d6e81dbc44c9873f2fc9ddd30dabe00ab96939dc75efb34",
     "src/pass.rs": "35baaabdecc94d4d3fb146b6a54a480d637021e4cc5034003367ba5758e8c701",
     "src/postgres.rs": "de0e265a5b00b36bb1b709415b06d98b22058ad99dd5cf2dbae5f32fc92b23d7",
     "src/postgres/source.rs": "89ff778b1734c25c848ff12b36986100f2a935bceb4b90285586c01c20313f2f",
@@ -334,7 +334,7 @@ const searchWriter = {
     "examples/search_projection_runner_parity.rs": "a7d2be8d80ef9f5a471cbcc5f554feabd63117c378f7b6fb5a9d1c0c1b50ad5f",
     "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
-    "src/postgres.rs": "2fe5ed54a3ef7616f9644e7031d6c9e62998d9474ffc1681e325d423f3527e5e",
+    "src/postgres.rs": "1abdd028735db72fbc97272cf50f034597e436333e1c31f2fa44c91aedc9306c",
     "src/postgres/statements.rs": "bf4cf4d9d8f85d4a129203bdf6c22a230b44541dd19621473548dff351be0b19",
   },
 };

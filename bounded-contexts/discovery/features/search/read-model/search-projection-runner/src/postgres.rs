@@ -156,6 +156,14 @@ async fn drive<T: Send + 'static>(
     worker.await.map_err(|_| Error::State)?
 }
 
+// The incumbent's reset also rebinds the public suggestion and similar-items
+// reader views when they exist. That path is not proven natively, so a reset
+// with either view installed is refused and the worker's TypeScript recovery
+// runs instead. The view lifecycle lock keeps an installer out until this
+// transaction ends; the rebuild takes it again (reentrant) before its own probe.
+const VIEW_LIFECYCLE: &str = "SELECT pg_advisory_xact_lock(hashtextextended('discovery-suggestion-reader-view-lifecycle', 0))";
+const NO_READER_VIEWS: &str = "SELECT to_regclass('public.discovery_suggestion_items') IS NULL AND to_regclass('public.discovery_similar_items_reader') IS NULL";
+
 struct Search {
     aliases: bool,
 }
@@ -174,6 +182,15 @@ impl Projection for Search {
         .await
     }
     async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
+        let lock = handler.prepare(VIEW_LIFECYCLE).await?;
+        handler.query(&lock, &[]).await?;
+        let probe = handler.prepare(NO_READER_VIEWS).await?;
+        let rows = handler.query(&probe, &[]).await?;
+        match rows.as_slice() {
+            [row] if matches!(row.try_get::<_, bool>(0), Ok(true)) => {}
+            [_] => return Err(Error::Handler),
+            _ => return Err(Error::State),
+        }
         let aliases = self.aliases;
         drive(handler, move |port| rebuild(port, aliases)).await
     }

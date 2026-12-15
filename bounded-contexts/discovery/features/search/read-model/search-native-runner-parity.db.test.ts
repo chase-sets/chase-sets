@@ -448,7 +448,7 @@ it.skipIf(!config)(
       const generation = async () =>
         (
           await native.query(
-            "SELECT active_generation,previous_generation,rebuilding_generation,state,previous_generation_retain_until IS NOT NULL AS retained FROM event_projection_group_generations",
+            "SELECT active_generation,previous_generation,rebuilding_generation,state,COALESCE(previous_generation_retain_until - cutover_at = interval '7 days', false) AS retained FROM event_projection_group_generations",
           )
         ).rows;
       const revision = async () =>
@@ -519,6 +519,34 @@ it.skipIf(!config)(
         await native.query("UPDATE event_projection_group_revisions SET projection_revision=1");
         expect(await probe(head, 0)).toBe("generation refused");
         const live = await index();
+        // An installed public reader view refuses the native reset (its rebind is
+        // unproven natively), and the refused reset leaves no trace: the generation
+        // is not started, the index is not swapped and the checkpoint stays.
+        // The view is one the incumbent rebind could replace here (writer-owned,
+        // over a writer-owned public table), so only the native refusal stops it.
+        await pools.admin.query(`CREATE TABLE public.discovery_search_items (LIKE search_native.discovery_search_items);
+          ALTER TABLE public.discovery_search_items OWNER TO search_target_writer;
+          GRANT CREATE ON SCHEMA public TO search_target_writer;
+          CREATE VIEW public.discovery_similar_items_reader WITH (security_invoker = false, security_barrier = true) AS
+            SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
+              category_slugs, category_names, search_embedding
+            FROM public.discovery_search_items WHERE status = 'active';
+          ALTER VIEW public.discovery_similar_items_reader OWNER TO search_target_writer`);
+        expect(await recover()).toBe("pass refused");
+        expect(await index()).toBe(live);
+        expect(await checkpoint(native)).toMatchObject({ pos: String(head) });
+        expect(await generation()).toEqual([
+          {
+            active_generation: "1",
+            previous_generation: null,
+            rebuilding_generation: null,
+            state: "active",
+            retained: false,
+          },
+        ]);
+        await pools.admin.query(`DROP VIEW public.discovery_similar_items_reader;
+          DROP TABLE public.discovery_search_items;
+          REVOKE CREATE ON SCHEMA public FROM search_target_writer`);
         expect(await recoverAll()).toEqual(["reset", "completed"]);
         expect(await index()).not.toBe(live);
         await parity(head);

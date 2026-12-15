@@ -1,9 +1,10 @@
 # Discovery search-item projection runner
 
-Unwired. The opt-in `native-postgres` feature runs one leased pass of
+The opt-in `native-postgres` feature runs one leased pass of
 `discovery.catalog-search-projection` (Catalog to Discovery, revision 2,
 checkpoint `discovery-search-item-projection:catalog:v9`). The caller supplies
-the current alias contribution setting. There is no worker selection,
+the current alias contribution setting. The platform worker's Discovery
+host selects it; this crate has no worker selection,
 grant, readiness, wake, enrichment or serving change.
 
 The shared runner owns the sessions, lease, transaction and application
@@ -51,7 +52,7 @@ absolute path of the `search_projection_runner_parity` example built with
 `native-postgres`. The admin creates separate limited source, target and
 lease roles for the TLS probe. Each case needs its own fresh cluster, so
 select one with `-t`. Destroy the entire disposable cluster afterward.
-This does not prove managed authority, live cutover, or generation rebuild.
+This does not prove managed authority or live cutover.
 
 ## Before cutover
 
@@ -63,6 +64,10 @@ This does not prove managed authority, live cutover, or generation rebuild.
   `values` property splits supplementary characters into UTF-16 units.
   Replacement text in the hash and escaped surrogate facets are parity
   targets, not approved behavior.
-- Reset ownership stays with TypeScript. The incumbent similar-items view rebind
+- The native reset refuses while `public.discovery_suggestion_items` or
+  `public.discovery_similar_items_reader` exists, so the TypeScript recovery
+  keeps the reset and its view rebind
   ([#12469 Rebind the Discovery similar-items reader view when the search index rebuild swaps generations](https://github.com/chase-sets/chase-sets/pull/12469))
-  has landed. Check the deployed view bindings and grants before handing over reset ownership.
+  there. Neither view existed in staging or production in December 2026, and
+  the Discovery host role owned the swapped index tables. Prove the rebind
+  natively, with the deployed view owners and grants, before lifting the refusal.

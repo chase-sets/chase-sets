@@ -1,10 +1,11 @@
-//! Recovery of a natively hosted replay-only group: the incumbent's
+//! Recovery of a natively hosted group: the incumbent's
 //! `rebuildProjectionGroup` (bounded-context-runtime/projection-groups.ts) as
 //! one leased step per call. A reset starts a rebuilding generation and clears
 //! the subscription's checkpoint, ledger, recovery marker, cascade progress and
-//! open errors in one transaction; replay passes then refill the read model in
-//! place; the pass that finds the subscription caught up settles the generation
-//! and saves the revision. Each statement matches the incumbent's.
+//! open errors in one transaction, with the group's own table reset if it has
+//! one; replay passes then refill the read model; the pass that finds the
+//! subscription caught up settles (replay-only) or cuts over (generation
+//! cutover) the generation and saves the revision. Each statement matches the incumbent's.
 
 /// The group's generation row, locked for the reset decision.
 pub const GENERATION: &str = "SELECT state, rebuilding_generation, target_projection_revision, started_at::text FROM event_projection_group_generations WHERE target_context_name = $1 AND projection_name = $2 FOR UPDATE";
@@ -93,7 +94,7 @@ pub enum Step {
 /// rebuild left `failed` is refused, as the worker's dispatcher refuses it: it
 /// needs a handback and an operator's repair. A crash during a rebuild (its
 /// recovery marker gone) restarts the rebuild, as the incumbent's runner does.
-/// A missing revision row resets too: harmless for a replay-only group, and the
+/// A missing revision row resets too: harmless for a natively recovered group, and the
 /// dispatcher refuses that state before asking for recovery.
 pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Step {
     let Ok(own) = i32::try_from(revision) else {
