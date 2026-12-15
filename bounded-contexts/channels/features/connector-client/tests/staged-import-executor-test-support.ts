@@ -118,7 +118,7 @@ export function standInProvider() {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
     res.end(value);
   };
-  const server = createServer(async (req, res) => {
+  const serve = async (req: IncomingMessage, res: ServerResponse) => {
     state.log.push(`${req.method} ${req.url}`);
     state.cookies.push(req.headers.cookie);
     const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
@@ -165,6 +165,10 @@ export function standInProvider() {
     }
     res.writeHead(404);
     res.end();
+  };
+  // A handler failure drops the connection, which the client sees as a lost response.
+  const server = createServer((req, res) => {
+    serve(req, res).catch(() => req.socket.destroy());
   });
   return {
     state,
