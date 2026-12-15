@@ -111,6 +111,19 @@ export function createChannelsConnectorLivenessSweepRunners({
   return runners;
 }
 
+export function createChannelsEbayListingCheckRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebaySellerSetup) return [];
+  const setup = channels.ebaySellerSetup;
+  return createDurableJobLaneRunners({
+    workflowName: "channels.ebay-listing-checks",
+    laneCount: 1,
+    runLane: async () => ({ processed: await setup.processListingCheck(), lastGlobalPosition: "0" as never }),
+  });
+}
+
 type CreateChannelsOutboundRunnersConfig = Readonly<{ channelsOutboundOperationLaneCount: number; workerId: string }>;
 export function createChannelsOutboundRunners({
   services,

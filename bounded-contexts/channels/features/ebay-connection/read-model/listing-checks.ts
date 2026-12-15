@@ -1,0 +1,139 @@
+import { randomUUID } from "node:crypto";
+import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { SetupTarget } from "./setup-reconciliation-connection";
+import type { ListingCheckpoint, matchEbayListings, parseMatchCommand } from "../domain/listing-matches";
+import { EbaySetupError } from "../domain/setup-material";
+
+// One mutable row per seller binding. Private SKU lookup survives a reconnect;
+// observations and consent live only until this attempt completes or fails.
+export const listingCheckMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261215_channels_ebay_listing_checks",
+    description: "Resume seller-requested Sandbox listing checks without holding the browser request open.",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS channels_ebay_listing_checks (
+  binding_id text PRIMARY KEY REFERENCES channels_ebay_seller_bindings(binding_id),
+  account_id text NOT NULL, connection_id text NOT NULL,
+  fence text NOT NULL, state text NOT NULL CHECK(state IN ('checking','failed','complete')),
+  request jsonb, checked integer NOT NULL DEFAULT 0, total integer, checkpoint text,
+  lease_id uuid, due_at timestamptz NOT NULL DEFAULT now(), attempts integer NOT NULL DEFAULT 0,
+  result jsonb, skus jsonb NOT NULL DEFAULT '{}'
+ )`,
+      `CREATE INDEX IF NOT EXISTS channels_ebay_listing_checks_due_idx
+ ON channels_ebay_listing_checks(due_at) WHERE state='checking'`,
+    ],
+  },
+];
+
+type Request = { action: ReturnType<typeof parseMatchCommand>; context: EventStoreContext };
+type Result = ReturnType<typeof matchEbayListings>["screen"];
+type Status = { state: "checking" | "failed"; checked: number; total: number | null; reason?: string };
+type Claim = SetupTarget & {
+  bindingId: string;
+  fence: string;
+  request: Request;
+  lease: string;
+  checkpoint: string | null;
+  skus: Record<string, string>;
+  attempts: number;
+};
+
+export async function listingCheck(
+  db: PgQueryable,
+  target: SetupTarget,
+  bindingId: string,
+  fence: string,
+  request?: Request,
+): Promise<Status | Result | null> {
+  const keys = [bindingId, target.accountId, target.connectionId, fence];
+  if (request) {
+    const result = await db.query<Status>(
+      `INSERT INTO channels_ebay_listing_checks AS c(binding_id,account_id,connection_id,fence,request,state)
+    VALUES($1,$2,$3,$4,$5,'checking') ON CONFLICT(binding_id) DO UPDATE SET
+    connection_id=$3,fence=$4,request=$5,state='checking',checked=0,total=NULL,checkpoint=NULL,
+    lease_id=NULL,due_at=now(),attempts=0,result=NULL
+    WHERE c.account_id=$2 AND (c.state<>'checking' OR c.fence<>$4)
+    RETURNING state,checked,total`,
+      [...keys, JSON.stringify(request)],
+    );
+    if (result.rows[0]) return result.rows[0];
+  }
+  const { rows } = await db.query<
+    Omit<Status, "state"> & {
+      state: Status["state"] | "complete";
+      result: Result | Status | null;
+      same: boolean;
+      current: boolean;
+    }
+  >(
+    `SELECT state,checked,total,result,request->'action'=$5::jsonb AS same,fence=$4 AS current
+   FROM channels_ebay_listing_checks WHERE binding_id=$1 AND account_id=$2 AND connection_id=$3`,
+    [...keys, JSON.stringify(request?.action ?? null)],
+  );
+  const row = rows[0];
+  if (request && !row?.same) throw new EbaySetupError("generation-conflict");
+  if (!row) return null;
+  if (!row.current)
+    return row.state === "complete"
+      ? null
+      : { state: "failed", checked: row.checked, total: row.total, reason: "generation-conflict" };
+  if (row.result) return row.result;
+  if (row.state !== "checking") throw new EbaySetupError("incomplete");
+  return { state: row.state, checked: row.checked, total: row.total };
+}
+
+export async function claimCheck(db: PgQueryable) {
+  const { rows } = await db.query<Claim>(
+    `WITH next_job AS (
+    SELECT binding_id FROM channels_ebay_listing_checks WHERE state='checking' AND due_at<=now()
+    ORDER BY due_at,binding_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+   UPDATE channels_ebay_listing_checks AS c SET lease_id=$1,due_at=now()+interval '90 seconds',attempts=attempts+1
+   FROM next_job WHERE c.binding_id=next_job.binding_id
+   RETURNING c.binding_id AS "bindingId",account_id AS "accountId",connection_id AS "connectionId",
+   fence,request,lease_id AS lease,checkpoint,skus,attempts`,
+    [randomUUID()],
+  );
+  return rows[0];
+}
+
+export async function saveProgress(db: PgQueryable, job: Claim, checkpoint: ListingCheckpoint) {
+  // Preserve the object key order used by the preview digest across restarts.
+  const { rows } = await db.query(
+    `UPDATE channels_ebay_listing_checks SET checked=$3,total=$4,checkpoint=$5,
+   attempts=CASE WHEN checked<$3 THEN 1 ELSE attempts END
+   WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
+    [job.bindingId, job.lease, checkpoint.checked, checkpoint.total, JSON.stringify(checkpoint)],
+  );
+  if (!rows.length) throw new EbaySetupError("generation-conflict");
+}
+
+export async function finishCheck(
+  db: PgQueryable,
+  job: Claim,
+  fence: string,
+  result: Result,
+  skus: Record<string, string> | null,
+) {
+  const { rows } = await db.query(
+    `UPDATE channels_ebay_listing_checks SET state='complete',result=$3,fence=$4,skus=coalesce($5::jsonb,skus),
+   request=NULL,checkpoint=NULL,lease_id=NULL
+   WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
+    [job.bindingId, job.lease, JSON.stringify(result), fence, skus && JSON.stringify(skus)],
+  );
+  if (!rows.length) throw new EbaySetupError("generation-conflict");
+}
+
+export async function interruptCheck(db: PgQueryable, job: Claim, reason: string) {
+  await db.query(
+    `UPDATE channels_ebay_listing_checks SET lease_id=NULL,due_at=now()+interval '5 seconds',
+    state=CASE WHEN attempts<3 AND $3='incomplete' THEN 'checking' ELSE 'failed' END,
+    result=CASE WHEN attempts<3 AND $3='incomplete' THEN NULL ELSE
+      jsonb_build_object('state','failed','checked',checked,'total',total,'reason',$3::text) END,
+    request=CASE WHEN attempts<3 AND $3='incomplete' THEN request ELSE NULL END,
+    checkpoint=CASE WHEN attempts<3 AND $3='incomplete' THEN checkpoint ELSE NULL END
+   WHERE binding_id=$1 AND lease_id=$2`,
+    [job.bindingId, job.lease, reason],
+  );
+}

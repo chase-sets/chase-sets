@@ -17,6 +17,10 @@ use crate::{
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Matches {
+    pub state: String,
+    pub checked: usize,
+    pub total: Option<usize>,
+    pub reason: Option<String>,
     pub summary: bool,
     pub proof: String,
     pub held: bool,
@@ -85,10 +89,14 @@ pub(crate) async fn link(
     render(&req, &viewer, &config, &headers, &route.id, Some(form)).await
 }
 
+pub(crate) fn api_path(id: &str) -> String {
+    format!("/api/channels/ebay/connections/{}/listing-matches", segment(id))
+}
+
 async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, form: Option<Choices>) -> HtmlResult {
     let t: ChannelsMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
-    let path = format!("/api/channels/ebay/connections/{}/listing-matches", segment(id));
+    let path = api_path(id);
     let answer = if let Some(form) = form {
         let choices: Vec<_> = form.choices.into_iter().filter(|value| !value.is_empty()).collect();
         let body = if form.intent == "review" {

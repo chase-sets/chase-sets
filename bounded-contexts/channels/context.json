@@ -73,6 +73,18 @@
       "lockScope": "job:job:channels.outbound-operations.lane-{lane}"
     },
     {
+      "id": "channels.ebay-listing-checks",
+      "schedule": {
+        "kind": "durable",
+        "laneCount": 1
+      },
+      "runnerExport": "createChannelsEbayListingCheckRunners",
+      "group": "jobs",
+      "order": 61,
+      "runtimeProfiles": ["proof","public"],
+      "lockScope": "job:job:channels.ebay-listing-checks.lane-{lane}"
+    },
+    {
       "id": "channels-drift-reconciliation",
       "schedule": {
         "kind": "interval",
@@ -867,7 +879,7 @@
       "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-matches"],
       "visibleDestination": { "description": "The matching page presents committed identities and the remaining seller choices together. Unmatched offers do not create stock." },
       "proof": {
-        "authoritativeResponse": "The locked seller binding, active connection and fresh observations are checked again before appending link events in one transaction. The response does not depend on projection lag.",
+        "authoritativeResponse": "The response is the durable check receipt. Refresh reads its current progress or the result committed atomically with link events after the worker rechecks the seller binding, active connection, scan version and lease.",
         "tests": [
           "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.db.test.ts",
           "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.test.ts"
