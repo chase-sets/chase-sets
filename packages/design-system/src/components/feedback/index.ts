@@ -58,17 +58,14 @@ export type {
   SkeletonProps,
 } from "./loading";
 
-export { SearchResultsTransition } from "./search-results-transition";
-export type { SearchResultsTransitionProps } from "./search-results-transition";
-
 export { EmptyState } from "./empty-state";
 export type { EmptyStateProps } from "./empty-state";
 
 export { Rating } from "./rating";
 export type { RatingSize, RatingProps } from "./rating";
 
-export { Accordion, PanelSectionAccordion } from "./accordion";
-export type { AccordionItem, AccordionProps, AccordionSectionEdge, PanelSectionAccordionProps } from "./accordion";
+export { Accordion } from "./accordion";
+export type { AccordionItem, AccordionProps, AccordionSectionEdge } from "./accordion";
 
 export { ProgressiveDisclosure, ProgressiveDisclosureGroup } from "./disclosure";
 export type {

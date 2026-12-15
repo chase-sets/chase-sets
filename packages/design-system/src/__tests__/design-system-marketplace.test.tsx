@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { act, StrictMode, useState, type ReactNode } from "react";
+import { act, StrictMode, useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as designSystem from "../index";
 import {
   ActorIdentityCue,
@@ -32,32 +32,20 @@ import {
   Inline,
   KeyValueList,
   AccountReputationSummary,
-  OrderProtectionBadge,
-  ListingCard,
-  type ListingCardProps,
-  TrustBadge,
   VerifiedAccountBadge,
   SecurePaymentCue,
   PriceBreakdown,
   OrderProtectionModule,
   FilterArea,
   FilterBar,
-  SavedSearchPrompt,
   SearchFilterPanel,
   SearchInput,
-  MarketplaceFacetChoiceGroup,
-  MarketplaceFacetRail,
-  MarketplaceFilterBottomSheet,
-  MarketplaceMobileFilterBar,
   MarketplaceCartLineItem,
   OrderIntentSummary,
   OfferCard,
-  Page,
   PaymentRecoveryPanel,
   ProductOptions,
-  SearchControlBar,
   Select,
-  Table,
   Textarea,
   TextInput,
   formatProductOptionsAriaLabel,
@@ -66,13 +54,6 @@ import {
   chaseTheme,
 } from "../index";
 import { minWidthQuery } from "../theme/tokens";
-
-const listingCardLabels = {
-  detailLinkLabel: "View details for this product",
-  saveLabel: "Save this product",
-  savedLabel: "Saved this product",
-  watchingLabel: "Watching this product",
-};
 
 describe("design system marketplace patterns", () => {
   it("does not expose deprecated design-system aliases", () => {
@@ -105,10 +86,8 @@ describe("design system marketplace patterns", () => {
 
   it("exposes the canonical commerce surface at the package root", () => {
     const canonicalCommerceExports = [
-      "TrustBadge",
       "VerifiedAccountBadge",
       "AccountReputationSummary",
-      "ListingCard",
       "MarketplaceCartLineItem",
       "SearchFilterPanel",
       "PriceBreakdown",
@@ -432,442 +411,6 @@ describe("design system marketplace patterns", () => {
     },
   );
 
-  it("renders conversion-first marketplace listing signals", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        title="2020 Pikachu VMAX"
-        imageSrc="/assets/pikachu.webp"
-        imageAlt="Pikachu VMAX card"
-        imageLoading="lazy"
-        imageDecoding="async"
-        imageWidth={420}
-        imageHeight={587}
-        price="$1,250.00"
-        priceDetail="Free insured shipping"
-        condition="PSA 10"
-        sellerName="Vaulted Collectibles"
-        sellerTrustLabel="Verified account"
-        sellerVerified
-        sellerMeta="1,248 sales"
-        fulfillment="Arrives May 9-11"
-        availability="1 available"
-        rating={4.9}
-        reviewCount="824"
-        protection="Order protected"
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    expect(markup).toContain("2020 Pikachu VMAX");
-    expect(markup).toContain("Pikachu VMAX card");
-    expect(markup).toContain('loading="lazy"');
-    expect(markup).toContain('width="420"');
-    expect(markup).toContain('height="587"');
-    expect(markup).toContain("$1,250.00");
-    expect(markup).toContain("Verified account");
-    expect(markup).toContain("Order protected");
-    expect(markup).toContain("Arrives May 9-11");
-  });
-
-  it("renders exact ListingCard prices as the sole mono tabular value", () => {
-    const { container } = render(
-      <ListingCard
-        {...listingCardLabels}
-        title="2020 Pikachu VMAX"
-        price="$1,250.00"
-        pricePresentation={{ state: "exact" }}
-        priceDetail="Free insured shipping"
-        priceExplanation="Taxes shown at checkout"
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    const value = container.querySelector("[data-listing-card-price-value]");
-    const wrapper = value?.parentElement;
-
-    expect(value?.textContent).toBe("$1,250.00");
-    expect(value?.className).toBe("font-mono tabular-nums");
-    expect(wrapper?.textContent).toBe("$1,250.00");
-    expect(wrapper?.className).toContain("font-bold");
-    expect(wrapper?.className).not.toContain("font-mono");
-    expect(wrapper?.className).not.toContain("tabular-nums");
-    expect(container.querySelector("[data-listing-card-price-prefix]")).toBeNull();
-    expect(screen.getByRole("heading", { name: "2020 Pikachu VMAX" }).className).not.toContain("font-mono");
-    expect(screen.getByText("Free insured shipping").className).not.toContain("font-mono");
-    expect(screen.getByText("Taxes shown at checkout").className).not.toContain("font-mono");
-  });
-
-  it("renders indicative ListingCard copy in inherited Sans before the mono tabular value", () => {
-    const { container } = render(
-      <ListingCard
-        {...listingCardLabels}
-        title="Pikachu"
-        price="$89.00"
-        pricePresentation={{ state: "indicative", prefix: "From" }}
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    const prefix = container.querySelector("[data-listing-card-price-prefix]");
-    const value = container.querySelector("[data-listing-card-price-value]");
-
-    expect(prefix?.textContent).toBe("From");
-    expect(prefix?.getAttribute("class")).toBeNull();
-    expect(prefix?.nextSibling?.textContent).toBe(" ");
-    expect(value?.textContent).toBe("$89.00");
-    expect(value?.className).toBe("font-mono tabular-nums");
-    expect(value?.parentElement?.textContent).toBe("From $89.00");
-  });
-
-  it("defaults ListingCard prices to exact and ignores an injected prefix on exact state", () => {
-    const { container, rerender } = render(
-      <ListingCard {...listingCardLabels} title="Pikachu" price="$89.00" primaryAction={<Button>Buy now</Button>} />,
-    );
-
-    expect(container.querySelector("[data-listing-card-price-prefix]")).toBeNull();
-    expect(container.querySelector("[data-listing-card-price-value]")?.textContent).toBe("$89.00");
-
-    rerender(
-      <ListingCard
-        {...listingCardLabels}
-        title="Pikachu"
-        price="$89.00"
-        pricePresentation={
-          { state: "exact", prefix: "Injected stray prefix" } as unknown as ListingCardProps["pricePresentation"]
-        }
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    expect(container.querySelector("[data-listing-card-price-prefix]")).toBeNull();
-    expect(container.querySelector("[data-listing-card-price-value]")?.parentElement?.textContent).toBe("$89.00");
-  });
-
-  it("suppresses both ListingCard price hooks for every missing-price representation", () => {
-    const { container, rerender } = render(
-      <ListingCard
-        {...listingCardLabels}
-        title="Pikachu"
-        price={undefined}
-        pricePresentation={{ state: "indicative", prefix: "From" }}
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    for (const price of [undefined, null, false, ""] satisfies ReactNode[]) {
-      rerender(
-        <ListingCard
-          {...listingCardLabels}
-          title="Pikachu"
-          price={price}
-          pricePresentation={{ state: "indicative", prefix: "From" }}
-          primaryAction={<Button>Buy now</Button>}
-        />,
-      );
-      expect(container.querySelector("[data-listing-card-price-prefix]")).toBeNull();
-      expect(container.querySelector("[data-listing-card-price-value]")).toBeNull();
-    }
-  });
-
-  it("requires the indicative ListingCard price prefix in the public inline union", () => {
-    type PricePresentation = NonNullable<ListingCardProps["pricePresentation"]>;
-    type IndicativePricePresentation = Extract<PricePresentation, { state: "indicative" }>;
-    type PrefixIsRequired = {} extends Pick<IndicativePricePresentation, "prefix"> ? false : true;
-
-    expectTypeOf<PrefixIsRequired>().toEqualTypeOf<true>();
-  });
-
-  it("renders listing product media without image padding or surface chrome", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        title="2020 Pikachu VMAX"
-        imageSrc="/assets/pikachu-vmax.webp"
-        imageAlt="2020 Pikachu VMAX card"
-        price="$1,250.00"
-        sellerName="Vaulted Collectibles"
-        sellerTrustLabel="Verified account"
-        fulfillment="Arrives May 9-11"
-        availability="1 available"
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    expect(markup).toContain('src="/assets/pikachu-vmax.webp"');
-    expect(markup).toContain("object-contain");
-    expect(markup).toContain("bg-transparent");
-    expect(markup).not.toContain("object-contain p-3");
-  });
-
-  it("renders listing product media from responsive image descriptors", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        title="2020 Pikachu VMAX"
-        image={{
-          src: "/assets/pikachu-160w.webp",
-          srcSet: "/assets/pikachu-160w.webp 160w, /assets/pikachu-320w.webp 320w",
-          sizes: "160px",
-          width: 160,
-          height: 224,
-        }}
-        imageAlt="2020 Pikachu VMAX card"
-        imageSlot="compact-product"
-        price="$1,250.00"
-        sellerName="Vaulted Collectibles"
-        sellerTrustLabel="Verified account"
-        fulfillment="Arrives May 9-11"
-        availability="1 available"
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    expect(markup).toContain('src="/assets/pikachu-160w.webp"');
-    expect(markup).toContain('srcSet="/assets/pikachu-160w.webp 160w, /assets/pikachu-320w.webp 320w"');
-    expect(markup).toContain('sizes="160px"');
-    expect(markup).toContain('width="160"');
-    expect(markup).toContain('height="224"');
-    expect(markup).toContain("max-w-[10rem]");
-  });
-
-  it("renders search result cards as side-by-side product-first cards without redundant market copy", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        cardLayout="search-result"
-        title="Abra 054/132"
-        subtitle="Base Set 43 Parallel Set - Reverse Foil Common"
-        badges={
-          <Inline gap={1}>
-            <Badge tone="neutral" variant="outline">
-              Reverse Foil
-            </Badge>
-          </Inline>
-        }
-        image={{
-          src: "/assets/abra-224w.webp",
-          srcSet: "/assets/abra-224w.webp 224w, /assets/abra-448w.webp 448w",
-          sizes: "(min-width: 768px) 164px, 124px",
-          width: 224,
-          height: 314,
-        }}
-        imageAlt="Abra card"
-        imageSlot="compact-product"
-        primaryAction={<Button>Sell</Button>}
-        secondaryAction={false}
-      />,
-    );
-
-    expect(markup).toContain('data-card-layout="search-result"');
-    expect(markup).toContain("grid-cols-[minmax(7.5rem,8.25rem)_minmax(0,1fr)]");
-    expect(markup).toContain("md:grid-cols-[minmax(10.5rem,12.5rem)_minmax(0,1fr)]");
-    expect(markup).toContain("max-w-[7.25rem]");
-    expect(markup).toContain("md:max-w-[10.25rem]");
-    expect(markup).toContain("Base Set 43 Parallel Set - Reverse Foil Common");
-    expect(markup).toContain("Reverse Foil");
-    expect(markup).not.toContain("line-clamp-1");
-    expect(markup).not.toContain("Market open");
-    expect(markup).not.toContain("Offers open");
-    expect(markup).not.toContain("Offer or list yours");
-    expect(markup).toContain("flex flex-wrap items-center gap-2 pt-1");
-    expect(markup).not.toContain('data-card-promotion-placement="content"');
-    expect(markup).not.toContain("Supply wanted");
-    expect(markup).not.toContain("absolute left-2 top-2");
-  });
-
-  it("keeps search-result badges out of the standard listing layout", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        title="Abra 054/132"
-        badges={
-          <Inline gap={1}>
-            <Badge tone="neutral" variant="outline">
-              Reverse Foil
-            </Badge>
-          </Inline>
-        }
-        primaryAction={<Button>Buy</Button>}
-      />,
-    );
-
-    expect(markup).not.toContain("Reverse Foil");
-  });
-
-  it("keeps the linked ListingCard surface native and action-safe", async () => {
-    const onDetailClick = vi.fn();
-    const onActionClick = vi.fn();
-    const user = userEvent.setup();
-    const { container } = render(
-      <div>
-        <ListingCard
-          {...listingCardLabels}
-          detailLinkLabel="View details for Abra — Base Set 43 Standard Set Common"
-          href="/items/abra"
-          onDetailClick={(event) => {
-            event.preventDefault();
-            onDetailClick();
-          }}
-          cardLayout="search-result"
-          title="Abra"
-          subtitle="Base Set 43 Standard Set Common"
-          imageSrc="/assets/abra-224w.webp"
-          imageAlt="Abra — Base Set 43 Standard Set Common"
-          imageSlot="compact-product"
-          primaryAction={
-            <button type="button" onClick={onActionClick}>
-              Buy
-            </button>
-          }
-          secondaryAction={<button type="button">Sell</button>}
-          compareAction={<button type="button">Compare</button>}
-        />
-        <ListingCard
-          {...listingCardLabels}
-          title="Unlinked Abra"
-          primaryAction={<button type="button">Unlinked action</button>}
-        />
-      </div>,
-    );
-
-    const detailLink = screen.getByRole("link", { name: "View details for Abra — Base Set 43 Standard Set Common" });
-    const heading = screen.getByRole("heading", { name: "Abra" });
-    const linkedArticle = detailLink.closest("article");
-    const unlinkedArticle = screen.getByRole("heading", { name: "Unlinked Abra" }).closest("article");
-    const focusRing = detailLink.nextElementSibling;
-    const actionRail = screen.getByRole("button", { name: "Buy" }).parentElement;
-
-    expect(linkedArticle).toBeTruthy();
-    expect(unlinkedArticle).toBeTruthy();
-    expect(detailLink.textContent).toBe("");
-    expect(detailLink.getAttribute("href")).toBe("/items/abra");
-    expect(detailLink.closest("h3")).toBeNull();
-    expect(detailLink.parentElement).toBe(linkedArticle);
-    expect(linkedArticle?.querySelectorAll(":scope > a")).toHaveLength(1);
-    expect(linkedArticle?.querySelector(":scope > h3 a")).toBeNull();
-    expect(heading.hasAttribute("aria-labelledby")).toBe(false);
-    expect(screen.getByRole("img", { name: "Abra — Base Set 43 Standard Set Common" })).toBeTruthy();
-    expect(detailLink.className).toBe("peer absolute inset-0 z-10");
-    expect(focusRing?.getAttribute("aria-hidden")).toBe("true");
-    expect(focusRing?.className).toContain("focus-ring");
-    expect(focusRing?.className).toContain("pointer-events-none");
-    expect(focusRing?.className).toContain("inset-1.5");
-    expect(focusRing?.className).toContain("z-40");
-    expect(focusRing?.className).toContain("rounded-tokenSm");
-    expect(detailLink.className).not.toContain("focus-ring");
-    expect(actionRail?.className).toContain("pointer-events-auto");
-    expect(actionRail?.className).toContain("relative");
-    expect(actionRail?.className).toContain("z-30");
-    expect(
-      screen.getByRole("img", { name: "Abra — Base Set 43 Standard Set Common" }).closest(".z-20")?.className,
-    ).toContain("pointer-events-none");
-    expect(heading.closest(".z-20")?.className).toContain("pointer-events-none");
-
-    for (const article of [linkedArticle, unlinkedArticle]) {
-      expect(article?.className).toContain("hover:border-[color-mix(in_srgb,var(--primary)_38%,var(--border))]");
-      expect(article?.className).toContain("focus-within:border-accent");
-    }
-    expect(linkedArticle?.className).toContain("cursor-pointer");
-    expect(unlinkedArticle?.className).not.toContain("cursor-pointer");
-    expect(unlinkedArticle?.querySelector(":scope > a")).toBeNull();
-    expect(linkedArticle?.getAttribute("role")).toBeNull();
-    expect(linkedArticle?.getAttribute("tabindex")).toBeNull();
-    expect(linkedArticle?.getAttribute("onclick")).toBeNull();
-
-    await user.tab();
-    expect(document.activeElement).toBe(detailLink);
-    await user.tab();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Buy" }));
-
-    await user.click(screen.getByRole("button", { name: "Buy" }));
-    expect(onActionClick).toHaveBeenCalledTimes(1);
-    expect(onDetailClick).not.toHaveBeenCalled();
-    fireEvent.click(actionRail!);
-    expect(onActionClick).toHaveBeenCalledTimes(1);
-    expect(onDetailClick).not.toHaveBeenCalled();
-    await user.click(detailLink);
-    expect(onDetailClick).toHaveBeenCalledTimes(1);
-    expect(container.querySelectorAll('article > a[href="/items/abra"]')).toHaveLength(1);
-  });
-
-  it("uses consumer-provided accessible action labels", () => {
-    const { rerender } = render(
-      <ListingCard {...listingCardLabels} title="Abra" watching primaryAction={<Button>Buy now</Button>} />,
-    );
-
-    expect(screen.getByRole("button", { name: "Save this product" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Watching this product" })).toBeTruthy();
-
-    rerender(<ListingCard {...listingCardLabels} title="Abra" saved primaryAction={<Button>Buy now</Button>} />);
-
-    expect(screen.getByRole("button", { name: "Saved this product" })).toBeTruthy();
-  });
-
-  it("keeps loading-only fallback images out of the product-back preview layer", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        cardLayout="search-result"
-        title="Prismatic Evolutions Booster Pack"
-        imageSrc="/assets/booster-pack.webp"
-        imageAlt="Prismatic Evolutions Booster Pack"
-        imageSlot="compact-product"
-        imageFallbackSrc="/assets/pokemon-card-back.webp"
-        imageFallbackAlt="Pokemon sealed product loading image"
-        imageFallbackMode="loading-only"
-        primaryAction={<Button>Sell</Button>}
-        secondaryAction={false}
-      />,
-    );
-
-    expect(markup).toContain("/assets/booster-pack.webp");
-    expect(markup).not.toContain("/assets/pokemon-card-back.webp");
-  });
-
-  it("keeps permanent fallback images visible as search result card-back previews", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        cardLayout="search-result"
-        title="Bayleef 002/132"
-        imageSrc="/assets/bayleef-front.webp"
-        imageAlt="Bayleef 002/132"
-        imageSlot="compact-product"
-        imageFallbackSrc="/assets/pokemon-card-back.webp"
-        imageFallbackAlt="Pokemon card back"
-        imageFallbackMode="permanent"
-        primaryAction={<Button>Sell</Button>}
-        secondaryAction={false}
-      />,
-    );
-
-    expect(markup).toContain("/assets/bayleef-front.webp");
-    expect(markup).toContain("/assets/pokemon-card-back.webp");
-    expect(markup).toContain("-translate-x-2");
-    expect(markup).toContain("opacity-75");
-    expect(markup).toContain("z-10");
-  });
-
-  it("keeps search-result media placeholders free of generic product copy", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        cardLayout="search-result"
-        title="Prismatic Evolutions Booster Pack"
-        subtitle="Sealed booster pack"
-        imageSlot="compact-product"
-        showMediaPlaceholder
-        primaryAction={<Button>Sell</Button>}
-        secondaryAction={false}
-      />,
-    );
-
-    expect(markup).toContain("Prismatic Evolutions Booster Pack");
-    expect(markup).toContain("Sealed booster pack");
-    expect(markup).not.toContain(">Product<");
-  });
-
   it("renders linked account reputation summaries", () => {
     render(
       <div>
@@ -889,51 +432,6 @@ describe("design system marketplace patterns", () => {
     expect(screen.getByText("(18)")).toBeTruthy();
     expect(screen.getByText("New")).toBeTruthy();
     expect(screen.queryByText("View feedback")).toBeNull();
-  });
-
-  it("renders account reputation once inside listing trust rows", () => {
-    render(
-      <ListingCard
-        {...listingCardLabels}
-        title="2020 Pikachu VMAX"
-        price="$1,250.00"
-        sellerName="Vaulted Collectibles"
-        sellerTrustLabel="Verified account"
-        sellerVerified
-        fulfillment="Arrives May 9-11"
-        availability="1 available"
-        rating={4.9}
-        reviewCount="824"
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    expect(screen.getByText("Vaulted Collectibles")).toBeTruthy();
-    expect(screen.getByText("Verified account")).toBeTruthy();
-    expect(screen.getAllByText("4.9")).toHaveLength(1);
-    expect(screen.getAllByText("(824)")).toHaveLength(1);
-  });
-
-  it("keeps listing cards to one dominant primary action", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        title="1999 Base Set Charizard"
-        subtitle="Base Set 4 Standard Set Rare Holo"
-        price="$428.00"
-        sellerName="Mint Table Cards"
-        sellerTrustLabel="Verified account"
-        sellerTrust={<VerifiedAccountBadge label="Verified account" />}
-        fulfillment="Ships tomorrow"
-        availability="1 available"
-        primaryAction={<Button>Buy now</Button>}
-      />,
-    );
-
-    expect(markup).toContain('data-primary-action-count="1"');
-    expect(markup).toContain("Base Set 4 Standard Set Rare Holo");
-    expect(markup).toContain("Buy now");
-    expect(markup).not.toContain("View details");
   });
 
   it("enforces one-primary-per-surface through the action-hierarchy helpers", () => {
@@ -969,35 +467,15 @@ describe("design system marketplace patterns", () => {
     expect(() => expectAtMostOnePrimary(twoPrimaries)).toThrow();
   });
 
-  it("surfaces an explicit account trust signal even when the seller is not verified", () => {
-    const markup = renderToString(
-      <ListingCard
-        {...listingCardLabels}
-        title="Raw Squirtle lot"
-        price="$18.00"
-        sellerName="New account"
-        sellerTrustLabel="Account details visible"
-        fulfillment="Pickup or shipping confirmed before checkout"
-        availability="4 available"
-        primaryAction={<Button>View details</Button>}
-      />,
-    );
-
-    expect(markup).toContain("Account details visible");
-    expect(markup).toContain("Pickup or shipping confirmed before checkout");
-  });
-
   it("renders named trust components with visible text and icons", () => {
     const markup = renderToString(
       <div>
         <VerifiedAccountBadge label="Verified account" />
-        <OrderProtectionBadge label="Order protected" />
         <SecurePaymentCue label="Secure payment" />
       </div>,
     );
 
     expect(markup).toContain("Verified account");
-    expect(markup).toContain("Order protected");
     expect(markup).toContain("Secure payment");
     expect(markup).toContain("max-w-full");
     expect(markup).toContain("break-words");
@@ -1275,31 +753,6 @@ describe("design system marketplace patterns", () => {
     expect(markup).toContain("Address needs attention");
     expect(markup).toContain("Order received");
     expect(markup).toContain('data-primary-action-count="1"');
-  });
-
-  it("renders search controls with applied filters and saved search recovery", () => {
-    const markup = renderToString(
-      <SearchControlBar
-        search={<SearchInput label="Search" hideLabel defaultValue="pikachu" />}
-        sort={<Select label="Sort" items={[{ label: "Newest", value: "newest" }]} />}
-        filters={<Select label="Language" items={[{ label: "All languages", value: "all" }]} />}
-        actions={<Button tone="secondary">Clear filters</Button>}
-        filterControlsVisibility="desktop"
-        mobileFilters={<Select label="Language (mobile)" items={[{ label: "All languages", value: "all" }]} />}
-        appliedFilters={<AppliedFilterChips filters={[{ id: "q", label: "Search: pikachu" }]} />}
-        savedSearch={
-          <SavedSearchPrompt title="Save this search" description="Get alerts." action={<Button>Save search</Button>} />
-        }
-      />,
-    );
-
-    expect(markup).toContain("Search: pikachu");
-    expect(markup).toContain("Clear filters");
-    expect(markup).toContain("min-h-[var(--control-md-height)]");
-    expect(markup).toContain("hidden lg:block");
-    expect(markup).toContain("lg:hidden");
-    expect(markup).toContain("Language (mobile)");
-    expect(markup).toContain("Save this search");
   });
 
   it("bottom-aligns filter fields in data-heavy admin filter bars", () => {
@@ -1685,7 +1138,7 @@ describe("design system marketplace patterns", () => {
   it("renders trust, seller, protection, and price modules", () => {
     const markup = renderToString(
       <div>
-        <TrustBadge>Verified account</TrustBadge>
+        <VerifiedAccountBadge label="Verified account" />
         <OrderProtectionModule items={[{ title: "Secure payment", description: "Funds are held safely." }]} />
         <PriceBreakdown lines={[{ label: "Item price", value: "$1,250.00" }]} total="$1,420.78" totalLabel="Total" />
       </div>,
@@ -1697,7 +1150,7 @@ describe("design system marketplace patterns", () => {
     expect(markup).not.toContain("No surprise costs at payment.");
   });
 
-  it("renders search filters with selected chips and saved-search recovery", () => {
+  it("renders search filters with selected chips", () => {
     render(
       <div>
         <SearchFilterPanel
@@ -1716,219 +1169,11 @@ describe("design system marketplace patterns", () => {
           filters={[{ id: "ships", label: "Ships today", onRemove: vi.fn() }]}
           removeLabel={(label) => `Remove ${String(label)}`}
         />
-        <SavedSearchPrompt
-          title="Save this search"
-          description="Get alerts when matching listings appear."
-          action={<Button>Save search</Button>}
-        />
       </div>,
     );
 
     expect(screen.getByLabelText("Search marketplace")).toBeTruthy();
     expect(screen.getByLabelText("Remove Ships today")).toBeTruthy();
     expect(screen.getAllByText("Verified accounts").length).toBeGreaterThan(1);
-    expect(screen.getByText("Save this search")).toBeTruthy();
-  });
-
-  it("renders the marketplace mobile filter bottom sheet pattern", async () => {
-    const user = userEvent.setup();
-    const onOpen = vi.fn();
-    const onSelect = vi.fn();
-
-    function MobileFilterHarness() {
-      const [open, setOpen] = useState(false);
-
-      return (
-        <div>
-          <MarketplaceMobileFilterBar
-            title="Filters"
-            summary="12 results in Pokemon TCG"
-            activeFilterCount={2}
-            activeFilterLabel="2 active"
-            openLabel="Open filters"
-            onOpen={() => {
-              onOpen();
-              setOpen(true);
-            }}
-          />
-          <MarketplaceFilterBottomSheet
-            open={open}
-            onOpenChange={setOpen}
-            title="Filters"
-            description="Refine results."
-            resultSummary="12 results in Pokemon TCG"
-            footer={<Button>Show results</Button>}
-          >
-            <MarketplaceFacetChoiceGroup
-              allLabel="Any Condition"
-              items={[
-                { id: "near-mint", label: "Near Mint", count: 7 },
-                { id: "excellent", label: "Excellent", count: 3 },
-                { id: "lightly-played", label: "Lightly Played", count: 2 },
-              ]}
-              selectedIds={["near-mint", "excellent"]}
-              selectionMode="multiple"
-              onSelect={onSelect}
-            />
-          </MarketplaceFilterBottomSheet>
-        </div>
-      );
-    }
-
-    render(<MobileFilterHarness />);
-
-    await user.click(screen.getByRole("button", { name: "Open filters" }));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-
-    expect(screen.getByRole("dialog", { name: "Filters" })).toBeTruthy();
-    expect(screen.getByText("2 active")).toBeTruthy();
-    expect(screen.getAllByText("12 results in Pokemon TCG").length).toBeGreaterThan(1);
-    expect(screen.getByRole("button", { name: "Near Mint (7)" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Excellent (3)" }).getAttribute("aria-pressed")).toBe("true");
-
-    await user.click(screen.getByRole("button", { name: "Lightly Played (2)" }));
-    expect(onSelect).toHaveBeenCalledWith("lightly-played");
-  });
-
-  it("filters searchable marketplace facet choices without hiding selected values", async () => {
-    const user = userEvent.setup();
-    const onSelect = vi.fn();
-
-    render(
-      <MarketplaceFacetChoiceGroup
-        allLabel="Any Condition"
-        items={[
-          { id: "near-mint", label: "Near Mint", count: 7 },
-          { id: "excellent", label: "Excellent", count: 3 },
-          { id: "foil", label: "Foil", count: 2 },
-        ]}
-        selectedIds={["near-mint"]}
-        selectionMode="multiple"
-        onSelect={onSelect}
-        searchable
-        searchLabel="Search Condition options"
-        searchPlaceholder="Find Condition option"
-        searchEmptyLabel="No matching Condition options"
-      />,
-    );
-
-    await user.type(screen.getByRole("searchbox", { name: "Search Condition options" }), "foil");
-
-    expect(screen.getByRole("button", { name: "Near Mint (7)" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Foil (2)" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Excellent (3)" })).toBeNull();
-
-    await user.clear(screen.getByRole("searchbox", { name: "Search Condition options" }));
-    await user.type(screen.getByRole("searchbox", { name: "Search Condition options" }), "etched");
-
-    expect(screen.getByRole("button", { name: "Near Mint (7)" })).toBeTruthy();
-    expect(screen.getByText("No matching Condition options")).toBeTruthy();
-  });
-
-  it("uses progressive disclosure for long marketplace facet choices without nested scrolling", async () => {
-    const user = userEvent.setup();
-
-    const { container } = render(
-      <MarketplaceFacetChoiceGroup
-        allLabel="Any Condition"
-        items={Array.from({ length: 9 }, (_, index) => ({
-          id: `condition-${index + 1}`,
-          label: `Condition ${index + 1}`,
-          count: 9 - index,
-        }))}
-        selectedIds={["condition-9"]}
-        selectionMode="multiple"
-        onSelect={vi.fn()}
-        searchable
-        searchLabel="Search Condition options"
-      />,
-    );
-
-    expect(screen.getByRole("button", { name: "Condition 1 (9)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Condition 6 (4)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Condition 9 (1)" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByRole("button", { name: "Condition 7 (3)" })).toBeNull();
-    expect(container.innerHTML).not.toContain("max-h-72");
-    expect(container.innerHTML).not.toContain("overflow-y-auto");
-
-    await user.click(screen.getByRole("button", { name: "Show more" }));
-
-    expect(screen.getByRole("button", { name: "Condition 7 (3)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Condition 8 (2)" })).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "Show less" }));
-
-    expect(screen.queryByRole("button", { name: "Condition 7 (3)" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Condition 9 (1)" })).toBeTruthy();
-  });
-
-  it.each([MarketplaceFacetRail, MarketplaceFacetChoiceGroup])(
-    "renders facet options without internal disclosure roots: %s",
-    (Content) => {
-      const { container } = render(
-        <Content allLabel="Any Condition" items={[{ id: "nm", label: "Near Mint", count: 2 }]} onSelect={vi.fn()} />,
-      );
-      expect(screen.getByRole("button", { name: "Near Mint (2)" })).toBeTruthy();
-      expect(container.querySelectorAll("[aria-controls], [data-accordion-item-value], h3")).toHaveLength(0);
-    },
-  );
-
-  it("filters searchable marketplace facet rails", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <MarketplaceFacetRail
-        allLabel="Any Expansion"
-        items={[
-          { id: "base", label: "Base Set", count: 9 },
-          { id: "jungle", label: "Jungle", count: 4 },
-          { id: "fossil", label: "Fossil", count: 3 },
-        ]}
-        onSelect={vi.fn()}
-        searchable
-        searchLabel="Search Expansion options"
-      />,
-    );
-
-    await user.type(screen.getByRole("searchbox", { name: "Search Expansion options" }), "fossil");
-
-    expect(screen.getByRole("button", { name: "Fossil (3)" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Jungle (4)" })).toBeNull();
-  });
-
-  it("uses progressive disclosure for long marketplace facet rails without nested scrolling", async () => {
-    const user = userEvent.setup();
-
-    const { container } = render(
-      <MarketplaceFacetRail
-        allLabel="Any Expansion"
-        items={Array.from({ length: 9 }, (_, index) => ({
-          id: `set-${index + 1}`,
-          label: `Set ${index + 1}`,
-          count: 9 - index,
-        }))}
-        selectedId="set-9"
-        onSelect={vi.fn()}
-        searchable
-        searchLabel="Search Expansion options"
-      />,
-    );
-
-    expect(screen.getByRole("button", { name: "Set 1 (9)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Set 6 (4)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Set 9 (1)" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByRole("button", { name: "Set 7 (3)" })).toBeNull();
-    expect(container.innerHTML).not.toContain("max-h-72");
-    expect(container.innerHTML).not.toContain("overflow-y-auto");
-
-    await user.click(screen.getByRole("button", { name: "Show more" }));
-
-    expect(screen.getByRole("button", { name: "Set 7 (3)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Set 8 (2)" })).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "Show less" }));
-
-    expect(screen.queryByRole("button", { name: "Set 7 (3)" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Set 9 (1)" })).toBeTruthy();
   });
 });
