@@ -3,8 +3,7 @@ import type { CatalogServices } from "../../../support/authoring-support/service
 import type { ComponentId } from "../../../ids";
 import { sendSeedCommand as sendRawSeedCommand } from "../../../support/seed-support/context";
 import { loadSeedAggregateState } from "../../../support/seed-support/aggregate-state";
-import { cardDimensionRules } from "../../../support/seed-support/card-dimension-rules";
-import type { DimensionIds } from "../../dimensions/api/seed";
+import { cardDimensionRules, type DimensionIds } from "../../dimensions/api/seed";
 import type { FieldIds } from "../../fields/api/seed";
 import { localizedTextMapFromEnglish } from "@chase-sets/localization";
 import {
