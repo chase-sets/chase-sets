@@ -91,6 +91,31 @@ export function createEbayConnectionRoutes(service: EbayConnectionServices, setu
       return safeError(error);
     }
   });
+  app.get("/connections/:id/listing-matches", async (c) => {
+    if (!c.get("actor").permissions.includes("channels.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!setup) throw new EbayConnectionError("unavailable");
+      return c.json(
+        await setup.listingMatches({ accountId: c.get("actor").accountId, connectionId: c.req.param("id") }),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.post("/connections/:id/listing-matches", async (c) => {
+    try {
+      if (!setup) throw new EbayConnectionError("unavailable");
+      return c.json(
+        await setup.listingMatches(
+          { accountId: c.get("actor").accountId, connectionId: c.req.param("id") },
+          { value: await c.req.json(), context: c.get("context") },
+        ),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
   app.get("/connections/:id/setup", async (c) => {
     try {
       if (!setup) throw new EbayConnectionError("unavailable");

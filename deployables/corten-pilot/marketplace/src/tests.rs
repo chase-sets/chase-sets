@@ -23454,6 +23454,36 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
 /// generation the connection holds activates it; any other is a `generation-conflict`.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
+    if rest == "connections/conn_active/listing-matches" {
+        if body.contains("stale") {
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
+        }
+        if body.contains("incomplete") || body.contains("read-only") {
+            let code = if body.contains("read-only") { "read-only" } else { "incomplete" };
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":code}}))).into_response());
+        }
+        let managed = body.contains("manage");
+        let chosen = body.contains("choice-b") || managed;
+        let options = if chosen {
+            json!([])
+        } else {
+            json!([
+                {"key":"choice-a","title":"Pikachu · Base Set","subtitle":"Near mint · Binder","priceUsd":"12.00","quantity":1},
+                {"key":"choice-b","title":"Pikachu · Base Set","subtitle":"Near mint · Display case","priceUsd":"14.00","quantity":1}
+            ])
+        };
+        return Some(Json(json!({
+            "found":4, "needsAccess":false, "linked":if chosen {2} else {1}, "pending":if managed {0} else if chosen {2} else {1},
+            "proof":"snapshot","quantityChanges":0,"priceChanges":1,"unknown":if chosen {0} else {1},"held":!chosen,
+            "canReview":!chosen,"needsReview":if chosen {0} else {1}, "untouched":2,
+            "rows":[
+                {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options,"leaveKey":if chosen {None} else {Some("skip-pikachu")}},
+                {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
+                {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]},
+                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"choices":[]}
+            ]
+        })).into_response());
+    }
     let refused = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "stale-authorization" } }))).into_response();
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/setup")) {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
@@ -24054,6 +24084,56 @@ async fn ebays_return_commits_consent_or_says_it_was_declined_or_failed() {
         let (_, headers, _) = pilot.send(get(&format!("/channels/ebay/declined?{refused}"), Some("channeler"))).await;
         assert_eq!(headers[header::LOCATION], failed, "{refused}");
     }
+}
+
+#[tokio::test]
+async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scripts() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/listings";
+    let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
+    assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert!(
+        html.contains(r#"<option value="">Decide later</option>"#)
+            && html.contains(r#"<option value="skip-pikachu">Leave unmatched</option>"#),
+        "{html}"
+    );
+    assert!(!html.contains(r#"value="yes" checked"#));
+    assert!(
+        html.contains("Manage 1 matched listing with Chase Sets")
+            && html.contains("Price changes: 1")
+            && html.contains("Quantity changes: 0"),
+        "{html}"
+    );
+    assert!(html.contains("Couldn’t identify") && html.contains("These aren’t in Chase Sets"), "{html}");
+    assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
+    let (status, headers, saved) = pilot
+        .send(post(path, "channeler", "intent=review&proof=snapshot&choices=choice-b&choices=&confirm_unknown=yes", true))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(headers.contains_key("corten-patch") && !saved.contains("Confirm matches"), "{saved}");
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.body.contains(r#""choices":["choice-b"]"#)
+        && c.body.contains(r#""intent":"review""#)
+        && c.body.contains(r#""confirmUnknown":true"#)));
+    assert!(saved.contains("Manage 2 matched listings with Chase Sets"), "{saved}");
+    let (status, _, managed) = pilot.send(post(path, "channeler", "intent=manage&proof=snapshot", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!managed.contains("Ready to manage"));
+    for (proof, message) in [("incomplete", "couldn’t check every eBay listing"), ("read-only", "connection is read-only")] {
+        let (status, _, html) = pilot.send(post(path, "channeler", &format!("intent=review&proof={proof}"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(html.contains(message), "{html}");
+    }
+    let (status, _, refused) = pilot.send(post(path, "channeler", "intent=review&proof=stale", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused.contains("connection changed")
+            && refused.contains("Check listings again")
+            && !refused.contains("Confirm matches")
+    );
+    let (status, _, _) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
