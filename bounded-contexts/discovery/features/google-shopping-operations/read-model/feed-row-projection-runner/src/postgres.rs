@@ -2,6 +2,7 @@ use crate::{REPLAY, envelope::plan};
 use chase_sets_discovery_google_shopping_feed_row_projection::apply::{
     self, BUDGET, Cursor, Reply, Transaction,
 };
+use chase_sets_discovery_google_shopping_feed_row_projection::row::RowError;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, Receipt, Recovered,
     Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
@@ -136,7 +137,13 @@ async fn drive(
     let worker = tokio::task::spawn_blocking(move || {
         work(&mut Port(tx, allowance)).map_err(|e| match e {
             apply::Error::Port(error) => error,
-            // A malformed fact row or a row the incumbent's builder throws on.
+            // Where the incumbent may apply what the port refuses, stall the
+            // group (as a top-level JSONB decode refusal does) rather than
+            // quarantine a stream the incumbent would keep; handback is the exit.
+            apply::Error::Row(RowError::AssetOrder | RowError::ImageHost) => Error::State,
+            // A malformed fact row, or a row the incumbent's builder throws on.
+            // A double-encoded JSONB string is mostly a `JSON.parse` failure,
+            // which the incumbent quarantines too (see the README).
             apply::Error::InvalidRow | apply::Error::Row(_) => Error::Handler,
         })
     });

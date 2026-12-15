@@ -462,12 +462,35 @@ it.skipIf(!config)(
         expect(await bigRows(native)).toBe(501);
         console.info("b: a 501-listing cascade in two native passes lands on the incumbent's rows");
 
+        // A smaller cascade ahead of the big one in one pass leaves less than a
+        // full budget, so the big event's first chunk stays whole and pending.
+        const small = await item("item_a", "metadata-revised");
+        const queued = await item("item_big", "metadata-revised");
+        expect(await probe({})).toBe("applied " + small.position + " 2");
+        expect(await cursors(native)).toEqual([
+          { projection_key: key, event_id: queued.eventId, cascade_ordinal: 0, cursor_id: null, completed: false },
+        ]);
+        expect(
+          (await native.query("SELECT status FROM event_subscription_applications WHERE event_id=$1", [queued.eventId]))
+            .rows,
+        ).toEqual([{ status: "started" }]);
+        expect(await probe({})).toBe("applied " + small.position + " 500");
+        expect(await probe({})).toBe("applied " + queued.position + " 1");
+        expect(await cursors(native)).toEqual([]);
+        await ts();
+        await parity();
+        console.info("b: a cascade that does not fit the rest of a pass waits whole for the next");
+
         // Hand the lease to the incumbent part-way through a native cascade on
         // the native target: it re-applies the whole event (its upserts and
         // request merges are idempotent) and completes the claim.
         const handed = await item("item_big", "metadata-revised");
         const handedPartial = await probe({});
-        expect(handedPartial).toBe("applied " + fan.position + " 500");
+        expect(handedPartial).toBe("applied " + queued.position + " 500");
+        // Corrupt a row the native pass already refreshed: only a whole re-apply restores it.
+        await native.query(
+          "UPDATE discovery_google_shopping_feed_rows SET payload_hash='corrupt',payload='{}'::jsonb WHERE listing_id='big-001'",
+        );
         const before = await token(control);
         const handback = await ts(native, control, "feed-incumbent");
         expect(handback.processed).toBe(1);
@@ -488,6 +511,14 @@ it.skipIf(!config)(
         // A lost recovery marker makes the native step reset and replay the
         // group into the incumbent's rows, then settle revision 1.
         const settled = { rows: await feedRows(native), requests: await requests(native) };
+        // Remove rows and requests so that only a real replay can restore them.
+        await native.query(
+          "DELETE FROM discovery_google_shopping_feed_rows WHERE listing_id IN ('lst_a1','big-002','big-501')",
+        );
+        await native.query(
+          "DELETE FROM discovery_google_shopping_incremental_sync_requests WHERE listing_id IN ('lst_a2','big-003')",
+        );
+        expect((await feedRows(native)).length).toBe(settled.rows.length - 3);
         await native.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         const steps: string[] = [];
         for (let i = 0; i < 12 && !["completed", "current", "recovery refused"].includes(steps.at(-1) ?? ""); i++)
@@ -499,7 +530,7 @@ it.skipIf(!config)(
         expect(await checkpoint(native)).toMatchObject({ pos: String(head), marker: String(head) });
         expect(await probe({ checkpoint: head, processed: 0 })).toBe("matched");
         // Reset, replay to the head in bounded steps, then settle revision 1.
-        expect(steps).toEqual(["reset", "replayed", "replayed", "replayed", "replayed", "completed"]);
+        expect(steps).toEqual(["reset", ...Array<string>(6).fill("replayed"), "completed"]);
 
         // Marketplace indexing off, as the worker's setting decides for both.
         vi.stubEnv("CHASE_SETS_MARKETPLACE_INDEXING", " Off ");
@@ -538,5 +569,5 @@ it.skipIf(!config)(
       await closeMultiContextTestPools(pools);
     }
   },
-  300_000,
+  600_000,
 );

@@ -26,14 +26,23 @@ the group lease. `retry_fenced` is the operator retry of one blocked stream.
 - **Handback.** If the lease moves to the incumbent part-way through a native
   cascade, the incumbent re-applies the whole event. Its row upserts and sync
   request merges are idempotent, so the result matches, and it completes the
-  claim. A cascade progress row left for a completed event is harmless, and a
-  reset deletes such rows.
+  claim and clears the native cascade cursor.
 - **Limits.** 5-second statements, 8-second idle transactions and a 40-second
   pass, as the other native Discovery runners use, not the incumbent's.
 - **Decoding.** The runner decodes the facts columns as node-postgres returns
-  them: text, parsed JSONB and int4. A JSONB number beyond the double range, a
-  lone surrogate escape or nesting past 128 levels is a refusal, not a value.
-  The backend's own decode, ordering and URL differences are in its README.
+  them: text, parsed JSONB and int4. A JSONB number beyond the double range or
+  nesting past 128 levels is a refusal, not a value. The backend's own decode,
+  ordering and URL differences are in its README.
+- **Refusals stall or quarantine.** Where the incumbent may apply what this
+  port refuses (those top-level JSONB limits, an inconsistent asset order, an
+  IDNA host), the pass fails transiently and the group stalls on that event
+  until it is handed back, instead of blocking a stream the incumbent would
+  keep. A malformed fact row, a shape the incumbent's builder throws on, or a
+  double-encoded JSONB string that does not parse quarantines the stream, as
+  the incumbent does. A double-encoded string that `JSON.parse` accepts but
+  `serde_json` does not (a lone surrogate, deep nesting, an out-of-range
+  number) falls in that last group, so it quarantines where the incumbent
+  applies.
 
 ## Evidence boundary
 
