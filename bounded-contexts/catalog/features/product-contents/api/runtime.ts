@@ -19,7 +19,10 @@ import {
   normalizeLocalizedTextMap,
   type LocalizedTextMap,
 } from "../../../support/runtime-support/common";
-import type { CatalogItemId } from "../../../ids";
+import type { CatalogItemId, SelectedOptionEntry } from "../../../ids";
+import { parseBlueprint, parseOptionApplicability } from "../../../support/request-support/product-selection";
+import { resolveProduct, type SelectedOptionApplicability } from "../../../support/runtime-support/versioning";
+import { listSelectedOptionApplicability } from "../../dimensions/read-model/queries";
 import {
   listProductContentInclusionPolicies,
   listProductContentsForContainer,
@@ -115,18 +118,6 @@ type CatalogProductRow = Readonly<{
   dimension_rules: unknown;
   canonical_dimension_order: unknown;
 }>;
-
-type ProductSchema = Readonly<{
-  canonicalDimensionOrder?: readonly string[];
-  dimensions?: readonly Readonly<{
-    dimensionId?: string;
-    required?: boolean;
-    allowedOptions?: readonly Readonly<{ optionId?: string }>[] | null;
-    allowedOptionIds?: readonly string[] | null;
-  }>[];
-}>;
-
-type ProductDimension = NonNullable<ProductSchema["dimensions"]>[number];
 
 export type ProductContentServices = Readonly<{
   upsertContentType: (contentType: ProductContentTypeInput) => Promise<void>;
@@ -405,7 +396,18 @@ async function buildResolvedFact(
   assert(containerItem.status !== "removed", "Product Contents container cannot be a removed draft.");
 
   const containerSelectedOptions = normalizeOptionalSelectedOptions(input.containerSelectedOptions);
-  const containerProductId = deriveProductId(containerItem, containerSelectedOptions);
+  const preparedLines = input.lines.map((line) => ({
+    line,
+    containedSelectedOptions: normalizeOptionalSelectedOptions(line.containedSelectedOptions),
+  }));
+  const optionApplicability = parseOptionApplicability(
+    await listSelectedOptionApplicability(db, [
+      ...(containerSelectedOptions ?? []),
+      ...preparedLines.flatMap(({ containedSelectedOptions }) => containedSelectedOptions ?? []),
+    ]),
+  );
+  assert(optionApplicability !== null, "Invalid Product Contents option applicability.");
+  const containerProductId = deriveProductId(containerItem, containerSelectedOptions, optionApplicability);
   const contentTypesById = new Map(
     (await listProductContentTypes(db))
       .filter((type) => type.status === "active")
@@ -419,9 +421,10 @@ async function buildResolvedFact(
 
   const resolvedAt = new Date().toISOString();
   const lines = await Promise.all(
-    input.lines.map(async (line) =>
+    preparedLines.map((prepared) =>
       buildLineSnapshot(db, {
-        line,
+        ...prepared,
+        optionApplicability,
         containerCatalogItemId,
         containerSelectedOptions,
         containerProductId,
@@ -459,6 +462,8 @@ async function buildLineSnapshot(
   db: PgQueryable,
   input: Readonly<{
     line: ProductContentLineInput;
+    containedSelectedOptions: readonly ProductContentSelectedOption[] | null;
+    optionApplicability: readonly SelectedOptionApplicability[];
     containerCatalogItemId: string;
     containerSelectedOptions: readonly ProductContentSelectedOption[] | null;
     containerProductId: string | null;
@@ -477,7 +482,7 @@ async function buildLineSnapshot(
   );
   const quantity = normalizeQuantity(input.line.quantity);
   const containedCatalogItemId = normalizeNullableId(input.line.containedCatalogItemId);
-  const containedSelectedOptions = normalizeOptionalSelectedOptions(input.line.containedSelectedOptions);
+  const { containedSelectedOptions } = input;
   const provenance = normalizeProvenance(input.line.provenance);
 
   let containedProductId: string | null = null;
@@ -485,7 +490,7 @@ async function buildLineSnapshot(
   if (containedCatalogItemId) {
     const containedItem = await loadCatalogProductRow(db, containedCatalogItemId);
     assert(containedItem !== null, "Product Content Line contained Catalog Item was not found.");
-    containedProductId = deriveProductId(containedItem, containedSelectedOptions);
+    containedProductId = deriveProductId(containedItem, containedSelectedOptions, input.optionApplicability);
     targetLifecycleStatus = containedItem.status;
   }
 
@@ -758,59 +763,38 @@ async function loadCatalogProductRow(db: PgQueryable, catalogItemId: string): Pr
 function deriveProductId(
   item: CatalogProductRow,
   selectedOptions: readonly ProductContentSelectedOption[] | null,
+  optionApplicability: readonly SelectedOptionApplicability[],
 ): string | null {
-  if (selectedOptions === null) {
-    return null;
-  }
-  const schema = productSchemaFromCatalogProduct(item);
-  const dimensions = (schema.dimensions ?? []).map((dimension) => ({
-    dimensionId: String(dimension.dimensionId ?? ""),
-    required: Boolean(dimension.required),
-    optionIds: [
-      ...(dimension.allowedOptions ?? []).map((option) => String(option.optionId ?? "")),
-      ...(dimension.allowedOptionIds ?? []).map(String),
-    ].filter((optionId) => optionId.length > 0),
-  }));
-  const order = (schema.canonicalDimensionOrder ?? dimensions.map((dimension) => dimension.dimensionId))
-    .map(String)
-    .filter((dimensionId) => dimensionId.length > 0);
-  const selectedByDimension = new Map(selectedOptions.map((entry) => [entry.dimensionId, entry.optionId]));
-
-  for (const selected of selectedOptions) {
-    const dimension = dimensions.find((candidate) => candidate.dimensionId === selected.dimensionId);
-    assert(dimension !== undefined, "Selected option dimension is not part of the Catalog Item product schema.");
-    assert(dimension.optionIds.includes(selected.optionId), "Selected option is not allowed for the Catalog Item.");
-  }
-  for (const dimension of dimensions) {
+  // Omission means every variant. An explicit empty selection is one exact Product.
+  if (selectedOptions === null) return null;
+  assert(Array.isArray(item.dimension_rules), "Invalid Product Contents dimension rules.");
+  const rules = item.dimension_rules.map((rule: unknown) => {
+    // Older content blueprints store named options instead of their IDs.
+    if (!rule || typeof rule !== "object" || !("allowedOptions" in rule) || !Array.isArray(rule.allowedOptions)) {
+      return rule;
+    }
+    const ids = "allowedOptionIds" in rule && Array.isArray(rule.allowedOptionIds) ? rule.allowedOptionIds : [];
+    return {
+      required: false,
+      ...rule,
+      allowedOptionIds: [...ids, ...rule.allowedOptions.map((option) => option?.optionId)],
+    };
+  });
+  const blueprint = parseBlueprint(rules, item.canonical_dimension_order);
+  assert(blueprint !== null, "Invalid Product Contents blueprint.");
+  // Contents require an explicit option allowlist, even on an open-ended dimension.
+  for (const rule of blueprint.dimensionRules) {
     assert(
-      !dimension.required || selectedByDimension.has(dimension.dimensionId),
-      "Required selected option is missing.",
+      rule.allowedOptionIds.length > 0 || !selectedOptions.some((entry) => entry.dimensionId === rule.dimensionId),
+      "Selected option is not allowed for the Catalog Item.",
     );
   }
-
-  if (order.length === 0) {
-    assert(selectedOptions.length === 0, "Catalog Item without dimensions cannot accept selected options.");
-    return `${item.catalog_item_id}::`;
-  }
-
-  return `${item.catalog_item_id}::${order
-    .map((dimensionId) => `${dimensionId}:${selectedByDimension.get(dimensionId) ?? "-"}`)
-    .join("|")}`;
-}
-
-function productSchemaFromCatalogProduct(item: CatalogProductRow): ProductSchema {
-  return {
-    canonicalDimensionOrder: Array.isArray(item.canonical_dimension_order)
-      ? item.canonical_dimension_order.map(String)
-      : [],
-    dimensions: Array.isArray(item.dimension_rules)
-      ? item.dimension_rules.map((dimension) =>
-          typeof dimension === "object" && dimension !== null
-            ? (dimension as ProductDimension)
-            : ({} as ProductDimension),
-        )
-      : [],
-  };
+  return resolveProduct({
+    catalogItemId: item.catalog_item_id as CatalogItemId,
+    blueprint,
+    selectedOptions: selectedOptions as readonly SelectedOptionEntry[],
+    optionApplicability,
+  }).productId;
 }
 
 function assertNoSelfLink(line: ProductContentLineSnapshot): void {
