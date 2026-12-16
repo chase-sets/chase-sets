@@ -23,9 +23,13 @@ refers to this crate.
   stored row can differ.
 - A stall records a transient application failure for the refused fact in
   the ledger; the incumbent's read-time refusal records nothing. Both stall
-  the group and a handback applies the fact. A payload member that is an array, which node-postgres
-  would bind as a PostgreSQL array literal, also stalls the group until an
-  operator hands it back to the incumbent.
+  the group and a handback applies the fact.
+- A payload member that is an array, which node-postgres would bind as a
+  PostgreSQL array literal, stalls the group until an operator hands it back
+  to the incumbent.
+- A `setAt` without a zone is parsed in the session's `TimeZone`. Neither
+  client sets one, so the native and incumbent roles must share the server
+  default for their rows to agree.
 
 ## Parity tests
 

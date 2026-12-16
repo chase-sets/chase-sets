@@ -135,8 +135,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   );
   // A pass upserts; only a reset (not ported) would truncate the table.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON inventory_channel_stock_allocations TO allocation_target_writer;
-        GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO allocation_target_writer;
-        GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO allocation_target_writer`);
+        GRANT SELECT,INSERT,UPDATE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams TO allocation_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON event_projection_cascade_progress TO allocation_target_writer;
+        GRANT SELECT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO allocation_target_writer`);
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO allocation_lease_writer",
   );
@@ -152,6 +153,9 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   expect(sets).toHaveLength(1);
   const set = sets[0]!;
   expect(Object.keys(set.handlers)).toEqual([eventType]);
+  // The worker's local subscription defaults the prefix to the context's own.
+  expect(set.eventTypes).toEqual([eventType]);
+  expect(set.streamPrefixes).toBeUndefined();
   const runner = createSubscriptionRunner("inventory", target, source, {
     subscriptionName: "inventory." + identity,
     handlerKind: "projection",
@@ -160,8 +164,8 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     subscriptionVersion: 1,
     handlers: set.handlers,
     inlineApply: false,
-    eventTypes: set.eventTypes ?? [eventType],
-    streamPrefixes: set.streamPrefixes ?? ["inventory."],
+    eventTypes: set.eventTypes,
+    streamPrefixes: ["inventory."],
     errorPolicy: set.errorPolicy,
     batchSize: set.batchSize,
     checkpointBatchSize: set.checkpointBatchSize,
@@ -427,6 +431,7 @@ it.skipIf(!config)(
             { global_position: String(at), status: "transient" },
           ]);
           expect((await quarantineDetail(native)).blocked).toEqual([]);
+          expect((await allocations(native)).map((r) => r.inventory_item_id)).not.toContain("inv_c");
           note("c-incumbent", String((await ts(native, control, "allocation-incumbent")).processed));
           note("c-resume", await probe());
           await ts();
