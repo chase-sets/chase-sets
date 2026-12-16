@@ -389,10 +389,65 @@ async function inspectCart(page, js, theme) {
   await expect(lower).toBeVisible();
 }
 
+async function deliveredCart(page, js, theme) {
+  await page.context().addCookies([{ name: "chase_sets_session", value: "delivered", url: origin }]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const reads = [];
+  const count = (req) => {
+    if (new URL(req.url()).pathname === "/account/cart/delivered") reads.push(req.method());
+  };
+  page.on("request", count);
+  await visit(page, "/account/cart");
+  const summary = page.locator(".cart-item__summary");
+  const compare = page.getByRole("link", { name: "Compare delivered costs" });
+  if (!js) {
+    assert.deepEqual(reads, []);
+    await expect(compare).toBeVisible();
+    await compare.click();
+  }
+  const costs = summary.getByRole("table");
+  await expect(costs).toBeVisible();
+  const totals = costs.getByRole("row", { name: /Delivered total/ }).getByRole("cell");
+  await expect(totals).toHaveText(["$463.99Estimated", "$457.87Estimated"]);
+  await expect(costs.getByRole("row", { name: /Shipping/ })).toContainText("$8.37");
+  await expect(summary).toContainText("Save an estimated $6.12 delivered");
+  await expect(summary).not.toContainText("$10.99");
+  await expect(summary.locator('form:has(input[value="accepted"]) input[name="snapshot"]')).toHaveValue("cr_accepted");
+  await expect(summary.locator('form:has(input[value="declined"]) input[name="snapshot"]')).toHaveValue("cr_declined");
+  const change = summary.getByRole("button", { name: "Switch seller" });
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+    await change.evaluate((button) => button.scrollIntoView({ block: "center", behavior: "instant" }));
+    assert(
+      await change.evaluate((button) => {
+        const r = button.getBoundingClientRect();
+        return r.height >= 44 && button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }),
+      "seller switch is reachable at " + width,
+    );
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (js && width !== 320) {
+      await capture(page, width === 390 ? "cart-delivered" : "cart-delivered-wide", theme);
+      await auditPanel(page, page.locator("main"), "Delivered comparison " + width, theme);
+    }
+  }
+  assert.deepEqual(reads, ["GET"]);
+  page.off("request", count);
+  if (!js) {
+    await page.goBack();
+    await expect(compare).toBeVisible();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
 async function mixedCart(page, js, theme) {
   await page.context().addCookies([{ name: "chase_sets_session", value: "collector", url: origin }]);
   await visit(page, "/account/cart");
   const plush = page.locator('[data-cart-line="cli_luna"]');
+  if (js) {
+    await expect(page.getByText(/Add a shipping address at checkout/)).toBeVisible();
+    await expect(page.locator(".cart-item__quote")).not.toContainText("$0.00");
+  }
   const box = page.locator('[data-cart-line="cli_tides"]');
   await expect(plush).toContainText("Luna plush");
   await expect(plush).toContainText("Midnight");
@@ -964,6 +1019,7 @@ try {
     await chooseCheckout(page, "accepted");
     await visit(page, "/account/cart");
     await chooseCheckout(page, "declined");
+    await deliveredCart(page, js, theme);
     await mixedCart(page, js, theme);
     // A different fixture owns the address-aware checkout quote. Never submit a payment.
     await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);

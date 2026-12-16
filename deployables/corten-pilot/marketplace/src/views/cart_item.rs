@@ -16,9 +16,12 @@ use platform::{
 
 use super::{DEFAULT_PRODUCT_IMAGE, marketplace, on_marketplace, srcset_on_marketplace};
 use crate::{
-    api::{Snapshot, segment},
+    api::{DeliveredQuote, QuoteFigure, Snapshot, segment},
     app::url,
-    cart::{AttemptNotice, CheckoutInput, Line, LineInput, Price, QUANTITY, Reason, Seller, Write},
+    cart::{
+        AttemptNotice, CartScreen, CheckoutInput, Comparison as CartComparison, Delivery, Line, LineInput, Price, QUANTITY,
+        Reason, Seller, Write,
+    },
     cart_attempt::State,
     text::{CartMsg, Pilot},
 };
@@ -109,9 +112,137 @@ pub fn CartReview<C: Render>(children: C) -> impl Render {
     html! { <div class={(KitStack { gap: Gap::App }, gap_4(), Review)}>{children}</div> }
 }
 
+#[derive(Id)]
+struct OrderSummaryId;
+
 #[component(css = CartItem)]
-pub fn OrderSummary<C: Render>(children: C) -> impl Render {
-    html! { <div class={Summary}>{children}</div> }
+pub fn ChangedSummary(t: CartMsg) -> impl Patch {
+    html! {
+        <div id={OrderSummaryId} class={Summary}>
+            <p class={Muted} role="status">{t.page_delivery_changed()}</p>
+            <a class={Button} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_compare()}</a>
+        </div>
+    }
+}
+
+#[component(css = CartItem)]
+pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen) -> impl Patch {
+    let readiness = screen.readiness.as_ref();
+    let subtotal = readiness.and_then(|r| r.estimated_subtotal.as_ref());
+    let checkout = readiness.map(|r| &r.declined).filter(|s| s.status == "ready");
+    let quote = match &screen.delivery {
+        Delivery::Quoted(q) => Some(q.as_ref()),
+        _ => None,
+    };
+    let delivered = quote.filter(|q| q.current.complete()).map(|q| &q.current.delivered_total);
+    let total = match (delivered.and_then(QuoteFigure::amount), subtotal) {
+        (Some(amount), _) => money(t, amount, "USD"),
+        (_, Some(m)) => money(t, &m.amount, &m.currency),
+        _ => MoneyDisplay::Fallback(t.page_priced_at_checkout().to_owned()),
+    };
+    html! {
+        <div id={OrderSummaryId} class={Summary}>
+            if let Some(q) = quote {
+                <CostComparison t={t} quote={q} screen={screen} />
+            } else {
+                <CartTotals t={t} items={screen.item_count()} total={&total} known={subtotal.is_some()} />
+            }
+            if let (Delivery::Deferred, Some(r)) = (&screen.delivery, readiness) {
+                <p class={Finding} role="status">{t.page_delivery_finding()}</p>
+                <p class={Unavailable} role="status">{t.page_delivery_unknown()}</p>
+                <a class={(Button, Compare)} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_compare()}</a>
+                {ReadAgain::now(url::DeliveredCart { comparison: CartComparison {
+                    snapshot: Some(r.loaded.snapshot_id.clone()), revision: Some(r.loaded.source_revision.clone()),
+                } })}
+            } else if matches!(screen.delivery, Delivery::Failed) {
+                <p class={Muted} role="status">{t.page_delivery_unknown()}</p>
+                <a class={Button} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_update()}</a>
+            }
+            <CheckoutBar
+                t={t}
+                total={&total}
+                delivered={delivered}
+                review={readiness.is_some() && !screen.ready()}
+                primary={html! {
+                    if let Some(snapshot) = checkout {
+                        <CheckoutForm snapshot={snapshot} label={t.page_check_out()} primary quoted={quote.is_some()} />
+                    } else {
+                        <CheckoutLink href={&url::CheckoutStart.href()} label={t.page_resolve_fulfillment()} primary />
+                    }
+                }}
+            />
+        </div>
+    }
+}
+
+#[component(css = CartItem)]
+fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScreen) -> impl Render {
+    let current = &quote.current;
+    let alternative = quote.alternative.as_ref();
+    let rows = [
+        (t.page_delivery_items(), &current.items, alternative.map(|a| &a.items)),
+        (t.page_delivery_shipping(), &current.shipping, alternative.map(|a| &a.shipping)),
+        (t.page_delivery_tax(), &current.tax, alternative.map(|a| &a.tax)),
+        (t.page_delivery_fees(), &current.fees, alternative.map(|a| &a.fees)),
+        (t.page_delivery_total(), &current.delivered_total, alternative.map(|a| &a.delivered_total)),
+    ];
+    let switch = screen.readiness.as_ref().and_then(|r| r.accepted.as_ref());
+    html! {
+        <section class={Quote} aria-label={t.page_delivery_compare()} aria-live="polite">
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col">{t.page_items()} " · " <span data-items>{screen.item_count()}</span></th>
+                        <th scope="col">{t.page_delivery_current()}</th>
+                        if alternative.is_some() { <th scope="col">{t.page_delivery_alternative()}</th> }
+                    </tr>
+                </thead>
+                <tbody>
+                    for (index, (label, value, other)) in rows.into_iter().enumerate() {
+                        <tr>
+                            <th scope="row">{label}</th>
+                            <Figure t={t} figure={value} subtotal={index == 0} />
+                            if let Some(other) = other { <Figure t={t} figure={other} subtotal={false} /> }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            if quote.destination == "first-saved" {
+                <p class={Muted}>{t.page_delivery_basis()}</p>
+            }
+            if current.unavailable_reason.as_deref() == Some("destination-required") {
+                <p class={Muted}>{t.page_delivery_address()}</p>
+            } else if !current.complete() || quote.comparison == "unavailable" {
+                <p class={Muted}>{t.page_delivery_unknown()}</p>
+            }
+            if let (Some(snapshot), Some(savings)) = (switch, quote.savings.amount()) {
+                <div class={Switch}>
+                    <strong>{t.page_delivery_lower(money(t, savings, &quote.currency).text())}</strong>
+                    if let Some(seller) = screen.offered().and_then(|s| s.seller_display_name.as_deref()) {
+                        <span>{seller}</span>
+                    }
+                    <CheckoutForm snapshot={snapshot} label={t.page_delivery_switch()} primary={false} quoted />
+                </div>
+            }
+            <a class={RefreshQuote} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_update()}</a>
+        </section>
+    }
+}
+
+#[component(css = CartItem)]
+fn Figure<'a>(t: CartMsg, figure: &'a QuoteFigure, subtotal: bool) -> impl Render {
+    html! {
+        <td>
+            if let Some(amount) = figure.amount() {
+                <span data-total={subtotal}>{money(t, amount, "USD")}</span>
+                <small>
+                    {if matches!(figure, QuoteFigure::Exact(_)) { t.page_delivery_exact() } else { t.page_delivery_estimate() }}
+                </small>
+            } else {
+                <small>{t.page_delivery_unavailable()}</small>
+            }
+        </td>
+    }
 }
 
 /// The cart's lines, one card each.
@@ -368,7 +499,7 @@ pub fn SavingsOffer<'a>(
             }
             <p class={Muted}>{description}</p>
             if let Some(snapshot) = snapshot {
-                <CheckoutForm snapshot={snapshot} label={t.page_use_lower_fulfillment()} primary={false} />
+                <CheckoutForm snapshot={snapshot} label={t.page_use_lower_fulfillment()} primary={false} quoted={false} />
             }
         </div>
     }
@@ -421,14 +552,27 @@ pub fn CartTotals<'a>(t: CartMsg, items: u64, total: &'a MoneyDisplay, known: bo
 
 /// The checkout bar (`StickyCtaBar`): the total, what checkout will add, and the actions.
 #[component(css = CartItem)]
-pub fn CheckoutBar<'a, A: Render>(t: CartMsg, total: &'a MoneyDisplay, review: bool, primary: A) -> impl Render {
+pub fn CheckoutBar<'a, A: Render>(
+    t: CartMsg,
+    total: &'a MoneyDisplay,
+    delivered: Option<&'a QuoteFigure>,
+    review: bool,
+    primary: A,
+) -> impl Render {
     html! {
         <section class={(Bar, Motion { effect: Effect::Controls })} aria-label={t.page_check_out()}>
             <div class={BarTotal} data-review={review}>
-                <p class={Label}>{t.page_estimated_total()}</p>
+                <p class={Label}>
+                    if let Some(figure) = delivered {
+                        {if matches!(figure, QuoteFigure::Exact(_)) { t.page_delivery_exact() } else { t.page_delivery_estimate() }}
+                        " · " {t.page_delivery_total()}
+                    } else {
+                        {t.page_estimated_total()}
+                    }
+                </p>
                 <p class={BarAmount}>{total}</p>
                 <p class={Muted}>
-                    {if review { t.page_resolve_before_payment() } else { t.page_taxes_and_shipping_calculated() }}
+                    {if review { t.page_resolve_before_payment() } else if delivered.is_some() { t.page_delivery_review() } else { t.page_taxes_and_shipping_calculated() }}
                 </p>
             </div>
             <div class={BarActions}>{primary}</div>
@@ -448,11 +592,14 @@ pub fn CheckoutLink<'a>(href: &'a str, label: &'a str, primary: bool) -> impl Re
 /// redirect to marketplace's checkout, which the app's policy allows (`form_action`). A plain
 /// form, so the browser leaves the page whether or not the script runs.
 #[component(css = CartItem)]
-pub fn CheckoutForm<'a>(snapshot: &'a Snapshot, label: &'a str, primary: bool) -> impl Render {
+pub fn CheckoutForm<'a>(snapshot: &'a Snapshot, label: &'a str, primary: bool, quoted: bool) -> impl Render {
     let input = CheckoutInput::of(snapshot);
     let f = CheckoutInput::FIELDS;
     html! {
         <form class={Post} method="post" action={url::CartCheckout}>
+            if quoted {
+                <input type="hidden" name={f.snapshot} value={&snapshot.snapshot_id}>
+            }
             <input type="hidden" name={f.offer} value={&input.offer}>
             <input type="hidden" name={f.line} value={&input.line}>
             <input type="hidden" name={f.listing} value={&input.listing}>

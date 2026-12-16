@@ -211,7 +211,7 @@ pub mod url {
     pub use agent_consent::AgentConsent;
     pub use agents::{AgentMandate, AgentPage, AgentRevoke, AgentWebhookDisable, Agents};
     pub use bulk_reprice::{BulkReprice, BulkRepriceCancel, BulkRepriceLive, BulkRepriceResults, BulkRepriceTemplate};
-    pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove};
+    pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
         ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication, ChannelPublications, Channels,
@@ -1930,6 +1930,14 @@ pub mod url {
         pub struct Cart {
             #[route(query)]
             pub after: crate::cart::AfterWrite,
+        }
+
+        /// One signed-in comparison, as a cart summary patch or a complete page without script.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/cart/delivered", get = crate::cart::delivered, patches, no_store, gives(crate::chrome::CartCount))]
+        pub struct DeliveredCart {
+            #[route(query)]
+            pub comparison: crate::cart::Comparison,
         }
 
         /// A cart line's quantity, one step down or up.
