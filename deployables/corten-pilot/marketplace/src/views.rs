@@ -27,6 +27,7 @@ mod account_home_page;
 mod account_page;
 mod address_page;
 mod agents_page;
+mod batch_documents_page;
 mod bulk_cart_sheet;
 mod bulk_reprice_page;
 mod cart_item;
@@ -90,6 +91,7 @@ pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
+pub use batch_documents_page::BatchDocumentsPage;
 pub use bulk_cart_sheet::BulkCartSheet;
 pub use bulk_reprice_page::{BulkRepricePage, bulk_reprice_part};
 pub use cart_item::{
@@ -391,6 +393,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
     PickPage,
     PostagePage,
+    BatchDocumentsPage,
     platform::ui::button::Button,
     platform::ui::table::Table,
     ShipmentPage,

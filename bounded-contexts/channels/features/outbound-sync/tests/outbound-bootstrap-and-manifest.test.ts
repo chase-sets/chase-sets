@@ -49,6 +49,8 @@ describe("outbound-bootstrap-and-manifest", () => {
       "channel_ready_to_ship_canaries_live_idx",
       "channel_ready_to_ship_canaries_expiry_idx",
       "staged_hold_count",
+      "staged_hold_at",
+      "staged_hold_revision",
     ]) {
       expect(outboundSyncSchemaSql).toContain(expected);
       expect(migrationSql).toContain(expected);
@@ -63,6 +65,7 @@ describe("outbound-bootstrap-and-manifest", () => {
       "20261010_channels_live_export_producer",
       "20261119_channels_ready_to_ship_canary",
       "20261214_channels_staged_hold_count",
+      "20261216_channels_staged_hold_at",
     ]);
     expect(outboundSyncSchemaMigrations[0]?.statements.join("\n")).not.toContain(
       "channel_outbound_reservation_settlements",

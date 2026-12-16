@@ -61,6 +61,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let rotating: ReturnType<typeof rotate> | undefined;
   let coordinating: Promise<unknown> | undefined;
   let rawUpgradeRequired = false;
+  // In memory only: a new pairing gets a new number, so the coordinator starts it with nothing seller-local.
+  let pairing = 0;
   const starts = new Map<"boot" | "update", Promise<ConnectorStatus>>();
   function serial<T>(operation: () => Promise<T>): Promise<T> {
     const result = tail.then(operation);
@@ -367,6 +369,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
           servedPollWindowSeconds: pollWindow().seconds,
         });
         if (result !== "committed") throw new Error("pairing-refused");
+        pairing += 1;
         clamped = false;
         await work((await read())!);
         await display();
@@ -611,6 +614,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       connectionId: captured.credential.connectionId,
       accessToken: captured.credential.accessToken,
       reason,
+      pairing,
       authority: async () => {
         const profile = await current(captured.fence);
         if (!profile) return "absent";

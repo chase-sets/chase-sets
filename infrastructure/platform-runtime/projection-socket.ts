@@ -25,6 +25,25 @@ export type RecoveryReply =
 /** What a recovery step asks of the host: recover if needed, or rebuild regardless. */
 export type RecoveryRequest = "recover" | "rebuild";
 
+/**
+ * An operator's leased retry of one blocked stream: `resolved`, `already-resolved`
+ * (nothing was blocked), or still blocked, with why: a transient failure, a
+ * quarantined event, events deferred during the retry, an unfinished cascade or
+ * the host's time limit. The last three continue on the next retry.
+ */
+export type StillBlockedReason = "transient" | "poison" | "deferred" | "cascade" | "deadline";
+export type RetryReply =
+  | Readonly<{
+      kind: "retry";
+      ownerId: string;
+      fencingToken: bigint;
+      inspected: number;
+      applied: number;
+      state: "resolved" | "already-resolved" | "still-blocked";
+      reason?: StillBlockedReason;
+    }>
+  | Readonly<{ kind: "contended" | "failed" }>;
+
 export type ProjectionPort = Readonly<{
   probe: (verb: "live" | "ready", signal: AbortSignal) => Promise<void>;
   /** The host's fingerprint line, answered only after its startup verification. */
@@ -37,6 +56,8 @@ export type ProjectionPort = Readonly<{
    * group. Later steps of that rebuild are ordinary recovery steps.
    */
   recover?: (fingerprint: string, signal: AbortSignal, request?: RecoveryRequest) => Promise<RecoveryReply>;
+  /** An operator's retry of one blocked stream, on a socket whose host recovers its group; same fingerprint rule. */
+  retry?: (fingerprint: string, signal: AbortSignal, streamId: string) => Promise<RetryReply>;
 }>;
 
 // A request arriving during another client's pass waits for a second 75 s envelope.
@@ -180,6 +201,59 @@ function parseRecovery(frame: string, projection: HostProjection): RecoveryReply
   };
 }
 
+// The stream id the host accepts: 1 to 512 bytes of UTF-8 without NUL, sent as
+// lowercase hex so the frame stays one ASCII line. Any other id is refused
+// before connecting, with its own error rather than the host's.
+const STREAM_ID_LIMIT = 512;
+function streamHex(streamId: string) {
+  const bytes = Buffer.from(streamId, "utf8");
+  if (
+    bytes.length === 0 ||
+    bytes.length > STREAM_ID_LIMIT ||
+    streamId.includes("\0") ||
+    bytes.toString("utf8") !== streamId
+  )
+    throw new Error("Stream id is not one the projection host accepts.");
+  return bytes.toString("hex");
+}
+
+const RETRY = {
+  category:
+    /^retry (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
+  search:
+    /^retry (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
+} as const;
+// "retry", owner, fence, two counts and the longest state, with separators.
+const RETRY_REPLY_LIMIT = 160;
+
+function parseRetry(frame: string, projection: HostProjection): RetryReply {
+  if (frame === "contended\n") return { kind: "contended" };
+  if (frame === "failed\n") return { kind: "failed" };
+  const match = RETRY[projection].exec(frame);
+  if (!match) throw unavailable();
+  const fencingToken = BigInt(match[2]!);
+  const inspected = Number(match[3]);
+  const applied = Number(match[4]);
+  const word = match[5]!;
+  if (
+    fencingToken > MAX_I64 ||
+    !Number.isSafeInteger(inspected) ||
+    applied > inspected ||
+    (word === "already-resolved" && inspected !== 0)
+  )
+    throw unavailable();
+  const state = word === "resolved" || word === "already-resolved" ? word : "still-blocked";
+  return {
+    kind: "retry",
+    ownerId: match[1]!,
+    fencingToken,
+    inspected,
+    applied,
+    state,
+    ...(state === "still-blocked" ? { reason: word as StillBlockedReason } : {}),
+  };
+}
+
 export function createCategoryProjectionSocket(path: string): ProjectionPort {
   return createProjectionSocket(path, "category");
 }
@@ -189,12 +263,14 @@ export function createProjectionSocket(path: string, projection: HostProjection)
   const run = `${projection}.run` as const;
   const recover = `${projection}.recover` as const;
   const rebuild = `${projection}.rebuild` as const;
+  const retry = `${projection}.retry` as const;
   let busy = false;
   const request = async (
     verb:
       | `${HostProjection}.run`
       | `${HostProjection}.recover`
       | `${HostProjection}.rebuild`
+      | `${HostProjection}.retry`
       | "fingerprint"
       | "live"
       | "ready",
@@ -211,7 +287,8 @@ export function createProjectionSocket(path: string, projection: HostProjection)
           socket.destroy();
           reject(unavailable());
         };
-        const timer = setTimeout(fail, verb === run || verb === recover || verb === rebuild ? PASS_DEADLINE_MS : 5_000);
+        const leased = verb === run || verb === recover || verb === rebuild || verb === retry;
+        const timer = setTimeout(fail, leased ? PASS_DEADLINE_MS : 5_000);
         signal.addEventListener("abort", fail, { once: true });
         socket.once("error", fail);
         socket.once("close", () => {
@@ -220,7 +297,8 @@ export function createProjectionSocket(path: string, projection: HostProjection)
           reject(unavailable());
         });
         socket.on("data", (chunk: Buffer) => {
-          if (frame.length + chunk.length > (verb === "fingerprint" ? FINGERPRINT_LIMIT : 128)) return fail();
+          const limit = verb === "fingerprint" ? FINGERPRINT_LIMIT : verb === retry ? RETRY_REPLY_LIMIT : 128;
+          if (frame.length + chunk.length > limit) return fail();
           frame += chunk.toString("latin1");
         });
         socket.once("end", () => {
@@ -255,6 +333,11 @@ export function createProjectionSocket(path: string, projection: HostProjection)
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
       if (step !== "recover" && step !== "rebuild") throw unavailable();
       return parseRecovery(await request(step === "rebuild" ? rebuild : recover, signal, fingerprint), projection);
+    },
+    // The stream id travels as hex, before the fingerprint the host checks.
+    retry: async (fingerprint, signal, streamId) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      return parseRetry(await request(retry, signal, `${streamHex(streamId)} ${fingerprint}`), projection);
     },
   };
 }
