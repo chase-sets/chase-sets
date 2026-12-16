@@ -444,8 +444,11 @@ describe("Discovery category host configuration", () => {
       true,
       inherited,
     );
-    expect(new URL(picking.collections!.url).searchParams.get("sslmode")).toBe("verify-full");
-    expect(new URL(picking.collections!.url).searchParams.get("sslrootcert")).toBe(PREVIEW_POSTGRES_CA);
+    expect([...new URL(picking.collections!.url).searchParams]).toEqual([
+      ["sslmode", "verify-full"],
+      ["sslrootcert", PREVIEW_POSTGRES_CA],
+      ["uselibpqcompat", "true"],
+    ]);
     expect(picking.collections!.database.role).toBe("collections_user");
   });
 
