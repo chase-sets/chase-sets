@@ -444,7 +444,7 @@ it.skipIf(!config)(
         for (
           let i = 0;
           i < 6 &&
-          !["completed", "current", "recovery refused", "recovery page refused"].includes(settledSteps.at(-1) ?? "");
+          !["completed", "current", "recovery refused", "recovery database error"].includes(settledSteps.at(-1) ?? "");
           i++
         )
           settledSteps.push(await probe({ step: "recover" }));
@@ -470,7 +470,7 @@ it.skipIf(!config)(
         for (
           let i = 0;
           i < 6 &&
-          !["completed", "current", "recovery refused", "recovery page refused"].includes(rebuilt.at(-1) ?? "");
+          !["completed", "current", "recovery refused", "recovery database error"].includes(rebuilt.at(-1) ?? "");
           i++
         )
           rebuilt.push(await probe({ step: "recover" }));
@@ -560,7 +560,7 @@ it.skipIf(!config)(
         for (
           let i = 0;
           i < 6 &&
-          !["completed", "current", "recovery refused", "recovery page refused"].includes(blockedSteps.at(-1) ?? "");
+          !["completed", "current", "recovery refused", "recovery database error"].includes(blockedSteps.at(-1) ?? "");
           i++
         )
           blockedSteps.push(await probe({ step: "recover" }));
@@ -605,7 +605,7 @@ it.skipIf(!config)(
         "c-incumbent=1",
         "c-resume=applied 13 0",
         // The native replay stalls at the stored array fact (a refused page).
-        "e-steps=reset,recovery page refused",
+        "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'inventory.inventory-channel-stock-allocation-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {

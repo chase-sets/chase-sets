@@ -61,7 +61,6 @@ refers to this crate.
   waiting.
 - A replay stalls at a stored array fact, as a pass does, so while one is in
   the history a native rebuild cannot complete and needs a handback.
-
 - The incumbent also resets a generation left `failed`; the native step
   refuses it and needs a handback. The incumbent leaves a truncating group
   `failed` only when it was reset as another group's foreign-key dependent,
