@@ -201,6 +201,24 @@ async function operator(width, theme, js) {
       return range.getClientRects().length;
     });
     assert.equal(lines, 1, "Job summary squeezed into a narrow column");
+    if (width === 320) {
+      const cdp = await context.newCDPSession(page);
+      try {
+        await page.setViewportSize({ width, height: 640 });
+        await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
+        const nav = page.locator("[data-admin-bottom-nav]");
+        await expect.poll(async () => (await nav.boundingBox()).height).toBeGreaterThan(dock.height);
+        const audit = job.getByRole("link", { name: "Audit evidence" });
+        await audit.evaluate((el) => el.scrollIntoView({ block: "end", behavior: "instant" }));
+        const box = await audit.boundingBox();
+        assert.ok(box.y + box.height <= (await nav.boundingBox()).y, "Audit evidence behind the home indicator");
+        await audit.tap({ trial: true });
+      } finally {
+        await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
+        await cdp.detach();
+        await page.setViewportSize({ width, height: 844 });
+      }
+    }
   }
   await visit(imports + "&jobId=run_1");
   await expect(page.locator("[data-catalog-sync-run=partial]")).toBeVisible();
