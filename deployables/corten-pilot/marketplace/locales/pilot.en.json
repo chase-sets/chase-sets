@@ -1,4 +1,26 @@
 {
+  "recorded_payment": {
+    "view": "View payment",
+    "refunded": "Refunded",
+    "partial_refund": "Partially refunded",
+    "disputed": "Payment disputed",
+    "order_created": "Order created"
+  },
+  "match_review": {
+    "title": "Ready to add",
+    "quantity": "Qty {count}",
+    "notice": "Adds current matches, which may change. Shipping is calculated at checkout."
+  },
+  "evidence": {
+    "title": "Seller photos",
+    "missing": "We couldn’t confirm photos for this listing.",
+    "multiple": "This listing covers multiple items. Yours may differ from the one shown.",
+    "catalog": "Catalog reference, not seller photos",
+    "inspect": "Check seller photos",
+    "refresh": "Refresh photos",
+    "certificate": "Cert. {number}",
+    "photo": "Seller photo {index}"
+  },
   "ledger": {
     "title": "Switching tools",
     "back": "Back to inventory imports",
@@ -335,6 +357,7 @@
   },
   "listing": {
     "price": "Price",
+    "buying_options": "Buying options",
     "seller": "Seller",
     "returns": "Returns",
     "protection": "Protection",
@@ -452,6 +475,8 @@
     "close": "Close"
   },
   "seller_listings": {
+    "one_photo": "1 photo",
+    "one_fee_lock": "1 fee lock record",
     "select": "Select {title}",
     "pages": "Listing pages",
     "previous": "Previous page",
@@ -485,6 +510,8 @@
     "unknown_action": "That change is not one an Offer takes."
   },
   "imports": {
+    "accepted_row_ready": "1 accepted row is ready to commit.",
+    "row_needs_you": "1 row needs you",
     "batches_unavailable": "Recent imports are temporarily unavailable. Reload this page in a moment.",
     "file_or_rows": "A file is read when one is chosen; otherwise the rows pasted above are.",
     "locations_unavailable": "Storage locations are temporarily unavailable. Reload this page in a moment.",

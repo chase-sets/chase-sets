@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+<defs>
+<linearGradient id="f" x2=".85" y2="1"><stop stop-color="#8ae7dc"/><stop offset=".35" stop-color="#5379c1"/><stop offset=".7" stop-color="#374080"/><stop offset="1" stop-color="#14183d"/></linearGradient>
+<linearGradient id="t"><stop stop-color="#51a8c6"/><stop offset=".4" stop-color="#b5ffef"/><stop offset=".65" stop-color="#6a9ae5"/><stop offset="1" stop-color="#8be1d3"/></linearGradient>
+<linearGradient id="s"><stop stop-color="#111633"/><stop offset="1" stop-color="#426ca4"/></linearGradient>
+<g id="stamp" fill="#fff7cb"><path d="M-6-66A69 69 0 1 0 58 40Q-34 39-6-66"/><path d="M36-58Q39-26 62-27Q39-24 36 10Q32-24 8-26Q33-26 36-58"/><ellipse rx="96" ry="22" transform="rotate(-27)" fill="none" stroke="#ffd991" stroke-width="3"/></g>
+</defs>
+<path d="M24 84L128 41L378 76L287 128Z" fill="url(#t)"/>
+<path d="M287 128L378 76V291L287 359Z" fill="url(#s)"/>
+<g transform="matrix(1 .17 0 1 24 84)">
+<rect width="263" height="231" fill="url(#f)"/><circle cx="133" cy="108" r="101" stroke="#fff5d5" stroke-opacity=".52" fill="none"/><use href="#stamp" x="133" y="90"/>
+<path d="M0 158L48 126L82 155L120 135L164 156L262 105V231H0" fill="#262556" opacity=".72"/>
+<g font-family="Georgia,serif" text-anchor="middle" fill="#ffedca"><text x="131" y="188" font-size="50" font-weight="bold" letter-spacing="5">ORBIT</text><text x="131" y="212" font-size="12" letter-spacing="4">LUNAR TIDES</text></g>
+<path d="M0 0H263V231H0ZM0 10H263" fill="none" stroke="#c7fff7" opacity=".58" stroke-width="2"/></g>
+<g transform="matrix(1 -.65 0 1 287 128)"><use href="#stamp" transform="translate(46 68) scale(.39)"/><text fill="white" font-family="Arial" font-size="12" font-weight="bold" x="14" y="136">24 PACKS</text><path d="M16 154H75M16 160H75M16 166H75M16 172H75M16 178H75M16 184H75" stroke="#fff" opacity=".4"/></g>
+<path d="M24 84L128 41L378 76L287 128Z" fill="none" stroke="#ebfeff" stroke-width="2"/>
+</svg>

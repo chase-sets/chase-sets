@@ -1459,15 +1459,15 @@
         "height": 844
       },
       "target": {
-        "identity": "marketplace-shell-search-row-slot",
-        "selector": "[data-search-row-slot]",
-        "populatedSelector": ":scope form[role='search']"
+        "identity": "marketplace-catalog-search-row",
+        "selector": "[data-catalog-search]:has(form#search-form) [data-catalog-mast]",
+        "populatedSelector": ":scope search:has(input[form='search-form'])"
       },
       "measurements": [
         {
           "identity": "search-control-visible",
-          "scope": "page",
-          "selector": "[data-search-row-slot] input[role='combobox']",
+          "scope": "target",
+          "selector": ":scope input[role='combobox'][form='search-form']",
           "property": "visible",
           "assertion": {
             "equals": true

@@ -185,12 +185,32 @@ export type PrivacyPilotEvidencedFact = Readonly<{
 
 const pilotMarketplace = "deployables/corten-pilot/marketplace/src";
 const pilotAdmin = "deployables/corten-pilot/admin/src";
+// The TypeScript inventory still derives Identity's writer. The Rust writers for
+// the same subject supplement those mandatory refs; they do not replace them.
+export const colorModeWriters: readonly PrivacyPilotEvidence[] = [
+  {
+    ref: `deployables/corten-pilot/platform/src/session.rs:16`,
+    token: 'const COLOR_MODE_COOKIE: &str = "chase_sets_color_mode"',
+  },
+  {
+    ref: `deployables/corten-pilot/platform/src/session.rs:58`,
+    token: "cookie::SetCookie::new(COLOR_MODE_COOKIE, self.as_str())",
+  },
+  {
+    ref: `deployables/corten-pilot/platform/src/ui/appearance.rs:222`,
+    token: "response.with_cookie(current.color_mode.preference_cookie(proto))",
+  },
+  {
+    ref: `deployables/corten-pilot/public/src/home.rs:583`,
+    token: "response.with_cookie(mode.preference_cookie(config.proto()))",
+  },
+];
 const stripeLoaderUrl: PrivacyPilotEvidence = {
   ref: `${pilotMarketplace}/views/stripe.js:8`,
   token: "https://js.stripe.com/endive/stripe.js",
 };
 const stripeCspOrigin: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1953`,
+  ref: `${pilotMarketplace}/app.rs:1959`,
   token: 'STRIPE_JS: &str = "https://js.stripe.com"',
 };
 const connectLoaderUrl: PrivacyPilotEvidence = {
@@ -202,7 +222,7 @@ const connectScriptAdded: PrivacyPilotEvidence = {
   token: "script.src = connectScriptUrl()",
 };
 const connectCspOrigin: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1980`,
+  ref: `${pilotMarketplace}/app.rs:1986`,
   token: 'CONNECT_JS: &str = "https://connect-js.stripe.com"',
 };
 const payoutSetupRoute: PrivacyPilotEvidence = {
@@ -210,7 +230,7 @@ const payoutSetupRoute: PrivacyPilotEvidence = {
   token: '"/account/desk/settings"',
 };
 const payoutSetupArea: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:2129-2131`,
+  ref: `${pilotMarketplace}/app.rs:2135-2137`,
   token: "stripe_connect(p)",
 };
 
@@ -223,8 +243,8 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       stripeLoaderUrl,
       { ref: `${pilotMarketplace}/app.rs:1219`, token: '"/account/payments/{id}"' },
       { ref: `${pilotMarketplace}/app.rs:1250`, token: '"/checkout/payments/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:2135`, token: "views::PAYMENT).policy(stripe)" },
-      { ref: `${pilotMarketplace}/app.rs:2136`, token: "views::GUEST_PAYMENT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:2141`, token: "views::PAYMENT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:2142`, token: "views::GUEST_PAYMENT).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -235,7 +255,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       { ref: `${pilotMarketplace}/views/payment_setup.js:84`, token: "await loadStripe()" },
       stripeLoaderUrl,
       { ref: `${pilotMarketplace}/app.rs:1296`, token: '"/account/payment-methods"' },
-      { ref: `${pilotMarketplace}/app.rs:2138`, token: "views::PAYMENT_METHODS).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:2144`, token: "views::PAYMENT_METHODS).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -246,7 +266,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       { ref: `${pilotMarketplace}/views/checkout_page.js:140`, token: "await loadStripe()" },
       stripeLoaderUrl,
       { ref: `${pilotMarketplace}/app.rs:1805`, token: '"/checkout/buy/session/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:2074`, token: "views::CHECKOUT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:2080`, token: "views::CHECKOUT).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -280,9 +300,9 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     followUp: "https://github.com/chase-sets/chase-sets/issues/12095",
     evidence: [
       { ref: `${pilotMarketplace}/app.rs:57`, token: "/service-worker.js" },
-      { ref: `${pilotMarketplace}/app.rs:2004-2015`, token: "const NETWORK_ONLY" },
-      { ref: `${pilotMarketplace}/app.rs:2020`, token: "fn pwa() -> corten::pwa::Pwa" },
-      { ref: `${pilotMarketplace}/app.rs:2052`, token: ".pwa(pwa())" },
+      { ref: `${pilotMarketplace}/app.rs:2010-2021`, token: "const NETWORK_ONLY" },
+      { ref: `${pilotMarketplace}/app.rs:2026`, token: "fn pwa() -> corten::pwa::Pwa" },
+      { ref: `${pilotMarketplace}/app.rs:2058`, token: ".pwa(pwa())" },
     ],
   },
   {
@@ -404,8 +424,9 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     [
       "bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:3",
       "bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:64",
+      ...colorModeWriters.map(({ ref }) => ref),
     ],
-    "Identity sets a first-party cookie named chase_sets_color_mode that carries the visitor's colour-mode preference.",
+    "Identity, the public site, marketplace and admin set the first-party chase_sets_color_mode cookie to remember the visitor's colour-mode preference on that host.",
   ),
 
   {
@@ -780,12 +801,21 @@ function evaluatePilotEvidence(
       `stale evidence on binding '${factId}': cited [${bindingRefs.join(", ")}] but its pilot evidence lists [${listedRefs.join(", ")}].`,
     );
   }
+  return readPilotEvidence(factId, pilot.evidence, readCitedSource, violations);
+}
+
+function readPilotEvidence(
+  factId: string,
+  evidence: readonly PrivacyPilotEvidence[],
+  readCitedSource: PrivacyCitedSourceReader | undefined,
+  violations: string[],
+): readonly string[] | undefined {
   if (readCitedSource === undefined) {
     violations.push(`pilot-evidenced binding '${factId}' cannot be checked without a cited-source reader.`);
     return undefined;
   }
   const texts: string[] = [];
-  for (const { ref, token } of pilot.evidence) {
+  for (const { ref, token } of evidence) {
     const slice = readCitedSource(ref);
     if (slice.error !== undefined || slice.text === undefined) {
       violations.push(`pilot evidence '${ref}' for binding '${factId}' does not resolve: ${slice.error ?? "no text"}.`);
@@ -890,7 +920,10 @@ export function evaluatePrivacyProductTruthBindings(
       }
 
       const bindingRefs = [...binding.evidenceRefs].sort();
-      const derivedRefs = [...fact.evidenceRefs].sort();
+      const writers =
+        fact.factFamily === "first-party-cookie" && fact.subject === "chase_sets_color_mode" ? colorModeWriters : [];
+      if (writers.length) readPilotEvidence(factId, writers, readCitedSource, violations);
+      const derivedRefs = [...fact.evidenceRefs, ...writers.map(({ ref }) => ref)].sort();
       if (bindingRefs.length !== derivedRefs.length || bindingRefs.some((ref, at) => ref !== derivedRefs[at])) {
         violations.push(
           `stale evidence on binding '${factId}': cited [${bindingRefs.join(", ")}] but the inventory derives [${derivedRefs.join(", ")}].`,

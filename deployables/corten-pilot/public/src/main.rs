@@ -1,4 +1,4 @@
-//! public-web on Corten: the public, cacheable market price-history page (`/market/{slug}`, the
+//! public-web on Corten: the public market price-history page (`/market/{slug}`, the
 //! Pricing context's `market-price-history` route), `robots.txt` and the sitemap of the pages it
 //! serves, read from the platform API with no session. See README.md.
 mod api;

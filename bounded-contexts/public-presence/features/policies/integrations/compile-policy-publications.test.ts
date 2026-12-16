@@ -6,7 +6,11 @@ import { describe, expect, it } from "vitest";
 import { publicPolicyRegistry, type PublicPolicyRegistryEntry } from "../domain/policy-registry";
 import { renderPublicPolicyPublicationContracts } from "./compile-policy-publications.mjs";
 import { computePrivacyCitedSourceDigest } from "./privacy-product-truth-inventory.mjs";
-import { privacyPilotEvidencedFacts, privacyProductTruthBindings } from "../domain/privacy-policy-product-truth";
+import {
+  colorModeWriters,
+  privacyPilotEvidencedFacts,
+  privacyProductTruthBindings,
+} from "../domain/privacy-policy-product-truth";
 import { planPrivacyEvidenceRepin } from "./repin-privacy-evidence";
 
 const integrationsDirectory = dirname(fileURLToPath(import.meta.url));
@@ -188,7 +192,7 @@ function withPublishedSellerArtifact(
 
 describe("pilot privacy evidence repair", () => {
   const app = "deployables/corten-pilot/marketplace/src/app.rs";
-  const evidence = privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence);
+  const evidence = [...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters];
   const truth = readFileSync(resolve(integrationsDirectory, "../domain/privacy-policy-product-truth.ts"), "utf8");
   const control = readFileSync(resolve(integrationsDirectory, "../domain/privacy-policy.test.ts"), "utf8");
   const read = (path: string) => readFileSync(resolve(repoRoot, path), "utf8");
@@ -238,6 +242,20 @@ describe("pilot privacy evidence repair", () => {
 
   it("leaves current sources untouched", () => {
     expect(planPrivacyEvidenceRepin(evidence, truth, control, read)).toEqual({ truth, control, changes: [] });
+  });
+
+  it("repins the Corten cookie writers without moving the derived Identity references", () => {
+    const sources = new Set(colorModeWriters.map(({ ref }) => ref.split(":")[0]));
+    const plan = planPrivacyEvidenceRepin(evidence, truth, control, (path) =>
+      sources.has(path) ? "\n" + read(path) : read(path),
+    );
+    expect(plan.changes).toHaveLength(colorModeWriters.length);
+    for (const { ref } of colorModeWriters) {
+      const [file, line] = ref.split(":");
+      expect(plan.truth).toContain(file + ":" + (Number(line) + 1));
+    }
+    expect(plan.truth).toContain("bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:64");
+    expect(plan.control).toBe(control);
   });
 
   it("reports every missing and ambiguous token, including two occurrences on the same line", () => {
