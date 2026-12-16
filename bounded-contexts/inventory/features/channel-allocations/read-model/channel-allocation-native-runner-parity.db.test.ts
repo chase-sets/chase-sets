@@ -11,6 +11,7 @@ import {
   localProjectionCheckpointKey,
   rebuildProjectionGroup,
   resolveModuleProjectionGroups,
+  syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -136,7 +137,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // A pass upserts and the reset truncates; no row of the read model is deleted.
   // The reset clears the subscription's ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON inventory_channel_stock_allocations TO allocation_target_writer;
-        GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO allocation_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO allocation_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO allocation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO allocation_target_writer`);
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO allocation_lease_writer",
@@ -430,21 +432,32 @@ it.skipIf(!config)(
 
         // A lost recovery marker (as after a crash) makes the native step
         // truncate and replay the group to the incumbent's rows, then settle
-        // revision 1, as the incumbent's rebuild does on its own target.
-        for (const db of [native, inc])
+        // revision 1, as the incumbent's own sync decides to on its target. A
+        // stray row on each side shows the truncate ran.
+        for (const db of [native, inc]) {
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+          await db.query(
+            "INSERT INTO inventory_channel_stock_allocations VALUES ('acc_stray','inv_stray','shared-pool','[]',now(),1)",
+          );
+        }
         const settledSteps: string[] = [];
-        for (let i = 0; i < 6 && !["completed", "current", "recovery refused"].includes(settledSteps.at(-1) ?? ""); i++)
+        for (
+          let i = 0;
+          i < 6 &&
+          !["completed", "current", "recovery refused", "recovery page refused"].includes(settledSteps.at(-1) ?? "");
+          i++
+        )
           settledSteps.push(await probe({ step: "recover" }));
         note("f-steps", settledSteps.join(","));
         let settled = "completed";
         await leased(otherControl, "allocation-incumbent", (ctx) =>
-          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
         ).catch((error: unknown) => {
           settled = error instanceof Error ? error.message : "rejected";
         });
         note("f-incumbent", settled);
         await parity();
+        expect((await allocations(native)).map((r) => r.inventory_item_id)).not.toContain("inv_stray");
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
@@ -454,7 +467,12 @@ it.skipIf(!config)(
         // An operator's rebuild truncates even a current group and replays it.
         const rows = await allocations(native);
         const rebuilt: string[] = [await probe({ step: "rebuild" })];
-        for (let i = 0; i < 6 && !["completed", "current", "recovery refused"].includes(rebuilt.at(-1) ?? ""); i++)
+        for (
+          let i = 0;
+          i < 6 &&
+          !["completed", "current", "recovery refused", "recovery page refused"].includes(rebuilt.at(-1) ?? "");
+          i++
+        )
           rebuilt.push(await probe({ step: "recover" }));
         note("g-steps", rebuilt.join(","));
         expect(await allocations(native)).toEqual(rows);
@@ -539,14 +557,19 @@ it.skipIf(!config)(
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         const blockedSteps: string[] = [];
-        for (let i = 0; i < 6 && !["completed", "current", "recovery refused"].includes(blockedSteps.at(-1) ?? ""); i++)
+        for (
+          let i = 0;
+          i < 6 &&
+          !["completed", "current", "recovery refused", "recovery page refused"].includes(blockedSteps.at(-1) ?? "");
+          i++
+        )
           blockedSteps.push(await probe({ step: "recover" }));
         note("e-steps", blockedSteps.join(","));
         let incumbentRebuild = "completed";
         await leased(otherControl, "allocation-incumbent", (ctx) =>
-          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
         ).catch((error: unknown) => {
-          incumbentRebuild = error instanceof Error ? error.constructor.name : "rejected";
+          incumbentRebuild = error instanceof Error ? error.message : "rejected";
         });
         note("e-incumbent", incumbentRebuild);
         const stalled = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
@@ -581,8 +604,9 @@ it.skipIf(!config)(
         "c-native=page refused",
         "c-incumbent=1",
         "c-resume=applied 13 0",
-        "e-steps=reset,recovery refused",
-        "e-incumbent=Error",
+        // The native replay stalls at the stored array fact (a refused page).
+        "e-steps=reset,recovery page refused",
+        "e-incumbent=Projection group 'inventory.inventory-channel-stock-allocation-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

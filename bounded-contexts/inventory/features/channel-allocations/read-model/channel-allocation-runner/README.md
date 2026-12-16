@@ -53,13 +53,19 @@ refers to this crate.
 ## Recovery differences
 
 - A table outside the group with a foreign key to the owned table makes the
-  incumbent reset that table's group too. The native reset refuses instead
-  (`Error::State`) and changes nothing; none exists today.
+  incumbent reset that table's group too when it also truncates with no custom
+  reset, and refuse otherwise. The native reset refuses in both cases
+  (`Error::State`) and changes nothing; no such table exists today.
 - The truncate keeps the session's statement timeout, where the incumbent
   drops it for the reset, so a long lock wait refuses the step rather than
   waiting.
 - A replay stalls at a stored array fact, as a pass does, so while one is in
   the history a native rebuild cannot complete and needs a handback.
+
+- The incumbent also resets a generation left `failed`; the native step
+  refuses it and needs a handback. The incumbent leaves a truncating group
+  `failed` only when it was reset as another group's foreign-key dependent,
+  which cannot happen to this table.
 
 ## Not covered
 

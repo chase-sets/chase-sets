@@ -88,6 +88,7 @@ async fn probe(data: Value) -> Option<String> {
                 Recovery::Completed { .. } => "completed",
             },
             Err(Error::State) => "recovery stalled",
+            Err(Error::Database) => "recovery page refused",
             Err(_) => "recovery refused",
         };
         return Some(receipt.into());
