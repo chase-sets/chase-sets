@@ -5,7 +5,7 @@ use crate::{
     SubscriptionApplicationTransaction, SubscriptionEvent, apply_subscription_event,
 };
 
-const SELECT_BLOCKED: &str = r#"SELECT
+pub(crate) const SELECT_BLOCKED: &str = r#"SELECT
     projection_key,
     stream_id,
     first_blocked_global_position,
@@ -57,7 +57,7 @@ pub struct BlockedStreamRow {
 }
 
 impl BlockedStreamRow {
-    fn valid_for(&self, key: &str, stream_id: &str) -> bool {
+    pub(crate) fn valid_for(&self, key: &str, stream_id: &str) -> bool {
         const JS_MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
         self.projection_key == key
             && self.stream_id == stream_id

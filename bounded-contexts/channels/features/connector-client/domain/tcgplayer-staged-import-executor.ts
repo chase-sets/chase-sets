@@ -1,4 +1,5 @@
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
+import type { ClaimedOperationOutcome, StagedHoldReason } from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import {
   refuse,
@@ -20,6 +21,7 @@ import { buildTcgplayerStagedImportEnvelope } from "./tcgplayer-staged-import-en
 import {
   decodeTcgplayerStagedImportQualification,
   recordedTcgplayerStagedImportQualification,
+  stagedImportProviderOrigin,
   tcgplayerStagedImportAuthority as authority,
   tcgplayerStagedImportContinuationMaxLength,
   TcgplayerStagedImportQualificationError,
@@ -41,7 +43,6 @@ import {
 
 export const tcgplayerStagedImportExecutorKey = "tcgplayer-staged-import";
 
-type Counts = Readonly<{ preRows: number; members: number }>;
 export type TcgplayerStagedImportRefusalReason =
   | "unfit-batch"
   | "basis-diverged"
@@ -55,12 +56,11 @@ export type TcgplayerStagedImportRefusalReason =
   | "authority-unavailable";
 
 /**
- * The executor's one decision for a reservation. Only a complete bracket reaches staged or
- * unknown; a stop after the first mutation hop throws and the coordinator journals it unknown.
+ * The executor's decision once a mutation hop was sent. Only a complete bracket reaches it; a stop
+ * between mutation hops throws and the coordinator journals the reservation unknown. Refusals
+ * before any write never reach it: they settle without a run, as Staged holds.
  */
 export type TcgplayerStagedImportBracketDecision =
-  | Readonly<{ kind: "already-satisfied" }>
-  | Readonly<{ kind: "refused-before-mutation"; reason: TcgplayerStagedImportRefusalReason; counts: Counts | null }>
   | Readonly<{
       kind: "staged";
       uploadAttemptedAt: string;
@@ -83,7 +83,10 @@ export type TcgplayerStagedImportExecutorPorts = Pick<ConnectorExecutorPorts, "c
     qualification?: unknown;
     /** Seller binding, pinned header and completeness discriminator for every Staged read. */
     basis: StagedBasisReader;
-    /** Maps the decision to the reservation's journaled result (server run binding). */
+    /**
+     * Maps a post-mutation decision to the reservation's journaled result against its server-bound run.
+     * Decisions reached before any write settle without a run, as Staged holds.
+     */
     settle(unit: OperationUnit, run: StagedBasisRun, decision: TcgplayerStagedImportBracketDecision): ExecutorResult;
     /** Hermetic harnesses pass a labelled loopback origin; production uses the qualified host. */
     providerOrigin?: string;
@@ -118,17 +121,56 @@ const composedColumns = new Set(["Add to Quantity", "TCG Marketplace Price"]);
 
 export const stagedImportRequestId = (hop: TcgplayerStagedImportHop) => `staged-${hop}`;
 
-function providerOrigin(origin = liveOrigin): string {
-  const url = new URL(origin);
-  if (
-    url.origin !== origin ||
-    !(
-      (url.protocol === "https:" && url.host === authority.host) ||
-      (url.protocol === "http:" && url.hostname === "127.0.0.1")
-    )
-  )
-    throw new Error("staged-import-authority-origin-refused");
-  return url.origin;
+/** The seller-facing hold for each refusal; the server retries or explains it without a bound run. */
+export const tcgplayerStagedImportRefusalHolds = Object.freeze({
+  "unfit-batch": "invalid",
+  "basis-diverged": "changed",
+  "sign-in": "signIn",
+  "seller-changed": "signIn",
+  "contract-changed": "unavailable",
+  "missing-completeness-discriminator": "incomplete",
+  "incomplete-readback": "incomplete",
+  "overflow-readback": "overflow",
+  "member-projection-mismatch": "invalid",
+  "authority-unavailable": "unavailable",
+} as const satisfies Record<TcgplayerStagedImportRefusalReason, StagedHoldReason>);
+
+function listingOutcomes(
+  unit: OperationUnit,
+  outcome: (member: OperationUnit["members"][number]) => ClaimedOperationOutcome["outcome"],
+): ExecutorResult {
+  return {
+    outcomes: unit.members.map((member): ClaimedOperationOutcome => {
+      if (!("desiredStateSequence" in member)) return refuse();
+      return {
+        operationId: member.operationId,
+        attemptId: member.attemptId,
+        claimGeneration: member.claimGeneration,
+        desiredStateSequence: member.desiredStateSequence,
+        outcome: outcome(member),
+      };
+    }),
+  };
+}
+
+/** Nothing was written: every member is held for an automatic retry or a seller action. No run is bound. */
+export function tcgplayerStagedImportHoldResult(
+  unit: OperationUnit,
+  reason: TcgplayerStagedImportRefusalReason,
+): ExecutorResult {
+  return listingOutcomes(unit, () => ({
+    kind: "abandoned",
+    reason: `staged-${tcgplayerStagedImportRefusalHolds[reason]}`,
+  }));
+}
+
+/**
+ * Staged already shows every target, so nothing is sent. A Staged observation is not a publication
+ * result, so the members are released unchanged (no listing state moves) until a Staged-only
+ * outcome exists. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+function nothingToStageResult(unit: OperationUnit): ExecutorResult {
+  return listingOutcomes(unit, () => ({ kind: "abandoned", reason: "released" }));
 }
 
 function unknown(): never {
@@ -273,7 +315,7 @@ const encodedBytes = (body: string) => encoder.encode(body).byteLength;
  * the coordinator's floor-paced send. Applied status comes only from complete, matching readback.
  */
 export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImportExecutorPorts): ConnectorExecutor {
-  const origin = providerOrigin(ports.providerOrigin);
+  const origin = stagedImportProviderOrigin(ports.providerOrigin);
   const qualification = qualificationFor(origin, ports.qualification);
   const referenceColumns = qualification.classification.upload.flatMap((field) =>
     field.class.kind === "verbatim-reference-column" ? [field.class.column] : [],
@@ -354,6 +396,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
     unit: "reservation",
     dispatchDeadlineMs: 600_000,
     providerRequests: "tcgplayer-staged-import",
+    providerOrigin: origin,
     stagedBasis: ports.basis,
     async prepare(unit: OperationUnit, run?: StagedBasisRun) {
       if (
@@ -381,10 +424,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
             throw new Error("unfit");
           initialize = envelope.initialize;
         } catch {
-          return {
-            ready: false,
-            result: ports.settle(unit, run, { kind: "refused-before-mutation", reason: "unfit-batch", counts: null }),
-          } as const;
+          return { ready: false, result: tcgplayerStagedImportHoldResult(unit, "unfit-batch") } as const;
         }
       }
       const plan: StagedImportCapturePlan = {
@@ -423,29 +463,29 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       prepared.delete(unit.reservation.reservationId);
       if (!entry || !staged) return refuse();
       const { run, fileName } = entry;
-      if (!run.composedRows.length) return ports.settle(unit, run, { kind: "already-satisfied" });
+      if (!run.composedRows.length) return nothingToStageResult(unit);
       const members = readbackMembers(run);
 
-      const prior = await read(
-        unit,
-        await staged.send(stagedImportRequestId("priorRead"), request(authority.readPath)),
-      );
-      if (prior.kind === "refused")
-        return ports.settle(unit, run, { kind: "refused-before-mutation", reason: prior.reason, counts: null });
+      let priorResponse: Response;
+      try {
+        priorResponse = await staged.send(stagedImportRequestId("priorRead"), request(authority.readPath));
+      } catch (error) {
+        // A redirected or failed prior read settled before any write; a signed-out redirect lands here too.
+        if (error instanceof StagedImportDispatchError && error.code === "staged-import-read-failed")
+          return tcgplayerStagedImportHoldResult(unit, "authority-unavailable");
+        throw error;
+      }
+      const prior = await read(unit, priorResponse);
+      if (prior.kind === "refused") return tcgplayerStagedImportHoldResult(unit, prior.reason);
       // Confirm the basis immediately before the first mutation; a changed basis writes nothing.
       const preflight = preflightTcgplayerStagedImport(prior.readback, members);
       if (preflight.kind !== "proceed")
-        return ports.settle(unit, run, {
-          kind: "refused-before-mutation",
-          reason: preflight.kind === "basis-diverged" ? "basis-diverged" : preflight.reason,
-          counts: preflight.counts,
-        });
+        return tcgplayerStagedImportHoldResult(
+          unit,
+          preflight.kind === "basis-diverged" ? "basis-diverged" : preflight.reason,
+        );
       if (!basisStillHolds(prior.readback.rows, run, referenceColumns))
-        return ports.settle(unit, run, {
-          kind: "refused-before-mutation",
-          reason: "basis-diverged",
-          counts: preflight.counts,
-        });
+        return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
 
       const uploadAttemptedAt = new Date(ports.clock.now()).toISOString();
       if (entry.initialize.includes(continuationPlaceholder)) unknown();

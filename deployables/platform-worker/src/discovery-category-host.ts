@@ -872,7 +872,7 @@ export function createHostAdmission(
 
 /** Runs each host pass only once admitted; an unadmitted pass reports contention. */
 export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmission, "pass">): ProjectionPort {
-  const { recover } = port;
+  const { recover, retry } = port;
   return {
     ...port,
     run: async (fingerprint, signal) => {
@@ -884,6 +884,15 @@ export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmis
       ? {
           recover: async (fingerprint: string, signal: AbortSignal, request?: RecoveryRequest) => {
             const result = await admission.pass(signal, () => recover(fingerprint, signal, request));
+            return result.admitted ? result.value : { kind: "contended" as const };
+          },
+        }
+      : {}),
+    // So does an operator's retry of one blocked stream.
+    ...(retry
+      ? {
+          retry: async (fingerprint: string, signal: AbortSignal, streamId: string) => {
+            const result = await admission.pass(signal, () => retry(fingerprint, signal, streamId));
             return result.admitted ? result.value : { kind: "contended" as const };
           },
         }

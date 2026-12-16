@@ -647,14 +647,15 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /batch",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /documents",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /preview",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ready"
       ],
       "visibleDestination": {
-        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total, or a confirmed batch's per-package purchase state."
+        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total with the orders that share a package, a confirmed batch's per-package purchase state, or its labels and packing slips in package order."
       },
       "proof": {
-        "authoritativeResponse": "These reads write nothing. The ready list leaves out orders whose label is bought or being bought; the preview quotes each package without buying and returns a digest of exactly what was reviewed; the batch read rechecks every order against the caller's location scope and rebuilds each package's state from its durable purchase record.",
+        "authoritativeResponse": "These reads write nothing except closing a combined order's hold once its package's purchase has closed. The ready list leaves out orders whose label is bought or being bought; the preview combines only orders on the same connection and tenant with the same shipping choice, ship-from and identical normalized recipient and address, each with a verified US dollar value, unless the seller ships them separately, quotes each package without buying and returns a digest of exactly what was reviewed and which orders share a package; the batch and documents reads recheck every order against the caller's location scope and rebuild each package's state and label from its durable purchase record without buying.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
         ]
@@ -673,7 +674,7 @@
         "description": "The seller receives the confirmed batch with each package's committed purchase state, label and tracking."
       },
       "proof": {
-        "authoritativeResponse": "The confirmation is stored once per reviewed attempt and refused when rates or orders changed. Each package is bought under one durable purchase operation keyed by batch and order, with a single active label per order. The provider shipment is recorded on that operation before anything is bought, and every later attempt buys only that shipment, which the provider never buys twice. Only test-mode shipments at the reviewed price are bought. An unknown outcome stays checking until that shipment shows a label; time never closes it. A ledger write that fails stops the batch. The response is rebuilt from those committed operations.",
+        "authoritativeResponse": "The confirmation is stored once per reviewed attempt and refused when rates or orders changed. Each package is bought under one durable purchase operation keyed by batch and order, with a single active label per order. A combined package also holds every other order's label target before anything is bought, so no other label is bought for any of its orders, and releases those holds when the package is not bought. A package whose order changed since review is not bought. The provider shipment is recorded on that operation before anything is bought, and every later attempt buys only that shipment, which the provider never buys twice. Only test-mode shipments at the reviewed price are bought. An unknown outcome stays checking until that shipment shows a label; time never closes it. A ledger write that fails stops the batch. The response is rebuilt from those committed operations.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
         ]

@@ -44,12 +44,19 @@ export function createTestModeLabelFunding(
   };
 }
 
-export type PostageSelection = Readonly<{ recordIds: readonly string[] }>;
+/** The selected orders, and those the seller chose to ship on their own rather than combined. */
+export type PostageSelection = Readonly<{ recordIds: readonly string[]; separate?: readonly string[] }>;
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
+export type PostageOrderRef = Readonly<{ recordId: string; externalOrderReference: string }>;
+
 export type PostagePackageView = Readonly<{
+  /** The package's first order, which names its purchase. */
   recordId: string;
   externalOrderReference: string;
+  /** Every order the package holds, in selection order; more than one when combined. */
+  orders: readonly PostageOrderRef[];
+  combined: boolean;
   mailpiece: "letter" | "parcel";
   service: ChannelPostageService;
   amountCents: number;
@@ -87,6 +94,14 @@ export type PostagePreview = Readonly<{
   funding: PostageFunding;
   canBuy: boolean;
   blocker?: Readonly<{ code: "test-only" | "funding-unavailable" | "nothing"; reason: string; nextAction: string }>;
+  /** How many packages hold more than one order, and how many orders they hold together. */
+  combinedPackageCount: number;
+  combinedOrderCount: number;
+  /**
+   * The selected orders the seller chose to ship on their own; every order that would have shared a
+   * package with one of them ships on its own too. Send them back with the confirmation.
+   */
+  separate: readonly string[];
 }>;
 
 export type PostageBatchPackage = PostagePackageView &
@@ -105,6 +120,7 @@ export type PostageBatch = Readonly<{
   attempt: string;
   digest: string;
   recordIds: readonly string[];
+  separate: readonly string[];
   packageCount: number;
   totalCents: number;
   currency: string;
@@ -128,6 +144,51 @@ export type UnfinishedPostageBatch = Readonly<{
   checkingCount: number;
   /** Its orders' references, in batch order. */
   orders: readonly string[];
+}>;
+
+export type DocumentAddress = Readonly<{
+  name: string;
+  line1: string;
+  line2?: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  country: string;
+}>;
+
+/** One package's slip: where it goes and, for each order it holds, that order's lines. No prices. */
+export type PackageSlip = Readonly<{
+  /** The package's place in the batch, from 1. Labels and slips print in this order. */
+  number: number;
+  shipTo: DocumentAddress;
+  shipFrom: DocumentAddress | null;
+  orders: readonly Readonly<{
+    externalOrderReference: string;
+    lines: readonly Readonly<{ itemTitle: string; quantity: number }>[];
+  }>[];
+  state: PackageState;
+  labelUrl?: string;
+  /** The label was bought in test mode: it is not valid for shipping. */
+  testLabel?: true;
+}>;
+
+/**
+ * A confirmed batch's documents in package order: a slip for every package whose orders can still
+ * be read, and its bought labels, one per package, never bought again to print again.
+ */
+export type PostageDocuments = Readonly<{
+  attempt: string;
+  /** Packages in the batch, including any with no slip here. Slips are numbered out of this. */
+  packageCount: number;
+  /** Returned packages with a real label, ready to ship. Test labels never count. */
+  labelCount: number;
+  /** Returned packages whose label was bought in test mode and is not valid for shipping. */
+  testLabelCount: number;
+  /** Every package of the batch is here with a real label. */
+  labelsReady: boolean;
+  /** Packages whose orders can no longer be read, so they have no slip here. */
+  omittedCount: number;
+  packages: readonly PackageSlip[];
 }>;
 
 export type PostageNotice = Readonly<{

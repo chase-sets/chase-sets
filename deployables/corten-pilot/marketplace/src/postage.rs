@@ -35,6 +35,10 @@ pub struct PostageInput {
     pub record: String,
     /** Where the next page of ready orders starts. */
     pub cursor: String,
+    /// Orders the seller chose to ship on their own, rather than in a package with others.
+    pub separate: Vec<String>,
+    /// The first order of a combined package the seller chose to ship separately.
+    pub split: String,
 }
 
 /// The ready orders still without a label, one page at a time, and the seller's unfinished batches.
@@ -60,9 +64,22 @@ pub struct Unfinished {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OrderRef {
+    #[serde(default)]
+    pub record_id: String,
+    pub external_order_reference: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Package {
     pub record_id: String,
     pub external_order_reference: String,
+    /// Every order the package holds, the first one first.
+    #[serde(default)]
+    pub orders: Vec<OrderRef>,
+    #[serde(default)]
+    pub combined: bool,
     pub service: String,
     pub amount_cents: i64,
     #[serde(default)]
@@ -114,6 +131,12 @@ pub struct Preview {
     pub funding: Funding,
     pub can_buy: bool,
     pub blocker: Option<Blocker>,
+    #[serde(default)]
+    pub combined_package_count: u64,
+    #[serde(default)]
+    pub combined_order_count: u64,
+    #[serde(default)]
+    pub separate: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +164,8 @@ pub struct Batch {
     pub attempt: String,
     pub digest: String,
     pub record_ids: Vec<String>,
+    #[serde(default)]
+    pub separate: Vec<String>,
     pub package_count: u64,
     pub bought_count: u64,
     pub paid_cents: i64,
@@ -200,11 +225,24 @@ pub(crate) async fn act(
 ) -> HtmlResult {
     let t: Pilot = req.t();
     let unavailable = |message: &str| show(&req, &viewer, &input, &Screen::Unavailable(message.to_owned()));
-    if input.order.len() > 100 {
+    if input.order.len() > 100 || input.separate.len() > 100 {
         return unavailable(t.postage_limit());
     }
-    if input.order.iter().any(|id| !record_id(id)) || (!input.record.is_empty() && !record_id(&input.record)) {
+    if input.order.iter().chain(&input.separate).any(|id| !record_id(id))
+        || (!input.record.is_empty() && !record_id(&input.record))
+        || (!input.split.is_empty() && !record_id(&input.split))
+    {
         return unavailable(t.postage_select());
+    }
+    if !input.split.is_empty() && !input.order.is_empty() {
+        // Ship separately: review again with that package's orders each in a package of their own.
+        let mut separate = input.separate.clone();
+        separate.push(input.split.clone());
+        let body = json!({ "recordIds": input.order, "separate": separate });
+        let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
+            return unavailable(t.postage_rates_unavailable());
+        };
+        return answer(&req, &viewer, &input, status, value, None);
     }
     if !input.cursor.is_empty() && !cursor(&input.cursor) {
         return unavailable(t.postage_unavailable());
@@ -212,14 +250,19 @@ pub(crate) async fn act(
     match input.step.as_str() {
         "review" | "buy" if input.order.is_empty() => unavailable(t.postage_select()),
         "review" => {
-            let body = json!({ "recordIds": input.order });
+            let body = json!({ "recordIds": input.order, "separate": input.separate });
             let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
                 return unavailable(t.postage_rates_unavailable());
             };
             answer(&req, &viewer, &input, status, value, None)
         }
         "buy" if attempt_id(&input.batch) && digest(&input.digest) => {
-            let body = json!({ "recordIds": input.order, "attempt": input.batch, "digest": input.digest });
+            let body = json!({
+                "recordIds": input.order,
+                "attempt": input.batch,
+                "digest": input.digest,
+                "separate": input.separate,
+            });
             match call(&config, &headers, "buy", &body).await {
                 Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
@@ -255,7 +298,7 @@ async fn choose(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
 }
 
 /// Sends one postage request; `Err` when no answer came, so the outcome is unknown.
-async fn call(config: &Shared, headers: &HeaderMap, action: &str, body: &Value) -> Result<(StatusCode, Value), ()> {
+pub(crate) async fn call(config: &Shared, headers: &HeaderMap, action: &str, body: &Value) -> Result<(StatusCode, Value), ()> {
     let caller = config.platform.caller(headers, config.proto, None);
     let request = caller.request(Method::POST, &format!("{ROOT}/{action}"), "fulfillment").timeout(WAIT).json(body);
     let response = request.send().await.map_err(|_| tracing::warn!(action, "Seller postage request failed"))?;
@@ -321,7 +364,7 @@ fn show(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen) -> Ht
     })
 }
 
-fn unreadable() -> ApiError {
+pub(crate) fn unreadable() -> ApiError {
     ApiError::Status { status: StatusCode::BAD_GATEWAY, code: None, message: String::new() }
 }
 
@@ -337,7 +380,7 @@ fn digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn attempt_id(value: &str) -> bool {
+pub(crate) fn attempt_id(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(index, b)| match index {
             8 | 13 | 18 | 23 => b == b'-',
