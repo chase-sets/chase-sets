@@ -91,7 +91,7 @@ export const contextManifest = {
     {
       sourceContextName: "catalog",
       projectionName: "inventory-catalog-item-projection",
-      subscriptionVersion: 4,
+      subscriptionVersion: 5,
       eventTypes: [
         "catalog.catalog-item.created",
         "catalog.catalog-item.blueprint-assigned",
@@ -103,6 +103,8 @@ export const contextManifest = {
         "catalog.catalog-item.external-product-reference-unlinked",
         "catalog.catalog-item.gtin-linked",
         "catalog.catalog-item.gtin-unlinked",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared",
         "catalog.catalog-item.retired",
         "catalog.catalog-item.archived",
         "catalog.blueprint.created",
