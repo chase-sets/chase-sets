@@ -125,7 +125,10 @@ async function reviewListings(page, account, width, theme, js) {
   await expect(umbreon).toContainText("Prismatic Evolutions");
   await expect(umbreon).toContainText("161/131");
   await expect(umbreon).toContainText("Near Mint");
-  const choices = umbreon.getByRole("group", { name: "Umbreon ex" });
+  const choices = umbreon.getByRole("group", {
+    name: "Umbreon ex, Pokemon, Prismatic Evolutions, 161/131, Near Mint",
+    exact: true,
+  });
   const printing = choices.getByRole("button", { name: "Reverse Holofoil" });
   await printing.focus();
   await expect(printing).toBeFocused();

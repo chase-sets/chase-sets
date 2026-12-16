@@ -219,22 +219,32 @@ fn Items<'a>(t: Pilot, screen: &'a ReviewScreen, page: &'a ItemPage, more: Optio
 fn Entry<'a>(t: Pilot, screen: &'a ReviewScreen, item: &'a Item) -> impl Render {
     let f = ReviewInput::FIELDS;
     let listing = &item.listing;
+    let reference = [listing.product_line.as_str(), listing.set_name.as_str(), listing.number.as_str()];
     html! {
         <div class={Name}>
             <h3>{&listing.product_name}</h3>
             if !listing.condition.is_empty() {
                 <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{&listing.condition}</span>
             }
-            <p class={Reference}>
-                if !listing.product_line.is_empty() { <span>{&listing.product_line}</span> }
-                if !listing.set_name.is_empty() { <span>{&listing.set_name}</span> }
-                if !listing.number.is_empty() { <span>{&listing.number}</span> }
-            </p>
+            if reference.iter().any(|part| !part.trim().is_empty()) {
+                <p class={Reference}>
+                    for part in reference.iter().filter(|part| !part.trim().is_empty()) {
+                        <span>{*part}</span>
+                    }
+                </p>
+            }
         </div>
         // Listings held on the one raw cards question sit under it; the question already says why.
         if item.reason != "confirm-raw-listings" { <p>{reason(t, &item.reason)}</p> }
         if screen.can_manage {
-            <div class={Actions} role="group" aria-label={&listing.product_name}>
+            // A seller may have several printings or conditions of the same title in this queue.
+            let identity = std::iter::once(listing.product_name.as_str())
+                .chain(reference)
+                .chain([listing.condition.as_str()])
+                .filter(|part| !part.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            <div class={Actions} role="group" aria-label={&identity}>
                 if let Action::ChooseOption { options, .. } = &item.action {
                     for option in options {
                         <form method="post" action={url::SkuReview::default()} data-patch>
