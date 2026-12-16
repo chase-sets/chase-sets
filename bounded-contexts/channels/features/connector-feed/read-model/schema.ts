@@ -48,6 +48,8 @@ const dispatchWindows = `CREATE TABLE IF NOT EXISTS channel_connector_dispatch_w
 )`;
 const recoveryAfter =
   "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS inventory_recovery_after timestamptz";
+const sessionRecoveredReservations =
+  "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS session_recovered_reservations text[] NOT NULL DEFAULT '{}'";
 const sellerMarketEvidence = [
   `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_requests (
     request_id uuid PRIMARY KEY,
@@ -68,10 +70,31 @@ const sellerMarketEvidence = [
     ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
   `CREATE INDEX IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
     ON channel_seller_market_evidence_requests (expires_at, request_id)`,
+  // The only link from the pseudonym in permanent evidence events back to a seller.
+  // Disconnect and account closure delete it, so replayed events resolve to no one.
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_subjects (
+    connection_id text PRIMARY KEY,
+    account_id text NOT NULL,
+    subject uuid NOT NULL UNIQUE,
+    created_at timestamptz NOT NULL
+  )`,
+  // Withdrawals waiting to be published. Disconnect writes only the pseudonym here, never the
+  // account or connection, and a later worker pass publishes these in its own transaction.
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_pending_withdrawals (
+    subject uuid PRIMARY KEY,
+    reason text NOT NULL CHECK (reason IN ('disconnected'))
+  )`,
   `ALTER TABLE channel_seller_market_evidence_requests ADD COLUMN IF NOT EXISTS product_checks jsonb`,
 ] as const;
 export const connectorFeedSchemaSql =
-  [...statements, actorCodeIndex, dispatchWindows, recoveryAfter, ...sellerMarketEvidence].join(";\n") + ";";
+  [
+    ...statements,
+    actorCodeIndex,
+    dispatchWindows,
+    recoveryAfter,
+    sessionRecoveredReservations,
+    ...sellerMarketEvidence,
+  ].join(";\n") + ";";
 export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20260914_channels_connector_pairing",
@@ -107,10 +130,17 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
     statements: ["SET LOCAL lock_timeout = '5s'", recoveryAfter],
   },
   {
+    migrationId: "20261215_channels_connector_session_recovery",
+    description: "Release session holds reported late by reservations in flight when the connector session recovered.",
+    statements: ["SET LOCAL lock_timeout = '5s'", sessionRecoveredReservations],
+  },
+  {
     migrationId: "20261215_channels_seller_market_evidence",
     description: "Bind seller-private market evidence requests to the pairing and grant they were issued to.",
     statements: [
       sellerMarketEvidence[0],
+      sellerMarketEvidence[3],
+      sellerMarketEvidence[4],
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_connection_idx
         ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx

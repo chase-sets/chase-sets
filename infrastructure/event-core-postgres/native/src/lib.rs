@@ -1,4 +1,7 @@
 //! Verified managed connections only. There is no plaintext or ambient-CA mode.
+//! A local development stack may name its own CA explicitly; that trust reaches
+//! `localhost` targets only. A preview release's pods trust the CA the chart
+//! issued for that release's own Postgres, and only for its Service host.
 use percent_encoding::percent_decode_str;
 use rustls::pki_types::{CertificateDer, DnsName, pem::PemObject};
 use rustls::{ClientConfig, RootCertStore};
@@ -12,6 +15,32 @@ use url::{Host, Url};
 
 const POD_CA: &str = "/var/run/secrets/chase-sets/managed-postgres/ca.crt";
 const RUNNER_CA: &str = "digitalocean-managed-postgres-ca.pem";
+/// The local development stack's own CA, honoured only outside pods and previews
+/// and only for a development, local or test deployment environment.
+const DEV_CA: &str = "CHASE_SETS_DEV_POSTGRES_CA";
+const DEV_ENVIRONMENTS: &[&str] = &["dev", "local", "test"];
+/// The preview release's Postgres CA, mounted only into a preview release's pods.
+const PREVIEW_CA: &str = "/var/run/secrets/chase-sets/preview-postgres/ca.crt";
+/// The Service host the chart names for this release's preview Postgres.
+const PREVIEW_HOST: &str = "CHASE_SETS_PREVIEW_POSTGRES_HOST";
+
+/// The CA to trust, and the one host it may reach, if it is bound to one.
+#[derive(Debug, PartialEq, Eq)]
+struct Trust {
+    ca: PathBuf,
+    host: Option<String>,
+}
+
+/// One lowercase DNS label, as the chart derives the preview Service name.
+fn dns_label(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (1..=63).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        && bytes.first() != Some(&b'-')
+        && bytes.last() != Some(&b'-')
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConnectionError {
@@ -24,18 +53,32 @@ pub enum ConnectionError {
     ConnectionFailed,
 }
 
+/// `preview` is the release's preview Postgres host under a preview deployment
+/// (empty when the release names none), `None` outside previews.
 fn ca_location(
-    preview: bool,
+    preview: Option<&str>,
     runner: bool,
     pod: bool,
     runner_temp: Option<&Path>,
-) -> Result<PathBuf, ConnectionError> {
-    match (preview, runner, pod) {
-        (false, false, true) => Ok(PathBuf::from(POD_CA)),
-        (false, true, false) => runner_temp
+    dev: Option<&Path>,
+) -> Result<Trust, ConnectionError> {
+    let managed = |ca: PathBuf| Trust { ca, host: None };
+    match (preview, runner, pod, dev) {
+        // A development stack's CA wins over a CI runner's, but never inside a pod.
+        (None, _, false, Some(ca)) if ca.is_absolute() => Ok(Trust {
+            ca: ca.to_path_buf(),
+            host: Some("localhost".to_owned()),
+        }),
+        (None, false, true, None) => Ok(managed(PathBuf::from(POD_CA))),
+        (None, true, false, None) => runner_temp
             .filter(|p| p.is_absolute())
-            .map(|p| p.join(RUNNER_CA))
+            .map(|p| managed(p.join(RUNNER_CA)))
             .ok_or(ConnectionError::UnknownTrustLocation),
+        // A preview pod trusts its release's own CA, for that release's host only.
+        (Some(host), false, true, None) if dns_label(host) => Ok(Trust {
+            ca: PathBuf::from(PREVIEW_CA),
+            host: Some(host.to_owned()),
+        }),
         _ => Err(ConnectionError::UnknownTrustLocation),
     }
 }
@@ -50,13 +93,16 @@ fn field(value: &str) -> Result<String, ConnectionError> {
     Ok(decoded.into_owned())
 }
 
-fn config(input: &str, ca: &Path) -> Result<Config, ConnectionError> {
+fn config(input: &str, ca: &Path, only: Option<&str>) -> Result<Config, ConnectionError> {
     let url = Url::parse(input).map_err(|_| ConnectionError::InvalidTarget)?;
     if !matches!(url.scheme(), "postgres" | "postgresql") || url.fragment().is_some() {
         return Err(ConnectionError::InvalidTarget);
     }
     let host = url.host_str().ok_or(ConnectionError::InvalidTarget)?;
     if !matches!(Host::parse(host), Ok(Host::Domain(_))) || DnsName::try_from(host).is_err() {
+        return Err(ConnectionError::InvalidTarget);
+    }
+    if only.is_some_and(|only| host != only) {
         return Err(ConnectionError::InvalidTarget);
     }
     let mut verify = false;
@@ -140,15 +186,21 @@ pub async fn connect(
     if env::var("NODE_TLS_REJECT_UNAUTHORIZED").as_deref() == Ok("0") {
         return Err(ConnectionError::UnverifiedTransport);
     }
-    let ca = ca_location(
-        env::var("DEPLOYMENT_ENVIRONMENT").as_deref() == Ok("preview"),
+    let deployment = env::var("DEPLOYMENT_ENVIRONMENT").ok();
+    let dev = env::var_os(DEV_CA)
+        .filter(|_| DEV_ENVIRONMENTS.contains(&deployment.as_deref().unwrap_or_default()))
+        .map(PathBuf::from);
+    let preview_host = env::var(PREVIEW_HOST).unwrap_or_default();
+    let trust = ca_location(
+        (deployment.as_deref() == Some("preview")).then_some(preview_host.as_str()),
         env::var("GITHUB_ACTIONS").as_deref() == Ok("true"),
         env::var_os("KUBERNETES_SERVICE_HOST").is_some_and(|v| !v.is_empty()),
         env::var_os("RUNNER_TEMP").as_deref().map(Path::new),
+        dev.as_deref(),
     )?;
-    let cfg = config(input, &ca)?;
+    let cfg = config(input, &trust.ca, trust.host.as_deref())?;
     let (client, driver) = cfg
-        .connect(transport(&ca)?)
+        .connect(transport(&trust.ca)?)
         .await
         .map_err(|_| ConnectionError::ConnectionFailed)?;
     Ok((ManagedClient(client), async move {
@@ -170,24 +222,59 @@ mod tests {
     }
 
     #[test]
-    fn only_an_unambiguous_runner_or_pod_selects_the_ca() {
+    fn only_an_unambiguous_runner_pod_dev_stack_or_preview_pod_selects_the_ca() {
         let temp = env::temp_dir();
+        let dev = temp.join("dev-ca.pem");
         assert_eq!(
-            ca_location(false, true, false, Some(&temp)).unwrap(),
-            temp.join(RUNNER_CA)
+            ca_location(None, true, false, Some(&temp), None).unwrap(),
+            Trust {
+                ca: temp.join(RUNNER_CA),
+                host: None
+            }
         );
         assert_eq!(
-            ca_location(false, false, true, None).unwrap(),
-            Path::new(POD_CA)
+            ca_location(None, false, true, None, None).unwrap(),
+            Trust {
+                ca: PathBuf::from(POD_CA),
+                host: None
+            }
         );
-        for (preview, runner, pod, dir) in [
-            (false, false, false, None),
-            (false, true, true, Some(temp.as_path())),
-            (false, true, false, Some(Path::new("relative"))),
-            (true, false, true, None),
+        for runner in [false, true] {
+            assert_eq!(
+                ca_location(None, runner, false, Some(&temp), Some(&dev)).unwrap(),
+                Trust {
+                    ca: dev.clone(),
+                    host: Some("localhost".into())
+                }
+            );
+        }
+        let release = "chase-sets-pr-7-chase-sets-platform-preview-postgres";
+        assert_eq!(
+            ca_location(Some(release), false, true, None, None).unwrap(),
+            Trust {
+                ca: PathBuf::from(PREVIEW_CA),
+                host: Some(release.into())
+            }
+        );
+        for (preview, runner, pod, dir, dev) in [
+            (None, false, false, None, None),
+            (None, true, true, Some(temp.as_path()), None),
+            (None, true, false, Some(Path::new("relative")), None),
+            // A preview pod needs its release's host, as one DNS label, and no runner or dev CA.
+            (Some(""), false, true, None, None),
+            (Some("Preview-Postgres"), false, true, None, None),
+            (Some("preview.postgres"), false, true, None, None),
+            (Some("-preview"), false, true, None, None),
+            (Some(release), false, false, None, None),
+            (Some(release), true, true, Some(temp.as_path()), None),
+            (Some(release), false, true, None, Some(dev.as_path())),
+            // A dev CA never applies inside a pod or a preview, or as a relative path.
+            (None, false, true, None, Some(dev.as_path())),
+            (Some(""), false, false, None, Some(dev.as_path())),
+            (None, false, false, None, Some(Path::new("dev-ca.pem"))),
         ] {
             assert_eq!(
-                ca_location(preview, runner, pod, dir),
+                ca_location(preview, runner, pod, dir, dev),
                 Err(ConnectionError::UnknownTrustLocation)
             );
         }
@@ -197,7 +284,7 @@ mod tests {
     fn builds_one_explicit_verified_target_without_forwarding_driver_options() {
         let ca = env::temp_dir().join(RUNNER_CA);
         let input = target(&ca);
-        let cfg = config(&input, &ca).unwrap();
+        let cfg = config(&input, &ca, None).unwrap();
         assert_eq!(cfg.get_hosts().len(), 1);
         assert_eq!(cfg.get_ports(), &[5544]);
         assert_eq!(cfg.get_dbname(), Some("discovery"));
@@ -210,11 +297,31 @@ mod tests {
             format!("{input}&host=other.invalid"),
             format!("{input}&options=ignored"),
         ] {
-            assert!(config(&refused, &ca).is_err());
+            assert!(config(&refused, &ca, None).is_err());
         }
         assert!(matches!(
-            config(&input, Path::new("another-ca")),
+            config(&input, Path::new("another-ca"), None),
             Err(ConnectionError::WrongCaLocation)
         ));
+    }
+
+    #[test]
+    fn a_bound_ca_reaches_only_its_host() {
+        let ca = env::temp_dir().join("dev-ca.pem");
+        let input = target(&ca);
+        assert!(config(&input, &ca, Some("localhost")).is_ok());
+        let remote = input.replace("localhost", "db.example.com");
+        assert!(config(&remote, &ca, None).is_ok());
+        assert_eq!(
+            config(&remote, &ca, Some("localhost")).err(),
+            Some(ConnectionError::InvalidTarget)
+        );
+        // A preview release's CA reaches its own Service host, not another release's.
+        let preview = input.replace("localhost", "pr-7-preview-postgres");
+        assert!(config(&preview, &ca, Some("pr-7-preview-postgres")).is_ok());
+        assert_eq!(
+            config(&preview, &ca, Some("pr-8-preview-postgres")).err(),
+            Some(ConnectionError::InvalidTarget)
+        );
     }
 }

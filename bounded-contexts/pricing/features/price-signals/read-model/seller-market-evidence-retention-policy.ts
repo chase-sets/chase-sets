@@ -16,4 +16,15 @@ export const pricingSellerMarketEvidenceRetentionSweeps: readonly BcRetentionSwe
     intervalMs: 3_600_000,
     batchLimit: 100,
   },
+  // A withdrawal only has to outlive the evidence it shadows. Evidence is captured before
+  // it is recorded (within minutes of clock tolerance), and evidence older than the window
+  // is never projected, so a day past the window no replay can reach the subject.
+  {
+    name: "pricing-seller-market-subject-withdrawals",
+    tableName: "pricing_seller_market_subject_withdrawals",
+    predicateSql: `candidate.withdrawn_through < CURRENT_TIMESTAMP - make_interval(secs => ${sellerMarketEvidenceRetentionSeconds + 86_400})`,
+    orderBySql: "candidate.withdrawn_through ASC, candidate.subject ASC",
+    intervalMs: 3_600_000,
+    batchLimit: 500,
+  },
 ];

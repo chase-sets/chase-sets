@@ -509,6 +509,10 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         ebayConnection,
         storageLocationAuthority,
         connectionEpochs,
+        resolveBuffer: (db) =>
+          resolveChannelStockAllocationBufferPolicy(
+            async () => (await resolveChannelPolicy(channelStockAllocationBufferPolicy, db)).value,
+          ),
       }),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,

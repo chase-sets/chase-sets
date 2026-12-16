@@ -10,6 +10,7 @@ import { registerMarketCoverageTests } from "./support/market-coverage";
 import { registerMarketplaceInkFoilTests } from "./support/marketplace-ink-foil";
 import { registerMarketplaceInteractionTests } from "./support/marketplace-interactions";
 import { registerSellerPickTests } from "./support/seller-picks";
+import { registerSellerPostageTests } from "./support/seller-postage";
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
 import { settleSearchResults } from "./support/search-settle";
 import { hasIdentifierSubmitHandler } from "./support/sign-in-readiness";
@@ -20,6 +21,7 @@ registerMarketCoverageTests();
 registerMarketplaceInkFoilTests();
 registerMarketplaceInteractionTests();
 registerSellerPickTests();
+registerSellerPostageTests();
 
 const configuredMarketplaceAccount = {
   email: process.env.MARKETPLACE_E2E_EMAIL?.trim() ?? "",

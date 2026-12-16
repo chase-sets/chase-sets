@@ -120,6 +120,16 @@ const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only Discovery picker decode census exports only the Collections database URL, behind its confirmation job.
+const discoveryPickerDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-picker-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The advisory Corten admin smoke that sat at deploy-staging position 43 was deleted with admin-web's retirement
 // from staging and production, together with the seven grants its reviewed insertion had added, and so was the
 // advisory Corten marketplace smoke that sat at position 44 with marketplace-web's, together with its nine. The
@@ -923,6 +933,15 @@ function applyKedaManagedPostgresCaStepInsertions(record) {
   return applyStepInsertions(record, reviewedKedaManagedPostgresCaStepInsertions);
 }
 
+// The preview deploy verifies the native Discovery host right after the release; no grant moves to the new step.
+const reviewedPreviewNativeHostStepInsertions = [
+  { file: ".github/workflows/platform-pr.yml", jobId: "preview-deploy-smoke", position: 15 },
+];
+
+function applyPreviewNativeHostStepInsertions(record) {
+  return applyStepInsertions(record, reviewedPreviewNativeHostStepInsertions);
+}
+
 function applyStepInsertions(record, insertions) {
   return insertions.reduce((current, insertion) => {
     if (current.file !== insertion.file || current.jobId !== insertion.jobId) return current;
@@ -1382,7 +1401,9 @@ describe("managed Postgres authority source generator", () => {
         .concat(postgresConvergencePreflightDelta)
         .concat(discoveryImagePublisherDelta)
         .map(applyKedaManagedPostgresCaStepInsertions)
-        .concat(discoveryCategoryDecodeCensusDelta),
+        .concat(discoveryCategoryDecodeCensusDelta)
+        .concat(discoveryPickerDecodeCensusDelta)
+        .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),

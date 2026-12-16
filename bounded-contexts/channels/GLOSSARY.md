@@ -241,11 +241,17 @@ the grant, so outstanding requests stay answerable; a replaced or revoked grant
 cannot answer them. The connection's **TCGplayer Seller Binding** is shared with
 the order history import: whichever reports first binds the connection to one
 connection-salted seller digest, and either path refuses another signed-in
-seller, recording the mismatch for the seller's status view. Channels publishes
-`channels.seller-market-evidence.admitted` for the seller's account only, and
-Pricing keeps it out of every shared estimate. Disconnect deletes the requests
-and binding and publishes `channels.seller-market-evidence.withdrawn`; account
-closure deletes them too.
+seller, recording the mismatch for the seller's status view; the binding is the
+only stored copy of that digest. Channels publishes
+`channels.seller-market-evidence.admitted` under a random per-connection
+**Seller Market Evidence Subject**, never the account, connection or user, and
+Pricing resolves the subject through Channels and keeps the rows out of every
+shared estimate. Disconnect deletes the requests, subject and binding and
+queues the subject alone; a later worker pass publishes
+`channels.seller-market-evidence.withdrawn` for queued subjects in its own
+transaction. Account closure is terminal: it deletes them all and the account
+is never issued, admitted, bound or imported again. One lock row per account
+serializes issuance, binding, history settlement, disconnect and closure.
 
 Requests are issued from the Connector's idle claim, never on a seller click.
 Once the seller grants TCGplayer read access (one browser prompt shared with
@@ -500,6 +506,14 @@ grant. Connection writers commit CLOSING before waiting for every registered
 consumer's CLOSED-THROUGH receipt, then install the next epoch with the change.
 Pre-enrollment connections are OPEN at creation epoch zero. A disconnected
 identity never reopens; reconnect uses a new connection identity.
+
+## `ebay-listing-scan`
+
+An **eBay Listing Scan** records which stock an existing Inventory API offer
+reserves or leaves unresolved for one seller binding, Sandbox connection and
+setup generation. A complete scan releases unrelated stock for normal publication.
+Only the seller's management confirmation installs a publication identity.
+A complete rescan ends links to absent offers without implying a sale.
 
 ## eBay Seller Setup Selection
 

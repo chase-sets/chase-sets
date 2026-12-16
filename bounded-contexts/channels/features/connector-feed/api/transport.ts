@@ -1,5 +1,5 @@
+import { signInReleaseBefore, type SellerSignInObservation } from "../domain/seller-sign-in-observation";
 import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
-import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
@@ -23,6 +23,7 @@ import { assertTcgplayerOrderRecord } from "../../tcgplayer-orders/domain/contra
 import {
   assertSellerMarketEvidenceSubmission,
   isSellerMarketEvidenceSubmission,
+  sellerMarketEvidenceEventContext,
 } from "../domain/seller-market-evidence";
 import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
@@ -63,7 +64,7 @@ export function createConnectorTransport(
       value: unknown,
       identify: Identify,
       dispatchWindows = false,
-      signedIn = false,
+      signIn: SellerSignInObservation | null = null,
     ) {
       assertConnectorClaim(value);
       const admittedPolicy = await snapshot();
@@ -102,17 +103,22 @@ export function createConnectorTransport(
         async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
-          if (signedIn && dispatchWindows && authority.connectionState === "active") {
-            // This fixture hint is not proof of sign-in. Only release retry timing,
-            // never dispatch pacing, and never more than once per five minutes.
+          if (signIn?.state === "signed-in" && dispatchWindows && authority.connectionState === "active") {
+            // Seller-local evidence, not proof of sign-in: it only releases retry timing for sign-in holds,
+            // never dispatch pacing, and at most once per five minutes. The connector resends its latest
+            // observation on every work claim, so this is idempotent: only a hold reported before the
+            // observation's server-issued time is released, and nothing observed before this pairing counts.
+            // Both comparisons keep a fixed clock allowance, since the stamps come from different pods.
+            const observedAt = signInReleaseBefore(signIn, at);
             const admitted = await db.query(
               `UPDATE channel_connector_pairings SET inventory_recovery_after=$3::timestamptz + interval '5 minutes'
-               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired'
+               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired' AND created_at < $4::timestamptz
                  AND (inventory_recovery_after IS NULL OR inventory_recovery_after <= $3)
                RETURNING pairing_id`,
-              [input.connectionId, authority.pairingId, at],
+              [input.connectionId, authority.pairingId, at, observedAt],
             );
-            if (admitted.rows.length) await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
+            if (admitted.rows.length)
+              await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in", observedAt);
           }
           await recordConnectorHeartbeat(db, {
             connectionId: input.connectionId,
@@ -125,6 +131,7 @@ export function createConnectorTransport(
             accountId: authority.accountId,
             accessExpiresAtMs,
             paused: authority.connectionState === "paused",
+            active: authority.connectionState === "active",
             pairingId: authority.pairingId,
             canaryGrantId:
               value.readyToShipCanary && authority.grant.userId === deps.readyToShipCanaryOwnerUserId
@@ -155,8 +162,15 @@ export function createConnectorTransport(
               capabilities: value.capabilities ?? [],
               ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
             });
+      // Lets a connector confirm, between provider reads, that the server still authorizes them.
+      const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
       if (!reservation && !admission.paused && insufficient())
-        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          requiredLeaseMs: resolved.leaseMs,
+          connectionState,
+        };
       const permission = value.history;
       const history =
         !reservation &&
@@ -245,6 +259,7 @@ export function createConnectorTransport(
           inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
           history,
           marketEvidence,
+          connectionState,
         };
       }
       return {
@@ -252,6 +267,7 @@ export function createConnectorTransport(
         pollWindowSeconds: resolved.pollWindowSeconds,
         ...(history ? { history } : {}),
         ...(marketEvidence ? { marketEvidence } : {}),
+        connectionState,
       };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
@@ -308,13 +324,7 @@ export function createConnectorTransport(
                   streamId: `channels.seller-market-evidence-${payload.requestId}`,
                   expectedVersion: "no_stream",
                   wakeSourceContextName: "channels",
-                  context: {
-                    tenantId: "tnt_channels_worker",
-                    audit: {
-                      performedByUserId: parseTypedId(grant.userId, "usr"),
-                      forAccountId: authority.accountId as never,
-                    },
-                  },
+                  context: sellerMarketEvidenceEventContext,
                   events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
                 });
               },

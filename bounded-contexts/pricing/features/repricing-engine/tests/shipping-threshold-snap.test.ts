@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resolvedGoalEconomics } from "../../repricing-policies/tests/fixtures/goal-economics";
-import type { RepricingRuleDirective } from "../../repricing-policies/domain/domain";
+import { initialRepricingPolicyState, type RepricingRuleDirective } from "../../repricing-policies/domain/domain";
+import { reviseShippingTerms } from "../../repricing-policies/api/shipping-terms";
+import { loadRepricingRoundInputs } from "../read-model/queries";
+import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../domain/policy";
 import { validateRepricingDryRunBody } from "../api/dry-run";
+import { withShippingBenefit } from "../api/shipping-benefit";
 import { evaluateRepricingListing, type RepricingMarketInputSnapshot } from "../domain/evaluate";
-import { traceFromEvaluation } from "../domain/round";
+import { readsDemandCurve, traceFromEvaluation } from "../domain/round";
 import { dryRunBody } from "./dry-run-fixture";
 import {
   freshUntil,
@@ -71,6 +75,157 @@ const evaluate = (
   );
 
 describe("seller shipping thresholds", () => {
+  it("uses current matched order costs, not stale values, and holds when a refund takes a band below 20 orders", () => {
+    const observations = Array.from({ length: 40 }, (_, i) => ({
+      subtotal: i < 20 ? 599 : 600,
+      netCents: i < 20 ? 0 : 100,
+    }));
+    const shippingBaskets = { ...baskets(), observations, observedSamples: baskets().samples };
+    const automatic = { ...settings, costSource: "orders", netCostCents: [] } as const;
+    const run = () => evaluate("6.10", { shippingBaskets }, { guardrails: [automatic] });
+    expect(
+      evaluate(
+        "6.10",
+        { shippingBaskets: { ...shippingBaskets, observedSamples: baskets(19).samples } },
+        { guardrails: [automatic] },
+      ).targetPriceAmount,
+    ).toBe("6.10");
+    expect(run()).toMatchObject({
+      targetPriceAmount: "5.99",
+      shippingThresholdSnap: { policy: { expectedCost: 1 }, candidate: { expectedCost: 0 } },
+    });
+    expect(
+      evaluate("6.10", { shippingBaskets }, { guardrails: [{ ...settings, netCostCents: [0, 0] }] }).targetPriceAmount,
+    ).toBe("6.10");
+    observations.pop();
+    expect(run()).toMatchObject({
+      targetPriceAmount: "6.10",
+      shippingThresholdSnap: { reason: "insufficient-samples" },
+    });
+    expect(evaluate("6.10", {}, { guardrails: [automatic] }).targetPriceAmount).toBe("6.10");
+    const validate = (guard: typeof automatic | (typeof settings & { costSource: "orders" })) =>
+      validateRepricingDryRunBody(
+        { ...dryRunBody, rules: [{ conditions: [], directive: directive({ guardrails: [guard] }) }] },
+        "acc_goal",
+      );
+    expect(validate(automatic).rules[0]!.directive.guardrails).toEqual([automatic]);
+    expect(() => validate({ ...settings, costSource: "orders" })).toThrow();
+  });
+  it("never drops an $11.50 policy price to $5.99 on new $6 terms even if it would sell much faster", () => {
+    const { rules } = reviseShippingTerms(
+      { ...initialRepricingPolicyState, ...dryRunBody, name: "Standard" },
+      { revision: 1, ruleIndex: 0, enabled: true, threshold: "6.00", costBelow: "0", costAbove: "1" },
+    );
+    const points = curve.points.map((point, i) => ({
+      ...point,
+      priceAmount: i ? "11.50" : "5.99",
+      medianSellDays: i ? 100 : 1,
+    }));
+    const inputs = { demandCurve: { ...curve, points }, economics: resolvedGoalEconomics(typicalFeeTerms, 0.05) };
+    expect(evaluate("11.50", inputs, { guardrails: [{ ...settings, rangeBps: 10_000 }] }).targetPriceAmount).toBe(
+      "5.99",
+    );
+    expect(evaluate("11.50", inputs, rules[0]!.directive).targetPriceAmount).toBe("11.50");
+  });
+  it("distinguishes faster sales from shipping savings and never rounds sub-cent gains up", () => {
+    const points = curve.points.map((point, i) => ({ ...point, medianSellDays: i ? 100 : 1 }));
+    const inputs = { demandCurve: { ...curve, points }, economics: resolvedGoalEconomics(typicalFeeTerms, 0.05) };
+    const faster = evaluate("6.60", inputs, { guardrails: [{ ...settings, netCostCents: [0, 0] }] });
+    expect(withShippingBenefit(traceFromEvaluation(faster, "changed", null))).toMatchObject({
+      shippingBenefit: { reason: "faster-sale" },
+    });
+    expect(withShippingBenefit(traceFromEvaluation(evaluate("6.60", inputs), "changed", null))).toMatchObject({
+      shippingBenefit: { reason: "both" },
+    });
+    const small = evaluate("6.10", {
+      shippingBaskets: {
+        ...baskets(),
+        samples: [
+          { unitCents: 600, remainingCents: 0, units: 23 },
+          { unitCents: 600, remainingCents: 1, units: 177 },
+        ],
+      },
+    });
+    expect(withShippingBenefit(traceFromEvaluation(small, "changed", null))).toMatchObject({
+      shippingBenefit: { reason: "shipping", estimatedGain: null },
+    });
+  });
+  it("reads the curve for another guard but no economics, shipping evidence or baskets for a disabled comparison", async () => {
+    const rule = directive({
+      guardrails: [
+        { ...settings, enabled: false },
+        { kind: "market-evidence-floor", percentOfEstimate: 75 },
+      ],
+    });
+    const listing = goalListing(rule);
+    expect(readsDemandCurve(listing.rules)).toBe(true);
+    const snapshot = goalSnapshot({ marketEstimate: { amount: "6.10", currencyCode: "USD", freshUntil } });
+    const evidence = vi.fn(() => baskets());
+    const result = evaluateRepricingListing(listing, {
+      ...snapshot,
+      get shippingBaskets() {
+        return evidence();
+      },
+    });
+    expect(result.targetPriceAmount).toBe("6.10");
+    expect(evidence).not.toHaveBeenCalled();
+    const query = vi.fn(async (_sql: string) => ({ rows: [] }));
+    const resolve = vi.fn(async () => {
+      throw new Error("unexpected economics read");
+    });
+    const product = { catalogItemId: snapshot.catalogItemId, productId: snapshot.productId };
+    await loadRepricingRoundInputs(
+      { query },
+      {
+        product,
+        capturedAt: snapshot.capturedAt,
+        policy: REPRICING_ENGINE_LAUNCH_POLICY_VALUE,
+        economics: { resolve },
+        capturedAsks: [],
+        ownAuthority: {
+          ...listing,
+          ...product,
+          inventoryItemId: "inv_goal",
+          priceAmount: listing.currentPriceAmount,
+          priceCurrencyCode: "USD",
+          listingVersion: 1,
+          listingStatus: "active",
+          pauseReason: null,
+          policyId: "policy_goal",
+          policyRevision: "1",
+          maxChangesPerDay: 10,
+          costBasisCurrencyCode: null,
+          economics: null,
+        },
+      },
+    );
+    expect(resolve).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => sql.includes("WITH candidates AS MATERIALIZED"))).toBe(false);
+  });
+  it("uses entered terms by default, but never calculates a benefit after opt-out", () => {
+    const trace = traceFromEvaluation(evaluate("6.10"), "changed", null);
+    expect(withShippingBenefit(trace)).toMatchObject({
+      shippingBenefit: { threshold: "6.00", estimatedGain: "0.89", reason: "shipping" },
+    });
+    const guardrails = [{ ...settings, enabled: false }];
+    const disabled = evaluate("6.10", {}, { guardrails });
+    expect(readsDemandCurve([{ conditions: [], directive: directive({ guardrails }) }])).toBe(false);
+    expect(disabled.targetPriceAmount).toBe("6.10");
+    expect(disabled.shippingThresholdSnap).toBeUndefined();
+    expect(withShippingBenefit(traceFromEvaluation(disabled, "changed", null))).not.toHaveProperty("shippingBenefit");
+  });
+  it("shows the saving on a held matching price, never on an unapplied target or a losing price", () => {
+    const trace = traceFromEvaluation(evaluate("6.10"), "skipped", "within-tolerance");
+    const held = { ...trace, currentPriceAmount: "5.99" };
+    expect(withShippingBenefit(held)).toHaveProperty("shippingBenefit");
+    for (const other of [
+      { ...trace, currentPriceAmount: "6.00" },
+      { ...held, skipReason: "budget-exhausted" as const },
+      { ...held, targetPriceAmount: "6.11" },
+      traceFromEvaluation(evaluate("6.10", { shippingBaskets: baskets(2) }), "changed", null),
+    ])
+      expect(withShippingBenefit(other)).not.toHaveProperty("shippingBenefit");
+  });
   it.each(["6.00", "6.01", "6.60"])(
     "compares the exact cent below at %s and retains versions on the recorded outcome",
     (amount) => {

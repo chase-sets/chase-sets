@@ -9,62 +9,83 @@ type Events = Pick<
   "channels.seller-market-evidence.admitted" | "channels.seller-market-evidence.withdrawn" | "identity.account.closed"
 >;
 
+/** Channels' answer for an evidence pseudonym: null once its connection disconnected or its account closed. */
+export type SellerMarketEvidenceSubjectResolver = Readonly<{
+  resolve(subject: string): Promise<Readonly<{ accountId: string; connectionId: string }> | null>;
+}>;
+
 /**
  * Projects a seller's admitted TCGplayer market evidence into rows owned by that
  * seller. Nothing here writes the shared provider evidence, estimates or curves.
+ *
+ * The permanent events carry only a pseudonym. Channels resolves it to the seller, and
+ * deletes that link on disconnect and account closure, so a replay of an erased
+ * seller's events projects nothing. The withdrawal and closure watermarks keep the
+ * same evidence out when this projection sees them before a replayed admission.
  * Disconnect and account closure delete the rows; sales and asks cascade with their
- * capture. Evidence older than the retention window is never projected, so a replay
- * of the permanent event ledger cannot bring expired rows back.
+ * capture. Evidence older than the retention window is never projected.
  */
 export function buildPricingSellerMarketEvidenceProjectionHandlers(
   db: PgQueryable,
+  subjects: SellerMarketEvidenceSubjectResolver | undefined,
   now: () => Date = () => new Date(),
 ): ProjectorHandlerMap {
   return defineProjectorHandlers<Events>({
     "channels.seller-market-evidence.withdrawn": async (event) => {
-      const { accountId, connectionId } = event.data;
-      if (typeof accountId !== "string" || accountId === "" || typeof connectionId !== "string")
-        throw new Error(`${event.type} must name the account and connection.`);
-      await db.query("DELETE FROM pricing_seller_market_captures WHERE seller_account_id=$1 AND connection_id=$2", [
-        accountId,
-        connectionId,
+      const { subject } = event.data;
+      if (typeof subject !== "string" || subject === "") throw new Error(`${event.type} must name its subject.`);
+      await db.query(
+        `INSERT INTO pricing_seller_market_subject_withdrawals AS w (subject,withdrawn_through) VALUES ($1,$2)
+         ON CONFLICT (subject) DO UPDATE SET withdrawn_through=GREATEST(w.withdrawn_through,EXCLUDED.withdrawn_through)`,
+        [subject, event.timing.recordedAt],
+      );
+      await db.query("DELETE FROM pricing_seller_market_captures WHERE subject=$1 AND recorded_at<=$2", [
+        subject,
+        event.timing.recordedAt,
       ]);
     },
     "identity.account.closed": async (event) => {
       const accountId = extractIdFromStreamId(event.streamId, "identity.account-");
-      // Identity and Channels events reach this projection through separate checkpoints,
-      // so a rebuild can see the closure first. The watermark keeps earlier evidence out.
+      // Closure is terminal. Identity and Channels events reach this projection through
+      // separate checkpoints, so the closure can arrive before or after any admission.
       await db.query(
         `INSERT INTO pricing_seller_market_account_erasures AS e (seller_account_id,erased_through) VALUES ($1,$2)
          ON CONFLICT (seller_account_id) DO UPDATE SET erased_through=GREATEST(e.erased_through,EXCLUDED.erased_through)`,
         [accountId, event.timing.recordedAt],
       );
-      await db.query("DELETE FROM pricing_seller_market_captures WHERE seller_account_id=$1 AND recorded_at<=$2", [
-        accountId,
-        event.timing.recordedAt,
-      ]);
+      await db.query("DELETE FROM pricing_seller_market_captures WHERE seller_account_id=$1", [accountId]);
     },
     "channels.seller-market-evidence.admitted": async (event) => {
       const data = event.data;
-      if (typeof data.accountId !== "string" || data.accountId === "" || data.accountId !== event.audit.forAccountId)
-        throw new Error(`${event.type} must belong to the account it names.`);
+      if (typeof data.subject !== "string" || data.subject === "")
+        throw new Error(`${event.type} must name its subject.`);
       if (Date.parse(data.capturedAt) < now().getTime() - sellerMarketEvidenceRetentionSeconds * 1000) return;
-      const erased = await db.query(
-        "SELECT 1 FROM pricing_seller_market_account_erasures WHERE seller_account_id=$1 AND erased_through>=$2",
-        [data.accountId, event.timing.recordedAt],
+      const withdrawn = await db.query(
+        "SELECT 1 FROM pricing_seller_market_subject_withdrawals WHERE subject=$1 AND withdrawn_through>=$2",
+        [data.subject, event.timing.recordedAt],
       );
+      if (withdrawn.rows.length > 0) return;
+      if (!subjects) throw new Error("Seller market evidence needs the Channels subject resolver host port.");
+      const owner = await subjects.resolve(data.subject);
+      // Disconnected or closed: the seller's link to this evidence is gone.
+      if (!owner) return;
+      const erased = await db.query("SELECT 1 FROM pricing_seller_market_account_erasures WHERE seller_account_id=$1", [
+        owner.accountId,
+      ]);
       if (erased.rows.length > 0) return;
       for (const product of data.products) {
         const key = [data.requestId, product.providerProductId] as const;
         const inserted = await db.query(
           `INSERT INTO pricing_seller_market_captures (request_id,provider_product_id,seller_account_id,connection_id,
-             catalog_item_id,currency_code,captured_at,sales_status,sales_coverage,listings_status,listings_coverage,recorded_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+             subject,catalog_item_id,currency_code,captured_at,sales_status,sales_coverage,listings_status,listings_coverage,
+             recorded_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
            ON CONFLICT (request_id,provider_product_id) DO NOTHING RETURNING request_id`,
           [
             ...key,
-            data.accountId,
-            data.connectionId,
+            owner.accountId,
+            owner.connectionId,
+            data.subject,
             product.catalogItemId,
             data.currencyCode,
             data.capturedAt,
@@ -88,7 +109,7 @@ export function buildPricingSellerMarketEvidenceProjectionHandlers(
                WITH ORDINALITY AS row(condition,variant,language,listing_type,quantity,unit_price,shipping,sold_at,ordinality)`,
             [
               ...key,
-              data.accountId,
+              owner.accountId,
               product.catalogItemId,
               sales.map((sale) => sale.condition),
               sales.map((sale) => sale.variant),
@@ -110,7 +131,7 @@ export function buildPricingSellerMarketEvidenceProjectionHandlers(
                WITH ORDINALITY AS row(ordinal,condition,printing,language,delivered,ordinality)`,
             [
               ...key,
-              data.accountId,
+              owner.accountId,
               product.catalogItemId,
               asks.map((ask) => ask.sellerOrdinal),
               asks.map((ask) => ask.condition),

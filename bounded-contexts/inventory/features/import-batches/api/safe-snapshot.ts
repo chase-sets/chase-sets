@@ -2,6 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { inventoryMutationFingerprint } from "../../../support/runtime-support/mutation-intent";
 import { parseImportCsv, type ImportCsvRow } from "../domain/csv";
+import { checkEbayImportConflicts } from "../domain/ebay-import-conflicts";
 import {
   getInventoryImportSourceAdapter,
   hasTcgplayerLiveColumns,
@@ -372,7 +373,8 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
   const quantityMode = input.quantityMode ?? "add";
   if (quantityMode !== "add" && quantityMode !== "replace") invalid();
   const adapter = getInventoryImportSourceAdapter(input.sourceKey);
-  const parsedRows = input.parsedRows ?? parseImportCsv(input.csvText ?? "");
+  const sourceRowNumbers = adapter.sourceKey === "ebay-csv" ? ([] as number[]) : undefined;
+  const parsedRows = input.parsedRows ?? parseImportCsv(input.csvText ?? "", sourceRowNumbers);
   const seen = new Set<number>();
   for (const value of parsedRows) {
     const row = object(value, ["rowNumber", "values"]);
@@ -390,8 +392,9 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
   }
   if (!parsedRows.length) throw new InventoryDomainError("Import CSV must include at least one row.");
   if (adapter.sourceKey === "saved-list" && parsedRows.length > 10_000) invalid();
-  const rows = adapter.normalize({ ...input, parsedRows, quantityMode }).map(safeRow);
-  return snapshotFromRows(input, rows, "new");
+  const rows = adapter.normalize({ ...input, parsedRows, quantityMode });
+  if (sourceRowNumbers) checkEbayImportConflicts(rows, sourceRowNumbers);
+  return snapshotFromRows(input, rows.map(safeRow), "new");
 }
 
 function snapshotFromRows(

@@ -1057,8 +1057,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     });
   });
 
-  it("classifies the Inventory browser seed caller and feature seed IDs as persistence-sensitive", () => {
+  it("classifies Catalog card rules, the Inventory browser seed and feature seed IDs as persistence-sensitive", () => {
     for (const filePath of [
+      "bounded-contexts/catalog/features/dimensions/api/seed.ts",
       "bounded-contexts/inventory/support/seed-support/restock-recovery-browser.ts",
       "bounded-contexts/inventory/features/restock-decisions/integrations/seed/ids.ts",
     ]) {

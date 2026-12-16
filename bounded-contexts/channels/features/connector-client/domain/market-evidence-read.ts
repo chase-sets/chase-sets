@@ -9,7 +9,11 @@ import {
   type SecondaryProduct,
   type TcgplayerMarketObservationBatch,
 } from "@chase-sets/tcgplayer-market-observations";
-import type { SellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import {
+  sellerMarketEvidenceClockToleranceMs,
+  sellerMarketEvidenceCoverageReconciles,
+  type SellerMarketEvidenceWork,
+} from "../../connector-feed/domain/seller-market-evidence-work";
 import type { SellerMarketEvidenceSubmission } from "../../connector-feed/domain/seller-market-evidence";
 import { anonymizeListingsExcludingSeller, marketEvidenceSellerDigest, type ObservedListing } from "./market-evidence";
 
@@ -65,6 +69,8 @@ export async function readSellerMarketEvidence(
   const { request } = work;
   const posture = request.posture;
   if (!posture) return { kind: "unavailable" };
+  // A request dated in the future is not one the server issued for now: read nothing.
+  if (Date.parse(request.issuedAt) > ports.now() + sellerMarketEvidenceClockToleranceMs) return { kind: "unavailable" };
   const deadline = Date.parse(request.issuedAt) + readWindowMs;
   const instant = () => new Date(ports.now()).toISOString();
 
@@ -99,6 +105,8 @@ export async function readSellerMarketEvidence(
       );
     } catch (error) {
       if (error instanceof Stop || window.aborted) throw new Stop();
+      // A refused slot guard (for example the server no longer authorizes reads) ends the request.
+      if (!(await ports.permitted())) throw new Stop();
       // A failed send or a cooling-down endpoint: this endpoint was not read.
       return { ok: false, httpStatusClass: "other" };
     }
@@ -211,9 +219,14 @@ export async function readSellerMarketEvidence(
         break;
       }
     }
-    if (meta.coverage === "complete" && meta.firstReportedTotal !== meta.lastReportedTotal)
-      meta.coverage = "inconsistent";
     meta.returnedCount = rows.length + rejectedRows;
+    // Complete means every reported sale was read; a reported total the rows don't reach is not.
+    if (
+      meta.coverage === "complete" &&
+      (meta.firstReportedTotal !== meta.lastReportedTotal ||
+        (meta.lastReportedTotal !== null && meta.returnedCount !== meta.lastReportedTotal))
+    )
+      meta.coverage = "inconsistent";
     return {
       status: "observed",
       httpStatusClass: "none",
@@ -295,7 +308,10 @@ export async function readSellerMarketEvidence(
       }
       const fetched = pagesFetched * size;
       if (page.results.length < size || (page.totalResults !== null && fetched >= page.totalResults)) {
-        coverage = firstTotal === reportedTotal ? "complete" : "inconsistent";
+        coverage =
+          firstTotal === reportedTotal && (reportedTotal === null || observed.length + rejectedRows === reportedTotal)
+            ? "complete"
+            : "inconsistent";
         break;
       }
     }
@@ -349,6 +365,7 @@ export async function readSellerMarketEvidence(
     // An answer with nothing observed is not evidence; the request simply expires.
     if (!products.some((product) => product.sales.status === "observed" || product.listings.status === "observed"))
       return { kind: "unavailable" };
+    if (!products.every(sellerMarketEvidenceCoverageReconciles)) return { kind: "unavailable" };
     const batch: TcgplayerMarketObservationBatch = {
       contractVersion: 1,
       requestId: request.requestId,

@@ -105,7 +105,9 @@ function http() {
     resolveTransportPolicy: vi
       .fn<ConnectorTransportServices["resolveTransportPolicy"]>()
       .mockResolvedValue(connectorPolicyDefaults),
-    claim: vi.fn<ConnectorTransportServices["claim"]>().mockResolvedValue({ reservation: null, pollWindowSeconds: 60 }),
+    claim: vi
+      .fn<ConnectorTransportServices["claim"]>()
+      .mockResolvedValue({ reservation: null, pollWindowSeconds: 60, connectionState: "active" }),
     report: vi.fn<ConnectorTransportServices["report"]>().mockResolvedValue(undefined),
     ingest: vi.fn<ConnectorTransportServices["ingest"]>().mockResolvedValue(undefined),
     readAdmittedConnectorInboundEvents: vi.fn<ConnectorTransportServices["readAdmittedConnectorInboundEvents"]>(),
@@ -125,7 +127,12 @@ function http() {
 
 it("signals an eligible permission request without returning provider work or changing the claim body", async () => {
   const route = http();
-  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, history: "permission" });
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    history: "permission",
+    connectionState: "active",
+  });
   const result = await route.request("claim", { history: "required" });
   expect(result.headers.get("X-Channel-History-Access")).toBe("required");
   expect(result.headers.has("X-Channel-History")).toBe(false);
@@ -138,15 +145,72 @@ it("signals market evidence access or hands over the issued request in a header,
     reservation: null,
     pollWindowSeconds: 60,
     marketEvidence: "permission",
+    connectionState: "active",
   });
   const asked = await route.request("claim", { marketEvidence: "required" });
   expect(asked.headers.get("X-Channel-Market-Evidence-Access")).toBe("required");
   expect(asked.headers.has("X-Channel-Market-Evidence")).toBe(false);
   const work = { request: { requestId: "synthetic" }, seller: null } as never;
-  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, marketEvidence: work });
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    marketEvidence: work,
+    connectionState: "active",
+  });
   const issued = await route.request("claim", { marketEvidence: "granted" });
   expect(JSON.parse(issued.headers.get("X-Channel-Market-Evidence")!)).toEqual(work);
   expect(await issued.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+});
+
+it("tells a heartbeat whether the server still holds the connection active", async () => {
+  const route = http();
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, connectionState: "active" });
+  expect((await route.request("claim")).headers.get("X-Channel-Connection-State")).toBe("active");
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, connectionState: "inactive" });
+  const inactive = await route.request("claim");
+  expect(inactive.headers.get("X-Channel-Connection-State")).toBe("inactive");
+  expect(await inactive.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    providerWindow: undefined,
+    requiredLeaseMs: undefined,
+  });
+  expect((await route.request("claim")).headers.has("X-Channel-Connection-State")).toBe(false);
+});
+
+it("passes only a closed-grammar seller sign-in observation to the claim, and refuses anything else", async () => {
+  const route = http();
+  const at = "2026-10-07T12:00:00.000Z";
+  const claim = (headers: Record<string, string>) => route.request("claim", {}, "connection_test", headers);
+  expect((await claim({})).status).toBe(200);
+  expect((await claim({ "X-Channel-Seller-Sign-In": `signed-in ${at}` })).status).toBe(200);
+  expect((await claim({ "X-Channel-Seller-Sign-In": `signed-out ${at}` })).status).toBe(200);
+  // The fixture-era boolean hint is no longer read.
+  expect((await claim({ "X-Channel-Sign-In-Recovered": "1" })).status).toBe(200);
+  expect(route.services.claim.mock.calls.map((call) => call[4])).toEqual([
+    null,
+    { state: "signed-in", observedAt: at },
+    { state: "signed-out", observedAt: at },
+    null,
+  ]);
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  for (const value of [
+    "signed-in",
+    "1",
+    `signed-in  ${at}`,
+    `Signed-In ${at}`,
+    `signed-in 2026-10-07T12:00:00Z`,
+    `signed-in 2026-02-30T12:00:00.000Z`,
+    `signed-in ${future}`,
+    "signed-in 0000-01-01T00:00:00.000Z",
+    "signed-in 2019-12-31T23:59:59.999Z",
+    `signed-in ${at} extra`,
+  ]) {
+    const response = await claim({ "X-Channel-Seller-Sign-In": value });
+    expect(response.status, value).toBe(400);
+  }
+  expect(route.services.claim).toHaveBeenCalledTimes(4);
 });
 
 describe("connector-policy-manual-ingest-parity", () => {
@@ -476,7 +540,7 @@ describe("connector-feed-audit-completeness", () => {
         },
       ],
     };
-    h.services.claim.mockResolvedValue({ reservation, pollWindowSeconds: 3600 });
+    h.services.claim.mockResolvedValue({ reservation, pollWindowSeconds: 3600, connectionState: "active" });
     const response = await h.request("claim");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ reservation, pollWindowSeconds: 3600 });
@@ -552,7 +616,12 @@ describe("connector-feed-audit-completeness", () => {
   });
   it("advertises the required lease without changing the empty claim envelope", async () => {
     const h = http();
-    h.services.claim.mockResolvedValue({ reservation: null, pollWindowSeconds: 60, requiredLeaseMs: 2_700_000 });
+    h.services.claim.mockResolvedValue({
+      reservation: null,
+      pollWindowSeconds: 60,
+      requiredLeaseMs: 2_700_000,
+      connectionState: "active",
+    });
     const response = await h.request("claim");
     expect(response.headers.get("X-Channel-Required-Lease-Ms")).toBe("2700000");
     const serverTime = response.headers.get("X-Channel-Server-Time")!;

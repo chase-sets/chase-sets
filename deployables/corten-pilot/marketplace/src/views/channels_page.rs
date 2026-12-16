@@ -525,6 +525,11 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
             }
             <section class={Section} aria-labelledby="ebay-state">
                 <h2 id="ebay-state" class={PartTitle}>{state}</h2>
+                if let Some(id) = live.filter(|_| screen.state == EbayState::Connected && screen.authorization_available) {
+                    <form method="post" action={url::EbayMatches { id }}>
+                        <button class={Button} type="submit">{t.ebay_matches_open()}</button>
+                    </form>
+                }
                 if matches!(screen.state, EbayState::Failed | EbayState::Declined) {
                     <div class={Banner} data-tone="warning" role="alert">
                         <p class={Strong}>{state}</p>
@@ -572,6 +577,164 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
                 </div>
             </section>
         </div>
+    }
+}
+
+#[derive(Id)]
+pub struct EbayMatchesId;
+
+fn offer_price(t: ChannelsMsg, value: Option<&str>) -> Option<String> {
+    let price = platform::money::decimal(value?)?;
+    Some(t.money(price, corten::i18n::Currency::parse("USD")?).to_string())
+}
+
+/// The seller chooses stock for ambiguous offers only. Unmatched rows never turn into stock.
+#[component(css = ChannelsPage)]
+pub fn EbayMatchesPage<'a>(
+    t: ChannelsMsg,
+    id: &'a str,
+    screen: Option<&'a crate::ebay_matches::Matches>,
+    reason: Option<&'static str>,
+) -> impl Patch {
+    let model = url::EbayMatches { id };
+    let f = crate::ebay_matches::Choices::FIELDS;
+    html! {
+        <section id={EbayMatchesId} class={Page}>
+            <header class={Header}>
+                <p class={Eyebrow}>{t.ebay_matches_sandbox()}</p>
+                <h1 class={Title}>{t.ebay_matches_title()}</h1>
+                <p class={Muted}>{t.ebay_matches_intro()}</p>
+            </header>
+            if let Some(screen) = screen {
+                <div class={Row} role="status">
+                    <span class={Badge} data-tone="success">{t.ebay_matches_linked()} ": " {screen.linked}</span>
+
+                    <span class={Badge} data-tone="warning">{t.ebay_matches_review()} ": " {screen.needs_review}</span>
+                    <span class={Badge}>{t.ebay_matches_held()} ": " {screen.untouched}</span>
+                </div>
+                if screen.summary && screen.held {
+                    <p class={Banner}>{t.ebay_matches_summary()}</p>
+                }
+                if !screen.summary && screen.found == 0 {
+                    <p class={Strong}>{t.ebay_matches_empty()}</p>
+                }
+                if screen.needs_access {
+                    <div class={Banner}>
+                        <p>{t.ebay_matches_read_only()}</p>
+                        <a
+                            href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
+                        >
+                            {t.ebay_matches_access()}
+                        </a>
+                    </div>
+                }
+                if screen.held && !screen.summary && !screen.can_review && !screen.needs_access {
+                    <p class={Banner}>{t.ebay_matches_unverified()}</p>
+                }
+                if screen.can_review {
+                    <form class={Section} method="post" action={&model} data-patch>
+                        <input type="hidden" name={f.intent} value="review">
+                        <input type="hidden" name={f.proof} value={&screen.proof}>
+                        if screen.unknown > 0 {
+                            <h2 class={PartTitle}>{t.ebay_matches_unidentified()}</h2>
+                            <p class={Muted}>{t.ebay_matches_unidentified_hold()}</p>
+                            for row in screen.rows.iter().filter(|r| r.status == "unknown") {
+                                <div class={Card}>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <OfferFacts t={t} row={row} />
+                                </div>
+                            }
+                            <label class={Row}>
+                                <input type="checkbox" name={f.confirm_unknown} value="yes">
+                                <span class={Strong}>{t.ebay_matches_not_ours()}</span>
+                            </label>
+                        }
+                        if screen.needs_review > 0 {
+                            <h2 class={PartTitle}>{t.ebay_matches_review()}</h2>
+                            <p class={Muted}>{t.ebay_matches_choose()}</p>
+                        }
+                        for row in screen.rows.iter().filter(|r| r.leave_key.is_some()) {
+                            <label class={Card}>
+                                <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                <OfferFacts t={t} row={row} />
+                                <select class={Control} name={f.choices}>
+                                    <option value="">{t.ebay_matches_later()}</option>
+                                    <option value={row.leave_key.as_deref().unwrap_or_default()}>{t.ebay_matches_skip()}</option>
+                                    for choice in &row.choices {
+                                        <option value={&choice.key}>
+                                            {&choice.title}
+                                            if let Some(subtitle) = &choice.subtitle { " · " {subtitle} }
+                                            " · " {t.ebay_matches_quantity(choice.quantity)}
+                                            if let Some(price) = offer_price(t, choice.price_usd.as_deref()) { " · " {price} }
+                                        </option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                        <p class={Muted}>{t.ebay_matches_review_hold()}</p>
+                        <p class={Row}><button type="submit" class={Button}>{t.ebay_matches_confirm()}</button></p>
+                    </form>
+                }
+                if screen.pending > 0 {
+                    <form class={Section} method="post" action={&model} data-patch>
+                        <h2 class={PartTitle}>{t.ebay_matches_preview()}</h2>
+                        <p class={Muted}>{t.ebay_matches_protection()}</p>
+                        <div class={Row}>
+                            <span class={Badge}>{t.ebay_matches_prices(screen.price_changes)}</span>
+                            <span class={Badge}>{t.ebay_matches_quantities(screen.quantity_changes)}</span>
+                        </div>
+                        <input type="hidden" name={f.intent} value="manage">
+                        <input type="hidden" name={f.proof} value={&screen.proof}>
+                        <p class={Row}>
+                            <button type="submit" class={Button}>
+                                {if screen.pending == 1 { t.ebay_matches_manage_single().to_owned() } else { t.ebay_matches_manage(screen.pending).to_string() }}
+                            </button>
+                        </p>
+                    </form>
+                }
+                <div class={Cards}>
+                    for row in screen.rows.iter().filter(|r| r.leave_key.is_none() && r.status != "unknown") {
+                        <section class={Card}>
+                            <div class={Row}>
+                                match row.status.as_str() {
+                                    "linked" => { <span class={Badge} data-tone="success">{t.ebay_matches_linked()}</span> }
+                                    "managed" => { <span class={Badge} data-tone="success">{t.ebay_matches_managed()}</span> }
+                                    "duplicate" => { <span class={Badge} data-tone="warning">{t.ebay_matches_duplicate()}</span> }
+                                    "unmatched" => { <span class={Badge}>{t.ebay_matches_unmatched()}</span> }
+                                    _ => { <span class={Muted}>{t.ebay_matches_unsupported()}</span> }
+                                }
+                            </div>
+                            <h2 class={PartTitle}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</h2>
+                            <OfferFacts t={t} row={row} />
+                        </section>
+                    }
+                </div>
+                <p class={Muted}>{t.ebay_matches_scope()}</p>
+            } else {
+                <div class={Banner} role="alert">
+                    <p>{reason.unwrap_or(t.ebay_matches_failed())}</p>
+                </div>
+            }
+            <form method="post" action={&model} data-patch>
+                <button type="submit" class={(Button, Secondary)}>
+                    {if screen.is_none() { t.ebay_matches_retry() } else { t.ebay_matches_open() }}
+                </button>
+            </form>
+            <p class={Row}>
+                <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{t.ebay_matches_back()}</a>
+            </p>
+        </section>
+    }
+}
+
+#[component(css = ChannelsPage)]
+fn OfferFacts<'a>(t: ChannelsMsg, row: &'a crate::ebay_matches::Listing) -> impl Render {
+    html! {
+        <span class={Row}>
+            if let Some(price) = offer_price(t, row.price_usd.as_deref()) { <strong>{price}</strong> }
+            if let Some(quantity) = row.quantity { <span>{t.ebay_matches_quantity(quantity)}</span> }
+            if let Some(number) = &row.certificate { <span>{t.ebay_matches_certificate(number)}</span> }
+        </span>
     }
 }
 

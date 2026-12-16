@@ -17,6 +17,8 @@ import {
 } from "../domain/authoring-intent";
 import type { RepricingFloor, RepricingPolicyScope } from "../domain/domain";
 import { RepricingConfigurationConflict } from "./configuration";
+import { canonicalJson } from "../../repricing-engine/api/dry-run";
+import { reviseShippingTerms, shippingCurrencies, shippingEdit, shippingTerms } from "./shipping-terms";
 
 export function createRepricingPolicyRoutes(
   services: Omit<RepricingPolicyServices, "commandHandler"> & RepricingPolicyActivationServices,
@@ -143,7 +145,45 @@ export function createRepricingPolicyRoutes(
     const loaded = await services.loadOwnedRepricingPolicy(policyId, accountId);
     if (!loaded) return c.json({ error: { code: "not_found" } }, 404);
     const configuration = await services.getPolicyConfigurationStatus(accountId, policyId);
-    return c.json({ ...(configuration.installedState ?? loaded.state), configuration });
+    const policy = configuration.installedState ?? loaded.state;
+    const currencies = shippingCurrencies(policy);
+    const coverage = currencies.length
+      ? await services.shippingCoverage(accountId, currencies).catch(() => {
+          console.warn("pricing.shipping-evidence.read-failed");
+          return undefined;
+        })
+      : undefined;
+    return c.json({
+      ...policy,
+      configuration,
+      shippingTerms: shippingTerms(
+        policy,
+        configuration.installedRevision,
+        coverage ? (currency) => coverage(accountId, currency) : undefined,
+      ),
+    });
+  });
+  app.post("/:policyId/shipping-terms", async (c) => {
+    const context = c.get("context");
+    if (!context) return c.json({ error: { code: "authentication_required" } }, 401);
+    const policyId = c.req.param("policyId");
+    const accountId = c.get("actor")!.accountId;
+    const loaded = await services.loadOwnedRepricingPolicy(policyId, accountId);
+    if (!loaded) return c.json({ error: { code: "not_found" } }, 404);
+    const edit = shippingEdit.safeParse(await c.req.json());
+    if (!edit.success) throw new PolicyControlValidationError();
+    const state = await services.executeOwnedRepricingPolicy({
+      policyId,
+      accountId,
+      context,
+      requestKey: c.req.header("Idempotency-Key"),
+      requestFingerprint: canonicalJson({ policyId, shippingTerms: edit.data }),
+      expectedPolicyVersion: edit.data.revision,
+      command: reviseShippingTerms(loaded.state, edit.data),
+    });
+    return state
+      ? c.json(state, state.status === "accepted-pending" ? 202 : state.status === "applied" ? 200 : 409)
+      : c.json({ error: { code: "not_found" } }, 404);
   });
   app.post("/:policyId/revise", async (c) => {
     const context = c.get("context");

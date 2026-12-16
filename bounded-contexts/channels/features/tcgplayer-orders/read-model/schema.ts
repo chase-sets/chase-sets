@@ -1,5 +1,9 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-import { tcgplayerSellerBindingBackfill, tcgplayerSellerBindingSchema } from "./seller-binding";
+import {
+  tcgplayerSellerAccountSchema,
+  tcgplayerSellerBindingBackfill,
+  tcgplayerSellerBindingSchema,
+} from "./seller-binding";
 
 const decoder = `CREATE OR REPLACE FUNCTION channel_tcgplayer_listing_sku(identity text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT AS $fn$
@@ -96,6 +100,7 @@ export const tcgplayerOrdersSchemaSql =
     ...historyTables,
     `CREATE INDEX ${historyOverlap}`,
     tcgplayerSellerBindingSchema,
+    tcgplayerSellerAccountSchema,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -131,6 +136,6 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261215_channels_tcgplayer_seller_binding",
     description: "Bind each TCGplayer connection to one seller for order history and market evidence alike.",
-    statements: [tcgplayerSellerBindingSchema, tcgplayerSellerBindingBackfill],
+    statements: [tcgplayerSellerBindingSchema, tcgplayerSellerAccountSchema, ...tcgplayerSellerBindingBackfill],
   },
 ];

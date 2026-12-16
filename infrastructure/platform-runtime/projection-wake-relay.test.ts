@@ -1,5 +1,5 @@
 import { type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
-import { type EventStoreWakeNotificationEnvelope } from "@chase-sets/event-core-postgres";
+import { markTransactionPooledPgPool, type EventStoreWakeNotificationEnvelope } from "@chase-sets/event-core-postgres";
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { describe, expect, it } from "vitest";
@@ -702,6 +702,41 @@ describe("projection wake relay active runtime", () => {
 
     expect(listener.hadErrorListenerDuringUnlisten).toBe(true);
     expect(listener.isListening("error")).toBe(false);
+  });
+
+  it("never LISTENs on a transaction-pooled listener pool and still catches up durable rows (#12534)", async () => {
+    const abortController = new AbortController();
+    const listener = new FakeRelayListenerClient();
+    const { store, inputs } = recordingWorkSignalStore();
+    const controlPlane = recordingRelayControlPlane();
+    const listenerFailures: unknown[] = [];
+
+    const result = await runProjectionWakeRelayActiveSession({
+      workerId: "worker-a",
+      controlPlane,
+      projectionInterestIndex: checkoutProjectionIndex({ eventTypes: ["CheckoutSessionCreated"] }),
+      workSignalStore: store,
+      sources: [
+        {
+          sourceContextName: "checkout",
+          eventStore: eventStoreWithRows([storedEvent({ position: "101", eventType: "CheckoutSessionCreated" })]),
+          listenerPool: markTransactionPooledPgPool(listenerPoolFromClients([listener])),
+        },
+      ],
+      relayConfigs: checkoutRelayConfigs(),
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+      signal: abortController.signal,
+      observer: {
+        listenerUnavailable: (event) => listenerFailures.push(event.error),
+        sourceCatchUpCompleted: () => abortController.abort(),
+      },
+    });
+
+    expect(listener.queries).toEqual([]);
+    expect(listenerFailures).toHaveLength(1);
+    expect(inputs).toHaveLength(1);
+    expect(result).toMatchObject({ status: "stopped", caughtUpEventCount: 1, cursorAdvanceCount: 1 });
   });
 
   it("continues durable startup catch-up when listener setup cleanup fails", async () => {

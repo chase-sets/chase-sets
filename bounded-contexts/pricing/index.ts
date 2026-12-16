@@ -27,6 +27,7 @@ import { buildPricingOwnSaleObservationProjectionHandlers } from "./features/own
 import { buildPricingSellerMarketEvidenceProjectionHandlers } from "./features/price-signals/integrations/channels/seller-market-evidence-projection";
 import { pricingSellerMarketEvidenceRetentionSweeps } from "./features/price-signals/read-model/seller-market-evidence-retention-policy";
 import { buildPricingMarketTradesProjectionHandlers } from "./features/market-trades/integrations/source/source-projection";
+import { shippingEvidenceHandlers } from "./features/market-trades/integrations/source/shipping-evidence";
 import {
   buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers,
   buildPricingMarketTradesIdentityIntegrityProjectionHandlers,
@@ -70,6 +71,7 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
   projectionHandlerSets: (services) => services.projectors,
   buildSubscriptions: (services) => {
     const marketTradesHandlers = buildPricingMarketTradesProjectionHandlers(services.db);
+    const shipping = shippingEvidenceHandlers(services.db);
 
     return [
       ...buildEventSubscriptionsFromManifest({
@@ -91,6 +93,9 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
           "fulfillment.pricing-fulfillment-input-projection": () =>
             buildPricingFulfillmentInputProjectionHandlers(services.db),
           "ordering.pricing-market-trades-projection": () => marketTradesHandlers,
+          "ordering.pricing-shipping-evidence-projection": () => shipping,
+          "payments.pricing-shipping-evidence-projection": () => shipping,
+          "fulfillment.pricing-shipping-evidence-projection": () => shipping,
           "fulfillment.pricing-market-trades-projection": () => marketTradesHandlers,
           "identity.pricing-market-trades-projection": () =>
             buildPricingMarketTradesIdentityIntegrityProjectionHandlers(services.db),
@@ -103,9 +108,9 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
           "authenticity.pricing-market-trades-projection": () =>
             buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers(services.db),
           "channels.pricing-seller-market-evidence-projection": () =>
-            buildPricingSellerMarketEvidenceProjectionHandlers(services.db),
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db, services.sellerMarketEvidenceSubjects),
           "identity.pricing-seller-market-evidence-projection": () =>
-            buildPricingSellerMarketEvidenceProjectionHandlers(services.db),
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db, services.sellerMarketEvidenceSubjects),
         },
       }),
       ...buildEventReactionsFromManifest({

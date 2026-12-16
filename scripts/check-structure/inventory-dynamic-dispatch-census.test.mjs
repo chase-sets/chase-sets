@@ -50,6 +50,7 @@ const familyExpressions = [
     "holdCollisions",
     "channelSales",
     "channelStockAllocations",
+    "channelSkuLinks",
     "reservations",
     "restockDecisions",
     "recoveredItems",
@@ -885,13 +886,13 @@ describe("issue-7169-type-resolved-census-matrix", () => {
         familyExpressions.map(([family]) => ({ family, m16: 16, p1: 23, rejected: 39 })),
       );
     });
-    expect(rejectedForms).toBe(663);
-    expect(totalDiagnostics).toBe(744);
+    expect(rejectedForms).toBe(702);
+    expect(totalDiagnostics).toBe(788);
     expect(Object.fromEntries(reasonCounts)).toEqual({
-      FAMILY_DYNAMIC_KEY: 510,
-      FAMILY_TYPE_ERASURE: 119,
-      UNNAMED_FAMILY_MEMBER: 47,
-      FAMILY_ENUMERATION: 68,
+      FAMILY_DYNAMIC_KEY: 540,
+      FAMILY_TYPE_ERASURE: 126,
+      UNNAMED_FAMILY_MEMBER: 50,
+      FAMILY_ENUMERATION: 72,
     });
   });
 
@@ -1200,7 +1201,7 @@ describe("issue-7169-census-throw-erasure", () => {
         expect(diagnosticsIn(base, file), control.family).toEqual([]);
         expectOneErasurePerForm(diagnosticsIn(candidate, file), control, file);
       }
-      expect(candidate.diagnostics).toHaveLength(255);
+      expect(candidate.diagnostics).toHaveLength(270);
       expect(base.diagnostics).toEqual([]);
       emit(
         "throw-erasure-t1",

@@ -7,19 +7,32 @@ import {
   type TcgplayerMarketObservationRequest,
 } from "@chase-sets/tcgplayer-market-observations";
 import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertClosedRecord } from "../../connections/domain/validation";
 import { ConnectorPairingError } from "./contracts";
+import {
+  sellerMarketEvidenceClockToleranceMs,
+  sellerMarketEvidenceCoverageReconciles,
+} from "./seller-market-evidence-work";
+
+export { sellerMarketEvidenceClockToleranceMs };
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 // A seller's paired extension reads TCGplayer market prices for that seller only.
 // Chase Sets issues each request and admits a result only for the request it issued.
 export const sellerMarketEvidenceInboundKind = "seller-market-evidence/v1";
 export const sellerMarketEvidenceCurrency = "USD";
-/** Clock skew allowed between the seller's browser and the database. */
-export const sellerMarketEvidenceClockToleranceMs = 120_000;
 export const sellerMarketEvidenceRequestLifetimeMs = 15 * 60_000;
 /** An answered or expired request is kept this long after expiry, for lost-response retries and audit. */
 export const sellerMarketEvidenceRequestRetentionSeconds = 7 * 86_400;
+/**
+ * Evidence events are permanent, so they are recorded by the Channels worker identity
+ * rather than the seller's user and account. The payload carries only a pseudonym.
+ */
+export const sellerMarketEvidenceEventContext: EventStoreContext = {
+  tenantId: "tnt_channels_worker" as never,
+  audit: { performedByUserId: "usr_channels_worker" as never, forAccountId: "acc_channels_system" as never },
+};
 /**
  * Every number an admitted fact can carry, bounded before anything is appended. The
  * shared contract allows any safe integer; the seller's projection stores Postgres
@@ -189,6 +202,7 @@ export function parseSellerMarketEvidenceBatch(
     }
   // A batch with nothing observed is not evidence of anything.
   if (capturedAt === null) invalid();
+  if (!(batch.products as readonly SecondaryProduct[]).every(sellerMarketEvidenceCoverageReconciles)) invalid();
   assertSellerMarketEvidenceBounds(batch);
   return { ...batch, capturedAt: new Date(capturedAt).toISOString() };
 }
@@ -218,15 +232,14 @@ export function marketProductChecks(products: readonly SecondaryProduct[], admit
 }
 
 export function sellerMarketEvidencePayload(
-  scope: Readonly<{ accountId: string; connectionId: string }>,
+  subject: string,
   request: TcgplayerMarketObservationRequest,
   catalogItems: Readonly<Record<string, string>>,
   batch: ParsedSellerMarketEvidenceBatch,
 ): ChannelSellerMarketEvidenceAdmittedPayload {
   return {
     requestId: request.requestId,
-    accountId: scope.accountId,
-    connectionId: scope.connectionId,
+    subject,
     providerKey: "tcgplayer",
     currencyCode: sellerMarketEvidenceCurrency,
     issuedAt: request.issuedAt,
