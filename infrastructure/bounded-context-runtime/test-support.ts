@@ -430,25 +430,33 @@ export async function seedMountedContextTestRuntimeIfEmpty(
   lifecycleContextOrder: readonly string[],
   options?: BcSeedOptions,
 ): Promise<void> {
+  const seedContexts = await prepareMountedContextTestSeed(runtime);
+  await seedContexts(lifecycleContextOrder, options);
+}
+
+// Reuse the prepared lifecycle only within one test, never across a schema reset.
+export async function prepareMountedContextTestSeed(runtime: MountedContextTestRuntime) {
   const mountedContextsByName = new Map(runtime.mountedContexts.map((entry) => [entry.contextName, entry]));
 
   for (const context of runtime.mountedContexts) {
     await bootstrapContextDatabase(context.module, context.pool);
   }
 
-  for (const contextName of lifecycleContextOrder) {
-    const context = mountedContextsByName.get(contextName);
-    if (!context) {
-      throw new Error(`Runtime is missing mounted context '${contextName}' required by the test lifecycle order.`);
+  return async (lifecycleContextOrder: readonly string[], options?: BcSeedOptions): Promise<void> => {
+    for (const contextName of lifecycleContextOrder) {
+      const context = mountedContextsByName.get(contextName);
+      if (!context) {
+        throw new Error(`Runtime is missing mounted context '${contextName}' required by the test lifecycle order.`);
+      }
+
+      await syncContextProjectionGroups(runtime, context.contextName, {
+        requiredOnly: true,
+      });
+      await seedApiModuleIfEmpty(context.module, context.pool, context.services, options);
+      await syncContextProjectionGroups(runtime, context.contextName);
+      await drainContextRuntime(runtime);
     }
 
-    await syncContextProjectionGroups(runtime, context.contextName, {
-      requiredOnly: true,
-    });
-    await seedApiModuleIfEmpty(context.module, context.pool, context.services, options);
-    await syncContextProjectionGroups(runtime, context.contextName);
     await drainContextRuntime(runtime);
-  }
-
-  await drainContextRuntime(runtime);
+  };
 }

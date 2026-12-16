@@ -3,6 +3,8 @@ import {
   PostageLabelProviderError,
   PostageRateChangedError,
   type BoughtPostageLabel,
+  maxLabelDocumentBytes,
+  type LabelDocument,
   type PostageLabelProvider,
 } from "./index";
 
@@ -27,6 +29,35 @@ function unknownShipment() {
     providerMode: "test",
   });
 }
+
+/**
+ * A one-page 4x6 PDF that names its shipment, as the sandbox's label document. Only printable
+ * ASCII is written, so every byte offset in the cross-reference table is exact.
+ */
+function sandboxLabelPdf(text: string): Uint8Array {
+  const safe = text.replace(/[^ -~]/g, "?").replace(/[\\()]/g, "\\$&");
+  const stream = `BT /F1 14 Tf 24 400 Td (SANDBOX TEST LABEL) Tj 0 -24 Td (${safe}) Tj ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 432] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((object, index) => {
+    offsets.push(body.length);
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new TextEncoder().encode(body);
+}
+
+const sandboxLabelPrefix = "https://sandbox.chasesets.test/labels/";
 
 export function createSandboxPostageLabelProvider(): PostageLabelProvider {
   // Like the real provider, a shipment is bought at most once. A shipment this instance never made
@@ -84,7 +115,7 @@ export function createSandboxPostageLabelProvider(): PostageLabelProvider {
         providerLabelId: `${id}_label`,
         carrierName: "USPS",
         serviceLevel: shipment.serviceLevel,
-        labelDocumentUrl: `https://sandbox.chasesets.test/labels/${id}.pdf`,
+        labelDocumentUrl: `${sandboxLabelPrefix}${id}.pdf`,
         trackingIdentifier:
           shipment.serviceLevel.trim().toLowerCase() === "first"
             ? null
@@ -102,6 +133,15 @@ export function createSandboxPostageLabelProvider(): PostageLabelProvider {
       const shipment = shipments.get(request.providerShipmentId);
       if (!shipment) throw unknownShipment();
       return shipment.label;
+    },
+    async readLabelDocument(request): Promise<LabelDocument> {
+      // Every sandbox label's document is generated, never fetched: nothing leaves the process.
+      if (request.labelDocumentUrl !== `${sandboxLabelPrefix}${request.providerShipmentId}.pdf`)
+        throw unknownShipment();
+      const bytes = sandboxLabelPdf(request.providerShipmentId);
+      if (bytes.byteLength > Math.min(request.maxBytes ?? maxLabelDocumentBytes, maxLabelDocumentBytes))
+        throw unknownShipment();
+      return { contentType: "application/pdf", bytes };
     },
     async purchaseUspsLabel(request) {
       const rate = sandboxRateCents(request.serviceLevel);

@@ -100,10 +100,37 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+.funds,
+.weigh {
+  display: grid;
+  gap: var(--space-3);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.weight-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.weight-row .muted {
+  grid-column: 1 / -1;
+}
+.weight-field {
+  width: 7.5rem;
+  font-variant-numeric: tabular-nums;
+}
+/* On a phone the confirm stays in reach, above the bottom bar rather than under it. */
 @media (max-width: 40rem) {
   .confirm {
     position: sticky;
-    bottom: 0;
+    bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
     padding: var(--space-3) 0;
     background: var(--color-surface);
   }

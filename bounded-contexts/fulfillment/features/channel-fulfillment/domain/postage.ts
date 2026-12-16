@@ -4,7 +4,7 @@ import type {
   ChannelOrderFulfillmentAcceptedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { PostageAddress, PostagePackage, QuoteUspsLabelRequest } from "@chase-sets/postage-labels";
-import type { PackagePlanPackage } from "@chase-sets/product-measures";
+import { defaultPackagePlanPolicy, type PackagePlanPackage } from "@chase-sets/product-measures";
 import type { PostageOperationAuthority } from "../../shipments/read-model/postage-operation-authority";
 
 /** The USPS service a package's committed plan asks for, by the provider's service name. */
@@ -128,12 +128,54 @@ export function channelLabelPlan(
       serviceLevel: service,
       deliveryConfirmation: signature ? "signature" : null,
       insuranceAmount: policy?.insuranceRequired ? policy.insuredValueAmount : null,
-      labelSize: letter ? "7x3" : null,
+      labelSize: letter ? "7x3" : "4x6",
       sender: address(from),
       recipient: address(record.shipTo),
       package: labelPackage,
     },
   };
+}
+
+/** The most a package may weigh, in ounces: USPS's 70 pound limit. */
+export const maxPackageWeightOunces = 1120;
+
+/**
+ * A package's weight as the seller's scale read it, in ounces to the tenth, or null when it is not
+ * a weight a package can have: nothing, zero, over 70 pounds, or finer than a tenth of an ounce.
+ */
+export function weighedOunces(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > maxPackageWeightOunces) return null;
+  const tenths = Math.round(value * 10);
+  return Math.abs(tenths - value * 10) < 1e-6 ? tenths / 10 : null;
+}
+
+/**
+ * The label for a package that weighs what the seller's scale read. Only the weight changes, except
+ * that a letter weighed over the letter limit ships as a tracked parcel. A weight never makes a
+ * parcel a letter, and never drops a signature or insurance requirement.
+ */
+export function weighedPlan(plan: ChannelLabelPlan, ounces: number): ChannelLabelPlan {
+  const pkg = plan.request.package;
+  if (plan.mailpiece === "letter" && ounces > defaultPackagePlanPolicy.maxLetterWeightOunces)
+    return {
+      ...plan,
+      service: "GroundAdvantage",
+      mailpiece: "parcel",
+      parcelReasons: ["weighed-over-letter-limit"],
+      request: {
+        ...plan.request,
+        serviceLevel: "GroundAdvantage",
+        labelSize: "4x6",
+        package: {
+          mailpieceClass: "parcel",
+          lengthInches: Math.max(pkg.lengthInches, 6),
+          widthInches: Math.max(pkg.widthInches, 4),
+          heightInches: Math.max(pkg.heightInches, 0.75),
+          weightOunces: ounces,
+        },
+      },
+    };
+  return { ...plan, request: { ...plan.request, package: { ...pkg, weightOunces: ounces } } };
 }
 
 /** Ship-to as a label prints it: case, spacing and Unicode form never make two addresses differ. */
@@ -233,9 +275,10 @@ export type FrozenPackage = Readonly<{
 
 /**
  * One value for exactly what the seller reviewed: which orders, at which version, which orders
- * share a package, what each package's label is bought with, and for how much.
+ * share a package, what each package's label is bought with, for how much, and which packages, in
+ * order, the funding covers. Older callers that name no covered packages digest as before.
  */
-export function postageDigest(packages: readonly FrozenPackage[], funding: string) {
+export function postageDigest(packages: readonly FrozenPackage[], funding: string, covered?: readonly string[]) {
   const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
   return createHash("sha256")
     .update(
@@ -250,6 +293,7 @@ export function postageDigest(packages: readonly FrozenPackage[], funding: strin
           (p.orders ?? []).map((order) => [order.recordId, order.version]),
           p.inputs ?? null,
         ]),
+        ...(covered ? [covered] : []),
       ]),
     )
     .digest("hex");
