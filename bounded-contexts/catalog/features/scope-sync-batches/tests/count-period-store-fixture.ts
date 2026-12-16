@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import * as domain from "../domain/count-acquisition";
 import * as period from "../domain/scrydex-billing-period";
+import * as usageAuthority from "../domain/scrydex-usage-authority";
 import { createCountStore } from "../read-model/count-store";
 import { guardDisabledMutant } from "./count-capture-mutants";
 import { periodAt, periodGateForTest, syntheticPeriod } from "./scrydex-period-fixture";
@@ -62,6 +63,22 @@ export function periodHistoryPool(initialUsage: unknown) {
       return rows([]);
     }
     if (sql.includes("catalog_scope_sync_count_capture_history")) return rows([{ credits: "0", uncertain: "0" }]);
+    // The retained authority is the conservative fold of the one usage observation set here.
+    if (sql.includes("FROM catalog_scope_sync_count_usage_authority"))
+      return rows(
+        usage === null
+          ? []
+          : [
+              {
+                payload: usageAuthority.foldScrydexUsage(
+                  usageAuthority.emptyScrydexUsageAuthority,
+                  usage as usageAuthority.ScrydexUsageObservation,
+                  periodAt,
+                ),
+                folded_through: "1",
+              },
+            ],
+      );
     if (sql.includes("AS reserved")) return rows([{ debits: String(of("debit").length), reserved: "0" }]);
     if (sql.includes("a.event_kind='allocated'"))
       return rows(
@@ -71,6 +88,8 @@ export function periodHistoryPool(initialUsage: unknown) {
           ended_at: of("allocation-ended", event.quote_id)[0]?.recorded_at ?? null,
         })),
       );
+    // The one usage row is position 1, already folded into the authority above.
+    if (sql.includes("h.position > $2::bigint")) return rows([]);
     if (sql.includes("event_kind='usage'"))
       return rows(usage === null ? [] : [{ event_id: "synthetic-usage", payload: usage, recorded_at: periodAt }]);
     if (sql.includes("event_kind='quoted'")) return rows(of("quoted", values[1]).slice(0, 1));
@@ -133,6 +152,14 @@ export function periodStoreForTest(): typeof createCountStore {
     "../read-model/count-store.ts",
     ["evaluateScrydexBillingPeriod({", "periodGate({"],
     "createCountStore",
-    { randomUUID, z, withPgTransaction, ...domain, ...period, periodGate: periodGateForTest() },
+    {
+      randomUUID,
+      z,
+      withPgTransaction,
+      ...domain,
+      ...period,
+      ...usageAuthority,
+      periodGate: periodGateForTest(),
+    },
   );
 }

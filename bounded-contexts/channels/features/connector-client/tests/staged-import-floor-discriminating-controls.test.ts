@@ -51,6 +51,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
       dispatchDeadlineMs: 600000,
       epoch: "synthetic-epoch",
       platformOrigin: f.ports.platformOrigin,
+      providerOrigin: "http://127.0.0.1:9",
       accessToken: "SYNTHETIC",
       monotonic: f.ports.clock.monotonic,
       wait: f.ports.wait,
@@ -65,7 +66,9 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
     for (const index of [0, 1, 2])
       await guard.send(
         `synthetic-hop-${index}`,
-        new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+        new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+          redirect: "error",
+        }),
         new AbortController().signal,
       );
     expect(f.starts).toEqual(bypass ? [0, 1000, 2000] : [60000, 120000, 180000]);
@@ -107,6 +110,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         : "synthetic-new-epoch",
       freshBasis,
       platformOrigin: f.ports.platformOrigin,
+      providerOrigin: "http://127.0.0.1:9",
       accessToken: "SYNTHETIC",
       monotonic: f.ports.clock.monotonic,
       wait: f.ports.wait,
@@ -125,7 +129,9 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
     });
     await guard.send(
       "synthetic-hop-0",
-      new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+      new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+        redirect: "error",
+      }),
       new AbortController().signal,
     );
     expect(f.starts).toEqual(bypass ? [60000, 120000] : [60000, 121000]);
@@ -151,6 +157,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
           dispatchDeadlineMs: 600000,
           epoch: "synthetic-epoch",
           platformOrigin: f.ports.platformOrigin,
+          providerOrigin: "http://127.0.0.1:9",
           accessToken: "SYNTHETIC",
           monotonic: f.ports.clock.monotonic,
           wait: f.ports.wait,
@@ -169,7 +176,9 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         });
         await guard.send(
           "synthetic-hop-0",
-          new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+          new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+            redirect: "error",
+          }),
           new AbortController().signal,
         );
       } catch (failure) {
