@@ -668,12 +668,28 @@ async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
     for (projection, other) in [("category", "search"), ("search", "category")] {
         let run = format!("{projection}.run");
         let verb = format!("{projection}.recover");
-        let recover: Option<&'static str> = Some(Box::leak(verb.clone().into_boxed_str()));
+        let rebuild = format!("{projection}.rebuild");
+        let recover = Some(Verbs {
+            recover: Box::leak(verb.clone().into_boxed_str()),
+            rebuild: Box::leak(rebuild.clone().into_boxed_str()),
+        });
         let frames = [
             (
                 format!("{verb} fingerprint fixture\n"),
                 recover,
                 Some(Kind::Recover),
+            ),
+            (
+                format!("{rebuild} fingerprint fixture\n"),
+                recover,
+                Some(Kind::Rebuild),
+            ),
+            (format!("{rebuild} fingerprint fixture\n"), None, None),
+            (format!("{rebuild} fingerprint other\n"), recover, None),
+            (
+                format!("{other}.rebuild fingerprint fixture\n"),
+                recover,
+                None,
             ),
             (
                 format!("{run} fingerprint fixture\n"),
@@ -768,9 +784,12 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
             applied("test", pass)
         }
     };
-    let recover = || {
+    let recover = |request: Request| {
         let token = order.borrow().len() as i64 + 1;
-        order.borrow_mut().push("recover");
+        order.borrow_mut().push(match request {
+            Request::Recover => "recover",
+            Request::Rebuild => "rebuild",
+        });
         async move {
             Ok(Some(Recovered {
                 owner_id: "test".into(),
@@ -784,7 +803,13 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         "category.run",
         Arc::from("fingerprint fixture\n"),
         run,
-        Some(("category.recover", recover)),
+        Some((
+            Verbs {
+                recover: "category.recover",
+                rebuild: "category.rebuild",
+            },
+            recover,
+        )),
         stop.notified(),
         || {},
         &admitted,
@@ -803,12 +828,15 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         admitted.notified().await;
         let also = tokio::spawn(connect("category.recover fingerprint fixture\n"));
         admitted.notified().await;
+        let rebuilding = tokio::spawn(connect("category.rebuild fingerprint fixture\n"));
+        admitted.notified().await;
         release.notify_one();
         let replies = [
             first.await.unwrap(),
             recovering.await.unwrap(),
             later.await.unwrap(),
             also.await.unwrap(),
+            rebuilding.await.unwrap(),
         ];
         stop.notify_one();
         replies
@@ -821,7 +849,8 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
     let (done, replies) = result.unwrap();
     assert_eq!(done, Ok(()));
     // Both recovery requests arrived during the first pass and share one step,
-    // which runs before the pass requested after the first of them.
+    // which runs before the pass requested after the first of them. The rebuild
+    // never shares the recovery's step: it gets its own, last, as it arrived.
     assert_eq!(
         replies,
         [
@@ -829,7 +858,8 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
             "recovery test 2 reset\n",
             "applied test 3 30 1\n",
             "recovery test 2 reset\n",
+            "recovery test 4 reset\n",
         ]
     );
-    assert_eq!(*order.borrow(), ["run", "recover", "run"]);
+    assert_eq!(*order.borrow(), ["run", "recover", "run", "rebuild"]);
 }

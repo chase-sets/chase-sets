@@ -62,6 +62,7 @@ mod payment_page;
 mod payment_start_page;
 mod payout_setup_page;
 mod pick_page;
+mod postage_page;
 mod pricing_health_page;
 mod recommendations_page;
 mod recovery;
@@ -96,7 +97,8 @@ pub use cart_item::{
     CheckoutLink, EmptyCart, Reputation,
 };
 pub use channels_page::{
-    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayPage,
+    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayMatchesPage,
+    EbayPage,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
@@ -134,6 +136,7 @@ pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch}
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use pick_page::{PickNotice, PickPage};
+pub use postage_page::PostagePage;
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
 pub use recovery::{Notice, Recovery, WriteForm, handlers};
@@ -387,6 +390,7 @@ pub const SHIPMENTS: &[Component] = &[ShipmentPage];
 pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
     PickPage,
+    PostagePage,
     platform::ui::button::Button,
     platform::ui::table::Table,
     ShipmentPage,

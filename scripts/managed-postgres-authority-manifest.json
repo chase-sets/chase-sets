@@ -373,6 +373,27 @@
       "purpose": "managed-postgres-boundary"
     },
     {
+      "file": ".github/workflows/discovery-picker-decode-census.yml",
+      "jobId": "census",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
+      "file": ".github/workflows/discovery-picker-decode-census.yml",
+      "jobId": "census",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
+      "file": ".github/workflows/discovery-picker-decode-census.yml",
+      "jobId": "census",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
       "file": ".github/workflows/discovery-suggestion-image-publish.yml",
       "jobId": "publish",
       "stepAnchor": "name:Publish a new fixed tag and verify its immutable digest#7",

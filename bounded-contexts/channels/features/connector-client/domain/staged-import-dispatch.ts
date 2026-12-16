@@ -25,6 +25,52 @@ export type StagedImportTiming = Readonly<{
 export type StagedImportPreparation = Readonly<{ plan: unknown; batchDigest: string; composedRows: number }>;
 export type StagedImportSend = Readonly<{ send(requestId: string, request: Request): Promise<Response> }>;
 
+/** Most bytes a provider hop's response may carry before the send stops reading it. */
+export const stagedImportResponseMaxBytes = Object.freeze({ read: 1_048_576, mutation: 65_536 });
+
+/** The body a send returns when the provider response exceeded its bound; reading it fails with this. */
+export class StagedImportResponseOverflowError extends Error {
+  constructor() {
+    super("staged-import-response-overflow");
+  }
+}
+
+/**
+ * Buffers at most maxBytes while streaming, so a hop completes without holding an unbounded body.
+ * Null when the body is larger; the caller zeroes the returned bytes after use.
+ */
+export async function boundedResponseBody(
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const declared = response.headers.get("content-length");
+  if (declared !== null && !(Number(declared) <= maxBytes)) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      total += chunk.value.byteLength;
+      chunks.push(chunk.value);
+      if (total > maxBytes) return null;
+    }
+    const body = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return body;
+  } finally {
+    for (const chunk of chunks) chunk.fill(0);
+    await reader.cancel().catch(() => {});
+  }
+}
+
 export function parseStagedImportTiming(input: unknown): StagedImportTiming {
   const value = closedRecord(input, [
     "schemaVersion",
@@ -146,6 +192,11 @@ export async function prepareStagedImportDispatch(
     platformOrigin: string;
     accessToken: string;
     request(request: Request): Promise<Response>;
+    provider(
+      signal: AbortSignal,
+      prepare: () => Promise<void>,
+      send: (request: (req: Request) => Promise<Response>) => Promise<Response>,
+    ): Promise<Response>;
     monotonic(): number;
     wait(ms: number, signal: AbortSignal): Promise<void>;
     current(): OperationJournal;
@@ -331,39 +382,50 @@ export async function prepareStagedImportDispatch(
         const wait = Math.max(0, eligible - clock());
         if (wait) await ports.wait(wait, signal);
         if (clock() < eligible) throw new StagedImportDispatchError("staged-import-fit-refused");
-        policy = await freshPolicy();
-        fresh();
-        fit(0, true);
-        if (signal.aborted || !(await ports.fence()))
-          throw new StagedImportDispatchError("staged-import-authority-refused");
-        timing = { ...timing, state: "intent", lastStart: clock(), lastCompletion: null, requestIndex: sent };
-        await ports.save(timing);
-        if (signal.aborted || !(await ports.fence()))
-          throw new StagedImportDispatchError("staged-import-authority-refused");
-        fresh();
-        fit(0, true);
-        const actualStart = clock();
-        sent += 1;
-        const timeout = AbortSignal.timeout(hop.maximumDurationMs);
-        const combined = AbortSignal.any([signal, request.signal, timeout]);
-        const response = await Promise.race([
-          (async () => {
-            const response = await ports.request(new Request(request, { signal: combined }));
-            const body = await response.arrayBuffer();
-            return new Response(body, {
-              status: response.status,
-              statusText: response.statusText,
-              headers: response.headers,
-            });
-          })(),
-          new Promise<never>((_resolve, reject) =>
-            combined.addEventListener(
-              "abort",
-              () => reject(new StagedImportDispatchError("staged-import-outcome-unknown")),
-              { once: true },
+        let actualStart!: number;
+        let combined!: AbortSignal;
+        const admitted = AbortSignal.any([signal, request.signal]);
+        const prepare = async () => {
+          policy = await freshPolicy();
+          fresh();
+          fit(0, true);
+          if (admitted.aborted || !(await ports.fence()))
+            throw new StagedImportDispatchError("staged-import-authority-refused");
+          timing = { ...timing, state: "intent", lastStart: clock(), lastCompletion: null, requestIndex: sent };
+          await ports.save(timing);
+          if (admitted.aborted || !(await ports.fence()))
+            throw new StagedImportDispatchError("staged-import-authority-refused");
+          fresh();
+          fit(0, true);
+          actualStart = clock();
+          sent += 1;
+          const timeout = AbortSignal.timeout(hop.maximumDurationMs);
+          combined = AbortSignal.any([admitted, timeout]);
+        };
+        const response = await ports.provider(admitted, prepare, (send) =>
+          Promise.race([
+            (async () => {
+              const response = await send(new Request(request, { signal: combined }));
+              const body = await boundedResponseBody(response, stagedImportResponseMaxBytes[hop.kind]);
+              const overflowed = () =>
+                new ReadableStream<Uint8Array>({
+                  start: (controller) => controller.error(new StagedImportResponseOverflowError()),
+                });
+              return new Response(body === null ? overflowed() : body.byteLength ? body : null, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: response.headers,
+              });
+            })(),
+            new Promise<never>((_resolve, reject) =>
+              combined.addEventListener(
+                "abort",
+                () => reject(new StagedImportDispatchError("staged-import-outcome-unknown")),
+                { once: true },
+              ),
             ),
-          ),
-        ]);
+          ]),
+        );
         const completion = clock();
         if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
           throw new StagedImportDispatchError("staged-import-outcome-unknown");

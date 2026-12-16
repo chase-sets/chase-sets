@@ -73,6 +73,11 @@ export const SUBCOMMANDS = {
     description:
       "Read-only census of stored Catalog events by whether the native Discovery category decoder accepts them.",
   },
+  "discovery:picker-decode-census": {
+    script: "discovery-picker-decode-census.mjs",
+    description:
+      "Read-only census of stored Collections events by whether the native Discovery Saved List picker decoder accepts them.",
+  },
   "discovery:search-decode-census": {
     script: "discovery-search-decode-census.mjs",
     description:

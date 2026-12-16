@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { matchRoutes } from "react-router";
 import { resolveWebHostRouteRecords } from "@chase-sets/platform-runtime/web";
+import { loadLinkIntentContexts } from "@chase-sets/platform-runtime/link-intent-test-support";
+import { composeLinkIntents, parseCanonicalLink } from "@chase-sets/platform-runtime/link-intents";
+import { links } from "@chase-sets/marketplace/integration/link-intents";
 import type { WebNotificationChannel } from "@chase-sets/outbound-messaging";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { contextManifest as marketplaceManifest } from "../../../../index";
@@ -12,6 +15,7 @@ import {
   type ReviewReminderNotificationInput,
 } from "./notification-intents";
 
+const catalog = composeLinkIntents(loadLinkIntentContexts());
 const reviewRoutes = resolveWebHostRouteRecords(
   [
     {
@@ -81,6 +85,10 @@ describe("review nudge notification intents (m108, #4270)", () => {
       expect(matches?.[0]?.route.id).toBe(expectedRouteId);
       expect(matches?.[0]?.params).toEqual(expectedParams);
       expect(href).toBe(expectedHref);
+      expect(parseCanonicalLink(catalog, `https://marketplace.chasesets.com${href}`)).toMatchObject({
+        kind: "intent",
+        intent: { id: role === "buyer" ? "marketplace.account-purchase-review" : "marketplace.account-sale-review" },
+      });
     }
   });
 
@@ -228,6 +236,7 @@ describe("review nudge notification intents (m108, #4270)", () => {
       correlationId: "corr_revealed",
     });
     const actionHref = "/account/reviews/rev_1";
+    expect(message.actionHref).toBe(links("account-review", { path: { reviewId: "rev_1" } }).href);
     const webChannel = { channel: "web", recipient: { accountId: "acc_subject" }, actionHref };
     expect(message).toEqual({
       messageType: "marketplace.review.revealed",
