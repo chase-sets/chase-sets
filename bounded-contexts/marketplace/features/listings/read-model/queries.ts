@@ -1125,13 +1125,15 @@ export async function getMarketSummaryForItem(
 export async function listItemListings(
   db: PgQueryable,
   productId: string,
-  params: Readonly<{ limit?: number; offset?: number }> = {},
+  params: Readonly<{ limit?: number; offset?: number; listingId?: string }> = {},
 ): Promise<MarketplaceItemListingRow[]> {
   const limit = Math.max(
     1,
     Math.min(params.limit ?? MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE, MARKETPLACE_ITEM_LISTINGS_MAX_PAGE_SIZE),
   );
   const offset = Math.max(0, params.offset ?? 0);
+  // Constrain the same public query before paging, even when the selected offer is outside the cheapest 50.
+  const exact = params.listingId !== undefined;
   const result = await db.query<MarketplacePublicListingQueryRow>(
     `SELECT
        listing.listing_id,
@@ -1165,6 +1167,7 @@ export async function listItemListings(
      LEFT JOIN marketplace_seller_listing_availability_pages AS availability
        ON availability.account_id = listing.account_id
      WHERE listing.product_id = $1
+       ${exact ? "AND listing.listing_id = $4" : ""}
        AND listing.status = 'active'
        AND listing.price_currency_code IS NOT NULL
        AND listing.listing_stream_version > 0
@@ -1175,7 +1178,7 @@ export async function listItemListings(
        ) > 0
      ORDER BY listing.price_currency_code ASC, listing.price_amount ASC, listing.updated_at DESC, listing.listing_id ASC
      LIMIT $2 OFFSET $3`,
-    [productId, limit, offset],
+    exact ? [productId, limit, offset, params.listingId] : [productId, limit, offset],
   );
 
   return result.rows.map((row) =>

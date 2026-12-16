@@ -69,4 +69,12 @@ export const businessLiteralAllowlist = [
     owner: "discovery",
     ref: "#4293",
   },
+  {
+    file: "bounded-contexts/inventory/features/channel-sku-links/read-model/store.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "Expiry of an abandoned TCGplayer listings review look (one reviewer's paging progress), in a single read/delete predicate: session-state retention with no money, customer deadline or transaction gate, which no operator tunes. A wrong value only makes a reviewer page again; a compiled constant, not a duplicated business value.",
+    owner: "inventory",
+    ref: "#12490",
+  },
 ];

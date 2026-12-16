@@ -1,6 +1,52 @@
 import { connectorInboundKinds, type ConnectorInboundKind } from "./transport";
+import { sellerMarketEvidenceRequestRetentionSeconds } from "./seller-market-evidence";
 
 const DAY_SECONDS = 86_400;
+
+/**
+ * Seller market evidence is not a connector inbound payload: it is answered
+ * against a Chase Sets request and published as a reduced event. Every place it or its
+ * seller link lives is declared here with how long it may stay.
+ * - "window": swept that many elapsed seconds after `clock`, and deleted at once on
+ *   disconnect and account closure.
+ * - "until-erasure": deleted on disconnect and account closure.
+ * - "erasure-record": kept so an erased seller is never linked again; holds no evidence.
+ *   The seller account lock row holds only the account ID until closure adds its time.
+ * - "until-published": a queued withdrawal holding only the pseudonym. The worker pass that
+ *   appends its withdrawn event deletes it in the same transaction, within about a minute.
+ * - "permanent-pseudonymous": the event ledger. Only `fields` may persist, and none of
+ *   them identifies an account, connection, user or TCGplayer seller.
+ */
+export const sellerMarketEvidenceDataClasses = Object.freeze([
+  Object.freeze({
+    store: "channel_seller_market_evidence_requests",
+    retention: "window",
+    clock: "expires_at",
+    windowSeconds: sellerMarketEvidenceRequestRetentionSeconds,
+  }),
+  Object.freeze({ store: "channel_seller_market_evidence_subjects", retention: "until-erasure" }),
+  Object.freeze({ store: "channel_tcgplayer_seller_bindings", retention: "until-erasure" }),
+  Object.freeze({ store: "channel_tcgplayer_seller_binding_accounts", retention: "erasure-record" }),
+  Object.freeze({ store: "channel_seller_market_evidence_pending_withdrawals", retention: "until-published" }),
+  Object.freeze({
+    store: "event:channels.seller-market-evidence.admitted",
+    retention: "permanent-pseudonymous",
+    fields: Object.freeze([
+      "requestId",
+      "subject",
+      "providerKey",
+      "currencyCode",
+      "issuedAt",
+      "capturedAt",
+      "products",
+    ] as const),
+  }),
+  Object.freeze({
+    store: "event:channels.seller-market-evidence.withdrawn",
+    retention: "permanent-pseudonymous",
+    fields: Object.freeze(["subject", "reason", "withdrawnAt"] as const),
+  }),
+] as const);
 
 // Elapsed seconds after server admission. Never calendar days: a day-valued
 // interval follows the session time zone across DST.

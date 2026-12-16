@@ -720,7 +720,8 @@ function previewDatabaseUser(contextName) {
 }
 
 function postgresUrl({ username, password, host, port, database }) {
-  // The disposable in-cluster preview Postgres does not serve SSL. The runtime
+  // The disposable in-cluster preview Postgres serves TLS only to the native
+  // Discovery host, which the worker hands a verify-full form of these URLs. The runtime
   // pool admits sslmode=disable only for this release's preview Service, which
   // the chart also renders into each pod, under DEPLOYMENT_ENVIRONMENT=preview,
   // and refuses a missing mode for non-loopback hosts.

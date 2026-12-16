@@ -270,9 +270,9 @@ prompted it ships? If no, it belongs in the epic body.
 
 ## Refined vs. backlog
 
-**Refined ≡ classified.** `scripts/backlog-classify.mjs` is the executable
-definition used by the roadmap and delivery-board status jobs. An issue is
-classified only when all of these hold:
+**Refined ≡ classified.** The offline draft checker and manual board sync
+use `classified` in `scripts/backlog-classify.mjs`. An issue is classified
+only when all of these hold:
 
 - state is open;
 - native issue type is not `Epic`;
@@ -282,8 +282,8 @@ classified only when all of these hold:
 - it has at least one label from each of `priority:*`, `area:*`, and `kind:*`.
 
 Unknown or malformed inputs fail closed. `status:tracking-only` issues are
-continuity records, not backlog; generated status reports them separately and
-the board sync projects them to the non-executable `Tracking` status.
+continuity records, not backlog. The board sync projects them to the
+non-executable `Tracking` status.
 
 - **Refined / classified** — passes the current classification gate.
 - **Backlog** — captured but not classified. Normal for far-horizon work.
