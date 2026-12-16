@@ -1,0 +1,11 @@
+[package]
+name = "chase-sets-inventory-channel-allocation-projection"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
