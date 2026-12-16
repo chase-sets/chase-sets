@@ -7,7 +7,10 @@ export async function retryAfterConnectorRecovery(
   connectionId: string,
   at: string,
   recovery: "paired" | "refresh" | "signed-in",
-  /** Release only holds reported before this server-issued time (holds from before it was recorded count). */
+  /**
+   * Release only holds stamped before this time. A hold without a stamp (recorded before stamping,
+   * or by an older pod during a rolling deploy) is never released this way; it keeps the other paths.
+   */
   reportedBefore?: string,
 ) {
   const reasons =
@@ -18,7 +21,7 @@ export async function retryAfterConnectorRecovery(
     `UPDATE channel_outbound_operations
      SET next_attempt_at=$2, staged_hold_count=0, last_rejection_code=NULL, revision=revision+1
      WHERE connection_id=$1 AND status='pending' AND last_rejection_code = ANY($3::text[])
-       AND ($4::timestamptz IS NULL OR staged_hold_at IS NULL OR staged_hold_at < $4::timestamptz)`,
+       AND ($4::timestamptz IS NULL OR (staged_hold_at IS NOT NULL AND staged_hold_at < $4::timestamptz))`,
     [connectionId, at, reasons, reportedBefore ?? null],
   );
 }

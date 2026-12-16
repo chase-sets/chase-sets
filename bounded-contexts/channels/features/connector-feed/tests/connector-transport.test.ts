@@ -156,6 +156,8 @@ it("passes only a closed-grammar seller sign-in observation to the claim, and re
     `signed-in 2026-10-07T12:00:00Z`,
     `signed-in 2026-02-30T12:00:00.000Z`,
     `signed-in ${future}`,
+    "signed-in 0000-01-01T00:00:00.000Z",
+    "signed-in 2019-12-31T23:59:59.999Z",
     `signed-in ${at} extra`,
   ]) {
     const response = await claim({ "X-Channel-Seller-Sign-In": value });

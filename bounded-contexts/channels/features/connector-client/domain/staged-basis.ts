@@ -261,7 +261,6 @@ async function read(ports: Ports) {
     if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1) return incomplete();
     const csv = await boundedText(response, limits.maxBytes);
     if (csv === null) return overflow();
-    await ports.signedIn?.(true);
     return { kind: "read" as const, csv, proof };
   } finally {
     if (!response.body.locked) await response.body.cancel().catch(() => {});
@@ -282,6 +281,9 @@ async function compose(
   }
   if (pre.completeness?.kind === "overflow") return overflow();
   if (pre.rows.length !== proof.expectedRows) return incomplete();
+  // Signed in only once the readback parsed and proved its rows: an empty body or a sign-in page
+  // served as CSV is no observation, since it cannot be told apart from an outage reliably.
+  await ports.signedIn?.(true);
   const links = new Map<
     string,
     {

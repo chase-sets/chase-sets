@@ -170,8 +170,8 @@ describe("automatic Staged reservation preparation", () => {
     await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toBeUndefined();
   });
-  // A held connection whose next readback answers `readback`, then two more ordinary polls.
-  async function afterHold(readback: number, create = createConnectorOperationCoordinator) {
+  // A held connection whose next readback answers `readback` (a status, or a 200 body), then two more ordinary polls.
+  async function afterHold(readback: number | string, create = createConnectorOperationCoordinator) {
     const f = await fixture(records, false, create);
     f.settings.inventoryHold = "signIn:3";
     expect((await f.run()).stagedHold).toMatchObject({
@@ -185,7 +185,8 @@ describe("automatic Staged reservation preparation", () => {
     expect(calls).toEqual([]);
     const before = f.claimLog.length;
     f.settings.inventoryHold = null;
-    status = readback;
+    if (typeof readback === "number") status = readback;
+    else body = readback;
     await f.run();
     expect(calls).toHaveLength(1);
     f.settings.inventoryHold = "none";
@@ -219,6 +220,31 @@ describe("automatic Staged reservation preparation", () => {
     const work = log.filter(({ window }) => !window).map(({ observed }) => observed);
     expect(work.length).toBeGreaterThanOrEqual(3);
     expect(work).toEqual([null, ...work.slice(1).map(() => `signed-out ${new Date(reservedAt).toISOString()}`)]);
+  });
+  it("records no observation until the readback parsed and proved its rows", async () => {
+    const unproven = {
+      empty: "",
+      signInPage: "<!DOCTYPE html><html><body><form action=/login>Sign in</form></body></html>",
+      shortRows: [header.join(","), records[0]].join("\r\n"),
+    };
+    const observed = async (create?: typeof createConnectorOperationCoordinator) => {
+      const seen: Record<string, (string | null)[]> = {};
+      for (const [name, readback] of Object.entries(unproven))
+        seen[name] = (await afterHold(readback, create)).log.map(({ observed }) => observed);
+      return seen;
+    };
+    for (const claims of Object.values(await observed())) expect(claims.every((value) => value === null)).toBe(true);
+    // Control: marking signed in once the body was read, before the parse and row proof, reports all three.
+    const early = mutatedStagedImport({
+      basis: [
+        [
+          "    if (csv === null) return overflow();\n",
+          "    if (csv === null) return overflow();\n    await ports.signedIn?.(true);\n",
+        ],
+      ],
+    });
+    for (const claims of Object.values(await observed(early.createConnectorOperationCoordinator)))
+      expect(claims.some((value) => value?.startsWith("signed-in "))).toBe(true);
   });
   it.each(["", "signIn", "signIn:0", "signIn:01", "unknown:1", "signIn:1:extra", "signIn:2147483648", "signIn:1.5"])(
     "refuses malformed inventory status %j",

@@ -1,4 +1,4 @@
-import type { SellerSignInObservation } from "../domain/seller-sign-in-observation";
+import { signInReleaseBefore, type SellerSignInObservation } from "../domain/seller-sign-in-observation";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
@@ -100,7 +100,8 @@ export function createConnectorTransport(
             // never dispatch pacing, and at most once per five minutes. The connector resends its latest
             // observation on every work claim, so this is idempotent: only a hold reported before the
             // observation's server-issued time is released, and nothing observed before this pairing counts.
-            const observedAt = new Date(Math.min(Date.parse(signIn.observedAt), Date.parse(at))).toISOString();
+            // Both comparisons keep a fixed clock allowance, since the stamps come from different pods.
+            const observedAt = signInReleaseBefore(signIn, at);
             const admitted = await db.query(
               `UPDATE channel_connector_pairings SET inventory_recovery_after=$3::timestamptz + interval '5 minutes'
                WHERE connection_id=$1 AND pairing_id=$2 AND state='paired' AND created_at < $4::timestamptz

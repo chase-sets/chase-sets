@@ -201,9 +201,9 @@ describeDb("staged-import-floor-policy-production", () => {
     await h.enqueue("signed-out");
     await h.enqueue("missing");
     await h.db.query(
-      `UPDATE channel_outbound_operations SET staged_hold_count=7, next_attempt_at=$1,
+      `UPDATE channel_outbound_operations SET staged_hold_count=7, next_attempt_at=$1, staged_hold_at=$2,
         last_rejection_code=CASE listing_id WHEN 'expired' THEN 'staged-session' WHEN 'signed-out' THEN 'staged-signIn' ELSE 'staged-absent' END`,
-      [new Date(Date.now() + 3600000).toISOString()],
+      [new Date(Date.now() + 3600000).toISOString(), new Date(Date.now() - 600000).toISOString()],
     );
     const holds = await h.services.outboundSync.readInventorySyncHolds(target.accountId);
     expect(holds.find((hold) => hold.reconnectId)).toMatchObject({
@@ -224,6 +224,11 @@ describeDb("staged-import-floor-policy-production", () => {
       { listing_id: "missing", staged_hold_count: 7, ready: false },
       { listing_id: "signed-out", staged_hold_count: 7, ready: false },
     ]);
+    // Paired well before the observation, beyond the clock allowance.
+    await h.db.query(
+      "UPDATE channel_connector_pairings SET created_at=created_at - interval '1 hour' WHERE connection_id=$1",
+      [target.connectionId],
+    );
     await h.services.connectorFeed.claim(
       { connectionId: target.connectionId, token: h.token },
       { capabilities: ["publish"] },
@@ -271,7 +276,9 @@ describeDb("staged-import-floor-policy-production", () => {
       h.pairingId,
       minutesAgo(60),
     ]);
-    await hold(minutesAgo(10));
+    const reported = minutesAgo(10);
+    const shifted = (ms: number) => new Date(Date.parse(reported) + ms).toISOString();
+    await hold(reported);
     // Observed before the hold was reported: the seller signed out after it. Resending it changes nothing.
     await report("signed-in", minutesAgo(20));
     await report("signed-in", minutesAgo(20));
@@ -279,19 +286,28 @@ describeDb("staged-import-floor-policy-production", () => {
     // Signed out after the hold: nothing to release.
     await report("signed-out", minutesAgo(5));
     expect(await held()).toBe(true);
-    // Signed in after the hold: released.
-    await report("signed-in", minutesAgo(5));
+    // Stamped 3 s after the hold by a claim pod whose clock runs 3 s ahead of the settling pod's,
+    // the read actually preceded the hold: within the clock allowance, it is kept.
+    await report("signed-in", shifted(3_000));
+    expect(await held()).toBe(true);
+    // Signed in beyond the allowance after the hold: released.
+    await report("signed-in", shifted(6_000));
     expect(await held()).toBe(false);
     // The connector resends that observation; a hold reported since then stays.
     await hold(minutesAgo(1));
-    await report("signed-in", minutesAgo(5));
+    await report("signed-in", shifted(6_000));
     expect(await held()).toBe(true);
     // Evidence from before this pairing never counts, even against an older hold.
     await hold(minutesAgo(90));
     await report("signed-in", minutesAgo(70));
     expect(await held()).toBe(true);
-    // A hold reported before staged_hold_at existed is released by any current signed-in evidence.
+    // A hold without a stamp (recorded before stamping, or by an older pod during a rolling deploy)
+    // is never released by an observation; it keeps the reconnect and refresh paths only.
     await h.db.query("UPDATE channel_outbound_operations SET staged_hold_at=NULL WHERE listing_id='again'");
+    await report("signed-in", minutesAgo(5));
+    expect(await held()).toBe(true);
+    // Control: the same hold, stamped, is released by that observation.
+    await hold(minutesAgo(10));
     await report("signed-in", minutesAgo(5));
     expect(await held()).toBe(false);
     // Paused, nothing is released; the connector loses nothing since it resends on its next claim.
