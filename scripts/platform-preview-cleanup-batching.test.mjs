@@ -718,17 +718,25 @@ describe("preview deploy under the PR lock", () => {
       "preview-deploy-smoke"
     ];
     const cleanup = steps.find(({ name }) => name === "Release failed preview install");
+    const reset = steps.findIndex(({ name }) => name === "Reset preview namespace");
+    const deploy = steps.findIndex(({ id }) => id === "preview_deploy");
+    expect(reset).toBeGreaterThan(-1);
+    expect(deploy).toBeGreaterThan(reset);
+    expect(steps[reset].if).toBeUndefined();
+    expect(steps[reset]["continue-on-error"]).toBeFalsy();
+    expect(steps[deploy].if).toBeUndefined();
     expect(cleanup?.if).toBe(
       "always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled')",
     );
     expect(cleanup.env.PR_NUMBER).toBe("${{ github.event.pull_request.number }}");
     for (const name of ["Capture preview Kubernetes deploy diagnostics", "Snapshot preview Postgres connections"]) {
       const index = steps.findIndex((step) => step.name === name);
-      expect(index).toBeGreaterThan(-1);
+      expect(index).toBeGreaterThan(deploy);
       expect(index).toBeLessThan(steps.indexOf(cleanup));
     }
     for (const [number, namespace, allowed] of [
       ["41", "chase-sets-pr-41", true],
+      ["041", "chase-sets-pr-041", false],
       ["41", "chase-sets-pr-42", false],
       ["41", "chase-sets-staging", false],
       ["", "chase-sets-pr-", false],
