@@ -2408,7 +2408,8 @@ jobs:
         if: >-
           success() && github.event_name == 'pull_request' &&
           steps.preview_deploy.outcome == 'success' && steps.preview_smoke.outcome == 'success' &&
-          steps.preview_money_smoke.outcome == 'success' && !contains(github.event.pull_request.labels.*.name, 'preview')
+          steps.preview_money_smoke.outcome == 'success' && needs['change-scope'].outputs.gate_plan_json != '' &&
+          !contains(fromJSON(needs['change-scope'].outputs.gate_plan_json).labels, 'preview')
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

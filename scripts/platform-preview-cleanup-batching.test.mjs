@@ -742,7 +742,8 @@ describe("preview deploy under the PR lock", () => {
       const output = path.join(root, "output").replaceAll("\\", "/");
       writeFileSync(output, "");
       expect(check.if).toContain("success() && github.event_name == 'pull_request'");
-      expect(check.if).toContain("!contains(github.event.pull_request.labels.*.name, 'preview')");
+      expect(check.if).toContain("needs['change-scope'].outputs.gate_plan_json != ''");
+      expect(check.if).toContain("!contains(fromJSON(needs['change-scope'].outputs.gate_plan_json).labels, 'preview')");
       for (const id of ["preview_deploy", "preview_smoke", "preview_money_smoke"]) {
         expect(check.if).toContain(`steps.${id}.outcome == 'success'`);
         expect(steps.findIndex((step) => step.id === id)).toBeGreaterThan(-1);
