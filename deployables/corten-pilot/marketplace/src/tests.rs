@@ -6784,9 +6784,13 @@ async fn add_matching_products_to_buy_cart_previews_what_the_search_would_add() 
         "{html}"
     );
     let sheet = text(&html);
-    for said in
-        ["Add matching products to Buy Cart", "2 ready, 1 need product options.", "Matches 3", "Ready 2", "Need options 1"]
-    {
+    for said in [
+        "Add matching products to Buy Cart",
+        "Ready to add: 2. Products needing options: 1.",
+        "Matches 3",
+        "Ready 2",
+        "Need options 1",
+    ] {
         assert!(sheet.contains(said), "{said}: {sheet}");
     }
     assert!(sheet.contains("Card 2 needs product options before it can be added."), "{sheet}");
@@ -6942,7 +6946,7 @@ async fn a_bulk_add_that_did_not_wholly_apply_says_so_in_its_sheet() {
 
     // Over the limit, or nothing named in full: the preview again, and nothing sent.
     let before = bulk_adds(&pilot).len();
-    for (words, said) in [("lots", "Too many matches"), ("none", "0 ready, 1 need product options.")] {
+    for (words, said) in [("lots", "Too many matches"), ("none", "Ready to add: 0. Products needing options: 1.")] {
         let (status, _, html) = pilot.send(post(BULK, "watcher", &sent(words), true)).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         assert!(text(&html).contains(said), "{said}: {html}");
