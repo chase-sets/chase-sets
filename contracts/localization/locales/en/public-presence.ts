@@ -267,7 +267,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.collection.onePiece": "Romance Dawn",
   "publicPresence.home.collection.lorcana": "The First Chapter",
   "publicPresence.home.collection.rights":
-    "Pokémon © Nintendo, Creatures, GAME FREAK. ONE PIECE © Eiichiro Oda/Shueisha, Toei Animation. Disney Lorcana © Disney. Artwork and trademarks belong to their owners. Chase Sets is independent and not endorsed by the publishers.",
+    "© Pokémon/Nintendo/Creatures/GAME FREAK. ONE PIECE © Eiichiro Oda/Shueisha, Toei Animation. Disney Lorcana © Disney. Artwork and trademarks belong to their owners. Chase Sets is independent and not endorsed by the publishers.",
   "publicPresence.home.collection.sellerStory": "Your shop sets the rules.",
   "publicPresence.home.collection.buyerStory": "The right copy, down to the finish.",
   "publicPresence.home.collection.sellerPlan":

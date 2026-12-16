@@ -53,7 +53,9 @@ impl Page {
             .filter_map(|item| {
                 let subtitle = item.subtitle?;
                 let blueprint = item.blueprint_name?;
-                if !(blueprint.ends_with(" Card Single") || blueprint.ends_with(" Card Print"))
+                let launch_product =
+                    [" Card Single", " Card Print", " Sealed Product"].into_iter().any(|kind| blueprint.ends_with(kind));
+                if !launch_product
                     || item.catalog_item_id.trim().is_empty()
                     || item.slug.trim().is_empty()
                     || item.title.trim().is_empty()
@@ -123,7 +125,7 @@ mod tests {
             ]}]
         });
         let mut wrong = print.clone();
-        wrong["blueprint_name"] = json!("Pokemon Sealed Product");
+        wrong["blueprint_name"] = json!("Pokemon Apparel");
         let mut back = print.clone();
         back["product_asset_sets"] = json!([]);
         back["image_fallback"] = json!({"usage":"permanent","url":format!("{base}/back.webp")});
@@ -131,11 +133,26 @@ mod tests {
         unapproved["product_asset_sets"][0]["sourcePolicy"] = json!({"approval":"pending"});
         let mut unknown = print.clone();
         unknown["product_asset_sets"][0]["sourcePolicy"] = json!(null);
-        let denied: Page = serde_json::from_value(json!({"items":[wrong,back,unapproved,unknown]})).unwrap();
+        let mut sealed = print.clone();
+        sealed["blueprint_name"] = json!("Pokemon Sealed Product");
+        sealed["catalog_item_id"] = json!("cat_box");
+        sealed["title"] = json!("Surging Sparks Booster Box");
+        sealed["subtitle"] = json!("Surging Sparks");
+        sealed["slug"] = json!("surging-sparks-booster-box");
+        let box_url = "https://assets.chasesets.com/catalog/items/cat_box/product-image/box.webp";
+        sealed["product_asset_sets"][0]["variants"] = json!([
+            {"role":"search-card","publicUrl":box_url,"width":448,"height":320}
+        ]);
+        let mut private_box = sealed.clone();
+        private_box["product_asset_sets"][0]["sourcePolicy"] = json!({"approval":"pending"});
+        let denied: Page = serde_json::from_value(json!({"items":[wrong,back,unapproved,unknown,private_box]})).unwrap();
         assert!(denied.prints("https://marketplace.chasesets.com").is_empty());
-        let page: Page = serde_json::from_value(json!({"items":[print,print]})).unwrap();
+        let page: Page = serde_json::from_value(json!({"items":[print,print,sealed]})).unwrap();
         let prints = page.prints("https://marketplace.chasesets.com");
-        assert_eq!(prints.len(), 1);
+        assert_eq!(prints.len(), 2);
+        assert_eq!(prints[1].slug, "surging-sparks-booster-box");
+        assert_eq!(prints[1].src, box_url);
+        assert_eq!((prints[1].width, prints[1].height), (448, 320));
         assert_eq!(prints[0].slug, "bulbasaur");
         assert_eq!(prints[0].srcset, format!("{base}/small.webp 160w, {base}/large.webp 320w"));
     }

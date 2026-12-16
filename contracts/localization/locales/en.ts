@@ -11341,7 +11341,7 @@ export const englishTranslations = {
   "publicPresence.home.collection.onePiece": "Romance Dawn",
   "publicPresence.home.collection.pick": "Explore three sets",
   "publicPresence.home.collection.pokemon": "Scarlet & Violet—151",
-  "publicPresence.home.collection.rights": "Pokémon © Nintendo, Creatures, GAME FREAK. ONE PIECE © Eiichiro Oda/Shueisha, Toei Animation. Disney Lorcana © Disney. Artwork and trademarks belong to their owners. Chase Sets is independent and not endorsed by the publishers.",
+  "publicPresence.home.collection.rights": "© Pokémon/Nintendo/Creatures/GAME FREAK. ONE PIECE © Eiichiro Oda/Shueisha, Toei Animation. Disney Lorcana © Disney. Artwork and trademarks belong to their owners. Chase Sets is independent and not endorsed by the publishers.",
   "publicPresence.home.collection.sealed": "Sealed products",
   "publicPresence.home.collection.sealedDetail": "Booster boxes and collection boxes",
   "publicPresence.home.collection.search": "Search the marketplace",

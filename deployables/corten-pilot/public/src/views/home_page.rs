@@ -191,13 +191,7 @@ struct CatalogItem<'a> {
 /// These examples identify published prints, not stock or offers. Never substitute an
 /// unrelated image for an example: the live row carries its own title and item link.
 #[component(css = HomePage)]
-fn Collection<'a>(
-    req: &'a Req,
-    t: HomeMsg,
-    origin: &'a str,
-    prints: &'a [CatalogPrint],
-    campaign: Option<Game>,
-) -> impl Render {
+fn Collection<'a>(req: &'a Req, t: HomeMsg, origin: &'a str, prints: &'a [CatalogPrint], campaign: Option<Game>) -> impl Render {
     use crate::app::Static;
 
     html! {
