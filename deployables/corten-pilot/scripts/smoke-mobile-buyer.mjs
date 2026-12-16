@@ -393,8 +393,11 @@ async function deliveredCart(page, js, theme) {
   await page.context().addCookies([{ name: "chase_sets_session", value: "delivered", url: origin }]);
   await page.setViewportSize({ width: 390, height: 844 });
   const reads = [];
+  const checkouts = [];
   const count = (req) => {
-    if (new URL(req.url()).pathname === "/account/cart/delivered") reads.push(req.method());
+    const path = new URL(req.url()).pathname;
+    if (path === "/account/cart/delivered") reads.push(req.method());
+    if (path === "/account/cart/checkout") checkouts.push(req.method());
   };
   page.on("request", count);
   await visit(page, "/account/cart");
@@ -429,9 +432,28 @@ async function deliveredCart(page, js, theme) {
         .locator('[data-shell-header-box="painted"] a')
         .first()
         .evaluate((a) => a.focus({ preventScroll: true }));
-      await expect(page.locator('[data-shell-header-box="painted"]')).toHaveCSS("height", "124px");
+      const painted = page.locator('[data-shell-header-box="painted"]');
+      const expanded = await painted.evaluate((el) => {
+        const token = getComputedStyle(el).getPropertyValue("--shell-header-height").trim();
+        const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        return parseFloat(token) * (token.endsWith("rem") ? root : 1);
+      });
+      await expect(painted).toHaveCSS("height", expanded + "px");
       const headings = costs.getByRole("columnheader");
       await expect(headings).toHaveText([/Items.*2/, "Your cart", "With the switch"]);
+      if (width === 320) {
+        await expect
+          .poll(
+            () =>
+              costs.evaluate((table) => {
+                const edge = document.querySelector('[data-shell-header-box="painted"]').getBoundingClientRect().bottom;
+                const label = table.querySelector("thead").getBoundingClientRect();
+                return table.getBoundingClientRect().top < edge && Math.abs(label.top - edge) < 1;
+              }),
+            { message: "Short phone pins cost labels right below search" },
+          )
+          .toBe(true);
+      }
       await expect
         .poll(
           () =>
@@ -456,22 +478,55 @@ async function deliveredCart(page, js, theme) {
       "seller switch is reachable at " + width,
     );
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 1280) {
+      const total = costs.getByRole("rowheader", { name: "Delivered total" });
+      assert(
+        await total.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length === 1;
+        }),
+        "the desktop total label is one line",
+      );
+    }
     if (width === 390) {
-      // Release away from the action: tactile feedback must not submit a checkout.
-      const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+      // Playwright's drag detection waits on page script. Send the pointer events
+      // directly so releasing outside the button works with scripting disabled too.
+      const before = page.url();
+      const reduced = await page.evaluate(() => {
+        const setting = document.body.dataset.reducedMotion;
+        return setting === "true" || (setting !== "false" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+      });
       const box = await change.boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
+      const cdp = await page.context().newCDPSession(page);
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       try {
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          ...point,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+        });
         await expect(change).toHaveCSS("filter", "brightness(0.9)");
         await expect(change).toHaveCSS("scale", reduced ? "none" : "0.975");
       } finally {
-        await page.mouse.move(2, 2);
-        await page.mouse.up();
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2, buttons: 1 });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: 2,
+          y: 2,
+          button: "left",
+          clickCount: 1,
+        });
+        await cdp.detach();
       }
       await expect(change).toHaveCSS("scale", "none");
       await expect(change).toHaveCSS("filter", "none");
       await expect(costs).toBeVisible();
+      assert.equal(page.url(), before);
+      assert.deepEqual(checkouts, []);
     }
     if (js && width !== 320) {
       await capture(page, width === 390 ? "cart-delivered" : "cart-delivered-wide", theme);
@@ -479,6 +534,7 @@ async function deliveredCart(page, js, theme) {
     }
   }
   assert.deepEqual(reads, ["GET"]);
+  assert.deepEqual(checkouts, []);
   page.off("request", count);
   if (!js) {
     await page.goBack();
