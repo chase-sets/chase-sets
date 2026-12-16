@@ -1052,6 +1052,8 @@ describeDb("projection operations Postgres integration", () => {
     let lowPositionClient: PgPoolClient | undefined;
 
     try {
+      const timeout = await writer.source.query<{ lock_timeout: string }>("SHOW lock_timeout");
+      expect(timeout.rows[0]?.lock_timeout).toBe("250ms");
       lowPositionClient = await beginUncommittedSourceAppendWithSharedFence(pools.source);
       await sourceEventStore.appendToStream({
         streamId: "source.item-high",
