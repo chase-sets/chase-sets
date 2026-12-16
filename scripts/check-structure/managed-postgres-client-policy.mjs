@@ -266,7 +266,7 @@ const projectionRunner = {
     "src/postgres/source.rs": "f0ad5c365e2aed3af081c934e1e23d18ffe684129c56c9fb12ed7574aff91e16",
     "src/postgres/target.rs": "bf41b008d6a29f1dcf81d16bce7df993908f848b84ac62b76eddd6655e2700a7",
     "src/postgres/lease.rs": "6faa035c01ee081eb69fe66d64bf903133dd4baba99c4ae1e97ce3c6c5712e1e",
-    "src/postgres/handler.rs": "c7c410d78dfc88d234b12d04aa04ac0231de772f2e37274632fb3be100fcaaae",
+    "src/postgres/handler.rs": "b9a471c3e41b5149975f4d4f4365073b3c2193d2053c6a9a6acd6d03372d6e8a",
   },
 };
 const categoryWriter = {

@@ -125,6 +125,9 @@ impl Store<'_> {
     }
 }
 
+/// The longest a handler's source projection check may read.
+const SOURCE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// A borrowed handler scope. The session and transaction lifecycle are private.
 pub struct Handler<'a> {
     db: Store<'a>,
@@ -262,7 +265,12 @@ impl<'a> Handler<'a> {
     pub async fn source_projection_applied(&self, key: &str) -> Result<bool, Error> {
         self.guard()?;
         let (source, fact) = self.source.ok_or(Error::State)?;
-        let applied = source.projection_applied(key, fact).await?;
+        // The source session has no statement timeout of its own, and the
+        // target transaction waits idle meanwhile: bound the read well inside
+        // the target's idle-transaction limit.
+        let applied = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.projection_applied(key, fact))
+            .await
+            .map_err(|_| Error::Source)??;
         self.guard()?;
         Ok(applied)
     }
