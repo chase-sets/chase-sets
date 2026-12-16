@@ -26547,8 +26547,15 @@ async fn buying_labels_asks_for_funds_once_and_buys_only_what_the_wallet_covers(
         let page =
             review.split(r#"id="postage-page""#).nth(1).and_then(|page| page.split("</main>").next()).expect("the postage page");
         assert!(!shown.contains("Add funds") && !page.contains("/account/desk/money"), "{page}");
-        let again = review.split("<form").find(|form| form.contains("Review with my new balance")).expect("a review form");
-        assert!(again.contains(r#"name="step" value="review""#) && again.contains(&format!(r#"name="order" value="{seven}""#)));
+        // Reviewing again submits the confirmation itself, so a weight edited but not yet updated
+        // goes with it rather than the weights first reviewed, with or without a script.
+        let button = review.split("<button").find(|button| button.contains("Review with my new balance")).expect("review again");
+        assert!(button.contains(r#"name="step" value="review""#), "{button}");
+        let owner = button.split(r#"form=""#).nth(1).and_then(|rest| rest.split('"').next()).expect("the form it submits");
+        let form = review.split("<form").find(|form| form.contains(&format!(r#"id="{owner}""#))).expect("its form");
+        assert!(form.contains(r#"name="step" value="buy""#) && form.contains(&format!(r#"name="order" value="{seven}""#)));
+        assert_eq!(form.matches(r#"name="weight""#).count(), 2, "the editable weights: {form}");
+        assert_eq!(review.matches(r#"name="weight""#).count(), 2, "no stale copy of the weights: {review}");
     }
 
     // After the covered label is bought the rest waits on funds, with the same words and no dead end.

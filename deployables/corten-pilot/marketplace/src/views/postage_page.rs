@@ -130,17 +130,10 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
     }
 }
 
-/// What a review is shown again with: the same orders, those shipped apart, and the weights the
-/// seller entered.
-#[component(css = PostagePage)]
-fn Again<'a>(preview: &'a Preview) -> impl Render {
-    let f = PostageInput::FIELDS;
-    html! {
-        for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
-        for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
-        <Weighed packages={preview.packages.iter().collect()} />
-    }
-}
+/// The review's confirmation form. Reviewing again after adding funds submits it too, so the
+/// weights in its fields go with it, edited or not.
+#[derive(Id, Clone, Copy)]
+struct ReviewFormId;
 
 /// The weights the seller entered for these packages, sent again as they were.
 #[component(css = PostagePage)]
@@ -262,20 +255,20 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                     {t.postage_covers_prompt(pilot::PostageCoversPrompt{covered,total:preview.package_count,amount:dollars(t,shortfall)})}
                 </p>
                 <p class={Muted}>{t.postage_funds_coming()}</p>
-                <form method="post" action={url::Postage{batch:None}} data-patch class={Actions}>
-                    <Again preview={preview} />
+                <div class={Actions}>
                     <button
                         class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
                         type="submit"
+                        form={ReviewFormId}
                         name={f.step}
                         value="review"
                     >
                         {t.postage_funds_again()}
                     </button>
-                </form>
+                </div>
             </div>
         }
-        <form method="post" action={url::Postage{batch:None}} data-patch class={Panel}>
+        <form id={ReviewFormId} method="post" action={url::Postage{batch:None}} data-patch class={Panel}>
             <h2 role="status">{headline}</h2>
             if let Some(funding) = funding { <p>{funding}</p> }
             if preview.combined_package_count > 0 {
