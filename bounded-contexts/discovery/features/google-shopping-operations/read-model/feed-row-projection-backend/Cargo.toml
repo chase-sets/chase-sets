@@ -1,0 +1,13 @@
+[package]
+name = "chase-sets-discovery-google-shopping-feed-row-projection"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+# Payload member order is the incumbent's object literal order; its hash sorts keys.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+url = "2"

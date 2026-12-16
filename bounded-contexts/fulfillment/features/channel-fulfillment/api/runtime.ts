@@ -1,13 +1,14 @@
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
-import { buildChannelObservationHandlers } from "../integrations/observations";
+import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelPickPorts } from "./pick-contract";
 import { createPickSession } from "./pick-session";
 import {
   createChannelPickReader,
+  readChannelRecords,
   readReadyChannelRecords,
   unfinishedPostageBatches,
   visibleChannelRecords,
@@ -72,6 +73,8 @@ export function createChannelFulfillmentRuntime(
       visible: (access, recordIds) => visibleChannelRecords(pool, store, access, recordIds),
       unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
       queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
+      plan: (order) => planChannelRecord(order, ports ?? {}),
+      entries: (access, recordIds) => readChannelRecords(pool, store, access, recordIds),
       operations: postgresPostageOperations(pool),
       provider,
       funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),

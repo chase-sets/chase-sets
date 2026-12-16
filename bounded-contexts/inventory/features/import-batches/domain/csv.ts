@@ -103,6 +103,13 @@ export function buildNativeInventoryExportCsv(rows: readonly NativeInventoryExpo
 }
 
 export function parseImportCsv(text: string, sourceRowNumbers?: number[]): ImportCsvRow[] {
+  return parseImportCsvWithHeaders(text, sourceRowNumbers).rows;
+}
+
+export function parseImportCsvWithHeaders(
+  text: string,
+  sourceRowNumbers?: number[],
+): { headers: string[]; rows: ImportCsvRow[] } {
   if (/[\u0000\uFFFD]/u.test(text)) {
     throw new Error("Import CSV contains invalid text encoding.");
   }
@@ -114,7 +121,7 @@ export function parseImportCsv(text: string, sourceRowNumbers?: number[]): Impor
     return true;
   });
   if (records.length === 0) {
-    return [];
+    return { headers: [], rows: [] };
   }
 
   const headers = records[0]?.map((header) => header.trim()) ?? [];
@@ -122,7 +129,7 @@ export function parseImportCsv(text: string, sourceRowNumbers?: number[]): Impor
   if (headers.some((header) => !header) || new Set(normalizedHeaders).size !== headers.length) {
     throw new Error("Import CSV headers must be nonempty and unique.");
   }
-  return records.slice(1).map((record, index) => {
+  const rows = records.slice(1).map((record, index) => {
     if (record.length !== headers.length) {
       throw new Error("Import CSV row does not match its headers.");
     }
@@ -136,6 +143,7 @@ export function parseImportCsv(text: string, sourceRowNumbers?: number[]): Impor
 
     return { rowNumber: index + 2, values };
   });
+  return { headers, rows };
 }
 
 function nativeInventoryExportOptionColumns(rows: readonly NativeInventoryExportRow[]) {

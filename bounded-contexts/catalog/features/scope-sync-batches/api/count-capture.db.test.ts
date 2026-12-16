@@ -81,6 +81,11 @@ describe("pre-confirm has no effect capability", () => {
       observedAt: acquiredAt,
       attemptedAt: acquiredAt,
       attemptState: "checked",
+      billingPeriod: {
+        startsAt: "2026-01-01T00:00:00.000Z",
+        endsAt: "2027-01-01T00:00:00.000Z",
+        overageCreditsConsumed: 0,
+      },
       providerUpdatedAt: null,
       lagCategory: "unobserved",
       diagnosticCode: null,

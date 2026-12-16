@@ -302,7 +302,13 @@ export function transportDatabase(
     async request(
       operation: "claim" | "report" | "ingest",
       value: unknown = {},
-      options: { token?: string; connectionId?: string; service?: ConnectorTransportServices; db?: PgQueryable } = {},
+      options: {
+        token?: string;
+        connectionId?: string;
+        service?: ConnectorTransportServices;
+        db?: PgQueryable;
+        headers?: Record<string, string>;
+      } = {},
     ) {
       return createConnectorTransportRoutes(
         options.service ?? services.connectorFeed,
@@ -313,6 +319,7 @@ export function transportDatabase(
           authorization: `Bearer ${options.token ?? token}`,
           "content-type": "application/json",
           ...(operation === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
+          ...options.headers,
         },
         body: JSON.stringify(value),
       });

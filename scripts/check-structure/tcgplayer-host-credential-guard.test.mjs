@@ -172,6 +172,14 @@ describe("TCGplayer host and credential boundary", () => {
       'import { createTcgplayerLiveExportExecutor as run } from "@chase-sets/channels/client";',
     ],
     [
+      "deployables/worker/src/staged.ts",
+      'import { createTcgplayerStagedImportExecutor as run } from "@chase-sets/channels/client";',
+    ],
+    [
+      "infrastructure/jobs/staged.ts",
+      'export { recordedTcgplayerStagedImportQualification } from "@chase-sets/channels/client";',
+    ],
+    [
       ".github/actions/provider/action.yml",
       "run: node --import tsx ./deployables/tcgplayer-operator-extension/src/background.ts",
     ],
