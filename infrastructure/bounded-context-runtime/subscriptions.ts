@@ -632,9 +632,10 @@ export function createSubscriptionRunner(
     context?: ProjectionRunContext,
   ) => {
     // Bound to the triggering event: a handler asks only about the event it is applying.
-    // When the source context shares the target's pool, a second checkout would wait on the
-    // backend the open projection transaction holds (#12536), so the check runs on that
-    // transaction's client; under READ COMMITTED it still sees the source's latest commits.
+    // When the source context shares the target's pool, a second checkout inside the open
+    // projection transaction would wait on the backend that transaction holds, which deadlocks a
+    // size-1 pool. The check runs on that transaction's client instead; under READ COMMITTED it
+    // still sees the source's latest commits.
     const sourceDb: PgQueryable = sourcePool === targetPool ? client : sourcePool;
     const bound = {
       id: String(trigger.id),
