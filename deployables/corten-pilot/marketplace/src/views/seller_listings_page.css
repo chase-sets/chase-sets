@@ -101,13 +101,17 @@
   margin-left: var(--space-2);
 }
 .panel:has(.status-rail) {
+  gap: var(--space-2);
+  margin-block-end: var(--space-4);
   background:
     radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 65%),
     var(--color-surface-elevated);
 }
 .status-rail > div {
   position: relative;
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -138,7 +142,12 @@
   background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
 }
 .status-rail .hint {
+  grid-column: 1 / -1;
   font-size: 0.8125rem;
+}
+.status-rail .big {
+  font-size: 1.375rem;
+  color: var(--color-primary);
 }
 .status-rail a[aria-current] {
   color: var(--color-primary);
@@ -345,11 +354,11 @@
 }
 .listing {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -378,9 +387,22 @@
   margin: 0;
 }
 .main {
-  display: grid;
-  gap: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
+}
+.main .strong,
+.main .badges,
+.main .tags {
+  min-width: 0;
+}
+.main .badges {
+  margin-inline-end: auto;
+}
+.main .badges + .hint {
+  flex-basis: 100%;
 }
 .listing > .lines,
 .listing > .open {
@@ -434,6 +456,67 @@
   position: static;
 }
 @media (width < 48rem) {
+  .header {
+    gap: var(--space-2);
+    margin-block-end: var(--space-3);
+  }
+  .header .heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .heading > .muted,
+  .panel:has(.status-rail) .muted,
+  .status-rail .hint,
+  .status-rail svg {
+    display: none;
+  }
+  .header .actions {
+    width: 100%;
+  }
+  .controls {
+    margin-bottom: var(--space-3);
+  }
+  .controls > summary {
+    padding: var(--space-2);
+    gap: var(--space-1);
+    font-size: 0.875rem;
+  }
+  .controls summary span:first-of-type {
+    flex-basis: 7rem;
+  }
+  .controls summary .badge {
+    margin: 0;
+  }
+  .section {
+    gap: var(--space-2);
+  }
+  .search-form {
+    padding: var(--space-2);
+    gap: var(--space-2);
+  }
+  .search-form .grid {
+    grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 38%);
+    gap: var(--space-2);
+  }
+  .search-form .field :is(input, select) {
+    padding-inline: var(--space-2);
+  }
+  .search-form .row .button {
+    flex: 1;
+    font-size: 0.875rem;
+    padding-inline: var(--space-1);
+  }
+  .listing > .lines {
+    grid-column: 1 / -1;
+    padding-block-start: var(--space-2);
+    border-top: 1px solid var(--color-border);
+  }
+  .listing > .open {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
   .bar {
     padding: var(--space-3);
   }
@@ -445,18 +528,52 @@
     flex: 1 1 7rem;
     font-size: 0.8125rem;
   }
+  .metrics.status-rail {
+    gap: var(--space-1);
+  }
   .status-rail > div {
-    padding: var(--space-2);
+    grid-template-columns: minmax(0, 1fr);
+    text-align: center;
+    gap: 0;
+    padding: 0 var(--space-1) var(--space-2);
+  }
+  .status-rail .big {
+    font-size: 1rem;
   }
   .status-rail a {
-    font-size: 0.8125rem;
+    justify-content: center;
+    font-size: 0.75rem;
+    line-height: 1.2;
   }
   .panel:has(.status-rail) {
-    padding: var(--space-3);
+    padding: var(--space-2);
+    margin-block-end: var(--space-3);
   }
   .header .actions .button {
     flex: 1 1 auto;
     font-size: 0.875rem;
+  }
+}
+@media (width < 27rem) {
+  /* The visible label already says what to type. Don't crop a duplicate hint. */
+  .search-form input::placeholder {
+    opacity: 0;
+  }
+}
+@media (width < 23rem) {
+  .header .actions .button {
+    padding-inline: var(--space-2);
+  }
+  .controls summary svg:first-child {
+    display: none;
+  }
+  .controls summary span:first-of-type {
+    flex-basis: 6rem;
+  }
+}
+@media (23rem <= width < 48rem) {
+  .metrics.status-rail {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 @media (height < 35rem) {
@@ -525,7 +642,22 @@
     justify-content: flex-end;
   }
 }
+@media (48rem <= width < 64rem) {
+  .status-rail > div {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+}
 @media (min-width: 64rem) {
+  .panel:has(.status-rail) .tight {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+  .panel:has(.status-rail) .tight p {
+    font-size: 0.875rem;
+  }
   .search-form {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: end;
@@ -542,7 +674,7 @@
   }
   .listing {
     grid-template-columns: auto minmax(0, 2fr) minmax(0, 3fr) auto;
-    contain-intrinsic-size: auto 11rem;
+    contain-intrinsic-size: auto 8rem;
   }
   .listing > .lines,
   .listing > .open {

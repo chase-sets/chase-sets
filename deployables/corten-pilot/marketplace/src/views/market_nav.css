@@ -48,6 +48,18 @@
    page never moves under it, and only the painted part takes a pointer: while the row is folded
    away (4rem) a tap on the strip under it reaches the page. */
 @media not (--md) {
+  /* The listings workbench has its own stock search. On a phone don't put a
+     second, marketplace-wide search immediately above it. */
+  .bar:has(~ main [data-listings-search]) .search-slot {
+    display: none;
+  }
+  .bar:has(~ main [data-listings-search]) {
+    height: auto;
+  }
+  .bar:has(~ main [data-listings-search]) .painted {
+    height: auto;
+    min-height: 4rem;
+  }
   .bar {
     position: sticky;
     inset-block-start: 0;
@@ -348,6 +360,12 @@
     backdrop-filter: blur(18px);
   }
 }
+.phone:has(~ div > .seller-tabs) {
+  display: none;
+}
+.seller-tabs .tab {
+  padding-inline: 0;
+}
 .slots {
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
@@ -387,6 +405,7 @@
   color: var(--color-text);
 }
 .tab[aria-current="page"],
+.slot[aria-current="location"] > .tab,
 .group:has([aria-current="page"]) > .tab {
   background: var(--color-text);
   color: var(--color-background);

@@ -562,6 +562,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         };
         return match session {
             "seller" => actor(&["inventory.view", "inventory.manage"]),
+            "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
             "stock_dark" | "batches_dark" => actor(&["inventory.view", "inventory.manage"]),
@@ -12694,6 +12695,24 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
     };
     Some(match (method.as_str(), path) {
         ("GET", "/listings") if waiting => catching_up(),
+        ("GET", "/listings") if session == "shop_floor" => {
+            let params = query(&uri.to_string());
+            let limit = params["limit"].parse::<usize>().unwrap().min(250);
+            let offset = params["offset"].parse::<usize>().unwrap();
+            let items: Vec<_> = (offset..offset + limit)
+                .map(|index| {
+                    let draft = index.is_multiple_of(5);
+                    let mut item = row(&format!("shop_{index}"), if draft { "draft" } else { "active" }, !draft);
+                    item["item_title"] = json!(format!("Store listing {}", index + 1));
+                    item
+                })
+                .collect();
+            Json(json!({
+                "items": items, "total": 200_000, "count": limit, "limit": limit, "offset": offset,
+                "statusCounts": { "active": 160_000, "draft": 40_000, "paused": 0, "withdrawn": 0 }
+            }))
+            .into_response()
+        }
         ("GET", "/listings") => Json(json!({
             "items": [row("lst_active", "active", true), row("lst_draft", "draft", false)],
             "total": 250, "count": 2, "limit": 100, "offset": 0,

@@ -255,8 +255,75 @@ pub(super) fn Suggestions<I: Id>(t: SearchMsg, list: I) -> impl Render {
     }
 }
 
-/// The phone's bottom bar of marketplace-web's shell (`BottomNav`), after `<main>`: below 48rem,
-/// up to five entries, its groups opening upward. From 48rem the top bar has every entry.
+/// The phone's seller shortcuts are a subset of the same authorized contributions as
+/// the desktop workspace. Being a seller never changes the bar on a buying page.
+fn seller_tabs(req: &Req, viewer: Option<&Viewer>) -> HashMap<String, &'static NavItem> {
+    let Some(account) = viewer.filter(|v| !v.guest()) else { return HashMap::new() };
+    let mut selling = false;
+    let mut links = HashMap::new();
+    for (item, children) in auth::top_nav(Some(account)) {
+        let workspace = item.key == "selling-workspace";
+        for entry in std::iter::once(item).chain(children) {
+            let Some(to) = own(req, entry) else { continue };
+            if workspace || matches!(entry.key.as_str(), "seller-desk" | "channels-publication" | "repricing" | "money") {
+                selling |= req.is_current(&to, true);
+            }
+            if matches!(entry.key.as_str(), "sale-shipments" | "inventory" | "listings" | "sales" | "search") {
+                links.insert(to.to_string(), entry);
+            }
+        }
+    }
+    if !selling || !links.values().any(|item| item.key != "search") {
+        links.clear();
+    }
+    links
+}
+
+#[component(css = MarketNav)]
+pub fn SellerShortcuts<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl Render {
+    let links = seller_tabs(req, viewer);
+    let shipping = url::SaleShipments::default();
+    let in_shipping = req.is_current(&shipping, true);
+    html! {
+        if !links.is_empty() {
+            <nav class={(Phone, SellerTabs, Motion { effect: Effect::Controls })} aria-label={p.shell_navigation()}>
+                <ul class={Slots}>
+                    <SellerTab req={req} links={&links} to={shipping} section={true} />
+                    <SellerTab req={req} links={&links} to={url::Inventory::default()} section={true} />
+                    <SellerTab req={req} links={&links} to={url::SellerListings::default()} section={true} />
+                    <SellerTab req={req} links={&links} to={url::Sales::default()} section={!in_shipping} />
+                    <SellerTab req={req} links={&links} to={url::Search::default()} section={false} />
+                </ul>
+            </nav>
+        }
+    }
+}
+
+/// The exact destination is a current page; a parent like Inventory on Imports
+/// only locates the reader in a section. Shipping takes precedence over Sales.
+#[component(css = MarketNav)]
+fn SellerTab<'a, R: corten::Route>(
+    req: &'a Req,
+    links: &'a HashMap<String, &'static NavItem>,
+    to: R,
+    section: bool,
+) -> impl Render {
+    let parent = section && req.is_current(&to, true) && !req.is_current(&to, false);
+    html! {
+        if let Some(item) = links.get(&to.href()) {
+            <li class={Slot} aria-current={parent.then_some("location")}>
+                <a class={Tab} {..req.nav(&to)}>
+                    <span class={Mark}>
+                        <Glyph name={if item.key == "inventory" { Some("grid") } else { item.icon.as_deref() }} />
+                    </span>
+                    <span class={Label}>{&item.label}</span>
+                </a>
+            </li>
+        }
+    }
+}
+
+/// The buyer's phone links, including the layout's Buy Cart read.
 #[component(css = MarketNav)]
 pub fn MarketPhoneNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl Render {
     let bottom = auth::bottom_nav(viewer);

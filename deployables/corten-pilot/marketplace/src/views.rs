@@ -531,6 +531,9 @@ pub fn SiteRobots(indexed: bool) -> impl Render {
 #[derive(Id)]
 pub struct MainContentId;
 
+#[derive(Id)]
+struct SellerTabsId;
+
 /// `Layout`'s document, with the shell (`shell`) or without it: for a page that cannot say who is
 /// asking, the offline page (the same for everyone; marketplace serves it outside its layout) and
 /// a session the API could not read, where a visitor's Sign in would be wrong.
@@ -589,6 +592,11 @@ pub fn Frame<'a, H: Render, C: Render>(
                 if shell {
                     <MarketPhoneNav p={p} req={req} viewer={viewer} />
                 }
+                // Context changes with the page. The buyer's cart badge is a
+                // layout read and must survive outside the replaced content.
+                <div page id={SellerTabsId}>
+                    if shell { <market_nav::SellerShortcuts p={p} req={req} viewer={viewer} /> }
+                </div>
                 <Toasts>
                     <Toaster
                         close={p.shell_toast_close()}

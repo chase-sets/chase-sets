@@ -596,13 +596,14 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
                             <a
                                 href={Filters {status: Some(status), ..filters.clone()}.at(0)}
                                 aria-current={(filters.status == Some(status)).then_some("page")}
+                                aria-describedby={format!("listing-status-{status}")}
                             >
                                 {label}
                                 <Icon glyph={glyphs::CHEVRON_RIGHT} />
                             </a>
                         </dt>
                         <dd class={Big}>{count}</dd>
-                        <dd class={Hint}>{hint}</dd>
+                        <dd class={Hint} id={format!("listing-status-{status}")}>{hint}</dd>
                     </div>
                 }
             </dl>
@@ -647,7 +648,14 @@ fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
     let all = url::SellerListings { place: Place::default() };
     let applied = filters.status.is_some() || !filters.search.is_empty();
     html! {
-        <form class={(Form, SearchForm)} method="get" action={all.clone()} role="search" aria-label={t.list_filters()}>
+        <form
+            class={(Form, SearchForm)}
+            method="get"
+            action={all.clone()}
+            role="search"
+            aria-label={t.list_filters()}
+            data-listings-search
+        >
             <div class={Grid}>
                 <label class={Field}>
                     <span class={Label}>{t.list_search_by_title()}</span>

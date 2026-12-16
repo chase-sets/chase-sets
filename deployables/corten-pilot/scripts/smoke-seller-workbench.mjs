@@ -1,5 +1,6 @@
 // Run via tests::seller_workbench. All accounts, catalog reads and writes are loopback fixtures.
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
@@ -7,7 +8,11 @@ const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const browser = await chromium.launch();
 const errors = [];
+const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
+const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
+const violations = [];
 const imports = "/account/inventory/imports";
+const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
 const item = "/account/inventory/items/inv_1";
 
@@ -24,6 +29,41 @@ async function visit(page, path) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
   await page.evaluate(() => document.fonts.ready);
+}
+
+async function audit(page, region, theme) {
+  if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
+  const findings = await region.evaluate(async (element) => {
+    const result = await window.axe.run(element, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+    });
+    return {
+      violations: result.violations.map((v) => [v.id, v.nodes[0].target, v.nodes[0].failureSummary]),
+      incomplete: result.incomplete.map((v) => v.id),
+    };
+  });
+  console.log("Seller audit:", theme, page.viewportSize().width, JSON.stringify(findings));
+  violations.push(...findings.violations);
+}
+
+async function checkDock(page, labels, current) {
+  const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+  const links = dock.getByRole("link");
+  await expect(links).toHaveText(labels);
+  const inImports = new URL(page.url()).pathname === imports;
+  await expect(dock.locator('a[aria-current="page"]')).toHaveCount(inImports ? 0 : 1);
+  await expect(dock.locator(inImports ? 'li[aria-current="location"]' : 'a[aria-current="page"]')).toHaveText(current);
+  await expect(links.locator("svg")).toHaveCount(labels.length);
+  const sizes = await links.evaluateAll((items) =>
+    items.map((item) => {
+      const { width, height } = item.getBoundingClientRect();
+      return { width, height, overflow: item.scrollWidth - item.clientWidth };
+    }),
+  );
+  assert(
+    sizes.every((item) => item.width >= 44 && item.height >= 44 && item.overflow <= 1),
+    JSON.stringify(sizes),
+  );
 }
 
 async function seller(width, theme, js) {
@@ -52,6 +92,7 @@ async function seller(width, theme, js) {
       commands.push(new URL(request.url()).pathname);
   });
   await visit(page, imports);
+  if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await expect(page.locator("#import-file")).toBeVisible();
   const art = page.locator('main img[src$="/sorter.svg"]');
@@ -138,6 +179,7 @@ async function seller(width, theme, js) {
   await expect(page.locator('form[action$="/release"]')).toHaveCount(0);
   await account("lister");
   await visit(page, "/account/listings");
+  if (width < 600) await checkDock(page, ["Listings", "Browse"], "Listings");
   const health = page.locator('[aria-labelledby="health-title"]');
   await expect(health).toHaveCSS("flex-direction", "column");
   await expect(health).toHaveCSS("display", "flex");
@@ -145,7 +187,32 @@ async function seller(width, theme, js) {
   await expect(page.locator("summary").filter({ hasText: "Listings available" })).toBeVisible();
   await expect(page.locator('[name="listingIds"]')).toHaveCount(2);
   if (js) await capture(page, "listings", theme);
+  if (js && (width === 390 || width === 1280)) await audit(page, page.locator("main"), theme);
+  const search = page.getByRole("searchbox", { name: "Search by title" });
+  await expect(search).toBeInViewport({ ratio: 1 });
+  const first = page.locator('input[value="lst_active"]');
+  const firstBox = await first.boundingBox();
+  const bottom =
+    width < 768 ? await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox() : null;
+  console.log(
+    "First listing checkbox:",
+    width,
+    theme,
+    firstBox.y,
+    "available height:",
+    bottom?.y ?? page.viewportSize().height,
+  );
+  assert(firstBox.y >= 0 && firstBox.y + firstBox.height <= (bottom?.y ?? page.viewportSize().height));
   if (width < 600) {
+    const clippedOptions = await page.locator("[data-listings-search] select").evaluate((select) => {
+      const style = getComputedStyle(select);
+      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+      ctx.font = style.font;
+      // Leave a native dropdown arrow's width after padding.
+      const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16;
+      return [...select.options].filter((o) => ctx.measureText(o.text).width > room).map((o) => o.text);
+    });
+    assert.deepEqual(clippedOptions, [], "status options should fit without clipping");
     const short = await page.locator("main :is(input, select, button, summary, a):visible").evaluateAll((controls) =>
       controls
         .map((el) => (el.type === "checkbox" ? (el.closest("label") ?? el) : el))
@@ -179,8 +246,89 @@ async function seller(width, theme, js) {
   await page.getByRole("button", { name: "Set capacity" }).click();
   await expect(page).toHaveURL(/settingsAction=set-order-capacity&maxOpenOrders=12/);
   await expect(page.getByLabel("Maximum open orders")).toBeVisible();
+  if (width < 600) {
+    await account("shop_floor");
+    await visit(page, imports);
+    const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+    await checkDock(page, workspace, "Inventory");
+    if (js && width === 390) await audit(page, dock, theme);
+    await expect(dock.getByRole("link", { name: "Shipping" })).toHaveAttribute("href", "/account/sales/shipments");
+    await expect(dock.getByRole("link", { name: "Sales", exact: true })).toHaveAttribute("href", "/account/sales");
+    await dock.getByRole("link", { name: "Shipping" }).tap();
+    await expect(page).toHaveURL(origin + "/account/sales/shipments");
+    await checkDock(page, workspace, "Shipping");
+    await expect(dock.locator('li[aria-current="location"]')).toHaveCount(0);
+    await dock.getByRole("link", { name: "Listings" }).tap();
+    await expect(page).toHaveURL(origin + "/account/listings");
+    await checkDock(page, workspace, "Listings");
+    await expect(search).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('[data-shell-header-box="painted"] input[type="search"]')).toBeHidden();
+    await expect(page.locator("main a[rel=next]")).toBeVisible();
+    if (js) await capture(page, "floor", theme);
+    await dock.getByRole("link", { name: "Browse", exact: true }).tap();
+    await expect(page).toHaveURL(origin + "/search");
+    await expect(dock.getByRole("link", { name: /Buy Cart/ })).toBeVisible();
+    const cartBadge = dock.locator('[data-badge="checkout.cart-count"]');
+    await expect(cartBadge).toBeVisible();
+    await expect(cartBadge).toHaveText("2");
+    await expect(dock.getByRole("link", { name: "Inventory", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("combobox", { name: "Marketplace search" })).toBeVisible();
+    if (js) await page.evaluate(() => navigation.transition?.finished);
+    await page.goBack();
+    await expect(page).toHaveURL(origin + "/account/listings");
+    await expect(search).toBeVisible();
+    await checkDock(page, workspace, "Listings");
+  }
+  await account("shop_floor");
+  await largeCatalog(page, width, theme, js);
   await context.close();
   console.log("Seller workbench:", width, theme, js ? "touch and keyboard" : "no script");
+}
+
+async function largeCatalog(page, width, theme, js) {
+  const health = page.locator('[aria-labelledby="health-title"]');
+  await visit(page, "/account/listings?limit=250&offset=199500");
+  if (width < 600) await checkDock(page, workspace, "Listings");
+  const selection = page.locator("main input[name=listingIds]");
+  await expect(selection).toHaveCount(250);
+  await expect(page.getByText("Page 799 of 800", { exact: true })).toBeVisible();
+  await expect(page.getByText("160000", { exact: true })).toBeVisible();
+  const figures = health.locator("dd:visible");
+  const clipped = await figures.evaluateAll((nodes) =>
+    nodes
+      .filter(
+        (el) =>
+          el.scrollWidth > el.clientWidth + 1 ||
+          (/^\d+$/.test(el.textContent) && el.clientHeight > 2 * parseFloat(getComputedStyle(el).fontSize)),
+      )
+      .map((el) => el.textContent),
+  );
+  assert.deepEqual(clipped, [], "large counts fit in full without wrapping");
+  if (js && width >= 768) await capture(page, "floor", theme);
+  const last = page.locator('main a[href="/account/listings/shop_199749"]');
+  await last.scrollIntoViewIfNeeded();
+  await last.focus();
+  await expect(last).toBeFocused();
+  await last.click({ trial: true });
+  const next = page.locator("main a[rel=next]");
+  await expect(next).toHaveAttribute("href", /limit=250&offset=199750/);
+  await next.click();
+  await expect(page.getByText("Page 800 of 800", { exact: true })).toBeVisible();
+  if (width < 600) await checkDock(page, workspace, "Listings");
+  await expect(selection.first()).toHaveValue("shop_199750");
+  await expect(selection.last()).toHaveValue("shop_199999");
+  await expect(next).toHaveCount(0);
+  await expect(page.locator("main a[rel=prev]")).toHaveAttribute("href", /limit=250&offset=199500/);
+  console.log(
+    "250-row seller page:",
+    width,
+    theme,
+    js ? "script" : "no script",
+    await page.evaluate(() => {
+      const load = performance.getEntriesByType("navigation")[0];
+      return { encodedDocumentBytes: load.encodedBodySize, domReadyMs: Math.round(load.domContentLoadedEventEnd) };
+    }),
+  );
 }
 
 try {
@@ -189,6 +337,7 @@ try {
     for (const theme of ["dark", "light"]) await seller(width, theme, true);
   }
   assert.deepEqual(errors, []);
+  assert.deepEqual(violations, []);
 } finally {
   await browser.close();
 }
