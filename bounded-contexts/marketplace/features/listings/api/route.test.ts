@@ -2848,6 +2848,38 @@ describe("public product Listings route", () => {
     expect(services.listItemListings).toHaveBeenCalledWith("prod_1");
   });
 
+  it("uses the same public field allowlist for one exact listing as for browsing", async () => {
+    const { app, services } = appServing([{ ...publicRow, ...fieldsOutsidePublicRow }]);
+    const path = "http://marketplace.test/products/prod_1/listings";
+    const browse = await app.fetch(new Request(path));
+    const exact = await app.fetch(new Request(path + "?listingId=lst_public"));
+    expect(services.listItemListings).toHaveBeenLastCalledWith("prod_1", "lst_public");
+    expect(exact.status).toBe(200);
+    const result = await exact.json();
+    expect(result).toEqual(await browse.json());
+    expect(result).toEqual({ items: [publicRow], count: 1, total: 1 });
+  });
+
+  it.each(["listingId=", "listingId=%20", "listingId=lst%00hidden", "listingId=lst_public&listingId=lst_other"])(
+    "does not silently browse when a listing filter is invalid: %s",
+    async (query) => {
+      const { app, services } = appServing([publicRow]);
+      const response = await app.fetch(new Request("http://marketplace.test/products/prod_1/listings?" + query));
+      expect(response.status).toBe(400);
+      expect(services.listItemListings).not.toHaveBeenCalled();
+    },
+  );
+
+  it("returns an ordinary empty page for an unavailable exact listing, never a browse fallback", async () => {
+    const { app, services } = appServing([]);
+    const response = await app.fetch(
+      new Request("http://marketplace.test/products/prod_1/listings?listingId=lst_other"),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [], count: 0, total: 0 });
+    expect(services.listItemListings).toHaveBeenCalledExactlyOnceWith("prod_1", "lst_other");
+  });
+
   it("serves no field outside the public row even when the service returns a row that carries them", async () => {
     const { app } = appServing([{ ...publicRow, ...fieldsOutsidePublicRow }]);
 
