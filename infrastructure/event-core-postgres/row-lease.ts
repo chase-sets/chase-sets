@@ -56,6 +56,14 @@ export type RowLease = Readonly<{
 
 export type RowLeaseAttempt<T> = Readonly<{ acquired: true; value: T }> | Readonly<{ acquired: false }>;
 
+/** The wait budget expired before the caller started work. No effects need reconciliation. */
+export class RowLeaseWaitTimeoutError extends Error {
+  constructor(table: string) {
+    super(`Row lease in ${table} could not be acquired within the wait budget.`);
+    this.name = "RowLeaseWaitTimeoutError";
+  }
+}
+
 export class RowLeaseLostError extends Error {
   constructor(table: string, reason = "was lost before its work finished") {
     super(`Row lease in ${table} ${reason}.`);
@@ -116,7 +124,9 @@ export async function withRowLease<T>(
     const held = await acquire(db, settings);
     if (held) {
       if (performance.now() < deadline) return hold(db, settings, held, work);
-      await release(db, settings, held.holderId);
+      // Work never started. A failed release leaves only the expiring lease,
+      // not an ambiguous operation that would change the timeout response.
+      await release(db, settings, held.holderId).catch(() => undefined);
       break;
     }
     const remaining = deadline - performance.now();
@@ -124,7 +134,7 @@ export async function withRowLease<T>(
     await new Promise<void>((resolve) => setTimeout(resolve, Math.min(interval, Math.ceil(remaining))));
     if (backoff) interval = Math.min(interval * 2, backoff.maxIntervalMs);
   }
-  throw new RowLeaseLostError(settings.table, "could not be acquired within the wait budget");
+  throw new RowLeaseWaitTimeoutError(settings.table);
 }
 
 type LeaseSettings = Readonly<{
