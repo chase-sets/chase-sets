@@ -254,6 +254,66 @@ function createDraftIntentDb() {
 
 describe("marketplace listing runtime", () => {
   it.each([
+    { baseUrl: "https://assets.test/photos/", allowLocal: false, expectedBase: "https://assets.test/photos" },
+    {
+      baseUrl: "http://localhost:6182/marketplace-listing-photos",
+      allowLocal: true,
+      expectedBase: "http://localhost:6182/marketplace-listing-photos",
+    },
+    { baseUrl: "http://localhost:8080/marketplace-listing-photos", allowLocal: false, expectedBase: null },
+    { baseUrl: "https://cdn.localhost.", allowLocal: false, expectedBase: null },
+    { baseUrl: "https://127.1", allowLocal: false, expectedBase: null },
+    { baseUrl: "https://[::1]", allowLocal: false, expectedBase: null },
+    { baseUrl: "http://assets.test", allowLocal: false, expectedBase: null },
+    { baseUrl: "/photos", allowLocal: false, expectedBase: null },
+  ])(
+    "serves only this listing's display keys from the current photo base $baseUrl",
+    async ({ baseUrl, allowLocal, expectedBase }) => {
+      const listingId = "lst_high_dollar";
+      const key = "marketplace/listings/lst_high_dollar/lpho_1/catalog-detail-480w-1x-abc-trim-alpha-v1-def.webp";
+      const original = listingPhoto.assetSet.variants[0];
+      const stale = "http://localhost:8080/marketplace-listing-photos/" + key;
+      const asset = { ...original, storageKey: key, publicUrl: stale };
+      const legacyKey = key.replace("/listings/", "/listings/acc_seller/");
+      const legacy = { ...asset, storageKey: legacyKey, publicUrl: `https://assets.test/${legacyKey}` };
+      const evidence = [
+        {
+          ...listingPhoto,
+          assetSet: {
+            ...listingPhoto.assetSet,
+            variants: [
+              legacy,
+              asset,
+              { ...asset, storageKey: undefined },
+              { ...asset, storageKey: key.replace(listingId, "lst_other") },
+              { ...asset, storageKey: key.replace("lpho_1", "lpho_other") },
+              { ...asset, storageKey: key.replace("catalog-detail-", "../source-") },
+              { ...asset, storageKey: key.replace("catalog-detail-", "source-") },
+            ],
+          },
+        },
+        { ...listingPhoto, photoId: "legacy", assetSet: { ...listingPhoto.assetSet, variants: [legacy] } },
+      ];
+      const services = createMarketplaceListingRuntime({
+        eventStore: createInMemoryEventStore().eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: { query: async <Row>() => ({ rows: [{ listing_id: listingId, evidence } as Row] }) },
+        commercialTermsResolver: { resolveListingTerms: vi.fn() } as never,
+        listingPhotoStorage: { getObject: vi.fn(), putObject: vi.fn(), publicDelivery: { baseUrl, allowLocal } },
+      });
+      for (const filter of [undefined, listingId]) {
+        const [row] = await services.listItemListings("cat_1::", filter);
+        const gallery = row?.public_gallery;
+        expect(gallery).toHaveLength(expectedBase ? 1 : 0);
+        if (expectedBase)
+          expect(gallery?.[0]?.assets.map((item) => item.publicUrl)).toEqual([`${expectedBase}/${key}`]);
+        expect(JSON.stringify(row)).not.toMatch(/acc_seller|storageKey|localhost:8080/);
+      }
+      expect(asset.publicUrl).toBe(stale);
+    },
+  );
+
+  it.each([
     { idempotencyKey: "", requestHash: undefined, code: "invalid_attempt" },
     { idempotencyKey: "snapshot_attempt_00000001", requestHash: "0".repeat(64), code: "attempt_conflict" },
   ])("rejects $code before snapshot or owner writes", async ({ idempotencyKey, requestHash, code }) => {

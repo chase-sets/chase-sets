@@ -32,16 +32,13 @@ export type MarketplaceListingPublicGalleryImage = Readonly<{
   assets: readonly MarketplaceListingPublicGalleryImageAsset[];
 }>;
 
-function publicAsset(variant: {
-  role: string;
-  publicUrl: string;
-  width: number;
-  height: number;
-  density: 1 | 2 | null;
-}): MarketplaceListingPublicGalleryImageAsset {
+function publicAsset(
+  variant: MarketplaceListingPhotoAssetVariant,
+  publicUrl: string,
+): MarketplaceListingPublicGalleryImageAsset {
   return {
     role: variant.role,
-    publicUrl: variant.publicUrl,
+    publicUrl,
     width: variant.width,
     height: variant.height,
     density: variant.density,
@@ -81,6 +78,8 @@ export function copyPublicListingGallery(gallery: unknown): MarketplaceListingPu
 
 export function toPublicListingGallery(
   evidence: readonly MarketplaceListingPhoto[],
+  resolveUrl: (photoId: string, variant: MarketplaceListingPhotoAssetVariant) => string | null = (_, variant) =>
+    variant.publicUrl,
 ): MarketplaceListingPublicGalleryImage[] {
   return activeListingPhotos(evidence)
     .slice()
@@ -96,7 +95,10 @@ export function toPublicListingGallery(
       // The public gallery intentionally excludes the `source` variant (the
       // full-resolution normalized original) — buyers get the display-sized
       // roles only.
-      assets: photo.assetSet.variants.map(publicAsset),
+      assets: photo.assetSet.variants.flatMap((variant) => {
+        const url = resolveUrl(photo.photoId, variant);
+        return url === null ? [] : [publicAsset(variant, url)];
+      }),
     }));
 }
 
