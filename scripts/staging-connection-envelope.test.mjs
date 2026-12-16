@@ -2,14 +2,47 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  buildPlatformHelmProductionValues,
+  buildPlatformHelmStagingValues,
+  buildPlatformHelmValues,
+} from "./render-platform-helm-values.mjs";
+import {
+  deriveWorkerWakeListeners,
   enforceStagingConnectionEnvelope,
   loadStagingConnectionEnvelopeInputs,
   pendingRegistrationLockAllowanceLedgerRow,
 } from "./staging-connection-envelope.mjs";
 
+const registryRelayContexts = [
+  "catalog",
+  "checkout",
+  "commercial-terms",
+  "identity",
+  "inventory",
+  "marketplace",
+  "ordering",
+  "payments",
+  "platform-operations",
+  "public-presence",
+  "settlement",
+];
+
+// Staging values with wake sources narrowed to Checkout, as production narrows them to
+// public-presence. The phase tests use this posture so their numbers do not move with it.
+const checkoutStagingValues = () => ({
+  ...buildPlatformHelmStagingValues(),
+  global: {
+    envOverrides: {
+      PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
+      PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "checkout",
+    },
+  },
+});
+const inputs = () => loadStagingConnectionEnvelopeInputs(process.cwd(), { stagingValues: checkoutStagingValues() });
+
 // The fleet before the native host: no host, and Kubernetes' default 30 s grace.
 const incumbent = () => ({
-  ...loadStagingConnectionEnvelopeInputs(),
+  ...inputs(),
   nativeCategoryHost: false,
   productionNativeCategoryHost: false,
   workerTerminationGraceSeconds: 30,
@@ -18,7 +51,7 @@ const incumbent = () => ({
 
 describe("staging aggregate direct backend envelope", () => {
   it("bounds the actual Job pools and separates rollout, seed, and quiesced bootstrap phases", () => {
-    const input = loadStagingConnectionEnvelopeInputs();
+    const input = inputs();
     const envelope = enforceStagingConnectionEnvelope(input);
 
     expect(input.directUrls).toBe(21);
@@ -48,17 +81,22 @@ describe("staging aggregate direct backend envelope", () => {
     expect(input.stagingApiReplicas).toBe(2);
     expect(input.productionApiReplicas).toBe(1);
     expect(input.allowance).toMatchObject({ name: "Auth pending-registration direct locks", verified: true });
+    expect(input.workerPods).toBe(4);
+    expect(input.productionWorkerPods).toBe(1);
     expect(envelope).toMatchObject({
       pooled: 40,
-      relays: 7,
+      relays: 1,
+      relayListenerContexts: ["checkout"],
+      // One direct wake push dispatcher LISTEN per worker pod, two generations while rolling.
+      dispatchers: { steady: 4, rolling: 8 },
       waiters: 8,
       bootstrap: 22,
       seed: 26,
       categoryHost: 3,
-      // Every quiesce stops waiting before a draining worker's 180 s grace ends, so
-      // its Job can start beside that worker's relays and admitted host pass.
-      drains: { advisory: 10, bootstrap: 10 },
-      productionDrains: { bootstrap: 10 },
+      // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
+      // Job can start beside that fleet's relays, dispatchers and admitted host pass.
+      drains: { advisory: 8, bootstrap: 8 },
+      productionDrains: { bootstrap: 5 },
       trigger: 75,
       limit: 94,
       workerMaxConcurrentStarts: 4,
@@ -66,17 +104,21 @@ describe("staging aggregate direct backend envelope", () => {
       allowance: "Auth pending-registration direct locks",
       locks: { poolMax: 2, apiReplicas: 2, steady: 4, rolling: 8 },
       // One admitted holder: a host pass's three sessions, or one starting worker's.
-      nonLockPhases: { steady: 58, rolling: 73, representative: 84, advisory: 80, bootstrap: 80 },
-      phases: { steady: 62, rolling: 81, representative: 88, advisory: 84, bootstrap: 84 },
-      headroom: { steady: 32, rolling: 13, representative: 6, advisory: 10, bootstrap: 10 },
-      rollingTriggerHeadroom: 2,
+      nonLockPhases: { steady: 56, rolling: 69, representative: 82, advisory: 78, bootstrap: 78 },
+      phases: { steady: 60, rolling: 77, representative: 86, advisory: 82, bootstrap: 82 },
+      headroom: { steady: 34, rolling: 17, representative: 8, advisory: 12, bootstrap: 12 },
+      rollingTriggerHeadroom: 6,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
+      // Production relays only public-presence, and its one worker holds one dispatcher.
+      productionRelays: 1,
+      productionRelayListenerContexts: ["public-presence"],
+      productionDispatchers: { steady: 1, rolling: 2 },
       // Production's single admitted holder replaces its two starting workers' sessions.
-      nonLockProductionPhases: { steady: 47, rolling: 58, bootstrap: 69 },
-      productionPhases: { steady: 49, rolling: 62, bootstrap: 71 },
-      productionHeadroom: { steady: 45, rolling: 32, bootstrap: 23 },
-      productionRollingTriggerHeadroom: 13,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 68, fitsTrigger: true, fitsLimit: true },
+      nonLockProductionPhases: { steady: 42, rolling: 48, bootstrap: 64 },
+      productionPhases: { steady: 44, rolling: 52, bootstrap: 66 },
+      productionHeadroom: { steady: 50, rolling: 42, bootstrap: 28 },
+      productionRollingTriggerHeadroom: 23,
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 58, fitsTrigger: true, fitsLimit: true },
     });
     // Base 573d1a15 had a per-URL bootstrap maximum of four; even with
     // phase exclusion, 40 pooled + 8 waiters + (21 * 4 + 1 lock) = 133.
@@ -85,21 +127,107 @@ describe("staging aggregate direct backend envelope", () => {
     );
   });
 
+  it("derives relay listeners and per-worker dispatchers from each environment's rendered values", () => {
+    const baseValues = buildPlatformHelmValues();
+    const derive = (environmentValues) =>
+      deriveWorkerWakeListeners({ baseValues, environmentValues, registryRelayContexts });
+
+    // Staging relays every registry source that has a direct listener URL until it narrows.
+    expect(derive(buildPlatformHelmStagingValues())).toEqual({
+      relayListenerContexts: [
+        "checkout",
+        "identity",
+        "inventory",
+        "marketplace",
+        "ordering",
+        "payments",
+        "public-presence",
+      ],
+      dispatcherPerWorker: 1,
+    });
+    expect(derive(checkoutStagingValues())).toEqual({ relayListenerContexts: ["checkout"], dispatcherPerWorker: 1 });
+    expect(derive(buildPlatformHelmProductionValues())).toEqual({
+      relayListenerContexts: ["public-presence"],
+      dispatcherPerWorker: 1,
+    });
+    // Previews render the relay off; their workers still run a dispatcher.
+    expect(derive(baseValues)).toEqual({ relayListenerContexts: [], dispatcherPerWorker: 1 });
+    // A source with no listener URL only catches up, and push dispatch off opens no dispatcher.
+    const narrowed = buildPlatformHelmStagingValues();
+    narrowed.global = { envOverrides: { PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "catalog, checkout" } };
+    narrowed.components["platform-worker"] = {
+      ...narrowed.components["platform-worker"],
+      env: [
+        ...narrowed.components["platform-worker"].env,
+        { name: "WORKER_WAKE_PUSH_DISPATCH_ENABLED", value: "false" },
+      ],
+    };
+    expect(derive(narrowed)).toEqual({ relayListenerContexts: ["checkout"], dispatcherPerWorker: 0 });
+    narrowed.components["platform-worker"].env.push({
+      name: "WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED",
+      value: "maybe",
+    });
+    expect(() => derive(narrowed)).toThrow("non-boolean");
+  });
+
+  it("counts one direct dispatcher per worker pod, two generations while rolling, in every phase workers run", () => {
+    const input = inputs();
+    const counted = enforceStagingConnectionEnvelope(input);
+    const without = enforceStagingConnectionEnvelope({
+      ...input,
+      dispatchersPerWorker: 0,
+      productionDispatchersPerWorker: 0,
+    });
+    const delta = (left, right) =>
+      Object.fromEntries(Object.entries(left).map(([phase, total]) => [phase, total - right[phase]]));
+    expect(delta(counted.phases, without.phases)).toEqual({
+      steady: 4,
+      rolling: 8,
+      representative: 4,
+      advisory: 4,
+      bootstrap: 4,
+    });
+    expect(delta(counted.productionPhases, without.productionPhases)).toEqual({ steady: 1, rolling: 2, bootstrap: 1 });
+    // KEDA's maximum is the pod bound, so a fifth worker adds one more listener.
+    expect(enforceStagingConnectionEnvelope({ ...input, workerPods: 5 })).toMatchObject({
+      dispatchers: { steady: 5, rolling: 10 },
+      phases: { steady: 61, rolling: 79 },
+    });
+    for (const [key, value] of [
+      ["workerPods", 0],
+      ["productionWorkerPods", 1.5],
+      ["dispatchersPerWorker", 2],
+      ["relays", -1],
+    ]) {
+      expect(() => enforceStagingConnectionEnvelope({ ...input, [key]: value }), key).toThrow("whole counts");
+    }
+  });
+
+  it("names the decision when the rendered staging wake sources overflow the rolling trigger", () => {
+    // Every relay source on four workers: 40 + 14 relays + 16 waiters + 8 dispatchers + 3 host = 81 non-lock.
+    const input = loadStagingConnectionEnvelopeInputs();
+    expect(input.relays).toBe(7);
+    expect(() => enforceStagingConnectionEnvelope(input)).toThrow('"rolling":81');
+    expect(() => enforceStagingConnectionEnvelope(input)).toThrow(
+      "Decision needed: reduce direct demand (narrow PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS or lower the worker maxReplicaCount)",
+    );
+  });
+
   it("counts the incumbent fleet's starting workers without the native host", () => {
     const input = incumbent();
     expect(enforceStagingConnectionEnvelope(input)).toMatchObject({
       categoryHost: 0,
-      nonLockPhases: { steady: 55, rolling: 74, representative: 85, advisory: 70, bootstrap: 70 },
-      phases: { steady: 59, rolling: 82, representative: 89, advisory: 74, bootstrap: 74 },
-      rollingTriggerHeadroom: 1,
+      nonLockPhases: { steady: 53, rolling: 70, representative: 83, advisory: 70, bootstrap: 70 },
+      phases: { steady: 57, rolling: 78, representative: 87, advisory: 74, bootstrap: 74 },
+      rollingTriggerHeadroom: 5,
       productionDrains: { bootstrap: 0 },
-      nonLockProductionPhases: { steady: 44, rolling: 57, bootstrap: 59 },
-      productionPhases: { steady: 46, rolling: 61, bootstrap: 61 },
+      nonLockProductionPhases: { steady: 39, rolling: 47, bootstrap: 59 },
+      productionPhases: { steady: 41, rolling: 51, bootstrap: 61 },
     });
   });
 
   it("admits the native host's direct sessions only through one fleet-wide admission held across worker startup", () => {
-    const input = loadStagingConnectionEnvelopeInputs();
+    const input = inputs();
     expect(() => enforceStagingConnectionEnvelope({ ...input, nativeCategoryHostAdmitted: false })).toThrow(
       "one fleet-wide admission",
     );
@@ -109,20 +237,21 @@ describe("staging aggregate direct backend envelope", () => {
     // A starting worker's admitted Settlement bootstrap pool can be the larger holder.
     expect(enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 3 })).toMatchObject({
       categoryHost: 3,
-      phases: { rolling: 81 },
+      phases: { rolling: 77 },
     });
-    expect(() => enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 5 })).toThrow(
+    // 75 non-lock + 8 locks = 83 exceeds the allowance's 82 rolling total.
+    expect(() => enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 9 })).toThrow(
       '"rolling":83',
     );
     // Starting workers wait for the same admission, so more of them add no direct sessions.
     expect(enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 6 })).toMatchObject({
-      nonLockPhases: { rolling: 73 },
-      phases: { rolling: 81 },
+      nonLockPhases: { rolling: 69 },
+      phases: { rolling: 77 },
     });
   });
 
   it("counts a draining worker beside any Job whose quiesce stops waiting before the worker's grace ends", () => {
-    const input = loadStagingConnectionEnvelopeInputs();
+    const input = inputs();
     // 180 s grace plus 15 s for the pod to leave the list.
     expect(
       enforceStagingConnectionEnvelope({
@@ -137,7 +266,7 @@ describe("staging aggregate direct backend envelope", () => {
       productionPhases: { bootstrap: 61 },
     });
     expect(enforceStagingConnectionEnvelope({ ...input, scenarioQuiesceTimeoutSeconds: 194 })).toMatchObject({
-      drains: { advisory: 10, bootstrap: 10 },
+      drains: { advisory: 8, bootstrap: 8 },
     });
     // The incumbent production worker's default 30 s grace ends inside the 45 s
     // quiesce, but a longer one does not.
@@ -146,8 +275,9 @@ describe("staging aggregate direct backend envelope", () => {
     expect(
       enforceStagingConnectionEnvelope({ ...incumbentInput, productionWorkerTerminationGraceSeconds: 31 }),
     ).toMatchObject({
-      productionDrains: { bootstrap: 7 },
-      productionPhases: { bootstrap: 68 },
+      // Its one relay listener and one dispatcher; the incumbent fleet has no host pass.
+      productionDrains: { bootstrap: 2 },
+      productionPhases: { bootstrap: 63 },
     });
     for (const [key, value] of [
       ["workerTerminationGraceSeconds", 0],
@@ -198,10 +328,10 @@ describe("staging aggregate direct backend envelope", () => {
     expect(() => enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 13 })).toThrow(
       "tier trigger",
     );
-    expect(() => enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 2 })).toThrow(
+    expect(() => enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 3 })).toThrow(
       '"rolling":78',
     );
-    expect(() => enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 6 })).toThrow('"rolling":76');
+    expect(() => enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 10 })).toThrow('"rolling":76');
     for (const workerMaxConcurrentStarts of [0, NaN, 1.5]) {
       expect(() => enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts })).toThrow(
         "worker Settlement bootstrap",
@@ -230,9 +360,9 @@ describe("staging aggregate direct backend envelope", () => {
     expect(enforce({ productionApiReplicas: 0 })).toThrow("positive canonical API replicas");
 
     // 75 non-lock + 8 locks = 83 exceeds the 82 rolling total.
-    expect(enforce({ workerMaxConcurrentStarts: 5 })).toThrow('"rolling":83');
+    expect(enforce({ workerMaxConcurrentStarts: 9 })).toThrow('"rolling":83');
     // 76 non-lock rolling is refused even with only 4 lock backends (80 total).
-    expect(enforce({ workerMaxConcurrentStarts: 6, lockPoolMax: 1 })).toThrow('"rolling":76');
+    expect(enforce({ workerMaxConcurrentStarts: 10, lockPoolMax: 1 })).toThrow('"rolling":76');
     // A two-connection bootstrap Job puts the bootstrap phase at 95.
     expect(enforce({ bootstrapPoolMax: 2, scenarioPoolMax: 2 })).toThrow('"bootstrap":95');
 
@@ -249,9 +379,9 @@ describe("staging aggregate direct backend envelope", () => {
 
     // Without the allowance, staging rolling must fit under the trigger, locks included.
     expect(
-      enforceStagingConnectionEnvelope({ ...input, allowance: null, lockPoolMax: 1, workerMaxConcurrentStarts: 1 }),
+      enforceStagingConnectionEnvelope({ ...input, allowance: null, lockPoolMax: 1, workerMaxConcurrentStarts: 5 }),
     ).toMatchObject({ allowance: null, phases: { rolling: 75 } });
-    expect(enforce({ allowance: null, lockPoolMax: 1, workerMaxConcurrentStarts: 2 })).toThrow("no allowance");
+    expect(enforce({ allowance: null, lockPoolMax: 1, workerMaxConcurrentStarts: 6 })).toThrow("no allowance");
   });
 
   it("verifies the allowance only against its exact connection-ledger row", () => {

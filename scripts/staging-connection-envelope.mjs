@@ -19,19 +19,98 @@ const stagingGroup = "platform-deploy-staging";
 const CONNECTION_LEDGER_PATH = "docs/architecture/push-wake-connection-budget.md";
 // A killed pod still takes a few seconds to leave the pod list.
 const QUIESCE_POD_REMOVAL_MARGIN_SECONDS = 15;
+// What an overflow needs; the envelope never raises a limit or a replica bound itself.
+const ENVELOPE_DECISION = `Decision needed: reduce direct demand (narrow PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS or lower the worker maxReplicaCount), move direct traffic behind pooling, or budget a larger database tier, then update ${CONNECTION_LEDGER_PATH}.`;
 
 /** The ledger row that records the named staging allowance; the envelope trusts no other source. */
 export function pendingRegistrationLockAllowanceLedgerRow(allowance = AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE) {
   return `| ${allowance.name} | ${allowance.environment} only | non-lock rolling ≤ ${allowance.maxNonLockRolling}, locks ≤ ${allowance.maxLockBackends}, rolling total ≤ ${allowance.maxRollingTotal}, every phase ≤ the tier limit |`;
 }
 
-export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
+// Mirrors templates/_helpers.tpl for a plain (non-secret) value: component envOverrides, then
+// global envOverrides, then the declared value. The chart drops overrides for undeclared names.
+export function effectiveComponentEnv(baseValues, environmentValues, componentName, name) {
+  const component = { ...baseValues.components[componentName], ...environmentValues?.components?.[componentName] };
+  const declared = component.env?.find((entry) => entry.name === name);
+  if (!declared) return undefined;
+  if (declared.secret) throw new Error(`${componentName} ${name} is secret-backed and has no rendered value.`);
+  const globalOverrides = environmentValues?.global?.envOverrides ?? baseValues.global?.envOverrides ?? {};
+  return component.envOverrides?.[name] ?? globalOverrides[name] ?? declared.value ?? "";
+}
+
+function componentDeclaresEnv(baseValues, environmentValues, componentName, name) {
+  const component = { ...baseValues.components[componentName], ...environmentValues?.components?.[componentName] };
+  return Boolean(component.env?.some((entry) => entry.name === name));
+}
+
+// Mirrors the worker's getBooleanEnv: unset keeps the default, and anything outside the
+// boolean sets stops the worker from starting, so it is a rendering error here.
+function workerBoolean(value, defaultValue, name) {
+  const normalized = String(value ?? "")
+    .trim()
+    .toLowerCase();
+  if (normalized === "") return defaultValue;
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  throw new Error(`${name} renders a non-boolean value '${value}'.`);
+}
+
+/**
+ * The direct LISTEN connections a rendered worker opens for push wakes, following
+ * deployables/platform-worker/src/main.ts: the active relay holds one listener per
+ * registry relay source that PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS admits and that has a
+ * WORKER_LISTENER_DATABASE_URL_<CONTEXT> (other sources only catch up). Every worker
+ * process, active relay or not, runs one wake push dispatcher LISTEN on its direct
+ * PLATFORM_WORK_SIGNAL_DATABASE_URL pool while its wake scheduler and push dispatch are on.
+ */
+export function deriveWorkerWakeListeners({ baseValues, environmentValues, registryRelayContexts }) {
+  const env = (name) => effectiveComponentEnv(baseValues, environmentValues, "platform-worker", name);
+  const relayEnabled = workerBoolean(
+    env("WORKER_PROJECTION_WAKE_RELAY_ENABLED"),
+    true,
+    "WORKER_PROJECTION_WAKE_RELAY_ENABLED",
+  );
+  const sourceFilter = String(env("PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS") ?? "").trim();
+  const admittedSources =
+    sourceFilter === "" || sourceFilter === "*"
+      ? null
+      : new Set(
+          sourceFilter
+            .split(",")
+            .map((name) => name.trim())
+            .filter(Boolean),
+        );
+  const relayListenerContexts = relayEnabled
+    ? registryRelayContexts
+        .filter((contextName) => admittedSources === null || admittedSources.has(contextName))
+        .filter((contextName) =>
+          componentDeclaresEnv(
+            baseValues,
+            environmentValues,
+            "platform-worker",
+            `WORKER_LISTENER_DATABASE_URL_${contextName.replaceAll("-", "_").toUpperCase()}`,
+          ),
+        )
+        .sort()
+    : [];
+  const dispatcherPerWorker =
+    workerBoolean(env("WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED"), true, "WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED") &&
+    workerBoolean(env("WORKER_WAKE_PUSH_DISPATCH_ENABLED"), true, "WORKER_WAKE_PUSH_DISPATCH_ENABLED") &&
+    componentDeclaresEnv(baseValues, environmentValues, "platform-worker", "PLATFORM_WORK_SIGNAL_DATABASE_URL")
+      ? 1
+      : 0;
+  return { relayListenerContexts, dispatcherPerWorker };
+}
+
+export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), options = {}) {
   const readWorkflow = (name) => parseYaml(readFileSync(resolve(repoRoot, `.github/workflows/${name}.yml`), "utf8"));
   const values = buildPlatformHelmValues({ repoRoot });
-  const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
+  const stagingValues = options.stagingValues ?? buildPlatformHelmStagingValues();
+  const productionValues = buildPlatformHelmProductionValues({ repoRoot });
+  const stagingWorker = stagingValues.components["platform-worker"];
   const stagingWorkerAutoscaling = stagingWorker.autoscaling;
   const productionWorkerReplicas = values.components["platform-worker"].replicas;
-  const productionWorker = buildPlatformHelmProductionValues({ repoRoot }).components["platform-worker"];
+  const productionWorker = productionValues.components["platform-worker"];
   const bootstrap = values.components["platform-bootstrap"];
   const bootstrapSource = readFileSync(resolve(repoRoot, "deployables/platform-api/src/bootstrap.ts"), "utf8");
   const seedPoolsSource = readFileSync(resolve(repoRoot, "deployables/platform-api/src/database-pools.ts"), "utf8");
@@ -70,6 +149,17 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
     (workflow.jobs[job]?.concurrency ?? workflow.concurrency)?.["cancel-in-progress"] === false;
   const capacityInputs = loadPushWakeCapacityInputs(repoRoot);
   const capacity = buildPushWakeCapacityEvidence(capacityInputs);
+  const stagingListeners = deriveWorkerWakeListeners({
+    baseValues: values,
+    environmentValues: stagingValues,
+    registryRelayContexts: capacityInputs.activeRelayContexts,
+  });
+  const productionListeners = deriveWorkerWakeListeners({
+    baseValues: values,
+    environmentValues: productionValues,
+    registryRelayContexts: capacityInputs.activeRelayContexts,
+  });
+  const productionWorkerPods = productionWorker.replicas ?? values.components["platform-worker"].replicas;
   const tableCells = (row) =>
     row
       .trim()
@@ -87,12 +177,19 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
     },
     productionListenerExpansionDemand: capacity.expansionDecision.wave2DirectListenerExpansion.additionalOverlapDemand,
     pooled: capacity.environments.doksStaging.pgbouncerServerBackendAllocation,
-    relays: capacity.environments.doksStaging.directListenerCount,
+    relays: stagingListeners.relayListenerContexts.length,
+    relayListenerContexts: stagingListeners.relayListenerContexts,
+    dispatchersPerWorker: stagingListeners.dispatcherPerWorker,
+    // KEDA can hold its maximum at any time, including during a seed or rollout.
+    workerPods: stagingWorkerAutoscaling.enabled ? stagingWorkerAutoscaling.maxReplicaCount : stagingWorker.replicas,
     waiters: capacity.environments.doksStaging.apiWaiterListenerDemand,
     limit: capacity.environments.doksStaging.limit,
     trigger: capacity.environments.doksStaging.upgradeTrigger,
     productionPooled: capacity.environments.production.pgbouncerServerBackendAllocation,
-    productionRelays: capacity.environments.production.directListenerCount,
+    productionRelays: productionListeners.relayListenerContexts.length,
+    productionRelayListenerContexts: productionListeners.relayListenerContexts,
+    productionDispatchersPerWorker: productionListeners.dispatcherPerWorker,
+    productionWorkerPods,
     productionWaiters: capacity.environments.production.apiWaiterListenerDemand,
     productionLimit: capacity.environments.production.limit,
     productionTrigger: capacity.environments.production.upgradeTrigger,
@@ -314,6 +411,24 @@ export function enforceStagingConnectionEnvelope(input) {
   ) {
     throw new Error("Worker termination graces and quiesce timeouts must be positive whole seconds.");
   }
+  if (
+    ![input.workerPods, input.productionWorkerPods].every((pods) => Number.isInteger(pods) && pods >= 1) ||
+    ![input.dispatchersPerWorker, input.productionDispatchersPerWorker].every((count) => count === 0 || count === 1) ||
+    ![input.relays, input.productionRelays].every((count) => Number.isInteger(count) && count >= 0)
+  ) {
+    throw new Error("Worker pod bounds, relay listeners and dispatcher listeners must be rendered whole counts.");
+  }
+  // Every running worker holds one direct wake push dispatcher LISTEN. A rollout can run
+  // two worker generations, as for relays and API waiters; a draining worker holds its
+  // dispatcher until its second drain step.
+  const dispatchers = {
+    steady: input.dispatchersPerWorker * input.workerPods,
+    rolling: 2 * input.dispatchersPerWorker * input.workerPods,
+  };
+  const productionDispatchers = {
+    steady: input.productionDispatchersPerWorker * input.productionWorkerPods,
+    rolling: 2 * input.productionDispatchersPerWorker * input.productionWorkerPods,
+  };
   // One admitted holder across the fleet: a host pass (three sessions) or a starting
   // worker's direct Settlement bootstrap pool. Workers are quiesced in bootstrap
   // and advisory phases.
@@ -323,26 +438,26 @@ export function enforceStagingConnectionEnvelope(input) {
     : 0;
   // A quiesce stops waiting for pods at its timeout and starts its Job anyway. If
   // that can come before a draining worker's grace ends, the Job can run beside the
-  // old generation's listener relays and its admitted host pass.
+  // old generation's listener relays, its dispatchers and its admitted host pass.
   const drainOverlap = (quiesceTimeoutSeconds, graceSeconds, overlap) =>
     quiesceTimeoutSeconds >= graceSeconds + QUIESCE_POD_REMOVAL_MARGIN_SECONDS ? 0 : overlap;
   const drains = {
     advisory: drainOverlap(
       input.scenarioQuiesceTimeoutSeconds,
       input.workerTerminationGraceSeconds,
-      input.relays + categoryHost,
+      input.relays + dispatchers.steady + categoryHost,
     ),
     bootstrap: drainOverlap(
       input.bootstrapQuiesceTimeoutSeconds,
       input.workerTerminationGraceSeconds,
-      input.relays + categoryHost,
+      input.relays + dispatchers.steady + categoryHost,
     ),
   };
   const productionDrains = {
     bootstrap: drainOverlap(
       input.bootstrapQuiesceTimeoutSeconds,
       input.productionWorkerTerminationGraceSeconds,
-      input.productionRelays + productionCategoryHost,
+      input.productionRelays + productionDispatchers.steady + productionCategoryHost,
     ),
   };
   const workerStarts = input.nativeCategoryHost
@@ -352,7 +467,7 @@ export function enforceStagingConnectionEnvelope(input) {
   const productionWorkerStarts = input.productionNativeCategoryHost
     ? 0
     : input.productionWorkerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax;
-  const baseline = input.pooled + input.relays + input.waiters + categoryHost;
+  const baseline = input.pooled + input.relays + input.waiters + dispatchers.steady + categoryHost;
   const seed = 26; // The seed regression pins 25 query URLs and a separate direct lock pool at max 1.
   // Each API process holds up to the lock pool cap; a rolling deploy runs two API generations.
   const locks = {
@@ -369,7 +484,7 @@ export function enforceStagingConnectionEnvelope(input) {
   };
   const nonLockPhases = {
     steady: baseline,
-    rolling: input.pooled + 2 * input.relays + 2 * input.waiters + categoryHost + workerStarts,
+    rolling: input.pooled + 2 * input.relays + 2 * input.waiters + dispatchers.rolling + categoryHost + workerStarts,
     representative: baseline + seed + workerStarts,
     advisory: input.pooled + input.waiters + bootstrap + drains.advisory,
     bootstrap: input.pooled + input.waiters + bootstrap + drains.bootstrap,
@@ -382,11 +497,17 @@ export function enforceStagingConnectionEnvelope(input) {
     ]),
   );
   const nonLockProductionPhases = {
-    steady: input.productionPooled + input.productionRelays + input.productionWaiters + productionCategoryHost,
+    steady:
+      input.productionPooled +
+      input.productionRelays +
+      input.productionWaiters +
+      productionDispatchers.steady +
+      productionCategoryHost,
     rolling:
       input.productionPooled +
       2 * input.productionRelays +
       2 * input.productionWaiters +
+      productionDispatchers.rolling +
       productionCategoryHost +
       productionWorkerStarts,
     bootstrap: input.productionPooled + input.productionWaiters + bootstrap + productionDrains.bootstrap,
@@ -411,7 +532,7 @@ export function enforceStagingConnectionEnvelope(input) {
     Object.values(phases).some((total) => total > input.limit)
   ) {
     throw new Error(
-      `Staging direct backend envelope exceeds its tier trigger or hard budget: ${JSON.stringify({ nonLock: nonLockPhases, locks: { steady: locks.steady, rolling: locks.rolling }, total: phases })} / trigger ${input.trigger}, ${allowance ? `allowance ${allowance.name} (locks ${allowance.maxLockBackends}, rolling ${allowance.maxRollingTotal})` : "no allowance"}, limit ${input.limit}.`,
+      `Staging direct backend envelope exceeds its tier trigger or hard budget: ${JSON.stringify({ nonLock: nonLockPhases, locks: { steady: locks.steady, rolling: locks.rolling }, total: phases })} / trigger ${input.trigger}, ${allowance ? `allowance ${allowance.name} (locks ${allowance.maxLockBackends}, rolling ${allowance.maxRollingTotal})` : "no allowance"}, limit ${input.limit}. ${ENVELOPE_DECISION}`,
     );
   }
   if (
@@ -419,7 +540,7 @@ export function enforceStagingConnectionEnvelope(input) {
     Object.values(productionPhases).some((total) => total > input.productionLimit)
   ) {
     throw new Error(
-      `Production direct backend envelope exceeds its tier trigger or hard budget: ${JSON.stringify({ nonLock: nonLockProductionPhases, total: productionPhases })} / trigger ${input.productionTrigger}, no allowance, limit ${input.productionLimit}.`,
+      `Production direct backend envelope exceeds its tier trigger or hard budget: ${JSON.stringify({ nonLock: nonLockProductionPhases, total: productionPhases })} / trigger ${input.productionTrigger}, no allowance, limit ${input.productionLimit}. ${ENVELOPE_DECISION}`,
     );
   }
   const headroom = (totals, limit) =>
@@ -428,6 +549,8 @@ export function enforceStagingConnectionEnvelope(input) {
   return {
     pooled: input.pooled,
     relays: input.relays,
+    relayListenerContexts: input.relayListenerContexts,
+    dispatchers,
     waiters: input.waiters,
     directUrls: input.directUrls,
     bootstrap,
@@ -447,6 +570,9 @@ export function enforceStagingConnectionEnvelope(input) {
     headroom: headroom(phases, input.limit),
     rollingTriggerHeadroom: input.trigger - nonLockPhases.rolling,
     productionLocks,
+    productionRelays: input.productionRelays,
+    productionRelayListenerContexts: input.productionRelayListenerContexts,
+    productionDispatchers,
     nonLockProductionPhases,
     productionPhases,
     productionHeadroom: headroom(productionPhases, input.productionLimit),
