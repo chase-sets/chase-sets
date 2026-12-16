@@ -316,6 +316,20 @@ A **Channel Provider Descriptor** declares one provider's identity, setup requir
 
 A **Channel Sync Run** is the execution record for one Channel Sync attempt.
 
+## Connector-Readback Run
+
+A **Connector-Readback Run** is a Channel Sync Run composed by the seller's
+paired extension from its own prior Staged read instead of a Snapshot Basis. The
+extension binds it on the server, through the connector report route, after the
+prior read and before its first provider write. The server rebuilds the run from
+its own claimed operations and the seller's current links, recomputes the batch
+digest, and records the upload attempt at binding, so a lost response settles
+from `awaiting-verification`. The run id is deterministic from the batch digest;
+an identical replay returns the same run and any other binding for the
+reservation is refused. It settles only as itself and only as an unknown Staged
+outcome: a Staged observation is never a publication result, and it never feeds
+the applied membership that snapshot reconciliation reads.
+
 ## Channel Sync Error
 
 A **Channel Sync Error** is the actionable failure captured during Channel Sync.

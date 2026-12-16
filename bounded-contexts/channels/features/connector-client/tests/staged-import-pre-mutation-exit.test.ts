@@ -111,6 +111,16 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
     expect(h.f.starts).toEqual([60000, 120000]);
   });
 
+  it("refuses a bind that no longer fits before posting it, and every write stays refused", async () => {
+    const h = await handle(["read", "mutation"]);
+    await h.send(0);
+    h.f.advance(590_000);
+    await expect(h.bind()).rejects.toThrow("staged-import-bind-unfit");
+    expect(h.f.binds).toEqual([]);
+    expect(h.guard.boundRunId()).toBeNull();
+    await expect(h.send(1)).rejects.toThrow("staged-import-authority-refused");
+  });
+
   it("does not record an intent or consume a hop timeout while the shared slot is pending or refused", async () => {
     const h = await handle(["mutation"]);
     await h.bind();
