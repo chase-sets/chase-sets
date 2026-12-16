@@ -7,13 +7,14 @@ import { EbaySetupError } from "../domain/setup-material";
 import { readSetupLists } from "../api/setup-listing";
 import { choice, setupRead } from "./setup-fixtures";
 
-function harness() {
+function harness(permissions = ["channels.view", "channels.manage"]) {
   const services = createChannelsServicesForTest();
   const load = vi.spyOn(services.ebaySellerSetup!, "load");
   const select = vi.spyOn(services.ebaySellerSetup!, "select");
+  const listingMatches = vi.spyOn(services.ebaySellerSetup!, "listingMatches");
   const app = new Hono<ChannelsApiEnv>();
   app.use("*", async (c, next) => {
-    c.set("actor", { accountId: "acc_owner", permissions: ["channels.view", "channels.manage"] });
+    c.set("actor", { accountId: "acc_owner", permissions });
     c.set("context", testContext);
     await next();
   });
@@ -25,8 +26,54 @@ function harness() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  return { app, path, post, load, select };
+  return { app, path, post, load, select, listingMatches };
 }
+
+describe("eBay existing offer routes", () => {
+  const path = "/ebay/connections/synthetic-connection/listing-matches";
+  const post = {
+    method: "POST",
+    body: JSON.stringify({ intent: "scan" }),
+    headers: { "content-type": "application/json" },
+  };
+  it("requires management access before reading or linking offers", async () => {
+    const test = harness(["channels.view"]);
+    expect((await test.app.request(path)).status).toBe(403);
+    expect((await test.app.request(path, post)).status).toBe(403);
+    expect(test.listingMatches).not.toHaveBeenCalled();
+  });
+  it("binds the authenticated account and distinguishes preview from a committed response", async () => {
+    const test = harness();
+    const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
+    const summary = { summary: true, needsAccess: false, linked: 0, held: true };
+    const screen = {
+      found: 0,
+      needsAccess: false,
+      linked: 0,
+      pending: 0,
+      needsReview: 0,
+      untouched: 0,
+      rows: [],
+      priceChanges: 0,
+      quantityChanges: 0,
+      unknown: 0,
+      proof: "a".repeat(64),
+      held: false,
+      canReview: false,
+    };
+    test.listingMatches.mockResolvedValueOnce(summary).mockResolvedValue(screen);
+    expect(await (await test.app.request(path)).json()).toEqual(summary);
+    expect(test.listingMatches).toHaveBeenCalledExactlyOnceWith(target);
+    const response = await test.app.request(path, post);
+    expect(await response.json()).toEqual(screen);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(test.listingMatches).toHaveBeenLastCalledWith(target, { value: { intent: "scan" }, context: testContext });
+    test.listingMatches.mockRejectedValue(new Error("private observation"));
+    const refused = await test.app.request(path, post);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: { code: "unavailable" } });
+  });
+});
 
 describe("ebay-sandbox-setup-route", () => {
   it("loads seller setup for the authenticated account and requested connection", async () => {

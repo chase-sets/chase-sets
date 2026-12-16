@@ -358,15 +358,11 @@ function assertPlanningDecisionRouting(text) {
   );
 }
 
-function assertProductCapacityFloor(text) {
+function assertPriorityAndNonPreemption(text) {
   expect(text).toContain(
     "Todd decides which product outcome or pilot is the current priority, and whether accepted product scope is added or dropped.",
   );
-  expect(text).toContain("Whenever ready, runnable `kind:product` work exists, at least two delivery lanes run on it.");
-  expect(text).toContain(
-    "If fewer than two product issues are ready, planning lanes that make product issues ready take precedence over new infrastructure probes",
-  );
-  expect(text).toContain("Controller, platform and test-infrastructure work use the remaining capacity.");
+  expect(text).toContain("Do not interrupt running work to start another task.");
   expect(text).toContain("Heavy-slot admission order is unchanged; nothing preempts a live heavy owner.");
 }
 
@@ -481,24 +477,19 @@ describe("delivery decision routing contract", () => {
   });
 });
 
-describe("product capacity floor contract", () => {
-  it("reserves two lanes for ready, runnable product work and prefers product planning below two ready issues", () => {
-    assertProductCapacityFloor(backlogModel);
+describe("product priority and running work", () => {
+  it("keeps scope decisions with Todd and protects running work", () => {
+    assertPriorityAndNonPreemption(backlogModel);
   });
 
   it.each([
     {
-      name: "drops the runnable qualifier",
-      from: "Whenever ready, runnable `kind:product` work exists, at least two delivery lanes run on it.",
-      to: "While ready product work exists, at least two delivery lanes serve it.",
+      name: "permits interrupting a running task",
+      from: "Do not interrupt running work to start another task.",
+      to: "Interrupt running work to start another task.",
     },
     {
-      name: "drops the fewer-than-two planning fallback",
-      from: "If fewer than two product issues are ready, planning lanes that make product issues ready take precedence over new infrastructure probes",
-      to: "New infrastructure probes may start",
-    },
-    {
-      name: "lets the floor preempt a live heavy owner",
+      name: "allows preempting a live heavy owner",
       from: "Heavy-slot admission order is unchanged; nothing preempts a live heavy owner.",
       to: "Product lanes may preempt a live heavy owner.",
     },
@@ -511,14 +502,10 @@ describe("product capacity floor contract", () => {
     const mutant = backlogModel.replace(from, to);
 
     expect(mutant).not.toBe(backlogModel);
-    expect(() => assertProductCapacityFloor(mutant)).toThrow();
+    expect(() => assertPriorityAndNonPreemption(mutant)).toThrow();
   });
 });
 
-// #4388 ruling 5845981597 (#8205): hosted CI is the proof for every product
-// attempt, an attempt counts only with a hosted or exact-head review verdict,
-// diagnostics never block product issues, and serial blocking backfills the
-// product floor from the next committed outcomes.
 const issueStandard = readProse(".agents/skills/planning/references/issue-standard.md");
 
 function assertHostedAttemptProof(text) {
@@ -548,21 +535,10 @@ function assertIssueStandardVelocity(text) {
   );
 }
 
-function assertFloorBackfill(text) {
-  expect(text).toContain(
-    "When the current priority outcome has fewer ready product issues than the floor (for example because it is a serial chain), the remaining product lanes take ready `kind:product` issues from the next committed outcomes in marker order",
-  );
-  expect(text).toContain("That backfill is not a priority change and needs no question.");
-  expect(text).toContain(
-    "The current priority keeps first claim on each lane that frees, and backfill never preempts a running lane.",
-  );
-}
-
-describe("hosted attempt proof and floor backfill contract", () => {
-  it("pins hosted proof, attempt counting, diagnostic blocking and backfill", () => {
+describe("hosted attempt proof", () => {
+  it("pins hosted proof, attempt counting and diagnostic blocking", () => {
     assertHostedAttemptProof(instruction);
     assertIssueStandardVelocity(issueStandard);
-    assertFloorBackfill(backlogModel);
   });
 
   it.each([
@@ -659,34 +635,6 @@ describe("hosted attempt proof and floor backfill contract", () => {
 
     expect(mutant).not.toBe(issueStandard);
     expect(() => assertIssueStandardVelocity(mutant)).toThrow();
-  });
-
-  it.each([
-    {
-      name: "re-narrows backfill to serial blocking",
-      from: "When the current priority outcome has fewer ready product issues than the floor (for example because it is a serial chain),",
-      to: "When the current priority outcome is serially blocked and has fewer ready product issues than the floor,",
-    },
-    {
-      name: "drops the backfill",
-      from: "the remaining product lanes take ready `kind:product` issues from the next committed outcomes in marker order",
-      to: "the remaining lanes wait",
-    },
-    {
-      name: "makes backfill a priority question",
-      from: "That backfill is not a priority change and needs no question.",
-      to: "That backfill needs a Todd priority question.",
-    },
-    {
-      name: "lets backfill preempt",
-      from: "and backfill never preempts a running lane.",
-      to: "and backfill may preempt a running lane.",
-    },
-  ])("rejects a backlog-model mutant that $name", ({ from, to }) => {
-    const mutant = backlogModel.replace(from, to);
-
-    expect(mutant).not.toBe(backlogModel);
-    expect(() => assertFloorBackfill(mutant)).toThrow();
   });
 });
 

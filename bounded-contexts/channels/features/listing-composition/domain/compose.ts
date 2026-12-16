@@ -23,6 +23,10 @@ export function composeChannelListingPublication(
   input: ChannelListingCompositionInput,
   listingIdDigest?: ChannelListingIdDigest,
 ): ChannelListingCompositionResult {
+  // A discovery hold must not turn into an automatic withdrawal of a live listing.
+  if (input.connection.providerKey === "ebay" && input.connection.publicationScopeState.kind === "stale") {
+    return { kind: "blocked", reasons: ["provider-scope-not-current"] };
+  }
   const configurationReasons = collectConfigurationReasons(input);
   if (configurationReasons.length > 0) return { kind: "blocked", reasons: configurationReasons };
   if (input.listing.kind !== "present" || input.settings.kind !== "configured" || input.profile.kind !== "registered") {

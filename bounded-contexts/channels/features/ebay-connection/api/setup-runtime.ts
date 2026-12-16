@@ -24,6 +24,8 @@ import {
 import { readSetupSelection, resolveEbaySetupPolicy } from "../read-model/setup-selection";
 import { readSetupLists, type SetupRead } from "./setup-listing";
 import type { EbayConnectionServices } from "./runtime";
+import { createEbayListingMatches } from "./listing-matches";
+import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
 
 export function createEbaySellerSetupRuntime(deps: {
   db: PgTransactionalPool;
@@ -32,12 +34,14 @@ export function createEbaySellerSetupRuntime(deps: {
   storageLocationAuthority: ChannelStorageLocationAuthorityResolver;
   connectionEpochs?: ConnectionEpochs;
   read?: SetupRead;
+  resolveBuffer?: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
   now?: () => Date;
 }) {
   const epochs = deps.connectionEpochs ?? createConnectionEpochs(deps.db);
   const now = deps.now ?? (() => new Date());
   type Target = { accountId: string; connectionId: string };
   return {
+    listingMatches: createEbayListingMatches(deps),
     async load(target: Target) {
       return deps.ebayConnection.withSellerSetupCredential(target, async (db, _envelope, material) => {
         const store = createPostgresEventStore({
