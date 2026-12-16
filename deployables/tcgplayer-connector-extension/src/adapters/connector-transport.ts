@@ -42,7 +42,7 @@ export function connectorTransport(
     if ((!allowed.has(url.origin) && !optional) || url.username || url.password || !redirect)
       throw new Error("connector-transport-origin-refused");
     // The caller's own last check (a claim's deadline), after the permission wait, directly before fetch.
-    if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+    if (options?.beforeSend && !(await options.beforeSend())) throw new Error("connector-transport-request-expired");
     return fetch(request);
   };
 }

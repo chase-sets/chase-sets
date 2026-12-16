@@ -85,7 +85,7 @@ async function fixture(
       permissionChecks += 1;
       f.setNow(f.now() + checking);
       monotonic += checking;
-      if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+      if (options?.beforeSend && !(await options.beforeSend())) throw new Error("connector-transport-request-expired");
       sentAt.push(f.now());
       // The provider answers at once; the wall clock may be corrected meanwhile.
       f.setNow(f.now() + providerWallMs);
@@ -471,7 +471,7 @@ describe("product reads", () => {
     // The transport's browser permission check takes 2 s, leaving less than the margin when it sends.
     const request = async (sent: Request, options?: ConnectorRequestOptions) => {
       clock += 2_000;
-      if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+      if (options?.beforeSend && !(await options.beforeSend())) throw new Error("connector-transport-request-expired");
       return network(sent);
     };
     const read = await readSkus(claim(work), { send: via(request), permitted, now: () => clock, retryNow });

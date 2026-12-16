@@ -188,7 +188,8 @@ describe("one TCGplayer budget per browser connection", () => {
       // The first request's transport takes 9 s (its permission check), then asks beforeSend and fetches.
       request: async (_req, options) => {
         if (!sent.length) f.advance(9_000);
-        if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+        if (options?.beforeSend && !(await options.beforeSend()))
+          throw new Error("connector-transport-request-expired");
         sent.push(f.now());
         return new Response();
       },
@@ -218,7 +219,8 @@ describe("one TCGplayer budget per browser connection", () => {
       // Its permission check takes 9 s; then it fetches, and the response is slow to come back.
       request: async (_req, options) => {
         f.advance(9_000);
-        if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+        if (options?.beforeSend && !(await options.beforeSend()))
+          throw new Error("connector-transport-request-expired");
         sent.push(f.now());
         handedOver.resolve();
         await outstanding.promise;
@@ -246,6 +248,126 @@ describe("one TCGplayer budget per browser connection", () => {
     await firstRead;
     expect(sent[1]! - sent[0]!).toBeGreaterThanOrEqual(10_000);
   });
+
+  it("never lets a worker send once a clock rollback healed its reservation away and another took the slot", async () => {
+    const f = fixture();
+    const sent: Record<string, number> = {};
+    const checking = barrier();
+    const permitted = barrier();
+    const first = createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      // Paused at its permission check, then asks beforeSend and fetches.
+      request: async (_req, options) => {
+        checking.resolve();
+        await permitted.promise;
+        if (options?.beforeSend && !(await options.beforeSend()))
+          throw new Error("connector-transport-request-expired");
+        sent.first = f.now();
+        return new Response();
+      },
+    });
+    const firstRead = first.run("a", "skus", "product", signal, (send) =>
+      send(new Request("https://mp-search-api.tcgplayer.com/")),
+    );
+    await checking.promise;
+    // The clock steps back two minutes; another worker's read heals the reservation short and saves it.
+    f.advance(-120_000);
+    expect(await f.restart().ready("a", ["detail"])).toBe(true);
+    f.advance(120_000);
+    // Once the clock is restored, the healed reservation has lapsed and another worker takes the slot.
+    await createProviderBudget({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      request: async () => {
+        sent.second = f.now();
+        return new Response();
+      },
+    }).run("a", "orders", "detail", signal, (send) => send(new Request("https://order-management-api.tcgplayer.com/")));
+    permitted.resolve();
+    await expect(firstRead).rejects.toThrow("connector-transport-request-expired");
+    expect(Object.keys(sent)).toEqual(["second"]);
+  });
+
+  it.each([
+    ["a wrong-origin refusal", "https://store.tcgplayer.com/", null, "provider-origin-refused"],
+    ["a failed guard", "https://mp-search-api.tcgplayer.com/", "guard refused", "guard refused"],
+  ] as const)(
+    "never lets %s by a superseded worker release the reservation another worker holds",
+    async (_, url, guardError, refusal) => {
+      const f = fixture();
+      const sent: Record<string, number> = {};
+      const guarding = barrier();
+      const guarded = barrier();
+      const checking = barrier();
+      const permitted = barrier();
+      const transport = (name: string) => async () => {
+        sent[name] = f.now();
+        return new Response();
+      };
+      // The first worker's guard is slow; then its guard or its read's origin is refused.
+      const first = createProviderBudget({
+        indexedDB: f.indexedDB,
+        now: f.now,
+        wait: f.wait,
+        request: transport("first"),
+      });
+      const firstRead = first.run(
+        "a",
+        "skus",
+        "product",
+        signal,
+        (send) => send(new Request(url)),
+        async () => {
+          guarding.resolve();
+          await guarded.promise;
+          if (guardError) throw new Error(guardError);
+        },
+      );
+      await guarding.promise;
+      // A rollback heals its reservation away; restored, another worker reserves at the same instant,
+      // so both reservations carry the same deadline.
+      f.advance(-120_000);
+      await f.restart().ready("a", ["detail"]);
+      f.advance(120_000);
+      const second = createProviderBudget({
+        indexedDB: f.indexedDB,
+        now: f.now,
+        wait: f.wait,
+        request: async (_req, options) => {
+          checking.resolve();
+          await permitted.promise;
+          if (options?.beforeSend && !(await options.beforeSend()))
+            throw new Error("connector-transport-request-expired");
+          sent.second = f.now();
+          return new Response();
+        },
+      });
+      const secondRead = second.run("a", "orders", "detail", signal, (send) =>
+        send(new Request("https://order-management-api.tcgplayer.com/")),
+      );
+      await checking.promise;
+      guarded.resolve();
+      await expect(firstRead).rejects.toThrow(refusal);
+      // The second worker's reservation survives the first worker's refusal.
+      const stored = await changeProviderBudget(f.indexedDB, "a", (row) => ({ result: row as { inFlight?: unknown } }));
+      expect(stored.inFlight).toMatchObject({ until: f.now() + 60_000 });
+      permitted.resolve();
+      await secondRead;
+      await createProviderBudget({
+        indexedDB: f.indexedDB,
+        now: f.now,
+        wait: f.wait,
+        request: transport("third"),
+      }).run("a", "orders", "detail", signal, (send) =>
+        send(new Request("https://order-management-api.tcgplayer.com/")),
+      );
+      expect(sent.first).toBeUndefined();
+      expect(sent.third! - sent.second!).toBeGreaterThanOrEqual(10_000);
+    },
+  );
 
   it("reserves the request with its slot, so another worker cannot send during a slow guard", async () => {
     const f = fixture();
@@ -336,7 +458,8 @@ describe("one TCGplayer budget per browser connection", () => {
       wait: f.wait,
       request: async (_req, options) => {
         cancel.abort();
-        if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+        if (options?.beforeSend && !(await options.beforeSend()))
+          throw new Error("connector-transport-request-expired");
         return network();
       },
     });
@@ -359,7 +482,8 @@ describe("one TCGplayer budget per browser connection", () => {
       // The transport's permission check outlasts the debit other workers honour.
       request: async (_req, options) => {
         f.advance(60_000);
-        if (options?.beforeSend && !options.beforeSend()) throw new Error("connector-transport-request-expired");
+        if (options?.beforeSend && !(await options.beforeSend()))
+          throw new Error("connector-transport-request-expired");
         return network();
       },
     });

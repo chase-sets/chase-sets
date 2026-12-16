@@ -49,11 +49,13 @@ type Timing = {
   retry: Partial<Record<Endpoint, Cooldown & { failures: number }>>;
   limited?: Partial<Record<Origin, Cooldown>>;
   /**
-   * Until when a request handed to the transport may still be sent. Every worker holds its next
-   * slot until the request is spaced, so a restart while one is outstanding cannot send early.
+   * The request handed to the transport: until when it may still be sent, and whose it is. Every
+   * worker holds its next slot until the request is spaced, so a restart while one is outstanding
+   * cannot send early, and only the worker holding `token` may send or release it.
    */
-  inFlight?: number;
+  inFlight?: InFlight;
 };
+type InFlight = { until: number; token: string };
 type Job = {
   lane: Lane;
   endpoint: Endpoint;
@@ -95,16 +97,21 @@ function timing(raw: unknown, now: number): Timing {
     !Number.isSafeInteger(state.next) ||
     !state.served ||
     !state.retry ||
-    (state.inFlight !== undefined && !Number.isSafeInteger(state.inFlight)) ||
+    (state.inFlight !== undefined &&
+      (typeof state.inFlight !== "object" ||
+        state.inFlight === null ||
+        !Number.isSafeInteger(state.inFlight.until) ||
+        typeof state.inFlight.token !== "string")) ||
     !Object.values(state.served).every(Number.isSafeInteger) ||
     !Object.values(state.retry).every(({ failures }) => Number.isSafeInteger(failures))
   )
     throw new Error("provider-budget-unavailable");
   if (state.inFlight !== undefined) {
-    // A rollback must not wedge it either. Once it lapses, its request may have left at the end.
-    state.inFlight = Math.min(state.inFlight, now + maxInFlight);
-    if (state.inFlight <= now) {
-      state.next = Math.max(state.next, state.inFlight + interval);
+    // A rollback must not wedge it either: shorten it, but keep whose it is. Once it lapses, its
+    // request may have left at the end, and its holder may no longer send.
+    state.inFlight.until = Math.min(state.inFlight.until, now + maxInFlight);
+    if (state.inFlight.until <= now) {
+      state.next = Math.max(state.next, state.inFlight.until + interval);
       delete state.inFlight;
     }
   }
@@ -165,6 +172,7 @@ export function createProviderBudget(ports: Ports) {
   async function dispatch(id: string, jobs: Job[]) {
     while (jobs.length) {
       type Slot = { job: Job; delay: number; refused: boolean; until: number | undefined };
+      const token = crypto.randomUUID();
       const { job, delay, refused, until } = await change<Slot>(id, (state, now) => {
         const ready = jobs.filter((j) => !j.signal.aborted && available(state, j.endpoint, now));
         const job =
@@ -176,7 +184,7 @@ export function createProviderBudget(ports: Ports) {
         const delay = Math.max(
           0,
           state.next - now,
-          state.inFlight === undefined ? 0 : Math.min(state.inFlight - now, inFlightPoll),
+          state.inFlight === undefined ? 0 : Math.min(state.inFlight.until - now, inFlightPoll),
         );
         const refused = !ready.length;
         if (refused || delay) return { result: { job, delay, refused, until: undefined } };
@@ -184,17 +192,20 @@ export function createProviderBudget(ports: Ports) {
         state.served[job.lane] = now;
         // Reserve the request with its slot, before any guard runs, so no other worker (one
         // restarted meanwhile) can take a slot until this one is sent, given up or lapsed.
-        state.inFlight = now + maxInFlight;
-        return { result: { job, delay, refused, until: state.inFlight }, next: state };
+        state.inFlight = { until: now + maxInFlight, token };
+        return { result: { job, delay, refused, until: state.inFlight.until }, next: state };
       });
+      // Whether the stored reservation is still this worker's: a rollback may have healed it
+      // away, or another worker may hold the slot now. Its deadline alone proves nothing.
+      const holds = () => change(id, (state) => ({ result: state.inFlight?.token === token }));
       // A reservation this worker still holds; released at once when no request will follow.
-      let reserved = until;
+      let reserved = until !== undefined;
       const release = async () => {
         const mine = reserved;
-        reserved = undefined;
-        if (mine !== undefined)
+        reserved = false;
+        if (mine)
           await change(id, (state) => {
-            if (state.inFlight === mine) delete state.inFlight;
+            if (state.inFlight?.token === token) delete state.inFlight;
             return { result: undefined, next: state };
           });
       };
@@ -211,7 +222,7 @@ export function createProviderBudget(ports: Ports) {
         try {
           job.signal.throwIfAborted();
           await job.prepare?.();
-          // Nothing awaits between here and the send: cancellation and lapse are final now.
+          // The send checks cancellation, lapse and ownership again, last in the transport's beforeSend.
           job.signal.throwIfAborted();
           if (ports.now() >= until) throw new Error("provider-reservation-expired");
         } catch (error) {
@@ -242,15 +253,18 @@ export function createProviderBudget(ports: Ports) {
               wrongOrigin = true;
               throw new Error("provider-origin-refused");
             }
-            if (ports.now() >= until) throw new Error("provider-reservation-expired");
+            if (ports.now() >= until || !(await holds())) throw new Error("provider-reservation-expired");
+            job.signal.throwIfAborted();
             dispatched = ports.now();
+            // Cancelled, past its reservation, or no longer holding it (other workers may send then): never send.
+            const sendable = () => !job.signal.aborted && ports.now() < until;
             return normalize(
               await ports.request(req, {
                 ...options,
-                beforeSend: () => {
-                  // Cancelled, or past its reservation (other workers may send then): never send.
-                  if (job.signal.aborted || ports.now() >= until) return false;
-                  if (options?.beforeSend && !options.beforeSend()) return false;
+                beforeSend: async () => {
+                  if (!sendable() || !(await holds()) || !sendable()) return false;
+                  // The caller's own check comes last, directly before fetch.
+                  if (options?.beforeSend && !(await options.beforeSend())) return false;
                   dispatched = ports.now();
                   return true;
                 },
@@ -261,11 +275,11 @@ export function createProviderBudget(ports: Ports) {
           failed = value instanceof Response && !value.ok && value.status !== 404;
         } finally {
           granted = false;
-          reserved = undefined;
+          reserved = false;
           await change(id, (state, now) => {
             // The slot was debited when it was granted, but the guard and the transport's own checks
             // (permission) can delay the fetch: space the next slot from when it was actually sent.
-            const mine = state.inFlight === until;
+            const mine = state.inFlight?.token === token;
             const spaced = mine || (dispatched !== undefined && state.next < dispatched + interval);
             if (mine) delete state.inFlight;
             if (dispatched !== undefined) state.next = Math.max(state.next, dispatched + interval);
@@ -320,7 +334,8 @@ export function createProviderBudget(ports: Ports) {
                 if ((next.limited[origin]?.due ?? 0) < old.limited[origin]!.due)
                   next.limited[origin] = old.limited[origin];
             }
-            if (old.inFlight !== undefined) next.inFlight = Math.max(next.inFlight ?? 0, old.inFlight);
+            if (old.inFlight && (!next.inFlight || next.inFlight.until < old.inFlight.until))
+              next.inFlight = old.inFlight;
             for (const lane of Object.keys(old.served) as Lane[])
               next.served[lane] = Math.max(next.served[lane] ?? 0, old.served[lane]!);
             for (const endpoint of Object.keys(old.retry) as Endpoint[])

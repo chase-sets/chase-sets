@@ -5,9 +5,10 @@ import type { CoordinatorInput, CoordinatorResult } from "./operation-coordinato
 /**
  * What a caller may ask of the transport for one request. `beforeSend` is asked after the
  * transport's own checks and waits (such as the browser permission check), directly before the
- * request leaves; false refuses the request.
+ * request leaves; false refuses the request. The transport awaits it and then fetches at once, so an
+ * asynchronous answer (the budget confirming it still holds its slot) is as final as a synchronous one.
  */
-export type ConnectorRequestOptions = Readonly<{ beforeSend?: () => boolean }>;
+export type ConnectorRequestOptions = Readonly<{ beforeSend?: () => boolean | Promise<boolean> }>;
 
 export type ConnectorCommand = Readonly<{ type: "start-pairing" | "pause" | "resume" | "unpair" | "status" }>;
 export type ConnectorStatus = Readonly<{
