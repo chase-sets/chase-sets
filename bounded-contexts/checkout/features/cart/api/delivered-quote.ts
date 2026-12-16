@@ -1,6 +1,9 @@
-import { createOrderingRequestApiClient, type CheckoutFulfillmentPreview } from "@chase-sets/ordering/server";
-import { createPaymentsRequestApiClient } from "@chase-sets/payments/server";
 import { centsToMoneyAmount, moneyToCents } from "@chase-sets/primitives/money";
+import {
+  previewCartFeesThroughPayments,
+  previewCartFulfillmentThroughOrdering,
+  type CheckoutFulfillmentPreview,
+} from "../../../support/request-support/checkout-confirmation";
 import { checkoutDeliveryServiceabilityIssue } from "../../sessions/domain/delivery-serviceability";
 import type { CheckoutShippingAddress } from "../../sessions/domain/domain";
 import {
@@ -156,7 +159,7 @@ function matchesCart(
 
 async function previewFees(request: Request, amount: string, fetch: typeof globalThis.fetch) {
   try {
-    const status = await createPaymentsRequestApiClient(request, { fetch }).previewCheckoutStatus({
+    const status = await previewCartFeesThroughPayments(request, fetch, {
       amount,
       currencyCode: "usd",
       requestedBalanceCreditAmount: basis.requestedBalanceCreditAmount,
@@ -217,7 +220,7 @@ async function quoteAllocation(
   const lines = applyCartReadinessToLines(cartLines, snapshot);
   let preview: CheckoutFulfillmentPreview;
   try {
-    preview = await createOrderingRequestApiClient(request, { fetch }).previewCheckoutFulfillment({
+    preview = await previewCartFulfillmentThroughOrdering(request, fetch, {
       checkoutSessionId: `cart-preview:${snapshot.snapshotId}`,
       sourceType: "cart-checkout",
       shippingOption: basis.shippingOption,
