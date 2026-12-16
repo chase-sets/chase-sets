@@ -453,6 +453,8 @@ it.skipIf(!config)(
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
         expect(await checkpoint(native)).toMatchObject({ owner: "standing-incumbent" });
         await append("acc_buyer", "enabled");
+        // Drop the incumbent's hints so the next set holds only the native pass's.
+        await drainWakes();
         note("b-native", await probe({}));
         expect(await checkpoint(native)).toMatchObject({ owner: "standing-native" });
         const bNative = await drainWakes();
@@ -470,6 +472,7 @@ it.skipIf(!config)(
         expect((await ledger(native)).at(-1)).toMatchObject({ global_position: String(at), status: "transient" });
         note("c-incumbent", String((await ts(native, control, "standing-incumbent")).processed));
         note("c-resume", await probe({}));
+        // The native resume applies nothing here, so these hints are the incumbent's.
         const cNative = await drainWakes();
         await ts();
         expect(await drainWakes()).toEqual(cNative);
