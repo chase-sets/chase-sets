@@ -13,6 +13,9 @@ pub trait Projection {
     const REPLAY: Replay;
     /// How `recover_fenced` resets this group; None: it does not recover it.
     const RESET: Option<crate::recovery::Reset> = None;
+    /// The incumbent's `streamPrefixes`: when set, a page reads only events on
+    /// streams with one of these prefixes, as the incumbent's page read does.
+    const STREAM_PREFIXES: &'static [&'static str] = &[];
     fn apply(
         &self,
         handler: &mut Handler<'_>,
