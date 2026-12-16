@@ -4423,8 +4423,23 @@ describe("DigitalOcean platform configuration", () => {
     expect(stagingUrlExport).toContain("--database-environment staging");
     expect(stagingUrlExport).toContain("--query-connection-mode pooled");
     expect(productionUrlExport).toContain("--database-environment production");
-    expect(productionUrlExport).toContain("--query-connection-mode pooled");
-    expect(productionUrlExport).not.toContain("--query-connection-mode direct");
+    // Production pools every context only in the proof and public profiles; landing provisions pools for its
+    // active contexts alone, so it must keep direct query URLs and every other profile must export pooled.
+    const landingBranch = productionUrlExport.indexOf(
+      'if [ "${TF_VAR_production_runtime_profile:-landing}" = "landing" ]; then',
+    );
+    const otherBranch = productionUrlExport.search(/^\s*else\s*$/mu);
+    const branchEnd = productionUrlExport.search(/^\s*fi\s*$/mu);
+    expect(landingBranch).toBeGreaterThan(-1);
+    expect(otherBranch).toBeGreaterThan(landingBranch);
+    expect(branchEnd).toBeGreaterThan(otherBranch);
+    const landingExport = productionUrlExport.slice(landingBranch, otherBranch);
+    const pooledExport = productionUrlExport.slice(otherBranch, branchEnd);
+    expect(landingExport).toContain("--query-connection-mode direct");
+    expect(landingExport).not.toContain("--query-connection-mode pooled");
+    expect(pooledExport).toContain("--query-connection-mode pooled");
+    expect(pooledExport).not.toContain("--query-connection-mode direct");
+    expect(productionUrlExport.match(/--query-connection-mode /gu)).toHaveLength(2);
 
     const stagingSecret = platformProductionWorkflow.indexOf("- name: Apply staging Kubernetes runtime secrets");
     const stagingTrustIndex = platformProductionWorkflow.indexOf("- name: Reconcile staging managed Postgres CA trust");

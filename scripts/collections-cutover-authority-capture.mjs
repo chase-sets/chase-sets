@@ -761,6 +761,10 @@ function cliFlag(script, name) {
   return new RegExp(`${name}(?:=|[ \\t]+)("?)([^\\s"]+)\\1`).exec(script)?.[2];
 }
 
+function cliFlags(script, name) {
+  return [...script.matchAll(new RegExp(`${name}(?:=|[ \\t]+)("?)([^\\s"]+)\\1`, "g"))].map((match) => match[2]);
+}
+
 // A literal environment, the dispatch-default expression (one `env.` indirection allowed) or unresolved.
 function targetRule(value, job, workflow) {
   let text = typeof value === "string" ? value.trim() : "";
@@ -797,7 +801,12 @@ function pooledAcquisition(step, job, workflow) {
   const flagOrEnv = (flag, name) =>
     cliFlag(script, flag) ?? step.env?.[name] ?? job?.env?.[name] ?? workflow?.env?.[name];
   if (/platform-kubernetes-secret\.mjs/.test(script) && /--export-database-urls/.test(script)) {
-    const mode = modeOf(cliFlag(script, "--query-connection-mode"));
+    // A step may branch between invocations (production keeps the landing profile direct); it holds the pooled
+    // credential unless every invocation is direct.
+    const mode =
+      cliFlags(script, "--query-connection-mode")
+        .map(modeOf)
+        .find((candidate) => candidate !== "direct") ?? "direct";
     if (mode === "direct") return null;
     return {
       acquisition: "platform-kubernetes-secret",
