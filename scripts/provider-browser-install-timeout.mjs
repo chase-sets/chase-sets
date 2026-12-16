@@ -293,6 +293,7 @@ export function runInstaller({
         terminalOutcome: failure ?? "success",
       };
       if (nativeRefused) write(`provider-browser-install-native-refusal:${nativeRefusal}`);
+      if (trackPlaywrightProgress && failure === "refused") write(`playwright-e2e-refused phase=${playwrightPhase}`);
       write(timingRecordLine(record));
       resolve({
         status: failure ? 1 : status,
@@ -357,8 +358,8 @@ export function runInstaller({
       const observePlaywright = trackPlaywrightProgress && stream === child.stdout;
       let pending = "";
       stream.on("data", (chunk) => {
-        // The supervisor's failure IPC can arrive before the shell's stderr.
-        if (settled || (stopping && !(readNativeRefusal && failure === "refused"))) return;
+        // Failure IPC can precede the final output. Only collect fixed diagnostics during cleanup.
+        if (settled || (stopping && !(failure === "refused" && (readNativeRefusal || observePlaywright)))) return;
         // Only fixed classifications survive; raw provider output is neither
         // relayed nor accumulated without a bound.
         const text = pending + String(chunk);
@@ -370,19 +371,21 @@ export function runInstaller({
             if (line === "provider-boundary-setup-refused:native-package-install") nativeRefusal ??= "package-install";
           }
         }
+        if (observePlaywright) {
+          // Markers show entry, not completion or the cause of a stall.
+          for (const line of lines) {
+            if (line === "Installing dependencies..." && playwrightPhase === "unobserved")
+              playwrightPhase = "native-dependencies";
+            if (/^Downloading .{1,100} \(playwright (?:chromium|chromium-headless-shell|ffmpeg) v\d+\)/.test(line))
+              playwrightPhase = "browser-download";
+          }
+        }
         if (stopping) return;
         if (/checksum.*(fail|mismatch)|sha256.*mismatch/i.test(text)) failure = "checksum-failure";
         if (/cache.*restore.*fail/i.test(text)) failure = "cache-restore-failure";
         if (/partial.download|incomplete.download|download.*fail/i.test(text)) failure ??= "partial-download";
         if (/fallback.browser|executablePath.*\/usr\/bin/i.test(text)) failure = "refused";
         for (const line of lines) {
-          // Playwright's stdout markers show entry, not completion or the cause of a stall.
-          if (observePlaywright) {
-            if (line === "Installing dependencies..." && playwrightPhase === "unobserved")
-              playwrightPhase = "native-dependencies";
-            if (/^Downloading .{1,100} \(playwright (?:chromium|chromium-headless-shell|ffmpeg) v\d+\)/.test(line))
-              playwrightPhase = "browser-download";
-          }
           if (line === "provider-boundary-setup-stage:runner-identity") phase = "runner-identity";
           if (line === "provider-boundary-setup-stage:install-chromium") {
             phase = "browser-download";

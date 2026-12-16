@@ -80,11 +80,10 @@ function supervisedInstall({
   cancelSignal,
   removeCacheImpl = removeCache,
   policy,
-  cold = false,
+  cache = makeCache(),
 } = {}) {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-27T00:00:00Z"));
-  const cache = cold ? path.join(makeCache(), "cold") : makeCache();
   const children = [];
   const signalsAtSpawn = [];
   const spawnImpl = vi.fn(() => {
@@ -1875,6 +1874,31 @@ describe("E2E payload authority and retirement", () => {
 });
 
 describe("E2E bounded acquisition", () => {
+  it.each([true, false])(
+    "reports a warm-cache dependency refusal even when exit arrives first: %s",
+    async (exitFirst) => {
+      const cache = makeCache();
+      mkdirSync(path.join(cache, "chromium-1"));
+      writeFileSync(path.join(cache, "chromium-1", "chrome"), "payload");
+      const f = supervisedInstall({ policy: "e2e-acquisition", cache });
+      const child = f.children[0];
+      const exit = () => child.emit("message", { installerStatus: 1 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      if (exitFirst) exit();
+      child.stdout.write("Installing depen");
+      child.stdout.write(
+        "dencies...\nprivate-token\nFailed to install browsers\nError: Installation process exited with code: 100\n",
+      );
+      if (!exitFirst) exit();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await f.result).toMatchObject({ status: 1, reason: "refused", cache: "complete" });
+      expect(f.lines).toContain("playwright-e2e-refused phase=native-dependencies");
+      expect(f.lines.join("\n")).not.toMatch(/private-token|Installation process exited|Installing dependencies/);
+      expect(f.children).toHaveLength(1);
+      expect(f.delayImpl).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     ["no recognized marker", [], "unobserved", "unobserved"],
     ["native dependency entry", ["Installing depen", "dencies...\r\n"], "native-dependencies", "unobserved"],
@@ -1890,7 +1914,11 @@ describe("E2E bounded acquisition", () => {
     ],
   ])("records %s on a supervised cold timeout without relaying output", async (_case, chunks, phase, source) => {
     const remove = vi.fn();
-    const f = supervisedInstall({ policy: "e2e-acquisition", removeCacheImpl: remove, cold: true });
+    const f = supervisedInstall({
+      policy: "e2e-acquisition",
+      removeCacheImpl: remove,
+      cache: path.join(makeCache(), "cold"),
+    });
     expect(remove).not.toHaveBeenCalled();
     const child = f.children[0];
     child.stdout.write("prefix Installing dependencies...\nDownloading Chromium https://synthetic.invalid\n");
