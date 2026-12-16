@@ -349,7 +349,7 @@ const allocationWriter = {
     "../channel-allocation-projection/src/lib.rs": "c303310295b8ba15487a3f875c9cc9d01b931587b2db8fd038c2aab9faa7ae04",
   },
   consumers: {
-    "examples/channel_allocation_runner_parity.rs": "d7c051bb5849710b1d49a6e6ff44ad194f667d2e984ccd513ab154cb262090d2",
+    "examples/channel_allocation_runner_parity.rs": "ce7b257be0fa19e6f46532627a89f3b5ecffc8d8480a3ba9e41b7e331d697da9",
     "src/lib.rs": "0cedb927e1b71b0511be2bd355d092c7597b9fd6bfcc44928c7e56a111d7a5e7",
     "src/postgres.rs": "82f508ddd05ec9de98198e3a7623fc31ac2b7e3b15ab0c14e620dfbec89907e3",
   },
