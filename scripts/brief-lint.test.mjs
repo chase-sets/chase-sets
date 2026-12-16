@@ -3,12 +3,11 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BRIEF_MAX_BYTES, lintBrief, main, parseSupersedesSection } from "./brief-lint.mjs";
 import {
   ISSUE_READINESS_RULES,
   PROSPECTIVE_ISSUE_READINESS_RUN_SCHEMA_VERSION,
-  validateIssueReadinessReceipt,
   main as readinessMain,
 } from "./issue-readiness.mjs";
 
@@ -1085,21 +1084,22 @@ describe("product pre-registration preflight", () => {
       load: async (file) => files.get(file),
       logger: { log: (line) => lintLog.push(line), error: (line) => lintLog.push(line) },
     });
-    const requests = [];
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("preflight must be offline"));
     const stdout = [];
     const stderr = [];
-    const result = await readinessMain({
-      argv: ["--prospective-body", "brief.md", "--prospective-metadata", "metadata.json", ...checkerArgs],
-      env: {},
-      client: async (...args) => {
-        requests.push(args);
-        throw new Error("prospective preflight reached GitHub");
-      },
-      readTextFile: async (file) => files.get(file),
-      logger: { log: (line) => stdout.push(line), error: (line) => stderr.push(line) },
-      now: () => CHECKED_AT,
-    });
-    expect(requests).toEqual([]);
+    let result;
+    try {
+      result = await readinessMain({
+        argv: ["--prospective-body", "brief.md", "--prospective-metadata", "metadata.json", ...checkerArgs],
+        env: {},
+        readTextFile: async (file) => files.get(file),
+        logger: { log: (line) => stdout.push(line), error: (line) => stderr.push(line) },
+        now: () => CHECKED_AT,
+      });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
     let record = null;
     try {
       record = stdout.length === 1 ? JSON.parse(stdout[0]) : null;
@@ -1539,7 +1539,9 @@ describe("product pre-registration preflight", () => {
     expect(bypasses.find(([name]) => name === "exit-0-only acceptance")[2].readiness.exitCode).toBe(0);
 
     // A prospective record is not a receipt for an existing issue.
-    expect(validateIssueReadinessReceipt(readyRun.readiness.record)).toContain("schema-version");
+    expect(readyRun.readiness.record.claim).toBe("structural-only-prospective");
+    expect(readyRun.readiness.record.provenance.source).toBe("explicit-input");
+    expect(readyRun.readiness.record).not.toHaveProperty("receipt");
   });
 
   it("planning refuses incomplete prospective readiness proof", () => {
