@@ -67,8 +67,10 @@ pub async fn truncate_owned_tables(
 }
 
 mod lease;
+pub mod realtime;
 mod recovery;
 mod retry;
+pub mod row;
 pub(crate) mod source;
 pub(crate) mod target;
 pub use lease::{run_fenced, run_once};

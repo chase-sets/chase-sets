@@ -45,25 +45,22 @@ pub trait StandingTransaction {
         account: &str,
         away: bool,
         version: i32,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<bool, Self::Error>>;
 
     fn submitted_after(
         &mut self,
         sql: &'static str,
         account: &str,
         cursor: &str,
-    ) -> impl Future<Output = Result<Vec<String>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Vec<String>, Self::Error>>;
 
     fn load(
         &mut self,
         sql: &'static str,
         offer_id: &str,
-    ) -> impl Future<Output = Result<Option<Value>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<Value>, Self::Error>>;
 
-    fn record(
-        &mut self,
-        effect: Effect<'_>,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn record(&mut self, effect: Effect<'_>) -> impl Future<Output = Result<(), Self::Error>>;
 }
 
 #[derive(Serialize)]
@@ -76,7 +73,7 @@ pub struct Effect<'a> {
     pub patch: Value,
 }
 
-pub async fn project<T: StandingTransaction + Send>(
+pub async fn project<T: StandingTransaction>(
     tx: &mut T,
     event: &Event,
 ) -> Result<(), Failure<T::Error>> {

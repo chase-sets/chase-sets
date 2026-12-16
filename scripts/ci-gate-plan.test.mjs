@@ -52,17 +52,19 @@ const scopedCases = selectionFixture.cases.map((entry) => ({
   scope: classifyChanges({ changedFiles: entry.changedFiles, workspaces }),
 }));
 
-function expectedRenderedCopyBatches(ordinaryBatches) {
+const connectorBatches = ["tcgplayer_connector_extension_authority", "tcgplayer_connector_extension_restart_probe"];
+
+function expectedBrowserBatches(ordinaryBatches) {
   const owners = new Set(renderedCopyTuples.map((tuple) => tuple.suite));
   // A selection that names rendered_copy itself (a seed whose owning suites hold no sweep tuple) runs it in
   // its dedicated batch, and the other suites balance without it.
   const ids = ordinaryBatches.flatMap((batch) => batch.split(","));
-  if (ids.includes("rendered_copy")) {
-    return [...batchE2eSuiteIds(ids.filter((id) => id !== "rendered_copy")), "rendered_copy"];
-  }
+  const batches = ids.includes("rendered_copy")
+    ? batchE2eSuiteIds(ids.filter((id) => id !== "rendered_copy"))
+    : ordinaryBatches;
   return [
-    ...ordinaryBatches,
-    ...(ordinaryBatches.some((batch) => batch.split(",").some((id) => owners.has(id))) ? ["rendered_copy"] : []),
+    ...batches.flatMap((batch) => (batch === "tcgplayer_connector_extension" ? connectorBatches : [batch])),
+    ...(ids.includes("rendered_copy") || ids.some((id) => owners.has(id)) ? ["rendered_copy"] : []),
   ];
 }
 
@@ -80,7 +82,7 @@ describe("rendered-copy construction and event contract", () => {
         const ids = browser.filter((_, index) => (mask & (2 ** index)) !== 0).map((suite) => suite.id);
         const scope = { ...empty, e2eSuiteIds: ids, e2eTestsRequired: ids.length > 0 };
         const ordinary = batchE2eSuiteIds(ids.filter((id) => id !== "rendered_copy"));
-        const expected = expectedRenderedCopyBatches(ordinary);
+        const expected = expectedBrowserBatches(ordinary);
         if (ids.includes("rendered_copy") && !expected.includes("rendered_copy")) expected.push("rendered_copy");
         const output = JSON.parse(toOutputMap(scope).e2e_suite_batches_json);
         expect(output, `subset ${mask}`).toEqual(expected);
@@ -165,13 +167,13 @@ function assertPreservedSelection(planner = createCiGatePlan) {
       staticGate.name = "Static Source Checks";
       const e2e = expected.gates.find(({ id }) => id === "e2e-tests");
       expect(e2e.e2eBatches).toEqual(entry.batches);
-      e2e.e2eBatches = expectedRenderedCopyBatches(entry.batches);
+      e2e.e2eBatches = expectedBrowserBatches(entry.batches);
       e2e.category = "scope-gated";
       e2e.selection = entry.suiteIds.length > 0 ? "REQUIRED" : "NOT_REQUIRED";
       e2e.reason = entry.suiteIds.length > 0 ? "scope" : "not-affected";
       expect(candidate, `${JSON.stringify(entry.changedFiles)} ${JSON.stringify(scenario)}`).toEqual(expected);
       expect(executedSuiteIds(candidate)).toEqual(
-        expectedRenderedCopyBatches(entry.batches)
+        expectedBrowserBatches(entry.batches)
           .flatMap((batch) => batch.split(","))
           .sort(),
       );
@@ -746,11 +748,10 @@ describe("shared CI gate plan", () => {
       workspaces,
     });
     // The account and seller coverage moved to the Corten Marketplace Browser Tests job with marketplace-web's
-    // retirement, so the extension runs alone in the E2E matrix.
-    const batches = ["tcgplayer_connector_extension"];
+    // retirement, so only the two extension projects run in the E2E matrix.
     expect(scope.e2eSuiteIds).toEqual(["tcgplayer_connector_extension"]);
     expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
-    expect(JSON.parse(toOutputMap(scope).e2e_suite_batches_json)).toEqual(batches);
+    expect(JSON.parse(toOutputMap(scope).e2e_suite_batches_json)).toEqual(connectorBatches);
     for (const scenario of scenarios) {
       const plan = createCiGatePlan({ ...scenario, scope });
       expect(
@@ -759,10 +760,10 @@ describe("shared CI gate plan", () => {
       ).toMatchObject({
         selection: "REQUIRED",
         reason: "scope",
-        e2eBatches: batches,
+        e2eBatches: connectorBatches,
       });
       expect(ciGatePlanOutputMap(plan).e2e_tests_required).toBe("true");
-      expect(executedSuiteIds(plan)).toEqual(["tcgplayer_connector_extension"]);
+      expect(executedSuiteIds(plan)).toEqual(connectorBatches);
       expect(plan.gates.find(({ id }) => id === "corten-marketplace-browser").selection).toBe("REQUIRED");
     }
   });
@@ -893,7 +894,7 @@ describe("shared CI gate plan", () => {
           const group = createCiGatePlan({ mode: "merge-group", scope });
           const priorGroup = priorCreateCiGatePlan({ mode: "merge-group", scope });
           expect(executedSuiteIds(group)).toEqual(
-            expectedRenderedCopyBatches(priorGroup.gates.find((gate) => gate.id === "e2e-tests").e2eBatches)
+            expectedBrowserBatches(priorGroup.gates.find((gate) => gate.id === "e2e-tests").e2eBatches)
               .flatMap((batch) => batch.split(","))
               .sort(),
           );
@@ -1136,7 +1137,7 @@ describe("shared CI gate plan", () => {
           expect(gate.category).toBe(category);
           expect(gate.affectedWorkspaces).toEqual(scope.affectedWorkspaces);
           expect(gate.e2eBatches).toEqual(
-            gate.id === "e2e-tests" ? expectedRenderedCopyBatches(batchE2eSuiteIds(scope.e2eSuiteIds)) : [],
+            gate.id === "e2e-tests" ? expectedBrowserBatches(batchE2eSuiteIds(scope.e2eSuiteIds)) : [],
           );
         }
       }

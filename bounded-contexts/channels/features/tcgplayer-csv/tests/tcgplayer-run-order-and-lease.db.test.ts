@@ -677,6 +677,7 @@ describeDb("tcgplayer-run-order-and-lease", () => {
       uploadAttemptedAt: null,
       uploadFileName: null,
       importSummary: null,
+      stagedReadback: null,
     };
     await projectChannelSyncRunTransitioned(pools.channels, transition, 2, "2026-09-09T00:01:00Z");
     await projectChannelSyncRunTransitioned(pools.channels, transition, 2, "2026-09-09T00:01:00Z");
@@ -2128,11 +2129,14 @@ function replayRun(): ChannelSyncRun {
     state: "composed",
     basisSnapshotId: "snapshot-1",
     basisSnapshotGeneration: 1,
+    basisKind: "snapshot",
+    basisDigest: null,
     verificationSnapshotId: null,
     verificationSnapshotGeneration: null,
     uploadAttemptedAt: null,
     uploadFileName: null,
     importSummary: null,
+    stagedReadback: null,
     createdAt: "2026-09-09T00:00:00Z",
     updatedAt: "2026-09-09T00:00:00Z",
     membershipCompleteness: { kind: "complete", total: 1 },

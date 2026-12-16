@@ -605,6 +605,64 @@ describe("source observation runtime: promotion and reapply", () => {
     expect(harness.itemCommands).toEqual([]);
   });
 
+  it("blocks a Japanese card whose expansion name has no reference key when two active items already share its print", async () => {
+    // TCGdex keys expansion records by provider id and language; トリプレットビート normalizes to an empty name key.
+    const normalized = {
+      ...pokemonObservation({
+        expansionName: "トリプレットビート",
+        seriesName: "スカーレット&バイオレット",
+        name: "ニャオハ",
+      }),
+      languageCode: "ja",
+      cardNumber: "001",
+      setId: "sv1a",
+      expansionId: "sv1a",
+      seriesId: "sv",
+    };
+    const harness = createChangedObservationRefreshHarness({
+      status: "observed",
+      promotedCatalogItemId: null,
+      externalKey: "ja:sv1a-001:reverse-holo",
+      // No expansion record is projected yet; read-only resolution still names the one promotion provisions.
+      referenceRecordRows: [],
+      normalized,
+    });
+    const duplicateOperands: unknown[][] = [];
+    const db = harness.deps.db;
+    const deps = {
+      ...harness.deps,
+      db: {
+        query: async <T>(sql: string, values: readonly unknown[] = []) => {
+          if (sql.includes("FROM catalog_items AS item") && sql.includes("item.status NOT IN")) {
+            duplicateOperands.push([...values]);
+            // Only items in the promotion's own expansion record are duplicates.
+            const sameExpansion = JSON.stringify(values).includes("ref_tcgdex_expansion_ja_sv1a");
+            const ids = sameExpansion ? ["cat_ja_a", "cat_ja_b"] : [];
+            return { rowCount: ids.length, rows: ids.map((catalog_item_id) => ({ catalog_item_id })) as T[] };
+          }
+          return db.query<T>(sql, values);
+        },
+      },
+    } as typeof harness.deps;
+    const services = createSourceObservationRuntime(deps, harness.items, harness.referenceData);
+
+    const refusal = await services
+      .promoteObservation({ observationId: "obs_changed", context })
+      .catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(Error);
+    expect((refusal as Error).message).toBe(
+      "Multiple Catalog Items match this Source Observation's deterministic card evidence.",
+    );
+    // The lookup used the expansion record the promotion resolves, by provider id and language.
+    expect(duplicateOperands).toHaveLength(1);
+    expect(duplicateOperands[0]).toContain(
+      JSON.stringify([{ fieldId: "fld_expansion", value: { referenceId: "ref_tcgdex_expansion_ja_sv1a" } }]),
+    );
+    expect(harness.itemCommands).toEqual([]);
+    expect(harness.appendedSourceEvents).toEqual([]);
+  });
+
   it("blocks promotion when external Catalog Item references match multiple Catalog Items", async () => {
     const harness = createChangedObservationRefreshHarness({
       status: "observed",

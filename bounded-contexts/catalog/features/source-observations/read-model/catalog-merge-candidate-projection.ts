@@ -73,6 +73,24 @@ export function buildCatalogMergeCandidateProjectionHandlers(db: PgQueryable): P
         [candidateId, data.reason, data.staleAt, event.timing.recordedAt, event.streamVersion],
       );
     },
+    "catalog.merge-candidate.superseded": async (event) => {
+      const data = event.data as {
+        candidateId?: string;
+        reason: string;
+        supersededAt: string;
+      };
+      const candidateId = candidateIdFromEvent(data, event.streamId);
+
+      // The successors hold the released Source Observations; the superseded row keeps its identity.
+      await replaceCandidateMembership(db, candidateId, []);
+      await markCandidateMembershipChanged(db, {
+        candidateId,
+        reason: data.reason,
+        staleAt: data.supersededAt,
+        updatedAt: event.timing.recordedAt,
+        streamVersion: event.streamVersion,
+      });
+    },
     "catalog.merge-candidate.observation-added": async (event) => {
       const data = event.data as {
         candidateId?: string;

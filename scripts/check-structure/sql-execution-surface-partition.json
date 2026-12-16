@@ -129,6 +129,7 @@
     "bounded-contexts/channels/features/connector-feed/read-model/inbound.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/liveness.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/market-coverage.ts",
+    "bounded-contexts/channels/features/connector-feed/read-model/pairing-context.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/seller-market-evidence.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/sku-read-claims.ts",
     "bounded-contexts/channels/features/credentials/api/runtime.ts",

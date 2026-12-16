@@ -84,6 +84,7 @@ import {
   requireReferenceDataPromotionProfileVersionForReapply,
   requirePromotionAssetPorts,
   resolveAliasPromotionServices,
+  resolveDuplicatePreventionReference,
 } from "./source-observation-promotion-execution";
 import { resolveReferenceDataPromotionHierarchy } from "./source-observation-promotion-reference-hierarchy";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
@@ -235,6 +236,10 @@ export function createSourceObservationPromotionReapplyRuntime({
     }
 
     const catalogMapping = await loadCatalogItemPromotionProfile(deps, providerProfile);
+    // The expansion or set record this promotion will reference, never one rebuilt from a display name.
+    const resolvedReference = !existingCatalogItemId
+      ? await resolveDuplicatePreventionReference({ deps, profile: providerProfile, normalized })
+      : undefined;
     const duplicatePreventionResult = !existingCatalogItemId
       ? await resolveCatalogProviderDuplicatePrevention({
           db: deps.db,
@@ -247,6 +252,7 @@ export function createSourceObservationPromotionReapplyRuntime({
             categoryId: catalogMapping.categoryId,
             fieldIds: catalogMapping.fieldIds,
           },
+          ...(resolvedReference ? { resolvedReference } : {}),
         })
       : null;
     if (duplicatePreventionResult?.status === "blocked") {

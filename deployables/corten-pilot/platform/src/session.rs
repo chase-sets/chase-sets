@@ -1,15 +1,23 @@
 //! The session both web hosts sign in (the `chase_sets_session` cookie, resolved by
 //! `GET /api/auth/session`) and the color mode the user chose (`chase_sets_color_mode`).
 use corten::{
-    http::{HeaderMap, HeaderValue, header},
+    http::{HeaderMap, HeaderValue, Request, Response, header, uri::PathAndQuery},
+    middleware::{Middleware, Next},
     security::cookie,
 };
+
+mod preferences;
+pub use preferences::Presentation;
+#[cfg(feature = "web-ui")]
+pub(crate) use preferences::ReducedMotion;
+pub(crate) use preferences::SessionPreferences;
 
 pub const SESSION_COOKIE: &str = "chase_sets_session";
 const COLOR_MODE_COOKIE: &str = "chase_sets_color_mode";
 
 /// The color mode the user chose.
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ColorMode {
     #[default]
     System,
@@ -18,12 +26,41 @@ pub enum ColorMode {
 }
 
 impl ColorMode {
+    pub const VISITOR_DEFAULT: Self = Self::Dark;
+
+    // Keep the account fallback aligned with Identity: no event can also mean a prior System choice.
     pub fn from_headers(headers: &HeaderMap) -> Self {
-        match cookie::get(headers, COLOR_MODE_COOKIE) {
-            Some("light") => ColorMode::Light,
-            Some("dark") => ColorMode::Dark,
-            _ => ColorMode::System,
+        Self::choice(headers).unwrap_or_default()
+    }
+
+    fn visitor(headers: &HeaderMap) -> Self {
+        Self::choice(headers).unwrap_or(Self::VISITOR_DEFAULT)
+    }
+
+    pub(crate) fn choice(headers: &HeaderMap) -> Option<Self> {
+        cookie::get(headers, COLOR_MODE_COOKIE).and_then(Self::parse)
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            "system" => Some(Self::System),
+            _ => None,
         }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        self.theme().unwrap_or("system")
+    }
+
+    pub fn preference_cookie(self, proto: &str) -> cookie::SetCookie {
+        let choice = cookie::SetCookie::new(COLOR_MODE_COOKIE, self.as_str()).max_age(400 * 24 * 60 * 60);
+        if proto == "http" { choice.insecure() } else { choice }
+    }
+
+    pub fn current() -> Self {
+        APPEARANCE.try_with(|(choice, _)| *choice).unwrap_or(Self::VISITOR_DEFAULT)
     }
 
     /// `data-theme` on `<html>`; `None` follows the system.
@@ -33,6 +70,49 @@ impl ColorMode {
             ColorMode::Light => Some("light"),
             ColorMode::Dark => Some("dark"),
         }
+    }
+}
+
+// Req has no headers, and a deferred layout read cannot set attributes on <html>.
+// Scope the choice to the request future, never the thread or the shared app state.
+tokio::task_local! {
+    static APPEARANCE: (ColorMode, Option<PathAndQuery>);
+    static FRESH_ZONE: std::cell::OnceCell<String>;
+}
+
+#[derive(Clone, Copy)]
+pub struct Appearance;
+
+impl Appearance {
+    // Only the document that actually read Identity can reuse the time zone for a seller form.
+    // Later visits must not draw a date using a stale zone from the display cache.
+    fn remember_zone(zone: String) {
+        let _ = FRESH_ZONE.try_with(|fresh| fresh.set(zone));
+    }
+
+    pub fn fresh_zone() -> Option<String> {
+        FRESH_ZONE.try_with(|fresh| fresh.get().cloned()).ok().flatten()
+    }
+
+    /// Corten can render a failure outside the matched route's middleware, including a 404.
+    pub fn error_page<T>(headers: &HeaderMap, render: impl FnOnce() -> T) -> T {
+        APPEARANCE.sync_scope((ColorMode::visitor(headers), None), render)
+    }
+
+    pub fn return_to() -> String {
+        APPEARANCE.try_with(|(_, path)| path.as_ref().map(ToString::to_string)).ok().flatten().unwrap_or_default()
+    }
+}
+
+impl Middleware for Appearance {
+    async fn call(&self, req: Request, next: impl Next) -> Response {
+        let choice = ColorMode::visitor(req.headers());
+        let path = req.uri().path_and_query().cloned();
+        let mut response = APPEARANCE.scope((choice, path), FRESH_ZONE.scope(Default::default(), next.run(req))).await;
+        if response.headers().get(header::CONTENT_TYPE).is_some_and(|value| value.as_bytes().starts_with(b"text/html")) {
+            response.headers_mut().append(header::VARY, HeaderValue::from_static("cookie"));
+        }
+        response
     }
 }
 
@@ -96,6 +176,21 @@ mod tests {
         let forward = forwarded(&both).unwrap();
         assert_eq!(forward.get(header::COOKIE).unwrap(), "chase_sets_session=ses_1", "the API reads the cookie first");
         assert_eq!(forward.get(header::AUTHORIZATION).unwrap(), "Bearer tok_1");
+    }
+
+    #[test]
+    fn visitors_start_dark_but_an_account_without_a_cookie_keeps_its_historical_fallback() {
+        assert_eq!(ColorMode::visitor(&HeaderMap::new()).theme(), Some("dark"));
+        assert_eq!(ColorMode::from_headers(&HeaderMap::new()), ColorMode::System);
+        for (value, theme) in
+            [("dark", Some("dark")), ("light", Some("light")), ("system", None), ("", Some("dark")), ("invalid", Some("dark"))]
+        {
+            let cookie = format!("chase_sets_color_mode={value}");
+            let request = headers(&[(header::COOKIE, &cookie)]);
+            assert_eq!(ColorMode::visitor(&request).theme(), theme);
+            assert_eq!(ColorMode::from_headers(&request), ColorMode::parse(value).unwrap_or(ColorMode::System));
+            assert!(forwarded(&request).is_none());
+        }
     }
 
     #[test]

@@ -1,17 +1,17 @@
-//! The app: the home page, the market pages' area and the crawler files. Every page is the same for
-//! everyone, so each GET answers `Public` and cannot read who is asking; joining the waitlist is
-//! the one write.
+//! The public site's documents are private because the shell follows a host-only preference.
+//! Only shared inputs, assets and crawler files may outlive the request across visitors.
 //!
 //! | Route | Answers |
 //! |---|---|
-//! | `GET /` | the home page, the waitlist's landing (`Public`) |
+//! | `GET /` | the home page, the waitlist's landing |
+//! | `POST /appearance` | choose a theme for this browser on this host |
 //! | `POST /` | join the waitlist (reads the visitor's address, so it is private), then the welcome page |
 //! | `GET /welcome`, `POST /welcome` | a signup's welcome page and its wave-placement answers (private, `noindex`) |
-//! | `GET /terms`, `/privacy`, `/founders`, `/seller-agreement`, `/payments-terms`, `/agent-terms`, `/authenticity-terms` | a policy document (`Public`) |
-//! | `GET /help`, `/help/{category}`, `/help/{category}/{slug}`, `/sales-fees`, `/press` | the help center and its articles (`Public`) |
-//! | `GET /compare/tcgplayer`, `/compare/ebay` | a comparison with the fee calculator (`Public`; with a script the calculator's GET answers with its section) |
-//! | `GET /contact` | Contact (`Public`) |
-//! | `GET /developers`, `/developers/{slug}`, `/developers/manifest.json`, `/llms.txt` | the developer portal, a 404 until `CHASE_SETS_M86_DEVELOPER_PORTAL_READY` (`Public`, out of search) |
+//! | `GET /terms`, `/privacy`, `/founders`, `/seller-agreement`, `/payments-terms`, `/agent-terms`, `/authenticity-terms` | a policy document |
+//! | `GET /help`, `/help/{category}`, `/help/{category}/{slug}`, `/sales-fees`, `/press` | the help center and its articles |
+//! | `GET /compare/tcgplayer`, `/compare/ebay` | a comparison with the fee calculator (with a script the calculator's GET answers with its section) |
+//! | `GET /contact` | Contact |
+//! | `GET /developers`, `/developers/{slug}`, `/developers/manifest.json`, `/llms.txt` | the developer portal, a 404 until `CHASE_SETS_M86_DEVELOPER_PORTAL_READY` (files public, out of search) |
 //! | `GET /faq`, `/order-protection`, `/refunds-and-returns` and public-web's two older addresses | moved for good to their articles |
 //! | `GET /market/{slug}` | an item's price history, market stats and links to buy or sell it on marketplace |
 //! | `GET /robots.txt` | the crawler rules, and the sitemap when the site may be indexed |
@@ -45,6 +45,7 @@ pub struct Config {
     pub developers: bool,
     /// The home page's reads, kept for the next visitor.
     pub home: crate::home::Kept,
+    pub prices: crate::market::Prices,
 }
 
 impl Config {
@@ -59,6 +60,7 @@ impl Config {
             discord: var("CHASE_SETS_DISCORD_INVITE_URL"),
             developers: crate::developers::ready(var("CHASE_SETS_M86_DEVELOPER_PORTAL_READY").as_deref()),
             home: crate::home::Kept::default(),
+            prices: Default::default(),
         }
     }
 
@@ -102,6 +104,9 @@ pub mod url {
         /// The home page; a signup posts to it with the address's query.
         #[route("/", get = crate::home::page, post = crate::home::join)]
         pub struct Home;
+
+        #[route("/appearance", post = crate::home::appearance)]
+        pub struct Appearance;
 
         /// The policy documents (`crate::policy`).
         #[route("/terms", get = crate::policy::terms)]
@@ -267,7 +272,7 @@ pub mod url {
 // (todd-skelton/corten#268).
 corten::assets::embed!(pub struct Static = "static");
 
-pub fn app(config: Config) -> App {
+pub fn app(config: Config) -> App<platform::session::Appearance> {
     let shared: Shared = Arc::new(config);
     // Served only over HTTPS when its canonical origin is (`https://chasesets.com` unless set).
     let policy = corten::security::Policy::new();
@@ -275,6 +280,7 @@ pub fn app(config: Config) -> App {
         .assets(Static)
         .policy(if shared.proto() == "https" { policy.hsts() } else { policy })
         .access_log(true)
+        .middleware(platform::session::Appearance)
         .messages::<crate::text::MarketMsg>()
         .components(views::COMPONENTS)
         .area(|area| url::help::area(area, shared.clone()).components(views::HELP))

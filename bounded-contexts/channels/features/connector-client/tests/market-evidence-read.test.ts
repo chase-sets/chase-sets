@@ -450,6 +450,8 @@ describe("paired market evidence reads", () => {
       heartbeat?: (f: Awaited<ReturnType<typeof coordinatorFixture>>) => Response;
       access?: () => "granted" | "required";
       issuedOffsetMs?: number;
+      /** The seller the issued request is bound to; null before the first binding. */
+      seller?: string | null;
     }> = {},
   ) {
     const f = await coordinatorFixture();
@@ -464,6 +466,8 @@ describe("paired market evidence reads", () => {
     const platform: Request[] = [];
     const reads: Request[] = [];
     const sentAt: number[] = [];
+    // The server time each work claim answered with, in order.
+    const claimTimes: string[] = [];
     let waits = 0;
     const coordinator = create({
       ...f.ports,
@@ -485,12 +489,13 @@ describe("paired market evidence reads", () => {
             )
           );
         if (input.url.endsWith("/claim")) {
+          claimTimes.push(new Date(f.now()).toISOString());
           const answered = Response.json(
             { reservation: null, pollWindowSeconds: 60 },
             {
               headers: {
-                "X-Channel-Server-Time": new Date(f.now()).toISOString(),
-                "X-Channel-Market-Evidence": JSON.stringify({ request: issued, seller: null }),
+                "X-Channel-Server-Time": claimTimes.at(-1)!,
+                "X-Channel-Market-Evidence": JSON.stringify({ request: issued, seller: options.seller ?? null }),
               },
             },
           );
@@ -502,7 +507,7 @@ describe("paired market evidence reads", () => {
     });
     const budget = createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} });
     const ready = (endpoints: Parameters<typeof budget.ready>[1]) => budget.ready(f.input.connectionId, endpoints);
-    return { f, issued, coordinator, platform, reads, sentAt, ready };
+    return { f, issued, coordinator, platform, reads, sentAt, claimTimes, ready };
   }
 
   it("backs off a rate-limited market origin and claims no market request while it cools down", async () => {
@@ -555,6 +560,64 @@ describe("paired market evidence reads", () => {
         ? json({ previousPage: "", nextPage: "", resultCount: 1, totalResults: 1, data: [sale()] })
         : json({ results: [{ totalResults: 2, results: [ask("private-seller-key", 3), ask("rival", 4)] }] });
   const paths = (requests: Request[]) => requests.map((input) => new URL(input.url).pathname);
+  // The sign-in observation each work claim (not a heartbeat) reported.
+  const reported = (platform: Request[]) =>
+    platform
+      .filter((input) => input.url.endsWith("/claim") && input.headers.get("X-Channel-Dispatch-Protocol") === "1")
+      .map((input) => input.headers.get("X-Channel-Seller-Sign-In"));
+
+  it("reports the market session check as seller-local sign-in evidence on the next work claim", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      let session = 200;
+      const m = await grantedMarketFixture(
+        (input) =>
+          input.url.includes("auth-detail") && session !== 200
+            ? new Response(null, { status: session })
+            : healthy(input),
+        create,
+      );
+      await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+      session = 401;
+      await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+      await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+      return { claims: reported(m.platform), times: m.claimTimes };
+    };
+    const { claims, times } = await run();
+    // Stamped with the server time of the claim the read ran under, like history and staged reads.
+    expect(claims).toEqual([null, `signed-in ${times[0]}`, `signed-out ${times[1]}`]);
+    // Control: without the coordinator's observer, a market read never reaches the claim header.
+    const unwired = mutatedStagedImport({
+      coordinator: [
+        [
+          "                  // Like history: these reads run under this claim, so its server time stamps the observation.\n                  signedIn: (value) => sellerSignIn(input).observe(value, time),\n",
+          "",
+        ],
+      ],
+    });
+    expect((await run(unwired.createConnectorOperationCoordinator)).claims).toEqual([null, null, null]);
+  });
+
+  it("replaces a signed-in market observation once the session belongs to another seller", async () => {
+    let sellerKey = "private-seller-key";
+    const m = await grantedMarketFixture(
+      (input) => (input.url.includes("auth-detail") ? json({ seller: { sellerKey } }) : healthy(input)),
+      createConnectorOperationCoordinator,
+      // The fixture's connection; the request is bound to the seller first signed in.
+      { seller: await marketEvidenceSellerDigest("connection-1", "private-seller-key") },
+    );
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    sellerKey = "another-seller-key";
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    // Signed out is never a release, so another seller's session cannot carry the bound seller's recovery.
+    expect(reported(m.platform).map((claim) => claim?.split(" ")[0] ?? null)).toEqual([
+      null,
+      "signed-in",
+      "signed-out",
+    ]);
+    // After the wrong seller, nothing past the session was read.
+    expect(paths(m.reads).slice(-1)).toEqual(["/account/auth-detail"]);
+  });
 
   it("stops every read once the server no longer authorizes the connection after a long budget wait", async () => {
     const revoked = {

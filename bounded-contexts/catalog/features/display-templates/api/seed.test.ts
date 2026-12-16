@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import { resolveCatalogItemDisplayIdentity } from "../../catalog-items/read-model/display-identity";
+import { tcgdexPokemonTcgProviderProfile } from "../../source-observations/api/providers/tcgdex/profiles";
+import {
+  createSyntheticDisplayIdentityQueryable,
+  type SyntheticDisplayTemplate,
+} from "../../source-observations/api/seeding/synthetic-display-identity-queryable";
+import { deriveRequiredFieldKeys } from "../domain/domain";
 import { areDisplayTemplateSeedProjectionsCurrent, seedDisplayTemplates } from "./seed";
 
 describe("seedDisplayTemplates", () => {
@@ -150,7 +157,7 @@ describe("seedDisplayTemplates", () => {
     const retainedAggregateRows = matchingSeedRows();
     const staleProjectionRows = matchingSeedRows({
       [catalogSeedIds.displayTemplates.pokemonSingleCardDefault]: {
-        required_field_keys: ["card-name", "card-number", "expansion"],
+        required_field_keys: ["card-name", "card-number", "expansion", "rarity"],
       },
     });
 
@@ -161,6 +168,133 @@ describe("seedDisplayTemplates", () => {
   });
 });
 
+describe("seeded Pokemon card display identity", () => {
+  it("resolves a printing without rarity from set, number, name and variant without inventing a rarity", async () => {
+    const template = await seededPokemonSingleCardTemplate();
+
+    const identity = await resolveCatalogItemDisplayIdentity(
+      pokemonDisplayDb([template]),
+      pokemonItem({ name: "ピカチュウ", number: "025", variant: "Holofoil", rarity: null }),
+    );
+
+    expect(identity).toMatchObject({
+      title: "ピカチュウ 025/078",
+      subtitle: "トリプレットビート Holofoil",
+      templateKey: "pokemon-single-card-default",
+      resolutionStatus: "resolved",
+      missingTokens: [],
+    });
+  });
+
+  it("keeps every printing that has a rarity on the identical display identity and hash", async () => {
+    const seeded = await seededPokemonSingleCardTemplate();
+    const previous: SyntheticDisplayTemplate = {
+      ...seeded,
+      subtitle_template: "{reference.expansion.name} [{field.card-variant} ]{field.rarity}",
+      required_field_keys: ["card-name", "card-number", "expansion", "rarity"],
+    };
+
+    for (const variant of ["Holofoil", null]) {
+      const item = pokemonItem({ name: "ピカチュウ", number: "025", variant, rarity: "RR" });
+      const before = await resolveCatalogItemDisplayIdentity(pokemonDisplayDb([previous]), item);
+      const after = await resolveCatalogItemDisplayIdentity(pokemonDisplayDb([seeded]), item);
+
+      expect(after).toEqual(before);
+      expect(after.subtitle).toBe(variant ? "トリプレットビート Holofoil RR" : "トリプレットビート RR");
+    }
+  });
+
+  it("only drops rarity from tokens that Pokemon duplicate prevention already treats as one printing", async () => {
+    const template = await seededPokemonSingleCardTemplate();
+    const duplicateRule = tcgdexPokemonTcgProviderProfile.duplicatePreventionMapping.rules.find(
+      (rule) => rule.matchKind === "deterministic-pokemon-card-field-match",
+    );
+    expect(duplicateRule).toBeDefined();
+    const fieldKeys = tcgdexPokemonTcgProviderProfile.catalogFieldMapping.fieldKeys as Readonly<Record<string, string>>;
+    const duplicateIdentityFields = new Set([
+      ...(duplicateRule as { fieldMatches: readonly { fieldKey: string }[] }).fieldMatches.map(
+        (match) => fieldKeys[match.fieldKey],
+      ),
+      (duplicateRule as { referenceRecord: { targetFieldKey: string } }).referenceRecord.targetFieldKey,
+    ]);
+
+    // Two Catalog Items that render the same title and subtitle without a rarity share every
+    // duplicate-prevention field, so promotion reuses the existing item or refuses with
+    // ambiguous-duplicate-candidates instead of creating a second item with the same display.
+    const displayTokensWithoutRarity = [template.title_template, template.subtitle_template ?? ""]
+      .flatMap((text) => [...text.matchAll(/\{(field|reference)\.([^.{}]+)[^{}]*\}/g)].map((match) => match[2]!))
+      .filter((key) => key !== "rarity");
+    expect(new Set(displayTokensWithoutRarity)).toEqual(duplicateIdentityFields);
+    expect(duplicateIdentityFields.has("rarity")).toBe(false);
+  });
+});
+
+async function seededPokemonSingleCardTemplate(): Promise<SyntheticDisplayTemplate> {
+  const commandHandler = vi.fn(async (_input: { command: Record<string, unknown> }) => undefined);
+  const db = seedDb(
+    matchingSeedRows().filter(
+      (row) => row.display_template_id !== catalogSeedIds.displayTemplates.pokemonSingleCardDefault,
+    ),
+  );
+  await seedDisplayTemplates({ db, displayTemplates: { commandHandler } } as never);
+  const created = commandHandler.mock.calls
+    .map(([input]) => input.command)
+    .find((command) => command.type === "CreateDisplayTemplate" && command.key === "pokemon-single-card-default");
+  if (!created) throw new Error("The Pokemon single-card display template was not seeded.");
+  const titleTemplate = created.titleTemplate as string;
+  const subtitleTemplate = created.subtitleTemplate as string;
+  return {
+    key: "pokemon-single-card-default",
+    target_kind: "blueprint",
+    target_id: catalogSeedIds.blueprints.pokemonCardSingle,
+    priority: 10,
+    title_template: titleTemplate,
+    subtitle_template: subtitleTemplate,
+    required_field_keys: deriveRequiredFieldKeys(titleTemplate, subtitleTemplate),
+  };
+}
+
+function pokemonDisplayDb(templates: readonly SyntheticDisplayTemplate[]) {
+  return createSyntheticDisplayIdentityQueryable({
+    fields: [
+      { field_id: "fld_name", key: "card-name" },
+      { field_id: "fld_number", key: "card-number" },
+      { field_id: "fld_expansion", key: "expansion" },
+      { field_id: "fld_variant", key: "card-variant" },
+      { field_id: "fld_rarity", key: "rarity" },
+    ],
+    templates,
+    referenceRecords: [
+      {
+        reference_record_id: "ref_tcgdex_expansion_sv1a",
+        type_key: "expansion",
+        key: "sv1a",
+        name: "トリプレットビート",
+        attributes: { "printed-card-count": "078" },
+        relationships: [],
+        status: "active",
+      },
+    ],
+  });
+}
+
+function pokemonItem(input: { name: string; number: string; variant: string | null; rarity: string | null }) {
+  return {
+    catalog_item_id: "cat_sv1a_025",
+    language_code: "ja",
+    title: input.name,
+    subtitle: null,
+    blueprint_id: catalogSeedIds.blueprints.pokemonCardSingle,
+    category_ids: [],
+    field_values: [
+      { fieldId: "fld_name", value: input.name },
+      { fieldId: "fld_number", value: input.number },
+      { fieldId: "fld_expansion", value: { referenceId: "ref_tcgdex_expansion_sv1a" } },
+      ...(input.variant ? [{ fieldId: "fld_variant", value: input.variant }] : []),
+      ...(input.rarity ? [{ fieldId: "fld_rarity", value: input.rarity }] : []),
+    ],
+  };
+}
 type SeedRow = Readonly<{
   display_template_id: string;
   key: string;
@@ -182,8 +316,8 @@ function matchingSeedRows(overrides: Record<string, Partial<SeedRow>> = {}): See
       target_id: catalogSeedIds.blueprints.pokemonCardSingle,
       priority: 10,
       title_template: "{field.card-name} {field.card-number}[/{reference.expansion.attributes.printed-card-count}]",
-      subtitle_template: "{reference.expansion.name} [{field.card-variant} ]{field.rarity}",
-      required_field_keys: ["card-name", "card-number", "expansion", "rarity"],
+      subtitle_template: "{reference.expansion.name} [{field.card-variant} ][{field.rarity}]",
+      required_field_keys: ["card-name", "card-number", "expansion"],
       status: "active",
     },
     {
@@ -193,8 +327,8 @@ function matchingSeedRows(overrides: Record<string, Partial<SeedRow>> = {}): See
       target_id: catalogSeedIds.referenceRecords.expansions.wizardsBlackStarPromos,
       priority: 100,
       title_template: "{field.card-name} {field.card-number}",
-      subtitle_template: "{reference.expansion.name} [{field.card-variant} ]{field.rarity}",
-      required_field_keys: ["card-name", "card-number", "expansion", "rarity"],
+      subtitle_template: "{reference.expansion.name} [{field.card-variant} ][{field.rarity}]",
+      required_field_keys: ["card-name", "card-number", "expansion"],
       status: "active",
     },
     {

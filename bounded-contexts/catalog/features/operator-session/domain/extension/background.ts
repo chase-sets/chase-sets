@@ -30,6 +30,8 @@ export type OperatorAdapters = {
   ) => Promise<void>;
   setNames?: (productLineId: string) => Promise<SetNamesRequestResult>;
   sealedProducts?: SealedFetch;
+  // Holds the browser worker alive while a poll and its dispatch run; returns the release.
+  keepAlive?: () => () => void;
 };
 
 type Slot = { record: OperatorRecord; blocked: boolean; polling: boolean; queue: Promise<unknown> };
@@ -95,7 +97,9 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
     const current = slot(environment);
     if (current.polling) return;
     current.polling = true;
+    let release: (() => void) | undefined;
     try {
+      release = adapters.keepAlive?.();
       const pairing = await serial(environment, async ({ record, blocked }) =>
         blocked || !record.grant || Date.now() < record.nextAttemptAt
           ? null
@@ -174,6 +178,7 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
       });
       await dispatch?.finished;
     } finally {
+      release?.();
       current.polling = false;
     }
   }

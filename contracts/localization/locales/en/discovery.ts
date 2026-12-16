@@ -201,7 +201,7 @@ export const discoveryEnglishTranslations = {
     "Refine this search to {limit} or fewer matching products before adding them to your buy cart.",
   "discovery.features.search.ui.searchPage.bulk.over.limit.title": "Too many matches",
   "discovery.features.search.ui.searchPage.bulk.preview.description":
-    "{eligible} ready, {skipped} need product options.",
+    "Ready to add: {eligible}. Products needing options: {skipped}.",
   "discovery.features.search.ui.searchPage.bulk.preview.title": "Add matching products to Buy Cart",
   "discovery.features.search.ui.searchPage.bulk.ready": "Ready",
   "discovery.features.search.ui.searchPage.bulk.skipped.title": "Some products need options first",

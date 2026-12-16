@@ -579,6 +579,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           outboundSync,
           registry: channelProviderRegistry,
           readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
+          stagedRuns: tcgplayerCsv,
           resolvePolicy: () => policies.resolvePolicy(connectorTransportPolicy),
           ...(ports.channelSkuReads ? { skuReads: ports.channelSkuReads } : {}),
           eventStore,

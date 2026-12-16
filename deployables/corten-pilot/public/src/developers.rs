@@ -87,16 +87,13 @@ fn robots() -> (HeaderName, HeaderValue) {
     (HeaderName::from_static("x-robots-tag"), HeaderValue::from_static(ROBOTS))
 }
 
-type Page = corten::Result<corten::HtmlResponse<corten::ForAll>>;
-
-/// The answer's caching (`developerPortalResponseHeaders`), with `X-Robots-Tag`.
-fn public(page: Page) -> Public<HtmlResult> {
-    let page = page.map(|mut page| {
+/// Keep the portal out of search even when a visitor has selected a theme.
+fn portal_page(page: HtmlResult) -> HtmlResult {
+    page.map(|mut page| {
         let (name, value) = robots();
         page.headers_mut().insert(name, value);
         page
-    });
-    Public::new(FRESH, page).stale_while_revalidate(STALE).shared(SHARED)
+    })
 }
 
 /// A file the portal serves (the manifest, `llms.txt`), out of search (`X-Robots-Tag`, a header
@@ -105,9 +102,8 @@ fn file<A: corten::answer::Shareable>(answer: Public<A>) -> Public<A> {
     answer.stale_while_revalidate(STALE).shared(SHARED).header::<XRobotsTag>(HeaderValue::from_static(ROBOTS))
 }
 
-fn closed() -> Public<HtmlResult> {
-    let page: Page = Err(corten::Error::status(StatusCode::NOT_FOUND));
-    Public::new(FRESH, page)
+fn closed() -> HtmlResult {
+    Err(corten::Error::status(StatusCode::NOT_FOUND))
 }
 
 fn head<'a>(description: &'a str, canonical: String) -> impl Render + 'a {
@@ -119,7 +115,7 @@ fn head<'a>(description: &'a str, canonical: String) -> impl Render + 'a {
 }
 
 /// The portal: the guides as cards, and the agent-readable documents.
-pub(crate) async fn portal(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn portal(req: Req, State(config): State<Shared>) -> HtmlResult {
     if !config.developers {
         return closed();
     }
@@ -140,7 +136,7 @@ pub(crate) async fn portal(req: Req, State(config): State<Shared>) -> Public<Htm
             <views::DeveloperPortal d={d} />
         </HomeLayout>
     });
-    public(page)
+    portal_page(page)
 }
 
 /// A guide; one that is not one is not found.
@@ -148,14 +144,14 @@ pub(crate) async fn article(
     req: Req,
     State(config): State<Shared>,
     Params(route): Params<crate::app::url::developers::Guide<'_>>,
-) -> Public<HtmlResult> {
+) -> HtmlResult {
     let slug = route.slug;
     if !config.developers {
         return closed();
     }
     let found = CORPUS.articles.iter().find(|a| a.locale == "en" && a.slug == slug && a.href == format!("/developers/{slug}"));
     let Some(article) = found else {
-        return public(Err(corten::Error::status(StatusCode::NOT_FOUND)));
+        return closed();
     };
     let d: DevelopersMsg = req.t();
     let (t, p, h): (HomeMsg, Pilot, HelpMsg) = (req.t(), req.t(), req.t());
@@ -177,7 +173,7 @@ pub(crate) async fn article(
             <views::DeveloperArticle d={d} h={h} req={r} article={article} values={&values} />
         </HomeLayout>
     });
-    public(page)
+    portal_page(page)
 }
 
 /// `buildDeveloperManifest`.

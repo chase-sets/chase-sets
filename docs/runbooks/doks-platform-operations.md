@@ -194,7 +194,7 @@ Diagnostic `doks.*` DNS names may confirm load-balancer reachability, but they a
 
 Read the job summary first. Free means Ready, unoccupied preview nodes that fit the requested memory at observation time, not a reservation. Check for pending installs before handing off a slot. A partial census cannot confirm capacity. Cluster backoff can concern another node group: match the affected preview's scheduling events to the autoscaler group in the artifact. A regional capacity refusal below the ceiling is not a stale preview; do not retry deployments or remove live reviews to diagnose it.
 
-Dispatch `.github/workflows/platform-preview-pool-census.yml` in the `preview` environment. Use `snapshot` for one bounded inventory or `sample` for a lifecycle window; `sample` accepts 1-60 minutes and a 5-60 second interval (the default is 45 minutes at 10 seconds). The workflow writes a `preview-pool-census/v1` artifact containing preview-node allocatable CPU and memory, non-preview requests, preview namespace kind and creation time, each container's request/limit, node, phase, termination/eviction reason, sampled maximum working set, sample count and first/last seen, deduplicated scheduling/eviction events, autoscaler status, sizing arithmetic, thin-sample warnings and any read errors. The current workloads are `admin-web`, `platform-api`, `platform-worker`, `preview-postgres`, and `platform-bootstrap`; the census also recognizes legacy `public-web` and `marketplace` pods.
+Dispatch `.github/workflows/platform-preview-pool-census.yml` in the `preview` environment. Use `snapshot` for one bounded inventory or `sample` for a lifecycle window; `sample` accepts 1-60 minutes and a 5-60 second interval (the default is 45 minutes at 10 seconds). The workflow writes a `preview-pool-census/v1` artifact containing preview-node allocatable CPU and memory, non-preview requests, preview namespace kind and creation time, each container's request/limit, node, phase, termination/eviction reason, sampled maximum working set, sample count and first/last seen, deduplicated scheduling/eviction events, autoscaler status, sizing arithmetic, thin-sample warnings and any read errors. See [Preview Node Pool](#preview-node-pool) for the current workload reservations and the legacy pods the census still recognizes.
 
 The census is strictly read-only: its script permits only `kubectl get` and kubelet `get --raw .../stats/summary`; it never writes pod specs, secrets, environment values or logs. A failed read produces `result: partial`, not a pass. A sampled peak is a lower bound and the artifact records the interval; containers observed fewer than three times are listed in `thinSamples`.
 
@@ -467,7 +467,7 @@ A failed `helm rollback` whose resource patch is rejected (for example the cert-
 
 ### 5. Verify, Reconcile, And Unlock
 
-All five application workloads (`public-web`, `marketplace`, `admin-web`, `platform-api`, and `platform-worker`) must be ready. Verify the authoritative live surfaces, then run the production-profile smoke with protected admin credentials already exported:
+Check readiness for every application workload in the restored Helm revision. Use `rollbackIdentity.workloadIdentities` in `artifacts/recovery/production-rollback.json` as the inventory. Verify the authoritative live surfaces, then run the production-profile smoke with protected admin credentials already exported:
 
 ```bash
 kubectl --namespace chase-sets-platform get deployments,rollouts,pods,ingress

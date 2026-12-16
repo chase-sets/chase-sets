@@ -282,6 +282,7 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
     providerKey?: string;
     externalKey?: string;
     catalog: CatalogProviderPromotionResolvedCatalogMapping;
+    resolvedReference?: Readonly<{ typeKey: string; referenceRecordId: ReferenceRecordId }>;
   }) {
     const trace: TracedQuery[] = [];
     const db: CatalogProviderDuplicatePreventionDb = {
@@ -297,9 +298,62 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
       externalKey: input.externalKey ?? input.observation.externalKey,
       normalized: input.normalized ?? input.observation.normalized,
       catalog: input.catalog,
+      ...(input.resolvedReference ? { resolvedReference: input.resolvedReference } : {}),
     });
     return { result, trace };
   }
+
+  it("refuses two projected Japanese TCGdex items through the resolved expansion record, whose name has no key", async () => {
+    const observation = observe(tcgdexPokemonCardSourceObservationMappingContract, {
+      ...tcgdexFixture,
+      observationId: "tcgdex_ja_sv1a_001_standard",
+      externalKey: "ja:sv1a-001",
+      sourceUrl: "https://api.tcgdex.net/v2/ja/cards/sv1a-001",
+      languageCode: "ja",
+      card: { ...tcgdexFixture.card, name: "ニャオハ" },
+      set: { id: "sv1a", name: "トリプレットビート" },
+      mergeIdentity: { ...tcgdexFixture.mergeIdentity, setId: "sv1a" },
+      externalCatalogItemReferences: [],
+      catalogHashMaterial: { ...tcgdexFixture.catalogHashMaterial, id: "sv1a-001", name: "ニャオハ", setId: "sv1a" },
+    });
+    const expansionName = String((observation.normalized as unknown as Record<string, unknown>).expansionName);
+    expect(expansionName).toBe("トリプレットビート");
+    expect(normalizeReferenceKey(expansionName)).toBe("");
+
+    const projected = [];
+    for (const catalogItemId of ["cat_ja_duplicate_a", "cat_ja_duplicate_b"]) {
+      projected.push(
+        await projectPromotedItem({
+          catalogItemId,
+          profile: tcgdexPokemonTcgProviderProfile,
+          contract: tcgdexPokemonCardSourceObservationMappingContract,
+          observation,
+          lookup: "provider-hierarchy",
+          reference: { typeKey: "expansion", nameKey: "expansionName" },
+          skipCommand: isReferenceLink,
+        }),
+      );
+    }
+    const { catalog, referenceRecordId } = projected[0]!;
+    expect(projected[1]!.referenceRecordId).toBe(referenceRecordId);
+    const resolveJa = (resolvedReference?: Readonly<{ typeKey: string; referenceRecordId: ReferenceRecordId }>) =>
+      resolve({
+        profile: tcgdexPokemonTcgProviderProfile,
+        ruleKey: "pokemon-card-deterministic-fields",
+        observation,
+        catalog,
+        ...(resolvedReference ? { resolvedReference } : {}),
+      });
+
+    // Control: rebuilt from the display name, the lookup finds no expansion and refuses nothing.
+    expect((await resolveJa()).result).toMatchObject({ status: "none" });
+    const { result } = await resolveJa({ typeKey: "expansion", referenceRecordId });
+    expect(result).toMatchObject({ status: "blocked", ruleKey: "pokemon-card-deterministic-fields" });
+    expect(result.status === "blocked" ? [...result.candidateCatalogItemIds].sort() : []).toEqual([
+      "cat_ja_duplicate_a",
+      "cat_ja_duplicate_b",
+    ]);
+  });
 
   it("rejects the pre-fix One Piece sealed key against the real seeded catalog", async () => {
     const profile = scrydexOnePieceSealedProductProviderProfile;
