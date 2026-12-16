@@ -6,7 +6,7 @@ import {
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
-import { createSellerSignIn } from "./seller-sign-in";
+import { createSellerSignIn, inertSellerSignIn, type SellerSignInSession } from "./seller-sign-in";
 import {
   stagedHoldReasons,
   type ClaimedOperationReservation,
@@ -104,6 +104,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   };
   const historyCache: HistoryCache = {};
   const signIn = createSellerSignIn(ports.indexedDB);
+  const signInSessions = new WeakMap<CoordinatorInput, SellerSignInSession>();
+  const sellerSignIn = (input: CoordinatorInput) => signInSessions.get(input) ?? inertSellerSignIn;
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -874,7 +876,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       const basis = await prepareStagedBasis({
         ...stagedPorts,
         reader: executor.stagedBasis,
-        signedIn: (value) => signIn.observe(input.connectionId, value),
+        signedIn: (value) => sellerSignIn(input).observe(value),
         remainingMs: () =>
           Date.parse(reservation.leaseExpiresAt) - ports.clock.now() - executor.dispatchDeadlineMs - 30_000,
         signal: AbortSignal.timeout(executor.dispatchDeadlineMs),
@@ -1076,12 +1078,16 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   async function coordinate(input: CoordinatorInput): Promise<CoordinatorResult> {
     try {
       identifier(input.connectionId);
-      // Nothing seller-local carries over to a later pairing.
-      if (input.reason === "unpair") await signIn.forget(input.connectionId);
       if (!input.accessToken) return { outcome: "unknown" };
       const currentAuthority = await authority(input);
       if (currentAuthority === "absent") return { outcome: "unknown" };
-      if (currentAuthority === "paired-idle") await budget.activate(input.connectionId);
+      if (currentAuthority === "paired-idle") {
+        await budget.activate(input.connectionId);
+        // Teardown changes the authority before it forgets seller-local state, so a pass that
+        // joins during teardown never writes, and nothing carries over to a later pairing.
+        const session = await signIn.begin(input.connectionId);
+        if ((await authority(input)) === "paired-idle") signInSessions.set(input, session);
+      }
       let state = await journal.read(input.connectionId);
       for (const member of state.members)
         if (
@@ -1152,8 +1158,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         const elapsed = ports.clock.monotonic ?? ports.clock.now;
         const claimStarted = elapsed();
         // Only a work claim carries the recovery: the server reads it there, not on provider-window
-        // claims. It stays pending, across restarts, until a 2xx answer to the claim that carried it.
-        const recovery = await signIn.pending(input.connectionId);
+        // claims. It stays pending, across restarts, until the server acknowledges it admitted it.
+        const recovery = await sellerSignIn(input).pending();
         const response = await request(
           input,
           "claim",
@@ -1166,7 +1172,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           undefined,
           recovery ? { "X-Channel-Sign-In-Recovered": "1" } : {},
         );
-        if (response.ok && recovery) await signIn.delivered(input.connectionId, recovery);
+        if (recovery && response.ok && response.headers.get("X-Channel-Sign-In-Recovery") === "admitted")
+          await sellerSignIn(input).admitted(recovery);
         if (!response.ok)
           return {
             outcome:
@@ -1184,7 +1191,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           const inventory = inventoryHold(response.headers.get("X-Channel-Inventory-Hold"));
           // Record a sign-in hold before this claim's reads, so a signed-in read below still yields the recovery.
           if (inventory !== null && typeof inventory === "object" && inventory.reason === "signIn")
-            await signIn.held(input.connectionId);
+            await sellerSignIn(input).held();
           if (history)
             needsHistoryAccess =
               history === "required" && response.headers.get("X-Channel-History-Access") === "required";
@@ -1226,7 +1233,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>
                     (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
-                  signedIn: (value) => signIn.observe(input.connectionId, value),
+                  signedIn: (value) => sellerSignIn(input).observe(value),
                 },
                 historyCache,
               );

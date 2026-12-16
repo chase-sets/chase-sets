@@ -132,6 +132,39 @@ it("signals an eligible permission request without returning provider work or ch
   expect(await result.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
 });
 
+it("acknowledges a sign-in recovery only when the claim service admitted it, on either claim body", async () => {
+  const route = http();
+  const ack = async (result: Awaited<ReturnType<ConnectorTransportServices["claim"]>>) => {
+    route.services.claim.mockResolvedValueOnce(result);
+    const response = await route.request("claim", {}, "connection_test", { "X-Channel-Sign-In-Recovered": "1" });
+    expect(response.status).toBe(200);
+    return response.headers.get("X-Channel-Sign-In-Recovery");
+  };
+  const reservation: ClaimedOperationReservation = {
+    reservationId: "cor_ack",
+    connectionId: "connection_test",
+    providerIdentity: { providerKey: "tcgplayer", environment: "sandbox" },
+    claimant: { claimantKind: "connector", claimantId: "pair_test" },
+    reservedAt: "2026-10-07T12:00:00Z",
+    leaseExpiresAt: "2026-10-07T12:30:00Z",
+    operations: [],
+  };
+  expect(await ack({ reservation: null, pollWindowSeconds: 60 })).toBeNull();
+  expect(await ack({ reservation: null, pollWindowSeconds: 60, signInRecovery: "admitted" })).toBe("admitted");
+  expect(await ack({ reservation, pollWindowSeconds: 60 })).toBeNull();
+  expect(await ack({ reservation, pollWindowSeconds: 60, signInRecovery: "admitted" })).toBe("admitted");
+  // The service receives the hint only for the literal value.
+  expect(route.services.claim.mock.calls.map((call) => call[4])).toEqual([true, true, true, true]);
+  await route.request("claim", {}, "connection_test", { "X-Channel-Sign-In-Recovered": "true" });
+  expect(route.services.claim.mock.calls.at(-1)?.[4]).toBe(false);
+  // A claim whose audit cannot be recorded is not acknowledged.
+  route.query.mockRejectedValueOnce(new Error("audit-unavailable"));
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, signInRecovery: "admitted" });
+  const unaudited = await route.request("claim", {}, "connection_test", { "X-Channel-Sign-In-Recovered": "1" });
+  expect(unaudited.status).toBe(503);
+  expect(unaudited.headers.get("X-Channel-Sign-In-Recovery")).toBeNull();
+});
+
 describe("connector-policy-manual-ingest-parity", () => {
   it("shares ingest defaults and independently names policy keys", () => {
     expect(connectorTransportPolicy.defaultValue).toEqual(connectorPolicyDefaults);

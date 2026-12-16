@@ -1,13 +1,54 @@
+import { readFileSync } from "node:fs";
 import { IDBDatabase, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createConnectorRetentionStore } from "../domain/connector-retention-store";
 import { parseRawExport, rawExportLifetime } from "../domain/raw-export-record";
 import { createRawExportDatabase } from "../integrations/raw-export-indexeddb";
 import { newerDatabaseVersion, openDatabase, retainedRows, retentionFixture } from "./raw-retention-test-support";
+import { createSellerSignIn } from "../domain/seller-sign-in";
+import * as extensionRecords from "../domain/extension-records";
+import * as rawExportRecord from "../domain/raw-export-record";
+import * as rawExportDatabase from "../integrations/raw-export-indexeddb";
+import { evaluate } from "./coordinator-mutation-support";
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("extension-raw-file-retention", () => {
+  it("forgets the seller-local sign-in recovery at pairing teardown only, and retries when that fails", async () => {
+    const run = async (create: typeof createConnectorRetentionStore) => {
+      const f = retentionFixture();
+      const store = create(f.ports);
+      const signIn = createSellerSignIn(f.indexedDB);
+      const paired = await signIn.begin("connection_A");
+      await paired.observe(false);
+      await paired.observe(true);
+      const recovery = await paired.pending();
+      expect((await store.run({ reason: "retention", deleteAll: false })).ok).toBe(true);
+      const kept = (await (await signIn.begin("connection_A")).pending()) === recovery;
+      expect((await store.run({ reason: "unpair", deleteAll: true })).ok).toBe(true);
+      return { kept, repaired: await (await signIn.begin("connection_A")).pending() };
+    };
+    expect(await run(createConnectorRetentionStore)).toEqual({ kept: true, repaired: null });
+    // Control: a teardown that skips it hands the old pairing's recovery to the next one.
+    const source = readFileSync(new URL("../domain/connector-retention-store.ts", import.meta.url), "utf8");
+    const keeping = evaluate(source.replace("if (input.deleteAll) await forgetSellerSignIn(ports.indexedDB);", ""), {
+      "./extension-records": extensionRecords,
+      "./raw-export-record": rawExportRecord,
+      "../integrations/raw-export-indexeddb": rawExportDatabase,
+    }).createConnectorRetentionStore as typeof createConnectorRetentionStore;
+    expect((await run(keeping)).repaired).toEqual(expect.any(String));
+    const f = retentionFixture();
+    const open = f.indexedDB.open.bind(f.indexedDB);
+    vi.spyOn(f.indexedDB, "open").mockImplementation((name, version) => {
+      if (name === "connector-seller-sign-in") throw new Error("storage-unavailable");
+      return open(name, version);
+    });
+    expect(await f.store.run({ reason: "unpair", deleteAll: true })).toEqual({
+      ok: false,
+      nextDeadline: null,
+      error: "cleanup-failed",
+    });
+  });
   it("closes a product connection on a synthetic newer-owner versionchange and preserves custody", async () => {
     const f = retentionFixture();
     await f.store.write(f.input());

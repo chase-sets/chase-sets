@@ -213,13 +213,15 @@ describeDb("staged-import-floor-policy-production", () => {
       { listing_id: "missing", staged_hold_count: 7, ready: false },
       { listing_id: "signed-out", staged_hold_count: 7, ready: false },
     ]);
-    await h.services.connectorFeed.claim(
-      { connectionId: target.connectionId, token: h.token },
-      { capabilities: ["publish"] },
-      () => {},
-      true,
-      true,
-    );
+    expect(
+      await h.services.connectorFeed.claim(
+        { connectionId: target.connectionId, token: h.token },
+        { capabilities: ["publish"] },
+        () => {},
+        true,
+        true,
+      ),
+    ).toMatchObject({ signInRecovery: "admitted" });
     expect(await read()).toMatchObject([
       { listing_id: "expired", staged_hold_count: 0 },
       { listing_id: "missing", staged_hold_count: 7, ready: false },
@@ -241,14 +243,32 @@ describeDb("staged-import-floor-policy-production", () => {
         true,
         true,
       );
-    await hint();
+    // Inside the cooldown nothing is admitted, so nothing is acknowledged and the connector keeps it.
+    expect(await hint()).not.toHaveProperty("signInRecovery");
     expect((await read())[0]).toMatchObject({ listing_id: "again", staged_hold_count: 3, ready: false });
-    await h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=$1 WHERE pairing_id=$2", [
-      new Date().toISOString(),
-      h.pairingId,
-    ]);
-    await hint();
+    const reset = () =>
+      h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=$1 WHERE pairing_id=$2", [
+        new Date().toISOString(),
+        h.pairingId,
+      ]);
+    await reset();
+    expect(await hint()).toMatchObject({ signInRecovery: "admitted" });
     expect((await read())[0]).toMatchObject({ listing_id: "again", staged_hold_count: 0, ready: true });
+    // Through the route the acknowledgment is a header, sent only for a recovery the claim admitted.
+    const routed = async (headers: Record<string, string>) => {
+      const response = await h.request("claim", { capabilities: ["publish"], maxOperations: 0 }, { headers });
+      expect(response.status).toBe(200);
+      return response.headers.get("X-Channel-Sign-In-Recovery");
+    };
+    await reset();
+    expect(await routed({})).toBeNull();
+    expect(await routed({ "X-Channel-Sign-In-Recovered": "1" })).toBe("admitted");
+    expect(await routed({ "X-Channel-Sign-In-Recovered": "1" })).toBeNull();
+    // A paused connection answers 200 but admits nothing, even outside the cooldown.
+    await reset();
+    await h.pause();
+    expect(await hint()).not.toHaveProperty("signInRecovery");
+    expect(await routed({ "X-Channel-Sign-In-Recovered": "1" })).toBeNull();
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();

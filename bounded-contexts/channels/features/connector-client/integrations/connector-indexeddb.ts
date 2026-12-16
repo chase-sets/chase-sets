@@ -69,35 +69,59 @@ export async function changeProviderBudget<T>(
   }
 }
 
-// Seller-local sign-in state has no replay authority either: only whether the paired connection
-// was last seen signed out, or a recovery not yet delivered. The extension has one paired profile,
-// so each change drops any other connection's row. `next: null` deletes this connection's row.
+// Seller-local sign-in state has no replay authority either. One row, for the paired connection
+// only: whether it was last seen signed out, or a recovery the server has not yet acknowledged.
+// The hint is optional, so opening its database is bounded: a blocked or slow open is a storage
+// failure, and a connection that opens after its caller gave up is closed at once.
+const sellerSignInStore = "pairing";
+const sellerSignInKey = "current";
+const sellerSignInOpenMs = 1000;
+function openSellerSignIn(indexedDB: IDBFactory): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("connector-seller-sign-in", 1);
+    let refused = false;
+    const refuse = (error: unknown) => {
+      clearTimeout(timer);
+      if (refused) return;
+      refused = true;
+      reject(error);
+    };
+    const timer = setTimeout(() => refuse(new Error("seller-sign-in-unavailable")), sellerSignInOpenMs);
+    open.onblocked = () => refuse(new Error("seller-sign-in-unavailable"));
+    open.onerror = () => refuse(open.error);
+    open.onupgradeneeded = () => {
+      if (refused) open.transaction!.abort();
+      else open.result.createObjectStore(sellerSignInStore);
+    };
+    open.onsuccess = () => {
+      clearTimeout(timer);
+      const db = open.result;
+      db.onversionchange = () => db.close();
+      if (refused) db.close();
+      else resolve(db);
+    };
+  });
+}
+
+/** `next: null` deletes the row; `undefined` leaves it. */
 export async function changeSellerSignIn<T>(
   indexedDB: IDBFactory,
-  connectionId: string,
   change: (previous: unknown) => { next?: unknown; result: T },
 ): Promise<T> {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open("connector-seller-sign-in", 1);
-    open.onupgradeneeded = () => open.result.createObjectStore("connections");
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = () => reject(open.error);
-  });
+  const db = await openSellerSignIn(indexedDB);
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction("connections", "readwrite", { durability: "strict" });
-      const store = tx.objectStore("connections");
-      const keys = store.getAllKeys();
-      const read = store.get(connectionId);
+      const tx = db.transaction(sellerSignInStore, "readwrite", { durability: "strict" });
+      const store = tx.objectStore(sellerSignInStore);
+      const read = store.get(sellerSignInKey);
       let value: T;
       tx.oncomplete = () => resolve(value);
       tx.onabort = () => reject(tx.error ?? new Error("seller-sign-in-unavailable"));
       read.onsuccess = () => {
         try {
           const { next, result } = change(read.result);
-          for (const key of keys.result) if (key !== connectionId) store.delete(key);
-          if (next === null) store.delete(connectionId);
-          else if (next !== undefined) store.put(next, connectionId);
+          if (next === null) store.delete(sellerSignInKey);
+          else if (next !== undefined) store.put(next, sellerSignInKey);
           value = result;
         } catch (error) {
           tx.abort();

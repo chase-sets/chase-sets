@@ -43,17 +43,19 @@ export function createConnectorTransportRoutes(services: ConnectorTransportServi
           identity = verified;
           c.set("connectorIdentity", verified);
         };
-        if (operation === "claim")
-          response = claimResponse(
-            await services.claim(
-              input,
-              value,
-              identify,
-              c.req.header("X-Channel-Dispatch-Protocol") === "1",
-              c.req.header("X-Channel-Sign-In-Recovered") === "1",
-            ),
+        if (operation === "claim") {
+          const result = await services.claim(
+            input,
+            value,
+            identify,
+            c.req.header("X-Channel-Dispatch-Protocol") === "1",
+            c.req.header("X-Channel-Sign-In-Recovered") === "1",
           );
-        else {
+          response = claimResponse(result);
+          // Only a recovery the server applied is acknowledged; the connector keeps any other.
+          if ("signInRecovery" in result && result.signInRecovery === "admitted")
+            response.headers.set("X-Channel-Sign-In-Recovery", "admitted");
+        } else {
           await services[operation](input, value, identify);
           response = new Response("{}", {
             status: operation === "ingest" ? 202 : 200,

@@ -260,13 +260,15 @@ describe("paired history reads", () => {
       wait: async (ms: number) => f.setNow(f.now() + ms),
       request: async (request) => {
         if (request.url.endsWith("/claim")) {
-          claims.push(request.headers.get("X-Channel-Sign-In-Recovered"));
+          const recovered = request.headers.get("X-Channel-Sign-In-Recovered");
+          claims.push(recovered);
           return Response.json(
             { reservation: null, pollWindowSeconds: 60 },
             {
               headers: {
                 "X-Channel-Server-Time": new Date(f.now()).toISOString(),
                 "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90000 }),
+                ...(recovered === "1" ? { "X-Channel-Sign-In-Recovery": "admitted" } : {}),
               },
             },
           );
@@ -293,7 +295,14 @@ describe("paired history reads", () => {
     expect(claims).toEqual([null, null, null, "1", null]);
   });
   // A coordinator whose history claims always issue work; the session read answers `session`.
-  function historyPolls(options: { claimStatus?: () => number; hold?: () => string | null; session: () => number }) {
+  // The server acknowledges a recovery it received unless `admit` says otherwise.
+  function historyPolls(options: {
+    claimStatus?: () => number;
+    hold?: () => string | null;
+    admit?: () => boolean;
+    session: () => number;
+    indexedDB?: IDBFactory;
+  }) {
     const claims: (string | null)[] = [];
     return {
       claims,
@@ -301,14 +310,17 @@ describe("paired history reads", () => {
         const f = await coordinatorFixture();
         const ports = {
           ...f.ports,
+          ...(options.indexedDB ? { indexedDB: options.indexedDB } : {}),
           historyAccess: async () => "granted" as const,
           wait: async (ms: number) => f.setNow(f.now() + ms),
           request: async (request: Request) => {
             if (request.url.endsWith("/claim")) {
-              claims.push(request.headers.get("X-Channel-Sign-In-Recovered"));
+              const recovered = request.headers.get("X-Channel-Sign-In-Recovered");
+              claims.push(recovered);
               const status = options.claimStatus?.() ?? 200;
               if (status !== 200) return new Response(null, { status });
               const hold = options.hold?.() ?? null;
+              const admitted = recovered === "1" && (options.admit?.() ?? true);
               return Response.json(
                 { reservation: null, pollWindowSeconds: 60 },
                 {
@@ -316,6 +328,7 @@ describe("paired history reads", () => {
                     "X-Channel-Server-Time": new Date(f.now()).toISOString(),
                     "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90000 }),
                     ...(hold ? { "X-Channel-Inventory-Hold": hold } : {}),
+                    ...(admitted ? { "X-Channel-Sign-In-Recovery": "admitted" } : {}),
                   },
                 },
               );
@@ -358,7 +371,7 @@ describe("paired history reads", () => {
     expect(await run()).toEqual([null, null, "1", "1", null]);
     // Spent on any answer, the recovery is lost with the 503.
     const unconditional = mutatedStagedImport({
-      coordinator: [["if (response.ok && recovery) await", "if (recovery) await"]],
+      coordinator: [['response.ok && response.headers.get("X-Channel-Sign-In-Recovery") === "admitted"', "true"]],
     });
     expect(await run(unconditional.createConnectorOperationCoordinator)).toEqual([null, null, "1", null, null]);
   });
@@ -375,9 +388,57 @@ describe("paired history reads", () => {
       return h.claims;
     };
     expect(await run()).toEqual([null, "1"]);
-    const late = mutatedStagedImport({ coordinator: [["await signIn.held(input.connectionId);", ""]] });
+    const late = mutatedStagedImport({ coordinator: [["await sellerSignIn(input).held();", ""]] });
     expect(await run(late.createConnectorOperationCoordinator)).toEqual([null, null]);
   });
+  it("keeps the recovery until the server acknowledges it admitted it, not on any 2xx", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      let session = 401;
+      let admit = false;
+      const h = historyPolls({ session: () => session, admit: () => admit });
+      const { f, ports } = await h.setup();
+      const coordinator = create(ports);
+      const poll = () => {
+        f.setNow(f.now() + 60_000);
+        return coordinator.coordinate({ ...f.input, reason: "work" });
+      };
+      await poll();
+      session = 200;
+      await poll();
+      // A paused connection, or one inside the server's cooldown, answers 200 without admitting it.
+      await poll();
+      await poll();
+      admit = true;
+      await poll();
+      await poll();
+      return h.claims;
+    };
+    expect(await run()).toEqual([null, null, "1", "1", "1", null]);
+    const anyOk = mutatedStagedImport({
+      coordinator: [['response.headers.get("X-Channel-Sign-In-Recovery") === "admitted"', "true"]],
+    });
+    expect(await run(anyOk.createConnectorOperationCoordinator)).toEqual([null, null, "1", null, null, null]);
+  });
+  it("still sends the work claim when the sign-in storage is blocked", async () => {
+    const h = historyPolls({ session: () => 200 });
+    const { f, ports } = await h.setup();
+    // A holder that never yields, with a deletion queued behind it: every later open of this database waits.
+    const holder = await new Promise<IDBDatabase>((resolve) => {
+      const open = ports.indexedDB.open("connector-seller-sign-in", 1);
+      open.onsuccess = () => resolve(open.result);
+    });
+    const deleted = new Promise<void>((resolve) => {
+      ports.indexedDB.deleteDatabase("connector-seller-sign-in").onsuccess = () => resolve();
+    });
+    const result = await Promise.race([
+      createConnectorOperationCoordinator(ports).coordinate({ ...f.input, reason: "work" }),
+      new Promise((resolve) => setTimeout(resolve, 8_000, "hung")),
+    ]);
+    expect(result).toMatchObject({ outcome: "ok" });
+    expect(h.claims).toEqual([null]);
+    holder.close();
+    await deleted;
+  }, 20_000);
   it("reports signed in only once the session decodes to the bound seller", async () => {
     const observe = async (read: typeof readHistory, session: () => Response, bound: string | null) => {
       const observed: boolean[] = [];

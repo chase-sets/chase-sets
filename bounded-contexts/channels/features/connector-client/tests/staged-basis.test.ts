@@ -107,13 +107,21 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
     if (settings.reportFailure && req.url.endsWith("/report")) return new Response(null, { status: 503 });
     if (req.url.endsWith("/claim")) {
       const entry = (await req.clone().json()).providerWindow;
-      claimLog.push({ window: Boolean(entry), recovered: req.headers.get("X-Channel-Sign-In-Recovered") });
+      const recovered = req.headers.get("X-Channel-Sign-In-Recovered");
+      claimLog.push({ window: Boolean(entry), recovered });
       if (entry) windows.push(entry);
-      else if (settings.inventoryHold !== null)
-        return Response.json(
-          { reservation: null, pollWindowSeconds: 120 },
-          { headers: { "X-Channel-Inventory-Hold": settings.inventoryHold } },
-        );
+      const response =
+        !entry && settings.inventoryHold !== null
+          ? Response.json(
+              { reservation: null, pollWindowSeconds: 120 },
+              { headers: { "X-Channel-Inventory-Hold": settings.inventoryHold } },
+            )
+          : await f.request(req);
+      // The server acknowledges a recovery it admitted, which it does only on a work claim.
+      if (entry || recovered !== "1") return response;
+      const headers = new Headers(response.headers);
+      headers.set("X-Channel-Sign-In-Recovery", "admitted");
+      return new Response(response.body, { status: response.status, headers });
     }
     if (new URL(req.url).searchParams.has("basis")) {
       if (settings.authorityStatus !== 200) return new Response(null, { status: settings.authorityStatus });
@@ -208,7 +216,7 @@ describe("automatic Staged reservation preparation", () => {
         [
           "            ...headers,",
           `            ...(action === "claim" &&
-            (await signIn.pending(input.connectionId).then(async (id) => id !== null && (await signIn.delivered(input.connectionId, id), true)))
+            (await sellerSignIn(input).pending().then(async (id) => id !== null && (await sellerSignIn(input).admitted(id), true)))
               ? { "X-Channel-Sign-In-Recovered": "1" }
               : {}),`,
         ],

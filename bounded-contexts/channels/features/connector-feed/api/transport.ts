@@ -94,6 +94,7 @@ export function createConnectorTransport(
         async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
+          let signInRecovered = false;
           if (signedIn && dispatchWindows && authority.connectionState === "active") {
             // This fixture hint is not proof of sign-in. Only release retry timing,
             // never dispatch pacing, and never more than once per five minutes.
@@ -104,7 +105,10 @@ export function createConnectorTransport(
                RETURNING pairing_id`,
               [input.connectionId, authority.pairingId, at],
             );
-            if (admitted.rows.length) await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
+            if (admitted.rows.length) {
+              await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
+              signInRecovered = true;
+            }
           }
           await recordConnectorHeartbeat(db, {
             connectionId: input.connectionId,
@@ -118,6 +122,7 @@ export function createConnectorTransport(
             accessExpiresAtMs,
             paused: authority.connectionState === "paused",
             pairingId: authority.pairingId,
+            signInRecovered,
             canaryGrantId:
               value.readyToShipCanary && authority.grant.userId === deps.readyToShipCanaryOwnerUserId
                 ? authority.grant.grantId
@@ -126,6 +131,8 @@ export function createConnectorTransport(
         },
         identify,
       );
+      // The connector keeps its recovery until it sees this: a paused connection or the cooldown admits nothing.
+      const recovery = admission.signInRecovered ? { signInRecovery: "admitted" as const } : {};
       // The committed authority transaction must release the connection stream before the canonical health hold reads it.
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
@@ -148,7 +155,12 @@ export function createConnectorTransport(
               ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
             });
       if (!reservation && !admission.paused && insufficient())
-        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          requiredLeaseMs: resolved.leaseMs,
+          ...recovery,
+        };
       const permission = value.history;
       const history =
         !reservation &&
@@ -194,9 +206,15 @@ export function createConnectorTransport(
           pollWindowSeconds: resolved.pollWindowSeconds,
           inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
           history,
+          ...recovery,
         };
       }
-      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds, ...(history ? { history } : {}) };
+      return {
+        reservation,
+        pollWindowSeconds: resolved.pollWindowSeconds,
+        ...(history ? { history } : {}),
+        ...recovery,
+      };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();
