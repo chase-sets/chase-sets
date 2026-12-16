@@ -367,17 +367,6 @@ Todd's explicit deferral; Epics stay unmilestoned and write-once, and
 superseding an Epic takes a superseding comment, plus closure when it is
 `full`.
 
-### Historical controller consumer
-
-The retired controller consumed the shared outcome policy. There is no
-controller release or dispatch step for direct delivery.
-
-Readiness receipts bind the milestone's node identity, number, title, description,
-and state as well as the issue revision. A receipt consumer supplies those live
-milestone values in `currentRevision.milestone`; a metadata-only change makes the
-receipt stale. Editing a milestone does not reliably change an issue revision.
-These records are historical; direct delivery does not require a new receipt.
-
 ## Rollup and progress
 
 Two numbers per wave, both generated:

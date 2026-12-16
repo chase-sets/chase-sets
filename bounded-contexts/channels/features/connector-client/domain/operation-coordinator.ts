@@ -6,6 +6,7 @@ import {
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
+import { createSellerSignIn, type SellerSignInPass } from "./seller-sign-in";
 import {
   stagedHoldReasons,
   type StagedHoldReason,
@@ -54,6 +55,8 @@ export type CoordinatorInput = Readonly<{
   accessToken: string;
   reason?: "boot" | "update" | "work" | "unpair";
   authority?: () => Promise<"paired-idle" | "report-only" | "absent">;
+  /** Changes with every new pairing, so nothing seller-local carries over to it. */
+  pairing?: number;
 }>;
 export type CoordinatorResult = Readonly<{
   outcome:
@@ -140,6 +143,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     }
   };
   const historyCache: HistoryCache = {};
+  const signIn = createSellerSignIn();
+  const signInPasses = new WeakMap<CoordinatorInput, SellerSignInPass>();
+  const sellerSignIn = (input: CoordinatorInput) => {
+    let pass = signInPasses.get(input);
+    if (!pass) signInPasses.set(input, (pass = signIn.begin(input.connectionId, input.pairing)));
+    return pass;
+  };
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -255,6 +265,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     action: "claim" | "report" | "ingest" | "heartbeat",
     body: object | string,
     signal?: AbortSignal,
+    headers: Readonly<Record<string, string>> = {},
   ) {
     return ports.request(
       new Request(
@@ -267,9 +278,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             Authorization: `Bearer ${input.accessToken}`,
             ...(action === "report" ? { "X-Channel-Server-Time": "requested" } : {}),
             ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
-            ...(action === "claim" && ports.executors.some((executor) => executor.stagedBasis?.takeSignInRecovery?.())
-              ? { "X-Channel-Sign-In-Recovered": "1" }
-              : {}),
+            ...headers,
           },
           body: typeof body === "string" ? body : canonicalJson(body),
           ...(signal ? { signal } : {}),
@@ -921,6 +930,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       const basis = await prepareStagedBasis({
         ...stagedPorts,
         reader: executor.stagedBasis,
+        // The readback runs under this reservation, so its server-issued time stamps the observation.
+        signedIn: (value) => sellerSignIn(input).observe(value, reservation.reservedAt),
         remainingMs: () =>
           Date.parse(reservation.leaseExpiresAt) - ports.clock.now() - executor.dispatchDeadlineMs - 30_000,
         signal: AbortSignal.timeout(executor.dispatchDeadlineMs),
@@ -1155,6 +1166,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       if (!input.accessToken) return { outcome: "unknown" };
       const currentAuthority = await authority(input);
       if (currentAuthority === "absent") return { outcome: "unknown" };
+      sellerSignIn(input);
       if (currentAuthority === "paired-idle") await budget.activate(input.connectionId);
       let state = await journal.read(input.connectionId);
       for (const member of state.members)
@@ -1225,12 +1237,19 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             : access;
         const elapsed = ports.clock.monotonic ?? ports.clock.now;
         const claimStarted = elapsed();
-        const response = await request(input, "claim", {
-          ...(history ? { history } : {}),
-          ...(available && capabilities.length ? { capabilities } : {}),
-          ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
-          ...(available < journalLimit ? { maxOperations: available } : {}),
-        });
+        // Every ordinary work claim (never a provider-window claim) carries the latest observation.
+        const response = await request(
+          input,
+          "claim",
+          {
+            ...(history ? { history } : {}),
+            ...(available && capabilities.length ? { capabilities } : {}),
+            ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
+            ...(available < journalLimit ? { maxOperations: available } : {}),
+          },
+          undefined,
+          sellerSignIn(input).header(),
+        );
         if (!response.ok)
           return {
             outcome:
@@ -1286,6 +1305,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>
                     (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
+                  // These reads run under this claim, so its server time stamps the observation.
+                  signedIn: (value) => sellerSignIn(input).observe(value, time),
                 },
                 historyCache,
               );

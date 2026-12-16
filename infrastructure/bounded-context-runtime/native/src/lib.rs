@@ -6,6 +6,7 @@ mod subscription_page_transaction;
 mod subscription_poison;
 mod subscription_replay;
 mod subscription_stream;
+mod subscription_stream_retry;
 
 pub use subscription_application::{
     ApplicationClaim, ApplicationCompletion, ApplicationError, ApplicationEvent,
@@ -39,4 +40,8 @@ pub use subscription_replay::{
 pub use subscription_stream::{
     BlockedStreamRow, MatchedSubscriptionEvent, MatchedSubscriptionEventError,
     SubscriptionErrorPolicy, SubscriptionStreamTarget, apply_matched_subscription_event,
+};
+pub use subscription_stream_retry::{
+    BlockedStreamRetried, BlockedStreamRetry, BlockedStreamRetryState, RetryBlockedStreamError,
+    StillBlocked, SubscriptionStreamRetryTarget, retry_blocked_stream,
 };

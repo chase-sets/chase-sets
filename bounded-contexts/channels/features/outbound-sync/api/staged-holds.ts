@@ -7,6 +7,12 @@ export async function retryAfterConnectorRecovery(
   connectionId: string,
   at: string,
   recovery: "paired" | "refresh" | "signed-in",
+  /**
+   * Release only holds stamped before this time. A hold without a current stamp (recorded before
+   * stamping, or written by an older pod during a rolling deploy, which bumps the revision without
+   * restamping) is never released this way; it keeps the other paths.
+   */
+  reportedBefore?: string,
 ) {
   const reasons =
     recovery === "paired"
@@ -23,10 +29,11 @@ export async function retryAfterConnectorRecovery(
      FROM (
        SELECT operation_id FROM channel_outbound_operations
        WHERE connection_id=$1 AND status IN ('pending','in-flight') AND last_rejection_code = ANY($3::text[])
+         AND ($4::timestamptz IS NULL OR (staged_hold_revision = revision AND staged_hold_at < $4::timestamptz))
        ORDER BY operation_id FOR UPDATE
      ) AS locked
      WHERE operation.operation_id=locked.operation_id`,
-    [connectionId, at, reasons],
+    [connectionId, at, reasons, reportedBefore ?? null],
   );
   // A connector reservation in flight during recovery can still report a session hold it observed
   // before. Remember those reservations so their late reports are released on arrival too.

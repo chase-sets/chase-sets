@@ -178,6 +178,92 @@ describe("native projection transport", () => {
       }
     },
   );
+  it.each(["category", "search"] as const)(
+    "sends the %s retry frame with the stream id as hex and parses each outcome",
+    async (projection) => {
+      const owner = `native-${projection}-${"a".repeat(32)}`;
+      for (const [reply, expected] of [
+        [
+          `retry ${owner} 7 3 2 resolved\n`,
+          { kind: "retry", ownerId: owner, fencingToken: 7n, inspected: 3, applied: 2, state: "resolved" },
+        ],
+        [
+          `retry ${owner} 9007199254740993 0 0 already-resolved\n`,
+          {
+            kind: "retry",
+            ownerId: owner,
+            fencingToken: 9007199254740993n,
+            inspected: 0,
+            applied: 0,
+            state: "already-resolved",
+          },
+        ],
+        ...(["transient", "poison", "deferred", "cascade", "deadline"] as const).map(
+          (reason) =>
+            [
+              `retry ${owner} 7 1 0 ${reason}\n`,
+              {
+                kind: "retry",
+                ownerId: owner,
+                fencingToken: 7n,
+                inspected: 1,
+                applied: 0,
+                state: "still-blocked",
+                reason,
+              },
+            ] as const,
+        ),
+        ["contended\n", { kind: "contended" }],
+        ["failed\n", { kind: "failed" }],
+      ] as const) {
+        const { connect, peer, writes, port } = socket(projection);
+        try {
+          const retry = port.retry!(hostLine, new AbortController().signal, "catalog.item-\u00e9");
+          expect(writes).toEqual([`${projection}.retry 636174616c6f672e6974656d2dc3a9 ` + hostLine]);
+          peer.push(reply);
+          peer.push(null);
+          expect(await retry).toEqual(expected);
+        } finally {
+          connect.mockRestore();
+        }
+      }
+    },
+  );
+  it.each([
+    `retry native-category-${"a".repeat(32)} 0 1 1 resolved\n`,
+    `retry native-category-${"a".repeat(32)} 7 1 2 resolved\n`,
+    `retry native-category-${"a".repeat(32)} 7 1 1 already-resolved\n`,
+    `retry native-category-${"a".repeat(32)} 7 9007199254740992 0 resolved\n`,
+    `retry native-category-${"a".repeat(32)} 7 1 1 blocked\n`,
+    `retry native-category-${"a".repeat(32)} 7 1 1\n`,
+    `retry native-search-${"a".repeat(32)} 7 1 1 resolved\n`,
+    `recovery native-category-${"a".repeat(32)} 7 reset\n`,
+    `retry native-category-${"a".repeat(32)} 7 1 1 resolved\n`.repeat(2),
+  ])("refuses malformed retry reply %#", async (bad) => {
+    const { connect, peer, port } = socket();
+    try {
+      const retry = port.retry!(hostLine, new AbortController().signal, "catalog.item-7");
+      peer.push(bad);
+      peer.push(null);
+      await expect(retry).rejects.toThrow(/^Projection host unavailable or invalid reply\.$/u);
+    } finally {
+      connect.mockRestore();
+    }
+  });
+  it.each(["", "a\u0000b", "x".repeat(513), "\ud800", "\u00e9".repeat(257)])(
+    "refuses stream id %# the host would not accept without connecting",
+    async (streamId) => {
+      const { connect, writes, port } = socket();
+      try {
+        await expect(port.retry!(hostLine, new AbortController().signal, streamId)).rejects.toThrow(
+          /^Stream id is not one the projection host accepts\.$/u,
+        );
+        expect(writes).toEqual([]);
+      } finally {
+        connect.mockRestore();
+      }
+    },
+  );
   it.each(["abort", "deadline"])("destroys a stalled connection on %s even with partial bytes", async (mode) => {
     vi.useFakeTimers();
     const { connect, peer, port } = socket();
@@ -711,12 +797,113 @@ describe("projection dispatch selection", () => {
     expect(cancelled.completeProjectionOperation).toHaveBeenCalledWith(
       expect.objectContaining({ result: expect.objectContaining({ state: "cancelled" }) }),
     );
-    // No native blocked-stream retry, and no rebuild on a host that does not recover the group.
+    // No blocked-stream retry without its native counterpart wired, and no rebuild
+    // on a host that does not recover the group.
     expect(String((await run(native, "retry-blocked-stream", unused)).error)).toContain("handback required");
     expect(String((await run(dispatchOf(first, false), "rebuild-projection-group", unused)).error)).toContain(
       "handback required",
     );
     expect(unused).not.toHaveBeenCalled();
+  });
+
+  it("retries a blocked stream of a dispatched group on its host, waiting out contention until the acquire timeout", async () => {
+    const subscription = { checkpointKey: "first:catalog:v1", projectionName: "first", targetContextName: "inventory" };
+    const first = { ...createProjectionGroup({ subscriptionRunners: [subscription] }), projectionName: "first" };
+    const runtime = { projectionGroups: [first], subscriptionRunners: first.subscriptionRunners };
+    const dispatchOf = (recoversNatively = true) =>
+      ({ group: first, binding: first, assertBound: vi.fn(), recoversNatively }) as unknown as ProjectionDispatch;
+    const native = dispatchOf();
+    type Retry = NonNullable<Parameters<typeof collectProjectionOperationRunners>[1]["retryDispatch"]>;
+    const run = async (
+      dispatch: ProjectionDispatch,
+      retryDispatch: Retry | undefined,
+      leaseAcquireTimeoutMs = 60_000,
+      state: "running" | "cancel_requested" = "running",
+    ) => {
+      const operation = createClaimedOperationRecord({
+        operationKind: "retry-blocked-stream",
+        projectionKey: "first:catalog:v1",
+        streamId: "item-1",
+      });
+      const completeProjectionOperation = vi.fn<PlatformControlPlane["completeProjectionOperation"]>(async () => true);
+      const failProjectionOperation = vi.fn<PlatformControlPlane["failProjectionOperation"]>(async () => true);
+      const acquireLease = vi.fn(async () => null);
+      const controlPlane = createAlwaysLeasedControlPlane({
+        claimProjectionOperation: vi
+          .fn<PlatformControlPlane["claimProjectionOperation"]>()
+          .mockResolvedValueOnce({ ...operation, contextName: "inventory", projectionName: "first" })
+          .mockResolvedValue(null),
+        recordProjectionOperationProgress: async () => true,
+        getProjectionOperation: async () => ({ ...operation, state }),
+        completeProjectionOperation,
+        failProjectionOperation,
+        acquireLease,
+      });
+      const [runner] = collectProjectionOperationRunners(runtime as never, {
+        dispatches: [dispatch],
+        ...(retryDispatch ? { retryDispatch } : {}),
+        controlPlane,
+        leaseAcquireTimeoutMs,
+        leaseAcquireRetryIntervalMs: 1,
+      });
+      const error = await runner.runOnce().then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      return { error, completeProjectionOperation, failProjectionOperation, acquireLease };
+    };
+    const replies = [false, false, true];
+    const retry = vi.fn<Retry>(async (dispatch, _signal, streamId, progress) => {
+      expect(dispatch).toBe(native);
+      expect(streamId).toBe("item-1");
+      expect(progress.started).toBe(false);
+      return replies.shift()!;
+    });
+    const done = await run(native, retry);
+    expect(done.error).toBeUndefined();
+    expect(retry).toHaveBeenCalledTimes(3);
+    expect(done.completeProjectionOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ result: { state: "completed" } }),
+    );
+    // The TypeScript path never takes the group lease for a dispatched group.
+    expect(done.acquireLease).not.toHaveBeenCalled();
+    // A lease that never frees requeues the operation, as the TypeScript path does.
+    const contended = await run(native, async () => false, 5);
+    expect(contended.error).toBeInstanceOf(ProjectionRunnerLeaseUnavailableError);
+    expect(contended.failProjectionOperation).toHaveBeenCalledWith(expect.objectContaining({ retryable: true }));
+    // Once a step has run, an unfinished retry (a cascade or the host's time
+    // limit) and later contention keep going past the acquire timeout.
+    let steps = 0;
+    const continued = await run(
+      native,
+      async (_dispatch, _signal, _streamId, progress) => {
+        steps++;
+        if (steps === 1) progress.started = true;
+        if (steps < 4) await new Promise((resolve) => setTimeout(resolve, 5));
+        return steps === 4;
+      },
+      2,
+    );
+    expect(continued.error).toBeUndefined();
+    expect(steps).toBe(4);
+    expect(continued.completeProjectionOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ result: { state: "completed" } }),
+    );
+    // A cancel stops it before the next call; a host that does not recover the
+    // group refuses it.
+    const unused = vi.fn<Retry>(async () => true);
+    const cancelled = await run(native, unused, 60_000, "cancel_requested");
+    expect(cancelled.completeProjectionOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ result: expect.objectContaining({ state: "cancelled" }) }),
+    );
+    expect(String((await run(dispatchOf(false), unused)).error)).toContain("handback required");
+    expect(unused).not.toHaveBeenCalled();
+    // A failed host step fails the operation for its ordinary retry.
+    const failed = await run(native, async () => {
+      throw new Error("Native projection stream retry failed on its host.");
+    });
+    expect(String(failed.error)).toContain("failed on its host");
+    expect(failed.completeProjectionOperation).not.toHaveBeenCalled();
   });
 
   it("keeps the unselected runner, timer, heartbeat, readiness and status trace byte-identical", async () => {
