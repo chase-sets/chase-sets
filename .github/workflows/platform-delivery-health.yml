@@ -78,7 +78,7 @@ jobs:
   reporter:
     name: Report Delivery Health Failure
     needs: publish
-    if: ${{ always() }}
+    if: ${{ always() && needs.publish.result == 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -88,7 +88,6 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       - name: Report workflow failure
-        if: ${{ contains(needs.*.result, 'failure') }}
         uses: ./.github/actions/report-scheduled-workflow-alert
         with:
           github-token: ${{ github.token }}

@@ -28,19 +28,38 @@ pub(crate) async fn pass<P: Projection>(
         fencing_token: token,
     };
     replay(
-        config,
+        (config, P::STREAM_PREFIXES),
         t,
         lease,
         active,
         async |target, sql, key| target.recovery(sql, key).await,
         async |sql, k, table| s.head(sql, k, table).await,
-        async |stmt| s.page(stmt, &config).await,
+        async |stmt| s.page(stmt, &config, P::STREAM_PREFIXES).await,
     )
     .await
 }
 
+/// How a handler's failure is recorded: a rejection quarantines the stream, an
+/// exhausted transaction budget may escalate, and anything else retries.
+pub(crate) fn classify(config: &Replay, err: &Error) -> SubscriptionHandlerFailure<'static> {
+    SubscriptionHandlerFailure {
+        kind: match err {
+            Error::Handler => SubscriptionHandlerFailureKind::Permanent,
+            Error::TransactionBudget => SubscriptionHandlerFailureKind::TransactionBudgetExceeded,
+            _ => SubscriptionHandlerFailureKind::Transient,
+        },
+        message: if matches!(err, Error::Handler) {
+            config.rejected
+        } else {
+            config.interrupted
+        },
+        stack: None,
+    }
+}
+
+/// stream_prefixes narrows the page as the incumbent's streamPrefixes do.
 async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
-    config: Replay,
+    (config, stream_prefixes): (Replay, &'static [&'static str]),
     t: &mut T,
     lease: SubscriptionCheckpointLease<'_>,
     active: &(impl Fn() -> bool + ?Sized),
@@ -65,7 +84,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
         .read_page(
             SubscriptionPageSelection {
                 event_types: config.event_types,
-                stream_prefixes: &[],
+                stream_prefixes,
                 limit: 100,
             },
             active,
@@ -108,21 +127,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                     now,
                     active,
                     |e| config.event_types.contains(&e.kind.as_str()),
-                    |err| SubscriptionHandlerFailure {
-                        kind: match err {
-                            Error::Handler => SubscriptionHandlerFailureKind::Permanent,
-                            Error::TransactionBudget => {
-                                SubscriptionHandlerFailureKind::TransactionBudgetExceeded
-                            }
-                            _ => SubscriptionHandlerFailureKind::Transient,
-                        },
-                        message: if matches!(err, Error::Handler) {
-                            config.rejected
-                        } else {
-                            config.interrupted
-                        },
-                        stack: None,
-                    },
+                    |err| classify(&config, err),
                 )
                 .await
                 .map_err(|_| Error::Database)?;

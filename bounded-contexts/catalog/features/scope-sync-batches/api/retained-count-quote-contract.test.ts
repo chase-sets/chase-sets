@@ -337,7 +337,11 @@ describe("retained count quote port contract", () => {
     quoteRow(f);
     retainedReads(f, { latest: null, historical: null, approvals: "0", outcomes: [] });
     f.reads.push(
-      [/WHERE account_slot=\$1 AND event_kind='usage' ORDER BY position DESC LIMIT 1$/, [f.slot], []],
+      [
+        /^SELECT payload,folded_through::text AS folded_through FROM catalog_scope_sync_count_usage_authority WHERE account_slot=\$1$/,
+        [f.slot],
+        [],
+      ],
       [
         /recorded_at > \$2::timestamptz\).*AS debits,.*catalog_scope_sync_batches/,
         [f.slot, null],

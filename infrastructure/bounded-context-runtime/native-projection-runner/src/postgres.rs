@@ -13,6 +13,9 @@ pub trait Projection {
     const REPLAY: Replay;
     /// How `recover_fenced` resets this group; None: it does not recover it.
     const RESET: Option<crate::recovery::Reset> = None;
+    /// The incumbent's `streamPrefixes`: when set, a page reads only events on
+    /// streams with one of these prefixes, as the incumbent's page read does.
+    const STREAM_PREFIXES: &'static [&'static str] = &[];
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -29,10 +32,15 @@ pub trait Projection {
 
 mod lease;
 mod recovery;
+mod retry;
 pub(crate) mod source;
 pub(crate) mod target;
 pub use lease::{run_fenced, run_once};
-pub use recovery::{Recovered, Recovery, recover_fenced};
+pub use recovery::{Recovered, Recovery, Request, recover_fenced};
+pub use retry::{
+    BlockedStreamRetried, BlockedStreamRetryState, Retried, STREAM_ID_LIMIT, StillBlocked,
+    retry_fenced,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

@@ -3,7 +3,8 @@ use chase_sets_discovery_search_projection::apply::{
     self, BUDGET, Cursor, Reply, Transaction, rebuild::rebuild,
 };
 pub use chase_sets_projection_runner::postgres::{
-    Applied, Endpoint, Error, Receipt, Recovered, Recovery,
+    Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, Receipt, Recovered,
+    Recovery, Request as RecoveryRequest, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
@@ -58,8 +59,20 @@ pub async fn recover_fenced(
     endpoints: Endpoints<'_>,
     owner: &str,
     aliases: bool,
+    request: RecoveryRequest,
 ) -> Result<Option<Recovered>, Error> {
-    postgres::recover_fenced(Search { aliases }, endpoints.into(), owner).await
+    postgres::recover_fenced(Search { aliases }, endpoints.into(), owner, request).await
+}
+
+/// An operator's retry of one blocked stream (see `retry_fenced`). A cascading
+/// event refreshes at most one budget per retry.
+pub async fn retry_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    aliases: bool,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_fenced(Search { aliases }, endpoints.into(), owner, stream).await
 }
 
 // The backend is synchronous and needs each result to choose its next statement.
