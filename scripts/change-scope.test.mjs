@@ -5123,6 +5123,8 @@ describe("change-scope", () => {
     "bounded-contexts/discovery/features/search/read-model/search-projection-backend/src/document.rs",
     "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/src/postgres.rs",
     "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection/src/lib.rs",
+    "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/src/postgres.rs",
+    "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/src/lib.rs",
     "infrastructure/platform-runtime/native/src/worker_lease.rs",
     "infrastructure/event-core-postgres/native/Cargo.toml",
     "infrastructure/bounded-context-runtime/native-projection-runner/Cargo.lock",

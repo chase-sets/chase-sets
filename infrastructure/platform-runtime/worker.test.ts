@@ -118,7 +118,7 @@ describe("native projection transport", () => {
       connect.mockRestore();
     }
   });
-  it.each(["category", "search"] as const)(
+  it.each(["category", "search", "allocation"] as const)(
     "sends the %s recovery frame and parses each step under its own owner",
     async (projection) => {
       const owner = `native-${projection}-${"a".repeat(32)}`;
@@ -157,7 +157,7 @@ describe("native projection transport", () => {
     },
   );
   it.each(
-    (["category", "search"] as const).flatMap((projection) => {
+    (["category", "search", "allocation"] as const).flatMap((projection) => {
       const owner = `native-${projection}-${"a".repeat(32)}`;
       const other = `native-${projection === "category" ? "search" : "category"}-${"a".repeat(32)}`;
       return [
@@ -184,7 +184,7 @@ describe("native projection transport", () => {
       connect.mockRestore();
     }
   });
-  it.each(["category", "search"] as const)(
+  it.each(["category", "search", "allocation"] as const)(
     "sends the %s rebuild verb only for a rebuild request",
     async (projection) => {
       const owner = `native-${projection}-${"a".repeat(32)}`;
@@ -209,7 +209,7 @@ describe("native projection transport", () => {
       }
     },
   );
-  it.each(["category", "search"] as const)(
+  it.each(["category", "search", "allocation"] as const)(
     "sends the %s retry frame with the stream id as hex and parses each outcome",
     async (projection) => {
       const owner = `native-${projection}-${"a".repeat(32)}`;
@@ -595,9 +595,10 @@ describe("native projection transport", () => {
     }
   });
   it("bounds each receipt's processed count by a page plus that projection's cascade budget", async () => {
-    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500, picker: 0 });
+    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500, picker: 0, allocation: 0 });
     const search = "native-search-" + "b".repeat(32);
     const picker = "native-picker-" + "c".repeat(32);
+    const allocation = "native-allocation-" + "d".repeat(32);
     for (const [projection, ownerId, receipt, accepted] of [
       ["category", owner, "200 100", true],
       ["category", owner, "200 101", false],
@@ -613,6 +614,10 @@ describe("native projection transport", () => {
       // Each socket's owner names its projection: another projection's receipt is refused.
       ["picker", search, "200 100", false],
       ["category", picker, "200 100", false],
+      ["allocation", allocation, "200 100", true],
+      ["allocation", allocation, "3 4", false],
+      ["allocation", picker, "200 100", false],
+      ["picker", allocation, "200 100", false],
     ] as const) {
       const { connect, peer } = socket();
       try {

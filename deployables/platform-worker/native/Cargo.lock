@@ -213,6 +213,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-channel-allocation-projection"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-inventory-channel-allocation-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-inventory-channel-allocation-projection",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-managed-postgres"
 version = "0.1.0"
 dependencies = [
@@ -241,6 +263,7 @@ dependencies = [
  "chase-sets-discovery-search-runner",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-identity-founders-cohort-worker",
+ "chase-sets-inventory-channel-allocation-runner",
  "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "getrandom 0.4.4",

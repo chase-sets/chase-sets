@@ -36,6 +36,8 @@ COPY bounded-contexts/discovery/features/search/read-model/search-projection-bac
 COPY bounded-contexts/discovery/features/search/read-model/search-projection-runner/ bounded-contexts/discovery/features/search/read-model/search-projection-runner/
 COPY bounded-contexts/discovery/support/runtime-support/slug-backend/ bounded-contexts/discovery/support/runtime-support/slug-backend/
 COPY bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/ bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/
+COPY bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/ bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/
+COPY bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/ bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/
 COPY infrastructure/bounded-context-runtime/native/ infrastructure/bounded-context-runtime/native/
 COPY infrastructure/bounded-context-runtime/native-projection-runner/ infrastructure/bounded-context-runtime/native-projection-runner/
 COPY infrastructure/event-core-postgres/native/ infrastructure/event-core-postgres/native/

@@ -47,6 +47,12 @@ infrastructure/**/target
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/*.rs
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/Cargo.toml
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/Cargo.lock
+!bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/*.rs
+!bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/Cargo.toml
+!bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/Cargo.lock
+!bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/*.rs
+!bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/Cargo.toml
+!bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/Cargo.lock
 !infrastructure/bounded-context-runtime/native/**/*.rs
 !infrastructure/bounded-context-runtime/native/**/Cargo.toml
 !infrastructure/bounded-context-runtime/native/**/Cargo.lock
@@ -70,6 +76,8 @@ bounded-contexts/discovery/features/search/read-model/search-projection-backend/
 bounded-contexts/discovery/features/search/read-model/search-projection-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
 bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/target
+bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/target
+bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/target
 infrastructure/bounded-context-runtime/native/**/target
 infrastructure/bounded-context-runtime/native-projection-runner/**/target
 infrastructure/event-core-postgres/native/**/target

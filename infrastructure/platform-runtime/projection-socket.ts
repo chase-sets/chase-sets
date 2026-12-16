@@ -82,25 +82,30 @@ const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
 const FINGERPRINT_LIMIT = 4096;
 const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
 
-/** The projections the native Discovery host serves, each on its own socket. */
-export type HostProjection = "category" | "search" | "picker";
+/** The projections the native host serves, each on its own socket. */
+export type HostProjection = "category" | "search" | "picker" | "allocation";
 /** A setting the host attests because it changes what a projection writes. */
 export type HostSetting = "aliases=on" | "aliases=off";
 
 /** The contexts the native host's projections read from; each is a binding of its own. */
-export type HostSource = "catalog" | "collections";
+export type HostSource = "catalog" | "collections" | "inventory";
 /**
  * The databases the worker configured the host with: Discovery, the control
- * plane, and the source each hosted projection reads.
+ * plane, and the source each hosted projection reads (Inventory is also the
+ * allocation's target).
  */
 export type HostDatabases = Readonly<
   { discovery: CategoryHostDatabase; control: CategoryHostDatabase } & Partial<Record<HostSource, CategoryHostDatabase>>
 >;
 
+// A stream prefix the line names: printable, without a space or a comma.
+const STREAM_PREFIX = /^[\x21-\x2b\x2d-\x7e]{1,63}$/u;
+
 /**
  * The exact fingerprint line a projection host must attest for this worker: the
- * same build, replay contract, setting and database names the worker configured
- * it with, naming the projection's own source binding. Only search has a setting.
+ * same build, replay contract, stream prefixes, setting and database names the
+ * worker configured it with, naming the projection's own source and target
+ * bindings (once when they are the same database). Only search has a setting.
  */
 export function categoryHostFingerprint(
   input: Readonly<{
@@ -112,9 +117,14 @@ export function categoryHostFingerprint(
 ) {
   const { build, binding, databases, setting } = input;
   const source = binding.sourceContextName;
+  const target = binding.targetContextName;
   // A binding names only the source database it was configured with, never Discovery or control.
   if (!CONTEXT.test(source) || source === "discovery" || source === "control" || !Object.hasOwn(databases, source))
     throw unavailable();
+  // It writes Discovery, or the source context it reads (the allocation's Inventory).
+  if (target !== "discovery" && target !== source) throw unavailable();
+  const prefixes = binding.streamPrefixes ?? [];
+  if (!prefixes.every((prefix) => STREAM_PREFIX.test(prefix))) throw unavailable();
   const configuredDatabases: Readonly<Record<string, CategoryHostDatabase | undefined>> = databases;
   const named = (name: string) => {
     const configured = configuredDatabases[name];
@@ -142,9 +152,10 @@ export function categoryHostFingerprint(
       `checkpoint=${binding.checkpointKey}`,
       `lease=${createProjectionGroupRunnerLeaseName(binding)}`,
       `events=${events}`,
+      ...(prefixes.length ? [`streams=${prefixes.join(",")}`] : []),
       ...(setting === undefined ? [] : [setting]),
       named(source),
-      named("discovery"),
+      ...(target === source ? [] : [named(target)]),
       named("control"),
     ].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
@@ -159,6 +170,7 @@ export const HOST_CASCADE_BUDGET: Readonly<Record<HostProjection, number>> = Obj
   category: 0,
   search: 500,
   picker: 0,
+  allocation: 0,
 });
 // A pass reads at most one page of events.
 const PAGE_LIMIT = 100;
@@ -167,6 +179,7 @@ const APPLIED = {
   category: /^applied (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
   search: /^applied (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
   picker: /^applied (native-picker-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
+  allocation: /^applied (native-allocation-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
 } as const;
 
 function parseReply(frame: string, projection: HostProjection): ProjectionReply {
@@ -199,6 +212,8 @@ const RECOVERY = {
     /^recovery (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
   picker:
     /^recovery (native-picker-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
+  allocation:
+    /^recovery (native-allocation-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
 } as const;
 
 function parseRecovery(frame: string, projection: HostProjection): RecoveryReply {
@@ -243,6 +258,8 @@ const RETRY = {
     /^retry (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
   picker:
     /^retry (native-picker-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
+  allocation:
+    /^retry (native-allocation-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
 } as const;
 // "retry", owner, fence, two counts and the longest state, with separators.
 const RETRY_REPLY_LIMIT = 160;
