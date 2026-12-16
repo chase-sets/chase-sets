@@ -232,6 +232,35 @@ describeDb("durable Scope Sync sealed requests", () => {
     ]);
   });
 
+  it("keeps and logs the value-free response shape the extension reports", async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const responseShape = [
+      { stage: "search", path: "results.*.results.*.customAttributes.number", issue: "invalid_type", received: "null" },
+    ];
+    const failure = JSON.stringify({
+      kind: "failure",
+      code: "provider-response-unqualified",
+      endpointCode: "invalid-response",
+      responseShape,
+    });
+    expect(await (await h.send(failure)).json()).toEqual(JSON.parse(failure));
+    expect(await h.settle()).toMatchObject({ status: "failed" });
+    const receipts = (
+      await h.pool.query<{ receipt: unknown }>(
+        "SELECT receipt FROM catalog_set_name_requests WHERE closed_at IS NOT NULL",
+      )
+    ).rows;
+    expect(receipts).toEqual([{ receipt: JSON.parse(failure) }]);
+    expect(failureLines(warn)).toEqual([
+      expect.objectContaining({
+        failureCode: "provider-response-unqualified",
+        endpointCode: "invalid-response",
+        responseShape,
+      }),
+    ]);
+  });
+
   it("refuses a canonical revocation after staging even before the projection catches up", async () => {
     const h = await harness();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
