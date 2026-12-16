@@ -1187,6 +1187,14 @@ describe("required-CI image guard", () => {
     expect(stages.get("workspace").base).toBe("toolchain");
     expect(stages.get("workspace").body).toContain("--from=exported");
     expect(stages.get("workspace").body).toContain("/deployables/corten-pilot/Cargo.lock");
+    // Cargo resolves Discovery's path crates even when building a different workspace member.
+    const external = (inputs) => inputs.filter((input) => !input.startsWith("deployables/corten-pilot/")).sort();
+    const discovery = readRepoFile("Dockerfile.corten-discovery-api").split("WORKDIR /app/deployables/corten-pilot")[0];
+    const dependencies = external(Array.from(discovery.matchAll(/^COPY (\S+) /gm), (match) => match[1]));
+    expect(dependencies).toContain("bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json");
+    expect(
+      external(Array.from(stages.get("workspace").body.matchAll(/\/app\/\.\/(\S+)/g), (match) => match[1])),
+    ).toEqual(dependencies);
     expect(stages.get("runtime")).toMatchObject({ base: pinned.node, body: expect.stringContaining("USER node") });
     for (const app of ["admin", "marketplace", "public"]) {
       const binary = `corten-pilot-${app}`;

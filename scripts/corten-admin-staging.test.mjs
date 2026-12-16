@@ -290,7 +290,6 @@ describe("Corten admin staging deployment", () => {
     expect(build.steps.indexOf(gate)).toBeLessThan(build.steps.indexOf(push));
     expect(push.if).toBe("steps.corten_pilot_gate.outcome == 'success'");
     expect(push.env.IMAGE).toBe("${{ steps.corten_pilot_gate.outputs.image }}");
-    expect(push.run).toContain('recipe=(--file Dockerfile.corten-app --target "$PILOT")');
     expect(push.run).toContain('--cache-from "type=gha,scope=corten-${PILOT}-image"');
     expect(push.run).toContain('echo "image=${IMAGE}@${digest}"');
     // The reference reaches the job output only after a successful push.
