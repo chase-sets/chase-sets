@@ -176,9 +176,12 @@ const createOrderPullIndexes = [
 
 const addStagedHoldCount = `ALTER TABLE channel_outbound_operations
   ADD COLUMN IF NOT EXISTS staged_hold_count integer NOT NULL DEFAULT 0`;
-// When the current staged hold was reported. NULL for holds recorded before this column existed.
+// When the current staged hold was reported, and the row revision the report left. Every writer bumps
+// the revision, so a hold re-reported by a writer that does not stamp (an older pod during a rolling
+// deploy) leaves a stale revision and is treated as unstamped. NULL for holds from before these columns.
 const addStagedHoldAt = `ALTER TABLE channel_outbound_operations
-  ADD COLUMN IF NOT EXISTS staged_hold_at timestamptz`;
+  ADD COLUMN IF NOT EXISTS staged_hold_at timestamptz,
+  ADD COLUMN IF NOT EXISTS staged_hold_revision bigint`;
 
 export const outboundSyncSchemaSql = `
 ${createOutboundOperationsTable};
@@ -279,7 +282,8 @@ export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
   },
   {
     migrationId: "20261216_channels_staged_hold_at",
-    description: "Record when each seller connector hold was reported, so only newer sign-in evidence releases it.",
+    description:
+      "Record when each seller connector hold was reported and at which row revision, so only newer sign-in evidence releases it.",
     statements: ["SET LOCAL lock_timeout = '5s'", addStagedHoldAt],
   },
 ];

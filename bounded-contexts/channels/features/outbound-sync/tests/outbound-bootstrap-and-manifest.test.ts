@@ -50,6 +50,7 @@ describe("outbound-bootstrap-and-manifest", () => {
       "channel_ready_to_ship_canaries_expiry_idx",
       "staged_hold_count",
       "staged_hold_at",
+      "staged_hold_revision",
     ]) {
       expect(outboundSyncSchemaSql).toContain(expected);
       expect(migrationSql).toContain(expected);

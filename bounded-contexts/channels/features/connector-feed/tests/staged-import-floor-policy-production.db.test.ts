@@ -153,7 +153,8 @@ describeDb("staged-import-floor-policy-production", () => {
     expect(
       (
         await h.db.query(
-          "SELECT listing_id, staged_hold_at IS NOT NULL AS stamped FROM channel_outbound_operations ORDER BY listing_id",
+          `SELECT listing_id, staged_hold_at IS NOT NULL AND staged_hold_revision = revision AS stamped
+           FROM channel_outbound_operations ORDER BY listing_id`,
         )
       ).rows,
     ).toEqual([
@@ -201,7 +202,7 @@ describeDb("staged-import-floor-policy-production", () => {
     await h.enqueue("signed-out");
     await h.enqueue("missing");
     await h.db.query(
-      `UPDATE channel_outbound_operations SET staged_hold_count=7, next_attempt_at=$1, staged_hold_at=$2,
+      `UPDATE channel_outbound_operations SET staged_hold_count=7, next_attempt_at=$1, staged_hold_at=$2, staged_hold_revision=revision,
         last_rejection_code=CASE listing_id WHEN 'expired' THEN 'staged-session' WHEN 'signed-out' THEN 'staged-signIn' ELSE 'staged-absent' END`,
       [new Date(Date.now() + 3600000).toISOString(), new Date(Date.now() - 600000).toISOString()],
     );
@@ -250,7 +251,7 @@ describeDb("staged-import-floor-policy-production", () => {
     const hold = (reportedAt: string) =>
       h.db.query(
         `UPDATE channel_outbound_operations SET staged_hold_count=3, last_rejection_code='staged-signIn',
-           next_attempt_at=$1, staged_hold_at=$2 WHERE listing_id='again'`,
+           next_attempt_at=$1, staged_hold_at=$2, staged_hold_revision=revision WHERE listing_id='again'`,
         [new Date(Date.now() + 3600000).toISOString(), reportedAt],
       );
     const held = async () =>
@@ -324,6 +325,117 @@ describeDb("staged-import-floor-policy-production", () => {
       );
     expect((await routed(`signed-in ${minutesAgo(5)}`)).status).toBe(200);
     expect((await routed("signed-in")).status).toBe(400);
+  });
+  it("never releases by observation a hold an older pod re-reported over an earlier stamp", async () => {
+    await h.enqueue("mixed");
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const row = async () =>
+      (
+        await h.db.query<{
+          operation_id: string;
+          revision: string;
+          attempt_id: string | null;
+          claim_generation: string;
+          source_desired_state_sequence: string;
+          status: string;
+          last_rejection_code: string | null;
+          staged_hold_revision: string | null;
+        }>(
+          `SELECT operation_id, revision, attempt_id, claim_generation, source_desired_state_sequence, status,
+             last_rejection_code, staged_hold_revision
+           FROM channel_outbound_operations WHERE listing_id='mixed'`,
+        )
+      ).rows[0]!;
+    const report = async (observedAt: string) => {
+      await h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=NULL WHERE pairing_id=$1", [
+        h.pairingId,
+      ]);
+      await h.services.connectorFeed.claim(
+        { connectionId: target.connectionId, token: h.token },
+        { capabilities: ["publish"], maxOperations: 0 },
+        () => {},
+        true,
+        { state: "signed-in", observedAt },
+      );
+    };
+    await h.db.query("UPDATE channel_connector_pairings SET created_at=$2 WHERE pairing_id=$1", [
+      h.pairingId,
+      minutesAgo(60),
+    ]);
+    // A new pod reports a sign-in hold (T0): stamped and bound to the revision its settlement left.
+    const work: ClaimedOperationReservation = (await (await h.request("claim", { capabilities: ["publish"] })).json())
+      .reservation;
+    const member = work.operations[0]!;
+    const outcome = { kind: "abandoned", reason: "staged-signIn" };
+    const reported = await h.request("report", {
+      reservationId: work.reservationId,
+      outcomes: [
+        {
+          operationId: member.operationId,
+          attemptId: member.attemptId,
+          claimGeneration: member.claimGeneration,
+          desiredStateSequence: member.desiredStateSequence,
+          outcome,
+        },
+      ],
+    });
+    expect(reported.status).toBe(200);
+    await h.db.query("UPDATE channel_outbound_operations SET staged_hold_at=$1 WHERE listing_id='mixed'", [
+      minutesAgo(10),
+    ]);
+    const stamped = await row();
+    expect(stamped).toMatchObject({ status: "pending", last_rejection_code: "staged-signIn" });
+    expect(stamped.staged_hold_revision).toBe(stamped.revision);
+    // Signed in at T1, after T0: released.
+    const observed = minutesAgo(5);
+    await report(observed);
+    expect((await row()).last_rejection_code).toBeNull();
+    // An older pod claims the retried row and re-reports the hold (T2) with the settlement SQL from
+    // 8112658dfe, verbatim. It bumps the revision but keeps the earlier, non-null stamp.
+    const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
+      registry: channelProviderRegistry,
+      connectionId: target.connectionId,
+      claimant: { claimantKind: "manual", claimantId: "manual-older-pod" },
+      maxOperations: 100,
+      leaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(manual?.operations.map((operation) => operation.listingId)).toEqual(["mixed"]);
+    const inFlight = await row();
+    const settled = await h.db.query(
+      `UPDATE channel_outbound_operations
+       SET status = 'pending', revision = revision + 1, attempt_id = NULL, claimant_kind = NULL,
+           claim_owner_id = NULL, reservation_id = NULL, claimed_until = NULL, next_attempt_at = $6,
+           terminal_reason = NULL, last_rejection_code = $7, staged_hold_count = $8
+       WHERE operation_id = $1 AND status = 'in-flight' AND revision = $2
+         AND attempt_id = $3 AND claim_generation = $4 AND source_desired_state_sequence = $5`,
+      [
+        inFlight.operation_id,
+        inFlight.revision,
+        inFlight.attempt_id,
+        inFlight.claim_generation,
+        inFlight.source_desired_state_sequence,
+        new Date(Date.now() + 3_600_000).toISOString(),
+        "staged-signIn",
+        1,
+      ],
+    );
+    expect(settled.rowCount).toBe(1);
+    const rehold = await row();
+    expect(rehold).toMatchObject({ status: "pending", last_rejection_code: "staged-signIn" });
+    // By time alone the resent T1 still postdates the surviving stamp.
+    const older = await h.db.query<{ older: boolean }>(
+      "SELECT staged_hold_at < $1::timestamptz AS older FROM channel_outbound_operations WHERE listing_id='mixed'",
+      [observed],
+    );
+    expect(older.rows[0]!.older).toBe(true);
+    expect(rehold.staged_hold_revision).not.toBe(rehold.revision);
+    // The connector resends T1, which precedes T2: the hold stays.
+    await report(observed);
+    expect((await row()).last_rejection_code).toBe("staged-signIn");
+    // Control: the same row with its stamp bound to the current revision is released by that resend.
+    await h.db.query("UPDATE channel_outbound_operations SET staged_hold_revision=revision WHERE listing_id='mixed'");
+    await report(observed);
+    expect((await row()).last_rejection_code).toBeNull();
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();
