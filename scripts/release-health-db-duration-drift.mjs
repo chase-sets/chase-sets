@@ -545,8 +545,6 @@ function completionBoundsReader(request, { repository, checkedAt }) {
 export async function collectDbDurationJobs(options) {
   const jobs = [];
   const excluded = [];
-  const inFlight = new Set();
-  let reservedReads = 0;
   const topology = options.topology ?? SPLIT_TOPOLOGY;
   const baselineSources = [];
   let baselineTopology = topology === LEGACY_TOPOLOGY ? LEGACY_TOPOLOGY : undefined;
@@ -559,6 +557,8 @@ export async function collectDbDurationJobs(options) {
     baselineTopology,
     baselineSources,
   });
+  const inFlight = new Set();
+  let reservedReads = 0;
   try {
     if (!jobNames.has(topology)) throw new Error("Unknown DB topology.");
     const request = apiClient(options);
