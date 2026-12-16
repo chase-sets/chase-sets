@@ -95,6 +95,9 @@ const post = z
     );
   });
 
+// Exported so the browser can describe a refused product by schema path and so tests can bind
+// the shape path allowlist to this schema.
+export { post as tcgplayerSealedProductObservationPostSchema };
 export type TcgplayerSealedProductDetail = z.infer<typeof product>;
 export type TcgplayerSealedProductObservationPost = z.infer<typeof post>;
 

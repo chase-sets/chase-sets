@@ -119,8 +119,14 @@ function isIsolatedJobChange(name, before, after) {
 }
 
 function isolatedWorkflowChange(before, after, allowJob, acceptChanges) {
+  let yaml;
   try {
-    const yaml = require("yaml");
+    yaml = require("yaml");
+  } catch {
+    console.warn("::warning::Workflow YAML parser unavailable; keeping the full check selection.");
+    return false;
+  }
+  try {
     const base = workflowDocument(before, yaml);
     const head = workflowDocument(after, yaml);
     if (!(base instanceof Map) || !(head instanceof Map)) return false;

@@ -227,8 +227,13 @@ describe("recovered item MCP handlers", () => {
     ).toEqual(expected);
     const complete = (names: readonly string[]) => expected.every((name) => names.includes(name));
     for (const omitted of expected) expect(complete(expected.filter((name) => name !== omitted))).toBe(false);
-    const source = readFileSync(new URL("../ui/routes/recovered-items.tsx", import.meta.url), "utf8");
-    expect([...source.matchAll(/handleAction\("([^"]+)"/g)].map((match) => match[1]).sort()).toEqual(
+    // The Corten admin's Recovered Items page posts exactly these action intents.
+    const source = readFileSync(
+      new URL("../../../../../deployables/corten-pilot/admin/src/commerce/recovered.rs", import.meta.url),
+      "utf8",
+    );
+    const intents = /pub const INTENTS: \[&str; \d+\] = \[([^\]]*)\]/.exec(source)?.[1] ?? "";
+    expect([...intents.matchAll(/"([^"]+)"/g)].map((match) => match[1]).sort()).toEqual(
       actions.map((row) => row.intent).sort(),
     );
     const http = new Hono<InventoryApiEnv>();

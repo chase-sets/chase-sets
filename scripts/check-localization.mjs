@@ -126,8 +126,7 @@ export function checkLocalization(options = {}) {
       normalized.includes("/routes/") ||
       normalized.includes("/support/api-support/") ||
       normalized.includes("/support/request-support/") ||
-      normalized.includes("/support/shell-support/") ||
-      normalized.startsWith("deployables/admin-web/app/")
+      normalized.includes("/support/shell-support/")
     );
   }
 

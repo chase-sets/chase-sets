@@ -75,6 +75,7 @@ import {
   type IdentityServices,
 } from "@chase-sets/identity/server";
 import {
+  createInventoryChannelSkuReadPort,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventorySavedListImportBatchCreator,
   createInventoryStockAuthorityForPool,
@@ -563,6 +564,9 @@ export function createPlatformApiHost(
       inventoryCleanupAuthority,
       shipmentGroupAdmissionAuthority,
       ...(channelSaleRecorder ? { channelSaleRecorder } : {}),
+      ...(inventoryPool
+        ? { channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory) }
+        : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
       ...(inventoryPool
         ? {

@@ -8,6 +8,7 @@ import { privacyExternalClientPackageClassifications } from "../domain/privacy-p
 import {
   classifyPrivacyProductTruthPartitionExclusion,
   collectPrivacyProductTruthInventory,
+  defaultConsumerDeployables,
   defaultMetadataOnlyConsumerDeployables,
   derivePrivacyProductTruthInventory,
   isPrivacyProductTruthCandidateModule,
@@ -53,9 +54,11 @@ function factFor(factFamily: string, subject: string) {
 function deriveWithMutatedSources(
   mutations: readonly Readonly<{ relativePath: string; mutate: (source: string) => string }>[],
   extraRecords: readonly Readonly<{ relativePath: string; source: string }>[] = [],
-  consumerDeployables?: readonly string[],
+  host?: typeof controlHost,
+  externalPackageClassifications = privacyExternalClientPackageClassifications,
 ) {
-  const mutated = sources.records.map((record) => {
+  const baseRecords = host === undefined ? sources.records : [...sources.records, host.routedRecord];
+  const mutated = baseRecords.map((record) => {
     const mutation = mutations.find((entry) => entry.relativePath === record.relativePath);
     if (mutation === undefined || record.source === undefined) return record;
     const next = mutation.mutate(record.source);
@@ -64,41 +67,53 @@ function deriveWithMutatedSources(
   });
   for (const mutation of mutations) {
     expect(
-      sources.records.some((record) => record.relativePath === mutation.relativePath),
+      baseRecords.some((record) => record.relativePath === mutation.relativePath),
       `mutation target ${mutation.relativePath} is not in the scanned partition`,
     ).toBe(true);
   }
+  const hostPaths = host === undefined ? [] : [host.manifestPath, host.routedRecord.relativePath];
   return derivePrivacyProductTruthInventory({
     ...sources,
-    trackedPaths: [...sources.trackedPaths, ...extraRecords.map((record) => record.relativePath)].sort(),
+    trackedPaths: [...sources.trackedPaths, ...hostPaths, ...extraRecords.map((record) => record.relativePath)].sort(),
     records: [...mutated, ...extraRecords],
-    externalPackageClassifications: privacyExternalClientPackageClassifications,
-    ...(consumerDeployables === undefined ? {} : { consumerDeployables }),
+    externalPackageClassifications,
+    ...(host === undefined
+      ? {}
+      : { consumerDeployables: host.consumerDeployables, manifestSources: host.manifestSources }),
   });
 }
 
-// No consumer host has a TypeScript route module at this head: the Corten
-// marketplace and public apps serve those pages, and their loaders are
+// No web host has a TypeScript route module at this head: the Corten
+// marketplace, public and admin apps serve those pages, and their loaders are
 // pilot-evidenced in the binding registry. The provider controls therefore run
-// the same derivation with admin-web, the only host whose route records still
-// name modules, supplied as the consumer host, and attach a synthetic loader at
-// an arbitrary tracked path to one of its real routed pages.
-// admin-web was never a consumer host, so its routes reach server-only
-// provider packages the classification set does not cover. Each control
-// compares against that same-host baseline, so only the named variable moves.
-const controlConsumerDeployables = ["admin-web"];
+// the same derivation with one synthetic consumer host whose manifest routes
+// /sign-in to a synthetic page module, and attach a synthetic loader at an
+// arbitrary tracked path to that page. Each control compares against the
+// same-host baseline, so only the named variable moves.
+const routedModule = "bounded-contexts/privacy-control-host/routes/sign-in.tsx";
+const controlHost = {
+  consumerDeployables: ["privacy-control-web"],
+  manifestPath: "bounded-contexts/privacy-control-host/context.json",
+  manifestSources: {
+    "bounded-contexts/privacy-control-host/context.json": JSON.stringify({
+      deployableContributions: [
+        { deployable: "privacy-control-web", routes: [{ routePath: "sign-in", fileExport: "./routes/sign-in" }] },
+      ],
+    }),
+  },
+  routedRecord: { relativePath: routedModule, source: "export default function SignInRoute() {\n  return null;\n}\n" },
+} as const;
 let controlBaseline: ReturnType<typeof derivePrivacyProductTruthInventory> | undefined;
 function controlBaselineIndeterminate() {
-  controlBaseline ??= deriveWithMutatedSources([], [], controlConsumerDeployables);
+  controlBaseline ??= deriveWithMutatedSources([], [], controlHost);
   return controlBaseline.indeterminate;
 }
-const routedModule = "bounded-contexts/auth/routes/access-admin/sign-in.tsx";
 const arbitraryLoaderPath = "some/arbitrary/tracked/place/provider-widget.tsx";
 const arbitraryLoaderSubject = `@stripe/stripe-js@${arbitraryLoaderPath}`;
 const arbitraryLoaderImport = {
   relativePath: routedModule,
   mutate: (source: string) =>
-    `import { ArbitraryProviderWidget } from "../../../../some/arbitrary/tracked/place/provider-widget";\n${source}`,
+    `import { ArbitraryProviderWidget } from "../../../some/arbitrary/tracked/place/provider-widget";\n${source}`,
 };
 const arbitraryLoaderSource =
   'import { loadStripe } from "@stripe/stripe-js";\n\n' +
@@ -312,7 +327,9 @@ describe("privacy product-truth derivation over the real repository", () => {
   it(
     "skips only the flagged metadata-only host's module-less routes",
     () => {
-      expect(defaultMetadataOnlyConsumerDeployables).toEqual(metadataOnlyWebHosts);
+      expect(defaultMetadataOnlyConsumerDeployables).toEqual(
+        metadataOnlyWebHosts.filter((host) => defaultConsumerDeployables.includes(host)),
+      );
       // Unflagged, the same module-less route records are unresolved and fail closed.
       const unflagged = derivePrivacyProductTruthInventory({
         ...sources,
@@ -329,15 +346,10 @@ describe("privacy product-truth derivation over the real repository", () => {
   );
 
   it("derives CacheStorage facts from typed ServiceWorkerPolicy literals without parsing the generated worker body", () => {
-    // The marketplace's cache is Corten's service worker, which is
-    // pilot-evidenced in the binding registry rather than derived here.
-    expect(subjectsOf("cache-storage")).toEqual(["chase-sets-admin-pwa-v1"]);
-
-    const admin = factFor("cache-storage", "chase-sets-admin-pwa-v1");
-    expect(admin.derivationShapes).toEqual(["root-registration", "typed-service-worker-policy", "worker-route"]);
-    expect(admin.detail.deployable).toBe("admin-web");
-    expect(admin.detail.registrationRoot).toBe("deployables/admin-web/app/root.tsx");
-    expect(admin.detail.workerRoutePath).toBe("/service-worker.js");
+    // The marketplace and admin caches are Corten's service worker, which is
+    // pilot-evidenced in the binding registry rather than derived here, so no
+    // TypeScript host registers a typed policy at this head.
+    expect(subjectsOf("cache-storage")).toEqual([]);
 
     // The generated `String.raw` worker body is never an evidence source.
     for (const subject of subjectsOf("cache-storage")) {
@@ -400,7 +412,7 @@ describe("privacy product-truth one-variable controls", () => {
       const withLoader = deriveWithMutatedSources(
         [arbitraryLoaderImport],
         [{ relativePath: arbitraryLoaderPath, source: arbitraryLoaderSource }],
-        controlConsumerDeployables,
+        controlHost,
       );
       expect(
         withLoader.facts
@@ -419,7 +431,7 @@ describe("privacy product-truth one-variable controls", () => {
             ),
           },
         ],
-        controlConsumerDeployables,
+        controlHost,
       );
       expect(mutant.facts.filter((fact) => fact.factFamily === "provider-injected-client-storage")).toEqual([]);
 
@@ -441,7 +453,7 @@ describe("privacy product-truth one-variable controls", () => {
       const mutant = deriveWithMutatedSources(
         [arbitraryLoaderImport],
         [{ relativePath: arbitraryLoaderPath, source: arbitraryLoaderSource }],
-        controlConsumerDeployables,
+        controlHost,
       );
 
       expect(mutant.indeterminate).toEqual(controlBaselineIndeterminate());
@@ -459,24 +471,16 @@ describe("privacy product-truth one-variable controls", () => {
       const reachable = deriveWithMutatedSources(
         [arbitraryLoaderImport],
         [{ relativePath: arbitraryLoaderPath, source: arbitraryLoaderSource }],
-        controlConsumerDeployables,
+        controlHost,
       );
-      const mutant = derivePrivacyProductTruthInventory({
-        ...sources,
-        consumerDeployables: controlConsumerDeployables,
-        trackedPaths: [...sources.trackedPaths, arbitraryLoaderPath].sort(),
-        records: [
-          ...sources.records.map((record) =>
-            record.relativePath === routedModule && record.source !== undefined
-              ? { ...record, source: arbitraryLoaderImport.mutate(record.source) }
-              : record,
-          ),
-          { relativePath: arbitraryLoaderPath, source: arbitraryLoaderSource },
-        ],
-        externalPackageClassifications: Object.fromEntries(
+      const mutant = deriveWithMutatedSources(
+        [arbitraryLoaderImport],
+        [{ relativePath: arbitraryLoaderPath, source: arbitraryLoaderSource }],
+        controlHost,
+        Object.fromEntries(
           Object.entries(privacyExternalClientPackageClassifications).filter(([name]) => name !== "@stripe/stripe-js"),
         ),
-      });
+      );
       const baselineReasons = new Set(controlBaselineIndeterminate().map((entry) => entry.reason));
       expect(reachable.indeterminate).toEqual(controlBaselineIndeterminate());
       expect(
@@ -542,10 +546,10 @@ describe("privacy product-truth one-variable controls", () => {
       expect(reasons).toHaveLength(1);
       expect(reasons[0]).toContain("chase-sets-rogue-cache-v9");
       expect(reasons[0]).toContain("unclassified");
-      // The known cache subject stays derived and green.
-      expect(mutant.facts.filter((fact) => fact.factFamily === "cache-storage").map((fact) => fact.subject)).toEqual([
-        "chase-sets-admin-pwa-v1",
-      ]);
+      // The rogue policy does not become a derived cache subject.
+      expect(mutant.facts.filter((fact) => fact.factFamily === "cache-storage").map((fact) => fact.subject)).toEqual(
+        subjectsOf("cache-storage"),
+      );
     },
     LONG_DERIVATION_MS,
   );

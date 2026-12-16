@@ -21,7 +21,7 @@ impl Text {
         }
     }
 
-    pub(crate) fn decode(value: &Value) -> Decoded<Self> {
+    pub fn decode(value: &Value) -> Decoded<Self> {
         if let (Some(locale), Some(values)) = (value.get("defaultLocale"), value.get("values")) {
             // Do not canonicalize tags, trim translations, or drop extra keys.
             let resolved = resolve(values, locale)?;
@@ -36,7 +36,7 @@ impl Text {
 }
 
 // ECMAScript String(value ?? ""), including Array.toString's recursive join.
-pub(crate) fn js_string(value: &Value) -> Decoded<String> {
+pub fn js_string(value: &Value) -> Decoded<String> {
     Ok(match value {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),

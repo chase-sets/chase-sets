@@ -145,8 +145,50 @@ const canonicalReserveZeroConsumerExports = [
   reason: "canonical design-system reserve surface; no production consumer yet",
 }));
 
+// admin-web's pages were these exports' only consumers; the Corten admin draws its own
+// markup. They are queued for deletion with the other React code admin-web reached
+// (https://github.com/chase-sets/chase-sets/issues/12102).
+const retiredAdminWebZeroConsumerExports = [
+  "AccountMenu",
+  "ActionBar",
+  "BadgeCluster",
+  "BulkActionPanel",
+  "BulkActionSurface",
+  "ComparisonModule",
+  "ConnectionStatusIndicator",
+  "DenseAdminWorkbench",
+  "DenseAdminWorkbenchHeader",
+  "DenseAdminWorkbenchLayout",
+  "DetailPanel",
+  "EvidenceList",
+  "EvidencePanel",
+  "EvidenceStringList",
+  "LocalDateTime",
+  "LocalDateTimeInput",
+  "ProgressiveDisclosureGroup",
+  "PromoBar",
+  "SearchInput",
+  "StatusReasonList",
+  "Subheading",
+  "Table",
+  "Tabs",
+  "TagInput",
+  "ToggleGroup",
+  "WorkbenchDataCell",
+  "WorkbenchFormGrid",
+  "WorkbenchGrid",
+  "WorkbenchGridSpan",
+  "WorkbenchLinkList",
+  "WorkbenchValueList",
+  "chaseSetsLogoSvg",
+].map((symbol) => ({
+  symbol,
+  reason: "only consumers were admin-web's pages, removed with that deployable; queued for deletion",
+}));
+
 const defaultAllowedZeroConsumerExports = [
   ...canonicalReserveZeroConsumerExports,
+  ...retiredAdminWebZeroConsumerExports,
   {
     symbol: "Eyebrow",
     reason:

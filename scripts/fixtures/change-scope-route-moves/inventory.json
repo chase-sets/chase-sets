@@ -16,13 +16,15 @@
   "selectorCases": [
     {
       "file": "bounded-contexts/inventory/routes/admin/recovered-items.tsx",
-      "suites": ["admin_commerce"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     },
     {
       "file": "bounded-contexts/inventory/features/recovered-items/ui/routes/recovered-items.tsx",
-      "suites": ["admin_commerce"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     },
     {
       "file": "bounded-contexts/inventory/routes/marketplace/account-inventory-imports.tsx",

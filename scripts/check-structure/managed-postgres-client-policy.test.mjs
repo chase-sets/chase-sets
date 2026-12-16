@@ -1059,6 +1059,59 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const itemDetailWriterDir = "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner";
+  function itemDetailWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/item_detail_runner_parity.rs",
+      "src/lib.rs",
+      "src/page.rs",
+      "src/plan.rs",
+      "src/postgres.rs",
+      "src/sql.rs",
+      "src/tests.rs",
+      "../../../search/read-model/search-projection-backend/Cargo.toml",
+      "../../../search/read-model/search-projection-backend/src/lib.rs",
+      "../../../search/read-model/search-projection-backend/src/localized.rs",
+      "../../../search/read-model/search-projection-backend/src/envelope.rs",
+    ]) {
+      const path = posix.join(itemDetailWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete item-detail writer but not a sibling consumer of its session", () => {
+    const files = itemDetailWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, itemDetailWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/page.rs", "examples/item_detail_runner_parity.rs"])
+      expect(member(report, itemDetailWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = itemDetailWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_item_detail_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/sql.rs", "WHERE catalog_item_id = ANY($1)", "WHERE catalog_item_id <> ANY($1)"],
+    ["src/lib.rs", "version: 3,", "version: 2,"],
+    ["src/postgres.rs", "const UNHANDLED: &'static [&'static str] = &UNHANDLED;", ""],
+    ["../../../search/read-model/search-projection-backend/src/localized.rs", "pub fn decode", "pub(crate) fn decode"],
+  ])("refuses the unchanged item-detail writer manifest after changing %s: %s", (target, before, after) => {
+    const files = itemDetailWriterFiles();
+    const path = posix.join(itemDetailWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/item_detail_runner_parity.rs"])
+      expectUnrecognizedRust(bad, itemDetailWriterDir + "/" + path);
+  });
+
   const allocationWriterDir =
     "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner";
   function allocationWriterFiles() {

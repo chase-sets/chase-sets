@@ -8,7 +8,8 @@ screens.
 
 The Corten admin, marketplace and public apps serve their respective hosts in staging and
 production. Platform Deploy builds each app's image separately from the platform release image.
-`admin-web` still holds the Catalog staging UAT; it no longer serves the admin host.
+The React `admin-web` is deleted; its Catalog staging UAT now lives in `e2e/admin/` and runs against
+the Corten admin.
 
 [Platform PR](../../.github/workflows/platform-pr.yml) requires Corten Pilot Check and the Corten
 browser suites when selected by change scope. The separate
@@ -215,8 +216,7 @@ in the [README before it was cut](https://github.com/chase-sets/chase-sets/blob/
 
 ## Running it
 
-From the worktree root, with the dev system running (`node scripts/dev-system.mjs dev admin-web`, which
-also serves the platform API the apps read; the React marketplace is gone, so `measure.mjs` and a
+From the worktree root, with the dev system serving the platform API the apps read (`node scripts/dev-system.mjs dev platform-api`; the React marketplace is gone, so `measure.mjs` and a
 marketplace sign-in against it need a checkout from before its deletion):
 
 ```powershell

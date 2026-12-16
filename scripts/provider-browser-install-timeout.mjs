@@ -211,6 +211,21 @@ export async function runHostedInstaller({
   }
 }
 
+// Only classify APT's first error. Never include a package, path, URL or provider text in the receipt.
+function aptErrorCategory(line) {
+  if (/^E: (?:Could not get lock|Unable to acquire .*lock|Unable to lock)/.test(line)) return "lock";
+  if (/^E: (?:The repository .* is not signed|.*signatures? .*verified|.*NO_PUBKEY)/.test(line)) return "trust";
+  if (/^E: (?:Failed to fetch|Unable to fetch|Some index files failed to download)/.test(line)) return "fetch";
+  if (
+    /^E: (?:Unable to locate package|Package .* has no installation candidate|Unmet dependencies|Unable to correct problems)/.test(
+      line,
+    )
+  )
+    return "dependency";
+  if (/^E: (?:Sub-process .*dpkg|dpkg was interrupted)/.test(line)) return "dpkg";
+  return "other";
+}
+
 export function runInstaller({
   identity,
   env = process.env,
@@ -260,6 +275,7 @@ export function runInstaller({
   });
   let phase = "runner-identity";
   let playwrightPhase = "unobserved";
+  let aptError;
   let cache = "not-applicable";
   let source = "provider-download";
   let failure;
@@ -293,7 +309,11 @@ export function runInstaller({
         terminalOutcome: failure ?? "success",
       };
       if (nativeRefused) write(`provider-browser-install-native-refusal:${nativeRefusal}`);
-      if (trackPlaywrightProgress && failure === "refused") write(`playwright-e2e-refused phase=${playwrightPhase}`);
+      if (trackPlaywrightProgress && failure === "refused") {
+        write(`playwright-e2e-refused phase=${playwrightPhase}`);
+        if (playwrightPhase === "native-dependencies" && aptError)
+          write(`playwright-e2e-apt-error category=${aptError}`);
+      }
       write(timingRecordLine(record));
       resolve({
         status: failure ? 1 : status,
@@ -359,7 +379,7 @@ export function runInstaller({
       let pending = "";
       stream.on("data", (chunk) => {
         // Failure IPC can precede the final output. Only collect fixed diagnostics during cleanup.
-        if (settled || (stopping && !(failure === "refused" && (readNativeRefusal || observePlaywright)))) return;
+        if (settled || (stopping && !(failure === "refused" && (readNativeRefusal || trackPlaywrightProgress)))) return;
         // Only fixed classifications survive; raw provider output is neither
         // relayed nor accumulated without a bound.
         const text = pending + String(chunk);
@@ -370,6 +390,10 @@ export function runInstaller({
             if (line === "provider-boundary-setup-refused:native-index-update") nativeRefusal ??= "index-update";
             if (line === "provider-boundary-setup-refused:native-package-install") nativeRefusal ??= "package-install";
           }
+        }
+        if (trackPlaywrightProgress && stream === child.stderr && !aptError) {
+          const firstError = lines.find((line) => line.startsWith("E: "));
+          if (firstError) aptError = aptErrorCategory(firstError);
         }
         if (observePlaywright) {
           // Markers show entry, not completion or the cause of a stall.

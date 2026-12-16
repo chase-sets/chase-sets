@@ -250,9 +250,9 @@ test("keeps the exact 67+1 tracked Vitest config topology on the shared lane res
   const scriptsConfig = "vitest.scripts.config.mjs";
   const workspaceConfigs = trackedConfigs.filter((configPath) => configPath !== scriptsConfig);
 
-  // marketplace-web's and public-web's configs left with those deployables.
-  assert.equal(trackedConfigs.length, 68);
-  assert.equal(workspaceConfigs.length, 67);
+  // marketplace-web's, public-web's and admin-web's configs left with those deployables.
+  assert.equal(trackedConfigs.length, 67);
+  assert.equal(workspaceConfigs.length, 66);
   assert.ok(workspaceConfigs.includes("contracts/order-groups/vitest.config.ts"));
   assert.ok(workspaceConfigs.includes("contracts/tcgplayer-market-observations/vitest.config.ts"));
   assert.ok(workspaceConfigs.includes("deployables/agent-apps/vitest.config.ts"));

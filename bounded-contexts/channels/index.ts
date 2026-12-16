@@ -236,6 +236,7 @@ import {
   connectorInboundSchemaSql,
 } from "./features/connector-feed/read-model/inbound-schema";
 import { createConnectorTransport } from "./features/connector-feed/api/transport";
+import type { ChannelSkuReadPort } from "./features/connector-feed/domain/sku-reads";
 import { createStagedImportDispatchPolicyReader } from "./features/connector-feed/api/staged-import-dispatch-policy";
 import { createStagedImportDispatchPolicyRoutes } from "./features/connector-feed/api/staged-import-dispatch-policy-routes";
 import { createConnectorLivenessReader } from "./features/connector-feed/read-model/liveness";
@@ -294,6 +295,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     connectionConsumers?: ConnectionConsumerTopology;
     /** Governed TCGplayer order-pull authority; absent until bound, which denies scheduling. */
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
+    /** Inventory's channel SKU links; absent, connectors are never asked to read SKUs. */
+    channelSkuReads?: ChannelSkuReadPort;
   }>;
 
 const contextModule = defineBoundedContextModule<ChannelsServices, PgTransactionalPool, ChannelsHostPorts>({
@@ -578,6 +581,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
           stagedRuns: tcgplayerCsv,
           resolvePolicy: () => policies.resolvePolicy(connectorTransportPolicy),
+          ...(ports.channelSkuReads ? { skuReads: ports.channelSkuReads } : {}),
           eventStore,
         }),
       },

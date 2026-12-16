@@ -2,7 +2,7 @@ import type { buildConnectorManifest, ConnectorBackgroundPorts, ConnectorStatus 
 import { chromeListener } from "./chrome-listener";
 
 type Hosts = Parameters<typeof buildConnectorManifest>[0]["hostRegistry"];
-const prompt = "Allow Chase Sets to read your TCGplayer orders and market prices";
+const prompt = "Allow Chase Sets to read your TCGplayer orders, card details and market prices";
 type Purpose = NonNullable<Hosts[number]["optional"]>;
 /** Several purposes share one grant, so the seller answers one browser prompt for all of them. */
 export function optionalHosts(hosts: Hosts, purpose: Purpose | readonly Purpose[], expectedCount: number) {

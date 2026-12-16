@@ -36,7 +36,7 @@ Every creator gets one personal tracked link, built from the shipped `?ref=` and
 https://chasesets.com/?ref=<creator-signup-id>&utm_source=creator&utm_medium=<platform>&utm_campaign=<creator-slug>
 ```
 
-- `<creator-signup-id>` — the creator's own Waitlist Signup id, captured **after** they sign up as a seller (sell/both intent) themselves; pull it from the admin Waitlist review (`bounded-contexts/public-presence/features/waitlist/ui/admin-pages.tsx:165-167`). This is the same `?ref=` mechanic the welcome page's own share link uses (`deployables/corten-pilot/public/src/welcome.rs:133`).
+- `<creator-signup-id>` — the creator's own Waitlist Signup id, captured **after** they sign up as a seller (sell/both intent) themselves; pull it from the admin Waitlist review (`deployables/corten-pilot/admin/src/growth/views/waitlist_page.rs`). This is the same `?ref=` mechanic the welcome page's own share link uses (`deployables/corten-pilot/public/src/welcome.rs:133`).
 - `utm_source=creator` — fixed value; aggregates every creator-channel signup into one funnel row.
 - `utm_medium` — the creator's platform, e.g. `youtube`, `tiktok`, `x`, or `podcast`.
 - `utm_campaign` — a short slug identifying the creator, not their public handle verbatim (e.g. `creator-mtg-03`, not an @handle or URL).
@@ -51,9 +51,9 @@ https://chasesets.com/?ref=WLS-7f3a91&utm_source=creator&utm_medium=youtube&utm_
 
 This rides the durable UTM tuple already recorded on every signup (`bounded-contexts/public-presence/features/waitlist/read-model/schema.ts:10-14`). Per-creator attribution then appears on shipped surfaces with zero new panels:
 
-- **Per-creator channel row** in the `/campaign-analytics` channel attribution table, grouped by `utm_source`/`utm_medium`/`utm_campaign` (`bounded-contexts/public-presence/features/waitlist/ui/campaign-analytics-page.tsx:160-189`).
+- **Per-creator channel row** in the `/campaign-analytics` channel attribution table, grouped by `utm_source`/`utm_medium`/`utm_campaign` (`deployables/corten-pilot/admin/src/growth/views/campaign_page.rs`).
 - **Aggregate creator-channel funnel** in the Grafana "Campaign funnel by channel" panel, which groups by `utm_source` only — every creator link rolls up under `utm_source=creator` (`infrastructure/observability/stack/grafana/dashboards/public-presence-waitlist.json`).
-- **Referred-by graph and referral sort**: `?ref=` drives the durable referred-by fact and the admin Waitlist review's referral-count sort (`bounded-contexts/public-presence/features/waitlist/ui/admin-pages.tsx:165-167`), and feeds Wave-2/Wave-3 referral-leader standing (`bounded-contexts/public-presence/features/waitlist/read-model/referral-queue-policy.ts`).
+- **Referred-by graph and referral sort**: `?ref=` drives the durable referred-by fact and the admin Waitlist review's referral-count sort (`deployables/corten-pilot/admin/src/growth/views/waitlist_page.rs`), and feeds Wave-2/Wave-3 referral-leader standing (`bounded-contexts/public-presence/features/waitlist/read-model/referral-queue-policy.ts`).
 
 ## Coverage-matrix template (5 games × archetypes, counts only)
 
@@ -135,8 +135,8 @@ Sender identity per the #5896 ruling: Todd's X account for DMs, `support@chasese
 
 No new analytics events, panels, or dashboard changes — this channel measures entirely on shipped surfaces:
 
-- **Per-creator attribution**: `/campaign-analytics` channel attribution table, one row per `utm_source=creator`/`utm_medium`/`utm_campaign` combination (`bounded-contexts/public-presence/features/waitlist/ui/campaign-analytics-page.tsx:160-189`).
-- **Referral standing**: admin Waitlist review, sorted by referral count, per creator's `?ref=` signups (`bounded-contexts/public-presence/features/waitlist/ui/admin-pages.tsx:165-167`).
+- **Per-creator attribution**: `/campaign-analytics` channel attribution table, one row per `utm_source=creator`/`utm_medium`/`utm_campaign` combination (`deployables/corten-pilot/admin/src/growth/views/campaign_page.rs`).
+- **Referral standing**: admin Waitlist review, sorted by referral count, per creator's `?ref=` signups (`deployables/corten-pilot/admin/src/growth/views/waitlist_page.rs`).
 - **Aggregate channel trend**: Grafana "Campaign funnel by channel" panel, `utm_source=creator` (`infrastructure/observability/stack/grafana/dashboards/public-presence-waitlist.json`).
 - **Success bar**: per #5897, each accepted creator needs ≥1 attributed signup after their first post — there is no aggregate creator-channel quota; the campaign-level measure stays the Wave-1 Admission Bar.
 

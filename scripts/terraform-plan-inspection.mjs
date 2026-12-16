@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { isDeepStrictEqual } from "node:util";
 
 const DURABLE_DATABASE_DESTRUCTIVE_RESOURCE_NAMES = new Map([
   ["digitalocean_database_cluster", new Set(["postgres"])],
@@ -419,6 +420,54 @@ export async function assertTerraformPlanSafe(tfplanPath, options = {}) {
   return assertNoDestructiveChanges(JSON.parse(output), options);
 }
 
+// Terraform mirrors nested collections in after_unknown, even when every leaf is known.
+function knownPlanValue(mask) {
+  return mask === false || ((isObject(mask) || Array.isArray(mask)) && Object.values(mask).every(knownPlanValue));
+}
+
+function assertIdlePreviewResize({ before, after, after_unknown: unknown }, clusterId) {
+  if (before?.actual_node_count !== 0 || !Array.isArray(before.nodes) || before.nodes.length !== 0) {
+    throw new Error("The staging preview pool must have zero actual nodes and an empty node inventory.");
+  }
+  if (
+    !knownTerraformId(clusterId) ||
+    !knownTerraformId(before.size) ||
+    before.size === after?.size ||
+    after?.size !== "s-8vcpu-16gb" ||
+    !isObject(unknown)
+  ) {
+    throw new Error("Expected a staging preview pool size change to the reviewed 16 GB target on a known cluster.");
+  }
+
+  const fixed = {
+    cluster_id: clusterId,
+    name: "preview",
+    auto_scale: true,
+    min_nodes: 0,
+    max_nodes: 3,
+    labels: { "chase-sets.com/environment": "staging", "chase-sets.com/pool": "preview" },
+    taint: [{ key: "chase-sets.com/preview-only", value: "true", effect: "NoSchedule" }],
+  };
+  for (const key of [...Object.keys(fixed), "size", "tags", "node_count"]) {
+    if (Object.hasOwn(unknown, key) && !knownPlanValue(unknown[key])) {
+      throw new Error("The staging preview pool has unknown configuration in the saved plan.");
+    }
+  }
+  for (const pool of [before, after]) {
+    if (
+      Object.entries(fixed).some(([key, value]) => !isDeepStrictEqual(pool[key], value)) ||
+      (pool.node_count ?? 0) !== 0 ||
+      !Array.isArray(pool.tags) ||
+      !pool.tags.every((tag) => typeof tag === "string")
+    ) {
+      throw new Error("The staging preview pool must preserve its identity, isolation and 0-3 autoscaling bounds.");
+    }
+  }
+  if (!isDeepStrictEqual([...before.tags].sort(), [...after.tags].sort())) {
+    throw new Error("The staging preview pool must preserve its tags.");
+  }
+}
+
 export function assertStagingPreviewPoolOnly(plan) {
   if (
     plan?.variables?.environment?.value !== "staging" ||
@@ -468,6 +517,11 @@ export function assertStagingPreviewPoolOnly(plan) {
   if (!replacement) {
     throw new Error("Expected exactly one replacement of the staging preview pool.");
   }
+  const plannedOutputs = plan.planned_values?.outputs;
+  if (plannedOutputs?.cluster_name?.value !== "chase-sets-staging-doks") {
+    throw new Error("The preview pool repair requires the staging cluster name in the saved plan.");
+  }
+  assertIdlePreviewResize(replacement, plannedOutputs.cluster_id?.value);
 
   const outputs = plan.output_changes === undefined ? {} : plan.output_changes;
   if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
