@@ -133,11 +133,11 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO allocation_source_reader",
   );
-  // A pass upserts; only a reset (not ported) would truncate the table.
-  await native.query(`GRANT SELECT,INSERT,UPDATE ON inventory_channel_stock_allocations TO allocation_target_writer;
-        GRANT SELECT,INSERT,UPDATE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams TO allocation_target_writer;
-        GRANT SELECT,INSERT,UPDATE,DELETE ON event_projection_cascade_progress TO allocation_target_writer;
-        GRANT SELECT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO allocation_target_writer`);
+  // A pass upserts and the reset truncates; no row of the read model is deleted.
+  // The reset clears the subscription's ledger, checkpoint and marker.
+  await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON inventory_channel_stock_allocations TO allocation_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO allocation_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO allocation_target_writer`);
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO allocation_lease_writer",
   );
@@ -255,13 +255,24 @@ async function quarantineDetail(db: PgQueryable) {
   };
 }
 
+async function generation(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [identity],
+    )
+  ).rows[0];
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string };
+
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
 
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
-  work: (probe: () => Promise<string>) => Promise<void>,
+  work: (probe: (input?: ProbeInput) => Promise<string>) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "allocation-runner-"));
   try {
@@ -281,7 +292,7 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      const probe = async () => {
+      const probe = async (input: ProbeInput = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -299,7 +310,7 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ source, target, control, marker: config.marker }));
+        proc.stdin.end(JSON.stringify({ source, target, control, marker: config.marker, ...input }));
         if (!(await done)) throw new Error("allocation runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
@@ -417,31 +428,50 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
-        // An array member: node-postgres binds a PostgreSQL array literal, which
-        // the incumbent writes as text; the native runner stalls the group
-        // without writing, and the incumbent applies it on handback.
-        {
-          const ledgerBefore = await ledger(native);
-          const at = await append("inv_c", set("inv_c", { accountId: ["acc_seller"] }));
-          note("c-native", await probe());
-          expect((await checkpoint(native)).pos).toBe(String(at - 1));
-          const stalled = await ledger(native);
-          expect(stalled.slice(0, ledgerBefore.length)).toEqual(ledgerBefore);
-          expect(stalled.slice(ledgerBefore.length)).toMatchObject([
-            { global_position: String(at), status: "transient" },
-          ]);
-          expect((await quarantineDetail(native)).blocked).toEqual([]);
-          expect((await allocations(native)).map((r) => r.inventory_item_id)).not.toContain("inv_c");
-          note("c-incumbent", String((await ts(native, control, "allocation-incumbent")).processed));
-          note("c-resume", await probe());
-          await ts();
-          await parity();
-          expect((await allocations(native)).find((r) => r.inventory_item_id === "inv_c")).toMatchObject({
-            account_id: '{"acc_seller"}',
-          });
-        }
-        console.info("c: an array bind stalls the native group; the incumbent applies it on handback");
+        // A lost recovery marker (as after a crash) makes the native step
+        // truncate and replay the group to the incumbent's rows, then settle
+        // revision 1, as the incumbent's rebuild does on its own target.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+        const settledSteps: string[] = [];
+        for (let i = 0; i < 6 && !["completed", "current", "recovery refused"].includes(settledSteps.at(-1) ?? ""); i++)
+          settledSteps.push(await probe({ step: "recover" }));
+        note("f-steps", settledSteps.join(","));
+        let settled = "completed";
+        await leased(otherControl, "allocation-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
+        note("f-incumbent", settled);
+        await parity();
+        note("f-generation", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("f-current", await probe({ step: "recover" }));
+        note("f-after", await probe());
+        console.info("f: truncate and replay settles revision 1 with the incumbent's rows");
 
+        // An operator's rebuild truncates even a current group and replays it.
+        const rows = await allocations(native);
+        const rebuilt: string[] = [await probe({ step: "rebuild" })];
+        for (let i = 0; i < 6 && !["completed", "current", "recovery refused"].includes(rebuilt.at(-1) ?? ""); i++)
+          rebuilt.push(await probe({ step: "recover" }));
+        note("g-steps", rebuilt.join(","));
+        expect(await allocations(native)).toEqual(rows);
+        note("g-after", await probe());
+
+        // A foreign key from a table outside the group refuses the native
+        // truncate (the incumbent would reset that table's group with it), and
+        // the refusal leaves the rows and generation untouched.
+        await native.query(
+          "CREATE TABLE allocation_dependent (item text REFERENCES inventory_channel_stock_allocations (inventory_item_id))",
+        );
+        const serving = await generation(native);
+        note("h-rebuild", await probe({ step: "rebuild" }));
+        expect(await allocations(native)).toEqual(rows);
+        expect(await generation(native)).toEqual(serving);
+        await native.query("DROP TABLE allocation_dependent");
+        console.info("g, h: operator rebuild, and a foreign-key dependent refuses the truncate");
         // A mode outside the CHECK, an invalid timestamp and absent partitions
         // (NOT NULL jsonb) fail in PostgreSQL on both sides and quarantine their
         // streams, while another stream keeps moving.
@@ -459,19 +489,100 @@ it.skipIf(!config)(
           "d-blocked",
           JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
         );
-        console.info("d: PostgreSQL rejections quarantine the same streams");
+        // An operator's retry on each side re-applies the same fact, which
+        // still fails; retry counts match too.
+        note("d-retry", await probe({ retry: "inventory.channel-stock-allocation-inv_e" }));
+        note("d-retry-none", await probe({ retry: "inventory.channel-stock-allocation-none" }));
+        note(
+          "d-retry-incumbent",
+          JSON.stringify(
+            await leased(otherControl, "allocation-incumbent", (ctx) =>
+              incumbent(inc, source).runner.retryBlockedStream("inventory.channel-stock-allocation-inv_e", ctx),
+            ),
+          ),
+        );
+        await parity();
+        console.info("d: PostgreSQL rejections quarantine the same streams; retries match");
+
+        // An array member: node-postgres binds a PostgreSQL array literal, which
+        // the incumbent writes as text; the native runner stalls the group
+        // without writing, and the incumbent applies it on handback.
+        {
+          const ledgerBefore = await ledger(native);
+          const blockedBefore = (await quarantineDetail(native)).blocked;
+          const at = await append("inv_c", set("inv_c", { accountId: ["acc_seller"] }));
+          note("c-native", await probe());
+          expect((await checkpoint(native)).pos).toBe(String(at - 1));
+          const stalled = await ledger(native);
+          expect(stalled.slice(0, ledgerBefore.length)).toEqual(ledgerBefore);
+          expect(stalled.slice(ledgerBefore.length)).toMatchObject([
+            { global_position: String(at), status: "transient" },
+          ]);
+          // The stall quarantines no stream.
+          expect((await quarantineDetail(native)).blocked).toEqual(blockedBefore);
+          expect((await allocations(native)).map((r) => r.inventory_item_id)).not.toContain("inv_c");
+          note("c-incumbent", String((await ts(native, control, "allocation-incumbent")).processed));
+          note("c-resume", await probe());
+          await ts();
+          await parity();
+          expect((await allocations(native)).find((r) => r.inventory_item_id === "inv_c")).toMatchObject({
+            account_id: '{"acc_seller"}',
+          });
+        }
+        console.info("c: an array bind stalls the native group; the incumbent applies it on handback");
+
+        // A lost recovery marker with blocked streams and the array fact in the
+        // history: both engines truncate and replay and complete no rebuild. The
+        // incumbent quarantines the same streams again and applies the array
+        // fact; the native replay quarantines them too, then stalls at the array
+        // fact, so its rebuild needs a handback to the incumbent.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+        const blockedSteps: string[] = [];
+        for (let i = 0; i < 6 && !["completed", "current", "recovery refused"].includes(blockedSteps.at(-1) ?? ""); i++)
+          blockedSteps.push(await probe({ step: "recover" }));
+        note("e-steps", blockedSteps.join(","));
+        let incumbentRebuild = "completed";
+        await leased(otherControl, "allocation-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          incumbentRebuild = error instanceof Error ? error.constructor.name : "rejected";
+        });
+        note("e-incumbent", incumbentRebuild);
+        const stalled = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
+        expect(await generation(native)).toEqual(stalled);
+        expect(await generation(inc)).toEqual(stalled);
+        expect(await allocations(native)).toEqual(
+          (await allocations(inc)).filter((r) => r.inventory_item_id !== "inv_c"),
+        );
+        // Each side took one operator retry above, so retry counts match too.
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
       expect(receipts).toEqual([
         "empty=applied 0 0",
         "a=applied 5 3",
         "b-incumbent=1",
         "b-native=applied 7 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 7 0",
+        "g-steps=reset,completed",
+        "g-after=applied 7 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 12 5",
+        'd-blocked=[["inventory.channel-stock-allocation-inv_d",1],["inventory.channel-stock-allocation-inv_e",0],["inventory.channel-stock-allocation-inv_f",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
         // A stalled fact fails the pass; nothing past it commits.
         "c-native=page refused",
         "c-incumbent=1",
-        "c-resume=applied 8 0",
-        "d=applied 13 5",
-        'd-blocked=[["inventory.channel-stock-allocation-inv_d",1],["inventory.channel-stock-allocation-inv_e",0],["inventory.channel-stock-allocation-inv_f",0]]',
+        "c-resume=applied 13 0",
+        "e-steps=reset,recovery refused",
+        "e-incumbent=Error",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

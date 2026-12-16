@@ -885,7 +885,9 @@ describe("managed Postgres Rust client recognition", () => {
     ],
     ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', "STREAM_PREFIXES: &[&str] = &[]"],
     ["src/postgres.rs", "map_err(|_| Error::State)", "map_err(|_| Error::Handler)"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
     [runnerRelative + "/src/postgres/handler.rs", "SET cursor_id", "SET completed"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
   ])("refuses the unchanged channel allocation writer manifest after changing %s: %s", (target, before, after) => {
     const files = allocationWriterFiles();
     const path = posix.join(allocationWriterDir, target);

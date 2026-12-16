@@ -215,7 +215,7 @@ const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
   manifest: "95636b7496a24c923b0947efb739bf787d051ab36a7238f594bc2e3ef9ebb15a",
   statements: {
-    "src/recovery.rs": "473b908d33786e6126a6d653c1f7345d1f4df02df0da71319ff9edcee65beeb0",
+    "src/recovery.rs": "28cca7ee3018f3f27add4312bac949131ca262f150c54385a79eefded95aa4de",
     "src/lib.rs": "968f1c52f413655480e1b46f6fcc09e0dc5fd49841325e31023b0362a0873126",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
@@ -258,7 +258,7 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "688253e727756d6d589c3fd031cfef996655972ecdbf83c869812db2d909423b",
     "src/postgres/retry.rs": "1b5d28e31c5c724589c3c034d558b5b5d70237bccc333cea44d31ff4c7aff5cb",
     "src/pass.rs": "aa6ba871ecd768b0dc8e1cf33a0f37fa9b242de27bd0f16d9ad6f88d8637e4e4",
-    "src/postgres.rs": "8e5c3f996d21a717cd2ed7aacd105593cea58ccdb643eac93bfc1a9c54db4126",
+    "src/postgres.rs": "7f7b98e57694a699b52329e7b2274fabe70cd1e4d0b36bf3c8ffb86f6ca44487",
     "src/postgres/source.rs": "4d5d6e11eea89896c8791d3b6689660ce50c9172bc8fa952eb5c718319ce3cb8",
     "src/postgres/target.rs": "b6ed0af059efe7eeb45eee0a89cf459044c1e8905f039417fe6e240527e26d9e",
     "src/postgres/lease.rs": "aa5ab73bf3cc8016660244b19fdca4cf273cc0318667ee840014d95abb965f86",
@@ -349,9 +349,9 @@ const allocationWriter = {
     "../channel-allocation-projection/src/lib.rs": "c303310295b8ba15487a3f875c9cc9d01b931587b2db8fd038c2aab9faa7ae04",
   },
   consumers: {
-    "examples/channel_allocation_runner_parity.rs": "cd0bb4dfe36f3ac2716e11101178e2528c2575ac28457226f13455b15076ffeb",
-    "src/lib.rs": "bd84652f9c6f91d4bdd0c04cdb6b2694e3509b624e9d383a7de07b89ffbbdf32",
-    "src/postgres.rs": "60f9157ab05a6bec71d8d9bdb27273bb1f575dfdafadf0c562461848fd416f1e",
+    "examples/channel_allocation_runner_parity.rs": "d7c051bb5849710b1d49a6e6ff44ad194f667d2e984ccd513ab154cb262090d2",
+    "src/lib.rs": "0cedb927e1b71b0511be2bd355d092c7597b9fd6bfcc44928c7e56a111d7a5e7",
+    "src/postgres.rs": "82f508ddd05ec9de98198e3a7623fc31ac2b7e3b15ab0c14e620dfbec89907e3",
   },
 };
 const pickerWriter = {

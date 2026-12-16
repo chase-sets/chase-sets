@@ -35,30 +35,64 @@ async fn probe(data: Value) -> Option<String> {
         return None;
     }
     let comment = format!("allocation-runner-parity:{marker}");
-    let endpoints = Endpoints {
-        source: endpoint(
-            &data,
-            "source",
-            "allocation_events",
-            "allocation_source_reader",
-            &comment,
-        )?,
-        target: endpoint(
-            &data,
-            "target",
-            "allocation_native",
-            "allocation_target_writer",
-            &comment,
-        )?,
-        control: endpoint(
-            &data,
-            "control",
-            "allocation_control",
-            "allocation_lease_writer",
-            &comment,
-        )?,
+    let endpoints = || {
+        Some(Endpoints {
+            source: endpoint(
+                &data,
+                "source",
+                "allocation_events",
+                "allocation_source_reader",
+                &comment,
+            )?,
+            target: endpoint(
+                &data,
+                "target",
+                "allocation_native",
+                "allocation_target_writer",
+                &comment,
+            )?,
+            control: endpoint(
+                &data,
+                "control",
+                "allocation_control",
+                "allocation_lease_writer",
+                &comment,
+            )?,
+        })
     };
-    Some(match run_once(endpoints, "allocation-native").await {
+    let owner = "allocation-native";
+    if let Some(stream) = data.get("retry").and_then(Value::as_str) {
+        let receipt = match retry_fenced(endpoints()?, owner, stream).await {
+            Ok(None) => "contended",
+            Ok(Some(Retried { retry, .. })) => match retry.state {
+                BlockedStreamRetryState::Resolved => "resolved",
+                BlockedStreamRetryState::AlreadyResolved => "already resolved",
+                BlockedStreamRetryState::StillBlocked(_) => "still blocked",
+            },
+            Err(_) => "retry refused",
+        };
+        return Some(receipt.into());
+    }
+    let request = match data.get("step").and_then(Value::as_str) {
+        Some("recover") => Some(Request::Recover),
+        Some("rebuild") => Some(Request::Rebuild),
+        _ => None,
+    };
+    if let Some(request) = request {
+        let receipt = match recover_fenced(endpoints()?, owner, request).await {
+            Ok(None) => "contended",
+            Ok(Some(Recovered { step, .. })) => match step {
+                Recovery::Current => "current",
+                Recovery::Reset => "reset",
+                Recovery::Replayed { .. } => "replayed",
+                Recovery::Completed { .. } => "completed",
+            },
+            Err(Error::State) => "recovery stalled",
+            Err(_) => "recovery refused",
+        };
+        return Some(receipt.into());
+    }
+    Some(match run_once(endpoints()?, owner).await {
         Ok(Receipt::Contended) => "contended".into(),
         Ok(Receipt::Applied {
             checkpoint,

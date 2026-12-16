@@ -1,7 +1,6 @@
-//! The leased Inventory channel stock allocation replay pass. No bootstrap,
-//! wake, readiness or recovery: the incumbent resets this group by truncating
-//! its owned table, which the shared runner does not reproduce yet. See the
-//! README for what this runner does not cover.
+//! The leased Inventory channel stock allocation replay pass, its truncating
+//! reset-and-replay recovery and the operator's blocked-stream retry. No
+//! bootstrap, wake or readiness. See the README for what it does not cover.
 use chase_sets_inventory_channel_allocation_projection::{
     CHECKPOINT, EVENT_TYPE, Event, PROJECTION, Refusal, SUBSCRIPTION, Statement, plan,
 };
@@ -14,6 +13,9 @@ pub mod postgres;
 
 pub const LEASE: &str = "projection-group:inventory.inventory-channel-stock-allocation-projection";
 pub const EVENT_TYPES: [&str; 1] = [EVENT_TYPE];
+/// The group's `ownedTables`, and the incumbent's default reset over them.
+pub const OWNED_TABLES: &[&str] = &["inventory_channel_stock_allocations"];
+pub const TRUNCATE: &str = "TRUNCATE TABLE inventory_channel_stock_allocations";
 /// The incumbent subscription's `streamPrefixes`.
 pub const STREAM_PREFIXES: &[&str] = &["inventory."];
 
@@ -113,8 +115,8 @@ mod tests {
         assert_eq!(s["handlers"].as_object().map(|h| h.len()), Some(1));
     }
 
-    /// The incumbent group resets by truncating its table; this runner has no
-    /// recovery until the shared runner can reproduce that.
+    /// The incumbent group resets by truncating its own table, as this
+    /// runner's recovery does.
     #[test]
     fn the_group_declares_a_truncating_reset() {
         let context: serde_json::Value =
@@ -127,9 +129,10 @@ mod tests {
             .collect();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0]["resetStrategy"], json!("truncate-owned-tables"));
+        assert_eq!(groups[0]["ownedTables"], json!(OWNED_TABLES));
         assert_eq!(
-            groups[0]["ownedTables"],
-            json!(["inventory_channel_stock_allocations"])
+            TRUNCATE,
+            format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
         );
         assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
         // No declared revision is revision 1, which REPLAY.revision pins.

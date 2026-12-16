@@ -7,6 +7,12 @@ leased pass reads `inventory.channel-stock-allocation.set` facts on
 `chase-sets-inventory-channel-allocation-projection`, and applies it under the
 shared runner's group lease, checkpoint and strict-per-stream policy.
 
+`recover_fenced` is the incumbent's `rebuildProjectionGroup` for this
+`truncate-owned-tables` group, one leased step per call: the reset truncates
+`inventory_channel_stock_allocations` and clears the subscription in one
+transaction, replay refills it, and the caught-up step settles revision 1.
+`retry_fenced` is the operator's blocked-stream retry.
+
 Nothing registers or starts it. No worker, host, environment or deployment
 refers to this crate.
 
@@ -44,12 +50,20 @@ refers to this crate.
   `channel_allocation_runner_parity` example) are set; `_PG_MAJOR` selects 16
   or 18.
 
+## Recovery differences
+
+- A table outside the group with a foreign key to the owned table makes the
+  incumbent reset that table's group too. The native reset refuses instead
+  (`Error::State`) and changes nothing; none exists today.
+- The truncate keeps the session's statement timeout, where the incumbent
+  drops it for the reset, so a long lock wait refuses the step rather than
+  waiting.
+- A replay stalls at a stored array fact, as a pass does, so while one is in
+  the history a native rebuild cannot complete and needs a handback.
+
 ## Not covered
 
-- Recovery. The incumbent group resets by truncating
-  `inventory_channel_stock_allocations`; the shared runner's reset does not
-  reproduce that yet, so `recover_fenced` cannot run this group.
-- Bootstrap, wake, readiness and the blocked-stream retry.
+- Bootstrap, wake and readiness.
 - A host. Only Discovery groups can be served natively today.
 - Cutover. Running both runtimes against one checkpoint is not safe; the
   cutover runbook's fencing and handback steps apply.
