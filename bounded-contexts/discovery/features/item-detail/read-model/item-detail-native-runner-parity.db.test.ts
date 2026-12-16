@@ -549,7 +549,7 @@ it.skipIf(!config)(
         await item("itm_three", "created", { itemId: "itm_three", title: "Archived Promo", subtitle: "" });
         await item("itm_three", "archived");
         // Field values whose ids are not strings, or absent (each set drops the
-        // entries whose id is not text, so each odd shape gets its own item),
+        // entries whose id is absent or null, so each odd shape gets its own item),
         // and an empty blueprint id, which the incumbent treats as none.
         await item("itm_odd", "created", { itemId: "itm_odd", title: "Odd Fields" });
         await item("itm_odd", "blueprint-assigned", { blueprintId: "" });
@@ -729,7 +729,7 @@ it.skipIf(!config)(
           numericValue: "abc",
         });
         // A handler-less lifecycle fact on a quarantined stream is neither
-        // deferred nor claimed, by a pass or by a retry.
+        // deferred nor claimed by a pass.
         await append("catalog.categories-x", "category.revised", { name: "Elsewhere" });
         const lifecycle = await append("catalog.categories-x", "category.published");
         await item("itm_one", "tags-set", { tags: ["moves on"] });
@@ -765,6 +765,43 @@ it.skipIf(!config)(
             (await db.query("SELECT 1 FROM event_subscription_applications WHERE event_id=$1", [lifecycle.eventId]))
               .rows,
           ).toEqual([]);
+        // A retry that resolves a stream reads past its handler-less fact
+        // without claiming it, and applies the deferred fact after it.
+        for (const db of [native, inc])
+          await db.query(`CREATE FUNCTION reject_category() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF NEW.category_id='cat_fix' THEN RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='fixture constraint'; END IF;
+              RETURN NEW;
+            END $$;
+            CREATE TRIGGER reject_category BEFORE INSERT OR UPDATE ON discovery_item_detail_catalog_categories
+              FOR EACH ROW EXECUTE FUNCTION reject_category()`);
+        await append("catalog.category-cat_fix", "category.created", { categoryId: "cat_fix", name: "Fix" });
+        const skipped = await append("catalog.category-cat_fix", "category.published");
+        const deferred = await append("catalog.category-cat_fix", "category.revised", { name: "Fixed" });
+        note("e-fix", await probe({}));
+        await ts();
+        await parity();
+        for (const db of [native, inc])
+          await db.query("DROP TRIGGER reject_category ON discovery_item_detail_catalog_categories");
+        note("e-fix-retry", await probe({ retry: "catalog.category-cat_fix" }));
+        const fixed = await leased(otherControl, "detail-incumbent", (ctx) =>
+          incumbent(inc, source).runner.retryBlockedStream("catalog.category-cat_fix", ctx),
+        );
+        note("e-fix-retry-incumbent", `${fixed.state} ${fixed.inspectedEvents} ${fixed.appliedEvents}`);
+        await parity();
+        for (const db of [native, inc]) {
+          expect(
+            (await db.query("SELECT 1 FROM event_subscription_applications WHERE event_id=$1", [skipped.eventId])).rows,
+          ).toEqual([]);
+          expect(
+            (await db.query("SELECT status FROM event_subscription_applications WHERE event_id=$1", [deferred.eventId]))
+              .rows,
+          ).toEqual([{ status: "applied" }]);
+          expect(
+            (await db.query("SELECT name FROM discovery_item_detail_catalog_categories WHERE category_id='cat_fix'"))
+              .rows,
+          ).toEqual([{ name: "Fixed" }]);
+        }
         console.info("e: rejections quarantine the same streams; retries match");
 
         // A 501-item category cascade: each side refreshes one 500-item budget,
@@ -830,16 +867,20 @@ it.skipIf(!config)(
         "e-retry-incumbent=still-blocked",
         "e-retry-unhandled=still blocked",
         "e-retry-unhandled-incumbent=still-blocked",
+        // The rejected create blocks its stream; the retry applies it and the deferred revision, not the lifecycle fact.
+        "e-fix=applied 81 3",
+        "e-fix-retry=resolved",
+        "e-fix-retry-incumbent=resolved 3 2",
         // One 500-item budget per pass; the checkpoint stays before the cascade.
-        "g-native=applied 78 500",
+        "g-native=applied 81 500",
         "g-incumbent=500",
-        "g-native-done=applied 79 1",
+        "g-native-done=applied 82 1",
         "g-incumbent-done=1",
-        "h-native=applied 79 500",
+        "h-native=applied 82 500",
         "h-incumbent-native-target=1",
         "h-incumbent=500",
         "h-incumbent-done=1",
-        "h-after=applied 80 0",
+        "h-after=applied 83 0",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

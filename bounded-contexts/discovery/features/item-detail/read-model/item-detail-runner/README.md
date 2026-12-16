@@ -37,7 +37,9 @@ shared runner for this group's `UNHANDLED` types.
   entry, a field-value `fieldId` that is an array or object, and a blueprint
   dimension rule with a non-string `dimensionId`, clause or option id. Each
   stalls every later refresh of the items that hold it, including cascades
-  over them, until the state is repaired. The incumbent renders them.
+  over them, until the state is repaired. The incumbent renders most of them;
+  a null field-value entry or a null `appliesWhen` clause throws there and
+  quarantines the stream instead.
 - A number where the incumbent binds text keeps its JavaScript text. An
   object bound to a text column is serialized in stored key order, while
   `JSON.stringify` puts integer-like keys first; this only affects an object
