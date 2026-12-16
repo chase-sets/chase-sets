@@ -10370,6 +10370,17 @@ pub struct ChannelConnection {
     pub allowed_actions: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketCoverage {
+    pub window_hours: u32,
+    pub total: u32,
+    pub fresh: u32,
+    pub not_checked: u32,
+    pub unmatched: u32,
+    pub latest_minutes: Option<u32>,
+}
+
 /// A provider this seller may connect (`ChannelProviderIdentity`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -10714,6 +10725,7 @@ pub trait ChannelCalls {
     /// disconnected), from `cursor`.
     async fn channel_connections(&self, status: Option<&str>, cursor: Option<&str>) -> Result<ChannelConnectionPage, ApiError>;
     async fn channel_connection(&self, id: &str) -> Result<ChannelConnection, ApiError>;
+    async fn market_coverage(&self, id: &str) -> Result<MarketCoverage, ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError>;
@@ -10762,6 +10774,10 @@ impl ChannelCalls for Caller<'_> {
 
     async fn channel_connection(&self, id: &str) -> Result<ChannelConnection, ApiError> {
         self.read(&format!("{CHANNEL_CONNECTIONS}/{}", segment(id)), CHANNELS).await
+    }
+
+    async fn market_coverage(&self, id: &str) -> Result<MarketCoverage, ApiError> {
+        self.read(&format!("{CHANNEL_CONNECTIONS}/{}/market-coverage", segment(id)), CHANNELS).await
     }
 
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError> {

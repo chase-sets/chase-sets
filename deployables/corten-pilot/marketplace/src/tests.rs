@@ -574,6 +574,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "channeler" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
+            "channel_stock" => actor(&["channels.view", "inventory.view"]),
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
@@ -23781,7 +23782,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
-        "conn_active" => Some("active"),
+        "conn_active" | "conn_now" | "conn_hours" | "conn_day" | "conn_days" | "conn_empty" | "conn_failure" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -23832,6 +23833,19 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
+                ("GET", "market-coverage") => {
+                    let age = match id {
+                        "conn_now" => 0,
+                        "conn_hours" => 1439,
+                        "conn_day" => 1440,
+                        "conn_days" => 6 * 1440,
+                        "conn_empty" => return Some(Json(json!({ "total": 0, "fresh": 0, "notChecked": 0, "unmatched": 0, "latestMinutes": null, "windowHours": 24 })).into_response()),
+                        "conn_failure" => return Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+                        _ => 17,
+                    };
+                    let fresh = if age < 1440 { 21 } else { 0 };
+                    Json(json!({ "total": 32, "fresh": fresh, "notChecked": 32 - fresh - 4, "unmatched": 4, "latestMinutes": age, "windowHours": 24 })).into_response()
+                }
                 ("POST", "pause") => transition(status != "active", id, "paused"),
                 ("POST", "resume") => transition(status != "paused", id, "active"),
                 ("POST", "disconnect") => transition(false, id, "disconnected"),
@@ -24321,6 +24335,24 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
         "{html}"
     );
     assert!(html.contains("/account/channels/publication/conn_active") && text(&html).contains("Open on marketplace"));
+    assert!(!html.contains("Market checks:"));
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channel_stock"))).await;
+    assert!(text(&html).contains("Market checks: 21 of 32 in-stock products in the last 24 hours"), "{html}");
+    assert!(text(&html).contains("Last checked 17 min ago."), "{html}");
+    assert!(text(&html).contains("Not checked in the last 24 hours: 7."), "{html}");
+    assert!(text(&html).contains("Not matched to TCGplayer yet: 4."), "{html}");
+    for (id, expected) in [
+        ("conn_now", "Last checked just now."),
+        ("conn_hours", "Last checked 23 hr ago."),
+        ("conn_day", "Last checked 1 day ago."),
+        ("conn_days", "Last checked 6 days ago."),
+        ("conn_empty", "No in-stock products to check."),
+        ("conn_failure", "Market checks are unavailable right now."),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channel_stock"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains(expected), "{id}: {html}");
+    }
     let (_, _, html) = pilot.send(get("/account/channels/conn_pending", Some("channeler"))).await;
     assert!(
         text(&html).contains("Connection setup") && html.contains(r#"value="loc_main""#) && !html.contains("loc_old"),
