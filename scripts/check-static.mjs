@@ -30,10 +30,13 @@ function aggregateOnly(link, env, readPrFiles) {
   const expected = "node ./scripts/check-structure.mjs && node ./scripts/check-structure/brand-foil-proof.mjs";
   if (link.forwarded || link.script !== expected) return false;
   const files = readPrFiles(env);
+  // The proof stages a new file in a clone. Git rules can change that operation without changing JS.
   if (
     !files.length ||
     files.includes("scripts/check-static.mjs") ||
-    files.includes("scripts/verify-static-surfaces.mjs")
+    files.includes("scripts/verify-static-surfaces.mjs") ||
+    files.includes("scripts/opaque-violation.data") ||
+    files.some((file) => /(^|\/)\.git(ignore|attributes)$/.test(file))
   )
     return false;
   return !linkSurfaceMatches({ include: deriveBrandFoilProofStepSurface() }, files);
