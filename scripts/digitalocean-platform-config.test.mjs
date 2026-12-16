@@ -4880,6 +4880,17 @@ describe("DigitalOcean platform configuration", () => {
     expect(staticStep).toContain("pnpm run check:static -- --checks-only");
   });
 
+  it("checks PR ancestry in Change Scope before dispatching required static work", () => {
+    const scope = parse(platformPrWorkflow).jobs["change-scope"];
+    const plan = scope.steps.findIndex((step) => step.id === "gate-plan");
+    expect(plan).toBeGreaterThanOrEqual(0);
+    expect(scope.steps.slice(plan + 1)).toContainEqual({
+      name: expect.any(String),
+      if: "github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'",
+      run: "node ./scripts/check-structure/guard-candidate-provenance.mjs",
+    });
+  });
+
   it("keeps PR fast-lane checks separate from merge-group full battery", () => {
     const gatePlanStep = workflowStep(platformPrWorkflow, "Resolve shared gate plan");
     const dbProfileJob = workflowJob(platformPrWorkflow, "db-tests");

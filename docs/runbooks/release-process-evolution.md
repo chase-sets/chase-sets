@@ -14,6 +14,8 @@ The operating goals are:
 
 Use GitHub native merge queue as the default queue implementation for `main`. Do not build custom `/shipit` tooling unless native merge queue cannot enforce the policy below.
 
+For PRs that require static checks, **Change Scope** verifies that the first parent of the PR merge commit is already in `origin/main` before starting downstream jobs. If a PR targets an unmerged branch, keep working locally. After the parent lands, integrate with current `main` and target the PR there. Retrying the same merge commit cannot fix an unlanded base.
+
 Queue admission requires:
 
 - pull request approval according to repository rules

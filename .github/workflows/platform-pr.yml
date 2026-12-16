@@ -152,6 +152,9 @@ jobs:
         run: |
           set -euo pipefail
           node ./scripts/ci-gate-plan.mjs github-output
+      - name: Verify the PR merge commit's first parent is in main
+        if: github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'
+        run: node ./scripts/check-structure/guard-candidate-provenance.mjs
 
   static-source:
     name: ${{ matrix.name }}
