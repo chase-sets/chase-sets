@@ -2390,6 +2390,21 @@ jobs:
             --release "$CHASE_SETS_HELM_RELEASE" ||
             echo "::warning::Preview Postgres connection snapshot failed; this run records no held-connection count."
 
+      # Helm's atomic rollback leaves the Postgres hook behind. Release it
+      # under the same PR lock, after diagnostics, even if it is still Pending.
+      - name: Release failed preview install
+        if: always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled')
+        timeout-minutes: 6
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ || "$CHASE_SETS_KUBERNETES_NAMESPACE" != "chase-sets-pr-$PR_NUMBER" ]]; then
+            echo "::error::Refusing to delete a namespace outside the current preview." >&2
+            exit 1
+          fi
+          kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true --timeout=5m
+
       # Server-side evidence for a failure after a successful deploy (deploy
       # failures keep the diagnostics step above): workload state, events and
       # log tails, plus preview-postgres and its snapshot. Never masks the

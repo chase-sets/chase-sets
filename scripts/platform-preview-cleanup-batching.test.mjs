@@ -713,6 +713,38 @@ describe("idle draft cleanup under the PR lock", () => {
 });
 
 describe("preview deploy under the PR lock", () => {
+  it("releases only the failed installation's own namespace after collecting evidence", () => {
+    const { steps } = parse(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8")).jobs[
+      "preview-deploy-smoke"
+    ];
+    const cleanup = steps.find(({ name }) => name === "Release failed preview install");
+    expect(cleanup?.if).toBe(
+      "always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled')",
+    );
+    expect(cleanup.env.PR_NUMBER).toBe("${{ github.event.pull_request.number }}");
+    for (const name of ["Capture preview Kubernetes deploy diagnostics", "Snapshot preview Postgres connections"]) {
+      const index = steps.findIndex((step) => step.name === name);
+      expect(index).toBeGreaterThan(-1);
+      expect(index).toBeLessThan(steps.indexOf(cleanup));
+    }
+    for (const [number, namespace, allowed] of [
+      ["41", "chase-sets-pr-41", true],
+      ["41", "chase-sets-pr-42", false],
+      ["41", "chase-sets-staging", false],
+      ["", "chase-sets-pr-", false],
+    ]) {
+      const result = spawnSync(bashLauncher, ["-c", 'kubectl() { printf "%s\\n" "$*"; }\n' + cleanup.run], {
+        env: { ...process.env, PR_NUMBER: number, CHASE_SETS_KUBERNETES_NAMESPACE: namespace },
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      expect(result.status, result.stderr).toBe(allowed ? 0 : 1);
+      expect(result.stdout.trim()).toBe(
+        allowed ? "delete namespace chase-sets-pr-41 --ignore-not-found --wait=true --timeout=5m" : "",
+      );
+    }
+  });
+
   it.each([
     ["closed", closedPullRequest, false, false],
     ["moved head", { ...closedPullRequest, state: "open", head: { sha: "a".repeat(40) } }, false, false],
