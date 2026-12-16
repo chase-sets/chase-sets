@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 function github(args) {
@@ -60,9 +61,43 @@ export function requestMergedPreviewCleanup(repository, sha, gh = github) {
   console.log(`Requested closed-preview recheck for pr-${pr.number}.`);
 }
 
+// The merge queue can advance main by multiple commits in one push. Keep the
+// tip first and bound the extra lookups within this best-effort job.
+export function requestPushPreviewCleanup(repository, sha, event, gh = github) {
+  const commits = new Set([sha]);
+  if (
+    event?.ref === "refs/heads/main" &&
+    event.repository?.full_name === repository &&
+    event.after === sha &&
+    Array.isArray(event.commits) &&
+    event.commits.at(-1)?.id === sha
+  ) {
+    for (const commit of event.commits.slice(-5).reverse()) {
+      if (typeof commit?.id === "string" && /^(?!0{40}$)[0-9a-f]{40}$/.test(commit.id)) commits.add(commit.id);
+    }
+  }
+
+  let failed = false;
+  for (const id of commits) {
+    try {
+      requestMergedPreviewCleanup(repository, id, gh);
+    } catch {
+      // Never retry an uncertain dispatch, or let it block another merge.
+      failed = true;
+    }
+  }
+  if (failed) throw new Error("One or more preview rechecks could not be confirmed");
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  let event;
   try {
-    requestMergedPreviewCleanup(process.env.GITHUB_REPOSITORY, process.env.GITHUB_SHA);
+    event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  } catch {
+    // The trusted workflow SHA is sufficient for the tip.
+  }
+  try {
+    requestPushPreviewCleanup(process.env.GITHUB_REPOSITORY, process.env.GITHUB_SHA, event);
   } catch {
     console.error("Merged preview cleanup could not be confirmed. Leave reconciliation to the scheduled sweep.");
     process.exitCode = 1;

@@ -108,7 +108,7 @@ describe("connector-feed-bootstrap-and-manifest", () => {
     expect(typeof readAdmittedConnectorInboundEvents).toBe("function");
     const claim = vi
       .spyOn(services.connectorFeed, "claim")
-      .mockResolvedValue({ reservation: null, pollWindowSeconds: 60 });
+      .mockResolvedValue({ reservation: null, pollWindowSeconds: 60, connectionState: "active" });
     vi.spyOn(services.connectorFeed, "resolveTransportPolicy").mockResolvedValue({
       leaseMs: 1_800_000,
       pollWindowSeconds: 60,

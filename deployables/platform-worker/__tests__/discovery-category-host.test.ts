@@ -1167,8 +1167,7 @@ describe("Discovery category host admission", () => {
     const admission = createHostAdmission(port, "worker-a", { retryMs: 10 });
     let stopping = false;
     const starting = admission.start(() => stopping);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(calls.length).toBeGreaterThan(1);
+    await waitFor(() => calls.length > 1, 5_000);
     free = true;
     const end = await starting;
     expect(end).not.toBeNull();
