@@ -115,6 +115,59 @@
 .activity [data-catalog-import-job-state="partial"] .meter {
   accent-color: var(--color-warning);
 }
+/* Long identifiers and timestamps need the full measure on a phone. Keep the kit's
+   table headers, with each cell label above its facts instead of in a second column. */
+@media (width < 40rem) {
+  .activity [data-catalog-import-job-row] {
+    padding-block: var(--space-3);
+    gap: var(--space-3);
+  }
+  .activity [data-catalog-import-job-row] > td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .activity [data-catalog-import-job-row] > td > * {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .activity [data-catalog-import-job-row] > td > :first-child {
+    font-weight: 600;
+    font-size: 0.8125rem;
+    color: var(--color-text-secondary);
+  }
+  .activity [data-catalog-import-job-row] .cell-block {
+    width: 100%;
+  }
+  .activity [data-catalog-import-job-row] .cell-block:has(> .meter, > small:first-child) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+  }
+  .activity .meter {
+    width: 100%;
+    margin-block: var(--space-1);
+  }
+  .activity [data-catalog-import-job-row] > td:last-child {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--color-border);
+  }
+  .activity [data-catalog-import-job-row] .row {
+    width: 100%;
+  }
+  .activity [data-catalog-import-job-row] button {
+    flex: 1 1 auto;
+  }
+  .activity [data-catalog-import-job-row] :is(button, a) {
+    min-height: var(--control-height);
+    scroll-margin-block-end: calc(
+      var(--shell-bottom-nav-height, calc(var(--control-height) + var(--space-4))) + env(safe-area-inset-bottom, 0px) +
+        var(--space-2)
+    );
+  }
+}
 .workset {
   min-width: 0;
 }

@@ -177,6 +177,31 @@ async function operator(width, theme, js) {
   await expect(stage).toHaveAttribute("open", "");
   await job.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await inspect("activity", "[data-catalog-import-job-id]");
+  if (phone) {
+    const controls = job.locator("a, button");
+    await expect(controls).toHaveCount(4);
+    const dock = await page.locator("[data-admin-bottom-nav]").boundingBox();
+    for (const control of await controls.all()) {
+      const name = (await control.textContent()).trim();
+      const box = await control.boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44, "Small job target: " + name);
+      assert.ok(box.y + box.height <= dock.y, "Job action under navigation: " + name);
+      assert.ok(
+        await control.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        }),
+        "Obscured job action: " + name,
+      );
+    }
+    const summary = job.getByText("Pull stopped at page 3.", { exact: true });
+    const lines = await summary.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    });
+    assert.equal(lines, 1, "Job summary squeezed into a narrow column");
+  }
   await visit(imports + "&jobId=run_1");
   await expect(page.locator("[data-catalog-sync-run=partial]")).toBeVisible();
   await expect(page.locator("[data-catalog-sync-run=partial]")).toHaveCSS("display", "flex");
