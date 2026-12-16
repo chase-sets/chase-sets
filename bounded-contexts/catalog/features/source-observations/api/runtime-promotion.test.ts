@@ -1735,8 +1735,8 @@ describe("source observation runtime: promotion and reapply", () => {
   it("promotes One Piece card prints with set fields and TCGplayer marketplace references", async () => {
     const harness = createChangedObservationRefreshHarness({
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
-      sourceUrl: "https://api.scrydex.example/onepiece/v1/cards/op01-001",
+      externalKey: "card:op01-003",
+      sourceUrl: "https://api.scrydex.example/onepiece/v1/cards/op01-003",
       sourceProfileKey: "scrydex-one-piece-card-print",
       sourceProfileVersion: "2026.06.22",
       sourceMappingFingerprint: "fingerprint:scrydex:one-piece-card:2026.06.22",
