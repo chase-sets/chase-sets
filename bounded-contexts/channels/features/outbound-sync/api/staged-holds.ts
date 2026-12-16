@@ -12,12 +12,43 @@ export async function retryAfterConnectorRecovery(
     recovery === "paired"
       ? ["staged-signIn", "staged-session"]
       : [recovery === "refresh" ? "staged-session" : "staged-signIn"];
+  // In-flight rows (for example a manual run that claimed a hold early) drop the carried code so
+  // releasing the run cannot restore it. Lock in settlement's operation_id order, and leave their
+  // revision and timing to settlement's fence.
   await db.query(
-    `UPDATE channel_outbound_operations
-     SET next_attempt_at=$2, staged_hold_count=0, last_rejection_code=NULL, revision=revision+1
-     WHERE connection_id=$1 AND status='pending' AND last_rejection_code = ANY($3::text[])`,
+    `UPDATE channel_outbound_operations AS operation
+     SET staged_hold_count=0, last_rejection_code=NULL,
+         next_attempt_at=CASE WHEN operation.status='pending' THEN $2::timestamptz ELSE operation.next_attempt_at END,
+         revision=CASE WHEN operation.status='pending' THEN operation.revision+1 ELSE operation.revision END
+     FROM (
+       SELECT operation_id FROM channel_outbound_operations
+       WHERE connection_id=$1 AND status IN ('pending','in-flight') AND last_rejection_code = ANY($3::text[])
+       ORDER BY operation_id FOR UPDATE
+     ) AS locked
+     WHERE operation.operation_id=locked.operation_id`,
     [connectionId, at, reasons],
   );
+  // A connector reservation in flight during recovery can still report a session hold it observed
+  // before. Remember those reservations so their late reports are released on arrival too.
+  if (recovery !== "signed-in")
+    await db.query(
+      `UPDATE channel_connector_pairings SET session_recovered_reservations = ARRAY(
+         SELECT DISTINCT reservation_id FROM channel_outbound_operations
+         WHERE connection_id=$1 AND status='in-flight' AND claimant_kind='connector' AND reservation_id IS NOT NULL
+         ORDER BY reservation_id)
+       WHERE connection_id=$1 AND state='paired'`,
+      [connectionId],
+    );
+}
+
+/** Whether the connector session recovered while this reservation was in flight. */
+export async function sessionRecoveredDuring(db: PgQueryable, connectionId: string, reservationId: string) {
+  const result = await db.query(
+    `SELECT 1 FROM channel_connector_pairings
+     WHERE connection_id=$1 AND state='paired' AND $2 = ANY(session_recovered_reservations)`,
+    [connectionId, reservationId],
+  );
+  return result.rows.length > 0;
 }
 
 export async function readStagedHolds(db: PgQueryable, scope: { accountId: string; connectionId?: string }) {
