@@ -4,10 +4,11 @@ import {
   type TestActorOverrides,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { Hono } from "hono";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { CheckoutApiEnv } from "../../../api";
+import { createCheckoutApiClient } from "../../../client";
 import type {
   CheckoutObservabilityTelemetry,
   CheckoutObservabilityTelemetryEvent,
@@ -20,18 +21,38 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { CheckoutCartLineOutcome } from "../../command-attempts/api/contracts";
 import { CheckoutCommandAttemptRefusal } from "../../command-attempts/api/cart-attempt";
 import { createCartReadinessRead } from "../domain/readiness";
+import type { CheckoutSessionServices } from "../../sessions/api/runtime";
+
+const { previewCheckoutFulfillment, previewCheckoutStatus } = vi.hoisted(() => ({
+  previewCheckoutFulfillment: vi.fn(),
+  previewCheckoutStatus: vi.fn(),
+}));
+vi.mock("@chase-sets/ordering/server", () => ({
+  createOrderingRequestApiClient: () => ({ previewCheckoutFulfillment }),
+}));
+vi.mock("@chase-sets/payments/server", () => ({
+  createPaymentsRequestApiClient: () => ({ previewCheckoutStatus }),
+}));
 
 function buildApp(
   options: Readonly<{
     actor: CheckoutApiEnv["Variables"]["actor"];
     services: CheckoutCartServices;
     checkoutObservabilityTelemetry?: CheckoutObservabilityTelemetry;
+    firstPreviewShippingAddress?: CheckoutSessionServices["firstPreviewShippingAddress"];
   }>,
 ) {
   return createTestApp<CheckoutApiEnv>({
     actor: options.actor,
     routes: (app) => {
-      app.route("/account", createAccountCartRoutes(options.services, options.checkoutObservabilityTelemetry));
+      app.route(
+        "/account",
+        createAccountCartRoutes(
+          options.services,
+          options.checkoutObservabilityTelemetry,
+          options.firstPreviewShippingAddress,
+        ),
+      );
       app.route("/guest", createGuestCartRoutes(options.services, options.checkoutObservabilityTelemetry));
     },
   });
@@ -344,6 +365,363 @@ function collectCheckoutObservabilityEvents() {
   return { events, telemetry };
 }
 
+describe("cart delivered quotes", () => {
+  const address = {
+    name: "Buyer",
+    line1: "123 Test St",
+    line2: null,
+    city: "Portland",
+    state: "OR",
+    postalCode: "97201",
+    country: "US",
+  };
+  const original = internalCartLineRow();
+  const withCandidate = internalCartLineRow({
+    seller_options: [
+      ...original.seller_options,
+      {
+        ...original.seller_options[0]!,
+        listing_id: "lst_lower",
+        seller_account_id: "acc_other",
+        price_amount: "21.00",
+      },
+    ],
+  });
+  const saved = vi.fn<CheckoutSessionServices["firstPreviewShippingAddress"]>();
+  const url = "http://checkout.test/account/cart/delivered-quote";
+
+  function setup(lines = [withCandidate], actor: CheckoutApiEnv["Variables"]["actor"] = accountCartActor()) {
+    const services = createServices();
+    const readiness = createCartReadinessRead(lines);
+    services.readCart.mockResolvedValue({ lines, readiness });
+    const app = buildApp({ services, actor, firstPreviewShippingAddress: saved });
+    return {
+      app,
+      services,
+      readiness,
+      read: () => app.fetch(new Request(url, { headers: { "x-checkout-anonymous-cart-id": "anon_cart_1" } })),
+    };
+  }
+
+  function preview(listingId = "lst_1", shipping = "2.00", total = "28.00") {
+    const alternative = listingId === "lst_lower";
+    const sellerAccountId = alternative ? "acc_other" : "acc_seller";
+    const itemSubtotalAmount = alternative ? "21.00" : "25.00";
+    const amounts = { itemSubtotalAmount, salesTaxAmount: "1.00", totalAmount: total };
+    return {
+      readyLineKeys: ["cli_1"],
+      unavailableLineKeys: [],
+      unavailableLines: [],
+      materialChangeReasons: [],
+      totals: { ...amounts, shippingAmount: shipping },
+      sellerGroups: [
+        {
+          ...amounts,
+          sellerAccountId,
+          shippingChargeAmount: shipping,
+          deliveryEstimate: { earliestDate: "2026-12-21", latestDate: "2026-12-23" },
+          lines: [
+            {
+              lineKey: "cli_1",
+              listingId,
+              sellerAccountId,
+              inventoryItemId: "inv_private",
+              productId: "cat_1::",
+              catalogItemId: "cat_1",
+              quantity: 1,
+              priceState: "locked",
+              materialChangeReasons: [],
+              estimatedUnitPriceAmount: itemSubtotalAmount,
+              estimatedLineTotalAmount: itemSubtotalAmount,
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  function fee(amount: string, feeAmount: string, gross: string) {
+    return {
+      amount,
+      can_start_payment: true,
+      currency_code: "usd",
+      marketplace_checkout_fee: {
+        payment_method_category: "card",
+        external_basis_amount: amount,
+        marketplace_checkout_fee_amount: feeAmount,
+        total_amount: gross,
+        processor_amount: "0.99",
+        quote_fingerprint: "private-fingerprint",
+      },
+    };
+  }
+
+  beforeEach(() => {
+    saved.mockReset().mockResolvedValue(address);
+    previewCheckoutFulfillment.mockReset();
+    previewCheckoutStatus.mockReset();
+  });
+
+  it("quotes both checkout locks at the buyer's saved destination and compares gross totals, not item or processor amounts", async () => {
+    previewCheckoutFulfillment
+      .mockResolvedValueOnce(preview())
+      .mockResolvedValueOnce(preview("lst_lower", "4.00", "26.00"));
+    previewCheckoutStatus
+      .mockResolvedValueOnce(fee("28.00", "1.00", "29.00"))
+      .mockResolvedValueOnce(fee("26.00", "0.94", "26.94"));
+    const { services, readiness, read } = setup();
+    const response = await read();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    const body = await response.json();
+    expect(services.readCart).toHaveBeenCalledWith({ accountId: "acc_buyer", presentedAnonymousCartId: "anon_cart_1" });
+    expect(saved).toHaveBeenCalledExactlyOnceWith("acc_buyer");
+    for (const [index, listingId] of ["lst_1", "lst_lower"].entries()) {
+      expect(previewCheckoutFulfillment).toHaveBeenNthCalledWith(
+        index + 1,
+        expect.objectContaining({
+          sourceType: "cart-checkout",
+          shippingOption: "standard",
+          shippingAddress: address,
+          optimizationGoal: "lowest-total",
+          lines: [
+            expect.objectContaining({
+              cartLineId: "cli_1",
+              listingId,
+              lockedListingId: listingId,
+              fulfillmentMode: "locked-listing",
+              quantity: 1,
+            }),
+          ],
+        }),
+      );
+    }
+    expect(previewCheckoutStatus.mock.calls.map(([params]) => params)).toEqual(
+      ["28.00", "26.00"].map((amount) => ({
+        amount,
+        currencyCode: "usd",
+        paymentMethodCategory: "card",
+        requestedBalanceCreditAmount: "0.00",
+      })),
+    );
+    expect(body).toMatchObject({
+      readiness: {
+        savings: { currency: "USD", amount: "2.06" },
+        declined: { optimization: { available: true, savingsAmount: "2.06" } },
+        accepted: { snapshotId: readiness.accepted!.snapshotId },
+      },
+      deliveredQuote: {
+        sourceRevision: readiness.declined.sourceRevision,
+        destination: "first-saved",
+        comparison: "lower",
+        savings: { state: "estimated", amount: "2.06" },
+        current: {
+          snapshotId: readiness.declined.snapshotId,
+          items: { state: "exact", amount: "25.00" },
+          shipping: { state: "exact", amount: "2.00" },
+          tax: { state: "estimated", amount: "1.00" },
+          fees: { state: "estimated", amount: "1.00" },
+          deliveredTotal: { state: "estimated", amount: "29.00" },
+          sellers: [
+            {
+              groupId: readiness.declined.fulfillmentGroups[0]!.groupId,
+              deliveryEstimate: { latestDate: "2026-12-23" },
+              deliveredTotal: { amount: "29.00" },
+            },
+          ],
+        },
+        alternative: {
+          snapshotId: readiness.accepted!.snapshotId,
+          shipping: { amount: "4.00" },
+          deliveredTotal: { amount: "26.94" },
+        },
+      },
+    });
+    expect(JSON.stringify(body)).not.toMatch(/123 Test St|inv_private|private-fingerprint/);
+    expect(services.executeCartAttempt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["6.00", "28.00", "29.00"],
+    ["8.00", "30.00", "31.00"],
+  ])(
+    "suppresses a cheaper listing with %s shipping when delivered cost is equal or greater",
+    async (shipping, total, gross) => {
+      previewCheckoutFulfillment
+        .mockResolvedValueOnce(preview())
+        .mockResolvedValueOnce(preview("lst_lower", shipping, total));
+      previewCheckoutStatus
+        .mockResolvedValueOnce(fee("28.00", "1.00", "29.00"))
+        .mockResolvedValueOnce(fee(total, "1.00", gross));
+      const body = await (await setup().read()).json();
+      expect(body).toMatchObject({
+        readiness: {
+          savings: null,
+          accepted: null,
+          declined: { optimization: { available: false, savingsAmount: null } },
+        },
+        deliveredQuote: { comparison: "not-lower", alternative: null, savings: { state: "unavailable", amount: null } },
+      });
+    },
+  );
+
+  it("splits only one estimated fee across sellers and keeps the rounding remainder", async () => {
+    const other = internalCartLineRow({
+      line_id: "cli_2",
+      locked_listing_id: "lst_lower",
+      seller_options: [withCandidate.seller_options[1]!],
+    });
+    const group = preview("lst_lower", "4.00", "26.00").sellerGroups[0]!;
+    // Ordering assigns line keys by product after sorting drafts by seller.
+    const current = preview().sellerGroups[0]!;
+    current.lines[0]!.lineKey = "cli_2";
+    previewCheckoutFulfillment.mockResolvedValueOnce({
+      ...preview(),
+      readyLineKeys: ["cli_1", "cli_2"],
+      sellerGroups: [current, group],
+      totals: { itemSubtotalAmount: "46.00", shippingAmount: "6.00", salesTaxAmount: "2.00", totalAmount: "54.00" },
+    });
+    previewCheckoutStatus.mockResolvedValueOnce(fee("54.00", "1.01", "55.01"));
+    const body = await (await setup([original, other]).read()).json();
+    expect(previewCheckoutStatus).toHaveBeenCalledTimes(1);
+    expect(body).toMatchObject({
+      deliveredQuote: {
+        comparison: "no-candidate",
+        current: {
+          deliveredTotal: { amount: "55.01" },
+          sellers: [
+            { fees: { amount: "0.52", state: "estimated" }, deliveredTotal: { amount: "28.52" } },
+            { fees: { amount: "0.49", state: "estimated" }, deliveredTotal: { amount: "26.49" } },
+          ],
+        },
+      },
+    });
+  });
+
+  it("reconciles split fee records for the same locked listing without dropping or double-counting units", async () => {
+    const two = internalCartLineRow({
+      quantity: 2,
+      seller_options: [{ ...original.seller_options[0]!, available_quantity: 2 }],
+    });
+    const split = preview();
+    const group = split.sellerGroups[0]!;
+    group.lines.push({ ...group.lines[0]!, lineKey: "lst_1", priceState: "available" });
+    group.itemSubtotalAmount = split.totals.itemSubtotalAmount = "50.00";
+    group.totalAmount = split.totals.totalAmount = "53.00";
+    previewCheckoutFulfillment.mockResolvedValue(split);
+    previewCheckoutStatus.mockResolvedValue(fee("53.00", "1.00", "54.00"));
+    expect(await (await setup([two]).read()).json()).toMatchObject({
+      deliveredQuote: { current: { deliveredTotal: { amount: "54.00" } } },
+    });
+    expect(await (await setup([original]).read()).json()).toMatchObject({
+      deliveredQuote: { current: { unavailableReason: "fulfillment-unavailable", deliveredTotal: { amount: null } } },
+    });
+    expect(previewCheckoutStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not price an incomplete candidate or promote the item-only discount", async () => {
+    previewCheckoutFulfillment
+      .mockResolvedValueOnce(preview())
+      .mockRejectedValueOnce(new Error("candidate unavailable"));
+    previewCheckoutStatus.mockResolvedValueOnce(fee("28.00", "1.00", "29.00"));
+    expect(await (await setup().read()).json()).toMatchObject({
+      readiness: { savings: null, accepted: null, declined: { optimization: { available: false } } },
+      deliveredQuote: {
+        current: { deliveredTotal: { amount: "29.00" } },
+        comparison: "unavailable",
+        alternative: null,
+      },
+    });
+    expect(previewCheckoutStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the typed client opt into pricing without adding a quote to ordinary reads", async () => {
+    const { app } = setup();
+    const client = createCheckoutApiClient({
+      baseUrl: "http://checkout.test",
+      fetch: async (input, init) => app.fetch(new Request(input, init)),
+    });
+    expect(await client.getCart()).not.toHaveProperty("deliveredQuote");
+    expect(saved).not.toHaveBeenCalled();
+    saved.mockResolvedValueOnce(null);
+    const cart = await client.getCartWithDeliveredQuote();
+    expect(cart.deliveredQuote.current.unavailableReason).toBe("destination-required");
+    expect(cart.deliveredQuote.sourceRevision).toBe(cart.readiness.declined.sourceRevision);
+  });
+
+  it("refuses unauthenticated reads before address or cart access", async () => {
+    const { services, read } = setup([original], null);
+    expect((await read()).status).toBe(401);
+    expect(services.readCart).not.toHaveBeenCalled();
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it("does not send a placeholder destination or substitute a zero quote", async () => {
+    saved
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...address, country: "CA" })
+      .mockRejectedValueOnce(new Error("unavailable"));
+    for (const unavailableReason of ["destination-required", "destination-unavailable", "destination-unavailable"]) {
+      const body = await (await setup().read()).json();
+      expect(body).toMatchObject({
+        readiness: { accepted: null, savings: null },
+        deliveredQuote: {
+          destination: "unavailable",
+          comparison: "unavailable",
+          current: {
+            unavailableReason,
+            items: { amount: "25.00" },
+            shipping: { state: "unavailable", amount: null },
+            deliveredTotal: { state: "unavailable", amount: null },
+          },
+        },
+      });
+    }
+    expect(previewCheckoutFulfillment).not.toHaveBeenCalled();
+    expect(previewCheckoutStatus).not.toHaveBeenCalled();
+  });
+
+  it("rejects partial, stale, inconsistent and failed Ordering reads before fee pricing", async () => {
+    const stale = preview();
+    stale.sellerGroups[0]!.lines[0]!.listingId = "lst_replaced";
+    const inconsistent = preview();
+    inconsistent.totals.salesTaxAmount = "0.00";
+    previewCheckoutFulfillment
+      .mockResolvedValueOnce({ ...preview(), unavailableLineKeys: ["cli_1"] })
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce(inconsistent)
+      .mockRejectedValueOnce(new Error("ordering failed"));
+    for (let i = 0; i < 4; i++) {
+      const body = await (await setup([original]).read()).json();
+      expect(body).toMatchObject({
+        deliveredQuote: { current: { unavailableReason: "fulfillment-unavailable", deliveredTotal: { amount: null } } },
+      });
+    }
+    expect(previewCheckoutStatus).not.toHaveBeenCalled();
+  });
+
+  it("keeps the authoritative shipping and tax but never substitutes an order total for a missing or mismatched fee quote", async () => {
+    previewCheckoutFulfillment.mockResolvedValue(preview());
+    previewCheckoutStatus
+      .mockRejectedValueOnce(new Error("payment failed"))
+      .mockResolvedValueOnce(fee("27.00", "1.00", "28.00"));
+    for (let i = 0; i < 2; i++) {
+      const body = await (await setup([original]).read()).json();
+      expect(body).toMatchObject({
+        deliveredQuote: {
+          current: {
+            unavailableReason: "fees-unavailable",
+            shipping: { amount: "2.00" },
+            tax: { amount: "1.00" },
+            fees: { state: "unavailable", amount: null },
+            deliveredTotal: { state: "unavailable", amount: null },
+          },
+        },
+      });
+    }
+  });
+});
+
 describe("checkout cart routes", () => {
   it("counts cart item quantities instead of raw cart lines", async () => {
     const services = createServices();
@@ -597,7 +975,11 @@ describe("checkout cart routes", () => {
         );
         expect(response.status, `${routeKind} ${testCase.name}`).toBe(200);
         const body = (await response.json()) as { readiness: unknown };
-        expect(body.readiness, `${routeKind} ${testCase.name}`).toEqual(readiness);
+        expect(body.readiness, `${routeKind} ${testCase.name}`).toEqual({
+          ...readiness,
+          accepted: null,
+          savings: null,
+        });
         expect(body.readiness, `${routeKind} ${testCase.name} explicit facts`).toMatchObject({
           loaded: { linePresentations: testCase.expected },
           declined: { linePresentations: testCase.expected },

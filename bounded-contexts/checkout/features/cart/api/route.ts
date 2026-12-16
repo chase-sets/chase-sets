@@ -32,6 +32,8 @@ import { recordCartReadinessObservability } from "./cart-readiness-observability
 import { createCartReadinessRead, parseCartReadinessDecisionInput } from "../domain/readiness";
 import type { CheckoutCartServices } from "./runtime";
 import { normalizePresentedAnonymousCartId, toPublicCheckoutCartLines } from "./contracts";
+import { publicCartReadiness, readCartDeliveredQuote } from "./delivered-quote";
+import type { CheckoutSessionServices } from "../../sessions/api/runtime";
 import type { AccountId, UserId } from "@chase-sets/primitives/typed-ids";
 
 const MAX_ANONYMOUS_CART_LINES = 50;
@@ -421,10 +423,11 @@ const removeResponse = singleLineResponse(200, (line) => ({
 export function createAccountCartRoutes(
   services: CheckoutCartServices,
   checkoutObservabilityTelemetry?: CheckoutObservabilityTelemetry,
+  firstPreviewShippingAddress?: CheckoutSessionServices["firstPreviewShippingAddress"],
 ) {
   const app = new Hono<CheckoutApiEnv>();
 
-  app.get("/cart", async (c) => {
+  const readCart = async (c: Context<CheckoutApiEnv>, withDelivery: boolean) => {
     const access = requireCartAccess(c, { allowGuestCheckout: true });
     if (access.response) {
       return access.response;
@@ -436,12 +439,24 @@ export function createAccountCartRoutes(
       ...(presentedAnonymousCartId ? { presentedAnonymousCartId } : {}),
     });
     const items = cartRead.lines;
+    const deliveredQuote = withDelivery
+      ? await readCartDeliveredQuote(c.req.raw, items, cartRead.readiness, () =>
+          firstPreviewShippingAddress
+            ? firstPreviewShippingAddress(access.actor.accountId as AccountId)
+            : Promise.resolve(null),
+        )
+      : undefined;
+    c.header("Cache-Control", "private, no-store");
     return c.json({
       items: toPublicCheckoutCartLines(items),
       count: countCartItems(items),
-      readiness: cartRead.readiness,
+      readiness: publicCartReadiness(cartRead.readiness, deliveredQuote),
+      ...(deliveredQuote ? { deliveredQuote } : {}),
     });
-  });
+  };
+
+  app.get("/cart", (c) => readCart(c, false));
+  app.get("/cart/delivered-quote", (c) => readCart(c, true));
 
   app.post("/cart/readiness", async (c) => {
     const access = requireCartAccess(c, { allowGuestCheckout: true });
@@ -601,7 +616,7 @@ export function createGuestCartRoutes(
     return c.json({
       items: toPublicCheckoutCartLines(items),
       count: countCartItems(items),
-      readiness: cartRead.readiness,
+      readiness: publicCartReadiness(cartRead.readiness),
     });
   });
 
