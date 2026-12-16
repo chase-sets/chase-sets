@@ -118,7 +118,7 @@ struct OrderSummaryId;
 #[component(css = CartItem)]
 pub fn ChangedSummary(t: CartMsg) -> impl Patch {
     html! {
-        <div id={OrderSummaryId} class={Summary}>
+        <div id={OrderSummaryId} class={(Summary, Motion { effect: Effect::Controls })}>
             <p class={Muted} role="status">{t.page_delivery_changed()}</p>
             <a class={Button} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_compare()}</a>
         </div>
@@ -141,7 +141,7 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen) -> impl Patch {
         _ => MoneyDisplay::Fallback(t.page_priced_at_checkout().to_owned()),
     };
     html! {
-        <div id={OrderSummaryId} class={Summary}>
+        <div id={OrderSummaryId} class={(Summary, Motion { effect: Effect::Controls })}>
             if let Some(q) = quote {
                 <CostComparison t={t} quote={q} screen={screen} />
             } else {
@@ -212,14 +212,19 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
                     }
                 </tbody>
             </table>
-            if quote.destination == "first-saved" {
-                <p class={Muted}>{t.page_delivery_basis()}</p>
-            }
-            if current.unavailable_reason.as_deref() == Some("destination-required") {
-                <p class={Muted}>{t.page_delivery_address()}</p>
-            } else if !current.complete() || quote.comparison == "unavailable" {
-                <p class={Muted}>{t.page_delivery_unknown()}</p>
-            }
+            <div class={QuoteTerms}>
+                <div>
+                    if quote.destination == "first-saved" {
+                        <p class={Muted}>{t.page_delivery_basis()}</p>
+                    }
+                    if current.unavailable_reason.as_deref() == Some("destination-required") {
+                        <p class={Muted}>{t.page_delivery_address()}</p>
+                    } else if !current.complete() || quote.comparison == "unavailable" {
+                        <p class={Muted}>{t.page_delivery_unknown()}</p>
+                    }
+                </div>
+                <a class={RefreshQuote} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_update()}</a>
+            </div>
             if let (Some(snapshot), Some(savings)) = (switch, quote.savings.amount()) {
                 <div class={Switch}>
                     <strong>{t.page_delivery_lower(money(t, savings, &quote.currency).text())}</strong>
@@ -234,7 +239,6 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
                     <CheckoutForm snapshot={Some(snapshot)} label={t.page_delivery_switch()} primary={false} quoted />
                 </div>
             }
-            <a class={RefreshQuote} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_update()}</a>
         </section>
     }
 }

@@ -416,9 +416,38 @@ async function deliveredCart(page, js, theme) {
   await expect(summary.locator('form:has(input[value="accepted"]) input[name="snapshot"]')).toHaveValue("cr_accepted");
   await expect(summary.locator('form:has(input[value="declined"]) input[name="snapshot"]')).toHaveValue("cr_declined");
   const change = summary.getByRole("button", { name: "Switch seller" });
+  const update = summary.getByRole("link", { name: "Update totals" });
+  await expect(update).toHaveCSS("touch-action", "manipulation");
+  await expect(change).toHaveCSS("touch-action", "manipulation");
   for (const width of [320, 390, 1280]) {
-    await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+    await page.setViewportSize({ width, height: width === 1280 ? 900 : width === 320 ? 740 : 844 });
     await change.evaluate((button) => button.scrollIntoView({ block: "center", behavior: "instant" }));
+    if (width < 768) {
+      // Returning to the breakdown from checkout opens the shell's search row.
+      await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+      await page
+        .locator('[data-shell-header-box="painted"] a')
+        .first()
+        .evaluate((a) => a.focus({ preventScroll: true }));
+      await expect(page.locator('[data-shell-header-box="painted"]')).toHaveCSS("height", "124px");
+      const headings = costs.getByRole("columnheader");
+      await expect(headings).toHaveText([/Items.*2/, "Your cart", "With the switch"]);
+      await expect
+        .poll(
+          () =>
+            headings.evaluateAll((cells) =>
+              cells.every((cell) => {
+                const r = cell.getBoundingClientRect();
+                return cell.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+              }),
+            ),
+          { message: "Visible cost comparison headings with search expanded at " + width },
+        )
+        .toBe(true);
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+    }
     assert(
       await change.evaluate((button) => {
         const r = button.getBoundingClientRect();
@@ -427,6 +456,23 @@ async function deliveredCart(page, js, theme) {
       "seller switch is reachable at " + width,
     );
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 390) {
+      // Release away from the action: tactile feedback must not submit a checkout.
+      const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+      const box = await change.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      try {
+        await expect(change).toHaveCSS("filter", "brightness(0.9)");
+        await expect(change).toHaveCSS("scale", reduced ? "none" : "0.975");
+      } finally {
+        await page.mouse.move(2, 2);
+        await page.mouse.up();
+      }
+      await expect(change).toHaveCSS("scale", "none");
+      await expect(change).toHaveCSS("filter", "none");
+      await expect(costs).toBeVisible();
+    }
     if (js && width !== 320) {
       await capture(page, width === 390 ? "cart-delivered" : "cart-delivered-wide", theme);
       await auditPanel(page, page.locator("main"), "Delivered comparison " + width, theme);

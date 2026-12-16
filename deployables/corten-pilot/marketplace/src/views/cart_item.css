@@ -52,6 +52,28 @@
   color: var(--color-text-secondary);
   font-size: 0.75rem;
 }
+.quote thead th {
+  vertical-align: bottom;
+}
+/* The search row can return while a buyer scrolls up from Checkout.
+   Keep the two prices labeled until the table itself leaves the screen. */
+@media (width < 48rem) {
+  .quote thead {
+    position: sticky;
+    top: var(--shell-header-height, 0px);
+    z-index: 1;
+    background: var(--color-background);
+    box-shadow: 0 1px var(--color-border);
+  }
+  .quote tbody tr:not(:last-child) > * {
+    padding-block: var(--space-1);
+  }
+}
+@media (width < 48rem) and (prefers-reduced-motion: no-preference) {
+  .quote:not([data-reduced-motion="true"] *) thead {
+    transition: top var(--motion-base) var(--motion-ease);
+  }
+}
 .quote small {
   display: block;
   font-weight: 400;
@@ -65,8 +87,18 @@
   font-weight: 700;
   font-size: 1rem;
 }
-.quote tbody td:nth-child(3) {
+.quote tr > :nth-child(3) {
   color: var(--color-primary);
+}
+.quote-terms {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.quote-terms > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .quote .muted {
   font-size: 0.8125rem;
@@ -87,12 +119,15 @@
 }
 .refresh-quote {
   display: inline-flex;
-  justify-self: start;
+  flex: none;
+  max-width: 40%;
+  overflow-wrap: anywhere;
   align-items: center;
   min-height: 2.75rem;
   color: var(--color-primary);
   font-weight: 600;
   font-size: 0.875rem;
+  text-underline-offset: 0.2em;
 }
 .summary:has(.quote) {
   position: static;
@@ -588,7 +623,7 @@ summary.savings-title {
 @media (min-width: 64rem) {
   .stack {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 21rem;
+    grid-template-columns: minmax(0, 1fr) clamp(21rem, 32vw, 24rem);
     align-items: start;
     gap: var(--space-6);
   }
