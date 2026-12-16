@@ -1,20 +1,11 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { WebContextRegistry } from "./web";
+import { loadLinkIntentContexts } from "./link-intent-test-support";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const manifests = execFileSync("git", ["ls-files", "bounded-contexts/*/context.json"], { cwd: root, encoding: "utf8" })
-  .trim()
-  .split(/\r?\n/)
-  .map((path) => JSON.parse(readFileSync(`${root}/${path}`, "utf8")));
-const contexts: WebContextRegistry = manifests.map((manifest) => ({
-  contextName: manifest.contextName,
-  packageName: manifest.packageName,
-  manifest,
-}));
+const contexts = loadLinkIntentContexts();
 
 describe("canonical link intents", () => {
   it("link-intent-owner-partition", async () => {
@@ -25,7 +16,7 @@ describe("canonical link intents", () => {
       `${root}/artifacts/7274/owner-route-intent-partition.json`,
       JSON.stringify(catalog.partition, null, 2),
     );
-    const routes = manifests.flatMap((m) => m.deployableContributions.flatMap((c: { routes: unknown[] }) => c.routes));
+    const routes = contexts.flatMap(({ manifest }) => manifest.deployableContributions!.flatMap((c) => c.routes));
     expect(catalog.partition).toHaveLength(routes.length);
     expect(catalog.partition.some((row) => row.kind === "intent")).toBe(true);
     expect(catalog.partition.every((row) => row.kind === "intent" || row.kind === "indeterminate")).toBe(true);

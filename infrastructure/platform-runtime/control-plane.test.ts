@@ -15,6 +15,7 @@ import {
 } from "./control-plane";
 import { EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN } from "./evidence-window-journal-principal";
 import { createRuntimeLifecycleRegistry } from "./runtime-lifecycle";
+import { markTransactionPooledPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 
 describe("platform control plane", () => {
   it("publishes native runner and snapshot only under the released lease high-water fence", async () => {
@@ -802,6 +803,52 @@ describe("platform control plane", () => {
     expect(client.queries).toContain("UNLISTEN platform_projection_operation_events");
     expect(client.isReleased()).toBe(true);
     expect(client.releaseErrors()).toEqual([true]);
+  });
+
+  it("LISTENs for projection operation events on the direct waiter pool, never the pooled control pool (#12534)", async () => {
+    const lifecycle = createRuntimeLifecycleRegistry();
+    const controlConnect = vi.fn(async () => {
+      throw new Error("the pooled control pool must not be checked out for LISTEN");
+    });
+    const control = markTransactionPooledPgPool({
+      connect: controlConnect,
+      query: async () => ({ rows: [], rowCount: 0 }),
+    }) as unknown as PgTransactionalPool;
+    const client = createProjectionOperationNotificationClient();
+    const controlPlane = createPostgresPlatformControlPlane(control, {
+      lifecycle,
+      notificationWaiterPool: { connect: async () => client, query: async () => ({ rows: [], rowCount: 0 }) },
+    });
+
+    const wait = controlPlane.waitForProjectionOperationEvents({
+      operationId: "projection-operation-1",
+      timeoutMs: 30_000,
+    });
+    await vi.waitFor(() => {
+      expect(client.queries).toContain("LISTEN platform_projection_operation_events");
+    });
+    await lifecycle.stopAll();
+    await expect(wait).resolves.toBeUndefined();
+    expect(controlConnect).not.toHaveBeenCalled();
+  });
+
+  it("polls projection operation events when its only pool is transaction-pooled (#12534)", async () => {
+    const connect = vi.fn(async () => {
+      throw new Error("a transaction-pooled pool must not be checked out for LISTEN");
+    });
+    const controlPlane = createPostgresPlatformControlPlane(
+      markTransactionPooledPgPool({
+        connect,
+        query: async () => ({ rows: [], rowCount: 0 }),
+      }) as unknown as PgTransactionalPool,
+    );
+
+    const startedAt = Date.now();
+    await expect(
+      controlPlane.waitForProjectionOperationEvents({ operationId: "projection-operation-1", timeoutMs: 100 }),
+    ).resolves.toBeUndefined();
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(90);
+    expect(connect).not.toHaveBeenCalled();
   });
 });
 

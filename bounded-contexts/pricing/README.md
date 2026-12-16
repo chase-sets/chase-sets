@@ -95,6 +95,21 @@ The optional `"founder-usd"` value for `thresholdsCents` selects 500, 5000 and 2
 in USD only; the seller still supplies all four costs. Comparisons start on when a seller
 adds terms in the editor, with a 10% range above the threshold. Turning comparisons off
 retains those terms. Rules without terms never compare prices.
+For a single threshold, leaving both cost fields blank selects `costSource: "orders"`
+with an empty `netCostCents` array. Each round uses the seller's delivered native orders
+in that currency from the latest 500 sales in the configured basket window. It needs 20 complete orders on
+each side; insufficient evidence keeps the policy price. Entries in both fields override
+the estimates. Multi-band schedules retain their existing amounts.
+
+The shipping evidence projection joins order lines with package membership, confirmed
+production label charges, terminal label refunds and the actual shipping payout. The
+buyer charge can include protection the seller never received. Cancelled, disputed,
+refunded, test, unmatched or ambiguous shipments do not supply costs. A label void
+requires a later replacement on the same shipment and a resolved refund. If the
+evidence read fails, the editor still shows the saved terms without estimates.
+Each package must have
+explicit membership: a plan with several packages but no line-to-package map is not
+split by guesswork. No addresses, tracking numbers or buyer identifiers are recorded.
 The example compares 600 through 660 cents with 599 and 4500 through 4950 with 4499.
 Pricing learns the marginal cost from the seller's own same-currency native orders over
 `pricing.repricing-engine.shippingBasketHistoryDays` (1-365 whole days, 90 if absent),

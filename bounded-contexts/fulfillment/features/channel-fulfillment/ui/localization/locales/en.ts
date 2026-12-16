@@ -29,4 +29,90 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.picks.refresh": "Refresh the ready orders and select again.",
   "fulfillment.features.channelFulfillment.picks.counts": "The counts do not match the current pick list.",
   "fulfillment.features.channelFulfillment.picks.checkCounts": "Review the picked and missing quantities.",
+  "fulfillment.features.channelFulfillment.postage.labeled": "Order {order} already has a label.",
+  "fulfillment.features.channelFulfillment.postage.labeledAction": "Find its label in Shipments.",
+  "fulfillment.features.channelFulfillment.postage.busy": "A label for order {order} is already being bought.",
+  "fulfillment.features.channelFulfillment.postage.busyAction": "Wait for that purchase to finish, then review again.",
+  "fulfillment.features.channelFulfillment.postage.package": "Order {order} does not have a complete package plan.",
+  "fulfillment.features.channelFulfillment.postage.packageAction": "Review the order's shipping details.",
+  "fulfillment.features.channelFulfillment.postage.shipFrom": "Order {order} has no single ship-from address.",
+  "fulfillment.features.channelFulfillment.postage.shipFromAction":
+    "Check the ship-from address of its storage locations in Inventory.",
+  "fulfillment.features.channelFulfillment.postage.insurance":
+    "Order {order} needs insurance but has no insured value.",
+  "fulfillment.features.channelFulfillment.postage.insuranceAction": "Review the order's shipping details.",
+  "fulfillment.features.channelFulfillment.postage.rate": "We couldn't get a USPS rate for order {order}.",
+  "fulfillment.features.channelFulfillment.postage.rateAction":
+    "Check the address and package size, then review again.",
+  "fulfillment.features.channelFulfillment.postage.fundingUnavailable":
+    "Buying labels from your wallet is not turned on yet.",
+  "fulfillment.features.channelFulfillment.postage.fundingUnavailableAction":
+    "You can review rates now. Buying opens when wallet funding is available.",
+  "fulfillment.features.channelFulfillment.postage.nothing": "None of the selected orders can get a label here.",
+  "fulfillment.features.channelFulfillment.postage.nothingAction": "Select orders that are ready to ship.",
+  "fulfillment.features.channelFulfillment.postage.noteValue": "Order {order} is $50.00 or more, so it ships tracked.",
+  "fulfillment.features.channelFulfillment.postage.noteValueUnverified":
+    "Order {order} cannot ship as a letter because its value could not be verified.",
+  "fulfillment.features.channelFulfillment.postage.noteFaster":
+    "Order {order} ships as a parcel because the buyer chose faster shipping.",
+  "fulfillment.features.channelFulfillment.postage.noteProduct":
+    "Order {order} ships as a parcel because of what it contains.",
+  "fulfillment.features.channelFulfillment.postage.noteSize":
+    "Order {order} ships as a parcel because it is too large or heavy for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteParcel": "Order {order} ships as a parcel.",
+  "fulfillment.features.channelFulfillment.postage.noteSignature": "Order {order} needs a signature on delivery.",
+  "fulfillment.features.channelFulfillment.postage.checking":
+    "We're confirming whether order {order}'s label was bought. You have not been charged twice.",
+  "fulfillment.features.channelFulfillment.postage.checkingAction": "Check the label.",
+  "fulfillment.features.channelFulfillment.postage.checkingNoticeAction":
+    "Check each one below. Checking never buys a second label.",
+  "fulfillment.features.channelFulfillment.postage.testOnly":
+    "Order {order} was not bought because only test labels can be bought here.",
+  "fulfillment.features.channelFulfillment.postage.testOnlyAction": "Nothing was charged.",
+  "fulfillment.features.channelFulfillment.postage.liveUnavailable": "Buying real postage here is not turned on yet.",
+  "fulfillment.features.channelFulfillment.postage.liveUnavailableAction":
+    "You can review rates now. Buying opens when live labels are turned on.",
+  "fulfillment.features.channelFulfillment.postage.rateChanged":
+    "The rate for order {order} changed, so its label was not bought.",
+  "fulfillment.features.channelFulfillment.postage.rateChangedAction": "Review the new total.",
+  "fulfillment.features.channelFulfillment.postage.fundingInsufficient": "Your wallet did not cover order {order}.",
+  "fulfillment.features.channelFulfillment.postage.fundingInsufficientAction": "Add funds, then review again.",
+  "fulfillment.features.channelFulfillment.postage.fundingFailed":
+    "Wallet funding was not available for order {order}, so its label was not bought.",
+  "fulfillment.features.channelFulfillment.postage.fundingFailedAction": "Review again in a moment.",
+  "fulfillment.features.channelFulfillment.postage.serviceUnavailable":
+    "USPS does not offer this service for order {order}.",
+  "fulfillment.features.channelFulfillment.postage.serviceUnavailableAction": "Review the order's shipping details.",
+  "fulfillment.features.channelFulfillment.postage.elsewhere": "Order {order} is being labeled somewhere else.",
+  "fulfillment.features.channelFulfillment.postage.elsewhereAction": "Check Shipments before buying again.",
+  "fulfillment.features.channelFulfillment.postage.notPurchased":
+    "Order {order}'s label was not bought, and you were not charged.",
+  "fulfillment.features.channelFulfillment.postage.notPurchasedAction": "Review again to buy it.",
+  "fulfillment.features.channelFulfillment.postage.unavailable":
+    "Order {order} is no longer ready to ship, so its label was not bought.",
+  "fulfillment.features.channelFulfillment.postage.unavailableAction": "Refresh the ready orders.",
+  "fulfillment.features.channelFulfillment.postage.changed":
+    "Order {order} changed after you reviewed it, so its label was not bought.",
+  "fulfillment.features.channelFulfillment.postage.changedAction": "Review again to buy it.",
+  "fulfillment.features.channelFulfillment.postage.withOrders": "{order} (with {others})",
+  "fulfillment.features.channelFulfillment.postage.covers": "Your wallet covered {bought} of {total} labels.",
+  "fulfillment.features.channelFulfillment.postage.coversAction": "Add funds, then review the rest.",
+  "fulfillment.features.channelFulfillment.postage.ratesChangedOne":
+    "The rate changed for 1 package, so it was not bought.",
+  "fulfillment.features.channelFulfillment.postage.ratesChangedMany":
+    "Rates changed for {count} packages, so they were not bought.",
+  "fulfillment.features.channelFulfillment.postage.ratesChangedAction": "Review the new total.",
+  "fulfillment.features.channelFulfillment.postage.checkingOne":
+    "1 label purchase could not be confirmed. You have not been charged twice.",
+  "fulfillment.features.channelFulfillment.postage.checkingMany":
+    "{count} label purchases could not be confirmed. You have not been charged twice.",
+  "fulfillment.features.channelFulfillment.postage.reviewChanged":
+    "Rates or orders changed since you reviewed. Nothing was bought.",
+  "fulfillment.features.channelFulfillment.postage.reviewChangedAction": "Review the new total, then buy.",
+  "fulfillment.features.channelFulfillment.postage.ratesUnavailable": "We couldn't get USPS rates right now.",
+  "fulfillment.features.channelFulfillment.postage.ratesUnavailableAction": "Try again in a moment.",
+  "fulfillment.features.channelFulfillment.postage.stale":
+    "One or more selected orders are no longer ready for labels.",
+  "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 100 orders at a time.",
+  "fulfillment.features.channelFulfillment.postage.tooManyAction": "Select fewer orders.",
 } as const;

@@ -385,6 +385,9 @@ describeDb("AC2/AC3 rehearsal count preparation over real Admin routes, writer a
     expect(await quote(thin, "one-piece")).toMatchObject({ outcome: "refused", refusal: "headroom-below-planned" });
     const capped = await quote(thin, "one-piece", 1);
     expect(capped).toMatchObject({ outcome: "refused", refusal: "headroom-below-planned", quote: { cap: 1 } });
+    // Within one billing period a larger allowance never raises the conservative balance,
+    // so the roomy case starts from an account with no retained usage.
+    await pools.catalog.query("TRUNCATE catalog_scope_sync_count_history, catalog_scope_sync_count_usage_authority");
     const roomy = await setup(40);
     expect(await quote(roomy, "one-piece", 3)).toMatchObject({ outcome: "refused", refusal: "cap-below-planned" });
     for (const f of [thin, roomy]) {
@@ -446,7 +449,7 @@ describeDb("AC2/AC3 rehearsal count preparation over real Admin routes, writer a
 
   it("two replicas race whole-quote admission against ordinary claims: whole allocation or locked refusal, never a steal", async () => {
     for (let round = 0; round < 3; round++) {
-      await pools.catalog.query("TRUNCATE catalog_scope_sync_count_history");
+      await pools.catalog.query("TRUNCATE catalog_scope_sync_count_history, catalog_scope_sync_count_usage_authority");
       const f = await setup(4);
       const other = await setup(4, { pool: replica.catalog, retain: false });
       const quoted = await quote(f, "one-piece");

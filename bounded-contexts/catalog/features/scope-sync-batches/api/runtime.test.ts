@@ -68,6 +68,11 @@ describe("#9424 real sealed Scope Sync Batch runtime", () => {
       observedAt: now,
       attemptedAt: now,
       attemptState: "checked",
+      billingPeriod: {
+        startsAt: "2026-01-01T00:00:00.000Z",
+        endsAt: "2027-01-01T00:00:00.000Z",
+        overageCreditsConsumed: 0,
+      },
       providerUpdatedAt: null,
       lagCategory: "unobserved",
       diagnosticCode: null,

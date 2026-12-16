@@ -11,13 +11,14 @@ import { floorFixture, validationRejectedResult } from "./staged-import-floor-te
 type Kind = "read" | "mutation";
 type Edit = readonly [string, string];
 const releaseAfterMutation: Edit = ['plan.requests.slice(0, sent).every((hop) => hop.kind === "read")', "true"];
+const writesBypass: Edit = ["writes === 0 &&", ""];
 const busyBypass: Edit = ["!busy &&", ""];
 const stoppedBypass: Edit = ["!stopped &&", ""];
 const intentBypass: Edit = ['timing.state !== "intent" &&', ""];
 const fenceBypass: Edit = ["!readsOnly || !(await ports.fence())", "!readsOnly"];
 
 /** The real handle over a prepared journal unit; every save is checked against the existing transition law. */
-async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
+async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], providerOrigin = "http://127.0.0.1:9") {
   const f = await floorFixture(
     kinds.map(() => 1000),
     kinds,
@@ -29,7 +30,7 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
   const prepared = await f.executor.prepare(unit);
   if (!prepared.ready) throw new Error("synthetic-prepare-refused");
   const saves: StagedImportTiming[] = [];
-  const hooks: { wait?(): void; provider?(): void; failPolicy?: boolean } = {};
+  const hooks: { wait?(): void; provider?(): void; slot?(): Promise<void>; failPolicy?: boolean } = {};
   let fence = true;
   const factory = edits.length
     ? mutatedStagedImport({ dispatch: edits }).prepareStagedImportDispatch
@@ -40,8 +41,17 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
     dispatchDeadlineMs: 600000,
     epoch: "synthetic-epoch",
     platformOrigin: f.ports.platformOrigin,
+    providerOrigin,
     accessToken: "SYNTHETIC",
     monotonic: f.ports.clock.monotonic,
+    provider: async (_signal, prepare, send) => {
+      await hooks.slot?.();
+      await prepare();
+      return send((req) => {
+        hooks.provider?.();
+        return f.request(req);
+      });
+    },
     wait: async (ms) => {
       hooks.wait?.();
       await f.ports.wait(ms);
@@ -56,14 +66,15 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
     },
     request: async (request) => {
       if (request.url.includes("dispatch-policy") && hooks.failPolicy) return new Response(null, { status: 500 });
-      if (new URL(request.url).origin === "https://synthetic-provider.invalid") hooks.provider?.();
       return f.request(request);
     },
   });
   const send = (index: number, signal = new AbortController().signal) =>
     guard.send(
       `synthetic-hop-${index}`,
-      new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+      new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+        redirect: "error",
+      }),
       signal,
     );
   const released = () => saves.filter((timing) => timing.state === "released");
@@ -81,6 +92,42 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = []) {
 }
 
 describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", () => {
+  it("does not record an intent or consume a hop timeout while the shared slot is pending or refused", async () => {
+    const h = await handle(["mutation"]);
+    h.hooks.slot = async () => {
+      await h.f.ports.wait(10_000);
+      expect(h.saves.map((row) => row.state)).toEqual(["admitted"]);
+      throw new Error("provider-cooling-down");
+    };
+    await expect(h.send(0)).rejects.toThrow("provider-cooling-down");
+    expect(h.saves.map((row) => row.state)).toEqual(["admitted"]);
+    expect(h.f.starts).toHaveLength(0);
+    const delayed = await handle(["mutation"]);
+    delayed.hooks.slot = () => delayed.f.ports.wait(10_000);
+    await delayed.send(0);
+    expect(delayed.f.starts).toEqual([70_000]);
+    expect(delayed.saves.at(-1)?.state).toBe("completed");
+  });
+
+  it("refuses a dispatch whose provider origin is the platform origin", async () => {
+    // The floor fixture's platform origin.
+    await expect(handle(["read"], [], "https://synthetic.invalid")).rejects.toThrow("staged-import-authority-refused");
+  });
+
+  it.each([
+    ["a staged executor without a provider origin", { providerOrigin: undefined }],
+    ["a staged executor addressing the platform origin", { providerOrigin: "https://synthetic.invalid" }],
+    ["a staged executor on a non-default https port", { providerOrigin: "https://synthetic-provider.invalid:8443" }],
+    ["a provider origin on a non-staged executor", { providerRequests: undefined }],
+  ] as const)("refuses %s at registration", async (_label, change) => {
+    const f = await floorFixture([1000], ["read"]);
+    expect(f.ports.platformOrigin).toBe("https://synthetic.invalid");
+    expect(() =>
+      createConnectorOperationCoordinator({ ...f.ports, executors: [{ ...f.executor, ...change }] }),
+    ).toThrow("protocol-violation");
+    expect(() => createConnectorOperationCoordinator({ ...f.ports, executors: [f.executor] })).not.toThrow();
+  });
+
   it.each([
     [["read", "mutation", "mutation"], 1],
     [["read", "read", "mutation"], 2],
@@ -115,7 +162,9 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
               return dispatchAll(unit, signal, pull, stagedImport, live);
             await stagedImport!.send(
               "synthetic-hop-0",
-              new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+              new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+                redirect: "error",
+              }),
             );
             return validationRejectedResult(unit, f.settlement);
           },
@@ -132,20 +181,23 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
       expect(f.starts).toEqual(sameEpoch ? [60000, 120000, 180000] : [60000, 121000, 181000]);
     }
   });
-  it.each([false, true])(
-    "after a started mutation it throws and latches; release-after-mutation=%s",
-    async (bypass) => {
-      const h = await handle(["read", "mutation", "mutation"], bypass ? [releaseAfterMutation] : []);
-      await h.send(0);
-      await h.send(1);
-      const refusal = h.guard.refuseBeforeMutation();
-      if (bypass) await refusal;
-      else await expect(refusal).rejects.toThrow("staged-import-outcome-unknown");
-      expect(h.released()).toHaveLength(bypass ? 1 : 0);
-      await expect(h.send(2)).rejects.toThrow("staged-import-authority-refused");
-      expect(h.f.starts).toEqual([60000, 120000]);
-    },
-  );
+  // The planned kinds and the counted actual writes each refuse on their own; only removing both releases.
+  it.each([
+    ["none", [], false],
+    ["plan", [releaseAfterMutation], false],
+    ["writes", [writesBypass], false],
+    ["plan+writes", [releaseAfterMutation, writesBypass], true],
+  ] as const)("after a started mutation it throws and latches; bypass=%s", async (_name, edits, bypass) => {
+    const h = await handle(["read", "mutation", "mutation"], edits);
+    await h.send(0);
+    await h.send(1);
+    const refusal = h.guard.refuseBeforeMutation();
+    if (bypass) await refusal;
+    else await expect(refusal).rejects.toThrow("staged-import-outcome-unknown");
+    expect(h.released()).toHaveLength(bypass ? 1 : 0);
+    await expect(h.send(2)).rejects.toThrow("staged-import-authority-refused");
+    expect(h.f.starts).toEqual([60000, 120000]);
+  });
   it.each([
     ["none", []],
     ["stopped", [stoppedBypass]],

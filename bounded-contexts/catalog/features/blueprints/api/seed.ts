@@ -5,7 +5,7 @@ import type { BlueprintId } from "../../../ids";
 import { sendSeedCommand as sendRawSeedCommand } from "../../../support/seed-support/context";
 import { loadSeedAggregateState } from "../../../support/seed-support/aggregate-state";
 import type { ComponentIds } from "../../components/api/seed";
-import type { DimensionIds } from "../../dimensions/api/seed";
+import { cardDimensionRules, type DimensionIds } from "../../dimensions/api/seed";
 import type { FieldIds } from "../../fields/api/seed";
 import {
   decideBlueprint,
@@ -61,7 +61,6 @@ export async function seedBlueprints(
   {
     const blueprintId = catalogSeedIds.blueprints.pokemonCardSingle as BlueprintId;
     const streamId = `catalog.blueprint-${blueprintId}`;
-    const formDimension = dimensions.form;
 
     await sendSeedCommand(services.blueprints.commandHandler, streamId, {
       type: "CreateBlueprint",
@@ -93,59 +92,7 @@ export async function seedBlueprints(
       ],
     });
 
-    await sendSeedCommand(services.blueprints.commandHandler, streamId, {
-      type: "SetBlueprintDimensions",
-      dimensionRules: [
-        {
-          dimensionId: formDimension.dimensionId,
-          required: true,
-          allowedOptionIds: formDimension.orderedOptionIds,
-        },
-        {
-          dimensionId: dimensions.condition.dimensionId,
-          required: true,
-          allowedOptionIds: dimensions.condition.orderedOptionIds,
-          appliesWhen: [
-            {
-              dimensionId: formDimension.dimensionId,
-              optionIds: [formDimension.optionIds.raw],
-            },
-          ],
-        },
-        {
-          dimensionId: dimensions["grading-company"].dimensionId,
-          required: true,
-          allowedOptionIds: dimensions["grading-company"].orderedOptionIds,
-          appliesWhen: [
-            {
-              dimensionId: formDimension.dimensionId,
-              optionIds: [formDimension.optionIds.graded],
-            },
-          ],
-        },
-        {
-          dimensionId: dimensions.grade.dimensionId,
-          required: true,
-          allowedOptionIds: dimensions.grade.orderedOptionIds,
-          appliesWhen: [
-            {
-              dimensionId: formDimension.dimensionId,
-              optionIds: [formDimension.optionIds.graded],
-            },
-          ],
-        },
-      ],
-    });
-
-    await sendSeedCommand(services.blueprints.commandHandler, streamId, {
-      type: "SetBlueprintProductResolutionRules",
-      canonicalDimensionOrder: [
-        formDimension.dimensionId,
-        dimensions.condition.dimensionId,
-        dimensions["grading-company"].dimensionId,
-        dimensions.grade.dimensionId,
-      ],
-    });
+    await setCardResolution(services, streamId, dimensions);
 
     await sendSeedCommand(services.blueprints.commandHandler, streamId, {
       type: "PublishBlueprint",
@@ -230,7 +177,6 @@ export async function seedMagicBlueprints(
   {
     const blueprintId = catalogSeedIds.blueprints.magicCardPrint as BlueprintId;
     const streamId = `catalog.blueprint-${blueprintId}`;
-    const formDimension = dimensions.form;
 
     if (!(options.reconcileExisting && (await blueprintExists(services, blueprintId, "magic-card-print")))) {
       await sendSeedCommand(services.blueprints.commandHandler, streamId, {
@@ -263,44 +209,7 @@ export async function seedMagicBlueprints(
         ],
       });
 
-      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
-        type: "SetBlueprintDimensions",
-        dimensionRules: [
-          {
-            dimensionId: formDimension.dimensionId,
-            required: true,
-            allowedOptionIds: formDimension.orderedOptionIds,
-          },
-          {
-            dimensionId: dimensions.condition.dimensionId,
-            required: true,
-            allowedOptionIds: dimensions.condition.orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.raw] }],
-          },
-          {
-            dimensionId: dimensions["grading-company"].dimensionId,
-            required: true,
-            allowedOptionIds: dimensions["grading-company"].orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-          },
-          {
-            dimensionId: dimensions.grade.dimensionId,
-            required: true,
-            allowedOptionIds: dimensions.grade.orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-          },
-        ],
-      });
-
-      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
-        type: "SetBlueprintProductResolutionRules",
-        canonicalDimensionOrder: [
-          formDimension.dimensionId,
-          dimensions.condition.dimensionId,
-          dimensions["grading-company"].dimensionId,
-          dimensions.grade.dimensionId,
-        ],
-      });
+      await setCardResolution(services, streamId, dimensions);
 
       await sendSeedCommand(services.blueprints.commandHandler, streamId, {
         type: "PublishBlueprint",
@@ -371,7 +280,6 @@ export async function seedOnePieceBlueprints(
   {
     const blueprintId = catalogSeedIds.blueprints.onePieceCardPrint as BlueprintId;
     const streamId = `catalog.blueprint-${blueprintId}`;
-    const formDimension = dimensions.form;
 
     if (!(options.reconcileExisting && (await blueprintExists(services, blueprintId, "one-piece-card-print")))) {
       await sendSeedCommand(services.blueprints.commandHandler, streamId, {
@@ -403,44 +311,7 @@ export async function seedOnePieceBlueprints(
         ],
       });
 
-      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
-        type: "SetBlueprintDimensions",
-        dimensionRules: [
-          {
-            dimensionId: formDimension.dimensionId,
-            required: true,
-            allowedOptionIds: formDimension.orderedOptionIds,
-          },
-          {
-            dimensionId: dimensions.condition.dimensionId,
-            required: true,
-            allowedOptionIds: dimensions.condition.orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.raw] }],
-          },
-          {
-            dimensionId: dimensions["grading-company"].dimensionId,
-            required: true,
-            allowedOptionIds: dimensions["grading-company"].orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-          },
-          {
-            dimensionId: dimensions.grade.dimensionId,
-            required: true,
-            allowedOptionIds: dimensions.grade.orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-          },
-        ],
-      });
-
-      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
-        type: "SetBlueprintProductResolutionRules",
-        canonicalDimensionOrder: [
-          formDimension.dimensionId,
-          dimensions.condition.dimensionId,
-          dimensions["grading-company"].dimensionId,
-          dimensions.grade.dimensionId,
-        ],
-      });
+      await setCardResolution(services, streamId, dimensions);
 
       await sendSeedCommand(services.blueprints.commandHandler, streamId, {
         type: "PublishBlueprint",
@@ -513,7 +384,6 @@ export async function seedLorcanaBlueprints(
   {
     const blueprintId = catalogSeedIds.blueprints.lorcanaCardPrint as BlueprintId;
     const streamId = `catalog.blueprint-${blueprintId}`;
-    const formDimension = dimensions.form;
 
     if (!(options.reconcileExisting && (await blueprintExists(services, blueprintId, "lorcana-card-print")))) {
       await sendSeedCommand(services.blueprints.commandHandler, streamId, {
@@ -550,44 +420,7 @@ export async function seedLorcanaBlueprints(
         ],
       });
 
-      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
-        type: "SetBlueprintDimensions",
-        dimensionRules: [
-          {
-            dimensionId: formDimension.dimensionId,
-            required: true,
-            allowedOptionIds: formDimension.orderedOptionIds,
-          },
-          {
-            dimensionId: dimensions.condition.dimensionId,
-            required: true,
-            allowedOptionIds: dimensions.condition.orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.raw] }],
-          },
-          {
-            dimensionId: dimensions["grading-company"].dimensionId,
-            required: true,
-            allowedOptionIds: dimensions["grading-company"].orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-          },
-          {
-            dimensionId: dimensions.grade.dimensionId,
-            required: true,
-            allowedOptionIds: dimensions.grade.orderedOptionIds,
-            appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-          },
-        ],
-      });
-
-      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
-        type: "SetBlueprintProductResolutionRules",
-        canonicalDimensionOrder: [
-          formDimension.dimensionId,
-          dimensions.condition.dimensionId,
-          dimensions["grading-company"].dimensionId,
-          dimensions.grade.dimensionId,
-        ],
-      });
+      await setCardResolution(services, streamId, dimensions);
 
       await sendSeedCommand(services.blueprints.commandHandler, streamId, {
         type: "PublishBlueprint",
@@ -657,6 +490,18 @@ function registerBlueprintSeedServices(services: CatalogServices): void {
   blueprintSeedRuntimeByHandler.set(services.blueprints.commandHandler, {
     services,
     states: new Map(),
+  });
+}
+
+async function setCardResolution(services: CatalogServices, streamId: string, dimensions: DimensionIds): Promise<void> {
+  const dimensionRules = cardDimensionRules(dimensions);
+  await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+    type: "SetBlueprintDimensions",
+    dimensionRules,
+  });
+  await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+    type: "SetBlueprintProductResolutionRules",
+    canonicalDimensionOrder: dimensionRules.map((rule) => rule.dimensionId),
   });
 }
 

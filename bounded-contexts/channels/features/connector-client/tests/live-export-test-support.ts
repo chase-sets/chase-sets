@@ -224,7 +224,6 @@ export async function liveExportFixture(options: Options = {}) {
   }
   const executor = (options.executor ?? createTcgplayerLiveExportExecutor)({
     retentionStore: store,
-    request,
     clock,
     providerOrigin: options.executorOrigin ?? providerOrigin,
   });

@@ -94,7 +94,7 @@ it.skipIf(!config)(
         return current;
       }
 
-      await withProbe(config, fixture, async (probe) => {
+      await withProbe(config, fixture, async (probe, _recover, retry) => {
         const card = "catalog.item-card";
         await append("catalog.category-series", "category.created", { categoryId: "series", name: "Series" });
         await append("catalog.category-series", "category.published");
@@ -407,6 +407,62 @@ it.skipIf(!config)(
         expect(await rows(native)).toEqual(finalRows);
         expect(await ledger(native)).toEqual(finalLedger);
         expect(await cursors(native)).toEqual([]);
+
+        // An operator's retry, natively and in TypeScript, lands on the same rows,
+        // ledger and blocked-stream state: a stream whose handler still rejects
+        // stays quarantined, and one whose fault is fixed is reapplied in order and
+        // resolved. Neither moves the checkpoint.
+        const blockedState = async (db: PgQueryable) => ({
+          streams: (
+            await db.query(
+              "SELECT stream_id,state,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,deferred_event_count FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+              [key],
+            )
+          ).rows,
+          poison: (
+            await db.query(
+              "SELECT event_id,global_position,state,failure_kind,retry_count,resolved_at IS NOT NULL AS resolved FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
+              [key],
+            )
+          ).rows,
+        });
+        const retryBoth = async (stream: string) => {
+          const reply = await retry(stream);
+          const incumbent = await leased(otherControl, (ctx) => runner(inc, source).retryBlockedStream(stream, ctx));
+          const word =
+            incumbent.state === "still-blocked"
+              ? "poison"
+              : incumbent.state === "resolved"
+                ? "resolved"
+                : incumbent.state;
+          expect(reply).toBe(`${word} ${incumbent.inspectedEvents} ${incumbent.appliedEvents}`);
+          expect(await rows(native)).toEqual(await rows(inc));
+          expect(await ledger(native)).toEqual(await ledger(inc));
+          expect(await blockedState(native)).toEqual(await blockedState(inc));
+          for (const db of targets)
+            expect(await checkpoint(db)).toMatchObject({ pos: String(tail), marker: String(tail) });
+          return reply;
+        };
+        // The runner records its own rejection message, not the fixture's, so
+        // messages are left out of the comparison.
+        expect(await retryBoth("catalog.item-overflow")).toBe("poison 1 0");
+        for (const db of targets)
+          await db.query(`CREATE OR REPLACE FUNCTION reject_document() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF NEW.catalog_item_id='overflow' THEN RAISE EXCEPTION USING ERRCODE='22003',MESSAGE='fixture overflow'; END IF;
+              RETURN NEW;
+            END $$`);
+        expect(await retryBoth("catalog.item-invalid")).toBe("resolved 2 2");
+        expect(await retryBoth("catalog.item-invalid")).toBe("already-resolved 0 0");
+        for (const db of targets) {
+          expect(
+            (await db.query("SELECT title FROM discovery_search_items WHERE catalog_item_id='invalid'")).rows,
+          ).toEqual([{ title: "invalid" }]);
+          expect((await blockedState(db)).streams.map((row) => [row.stream_id, row.state])).toEqual([
+            ["catalog.item-invalid", "resolved"],
+            ["catalog.item-overflow", "blocked"],
+          ]);
+        }
       });
     } finally {
       await closeMultiContextTestPools(pools);
@@ -591,6 +647,22 @@ it.skipIf(!config)(
           {
             active_generation: "3",
             previous_generation: "2",
+            rebuilding_generation: null,
+            state: "active",
+            retained: true,
+          },
+        ]);
+        // An operator's rebuild resets even this current group, and later steps
+        // replay it into a fresh index.
+        const healthy = await index();
+        expect(await recover(true)).toBe("reset");
+        expect(await recoverAll()).toEqual(["completed"]);
+        expect(await index()).not.toBe(healthy);
+        await parity(head);
+        expect(await generation()).toEqual([
+          {
+            active_generation: "4",
+            previous_generation: "3",
             rebuilding_generation: null,
             state: "active",
             retained: true,
