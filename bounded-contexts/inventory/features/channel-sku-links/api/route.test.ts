@@ -80,6 +80,7 @@ describe("channel SKU review HTTP route", () => {
       actorId: "usr-synthetic",
       assertion: "all-raw",
       revision: 0,
+      look: null,
     });
     // Revoking is the same command with no assertion.
     const revoked = await routes.request("/channel-skus/tcgplayer/form", post({ assertion: null, revision: 2 }));
@@ -102,6 +103,19 @@ describe("channel SKU review HTTP route", () => {
       group: "excluded",
       cursor: "7001003",
       limit: 5,
+      actorId: "usr-synthetic",
     });
+    // The awaiting list carries the reviewer, whose own look it records; an address naming a look,
+    // well formed or not, names nothing.
+    for (const look of ["4f1c2b9e-0a3d-4c5e-8f7a-1b2c3d4e5f60", "not-a-look"]) {
+      const read = await routes.request(`/channel-skus/items?group=awaiting-form&cursor=7002002&look=${look}`);
+      expect(read.status).toBe(200);
+      expect(readReviewItems).toHaveBeenLastCalledWith({
+        accountId: "account-synthetic",
+        group: "awaiting-form",
+        cursor: "7002002",
+        actorId: "usr-synthetic",
+      });
+    }
   });
 });

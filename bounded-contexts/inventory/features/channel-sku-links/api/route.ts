@@ -27,6 +27,9 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
         group,
         cursor: c.req.query("cursor") ?? null,
         ...(limit ? { limit: Number(limit) } : {}),
+        // The awaiting list records this reviewer's look, which "the rest are raw" answers with.
+        // The look is the reviewer's own, found by who they are: an address never names one.
+        actorId: c.get("context")?.audit.performedByUserId || null,
       }),
     );
   });
@@ -37,7 +40,8 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
     if (
       !input ||
       !(input.assertion === null || typeof input.assertion === "string") ||
-      typeof input.revision !== "number"
+      typeof input.revision !== "number" ||
+      !(input.look === undefined || input.look === null || typeof input.look === "string")
     )
       return c.json(refused, 400);
     const result = await services.setFormAssertion({
@@ -45,9 +49,19 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
       actorId: c.get("context")?.audit.performedByUserId ?? "",
       assertion: input.assertion,
       revision: input.revision,
+      look: input.look ?? null,
     });
     if (result.kind === "saved") return c.json(result);
-    return c.json({ ...refused, reason: result.reason }, result.reason === "invalid" ? 400 : 409);
+    if (result.reason === "invalid") return c.json({ ...refused, reason: result.reason }, 400);
+    // `unseen`: the look is not this reviewer's complete look under this statement, so the page asks
+    // them to page through to the end; `changed`: the statement moved on, so it shows it as it is now.
+    return c.json(
+      {
+        error: { code: result.reason === "unseen" ? "channel_sku_unseen" : "channel_sku_refused" },
+        reason: result.reason,
+      },
+      409,
+    );
   });
 
   app.post("/tcgplayer/:skuId/answer", async (c) => {

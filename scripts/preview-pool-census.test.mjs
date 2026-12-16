@@ -10,6 +10,7 @@ import {
   collectSnapshot,
   dedupeEvents,
   filterPreviewNamespaces,
+  formatCensusSummary,
   reduceContainerPeaks,
   runCensus,
 } from "./preview-pool-census.mjs";
@@ -32,6 +33,33 @@ const fixtureValues = {
 };
 
 describe("preview-pool-census reducers and controls", () => {
+  it("reports observed capacity and regional backoff without publishing provider details", () => {
+    const record = {
+      result: "success",
+      finishedAt: "2026-12-16T12:04:40.661Z",
+      nodes: [
+        { pool: "preview", ready: true, instanceType: "s-4vcpu-16gb-320gb-intel" },
+        { pool: "runtime", ready: true, instanceType: "runtime-only" },
+      ],
+      namespaces: [{}, {}],
+      sizing: { N: { live: 0, maxNodes: 3 } },
+      autoscalerStatus: `nodeGroups:
+  - name: private-pool-id
+    scaleUp:
+      status: Backoff
+      backoffInfo:
+        errorMessage: "422 private-request-id region has insufficient capacity for pool resize"`,
+    };
+    const summary = formatCensusSummary(record);
+    expect(summary).toContain(record.finishedAt);
+    expect(summary).toContain("Ready: 1; free: 0; namespaces: 2");
+    expect(summary).toContain("s-4vcpu-16gb-320gb-intel");
+    expect(summary).toContain("insufficient regional capacity");
+    expect(summary).not.toMatch(/private-|runtime-only|422/);
+    expect(formatCensusSummary({ ...record, result: "partial" })).not.toContain("free: 0");
+    expect(formatCensusSummary({ ...record, autoscalerStatus: "[" })).toContain("unknown");
+  });
+
   it("keeps only preview namespaces and classifies their pool kind", () => {
     expect(
       filterPreviewNamespaces([

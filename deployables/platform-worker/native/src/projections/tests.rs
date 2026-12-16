@@ -1,7 +1,70 @@
 use super::*;
 use std::cell::Cell;
+use std::path::PathBuf;
 use tokio::sync::Notify;
 
+/// A listener for one test, under a name unique to this process.
+#[cfg(unix)]
+fn bind_test(name: &str) -> (Listener, PathBuf) {
+    let path = std::env::temp_dir().join(format!("{name}-{}.sock", std::process::id()));
+    (UnixListener::bind(&path).unwrap(), path)
+}
+
+#[cfg(windows)]
+fn bind_test(name: &str) -> (Listener, PathBuf) {
+    let path = PathBuf::from(format!(
+        r"\\.\pipe\chase-sets-test-{name}-{}",
+        std::process::id()
+    ));
+    (bind_private(&path).unwrap().0, path)
+}
+
+#[cfg(unix)]
+async fn connect(path: &Path) -> UnixStream {
+    UnixStream::connect(path).await.unwrap()
+}
+
+/// Every instance may be taken for a moment; a busy pipe is retried.
+#[cfg(windows)]
+async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    loop {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
+            Ok(client) => return client,
+            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn unbind(path: &Path) {
+    fs::remove_file(path).unwrap();
+}
+
+/// A pipe goes away with its last handle.
+#[cfg(windows)]
+fn unbind(_: &Path) {}
+
+/// Two connected ends whose writer can signal EOF.
+#[cfg(unix)]
+fn pair() -> (UnixStream, UnixStream) {
+    UnixStream::pair().unwrap()
+}
+
+#[cfg(windows)]
+fn pair() -> (tokio::io::DuplexStream, tokio::io::DuplexStream) {
+    tokio::io::duplex(8192)
+}
+
+#[cfg(unix)]
+const CATEGORY_SOCKET: &str = "/private/test.sock";
+#[cfg(windows)]
+const CATEGORY_SOCKET: &str = r"\\.\pipe\chase-sets-test";
+
+#[cfg(unix)]
 #[test]
 fn require_three_distinct_complete_identities() {
     let input = |s: &str| {
@@ -94,7 +157,7 @@ fn require_three_distinct_complete_identities() {
     assert!(with(Some("/private/search.sock"), Some("on"), true).is_none());
 }
 
-async fn send(mut stream: UnixStream, frame: &str) -> String {
+async fn send<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, frame: &str) -> String {
     stream.write_all(frame.as_bytes()).await.unwrap();
     stream.shutdown().await.unwrap();
     let mut response = String::new();
@@ -121,7 +184,7 @@ async fn probes_and_refusals_never_dispatch() {
         ("category.run fingerprint fixture\nX", "refused\n"),
         ("category.run  fingerprint fixture\n", "refused\n"),
     ] {
-        let (a, b) = UnixStream::pair().unwrap();
+        let (a, b) = pair();
         let (response, dispatch) = tokio::join!(
             send(a, frame),
             request(b, "category.run", None, Arc::from("fingerprint fixture\n"))
@@ -129,7 +192,7 @@ async fn probes_and_refusals_never_dispatch() {
         assert_eq!(response, expected);
         assert!(dispatch.is_none());
     }
-    let (mut a, b) = UnixStream::pair().unwrap();
+    let (mut a, b) = pair();
     a.write_all(b"category.run fingerprint fixture\n")
         .await
         .unwrap();
@@ -150,7 +213,7 @@ async fn probes_and_refusals_never_dispatch() {
         ),
         ("search.run", "category.run fingerprint fixture\n", Some("")),
     ] {
-        let (a, b) = UnixStream::pair().unwrap();
+        let (a, b) = pair();
         let (response, dispatch) = tokio::join!(
             async {
                 let mut a = a;
@@ -177,7 +240,7 @@ async fn probes_and_refusals_never_dispatch() {
 fn fingerprint_attests_build_replay_contract_and_bindings() {
     let input = |s: &str| {
         if s == "DISCOVERY_CATEGORY_SOCKET" {
-            return Some("/private/test.sock".into());
+            return Some(CATEGORY_SOCKET.into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
         let name = group.to_ascii_lowercase();
@@ -251,6 +314,7 @@ fn contention_has_no_applied_receipt() {
     assert_eq!(reply(Ok(None)), "contended\n");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn socket_requires_a_private_owned_directory_and_enforces_owner_only_mode() {
     use std::os::unix::fs::{DirBuilderExt, symlink};
@@ -282,8 +346,7 @@ enum Shutdown {
 }
 
 async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option<Error>) {
-    let path = std::env::temp_dir().join(format!("category-{name}-{}.sock", std::process::id()));
-    let listener = UnixListener::bind(&path).unwrap();
+    let (listener, path) = bind_test(&format!("category-{name}"));
     let starts = Cell::new(0);
     let admitted = Notify::new();
     let started = Notify::new();
@@ -332,14 +395,14 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
     );
     let client = async {
         let first = tokio::spawn(send(
-            UnixStream::connect(&path).await.unwrap(),
+            connect(&path).await,
             "category.run fingerprint fixture\n",
         ));
         admitted.notified().await;
         started.notified().await;
         let mut queued = Vec::new();
         for _ in 0..count {
-            let stream = UnixStream::connect(&path).await.unwrap();
+            let stream = connect(&path).await;
             queued.push(tokio::spawn(send(
                 stream,
                 "category.run fingerprint fixture\n",
@@ -365,7 +428,7 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
         tokio::join!(server, client)
     })
     .await;
-    std::fs::remove_file(path).unwrap();
+    unbind(&path);
     let (done, (before_release, first, replies)) = result.unwrap();
     assert_eq!(done.is_err(), error.is_some());
     assert_eq!(before_release, 1);
@@ -416,8 +479,7 @@ async fn uncertain_drain_or_lease_retires_the_owner_and_fails_the_queue() {
 #[tokio::test]
 async fn stop_drains_and_delivers_the_acquired_receipt() {
     let admitted = Notify::new();
-    let path = std::env::temp_dir().join(format!("category-test-{}.sock", std::process::id()));
-    let listener = UnixListener::bind(&path).unwrap();
+    let (listener, path) = bind_test("category-test");
     let started = Notify::new();
     let release = Notify::new();
     let stop = Notify::new();
@@ -444,19 +506,10 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
         || {},
         &admitted,
     );
-    let client = async {
-        send(
-            UnixStream::connect(&path).await.unwrap(),
-            "category.run fingerprint fixture\n",
-        )
-        .await
-    };
+    let client = async { send(connect(&path).await, "category.run fingerprint fixture\n").await };
     let terminate = async {
         started.notified().await;
-        assert_eq!(
-            send(UnixStream::connect(&path).await.unwrap(), "live\n").await,
-            "live\n"
-        );
+        assert_eq!(send(connect(&path).await, "live\n").await, "live\n");
         stop.notify_one();
         stopping.notified().await;
         release.notify_one();
@@ -465,7 +518,7 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
         tokio::join!(server, client, terminate)
     })
     .await;
-    std::fs::remove_file(path).unwrap();
+    unbind(&path);
     let (done, response, ()) = result.unwrap();
     assert_eq!(done, Ok(()));
     assert_eq!(
@@ -485,7 +538,7 @@ fn applied(owner: &str, token: i64) -> Outcome {
 
 /// Serves one socket under the pair's shared stop, as the host does.
 async fn pair_service<F: Future<Output = Outcome>>(
-    listener: UnixListener,
+    listener: Listener,
     verb: &'static str,
     run: impl Fn() -> F,
     stopping: watch::Receiver<bool>,
@@ -510,11 +563,8 @@ async fn pair_service<F: Future<Output = Outcome>>(
 
 #[tokio::test]
 async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
-    let dir = std::env::temp_dir().join(format!("pair-drain-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let (category_path, search_path) = (dir.join("category.sock"), dir.join("search.sock"));
-    let category_listener = UnixListener::bind(&category_path).unwrap();
-    let search_listener = UnixListener::bind(&search_path).unwrap();
+    let (category_listener, category_path) = bind_test("pair-drain-category");
+    let (search_listener, search_path) = bind_test("pair-drain-search");
     let (started, release) = (Notify::new(), Notify::new());
     let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
     let category_starts = Cell::new(0);
@@ -550,12 +600,12 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
     );
     let client = async {
         let category = tokio::spawn(send(
-            UnixStream::connect(&category_path).await.unwrap(),
+            connect(&category_path).await,
             "category.run fingerprint fixture\n",
         ));
         started.notified().await;
         let search = send(
-            UnixStream::connect(&search_path).await.unwrap(),
+            connect(&search_path).await,
             "search.run fingerprint fixture\n",
         )
         .await;
@@ -569,7 +619,8 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
         tokio::join!(served, client)
     })
     .await;
-    fs::remove_dir_all(&dir).unwrap();
+    unbind(&category_path);
+    unbind(&search_path);
     let ((category, search), (search_reply, category_reply)) = result.unwrap();
     assert_eq!((category, search), (Ok(()), Err(())));
     assert_eq!(search_reply, "failed\n");
@@ -579,10 +630,8 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
 
 #[tokio::test]
 async fn termination_stops_both_services_and_category_alone_serves_without_search() {
-    let dir = std::env::temp_dir().join(format!("pair-term-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let category_listener = UnixListener::bind(dir.join("category.sock")).unwrap();
-    let search_listener = UnixListener::bind(dir.join("search.sock")).unwrap();
+    let (category_listener, category_path) = bind_test("pair-term-category");
+    let (search_listener, search_path) = bind_test("pair-term-search");
     let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
     let both = serve_both(
         async {},
@@ -611,7 +660,7 @@ async fn termination_stops_both_services_and_category_alone_serves_without_searc
         timeout(Duration::from_secs(5), both).await.unwrap(),
         (Ok(()), Ok(()))
     );
-    let alone = UnixListener::bind(dir.join("alone.sock")).unwrap();
+    let (alone, alone_path) = bind_test("pair-term-alone");
     let alone_stopped = Notify::new();
     let none = None::<
         fn(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> std::future::Ready<Result<(), ()>>,
@@ -634,9 +683,12 @@ async fn termination_stops_both_services_and_category_alone_serves_without_searc
         timeout(Duration::from_secs(5), single).await.unwrap(),
         (Ok(()), Ok(()))
     );
-    fs::remove_dir_all(&dir).unwrap();
+    for path in [category_path, search_path, alone_path] {
+        unbind(&path);
+    }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_failed_search_bind_removes_the_category_socket() {
     use std::os::unix::fs::DirBuilderExt;
@@ -762,7 +814,7 @@ async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
         ];
         let run: &'static str = Box::leak(run.into_boxed_str());
         for (frame, offered, expected) in frames {
-            let (a, b) = UnixStream::pair().unwrap();
+            let (a, b) = pair();
             let (response, dispatch) = tokio::join!(
                 async {
                     let mut a = a;
@@ -819,8 +871,7 @@ fn recovery_replies_name_the_owner_fence_and_step() {
 
 #[tokio::test]
 async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
-    let path = std::env::temp_dir().join(format!("category-mixed-{}.sock", std::process::id()));
-    let listener = UnixListener::bind(&path).unwrap();
+    let (listener, path) = bind_test("category-mixed");
     let admitted = Notify::new();
     let (started, release, stop) = (Notify::new(), Notify::new(), Notify::new());
     let order = std::cell::RefCell::new(Vec::new());
@@ -870,7 +921,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
     );
     let connect = |frame: &'static str| {
         let path = path.clone();
-        async move { send(UnixStream::connect(&path).await.unwrap(), frame).await }
+        async move { send(connect(&path).await, frame).await }
     };
     let client = async {
         let first = tokio::spawn(connect("category.run fingerprint fixture\n"));
@@ -899,7 +950,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         tokio::join!(server, client)
     })
     .await;
-    std::fs::remove_file(path).unwrap();
+    unbind(&path);
     let (done, replies) = result.unwrap();
     assert_eq!(done, Ok(()));
     // Both recovery requests arrived during the first pass and share one step,
@@ -981,4 +1032,116 @@ fn retry_replies_name_the_owner_fence_counts_and_state() {
     }
     assert_eq!(step_reply(Ok(None)), "contended\n");
     assert_eq!(step_reply(Err(Error::Lease)), "failed\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_pipe_endpoint_is_a_lowercase_local_pipe_name() {
+    fn input<'a>(
+        socket: Option<&'a str>,
+        search: Option<&'a str>,
+    ) -> impl Fn(&str) -> Option<String> + 'a {
+        move |s: &str| {
+            match s {
+                "DISCOVERY_CATEGORY_SOCKET" => return socket.map(String::from),
+                "DISCOVERY_SEARCH_SOCKET" => return search.map(String::from),
+                "DISCOVERY_SEARCH_ALIASES" => return search.map(|_| "on".into()),
+                _ => {}
+            }
+            let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+            let name = group.to_ascii_lowercase();
+            Some(match key {
+                "URL" => format!("postgresql://{name}:fixture@localhost:5433/test"),
+                "ROLE" | "SCHEMA" => name,
+                "DATABASE" => "test".into(),
+                _ => return None,
+            })
+        }
+    }
+    let category = r"\\.\pipe\chase-sets-category-0123abcd";
+    let search = r"\\.\pipe\chase-sets-search-0123abcd";
+    let loaded = config::Config::load(input(Some(category), Some(search))).unwrap();
+    assert_eq!(loaded.socket, category);
+    assert_eq!(loaded.search.unwrap().socket, search);
+    let long = format!(r"\\.\pipe\{}", "a".repeat(201));
+    for socket in [
+        r"\\.\pipe\",
+        r"\\.\pipe\Chase-Sets",
+        r"\\.\pipe\chase_sets",
+        r"\\.\pipe\chase.sets",
+        r"\\.\pipe\chase\sets",
+        r"\\.\pipe\chase/sets",
+        r"\\server\pipe\chase-sets",
+        r"\\?\pipe\chase-sets",
+        r"\\.\PIPE\chase-sets",
+        "C:\\chase-sets\\host.sock",
+        "/private/test.sock",
+        long.as_str(),
+    ] {
+        assert!(
+            config::Config::load(input(Some(socket), None)).is_none(),
+            "{socket}"
+        );
+        assert!(
+            config::Config::load(input(Some(category), Some(socket))).is_none(),
+            "{socket}"
+        );
+    }
+    // Never the category pipe again.
+    assert!(config::Config::load(input(Some(category), Some(category))).is_none());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_pipe_admits_only_this_user_and_never_serves_beside_a_squatter() {
+    let (listener, path) = bind_test("pipe-owner");
+    let only = format!("D:P(A;;FA;;;{})", pipe::user_sid().unwrap());
+    assert_eq!(listener.dacl().unwrap(), only);
+    // A name some process created first is refused, even this host's own.
+    assert!(bind_private(&path).is_err());
+    let mut listener = listener;
+    let (_server, _client) = tokio::join!(listener.accept(), connect(&path));
+    // Each later instance carries the same DACL.
+    assert_eq!(listener.dacl().unwrap(), only);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_failed_search_bind_releases_the_category_pipe() {
+    let name = |kind: &str| {
+        PathBuf::from(format!(
+            r"\\.\pipe\chase-sets-test-bind-{kind}-{}",
+            std::process::id()
+        ))
+    };
+    let (category, search) = (name("category"), name("search"));
+    // Another process still holds the search name.
+    let held = bind_private(&search).unwrap();
+    assert!(bind_both(&category, Some(&search)).is_err());
+    drop(held);
+    // The category pipe went away with the failed pair, so it binds again.
+    let ((_listener, ()), Some((_search_listener, ()))) =
+        bind_both(&category, Some(&search)).unwrap()
+    else {
+        panic!("both pipes bind");
+    };
+}
+
+#[tokio::test]
+async fn a_newline_ends_a_frame_without_eof_where_pipes_cannot_half_close() {
+    let (mut a, mut b) = tokio::io::duplex(64);
+    a.write_all(b"live\n").await.unwrap();
+    let mut buf = Vec::new();
+    read_frame(&mut b, 16, true, &mut buf).await.unwrap();
+    assert_eq!(buf, b"live\n");
+    // Bytes that arrive with the line stay in the frame, so it is refused.
+    a.write_all(b"live\nX").await.unwrap();
+    buf.clear();
+    read_frame(&mut b, 16, true, &mut buf).await.unwrap();
+    assert_eq!(buf, b"live\nX");
+    // A frame that never ends stops one byte past its limit.
+    a.write_all(&[b'x'; 40]).await.unwrap();
+    buf.clear();
+    read_frame(&mut b, 16, true, &mut buf).await.unwrap();
+    assert_eq!(buf.len(), 17);
 }
