@@ -401,6 +401,11 @@
       "filterToEventTypes": true,
       "eventTypes": [
         "marketplace.listing.created",
+        "marketplace.listing.photos-added",
+        "marketplace.listing.photo-classified",
+        "marketplace.listing.photo-replaced",
+        "marketplace.listing.photo-removed",
+        "marketplace.listing.photos-reordered",
         "marketplace.listing.price-updated",
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.purchase-limits-updated",

@@ -209,7 +209,12 @@ describe("bounded context subscription runner", () => {
         ),
       );
       const handler = vi.fn(async (_event, context?: ProjectorHandlerContext) => {
-        expect(Object.keys(context!).sort()).toEqual(["db", "readSourceStreamHistory", "throwIfLeaseLost"]);
+        expect(Object.keys(context!).sort()).toEqual([
+          "db",
+          "hasSourceProjectionApplied",
+          "readSourceStreamHistory",
+          "throwIfLeaseLost",
+        ]);
         const history = await context!.readSourceStreamHistory!();
         expect(history.map((event) => event.streamVersion)).toEqual([horizon]);
         expect(history[0]?.data).toEqual({ version: horizon });
@@ -238,6 +243,49 @@ describe("bounded context subscription runner", () => {
       );
     },
   );
+
+  it("checks a source projection's application of the triggering event in the source context's storage", async () => {
+    const sourcePool = createMockPool();
+    const targetPool = createMockPool();
+    const stream = "marketplace.listing-lst_1";
+    const type = "marketplace.listing.photos-added";
+    sourceEventsByPool.set(sourcePool, [createStoredEvent("7", type, {}, stream)]);
+    const checks: { pool: string; values: readonly unknown[] }[] = [];
+    for (const [name, pool] of [
+      ["source", sourcePool],
+      ["target", targetPool],
+    ] as const) {
+      const query = pool.query.bind(pool);
+      pool.query = (async (sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes("FROM event_subscription_checkpoints AS checkpoint") && sql.includes(") AS applied")) {
+          checks.push({ pool: name, values });
+          return { rows: [{ applied: name === "source" }] };
+        }
+        return query(sql, values);
+      }) as typeof pool.query;
+    }
+    const answers: boolean[] = [];
+    const runner = createSubscriptionRunner("discovery", targetPool as never, sourcePool as never, {
+      subscriptionName: "photo-invalidation",
+      sourceContextName: "marketplace",
+      projectionName: "photo-invalidation",
+      subscriptionVersion: 1,
+      eventTypes: [type],
+      streamPrefixes: ["marketplace.listing-"],
+      handlers: {
+        [type]: async (_event, context) => {
+          answers.push(await context!.hasSourceProjectionApplied!("marketplace-listing-projection:marketplace:v2"));
+        },
+      },
+    });
+
+    await runner.runOnce();
+
+    expect(answers).toEqual([true]);
+    expect(checks).toEqual([
+      { pool: "source", values: ["marketplace-listing-projection:marketplace:v2", "evt_7", stream, "7"] },
+    ]);
+  });
 
   it.each([
     "wrong stream",
@@ -3368,7 +3416,7 @@ const SUBSCRIPTIONS_PATH = "infrastructure/bounded-context-runtime/subscriptions
 const PAGER_CONTRACT_TEST_PATH = "infrastructure/bounded-context-runtime/subscription-runner.test.ts";
 const PAGER_SITE_ID = "infrastructure/bounded-context-runtime/subscriptions.ts#readStream#2";
 const PAGER_CONTRACT_POINTER = `@stream-read-contract ${PAGER_CONTRACT_TEST_PATH}`;
-const PAGER_BASELINE_SHA256 = "9abe64c6c38c63d27d3ded7c1700c06eef37fac810027846eeb370925689ab94";
+const PAGER_BASELINE_SHA256 = "34c55d44eb963f81f3fd1714fddf56ed49fb5528d2d1e8ff3b37c5e3f5cd4099";
 const BLOCKED_STREAM_ID = "catalog.item-cat_pager_acceptance";
 const BLOCKED_STREAM_PROJECTION_NAME = "pager-acceptance-projection";
 const BLOCKED_STREAM_PROJECTION_KEY = `${BLOCKED_STREAM_PROJECTION_NAME}:catalog:v1`;

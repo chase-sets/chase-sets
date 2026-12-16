@@ -49,6 +49,7 @@ import {
   createDbProjectionCascadeController,
   deleteSubscriptionCheckpoint,
   deriveSubscriptionReplayState,
+  hasProjectionAppliedEvent,
   isGlobalPositionGreater,
   loadProjectionBlockedStream,
   loadProjectionErrorSummary,
@@ -625,6 +626,27 @@ export function createSubscriptionRunner(
         .filter((event) => matchesSubscriptionEvent(event, { ...subscription, eventTypes: subscriptionEventTypes }));
     };
   };
+  const sourceProjectionAppliedReader = (trigger: TransportEvent, context?: ProjectionRunContext) => {
+    // Bound to the triggering event: a handler asks only about the event it is applying.
+    const bound = {
+      id: String(trigger.id),
+      streamId: trigger.streamId,
+      globalPosition: String(trigger.globalPosition),
+    };
+    return async (projectionKey: string): Promise<boolean> => {
+      context?.throwIfLeaseLost?.();
+      try {
+        return await hasProjectionAppliedEvent(sourcePool, projectionKey, bound);
+      } catch (error) {
+        if (isPgRetryableTransientError(error)) {
+          throw createTransientProjectionError(
+            `Source projection '${projectionKey}' unavailable for '${bound.id}': ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        throw error;
+      }
+    };
+  };
   const status: {
     checkpointKey: string;
     subscriptionName: string;
@@ -879,6 +901,7 @@ export function createSubscriptionRunner(
                     db: client,
                     throwIfLeaseLost: context?.throwIfLeaseLost,
                     readSourceStreamHistory: sourceHistoryReader(event, context),
+                    hasSourceProjectionApplied: sourceProjectionAppliedReader(event, context),
                   }),
                 );
                 context?.throwIfLeaseLost?.();
@@ -1167,6 +1190,7 @@ export function createSubscriptionRunner(
                           db: client,
                           throwIfLeaseLost: context?.throwIfLeaseLost,
                           readSourceStreamHistory: sourceHistoryReader(event, context),
+                          hasSourceProjectionApplied: sourceProjectionAppliedReader(event, context),
                         }),
                       ),
                     );
@@ -1350,6 +1374,7 @@ export function createSubscriptionRunner(
                         db: client,
                         throwIfLeaseLost: context?.throwIfLeaseLost,
                         readSourceStreamHistory: sourceHistoryReader(event, context),
+                        hasSourceProjectionApplied: sourceProjectionAppliedReader(event, context),
                       }),
                     );
                   await (cascadeController

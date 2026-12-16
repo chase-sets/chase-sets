@@ -88,6 +88,24 @@ export function createDiscoveryListingPatch(
   ]);
 }
 
+/**
+ * A photo-only change to a public Listing: the buyer's listing and item views read the Listing
+ * again. It names the Listing and its catalog item, both already public topic ids, and nothing else.
+ */
+export function createDiscoveryListingPhotosPatch(
+  topics: readonly string[],
+  listing: Readonly<{ listing_id: string; catalog_catalog_item_id: string }>,
+): RealtimeProjectionPatch {
+  return createDiscoveryProjectionPatch(topics, [
+    {
+      op: "summary",
+      entity: "discovery.listingPhotos",
+      id: listing.listing_id,
+      value: { listing_id: listing.listing_id, catalog_catalog_item_id: listing.catalog_catalog_item_id },
+    },
+  ]);
+}
+
 export function createDiscoveryOfferPatch(
   topics: readonly string[],
   offer: Readonly<{
