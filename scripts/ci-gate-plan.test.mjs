@@ -564,7 +564,9 @@ describe("shared E2E setup regression and enforcement", () => {
       const outputs = ciGatePlanOutputMap(createCiGatePlan({ mode, labels: [], provenance: "same-repository", scope }));
       const selected = changedFiles.includes(workflowPath) || changedFiles.includes(helperPath);
       expect(outputs.e2e_tests_required).toBe(String(selected));
-      for (const [id, result] of [
+      for (const [id, result, missingPlan] of [
+        ["change-scope", "failure"],
+        ["change-scope", "failure", true],
         ["e2e-tests", "success"],
         ["e2e-tests", "failure"],
         ["e2e-tests", "skipped"],
@@ -578,24 +580,30 @@ describe("shared E2E setup regression and enforcement", () => {
             return mode === "merge-group" ? "success" : "skipped";
           if (expression.endsWith(".result")) return "success";
           const key = expression.match(/^needs\['change-scope'\]\.outputs\.(\w+)$/)?.[1];
-          if (key && key in outputs) return outputs[key];
+          if (key && key in outputs) return missingPlan ? "" : outputs[key];
           throw new Error(`Unexpected Required expression: ${expression}`);
         });
         const execution = spawnSync(bash, ["-c", run], {
           encoding: "utf8",
           env: {
             ...process.env,
-            AC4_E2E_REQUIRED: outputs.e2e_tests_required,
-            AC4_E2E_SUITES_JSON: toOutputMap(scope).e2e_suites_json,
+            AC4_E2E_REQUIRED: missingPlan ? "" : outputs.e2e_tests_required,
+            AC4_E2E_SUITES_JSON: missingPlan ? "" : toOutputMap(scope).e2e_suites_json,
           },
         });
         if (execution.error) throw execution.error;
-        const required = id === "e2e-tests" ? selected : mode === "merge-group";
+        if (missingPlan) {
+          // An ancestry rejection stops Change Scope before the gate plan exists.
+          expect(execution.status).toBe(1);
+          expect(execution.stderr).toContain("unknown or missing gate-plan requirement");
+          continue;
+        }
+        const required = id === "e2e-tests" ? selected : id === "change-scope" || mode === "merge-group";
         expect(execution.status, execution.stdout + execution.stderr).toBe(
           result === "success" || (!required && result === "skipped") ? 0 : 1,
         );
         if (required && result !== "success") {
-          const name = id === "e2e-tests" ? "E2E Tests" : "Known Failure Guard";
+          const name = id === "e2e-tests" ? "E2E Tests" : workflow.jobs[id].name;
           expect(execution.stderr).toContain(`${name} was required but finished with result '${result}'`);
         }
       }
