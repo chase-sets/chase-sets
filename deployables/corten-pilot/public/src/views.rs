@@ -13,6 +13,9 @@ pub struct MainContentId;
 #[derive(Id)]
 struct HomeNavId;
 
+#[derive(Id)]
+struct AnnouncementsId;
+
 mod compare_page;
 mod help_page;
 mod home_page;
@@ -66,7 +69,7 @@ pub const HELP: &[Component] = &[HelpHub];
 pub const COMPARE: &[Component] = &[ComparePage];
 
 /// The market pages' components (`/market`): the page, its chart and the kit's Stats.
-pub const MARKET: &[Component] = &[MarketPage, TimeSeries, platform::ui::stats::Stats];
+pub const MARKET: &[Component] = &[MarketPage, TimeSeries, platform::ui::stats::Stats, platform::ui::button::Button];
 
 /// Browser chrome accepts concrete colors, not CSS variables. Media queries keep System live.
 #[component]
@@ -175,9 +178,11 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
             <body class={theme::PageCanvas {}}>
                 <a class={Skip} href={MainContentId.fragment()}>{p.shell_skip()}</a>
                 <div class={Shell}>
-                    if !promos.is_empty() {
-                        <home_page::PromoBar p={p} promos={promos} web={web} />
-                    }
+                    <div page id={AnnouncementsId} class={Announcements}>
+                        if !promos.is_empty() {
+                            <home_page::PromoBar p={p} promos={promos} web={web} />
+                        }
+                    </div>
                     <div page id={HomeNavId}><home_page::HomeNav t={t} /></div>
                     <main class={Main} id={MainContentId}>{children}</main>
                     <home_page::HomeFooter t={t} web={web} />

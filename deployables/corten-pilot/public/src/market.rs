@@ -1,9 +1,5 @@
 //! Price data and crawler files are public. The HTML also reflects a browser preference.
-use std::{
-    collections::VecDeque,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 
 use corten::{http::StatusCode, prelude::*, seo};
 use serde_json::{Value, json};
@@ -12,47 +8,11 @@ use crate::{
     api::{MarketPage, Pricing},
     app::{Shared, url},
     text::{MarketMsg, Pilot},
-    views::{self, Layout, Screen},
+    views::{self, HomeLayout, Screen},
 };
 
-/// Share only anonymous Pricing data, never a themed page. Keep confirmed misses separate
-/// so a crawl of unknown slugs cannot evict good prices. Transient failures are never kept.
-#[derive(Default)]
-pub struct Prices {
-    pages: Mutex<VecDeque<(String, crate::kept::Kept<MarketPage>)>>,
-    missing: Mutex<VecDeque<(String, Instant)>>,
-}
-
-impl Prices {
-    fn get(&self, slug: &str) -> Option<MarketPage> {
-        let entries = self.pages.lock().unwrap_or_else(|e| e.into_inner());
-        entries.iter().find(|(key, _)| key == slug)?.1.get()
-    }
-
-    fn put(&self, slug: &str, page: &MarketPage) {
-        let entry = crate::kept::Kept::new(page.shared.unwrap_or(Duration::from_secs(86_400)));
-        entry.put(page.clone());
-        let mut entries = self.pages.lock().unwrap_or_else(|e| e.into_inner());
-        entries.retain(|(key, _)| key != slug);
-        entries.push_front((slug.to_owned(), entry));
-        entries.truncate(64);
-    }
-
-    fn recently_missing(&self, slug: &str) -> bool {
-        let entries = self.missing.lock().unwrap_or_else(|e| e.into_inner());
-        entries.iter().any(|(key, at)| key == slug && at.elapsed() < Duration::from_secs(30))
-    }
-
-    fn remember_missing(&self, slug: &str) {
-        if slug.len() > 256 {
-            return;
-        }
-        let mut entries = self.missing.lock().unwrap_or_else(|e| e.into_inner());
-        entries.retain(|(key, _)| key != slug);
-        entries.push_front((slug.to_owned(), Instant::now()));
-        entries.truncate(64);
-    }
-}
+mod prices;
+pub use prices::Prices;
 
 /// The host Chase Sets' production public site answers on: only its pages get structured data.
 const PRODUCTION_HOST: &str = "chasesets.com";
@@ -69,30 +29,18 @@ pub(crate) async fn page(
 }
 
 /// Pricing's page for `slug`: not found when it has none, 502 when the read failed.
-async fn read(config: &Shared, slug: &str) -> Result<MarketPage, corten::Error> {
+async fn read(config: &Shared, slug: &str) -> Result<Arc<MarketPage>, corten::Error> {
     if slug.is_empty() {
         return Err(corten::Error::status(StatusCode::NOT_FOUND));
     }
-    if let Some(page) = config.prices.get(slug) {
-        return Ok(page);
-    }
-    if config.prices.recently_missing(slug) {
-        return Err(corten::Error::status(StatusCode::NOT_FOUND));
-    }
-    match config.api().market_page(slug).await {
-        Ok(Some(page)) => {
-            config.prices.put(slug, &page);
-            Ok(page)
-        }
-        Ok(None) => {
-            config.prices.remember_missing(slug);
-            Err(corten::Error::status(StatusCode::NOT_FOUND))
-        }
+    match config.prices.read(slug, config.api().market_page(slug)).await {
+        Ok(Some(page)) => Ok(page),
+        Ok(None) => Err(corten::Error::status(StatusCode::NOT_FOUND)),
         Err(error) => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     }
 }
 
-fn render(req: Req, config: &Shared, page: MarketPage) -> HtmlResult {
+fn render(req: Req, config: &Shared, page: Arc<MarketPage>) -> HtmlResult {
     let t: MarketMsg = req.t();
     let p: Pilot = req.t();
     let canonical = format!("{}{}", config.origin, url::MarketPage { slug: &page.slug }.href());
@@ -120,9 +68,9 @@ fn render(req: Req, config: &Shared, page: MarketPage) -> HtmlResult {
     };
     let screen = Screen { page, home: "/".to_owned(), item };
     req.page(html! {
-        <Layout req={&req} title={&title} head={head}>
+        <HomeLayout req={&req} t={req.t()} p={p} promos={&[]} web={crate::app::public_web()} title={&title} head={head}>
             <views::MarketPage t={t} p={p} screen={&screen} />
-        </Layout>
+        </HomeLayout>
     })
 }
 

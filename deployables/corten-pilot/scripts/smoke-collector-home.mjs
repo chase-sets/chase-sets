@@ -62,6 +62,21 @@ async function capture(page, name) {
   await page.screenshot({ path, animations: "disabled" });
 }
 
+async function auditMarket(page, name) {
+  if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
+  const audit = await page.locator("main").evaluate(async (main) => {
+    const { violations, incomplete } = await window.axe.run(main, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+    });
+    return {
+      violations: violations.map((v) => [v.id, v.nodes[0].target, v.nodes[0].failureSummary]),
+      incomplete: incomplete.map((v) => [v.id, v.nodes.map((n) => [n.target, n.any[0]?.data?.fgColor])]),
+    };
+  });
+  console.log("Market audit:", name, JSON.stringify(audit));
+  assert.deepEqual(audit.violations, []);
+}
+
 async function choose(page, name, current, shot, scripted = true, nextField = null) {
   const trigger = page.getByRole("button", { name: "Appearance", exact: true });
   await trigger.focus();
@@ -252,6 +267,47 @@ try {
     }
     await page.context().close();
   }
+  for (const scripted of [true, false]) {
+    const market = await open(390, scripted);
+    for (const choice of ["dark", "light", "system"]) {
+      const response = await market.goto("/market/twilight");
+      assert.equal(response.status(), 200);
+      assert.equal(response.headers()["cache-control"], "private, no-cache");
+      await expect(market.locator("html")).toHaveAttribute("data-color-mode", choice);
+      await expect(market.locator("html")).toHaveCSS("color-scheme", choice === "dark" ? "dark" : "light");
+      await expect(market.getByRole("heading", { level: 1 })).toHaveText("Twilight Masquerade Elite Trainer Box");
+      await expect(market.getByText("Starting at $43.25", { exact: true })).toBeInViewport({ ratio: 1 });
+      const listings = market.getByRole("link", { name: "View active listings" });
+      await expect(listings).toBeInViewport({ ratio: 1 });
+      await expect(listings).toHaveAttribute("href", /\/items\/twilight$/);
+      if (scripted) {
+        await capture(market, "market-" + choice + "-390");
+        await auditMarket(market, "mobile " + choice);
+      }
+      if (choice === "dark") await choose(market, "Light", "Dark", null, scripted);
+      if (choice === "light") await choose(market, "System", "Light", null, scripted);
+    }
+    const promos = market.getByRole("region", { name: "Marketplace announcements" });
+    await expect(promos).toHaveCount(0);
+    await market.getByRole("link", { name: "Home", exact: true }).click();
+    await expect(market).toHaveURL(origin + "/");
+    await expect(promos).toBeVisible();
+    await market.goBack();
+    await expect(market.getByRole("heading", { level: 1 })).toHaveText("Twilight Masquerade Elite Trainer Box");
+    await expect(promos).toHaveCount(0);
+    await market.context().close();
+  }
+  const history = await open(1280);
+  await history.goto("/market/charizard");
+  for (const choice of ["dark", "light"]) {
+    await expect(history.getByRole("heading", { name: "Price history (USD)" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Market stats (CAD)" })).toBeVisible();
+    await expect(history.getByText("Price unavailable", { exact: true })).toHaveCount(1);
+    await capture(history, "market-" + choice + "-1280");
+    await auditMarket(history, "desktop " + choice);
+    if (choice === "dark") await choose(history, "Light", "Dark", null);
+  }
+  await history.context().close();
   const noScript = await open(390, false);
   await choose(noScript, "Light", "Dark", null, false);
   await noScript.reload();

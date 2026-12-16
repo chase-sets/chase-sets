@@ -30,6 +30,11 @@ async fn pricing(State(calls): State<Calls>, uri: Uri, headers: HeaderMap, body:
     if uri.path().starts_with("/api/public-presence/") {
         return presence(uri.path(), &headers, &body);
     }
+    if let Some(slug) = uri.path().strip_prefix("/api/marketplace/public/market-pages/sweep-") {
+        let name = format!("sweep-{slug}");
+        return ([(header::CACHE_CONTROL, "public, s-maxage=3600")], Json(json!({ "slug": name, "title": name })))
+            .into_response();
+    }
     let point = |currency: &str, day: &str, median: Option<&str>, last: &str, low: &str, high: &str| json!({ "currencyCode": currency, "day": day, "firstPriceAmount": last, "lastPriceAmount": last, "minPriceAmount": low, "maxPriceAmount": high, "medianPriceAmount": median, "unitVolume": 1 });
     let aggregate = |currency: &str, last: &str, median: Option<&str>, trades: u64, rate: &str| json!({ "currencyCode": currency, "lastSoldAt": "2026-03-20T11:35:00.000Z", "lastSoldPriceAmount": last, "medianPrice30d": median, "volume30d": trades, "tradeCount30d": trades, "medianPrice90d": median, "volume90d": trades, "tradeCount90d": trades, "sellThroughRate": rate });
     match uri.path() {
@@ -266,6 +271,34 @@ fn browser_colors_match_the_design_system_exports() {
 }
 
 #[tokio::test]
+async fn a_second_market_sweep_reuses_public_prices_across_themes() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    for choice in [None, Some("chase_sets_color_mode=light")] {
+        for i in 0..128 {
+            let (status, headers, page) = site.get(&format!("/market/sweep-{i}"), choice).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(cache(&headers), "private, no-cache");
+            assert!(page.contains(&format!("sweep-{i}</h1>")));
+        }
+        assert_eq!(site.calls.lock().unwrap().len(), 128);
+    }
+}
+
+#[tokio::test]
+async fn simultaneous_market_visitors_share_a_cold_read_not_their_theme() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    let site = &site;
+    let visit = |theme| async move {
+        let (status, headers, page) = site.get("/market/twilight", Some(&format!("chase_sets_color_mode={theme}"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains(&format!(r#"data-theme="{theme}""#)));
+    };
+    tokio::join!(visit("light"), visit("dark"), visit("light"), visit("dark"));
+    assert_eq!(site.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn only_the_data_is_shared_between_themed_pages() {
     for light_first in [true, false] {
         let site = Site::with(true, "https://chasesets.com", true).await;
@@ -430,7 +463,7 @@ async fn each_currency_has_its_chart_and_stats_and_a_single_day_is_not_a_trend()
     assert_eq!(page.matches("time-series__chart-band").count(), 1, "{page}");
     // CAD: one day.
     assert!(page.contains("Not enough data yet"), "{page}");
-    // The asks are shown once, under the first currency; there are none, and a listing has no price.
+    // The asks are shown once, beside the listings link; there are none, and a listing has no price.
     assert_eq!(page.matches("Price unavailable").count(), 1, "{page}");
     // No priced listing: no structured data.
     assert!(!page.contains("application/ld+json"), "{page}");
