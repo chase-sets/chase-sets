@@ -150,7 +150,7 @@
 }
 .card-title {
   margin: 0;
-  scroll-margin-block-start: var(--space-6);
+  scroll-margin-block-start: calc(var(--shell-header-height, 0px) + var(--space-3));
   font: 600 1.25rem/1.2 var(--font-display);
   overflow-wrap: anywhere;
 }

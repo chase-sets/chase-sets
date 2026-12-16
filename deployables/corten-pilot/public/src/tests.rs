@@ -269,13 +269,23 @@ fn browser_colors_match_the_design_system_exports() {
 async fn only_the_data_is_shared_between_themed_pages() {
     for light_first in [true, false] {
         let site = Site::with(true, "https://chasesets.com", true).await;
-        for path in ["/", "/help", "/privacy", "/compare/ebay", "/developers", "/market/twilight", "/missing", "/market/down"] {
+        for path in [
+            "/",
+            "/help",
+            "/privacy",
+            "/compare/ebay",
+            "/developers",
+            "/market/twilight",
+            "/missing",
+            "/market/nope",
+            "/market/down",
+        ] {
             let light = Some("chase_sets_color_mode=light");
             let choices = if light_first { [light, None] } else { [None, light] };
             for cookie in choices {
                 let (status, headers, page) = site.get(path, cookie).await;
                 let expected = match path {
-                    "/missing" => StatusCode::NOT_FOUND,
+                    "/missing" | "/market/nope" => StatusCode::NOT_FOUND,
                     "/market/down" => StatusCode::BAD_GATEWAY,
                     _ => StatusCode::OK,
                 };
@@ -290,6 +300,7 @@ async fn only_the_data_is_shared_between_themed_pages() {
         let calls = site.calls.lock().unwrap();
         assert!(calls.iter().all(|(_, h)| !h.contains_key(header::COOKIE)));
         assert_eq!(calls.iter().filter(|(p, _)| p.ends_with("/twilight")).count(), 1);
+        assert_eq!(calls.iter().filter(|(p, _)| p.ends_with("/nope")).count(), 1, "only the miss is shared");
         assert_eq!(calls.iter().filter(|(p, _)| p.ends_with("/down")).count(), 2, "failures are not kept");
     }
 }
@@ -525,7 +536,8 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
-    assert!(page.contains(r#"href="https://marketplace.chasesets.com/search?q=booster""#));
+    assert!(page.contains("Collection examples"));
+    assert!(!page.contains(r#"href="https://marketplace.chasesets.com/search?q="#));
     assert!(page.contains(r#"data-theme="dark""#));
     // The seller's hero is shown and the buyer's is hidden; the foil word is one span.
     assert!(page.contains(r#"The <span class="brand-foil-text__foil">marketplace</span> that works both ways."#), "{page}");

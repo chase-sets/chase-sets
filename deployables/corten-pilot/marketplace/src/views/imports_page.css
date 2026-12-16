@@ -259,13 +259,6 @@
 .fold[open] {
   padding-bottom: var(--space-4);
 }
-.fold .section h2 {
-  display: none;
-}
-.fold .card {
-  padding: 0;
-  border: 0;
-}
 .commit form {
   display: flex;
   flex-wrap: wrap;

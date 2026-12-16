@@ -158,7 +158,7 @@
 .mast .words label {
   flex: 1;
   border-radius: var(--radius-full);
-  background: transparent;
+  background: var(--color-surface-2);
   border-color: transparent;
   box-shadow: none;
 }
@@ -346,12 +346,10 @@
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
-.headline span {
-  color: #fff1ba;
-}
-@media (forced-colors: active) {
+/* The illustrated window stays dark in both palettes, including under the light gold foil. */
+@media (forced-colors: none) {
   .headline span {
-    color: CanvasText;
+    filter: brightness(1.35);
   }
 }
 .explore {

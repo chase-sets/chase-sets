@@ -257,7 +257,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.collection.kicker": "For collectors and card shops",
   "publicPresence.home.collection.search": "Search the marketplace",
   "publicPresence.home.collection.seller": "Seller access",
-  "publicPresence.home.collection.browse": "Explore the catalog",
+  "publicPresence.home.collection.browse": "Collection examples",
   "publicPresence.home.collection.foils": "Foils",
   "publicPresence.home.collection.boosters": "Boosters",
   "publicPresence.home.collection.plush": "Plush",

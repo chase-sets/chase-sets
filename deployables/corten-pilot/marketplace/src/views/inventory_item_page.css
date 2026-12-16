@@ -169,6 +169,10 @@
   list-style: none;
   font: 600 1rem/1.3 var(--font-display);
 }
+.tool summary h2 {
+  margin: 0;
+  font: inherit;
+}
 .tool summary::-webkit-details-marker {
   display: none;
 }

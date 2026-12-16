@@ -219,7 +219,7 @@ pub fn InventoryItemPage<'a>(
                     <details id={ItemSaleId} class={Tool} open={drafts.sale.is_some()}>
                         <summary>
                             <Icon glyph={glyphs::DOLLAR} />
-                            {t.sale_title()}
+                            <h2>{t.sale_title()}</h2>
                             <Icon glyph={glyphs::CHEVRON_DOWN} />
                         </summary>
                         <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
@@ -236,7 +236,7 @@ pub fn InventoryItemPage<'a>(
                     <details class={Tool} open={drafts.adjust.is_some()}>
                         <summary>
                             <Icon glyph={glyphs::PLUS} />
-                            {t.item_adjust_quantity()}
+                            <h2>{t.item_adjust_quantity()}</h2>
                             <Icon glyph={glyphs::CHEVRON_DOWN} />
                         </summary>
                         <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
@@ -246,7 +246,7 @@ pub fn InventoryItemPage<'a>(
                     <details class={Tool} open={drafts.hold.is_some()}>
                         <summary>
                             <Icon glyph={glyphs::SHIELD} />
-                            {t.item_create_hold()}
+                            <h2>{t.item_create_hold()}</h2>
                             <Icon glyph={glyphs::CHEVRON_DOWN} />
                         </summary>
                         <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">

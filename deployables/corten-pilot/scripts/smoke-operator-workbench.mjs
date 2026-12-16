@@ -275,7 +275,16 @@ async function review() {
     for (const theme of ["dark", "light"]) await operator(width, theme, true);
   }
   assert.deepEqual(errors, []);
-  assert.equal(audits.length, 24);
+  assert.equal(audits.length, 28);
+  assert.deepEqual(
+    audits.filter(({ surface }) => surface === "partial").map(({ width, theme }) => [width, theme]),
+    [
+      [390, "dark"],
+      [390, "light"],
+      [1280, "dark"],
+      [1280, "light"],
+    ],
+  );
   console.log("Operator audits:", audits.length, "incomplete rules:", [
     ...new Set(audits.flatMap((r) => r.incomplete)),
   ]);

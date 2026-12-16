@@ -1,5 +1,9 @@
 //! Price data and crawler files are public. The HTML also reflects a browser preference.
-use std::{collections::VecDeque, sync::Mutex, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use corten::{http::StatusCode, prelude::*, seo};
 use serde_json::{Value, json};
@@ -11,23 +15,41 @@ use crate::{
     views::{self, Layout, Screen},
 };
 
-/// Keep only successful anonymous Pricing reads, bounded even for a long catalog crawl.
-/// Honor Pricing's display policy; absent a lifetime its public-page default is one day.
+/// Share only anonymous Pricing data, never a themed page. Keep confirmed misses separate
+/// so a crawl of unknown slugs cannot evict good prices. Transient failures are never kept.
 #[derive(Default)]
-pub struct Prices(Mutex<VecDeque<(String, crate::kept::Kept<MarketPage>)>>);
+pub struct Prices {
+    pages: Mutex<VecDeque<(String, crate::kept::Kept<MarketPage>)>>,
+    missing: Mutex<VecDeque<(String, Instant)>>,
+}
 
 impl Prices {
     fn get(&self, slug: &str) -> Option<MarketPage> {
-        let entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = self.pages.lock().unwrap_or_else(|e| e.into_inner());
         entries.iter().find(|(key, _)| key == slug)?.1.get()
     }
 
     fn put(&self, slug: &str, page: &MarketPage) {
         let entry = crate::kept::Kept::new(page.shared.unwrap_or(Duration::from_secs(86_400)));
         entry.put(page.clone());
-        let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries = self.pages.lock().unwrap_or_else(|e| e.into_inner());
         entries.retain(|(key, _)| key != slug);
         entries.push_front((slug.to_owned(), entry));
+        entries.truncate(64);
+    }
+
+    fn recently_missing(&self, slug: &str) -> bool {
+        let entries = self.missing.lock().unwrap_or_else(|e| e.into_inner());
+        entries.iter().any(|(key, at)| key == slug && at.elapsed() < Duration::from_secs(30))
+    }
+
+    fn remember_missing(&self, slug: &str) {
+        if slug.len() > 256 {
+            return;
+        }
+        let mut entries = self.missing.lock().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|(key, _)| key != slug);
+        entries.push_front((slug.to_owned(), Instant::now()));
         entries.truncate(64);
     }
 }
@@ -54,12 +76,18 @@ async fn read(config: &Shared, slug: &str) -> Result<MarketPage, corten::Error> 
     if let Some(page) = config.prices.get(slug) {
         return Ok(page);
     }
+    if config.prices.recently_missing(slug) {
+        return Err(corten::Error::status(StatusCode::NOT_FOUND));
+    }
     match config.api().market_page(slug).await {
         Ok(Some(page)) => {
             config.prices.put(slug, &page);
             Ok(page)
         }
-        Ok(None) => Err(corten::Error::status(StatusCode::NOT_FOUND)),
+        Ok(None) => {
+            config.prices.remember_missing(slug);
+            Err(corten::Error::status(StatusCode::NOT_FOUND))
+        }
         Err(error) => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     }
 }

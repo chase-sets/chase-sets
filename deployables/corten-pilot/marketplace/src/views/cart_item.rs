@@ -342,19 +342,35 @@ pub fn Reputation<'a>(t: CartMsg, seller: &'a Seller<'a>) -> impl Render {
 
 /// An alternative, not a receipt: the API's accepted snapshot travels with this offer.
 #[component(css = CartItem)]
-pub fn SavingsOffer<'a, C: Render>(title: &'a str, description: &'a str, children: C) -> impl Render {
+pub fn SavingsOffer<'a>(
+    title: &'a str,
+    description: &'a str,
+    t: CartMsg,
+    snapshot: Option<&'a Snapshot>,
+    seller: Option<&'a Seller<'a>>,
+) -> impl Render {
     html! {
-        <details class={(Savings, Motion { effect: Effect::Controls })}>
-            <summary class={SavingsTitle}>
-                <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
-                <span>{title}</span>
-                <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
-            </summary>
-            <div class={Comparison}>
-                <p class={Muted}>{description}</p>
-                {children}
-            </div>
-        </details>
+        <div class={(Savings, Motion { effect: Effect::Controls })}>
+            if let Some(seller) = seller {
+                <details class={Comparison}>
+                    <summary class={SavingsTitle}>
+                        <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
+                        <span>{title}</span>
+                        <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
+                    </summary>
+                    <Reputation t={t} seller={seller} />
+                </details>
+            } else {
+                <p class={(Comparison, SavingsTitle)}>
+                    <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
+                    <span>{title}</span>
+                </p>
+            }
+            <p class={Muted}>{description}</p>
+            if let Some(snapshot) = snapshot {
+                <CheckoutForm snapshot={snapshot} label={t.page_use_lower_fulfillment()} primary={false} />
+            }
+        </div>
     }
 }
 
@@ -469,6 +485,19 @@ pub fn EmptyCart(t: CartMsg, missing: bool) -> impl Render {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_unnamed_alternative_has_no_empty_seller_disclosure() {
+        use super::SavingsOffer;
+        use corten::{i18n::Messages as _, prelude::*};
+        let t = crate::text::CartMsg::for_locale("en");
+        let offer = html! {
+            <SavingsOffer t={t} title="Item savings" description="Check shipping" snapshot={None} seller={None} />
+        }
+        .to_html();
+        assert!(offer.contains("Item savings") && offer.contains("Check shipping"));
+        assert!(!offer.contains("<details") && !offer.contains("<summary"));
+    }
+
     /// Corten writes money as Chase Sets' `formatMoney` does in `en`: its own cases
     /// (contracts/localization/money.test.ts), and Intl's forms for other currencies.
     #[test]

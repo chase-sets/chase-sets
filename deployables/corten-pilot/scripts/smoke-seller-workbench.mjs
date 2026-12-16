@@ -67,7 +67,8 @@ async function seller(width, theme, js) {
   await expect(page.locator("#import-file")).toBeHidden();
   await expect(page.getByRole("link", { name: "Resolve", exact: true })).toHaveCount(1);
   const commit = page.getByRole("button", { name: "Commit accepted rows" });
-  await expect(commit).toBeHidden();
+  await expect(commit).toBeVisible();
+  await expect(page.getByRole("link", { name: "Upload CSV" })).toHaveAttribute("href", imports);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   if (js) await capture(page, "batch", theme);
   const resolve = page.getByRole("link", { name: "Resolve rows" });
@@ -103,7 +104,7 @@ async function seller(width, theme, js) {
     assert.deepEqual(commands, [batch + "/rows/row_2/resolve"]);
     await visit(page, batch);
   }
-  await page.locator("summary").filter({ hasText: "ready to commit." }).click();
+  await expect(page.getByText(/ready to commit\./)).toBeVisible();
   await expect(commit).toBeEnabled();
   if (!js) {
     await commit.click();

@@ -492,7 +492,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                     </p>
                     <h1 class={Headline}>
                         {before}
-                        if foil { <span>{FOIL_WORD}</span> }
+                        if foil { <span class={platform::theme::BrandFoilText {}}>{FOIL_WORD}</span> }
                         {after}
                     </h1>
                     <a class={Explore} href={&newest}>

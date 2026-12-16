@@ -97,7 +97,7 @@ pub use bulk_cart_sheet::BulkCartSheet;
 pub use bulk_reprice_page::{BulkRepricePage, bulk_reprice_part};
 pub use cart_item::{
     AttemptBanner, CartHeading, CartIssue, CartItem, CartList, CartNotice, CartStack, CartTotals, CheckoutBar, CheckoutForm,
-    CheckoutLink, EmptyCart, Reputation,
+    CheckoutLink, EmptyCart,
 };
 pub use channels_page::{
     ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayMatchesPage,
@@ -864,7 +864,9 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
     let needs_review = readiness.is_some() && !screen.lines.is_empty() && !screen.ready();
     let blocked = readiness.map_or(0, |r| r.blocked_line_count);
     let offered = screen.offered();
-    let offered_seller = offered.and_then(|o| o.seller_display_name.as_deref().map(|name| crate::cart::Seller::of(name, o)));
+    let offered_seller = offered.and_then(|o| {
+        o.seller_display_name.as_deref().filter(|name| !name.trim().is_empty()).map(|name| crate::cart::Seller::of(name, o))
+    });
     let offer_title = match &offered_seller {
         Some(seller) => t
             .page_optimization_switch_to_seller_title(crate::text::cart_msg::PageOptimizationSwitchToSellerTitle {
@@ -912,14 +914,13 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                             }
                         </CartNotice>
                     } else if screen.offer() {
-                        <cart_item::SavingsOffer title={&offer_title} description={t.page_optimization_available_description()}>
-                            if let Some(seller) = &offered_seller {
-                                <Reputation t={t} seller={seller} />
-                            }
-                            if let Some(snapshot) = lower_price {
-                                <CheckoutForm snapshot={snapshot} label={t.page_use_lower_fulfillment()} primary={false} />
-                            }
-                        </cart_item::SavingsOffer>
+                        <cart_item::SavingsOffer
+                            title={&offer_title}
+                            description={t.page_optimization_available_description()}
+                            t={t}
+                            snapshot={lower_price}
+                            seller={offered_seller.as_ref()}
+                        />
                     }
                     <CartList>
                         for line in &screen.lines {

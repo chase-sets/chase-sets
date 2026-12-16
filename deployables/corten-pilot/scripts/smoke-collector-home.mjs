@@ -38,18 +38,9 @@ async function open(width, javaScriptEnabled = true) {
     "href",
     "https://marketplace.chasesets.com/account/sales",
   );
-  const shelf = page.getByRole("navigation", { name: "Explore the catalog" });
-  for (const [name, q] of [
-    ["Foils", "foil"],
-    ["Boosters", "booster"],
-    ["Plush", "plush"],
-    ["Hoodies", "hoodie"],
-  ]) {
-    await expect(shelf.getByRole("link", { name })).toHaveAttribute(
-      "href",
-      "https://marketplace.chasesets.com/search?q=" + q,
-    );
-  }
+  const shelf = page.getByRole("list", { name: "Collection examples" });
+  await expect(shelf.getByRole("listitem")).toHaveText(["Foils", "Boosters", "Plush", "Hoodies"]);
+  await expect(shelf.getByRole("link")).toHaveCount(0);
   await expect(page.locator('form[method="post"][action="/"]')).toHaveCount(2);
   await expect(page.locator('form[method="post"][action="/appearance"]')).toHaveCount(1);
   await expect(page.locator('[data-sticky="mobile"]')).toBeHidden();
@@ -175,6 +166,38 @@ async function compare(page, snapshot) {
 }
 
 try {
+  for (const [width, height] of [
+    [375, 667],
+    [390, 664],
+    [768, 1024],
+    [1440, 900],
+  ]) {
+    const page = await open(width);
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => document.fonts.ready);
+    const nav = await page.locator("nav").boundingBox();
+    const heading = await page.locator("h1:visible").boundingBox();
+    const art = await page.locator("[data-collection-art]").boundingBox();
+    assert(Math.abs(heading.x - nav.x) <= 1 && Math.abs(art.x + art.width - nav.x - nav.width) <= 1, "hero gutters");
+    if (width >= 768) {
+      assert(art.x > heading.x + heading.width && art.width > nav.width * 0.45, "side-by-side collector art");
+    } else {
+      assert(Math.abs(art.x - nav.x) <= 1 && art.y >= heading.y + heading.height, "stacked collector art");
+      for (const path of ["/", "/?intent=buy"]) {
+        await page.goto(path);
+        const access = page.locator('nav [data-cta="nav"]');
+        await expect(access).toBeInViewport({ ratio: 1 });
+        for (const name of ["Search the marketplace", "Seller access"]) {
+          await expect(page.getByRole("link", { name })).toBeInViewport({ ratio: 1 });
+        }
+        await access.click();
+        await expect(page.locator('#waitlist-form input[name="email"]')).toBeInViewport({ ratio: 1 });
+        if (width === 390)
+          await expect(page.locator('#waitlist-form button[type="submit"]')).toBeInViewport({ ratio: 1 });
+      }
+    }
+    await page.context().close();
+  }
   for (const width of [390, 1280, 320, 768]) {
     const page = await open(width);
     const theme = page.getByRole("button", { name: "Appearance", exact: true });

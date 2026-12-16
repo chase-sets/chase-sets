@@ -769,7 +769,7 @@ fn RunProgress<'a>(t: Cat, p: Pilot, run: &'a SyncRun) -> impl Render {
     let status = state_label(&run.status);
     html! {
         <div
-            class={FoilPanel { density: Density::Work }}
+            class={(Waypoint, FoilPanel { density: Density::Work })}
             data-catalog-sync-run={&run.status}
             data-catalog-sync-run-id={&run.sync_run_id}
         >

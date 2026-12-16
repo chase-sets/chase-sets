@@ -160,10 +160,11 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     }
                     <Summary t={t} batch={&detail.batch} />
                     <Review t={t} p={p} screen={screen} detail={detail} />
-                    <details class={Fold} open={expired || screen.upload.error.is_some()}>
-                        <summary>{t.page_upload_csv()}</summary>
+                    if expired || screen.upload.error.is_some() || screen.location_writes_wait() {
                         <UploadForm t={t} p={p} screen={screen} />
-                    </details>
+                    } else {
+                        <div><a class={(Button, Secondary)} href={url::Imports::default()}>{t.page_upload_csv()}</a></div>
+                    }
                 }
                 None => {
                     <div class={Intake}>
@@ -332,10 +333,10 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
                 </div>
             }
             if let Some(count) = ready {
-                <details class={(Fold, Commit)}>
-                    <summary>
+                <div class={(Card, Commit)}>
+                    <p class={Strong}>
                         if count == 1 { {p.imports_accepted_row_ready()} } else { {t.page_accepted_rows_ready(count)} }
-                    </summary>
+                    </p>
                     <form method="post" action={url::ImportCommit { batch: &batch.batch_id }}>
                         {SubmitKey::field(CommitFields::FIELDS.attempt)}
                         <button type="submit" class={Button} disabled={screen.writes_wait()}>
@@ -343,7 +344,7 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
                         </button>
                         <span class={Muted}>{&batch.batch_id} " · " {mode(t, &batch.quantity_mode)}</span>
                     </form>
-                </details>
+                </div>
             }
             if detail.rows.is_empty() {
                 <div class={Empty}>

@@ -90,16 +90,7 @@ pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> i
 // Outbound addresses only: the marketplace owns the handlers and the access check.
 #[derive(Route)]
 #[route("/search")]
-struct Search {
-    #[route(query)]
-    query: Words,
-}
-
-#[derive(Fields, Route)]
-#[route(query)]
-struct Words {
-    q: Option<String>,
-}
+struct Search;
 
 #[derive(Route)]
 #[route("/account/sales")]
@@ -117,13 +108,13 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
     use crate::app::Static;
     let variant = screen.variant();
     let origin = screen.marketplace.trim_end_matches('/');
-    let search = move |q: Option<&str>| format!("{origin}{}", Search { query: Words { q: q.map(str::to_owned) } }.href());
+    let search = format!("{origin}{}", Search.href());
     let seller = format!("{origin}{}", Sales.href());
     let shelf = [
-        (t.home_collection_foils(), "foil", Static::CITADEL_SVG),
-        (t.home_collection_boosters(), "booster", Static::LUNAR_SVG),
-        (t.home_collection_plush(), "plush", Static::ORBIT_SVG),
-        (t.home_collection_hoodies(), "hoodie", Static::ECLIPSE_SVG),
+        (t.home_collection_foils(), Static::CITADEL_SVG),
+        (t.home_collection_boosters(), Static::LUNAR_SVG),
+        (t.home_collection_plush(), Static::ORBIT_SVG),
+        (t.home_collection_hoodies(), Static::ECLIPSE_SVG),
     ];
     html! {
         <section class={Hero} data-section="hero">
@@ -136,7 +127,7 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
                     <HeroTitle t={t} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
                     <HeroTitle t={t} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
                     <div class={Destinations}>
-                        <a class={(Button, Primary, Shop)} href={search(None)}>
+                        <a class={(Button, Primary, Shop)} href={&search}>
                             <KitIcon glyph={glyphs::SEARCH} />
                             {t.home_collection_search()}
                         </a>
@@ -148,15 +139,17 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
                 </div>
                 <Collection req={req} t={t} />
             </div>
-            <nav class={Shelf} aria-label={t.home_collection_browse()}>
-                for (label, word, image) in shelf {
-                    <a class={Department} href={search(Some(word))}>
-                        <img src={req.asset(image)} alt="" width="88" height="88">
-                        <span>{label}</span>
-                        <KitIcon glyph={glyphs::CHEVRON_RIGHT} />
-                    </a>
-                }
-            </nav>
+            <div class={Examples}>
+                <p class={Eyebrow} id="collection-examples">{t.home_collection_browse()}</p>
+                <ul class={Shelf} aria-labelledby="collection-examples">
+                    for (label, image) in shelf {
+                        <li class={Department}>
+                            <img src={req.asset(image)} alt="" width="88" height="88">
+                            <span>{label}</span>
+                        </li>
+                    }
+                </ul>
+            </div>
             <div class={Access}>
                 <div class={Invitation}>
                     <h2 class={SectionTitle}>{t.waitlist_form_title()}</h2>
@@ -193,7 +186,7 @@ fn Collection<'a>(req: &'a Req, t: HomeMsg) -> impl Render {
     let landscape = req.asset(Static::CITADEL_SVG);
     let valley = req.asset(Static::KANTO_SVG);
     html! {
-        <div class={Collection}>
+        <div class={Collection} data-collection-art>
             <div class={Scene} aria-hidden="true">
                 <img class={Sky} src={req.asset(Static::NEBULA_SVG)} fetchpriority="high" alt="">
                 <div class={Binder}>

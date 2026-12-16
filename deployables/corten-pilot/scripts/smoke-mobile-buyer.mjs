@@ -134,6 +134,11 @@ async function storefront(page, js, theme) {
     await page.setViewportSize({ width, height: 844 });
     await expect(page.locator('input[role="combobox"]:visible')).toHaveCount(1);
     await expect(words).toBeVisible();
+    await expect(page.getByRole("main").getByRole("combobox", { name: "Marketplace search" })).toHaveAttribute(
+      "placeholder",
+      "Search catalog items...",
+    );
+    await expect(page.locator("h1 .brand-foil-text__foil")).toHaveCSS("background-image", /^linear-gradient\(/);
     await expect(trigger).toBeVisible();
     await expect(sheet).toBeHidden();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "home at " + width);
@@ -229,11 +234,18 @@ async function listingEvidence(page, js, theme) {
   await choices.last().press("ArrowLeft");
   await expect(choices.first()).toBeChecked();
   const jump = page.getByRole("link", { name: "Buying options" });
+  await page.setViewportSize({ width: 390, height: 568 });
   await jump.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("#listing-buy-heading")).toBeFocused();
   await expect(page.locator("#listing-buy-heading")).toBeInViewport();
-  if (js) await capture(page, "listing-options", theme);
+  const heading = await page.locator("#listing-buy-heading").boundingBox();
+  const header = await page.locator('[data-shell-header-box="painted"]').boundingBox();
+  assert(heading && header && heading.y >= header.y + header.height, "Purchase heading obscured by the sticky header");
+  if (js) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await capture(page, "listing-options", theme);
+  }
   await page.goBack({ waitUntil: "commit" });
   await expect(page).toHaveURL(origin + "/listings/halo-signal");
   for (const width of [320, 768, 1280]) {
@@ -321,8 +333,11 @@ async function inspectCart(page, js, theme) {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(toggle).toContainText("Save $10.99 on items with Card Vault");
-  await expect(lower).toBeHidden();
+  const reputation = offer.locator(".cart-item__seller");
+  await expect(reputation).toBeHidden();
+  await expect(lower).toBeVisible();
   await toggle.tap();
+  await expect(reputation).toBeVisible();
   await expect(lower).toBeVisible();
   await expect(offer.getByText(/Switching sellers can change shipping/)).toBeVisible();
   if (js) {
@@ -331,8 +346,10 @@ async function inspectCart(page, js, theme) {
     await auditPanel(page, page.locator("main"), "Cart comparison", theme);
   }
   await toggle.press("Enter");
-  await expect(lower).toBeHidden();
+  await expect(reputation).toBeHidden();
+  await expect(lower).toBeVisible();
   await toggle.press("Space");
+  await expect(reputation).toBeVisible();
   await expect(lower).toBeVisible();
 }
 
@@ -758,7 +775,9 @@ try {
     // A different fixture owns the address-aware checkout quote. Never submit a payment.
     await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
     await visit(page, "/checkout/buy/session/chk_1");
-    const quote = page.locator("dl.foil-panel__amounts");
+    await page.locator(".checkout-page__mobile-summary > summary").click();
+    const quote = page.locator(".checkout-page__mobile-summary dl.foil-panel__amounts");
+    await expect(quote).toBeVisible();
     await expect(quote.locator("[data-total]")).toContainText("$638.83");
     await expect(quote.locator("[data-fee]")).toContainText("$18.83");
     await expect(quote).toHaveCSS("display", "grid");
@@ -769,6 +788,11 @@ try {
     }
     const summary = await page.locator("main").textContent();
     assert(summary.includes("$620.00") && summary.includes("$18.83") && summary.includes("$638.83"));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const rail = page.locator("aside dl.foil-panel__amounts");
+    await expect(rail).toBeVisible();
+    await expect(rail.locator("[data-total]")).toHaveText("$638.83");
+    await expect(rail.locator("[data-fee]")).toHaveText("$18.83");
     await page.context().close();
     console.log("Buyer mobile:", theme, motion, js ? "touch and keyboard" : "no script");
   }
