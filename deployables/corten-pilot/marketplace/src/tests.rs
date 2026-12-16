@@ -3537,9 +3537,10 @@ async fn tcgplayer_listing_review_redirects_to_the_open_lists_and_says_saved_onc
 async fn tcgplayer_listing_answers_send_the_read_revision_and_draw_the_review_again() {
     let pilot = Pilot::new().await;
     let form = "intent=form&assertion=all-raw&revision=4";
-    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "seller", form, false)).await;
+    let paged = format!("{form}&show=held&needs=7001002&held=7003003");
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "seller", &paged, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers[header::LOCATION], SKU_REVIEW);
+    assert_eq!(headers[header::LOCATION], format!("{SKU_REVIEW}?show=held"));
     let (status, headers, page) = pilot.send(post(SKU_REVIEW, "seller", form, true)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(headers.contains_key("corten-patch") && page.contains("Saved."), "{page}");
