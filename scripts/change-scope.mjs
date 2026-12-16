@@ -237,7 +237,7 @@ const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
 const terraformPatterns = [/^infrastructure\/digitalocean\//];
 const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
 const helmPatterns = [/^infrastructure\/helm\//];
-const dockerPatterns = [/^Dockerfile$/, /^\.dockerignore$/, /^deployables\/[^/]+\/Dockerfile$/];
+const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // The root Dockerfile's category-host stage builds the native Discovery category host from
 // exactly these crates (its COPY lines); their sources ship in the platform image.
 export const categoryHostImageCrates = Object.freeze([
@@ -263,6 +263,7 @@ const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
 ];
 const imageAssetPatterns = [
+  /^\.dockerignore$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];

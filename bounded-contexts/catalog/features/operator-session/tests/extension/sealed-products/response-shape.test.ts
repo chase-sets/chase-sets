@@ -26,11 +26,11 @@ const offer = () => ({
 });
 const upload = () => vi.fn<(body: string, index?: number) => Promise<boolean>>().mockResolvedValue(true);
 
-// A search page that differs from the collector schema only by nullable attributes.
-const nullablePage = () => {
+// A search page that differs from the collector schema only by mistyped attributes.
+const malformedPage = () => {
   const body = page(0, 2);
   const products = body.results[0]!.results as Record<string, unknown>[];
-  products[0] = { ...products[0], productName: secret, customAttributes: { number: null, cardType: null } };
+  products[0] = { ...products[0], productName: secret, customAttributes: { number: 7, cardType: "Sealed" } };
   products[1] = { ...products[1], rarityName: null };
   return body;
 };
@@ -38,14 +38,19 @@ const nullablePage = () => {
 it("describes a rejected search page by schema path and JSON kind only", async () => {
   const { receipt, details } = await collectSealedProducts({
     selection: selection(),
-    request: async () => response(nullablePage()),
+    request: async () => response(malformedPage()),
   });
   expect(receipt.verdict).toBe("unqualified");
   expect(details).toEqual([]);
   expect(receipt.requests.at(-1)?.code).toBe("invalid-response");
   expect(receipt.shape).toEqual([
-    { stage: "search", path: "results[].results[].customAttributes.number", issue: "invalid_type", received: "null" },
-    { stage: "search", path: "results[].results[].customAttributes.cardType", issue: "invalid_type", received: "null" },
+    { stage: "search", path: "results[].results[].customAttributes.number", issue: "invalid_type", received: "number" },
+    {
+      stage: "search",
+      path: "results[].results[].customAttributes.cardType",
+      issue: "invalid_type",
+      received: "string",
+    },
     { stage: "search", path: "results[].results[].rarityName", issue: "invalid_type", received: "null" },
   ]);
   expect(JSON.stringify(receipt)).not.toContain(secret);
@@ -68,7 +73,7 @@ it("keeps the shape absent for a valid page and caps distinct issues at eight", 
 
 it("uploads the search shape with the unqualified failure and Catalog accepts it", async () => {
   const send = upload();
-  await createSealedObservationDispatcher(async () => response(nullablePage()))(offer(), send, () => true);
+  await createSealedObservationDispatcher(async () => response(malformedPage()))(offer(), send, () => true);
   expect(send).toHaveBeenCalledOnce();
   const [body] = send.mock.calls[0]!;
   expect(body).not.toContain(secret);
@@ -78,8 +83,8 @@ it("uploads the search shape with the unqualified failure and Catalog accepts it
     code: "provider-response-unqualified",
     endpointCode: "invalid-response",
     responseShape: [
-      { stage: "search", path: "results[].results[].customAttributes.number", received: "null" },
-      { stage: "search", path: "results[].results[].customAttributes.cardType", received: "null" },
+      { stage: "search", path: "results[].results[].customAttributes.number", received: "number" },
+      { stage: "search", path: "results[].results[].customAttributes.cardType", received: "string" },
       { stage: "search", path: "results[].results[].rarityName", received: "null" },
     ],
   });
@@ -91,7 +96,7 @@ it("uploads the detail shape when a product detail fails the provider schema", a
     response(
       request.endpoint === "search"
         ? page(0, 1)
-        : { ...detail(), productId: request.productId, productName: secret, rarityName: null },
+        : { ...detail(), productId: request.productId, productName: secret, rarityName: 7 },
     );
   await createSealedObservationDispatcher(fetch)(offer(), send, () => true);
   const [body] = send.mock.calls[0]!;
@@ -100,7 +105,7 @@ it("uploads the detail shape when a product detail fails the provider schema", a
     kind: "failure",
     code: "provider-response-unqualified",
     endpointCode: null,
-    responseShape: [{ stage: "detail", path: "rarityName", issue: "invalid_type", received: "null" }],
+    responseShape: [{ stage: "detail", path: "rarityName", issue: "invalid_type", received: "number" }],
   });
   expect(parseSealedAnswer(JSON.parse(body), null)).not.toBeNull();
 });
@@ -250,7 +255,7 @@ it("drops the shape when the request stops being current during a malformed resp
   let live = true;
   await createSealedObservationDispatcher(async () => {
     live = false;
-    return response(nullablePage());
+    return response(malformedPage());
   })(offer(), send, () => live);
   expect(send).toHaveBeenCalledOnce();
   const answer = JSON.parse(send.mock.calls[0]![0]);

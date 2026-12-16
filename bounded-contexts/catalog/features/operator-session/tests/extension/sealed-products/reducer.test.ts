@@ -40,7 +40,6 @@ describe("sealed product reduction and run", () => {
   });
   it.each([
     "productTypeName",
-    "rarityName",
     "sealed",
     "productName",
     "setId",
@@ -92,9 +91,12 @@ describe("sealed product reduction and run", () => {
     { upc: "abc" },
     { formattedAttributes: null },
     { formattedAttributes: { Artist: 12 } },
-    ...["number", "releaseDate", "cardType", "detailNote", "barcode", "gtin", "upc", "packCount"].map((field) => ({
+    ...["releaseDate", "detailNote", "barcode", "gtin", "upc", "packCount"].map((field) => ({
       customAttributes: { [field]: null },
     })),
+    { rarityName: 7 },
+    { customAttributes: { number: 7 } },
+    { customAttributes: { cardType: "Sealed" } },
     { productName: "Bearer private" },
     { productName: "a".repeat(257) },
     { productId: 2_147_483_648 },

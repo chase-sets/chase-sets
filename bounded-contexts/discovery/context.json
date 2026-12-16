@@ -1274,7 +1274,7 @@
     "market-support": {
       "classification": "support",
       "purpose": "Provide reusable market-support assets shared by discovery-owned features and composition seams.",
-      "expectedConsumers": ["item-detail", "search"]
+      "expectedConsumers": ["google-shopping-operations", "item-detail", "search"]
     },
     "request-support": {
       "classification": "support",

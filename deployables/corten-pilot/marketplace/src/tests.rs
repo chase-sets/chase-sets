@@ -510,6 +510,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         };
         return match session {
             "seller" => actor(&["inventory.view", "inventory.manage"]),
+            // A seller who said some TCGplayer listings are graded slabs and is marking them.
+            "slab_seller" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
             "stock_dark" | "batches_dark" => actor(&["inventory.view", "inventory.manage"]),
@@ -746,6 +748,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return postage_api(action, &body);
     }
     if let Some(answer) = notification_center(session, &method, uri.path(), &headers, &body) {
+        return answer;
+    }
+    if let Some(answer) = sku_review_api(session, &method, &uri, &body) {
         return answer;
     }
     if uri.path() == "/api/channels/order-history" && method == Method::POST {
@@ -3188,6 +3193,107 @@ impl Pilot {
     }
 }
 
+/// Inventory's TCGplayer listing review (#12490): 412 listings linked, 40 waiting on the
+/// raw cards answer (`slab_seller` said some are slabs), listings that need a printing (two pages)
+/// and three it cannot stock. The awaiting list has two pages, both recorded in the seller's look
+/// `SLABS_LOOK`, which reaches the end with the second; a page skipped ahead to continues no look.
+/// An answer sent with revision 99 is stale, and "the rest are raw" from any other look is refused.
+fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
+    let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
+    let item = |sku: &str, name: &str, reason: &str, action: Value| {
+        json!({
+            "skuId": sku, "revision": 3, "reason": reason, "action": action,
+            "listing": {"productLine": "Pokemon", "setName": "Prismatic Evolutions", "productName": name, "number": "161/131", "condition": "Near Mint"},
+        })
+    };
+    let choose = |name: &str, options: &[(&str, &str)]| {
+        let options: Vec<Value> = options.iter().map(|(id, label)| json!({"optionId": id, "label": label})).collect();
+        json!({"kind": "choose-option", "dimensionId": "dim", "dimensionName": name, "options": options})
+    };
+    let printing = choose("Printing", &[("opt_holo", "Holofoil"), ("opt_reverse", "Reverse Holofoil")]);
+    if *method == Method::GET && path.is_empty() {
+        let assertion = if session == "slab_seller" { json!("some-graded") } else { Value::Null };
+        return Some(
+            Json(json!({"review": {
+                "status": "needs-you",
+                "counts": {"matched": 412, "needsYou": 2, "awaitingForm": 40, "excluded": 3, "matching": 0},
+                "form": {"assertion": assertion, "assertedAt": null, "revision": 4, "awaiting": 40},
+                "needsYou": {"items": [
+                    item("7001001", "Umbreon ex", "choose-printing", printing.clone()),
+                    item("7001002", "Espeon ex", "choose-printing", printing),
+                ], "nextCursor": "7001002"},
+            }}))
+            .into_response(),
+        );
+    }
+    if *method == Method::GET && path == "/items" {
+        let query = uri.query().unwrap_or_default();
+        let paged = query.contains("cursor=");
+        let items = if query.contains("group=awaiting-form") {
+            let form = choose("Form", &[("opt_raw", "Raw"), ("opt_graded", "Graded")]);
+            if paged {
+                vec![item("7002002", "Blastoise ex", "confirm-raw-listings", form)]
+            } else {
+                vec![item("7002001", "Charizard ex", "confirm-raw-listings", form)]
+            }
+        } else if query.contains("group=needs-you") {
+            assert!(paged, "the summary carries the first page: {query}");
+            // A printing the catalog has no dimension for: the one option is TCGplayer's own name.
+            let confirm = choose("", &[("printing:holofoil", "Holofoil")]);
+            vec![item("7001003", "Sylveon ex", "choose-printing", confirm)]
+        } else if query.contains("group=excluded") {
+            vec![
+                item("7003001", "Pikachu", "printing-not-in-catalog", json!({"kind": "ignore"})),
+                item("7003002", "Eevee", "ignored", json!({"kind": "include-again"})),
+                item("7003003", "Snorlax", "a-reason-from-later", json!({"kind": "ignore"})),
+            ]
+        } else {
+            return Some(refusal(StatusCode::BAD_REQUEST, "channel_sku_refused", ""));
+        };
+        // The held and awaiting lists have a second page; the page asks for it with the last listing's SKU.
+        let next = match (query.contains("group=excluded"), query.contains("group=awaiting-form"), paged) {
+            (true, _, false) => json!("7003003"),
+            (_, true, false) => json!("7002001"),
+            _ => Value::Null,
+        };
+        assert!(!query.contains("look="), "the API finds the seller's look itself: {query}");
+        let awaiting = query.contains("group=awaiting-form");
+        let continued = awaiting && (!paged || query.contains("cursor=7002001"));
+        let look = if continued { json!(SLABS_LOOK) } else { Value::Null };
+        // The API says the look shows every listing held, even on the first page: the page still
+        // offers "the rest are raw" only at the list's end.
+        let complete = continued;
+        return Some(Json(json!({"items": items, "nextCursor": next, "look": look, "lookComplete": complete})).into_response());
+    }
+    if *method != Method::POST {
+        return None;
+    }
+    let sent: Value = serde_json::from_str(body).unwrap();
+    assert!(sent["revision"].is_u64(), "the page sends the revision it read: {sent}");
+    if sent["revision"] == 99 {
+        return Some(refusal(StatusCode::CONFLICT, "channel_sku_refused", ""));
+    }
+    let answer = match path {
+        "/tcgplayer/form" => {
+            assert!(sent["assertion"].is_null() || sent["assertion"].is_string(), "{sent}");
+            if sent["assertion"] == "raw-except-marked" && sent["look"] != SLABS_LOOK {
+                return Some(refusal(StatusCode::CONFLICT, "channel_sku_unseen", ""));
+            }
+            json!({"kind": "saved"})
+        }
+        _ if path.ends_with("/answer") => {
+            assert!(sent["optionId"].is_string(), "{sent}");
+            json!({"kind": "answered", "state": "matched", "revision": 4})
+        }
+        _ if path.ends_with("/ignore") => {
+            assert!(sent["ignored"].is_boolean(), "{sent}");
+            json!({"kind": "saved", "ignored": sent["ignored"], "revision": 4})
+        }
+        _ => return None,
+    };
+    Some(Json(answer).into_response())
+}
+
 fn get(uri: &str, session: Option<&str>) -> Request<Body> {
     let mut req = Request::get(uri).header(header::HOST, "localhost:7791");
     if let Some(session) = session {
@@ -3261,6 +3367,187 @@ const ATTEMPT_INPUT: &str = r#"<input type="hidden" name="attempt" data-submit v
 fn drawn_attempt(html: &str) -> String {
     let at = html.find(ATTEMPT_INPUT).expect("a write form") + ATTEMPT_INPUT.len();
     html[at..].split('"').next().unwrap().to_owned()
+}
+
+const SKU_REVIEW: &str = "/account/inventory/tcgplayer-listings";
+/// The look the fake API started with the first page of the listings waiting on the raw cards answer.
+const SLABS_LOOK: &str = "5a1b0c3d-0e4f-4a6b-8c7d-9e0f1a2b3c4d";
+/// A look the fake API never issued to this reviewer, such as another manager's.
+const OTHER_LOOK: &str = "0f9e8d7c-6b5a-4c3d-9e1f-2a3b4c5d6e7f";
+
+#[tokio::test]
+async fn tcgplayer_listing_review_asks_one_raw_cards_question_and_keeps_held_listings_behind_a_link() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SKU_REVIEW, Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for text in [
+        "TCGplayer listings",
+        "Are your TCGplayer listings raw cards?",
+        "Most sellers list only raw cards on TCGplayer.",
+        "Yes, all raw cards",
+        "Some are graded slabs",
+        "Listings waiting on this answer: 40",
+        "Umbreon ex",
+        "Which printing is this listing?",
+        "Reverse Holofoil",
+        "Show listings we can&#39;t link yet (3)",
+    ] {
+        assert!(html.contains(text) || html.contains(&text.replace("&#39;", "'")), "{text}: {html}");
+    }
+    // One question for the account, never one per waiting listing, and held listings stay folded.
+    assert_eq!(html.matches("Yes, all raw cards").count(), 1);
+    assert!(!html.contains("Charizard ex") && !html.contains("Pikachu"), "{html}");
+    for code in ["choose-printing", "needs-you", "confirm-raw-listings"] {
+        assert!(!html.contains(&format!(">{code}<")), "no code is shown: {code}");
+    }
+    let (_, _, held) = pilot.send(get(&format!("{SKU_REVIEW}?show=held"), Some("seller"))).await;
+    for text in [
+        "This printing isn&#39;t in the Chase Sets catalog for this item yet.",
+        "You chose not to link this listing.",
+        "We can&#39;t link this listing yet.",
+        "Link this again",
+        "Show more",
+    ] {
+        assert!(held.contains(text) || held.contains(&text.replace("&#39;", "'")), "{text}: {held}");
+    }
+    assert!(!held.contains("a-reason-from-later"), "an unknown reason is worded, never shown raw");
+    // Held listings may be sealed product or supplies: their reasons never assume a card.
+    assert!(!held.contains("for this card"), "{held}");
+    // A reader sees the same review with nothing to press.
+    let (status, _, read) = pilot.send(get(SKU_REVIEW, Some("reader"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(read.contains("Ask an account owner to answer these.") && !read.contains("Yes, all raw cards"), "{read}");
+    let (status, _, _) = pilot.send(get(SKU_REVIEW, Some("other"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(pilot.writes().is_empty());
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_lets_a_slab_seller_mark_slabs_and_confirm_the_rest() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SKU_REVIEW, Some("slab_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for text in ["Mark your graded slabs", "Charizard ex", "Graded", "Look through every page of this list"] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(!html.contains("Are your TCGplayer listings raw cards?"), "{html}");
+    assert!(!html.contains("Waiting on your answer about raw cards."), "the slab list does not repeat the question: {html}");
+    // A page with more after it never offers "the rest are raw", even when the API says the look is complete.
+    assert!(!html.contains(r#"value="raw-except-marked""#), "{html}");
+    assert!(!html.contains("Start from the first page"), "the first page needs no way back to itself: {html}");
+    assert!(html.contains("slabs=7002001"), "the slab list turns its own page: {html}");
+    let last = format!("{SKU_REVIEW}?slabs=7002001");
+    let (status, _, html) = pilot.send(get(&last, Some("slab_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Blastoise ex") && !html.contains("Charizard ex"), "{html}");
+    assert!(html.contains(r#"value="raw-except-marked""#) && html.contains("The rest are raw cards"), "{html}");
+    assert!(html.contains(&format!(r#"name="look" value="{SLABS_LOOK}""#)), "the answer names the API's look: {html}");
+    // A page skipped ahead to (or another reviewer's link) continues no look: start again from the top.
+    let (_, _, skipped) = pilot.send(get(&format!("{SKU_REVIEW}?slabs=7002009"), Some("slab_seller"))).await;
+    assert!(!skipped.contains(r#"value="raw-except-marked""#) && skipped.contains("Start from the first page"), "{skipped}");
+    // An address naming a look, well formed or not, names nothing: the page is read as usual and
+    // never carries it.
+    for named in [OTHER_LOOK, "not-a-look"] {
+        let (status, _, theirs) = pilot.send(get(&format!("{SKU_REVIEW}?slabs=7002001&look={named}"), Some("slab_seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{theirs}");
+        assert!(theirs.contains("Blastoise ex") && !theirs.contains(named), "{theirs}");
+    }
+    // Reading a page records it in the seller's look, so no link to the review is prefetched on hover.
+    for page in [&html, &skipped] {
+        let links: Vec<&str> = page
+            .split("<a ")
+            .skip(1)
+            .map(|a| a.split('>').next().unwrap())
+            .filter(|tag| tag.contains("tcgplayer-listings"))
+            .collect();
+        assert!(!links.is_empty(), "{page}");
+        for tag in links {
+            assert!(tag.contains("data-no-prefetch"), "{tag}");
+        }
+    }
+    // The held disclosure opens while marking, and each list keeps its own page.
+    let both = format!("{SKU_REVIEW}?show=held&held=7003003&slabs=7002001");
+    let (_, _, held) = pilot.send(get(&both, Some("slab_seller"))).await;
+    for text in ["Mark your graded slabs", "Blastoise ex", "Listings we can"] {
+        assert!(held.contains(text), "{text}: {held}");
+    }
+    // The confirmation names the seller's look; a new form answer starts every list again.
+    let body = format!("intent=form&assertion=raw-except-marked&revision=4&slabs=7002001&look={SLABS_LOOK}");
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "slab_seller", &body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Saved.") && page.contains("Charizard ex"), "{page}");
+    // Another look is refused as unseen, and the page says what to do, not that something changed.
+    let stale = format!("intent=form&assertion=raw-except-marked&revision=4&look={OTHER_LOOK}");
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "slab_seller", &stale, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("page through this list to its last page") && !page.contains("check the list again"), "{page}");
+    let sent: Vec<Value> = pilot.writes().iter().map(|c| serde_json::from_str(&c.body).unwrap()).collect();
+    assert_eq!(
+        sent,
+        vec![
+            json!({"assertion": "raw-except-marked", "revision": 4, "look": SLABS_LOOK}),
+            json!({"assertion": "raw-except-marked", "revision": 4, "look": OTHER_LOOK}),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_turns_needs_you_pages_and_words_a_printing_confirmation() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(SKU_REVIEW, Some("seller"))).await;
+    assert!(html.contains("needs=7001002") && html.contains("Linked"), "{html}");
+    assert!(!html.contains(">Stocked<"), "nothing says stocked before it is: {html}");
+    let (status, _, html) = pilot.send(get(&format!("{SKU_REVIEW}?needs=7001002"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // The page Needs you turned to, worded from its reason: no Catalog dimension name is needed.
+    for text in ["Sylveon ex", "Which printing is this listing?", "Holofoil", r#"value="printing:holofoil""#] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(!html.contains("Umbreon ex"), "{html}");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_answers_send_the_read_revision_and_draw_the_review_again() {
+    let pilot = Pilot::new().await;
+    for script in [false, true] {
+        let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", "intent=form&assertion=all-raw&revision=4", script)).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("Saved."), "{page}");
+    }
+    let (status, _, page) =
+        pilot.send(post(SKU_REVIEW, "seller", "intent=answer&sku=7001001&option=opt_holo&revision=3&show=held", false)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Saved.") && page.contains("Link this again"), "the open list stays open: {page}");
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", "intent=ignore&sku=7001002&revision=99", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("This changed since you opened the page."), "{page}");
+    let sent: Vec<(String, Value)> =
+        pilot.writes().iter().map(|c| (c.path.clone(), serde_json::from_str(&c.body).unwrap())).collect();
+    assert_eq!(
+        sent,
+        vec![
+            (
+                "/api/inventory/channel-skus/tcgplayer/form".to_owned(),
+                json!({"assertion": "all-raw", "revision": 4, "look": null})
+            ),
+            (
+                "/api/inventory/channel-skus/tcgplayer/form".to_owned(),
+                json!({"assertion": "all-raw", "revision": 4, "look": null})
+            ),
+            ("/api/inventory/channel-skus/tcgplayer/7001001/answer".to_owned(), json!({"optionId": "opt_holo", "revision": 3})),
+            ("/api/inventory/channel-skus/tcgplayer/7001002/ignore".to_owned(), json!({"ignored": true, "revision": 99})),
+        ]
+    );
+    // A form the page never draws is refused here and sends nothing.
+    for body in ["intent=form&assertion=maybe&revision=4", "intent=answer&sku=12a&option=x&revision=3", "intent=drop&revision=1"]
+    {
+        let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(page.contains("We couldn&#39;t save that answer.") || page.contains("We couldn't save that answer."), "{page}");
+    }
+    assert_eq!(pilot.writes().len(), 4);
+    let (status, _, _) = pilot.send(post(SKU_REVIEW, "reader", "intent=form&assertion=all-raw&revision=4", false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
