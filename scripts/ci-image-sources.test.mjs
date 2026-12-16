@@ -1180,7 +1180,7 @@ describe("required-CI image guard", () => {
     }
     for (const id of ["deploy-staging", "deploy-production"]) {
       const image = jobs[id].steps.find((step) => step.id === "image");
-      expect(image.run).toContain("docker buildx imagetools inspect");
+      expect(image.run.match(/docker buildx imagetools inspect/g), id).toHaveLength(1);
       expect(image.run).toContain("--format '{{.Manifest.Digest}}'");
     }
   });

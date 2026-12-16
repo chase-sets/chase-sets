@@ -2214,6 +2214,37 @@ describe("Platform Deploy staging recovery", () => {
     expect(push.calls).toBe("");
   });
 
+  it.each([
+    ["deploy-staging", "Verify immutable active release image"],
+    ["deploy-production", "Verify promoted platform runtime image"],
+  ])("pins %s to one successful registry read matching the staged digest", (job, name) => {
+    const image = "registry.digitalocean.com/synthetic/platform:release";
+    const stubs = [
+      'doctl() { case "$1 $2" in "registry get") echo synthetic;; "registry login") :;; *) return 90;; esac; }',
+      'docker() { echo "$*" >> calls; printf "%s" "$ACTUAL_DIGEST"; return "$INSPECT_STATUS"; }',
+    ].join("\n");
+    const run = (actual, status) =>
+      runRecoveryStep(job, name, stubs, {
+        GITHUB_ENV: "env",
+        ACTIVE_RELEASE_IMAGE: image,
+        ACTIVE_RELEASE_IMAGE_DIGEST: digests[0],
+        PLATFORM_IMAGE_REPOSITORY: "platform",
+        TF_VAR_platform_image_tag: "release",
+        TF_VAR_platform_image_digest: digests[0],
+        STAGING_RECOVERY_ONLY: "false",
+        ACTUAL_DIGEST: actual,
+        INSPECT_STATUS: String(status),
+      });
+    const matched = run(digests[0], 0);
+    expect(matched.status).toBe(0);
+    expect(matched.calls).toBe(`buildx imagetools inspect ${image} --format {{.Manifest.Digest}}\n`);
+    expect(matched.output).toBe(`image=${image}\ndigest=${digests[0]}\n`);
+    for (const refused of [run("", 0), run(digests[1], 0), run(digests[0], 1)]) {
+      expect(refused.status).toBe(1);
+      expect(refused.output).toBe("");
+    }
+  });
+
   it("checks actual platform and pilot references before allowing any staging mutation", () => {
     const prefix = "registry.digitalocean.com/chase-sets/chase-sets-corten";
     const env = {

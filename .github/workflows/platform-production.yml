@@ -1924,12 +1924,11 @@ jobs:
         run: |
           set -euo pipefail
           doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
-          if ! docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" >/dev/null; then
-            echo "Active release image ${ACTIVE_RELEASE_IMAGE} no longer exists." >&2
+          if ! observed_digest="$(docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" --format '{{.Manifest.Digest}}')"; then
+            echo "Could not inspect active release image ${ACTIVE_RELEASE_IMAGE}." >&2
             exit 1
           fi
-          observed_digest="$(docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" --format '{{.Manifest.Digest}}')"
-          if [ "$observed_digest" != "$ACTIVE_RELEASE_IMAGE_DIGEST" ]; then
+          if [ -z "$observed_digest" ] || [ "$observed_digest" != "$ACTIVE_RELEASE_IMAGE_DIGEST" ]; then
             echo "Active release image digest changed from ${ACTIVE_RELEASE_IMAGE_DIGEST} to ${observed_digest}." >&2
             exit 1
           fi
@@ -4110,12 +4109,10 @@ jobs:
           fi
 
           image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${TF_VAR_platform_image_tag}"
-          if ! docker buildx imagetools inspect "$image" >/tmp/promoted-image.txt; then
-            echo "Promoted image ${image} was not found. Run a successful staging deployment for ${TF_VAR_platform_image_tag} first." >&2
+          if ! digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"; then
+            echo "Could not inspect promoted image ${image}." >&2
             exit 1
           fi
-
-          digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
           if [ "$digest" != "$expected_digest" ]; then
             echo "Promoted image digest ${digest} did not match staging verified digest ${expected_digest}." >&2
             exit 1
