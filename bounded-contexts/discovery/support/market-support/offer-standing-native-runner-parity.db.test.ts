@@ -358,10 +358,17 @@ it.skipIf(!config)(
         await pools.admin.query("SELECT pg_notify('realtime_projection_patch', $1)", [
           JSON.stringify({ drainSentinel: id }),
         ]);
-        await Promise.race([
-          seen,
-          new Promise((_, reject) => setTimeout(() => reject(new Error(`wake drain ${id} timed out`)), 30_000)),
-        ]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            seen,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error(`wake drain ${id} timed out`)), 30_000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
         pending = undefined;
         return [...new Set(wakes.splice(0))].sort();
       };
