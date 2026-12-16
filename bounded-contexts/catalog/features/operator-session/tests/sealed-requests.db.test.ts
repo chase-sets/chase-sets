@@ -236,7 +236,7 @@ describeDb("durable Scope Sync sealed requests", () => {
     const h = await harness();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const responseShape = [
-      { stage: "search", path: "results.*.results.*.customAttributes.number", issue: "invalid_type", received: "null" },
+      { stage: "search", path: "results[].results[].customAttributes.number", issue: "invalid_type", received: "null" },
     ];
     const failure = JSON.stringify({
       kind: "failure",

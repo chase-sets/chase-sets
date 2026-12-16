@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { parseTcgplayerSealedProductObservationPost, sealedRequestMaxProducts } from "./contract";
 import {
+  isSealedShapePath,
   sealedShapeIssueCodes,
   sealedShapeKinds,
   sealedShapeLimits,
-  sealedShapePathPattern,
   sealedShapeStages,
 } from "./response-shape";
 
@@ -47,12 +47,14 @@ const failure = z
       .nullable(),
     responseShape: z
       .array(
-        z.strictObject({
-          stage: z.enum(sealedShapeStages),
-          path: z.string().max(sealedShapeLimits.maxPathLength).regex(sealedShapePathPattern),
-          issue: z.enum(sealedShapeIssueCodes),
-          received: z.enum(sealedShapeKinds),
-        }),
+        z
+          .strictObject({
+            stage: z.enum(sealedShapeStages),
+            path: z.string(),
+            issue: z.enum(sealedShapeIssueCodes),
+            received: z.enum(sealedShapeKinds),
+          })
+          .refine(({ stage, path }) => isSealedShapePath(stage, path)),
       )
       .min(1)
       .max(sealedShapeLimits.maxIssues)

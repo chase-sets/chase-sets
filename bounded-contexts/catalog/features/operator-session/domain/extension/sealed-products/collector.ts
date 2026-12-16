@@ -70,6 +70,8 @@ const search = z.object({
     )
     .length(1),
 });
+// Exported so tests can bind the shape path allowlist to this schema.
+export { search as sealedSearchResponse };
 export const sealedCollectionLimits = {
   maxPages: 500,
   maxProducts: sealedRequestMaxProducts,

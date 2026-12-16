@@ -1,5 +1,16 @@
 import { expect, it, vi } from "vitest";
-import { collectSealedProducts, type SealedFetch } from "../../../domain/extension/sealed-products/collector";
+import { z } from "zod";
+import {
+  collectSealedProducts,
+  sealedSearchResponse,
+  type SealedFetch,
+} from "../../../domain/extension/sealed-products/collector";
+import { sealedDetailResponse } from "../../../domain/extension/sealed-products/reducer";
+import {
+  describeSealedShape,
+  sealedShapePaths,
+  sealedShapeUnlistedPath,
+} from "../../../domain/extension/sealed-products/response-shape";
 import { createSealedObservationDispatcher } from "../../../domain/extension/sealed-products/request";
 import { parseSealedAnswer } from "../../../domain/extension/sealed-products/answer-contract";
 import { detail, page, response, selection } from "./fixture";
@@ -33,9 +44,9 @@ it("describes a rejected search page by schema path and JSON kind only", async (
   expect(details).toEqual([]);
   expect(receipt.requests.at(-1)?.code).toBe("invalid-response");
   expect(receipt.shape).toEqual([
-    { stage: "search", path: "results.*.results.*.customAttributes.number", issue: "invalid_type", received: "null" },
-    { stage: "search", path: "results.*.results.*.customAttributes.cardType", issue: "invalid_type", received: "null" },
-    { stage: "search", path: "results.*.results.*.rarityName", issue: "invalid_type", received: "null" },
+    { stage: "search", path: "results[].results[].customAttributes.number", issue: "invalid_type", received: "null" },
+    { stage: "search", path: "results[].results[].customAttributes.cardType", issue: "invalid_type", received: "null" },
+    { stage: "search", path: "results[].results[].rarityName", issue: "invalid_type", received: "null" },
   ]);
   expect(JSON.stringify(receipt)).not.toContain(secret);
 });
@@ -67,9 +78,9 @@ it("uploads the search shape with the unqualified failure and Catalog accepts it
     code: "provider-response-unqualified",
     endpointCode: "invalid-response",
     responseShape: [
-      { stage: "search", path: "results.*.results.*.customAttributes.number", received: "null" },
-      { stage: "search", path: "results.*.results.*.customAttributes.cardType", received: "null" },
-      { stage: "search", path: "results.*.results.*.rarityName", received: "null" },
+      { stage: "search", path: "results[].results[].customAttributes.number", received: "null" },
+      { stage: "search", path: "results[].results[].customAttributes.cardType", received: "null" },
+      { stage: "search", path: "results[].results[].rarityName", received: "null" },
     ],
   });
 });
@@ -113,23 +124,140 @@ it.each([
   ],
   [
     "an open issue code",
-    { responseShape: [{ stage: "search", path: "rarityName", issue: "anything", received: "null" }] },
+    {
+      responseShape: [{ stage: "search", path: "results[].results[].rarityName", issue: "anything", received: "null" }],
+    },
   ],
   [
     "an extra field",
-    { responseShape: [{ stage: "search", path: "rarityName", issue: "custom", received: "null", value: "x" }] },
+    {
+      responseShape: [
+        { stage: "search", path: "results[].results[].rarityName", issue: "custom", received: "null", value: "x" },
+      ],
+    },
   ],
   [
     "nine issues",
-    { responseShape: Array(9).fill({ stage: "search", path: "rarityName", issue: "custom", received: "null" }) },
+    {
+      responseShape: Array(9).fill({
+        stage: "search",
+        path: "results[].results[].rarityName",
+        issue: "custom",
+        received: "null",
+      }),
+    },
   ],
 ])("Catalog refuses a failure answer with %s", (_name, change) => {
   const base = {
     kind: "failure",
     code: "provider-response-unqualified",
     endpointCode: "invalid-response",
-    responseShape: [{ stage: "search", path: "rarityName", issue: "invalid_type", received: "null" }],
+    responseShape: [
+      { stage: "search", path: "results[].results[].rarityName", issue: "invalid_type", received: "null" },
+    ],
   };
   expect(parseSealedAnswer(base, null)).not.toBeNull();
   expect(parseSealedAnswer({ ...base, ...change }, null)).toBeNull();
+});
+
+// Every path a schema can report, in the allowlist's notation.
+function schemaPaths(schema: z.ZodType, path = ""): string[] {
+  const here = path || "$";
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+    return schemaPaths(schema.unwrap() as z.ZodType, path);
+  if (schema instanceof z.ZodArray) return [here, ...schemaPaths(schema.element as z.ZodType, `${path}[]`)];
+  if (schema instanceof z.ZodObject)
+    return [
+      here,
+      ...Object.entries(schema.shape).flatMap(([key, child]) =>
+        schemaPaths(child as z.ZodType, path ? `${path}.${key}` : key),
+      ),
+    ];
+  return [here];
+}
+
+it.each([
+  ["search", sealedSearchResponse],
+  ["detail", sealedDetailResponse],
+] as const)("lists exactly the %s schema's paths", (stage, schema) => {
+  expect([...sealedShapePaths[stage]].sort()).toEqual([...new Set(schemaPaths(schema))].sort());
+});
+
+// Keys a provider (or a looser schema) could choose; none may be recorded as text.
+const chosenKeys: [string, PropertyKey[]][] = [
+  ["a numeric key", ["results", "87654321"]],
+  ["a SKU-like key", ["SKU12345"]],
+  ["an account-like key", ["seller", "SyntheticAccount999"]],
+  ["a price split across keys", ["price", "19", "99"]],
+  ["a fractional index", ["price", 19.99]],
+  ["a 160-letter token", ["A".repeat(160)]],
+];
+
+it.each(chosenKeys)("collapses %s to the unlisted marker", (_name, path) => {
+  const error = new z.ZodError([{ code: "custom", path, message: "synthetic", input: undefined }]);
+  for (const stage of ["search", "detail"] as const)
+    expect(describeSealedShape(stage, {}, error)).toEqual([
+      { stage, path: sealedShapeUnlistedPath, issue: "custom", received: "missing" },
+    ]);
+});
+
+it("never records record keys a looser schema would report", () => {
+  const loose = z.object({ results: z.record(z.string(), z.object({ sku: z.string() })) });
+  const body = { results: { "87654321": { sku: 1 }, SKU12345: { sku: 2 } } };
+  const parsed = loose.safeParse(body);
+  expect(parsed.success).toBe(false);
+  const shape = describeSealedShape("search", body, parsed.error!);
+  expect(shape).toEqual([
+    { stage: "search", path: sealedShapeUnlistedPath, issue: "invalid_type", received: "number" },
+  ]);
+  expect(JSON.stringify(shape)).not.toMatch(/87654321|SKU12345/);
+});
+
+const failureWith = (entry: Record<string, unknown>) => ({
+  kind: "failure",
+  code: "provider-response-unqualified",
+  endpointCode: "invalid-response",
+  responseShape: [
+    { stage: "search", path: "results[].results[].rarityName", issue: "invalid_type", received: "null", ...entry },
+  ],
+});
+
+it.each(chosenKeys.map(([name, path]) => [name, path.map(String).join(".")] as const))(
+  "Catalog refuses %s as a recorded path",
+  (_name, path) => {
+    expect(parseSealedAnswer(failureWith({ path }), null)).toBeNull();
+    expect(parseSealedAnswer(failureWith({ stage: "detail", path }), null)).toBeNull();
+  },
+);
+
+it("Catalog accepts the unlisted marker and listed paths only for their own stage", () => {
+  expect(parseSealedAnswer(failureWith({ path: sealedShapeUnlistedPath }), null)).not.toBeNull();
+  expect(parseSealedAnswer(failureWith({ stage: "detail", path: "skus[].sku" }), null)).not.toBeNull();
+  expect(parseSealedAnswer(failureWith({ stage: "search", path: "skus[].sku" }), null)).toBeNull();
+  expect(parseSealedAnswer(failureWith({ stage: "detail", path: "results[].resultId" }), null)).toBeNull();
+});
+
+it.each([
+  ["an unknown stage", { stage: "settle", path: sealedShapeUnlistedPath }],
+  ["an unknown received kind", { received: "Time Spiral" }],
+  ["a bigint received kind", { received: "bigint" }],
+])("Catalog refuses %s", (_name, entry) => {
+  expect(parseSealedAnswer(failureWith(entry), null)).toBeNull();
+});
+
+it("drops the shape when the request stops being current during a malformed response", async () => {
+  const send = upload();
+  let live = true;
+  await createSealedObservationDispatcher(async () => {
+    live = false;
+    return response(nullablePage());
+  })(offer(), send, () => live);
+  expect(send).toHaveBeenCalledOnce();
+  const answer = JSON.parse(send.mock.calls[0]![0]);
+  expect(answer).toEqual({
+    kind: "failure",
+    code: "provider-collection-incomplete",
+    endpointCode: "invalid-response",
+  });
+  expect(parseSealedAnswer(answer, null)).not.toBeNull();
 });

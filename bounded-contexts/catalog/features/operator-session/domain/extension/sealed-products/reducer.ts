@@ -44,6 +44,8 @@ const providerDetail = z.object({
     .min(1)
     .max(limits.maxSkus),
 });
+// Exported so tests can bind the shape path allowlist to this schema.
+export { providerDetail as sealedDetailResponse };
 export function reduceSealedProducts(
   details: unknown[],
   selection: SealedSelection,
