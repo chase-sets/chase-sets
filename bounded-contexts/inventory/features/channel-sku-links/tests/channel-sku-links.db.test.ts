@@ -9,9 +9,16 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import { module as inventoryModule } from "../../..";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import { buildInventoryCatalogItemProjectionHandlers } from "../../inventory-items/integrations/catalog/projection";
 import { createInventoryCatalogItemRuntime } from "../../inventory-items/integrations/catalog/runtime";
 import { fenceChannelSkuImportGate } from "../api/import-gate";
 import { channelSkuEvidenceDigest, createInventoryChannelSkuLinkRuntime, type ChannelSkuListing } from "../api/runtime";
+import {
+  channelSkuPrintingConfirmationDimensionId,
+  channelSkuPrintingConfirmationOptionId,
+} from "../domain/resolution";
 
 // phantom-SQL rule: exercised against a real Postgres sandbox, never mocked.
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -527,8 +534,9 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
 
     beforeEach(async () => {
       await pools.inventory.query(
-        `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema)
-         VALUES ('cat_card', 'en', 'Umbreon ex', 'active', $1::jsonb)`,
+        // A Standard Set card: its Card Variant proves the Normal printing these SKUs report.
+        `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema, card_variant)
+         VALUES ('cat_card', 'en', 'Umbreon ex', 'active', $1::jsonb, 'Standard Set')`,
         [JSON.stringify(cardSchema)],
       );
       await pools.inventory.query(
@@ -582,6 +590,116 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       );
       return result.rows[0]!;
     }
+
+    /** Enriches every due SKU of the card with the facts `listAndEnrich` reports. */
+    async function enrichDue(service: ReturnType<typeof links>) {
+      const work = await claimAll();
+      const conditions: Readonly<Record<string, string>> = {
+        "7002001": "Near Mint",
+        "7002002": "Near Mint",
+        "7002003": "Lightly Played",
+      };
+      const results = work.map((entry) => ({
+        skuId: entry.skuId,
+        evidenceDigest: entry.evidenceDigest,
+        claim: entry.claim,
+        outcome: {
+          kind: "observed" as const,
+          facts: facts(entry.skuId, { productId: "630003", printing: "Normal", condition: conditions[entry.skuId]! }),
+        },
+      }));
+      return { results, counts: await service.recordEnrichment({ accountId: "acc_seller", results }) };
+    }
+
+    /** Catalog sets (or, with null, clears) the card's variant, through Inventory's mirror projection. */
+    async function setCardVariant(value: string | null) {
+      const handlers = buildInventoryCatalogItemProjectionHandlers(pools.inventory);
+      const type = value === null ? "catalog.catalog-item.field-value-cleared" : "catalog.catalog-item.field-value-set";
+      const fieldId = catalogSeedIds.fields.cardVariant;
+      clock += 1_000;
+      await handlers[type]!(
+        buildTransportEvent(type, value === null ? { fieldId } : { fieldId, value }, {
+          id: `evt_variant_${clock}`,
+          streamId: "catalog.item-cat_card",
+          tenantId: "tnt_1",
+          audit: { performedByUserId: "usr_1", forAccountId: "acc_1" },
+          timing: { occurredAt: now(), recordedAt: now() },
+        }),
+      );
+    }
+
+    it("reopens the card's links and drops their raw Products when Catalog changes its variant", async () => {
+      const service = links();
+      await listAndEnrich(service);
+      expect(await linkRow("7002001")).toMatchObject({
+        state: "needs-you",
+        reason: "confirm-raw-listings",
+        raw_candidate: expect.objectContaining({ productId: expect.stringContaining("opt_raw") }),
+      });
+      const before = Number((await linkRow("7002001")).claim_generation);
+
+      // Catalog now says this is the foil card: the raw Products computed for its Normal SKUs are stale.
+      await setCardVariant("Standard Set Foil");
+      for (const skuId of skus) {
+        expect(await linkRow(skuId)).toMatchObject({
+          state: "matching",
+          reason: null,
+          product_id: null,
+          raw_candidate: null,
+          form_evidence: null,
+        });
+      }
+      expect(Number((await linkRow("7002001")).claim_generation)).toBe(before + 1);
+      // Confirming raw listings now promotes nothing, and nothing reaches managed supply.
+      expect(
+        await service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "all-raw",
+          revision: 1,
+        }),
+      ).toEqual({ kind: "saved", revision: 2, moved: 0 });
+      expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
+      // Enriched again against the foil variant, the Normal SKUs are held out.
+      expect((await enrichDue(service)).counts).toMatchObject({ matched: 0, excluded: 3 });
+
+      // An unchanged variant reopens nothing; Catalog correcting it back matches them again.
+      await setCardVariant("Standard Set Foil");
+      expect(await claimAll()).toEqual([]);
+      await setCardVariant("Standard Set");
+      expect((await enrichDue(service)).counts).toMatchObject({ matched: 3, excluded: 0 });
+      expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toHaveLength(3);
+    });
+
+    it("reopens matched links when Catalog clears the card's variant, so an earlier answer cannot land", async () => {
+      const service = links();
+      expect(
+        await service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "all-raw",
+          revision: 0,
+        }),
+      ).toMatchObject({ kind: "saved" });
+      await service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: skus.map((skuId) => ({ skuId, listing: listing(`Card ${skuId}`) })),
+      });
+      const first = await enrichDue(service);
+      expect(first.counts).toMatchObject({ matched: 3 });
+
+      await setCardVariant(null);
+      expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
+      // The earlier claim's result, replayed, is stale against the reopened links.
+      expect(await service.recordEnrichment({ accountId: "acc_seller", results: first.results })).toMatchObject({
+        matched: 0,
+        stale: 3,
+      });
+      // With no variant nothing proves the Normal printing: each SKU asks the seller instead.
+      expect((await enrichDue(service)).counts).toMatchObject({ matched: 0, needsYou: 3 });
+      expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
+    });
 
     it("holds every SKU on one question until the seller says their listings are raw cards", async () => {
       const service = links();
@@ -1102,5 +1220,155 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       expect(gated()).toBe(false);
     });
     expect(await gating!).toMatchObject({ kind: "linked", productId: expect.stringContaining("opt_holo") });
+  });
+
+  it("proves the printing of a card without a printing dimension from its mirrored Card Variant", async () => {
+    const conditionOnly = {
+      canonicalDimensionOrder: [schema.canonicalDimensionOrder[0]!],
+      dimensions: [schema.dimensions[0]!],
+    };
+    for (const [itemId, productId] of [
+      ["cat_pikachu_foil", "620001"],
+      ["cat_pikachu_plain", "620002"],
+    ] as const) {
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema)
+         VALUES ($1, 'en', 'Pikachu ex', 'active', $2::jsonb)`,
+        [itemId, JSON.stringify(conditionOnly)],
+      );
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+         VALUES ('tcgplayer', $1, $2)`,
+        [`product:${productId}`, itemId],
+      );
+    }
+    // Catalog's own field fact, through Inventory's mirror projection.
+    const handlers = buildInventoryCatalogItemProjectionHandlers(pools.inventory);
+    await handlers["catalog.catalog-item.field-value-set"]!(
+      buildTransportEvent(
+        "catalog.catalog-item.field-value-set",
+        { fieldId: catalogSeedIds.fields.cardVariant, value: "Standard Set Foil" },
+        {
+          id: "evt_variant",
+          streamId: "catalog.item-cat_pikachu_foil",
+          tenantId: "tnt_1",
+          audit: { performedByUserId: "usr_1", forAccountId: "acc_1" },
+          timing: { occurredAt: now(), recordedAt: now() },
+        },
+      ),
+    );
+
+    const service = links();
+    const skus = [
+      { skuId: "7003001", productId: "620001", printing: "Holofoil" },
+      { skuId: "7003002", productId: "620001", printing: "Normal" },
+      { skuId: "7003003", productId: "620002", printing: "Holofoil" },
+      { skuId: "7003004", productId: "620002", printing: "Normal" },
+    ];
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: skus.map(({ skuId }) => ({ skuId, listing: listing("Pikachu ex") })),
+    });
+    const work = await claimAll();
+    expect(
+      await service.recordEnrichment({
+        accountId: "acc_seller",
+        results: work.map((entry) => {
+          const sku = skus.find((candidate) => candidate.skuId === entry.skuId)!;
+          return {
+            skuId: entry.skuId,
+            evidenceDigest: entry.evidenceDigest,
+            claim: entry.claim,
+            outcome: {
+              kind: "observed",
+              facts: facts(entry.skuId, { productId: sku.productId, printing: sku.printing }),
+            },
+          };
+        }),
+      }),
+    ).toMatchObject({ matched: 1, needsYou: 2, excluded: 1 });
+    // The foil card takes only its Holofoil SKU. Nothing proves the printing of the card with no
+    // variant, so neither of its SKUs is stocked as Normal: the seller confirms each listing's own.
+    const matchedSkus = async () =>
+      (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus.map((sku) => sku.skuId) }))
+        .map((match) => [match.skuId, match.catalogItemId])
+        .sort(([left], [right]) => left!.localeCompare(right!));
+    expect(await matchedSkus()).toEqual([["7003001", "cat_pikachu_foil"]]);
+    const asked = await service.readReviewItems({ accountId: "acc_seller", group: "needs-you" });
+    expect(asked.items.map((item) => [item.skuId, item.reason, item.action])).toEqual([
+      [
+        "7003003",
+        "choose-printing",
+        {
+          kind: "choose-option",
+          dimensionId: channelSkuPrintingConfirmationDimensionId,
+          dimensionName: "",
+          options: [{ optionId: channelSkuPrintingConfirmationOptionId("Holofoil"), label: "Holofoil" }],
+        },
+      ],
+      [
+        "7003004",
+        "choose-printing",
+        {
+          kind: "choose-option",
+          dimensionId: channelSkuPrintingConfirmationDimensionId,
+          dimensionName: "",
+          options: [{ optionId: channelSkuPrintingConfirmationOptionId("Normal"), label: "Normal" }],
+        },
+      ],
+    ]);
+    const normal = asked.items[1]!;
+    // Only the listing's own printing confirms it.
+    expect(
+      await service.answer({
+        accountId: "acc_seller",
+        skuId: normal.skuId,
+        revision: normal.revision,
+        optionId: channelSkuPrintingConfirmationOptionId("Holofoil"),
+      }),
+    ).toEqual({ kind: "refused", reason: "option-not-allowed" });
+    expect(
+      await service.answer({
+        accountId: "acc_seller",
+        skuId: normal.skuId,
+        revision: normal.revision,
+        optionId: channelSkuPrintingConfirmationOptionId("Normal"),
+      }),
+    ).toMatchObject({ kind: "answered", state: "matched" });
+    expect(await matchedSkus()).toEqual([
+      ["7003001", "cat_pikachu_foil"],
+      ["7003004", "cat_pikachu_plain"],
+    ]);
+  });
+
+  it("holds out a listing whose card number is not the Catalog card's", async () => {
+    await pools.inventory.query(
+      `UPDATE inventory_catalog_items SET card_number = '168/131' WHERE catalog_item_id = 'cat_eevee'`,
+    );
+    const service = links();
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      // The listing's number is 167/131.
+      listings: [{ skuId: "7001001", listing: listing("Eevee ex") }],
+    });
+    const [work] = await claimAll();
+    expect(
+      await service.recordEnrichment({
+        accountId: "acc_seller",
+        results: [
+          {
+            skuId: "7001001",
+            evidenceDigest: work!.evidenceDigest,
+            claim: work!.claim,
+            outcome: { kind: "observed", facts: facts("7001001") },
+          },
+        ],
+      }),
+    ).toMatchObject({ matched: 0, excluded: 1 });
+    expect((await service.readReviewItems({ accountId: "acc_seller", group: "excluded" })).items).toMatchObject([
+      { skuId: "7001001", reason: "catalog-reference-conflict" },
+    ]);
   });
 });

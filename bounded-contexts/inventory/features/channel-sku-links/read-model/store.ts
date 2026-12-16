@@ -273,7 +273,13 @@ export type ChannelSkuLinkWrite =
       selectedOptions: readonly InventorySelectedOptionEntry[];
       rawCandidate: ChannelSkuRawCandidate | null;
     }>
-  | Readonly<{ state: "excluded"; facts: TcgplayerSkuFacts | null; reason: string }>;
+  | Readonly<{
+      state: "excluded";
+      facts: TcgplayerSkuFacts | null;
+      reason: string;
+      /** The Catalog Item the facts were checked against, when there was one. */
+      catalogItemId?: string | null;
+    }>;
 
 /**
  * Writes a resolution only over the exact revision it was computed from, so a concurrent changed
@@ -312,7 +318,7 @@ export async function writeChannelSkuResolution(
       write.state,
       write.state === "matched" ? null : write.reason,
       write.facts === null ? null : JSON.stringify(write.facts),
-      write.state === "excluded" ? null : write.catalogItemId,
+      write.state === "excluded" ? (write.catalogItemId ?? null) : write.catalogItemId,
       write.state === "needs-you" ? write.dimensionId : null,
       JSON.stringify(write.state === "excluded" ? [] : write.selectedOptions),
       write.state === "matched" ? write.productId : null,
@@ -422,20 +428,41 @@ export async function holdsGradedChannelSkuUnit(
   return result.rows[0]?.held === true;
 }
 
+/** The Catalog Item evidence a resolution was computed from, beyond its product schema. */
+export type ChannelSkuCatalogEvidence = Readonly<{
+  catalogItemId: string;
+  cardVariant: string | null;
+  cardNumber: string | null;
+}>;
+
 /**
  * Writes a resolution that was computed against the given form statement, holding that statement
  * so it cannot change until the write commits. A statement changed since the resolution was
  * computed refuses the write; the caller resolves again. A raw match on the statement is
  * rechecked on the same client while the statement is held: graded stock that arrived after the
- * caller read it refuses the write too, and the caller resolves again with it.
+ * caller read it refuses the write too, and the caller resolves again with it. The Catalog Item's
+ * card evidence is held the same way (statement first, then the item): Catalog changing it since
+ * the caller read it refuses the write, and a change that commits after this write reopens the link.
  */
 export async function writeChannelSkuResolutionUnderAssertion(
   pool: PgTransactionalPool,
-  input: Parameters<typeof writeChannelSkuResolution>[1] & Readonly<{ assertionRevision: number }>,
-): Promise<"written" | "stale" | "assertion-changed" | "graded-stock-changed"> {
+  input: Parameters<typeof writeChannelSkuResolution>[1] &
+    Readonly<{ assertionRevision: number; catalogEvidence?: ChannelSkuCatalogEvidence | null }>,
+): Promise<"written" | "stale" | "assertion-changed" | "graded-stock-changed" | "catalog-changed"> {
   return withPgTransaction(pool, async (db) => {
     const current = await lockChannelSkuFormAssertion(db, input.accountId, "share", input.now);
     if (!sameAssertion(current, input.assertionRevision)) return "assertion-changed";
+    if (input.catalogEvidence) {
+      const evidence = input.catalogEvidence;
+      const item = await db.query<{ card_variant: string | null; card_number: string | null }>(
+        `SELECT card_variant, card_number FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE`,
+        [evidence.catalogItemId],
+      );
+      const row = item.rows[0];
+      if (!row || row.card_variant !== evidence.cardVariant || row.card_number !== evidence.cardNumber) {
+        return "catalog-changed";
+      }
+    }
     const { write } = input;
     if (
       write.state === "matched" &&
@@ -569,6 +596,44 @@ export async function setChannelSkuFormAssertion(
     );
     return { kind: "saved", revision, moved: reopened.rowCount ?? 0 } as const;
   });
+}
+
+/**
+ * Catalog changed a Catalog Item's card evidence (its Card Variant or card number): every link the
+ * item decided, matched, waiting on the seller or held out, goes back to matching under its SKU's fence, with
+ * a fresh claim generation and none of the results or answers derived from the earlier evidence, so
+ * no stale raw candidate can be promoted and no in-flight answer can land. The seller's explicit
+ * ignore and slab mark are kept. One statement locks the fences in SKU order per account, then the
+ * links, the same order every stock commit and statement change takes them.
+ */
+export async function reopenChannelSkuLinksForCatalogItem(
+  db: PgQueryable,
+  input: Readonly<{ catalogItemId: string; now: string }>,
+): Promise<number> {
+  const result = await db.query(
+    `WITH fenced AS MATERIALIZED (
+       SELECT fence.account_id, fence.provider_key, fence.sku_id
+       FROM inventory_channel_sku_fences AS fence
+       JOIN inventory_channel_sku_links AS affected
+         ON affected.account_id = fence.account_id AND affected.provider_key = fence.provider_key
+        AND affected.sku_id = fence.sku_id
+       WHERE affected.catalog_item_id = $1 AND affected.state IN ('matched', 'needs-you', 'excluded')
+       ORDER BY fence.account_id, length(fence.sku_id), fence.sku_id
+       FOR UPDATE OF fence
+     )
+     UPDATE inventory_channel_sku_links AS link SET
+       state = 'matching', reason = NULL, facts = NULL, catalog_item_id = NULL, dimension_id = NULL,
+       question_options = '[]'::jsonb, selected_options = '[]'::jsonb, product_id = NULL,
+       seller_selection = '[]'::jsonb, form_evidence = NULL, raw_candidate = NULL,
+       attempts = 0, claim_generation = link.claim_generation + 1,
+       next_attempt_at = $2, revision = link.revision + 1, updated_at = GREATEST(link.updated_at, $2::timestamptz)
+     FROM fenced
+     WHERE link.account_id = fenced.account_id AND link.provider_key = fenced.provider_key
+       AND link.sku_id = fenced.sku_id
+       AND link.catalog_item_id = $1 AND link.state IN ('matched', 'needs-you', 'excluded')`,
+    [input.catalogItemId, input.now],
+  );
+  return result.rowCount ?? 0;
 }
 
 /**
