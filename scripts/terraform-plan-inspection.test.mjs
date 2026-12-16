@@ -59,22 +59,38 @@ describe("DOKS staging preview-pool-only apply", () => {
     max_nodes: 3,
     labels: { "chase-sets.com/environment": "staging", "chase-sets.com/pool": "preview" },
     taint: [{ key: "chase-sets.com/preview-only", value: "true", effect: "NoSchedule" }],
-    tags: ["staging", "preview"],
+    tags: ["staging", "platform", "doks", "managed-by-terraform", "preview"],
   };
-  const before = { ...settings, size: "s-4vcpu-16gb-320gb-intel", actual_node_count: 0, node_count: 0, nodes: [] };
-  const after = { ...settings, size: "s-8vcpu-16gb", node_count: null, tags: ["preview", "staging"] };
-  const unknown = { id: true, actual_node_count: true, nodes: true, labels: {}, taint: [{}], tags: [false, false] };
+  const before = {
+    ...settings,
+    id: "prior-pool",
+    size: "s-4vcpu-16gb-320gb-intel",
+    actual_node_count: 0,
+    node_count: 0,
+    nodes: [],
+  };
+  const after = { ...settings, size: "s-8vcpu-16gb", node_count: null, tags: [...settings.tags].reverse() };
+  const unknown = {
+    id: true,
+    actual_node_count: true,
+    nodes: true,
+    labels: {},
+    taint: [{}],
+    tags: settings.tags.map(() => false),
+  };
   const pool = (actions) => ({
     ...resourceChange("digitalocean_kubernetes_node_pool.preview[0]", actions),
     mode: "managed",
-    change: { actions, before, after, after_unknown: unknown },
+    change: { actions, before, after, after_unknown: unknown, replace_paths: [["size"]] },
   });
   const replacement = pool(["delete", "create"]);
   const stagingPlan = (...changes) => ({
     ...savedPlan(...changes),
     applyable: true,
     variables: { environment: { value: "staging" } },
-    planned_values: { outputs: { cluster_id: { value: settings.cluster_id } } },
+    planned_values: {
+      outputs: { cluster_id: { value: settings.cluster_id }, cluster_name: { value: "chase-sets-staging-doks" } },
+    },
   });
 
   it("allows both replacement orderings alongside no-op resources and data reads", () => {
@@ -96,12 +112,20 @@ describe("DOKS staging preview-pool-only apply", () => {
     },
   );
 
+  it("rejects a matching cluster ID with a non-staging name", () => {
+    const plan = stagingPlan(replacement);
+    plan.planned_values.outputs.cluster_name.value = "chase-sets-production-doks";
+    expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(/staging cluster/);
+  });
+
   it.each([
     ["missing prior state", { before: null }],
     ["unknown occupancy", { before: { ...before, actual_node_count: null } }],
     ["active pool", { before: { ...before, actual_node_count: 1 } }],
     ["draining node", { before: { ...before, nodes: [{ status: "draining" }] } }],
     ["wrong prior pool", { before: { ...before, name: "runtime" } }],
+    ["missing prior label", { before: { ...before, labels: { "chase-sets.com/pool": "preview" } } }],
+    ["different prior taint", { before: { ...before, taint: [{ ...settings.taint[0], effect: "PreferNoSchedule" }] } }],
     ["missing cluster", { before: { ...before, cluster_id: "" }, after: { ...after, cluster_id: "" } }],
     ["different cluster", { after: { ...after, cluster_id: "private-cluster" } }],
     [

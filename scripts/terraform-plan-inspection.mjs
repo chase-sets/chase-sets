@@ -517,7 +517,11 @@ export function assertStagingPreviewPoolOnly(plan) {
   if (!replacement) {
     throw new Error("Expected exactly one replacement of the staging preview pool.");
   }
-  assertIdlePreviewResize(replacement, plan.planned_values?.outputs?.cluster_id?.value);
+  const plannedOutputs = plan.planned_values?.outputs;
+  if (plannedOutputs?.cluster_name?.value !== "chase-sets-staging-doks") {
+    throw new Error("The preview pool repair requires the staging cluster name in the saved plan.");
+  }
+  assertIdlePreviewResize(replacement, plannedOutputs.cluster_id?.value);
 
   const outputs = plan.output_changes === undefined ? {} : plan.output_changes;
   if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
