@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { parseTcgplayerSealedProductObservationPost, sealedRequestMaxProducts } from "./contract";
+import {
+  sealedShapeIssueCodes,
+  sealedShapeKinds,
+  sealedShapeLimits,
+  sealedShapePathPattern,
+  sealedShapeStages,
+} from "./response-shape";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12011
 export const sealedPartHeader = "X-Catalog-Sealed-Part-Index";
@@ -21,23 +28,37 @@ const manifest = z
       ? productCount === 0 && verifiedEmpty
       : productCount >= partDigests.length && !verifiedEmpty,
   );
-const failure = z.strictObject({
-  kind: z.literal("failure"),
-  code: z.enum(["provider-request-failed", "provider-response-unqualified", "provider-collection-incomplete"]),
-  endpointCode: z
-    .enum([
-      "http-not-success",
-      "non-json",
-      "body-cap-exceeded",
-      "timeout",
-      "network-error",
-      "invalid-response",
-      "unavailable",
-      "refused",
-      "invalid-product-line-id",
-    ])
-    .nullable(),
-});
+const failure = z
+  .strictObject({
+    kind: z.literal("failure"),
+    code: z.enum(["provider-request-failed", "provider-response-unqualified", "provider-collection-incomplete"]),
+    endpointCode: z
+      .enum([
+        "http-not-success",
+        "non-json",
+        "body-cap-exceeded",
+        "timeout",
+        "network-error",
+        "invalid-response",
+        "unavailable",
+        "refused",
+        "invalid-product-line-id",
+      ])
+      .nullable(),
+    responseShape: z
+      .array(
+        z.strictObject({
+          stage: z.enum(sealedShapeStages),
+          path: z.string().max(sealedShapeLimits.maxPathLength).regex(sealedShapePathPattern),
+          issue: z.enum(sealedShapeIssueCodes),
+          received: z.enum(sealedShapeKinds),
+        }),
+      )
+      .min(1)
+      .max(sealedShapeLimits.maxIssues)
+      .optional(),
+  })
+  .refine(({ code, responseShape }) => !responseShape || code === "provider-response-unqualified");
 
 export function parseSealedAnswer(value: unknown, part: string | null) {
   if (part === null) {
