@@ -158,14 +158,14 @@ export const doksStagingWorkerEnvOverrides = {
 // Staging emits event-store wake notifications for the Checkout source only, from
 // every write-side component (platform-api, platform-worker, platform-bootstrap).
 // The base chart keeps emission off for previews, and without this overlay no
-// staging Checkout commit sends a `pg_notify` wake: the relay, which only
+// staging Checkout commit sends a wake notification: the relay, which only
 // catches up on startup, reconnect or an incoming notification, never hears of
 // new Checkout events, so signed-in Buy Now waits on the projection loop's
 // polling rotation instead of a hot-lane wake.
 //
 // PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS narrows both emission and relay
 // sources, as production does for public-presence. Emission itself is a
-// `pg_notify` on the committing client and opens no connection. Narrowing the
+// notification sent on the committing client and opens no connection. Narrowing the
 // relay to Checkout cuts its direct LISTEN connections from seven to one and stops
 // startup and reconnect catch-up wakes for the other sources, which fall back to
 // polling. Checkout wake intents still count toward the worker KEDA trigger, which
