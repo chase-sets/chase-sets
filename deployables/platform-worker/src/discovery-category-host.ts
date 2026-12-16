@@ -185,16 +185,20 @@ const RESTART_MAX_MS = 60_000;
 // A host that ran this long before exiting starts its backoff over.
 const HEALTHY_RUN_MS = 300_000;
 /**
- * Inherited only to select the managed Postgres CA the way the host's connector
- * does (pod or CI runner), or to make it refuse (preview, disabled TLS checks).
+ * Inherited only to select the Postgres CA the way the host's connector does (a
+ * pod, a CI runner, or a preview release's own Postgres), or to make it refuse
+ * (disabled TLS checks).
  */
 const TRUST_ENVIRONMENT = [
   "KUBERNETES_SERVICE_HOST",
   "GITHUB_ACTIONS",
   "RUNNER_TEMP",
   "DEPLOYMENT_ENVIRONMENT",
+  "CHASE_SETS_PREVIEW_POSTGRES_HOST",
   "NODE_TLS_REJECT_UNAUTHORIZED",
 ] as const;
+/** Where the chart mounts a preview release's own Postgres CA into its worker. */
+export const PREVIEW_POSTGRES_CA = "/var/run/secrets/chase-sets/preview-postgres/ca.crt";
 
 type HostLogger = Readonly<{
   info: (message: string, fields?: Record<string, unknown>) => void;
@@ -246,10 +250,38 @@ export type DiscoveryCategoryHostUrls = Readonly<{
 }>;
 
 /**
+ * A preview release's worker reaches its own in-cluster Postgres in plaintext,
+ * while the host connects only verified. For exactly that release's preview host,
+ * the host gets the same target over TLS, verified against the CA the chart
+ * issued for the release. Every other URL is passed through unchanged.
+ */
+export function previewHostUrl(url: string | undefined, inherited: Readonly<Record<string, string | undefined>>) {
+  const host = inherited.CHASE_SETS_PREVIEW_POSTGRES_HOST;
+  if (!url || inherited.DEPLOYMENT_ENVIRONMENT !== "preview" || !host) return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.hostname !== host || parsed.search !== "?sslmode=disable") return url;
+  parsed.search = "";
+  parsed.searchParams.set("sslmode", "verify-full");
+  parsed.searchParams.set("sslrootcert", PREVIEW_POSTGRES_CA);
+  parsed.searchParams.set("uselibpqcompat", "true");
+  return parsed.href;
+}
+
+/**
  * The host's bindings; Collections only when it also serves the picker projection,
  * Inventory only when it also serves the allocation projection.
  */
-export function categoryHostTargets(urls: DiscoveryCategoryHostUrls, picker = false, allocation = false) {
+export function categoryHostTargets(
+  urls: DiscoveryCategoryHostUrls,
+  picker = false,
+  allocation = false,
+  inherited: Readonly<Record<string, string | undefined>> = {},
+) {
   const targets: Readonly<{
     catalog: HostTarget;
     discovery: HostTarget;
@@ -257,11 +289,11 @@ export function categoryHostTargets(urls: DiscoveryCategoryHostUrls, picker = fa
     collections?: HostTarget;
     inventory?: HostTarget;
   }> = {
-    catalog: categoryHostTarget(urls.catalog),
-    discovery: categoryHostTarget(urls.discovery),
-    control: categoryHostTarget(urls.control),
-    ...(picker ? { collections: categoryHostTarget(urls.collections) } : {}),
-    ...(allocation ? { inventory: categoryHostTarget(urls.inventory) } : {}),
+    catalog: categoryHostTarget(previewHostUrl(urls.catalog, inherited)),
+    discovery: categoryHostTarget(previewHostUrl(urls.discovery, inherited)),
+    control: categoryHostTarget(previewHostUrl(urls.control, inherited)),
+    ...(picker ? { collections: categoryHostTarget(previewHostUrl(urls.collections, inherited)) } : {}),
+    ...(allocation ? { inventory: categoryHostTarget(previewHostUrl(urls.inventory, inherited)) } : {}),
   };
   const all = Object.values(targets).map((target) => target.database);
   // The host refuses shared roles or a shared database schema; fail here first.
@@ -410,7 +442,7 @@ function pipeAnswers(path: string) {
 export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostOptions) {
   const picking = options.picker === true;
   const allocating = options.allocation === true;
-  const targets = categoryHostTargets(options.urls, picking, allocating);
+  const targets = categoryHostTargets(options.urls, picking, allocating, options.environment ?? process.env);
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;

@@ -24,6 +24,8 @@ import {
   buildPricingOrderingInputProjectionHandlers,
 } from "./features/recommendations/integrations/source/source-projection";
 import { buildPricingOwnSaleObservationProjectionHandlers } from "./features/own-sale-observations/integrations/inventory/projection";
+import { buildPricingSellerMarketEvidenceProjectionHandlers } from "./features/price-signals/integrations/channels/seller-market-evidence-projection";
+import { pricingSellerMarketEvidenceRetentionSweeps } from "./features/price-signals/read-model/seller-market-evidence-retention-policy";
 import { buildPricingMarketTradesProjectionHandlers } from "./features/market-trades/integrations/source/source-projection";
 import { shippingEvidenceHandlers } from "./features/market-trades/integrations/source/shipping-evidence";
 import {
@@ -60,6 +62,7 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
     ...pricingUnloggedProjectionSchemaMigrations,
     ...platformPolicySchemaMigrations,
   ],
+  retentionSweeps: pricingSellerMarketEvidenceRetentionSweeps,
   createServices: (pool, ports) => createPricingServices(pool, ports),
   buildApis: (services) => [
     { mountPath: "/api/marketplace", contextMountOrdinal: 1, router: buildPricingApi(services) },
@@ -104,6 +107,10 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
             buildPricingMarketTradesSettlementIntegrityProjectionHandlers(services.db),
           "authenticity.pricing-market-trades-projection": () =>
             buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers(services.db),
+          "channels.pricing-seller-market-evidence-projection": () =>
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db, services.sellerMarketEvidenceSubjects),
+          "identity.pricing-seller-market-evidence-projection": () =>
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db, services.sellerMarketEvidenceSubjects),
         },
       }),
       ...buildEventReactionsFromManifest({

@@ -12,6 +12,8 @@ import {
   categoryHostEnvironment,
   categoryHostTarget,
   categoryHostTargets,
+  previewHostUrl,
+  PREVIEW_POSTGRES_CA,
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,
   createHostAdmission,
@@ -564,6 +566,71 @@ describe("Discovery category host configuration", () => {
       RUNNER_TEMP: "/home/runner/work/_temp",
       NODE_TLS_REJECT_UNAUTHORIZED: "1",
     });
+  });
+
+  it("gives a preview release's host its own Postgres over TLS against the release's CA", () => {
+    const host = "chase-sets-pr-7-chase-sets-platform-preview-postgres";
+    const plain = (role: string, database: string, server = host) =>
+      `postgresql://${role}:preview-app@${server}:5432/${database}?sslmode=disable`;
+    const preview = {
+      catalog: plain("catalog_user", "catalog"),
+      discovery: plain("discovery_user", "discovery"),
+      control: plain("control_user", "control"),
+    };
+    const inherited = { DEPLOYMENT_ENVIRONMENT: "preview", CHASE_SETS_PREVIEW_POSTGRES_HOST: host };
+    const targets = categoryHostTargets(preview, false, false, inherited);
+    const verified = new URL(targets.catalog.url);
+    expect(verified.hostname).toBe(host);
+    expect([...verified.searchParams]).toEqual([
+      ["sslmode", "verify-full"],
+      ["sslrootcert", PREVIEW_POSTGRES_CA],
+      ["uselibpqcompat", "true"],
+    ]);
+    expect(targets.catalog.database).toEqual({
+      database: "catalog",
+      schema: "public",
+      role: "catalog_user",
+      server: `${host}:5432`,
+    });
+    // The connector picks the preview CA from the release's host, so the host gets it.
+    expect(
+      categoryHostEnvironment("/tmp/x/host.sock", targets, { ...inherited, KUBERNETES_SERVICE_HOST: "10.0.0.1" }),
+    ).toMatchObject({ ...inherited, DISCOVERY_CATEGORY_DISCOVERY_URL: targets.discovery.url });
+    // Outside a preview, for another release's host, or with any other query, the URL is unchanged.
+    for (const [url, env] of [
+      [preview.catalog, { CHASE_SETS_PREVIEW_POSTGRES_HOST: host }],
+      [preview.catalog, { DEPLOYMENT_ENVIRONMENT: "preview" }],
+      [plain("catalog_user", "catalog", "chase-sets-pr-8-chase-sets-platform-preview-postgres"), inherited],
+      [preview.catalog.replace("?sslmode=disable", "?sslmode=disable&application_name=x"), inherited],
+      [preview.catalog.replace("?sslmode=disable", ""), inherited],
+      [urls.catalog, inherited],
+    ] as const) {
+      expect(previewHostUrl(url, env)).toBe(url);
+    }
+    // A host that also serves the picker and the allocation reaches the release's
+    // Collections and Inventory databases the same way.
+    const picking = categoryHostTargets(
+      {
+        ...preview,
+        collections: plain("collections_user", "collections"),
+        inventory: plain("inventory_user", "inventory"),
+      },
+      true,
+      true,
+      inherited,
+    );
+    expect([...new URL(picking.inventory!.url).searchParams]).toEqual([
+      ["sslmode", "verify-full"],
+      ["sslrootcert", PREVIEW_POSTGRES_CA],
+      ["uselibpqcompat", "true"],
+    ]);
+    expect(picking.inventory!.database.role).toBe("inventory_user");
+    expect([...new URL(picking.collections!.url).searchParams]).toEqual([
+      ["sslmode", "verify-full"],
+      ["sslrootcert", PREVIEW_POSTGRES_CA],
+      ["uselibpqcompat", "true"],
+    ]);
+    expect(picking.collections!.database.role).toBe("collections_user");
   });
 
   it("lets only a development stack run its own host build against its own CA", () => {

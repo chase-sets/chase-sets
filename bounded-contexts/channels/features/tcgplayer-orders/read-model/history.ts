@@ -3,6 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ConnectorPairingError } from "../../connector-feed/domain/contracts";
 import { changeDispatchWindow } from "../../connector-feed/read-model/dispatch-window";
 import { historyPageSize, type HistoricalOrder, type HistoryResult, type HistoryWork } from "../domain/history";
+import { bindTcgplayerSeller, lockTcgplayerSellerAccount, readTcgplayerSellerBinding } from "./seller-binding";
 
 type Scope = { connectionId: string; accountId: string; pairingId: string };
 type Scan = {
@@ -15,7 +16,6 @@ type Scan = {
   requested_order: string | null;
   checked: number;
   total: number | null;
-  seller: string | null;
   status: string;
   due_at: Date;
 };
@@ -98,7 +98,9 @@ export async function claimHistory(
       restart,
     ],
   );
-  return { lease, expiresAt, scanId, offset, orderNumber, seller: scan?.seller ?? null };
+  // The extension stops before any order read when another seller is signed in.
+  const binding = await readTcgplayerSellerBinding(db, connectionId);
+  return { lease, expiresAt, scanId, offset, orderNumber, seller: binding?.seller ?? null };
 }
 
 // Files fill gaps only. A stale upload cannot overwrite a newer provider
@@ -129,8 +131,12 @@ export async function recordHistory(
   return result.rows.length;
 }
 
-export async function settleHistory(db: PgQueryable, scope: Scope, lease: string, result: HistoryResult, now: Date) {
+export async function settleHistory(db: PgQueryable, scope: Scope, lease: string, reported: HistoryResult, now: Date) {
   const { connectionId, accountId, pairingId } = scope;
+  // The account's seller lock comes before the scan, as in every path that binds a seller, and a
+  // closed account imports nothing and is never bound again.
+  if ((await lockTcgplayerSellerAccount(db, accountId)) === "closed")
+    throw new ConnectorPairingError("authorization-refused");
   const [scan] = (
     await db.query<Scan>(
       `SELECT * FROM channel_order_history_scans WHERE connection_id=$1 AND account_id=$2
@@ -148,21 +154,25 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
         phase: "complete",
         reservationId: "history:" + lease,
         nonce: lease,
-        cooldownMs: result.kind === "unavailable" ? 60_000 : 10_000,
+        cooldownMs: reported.kind === "unavailable" ? 60_000 : 10_000,
       },
       now,
     ))
   )
     throw new ConnectorPairingError("conflict");
-  let { total, checked, seller, page_offset: offset, listing } = scan;
+  let { total, checked, page_offset: offset, listing } = scan;
   let { page_failures: pageFailures, page_gap: pageGap, last_list_total: lastTotal } = scan;
+  let result = reported;
+  // Market evidence shares this binding, which is the only stored copy of the seller.
+  // Another signed-in seller is never imported.
+  if (
+    (result.kind === "page" || result.kind === "detail") &&
+    (await bindTcgplayerSeller(db, scope, result.seller, now)) === "mismatch"
+  )
+    result = { kind: "wrong-seller" };
   let status: string = result.kind;
   let delay = 300_000;
   const key = [connectionId, scan.scan_id];
-  if (result.kind === "page" || result.kind === "detail") {
-    if (seller !== null && seller !== result.seller) throw new ConnectorPairingError("conflict");
-    seller = result.seller;
-  }
   let advanced = false;
   if (result.kind === "page") {
     advanced = true;
@@ -255,7 +265,7 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   }
   await db.query(
     `UPDATE channel_order_history_scans SET lease=NULL,status=$2,due_at=$3,requested_order=NULL,total=$4,
-     checked=$5,page_offset=$6,seller=$7,last_attempt=$8,listing=$9,page_failures=$10,page_gap=$11,last_list_total=$12 WHERE connection_id=$1`,
+     checked=$5,page_offset=$6,last_attempt=$7,listing=$8,page_failures=$9,page_gap=$10,last_list_total=$11 WHERE connection_id=$1`,
     [
       connectionId,
       status,
@@ -263,7 +273,6 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
       total,
       checked,
       offset,
-      seller,
       now,
       listing,
       pageFailures,

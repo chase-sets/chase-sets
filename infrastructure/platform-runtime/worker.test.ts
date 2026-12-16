@@ -29,7 +29,7 @@ describe("native projection transport", () => {
   const owner = "native-category-" + "a".repeat(32);
   const frame = `applied ${owner} 9007199254740993 9007199254740994 1\n`;
   const hostLine = "fingerprint v1 build=abc source=catalog\n";
-  function socket(projection: "category" | "search" = "category", path = "/private/fixture.sock") {
+  function socket(projection: "category" | "search" | "allocation" = "category", path = "/private/fixture.sock") {
     const writes: string[] = [];
     const peer = new Duplex({
       allowHalfOpen: true,
