@@ -91,6 +91,10 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.unavailable":
     "Order {order} is no longer ready to ship, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.unavailableAction": "Refresh the ready orders.",
+  "fulfillment.features.channelFulfillment.postage.changed":
+    "Order {order} changed after you reviewed it, so its label was not bought.",
+  "fulfillment.features.channelFulfillment.postage.changedAction": "Review again to buy it.",
+  "fulfillment.features.channelFulfillment.postage.withOrders": "{order} (with {others})",
   "fulfillment.features.channelFulfillment.postage.covers": "Your wallet covered {bought} of {total} labels.",
   "fulfillment.features.channelFulfillment.postage.coversAction": "Add funds, then review the rest.",
   "fulfillment.features.channelFulfillment.postage.ratesChangedOne":

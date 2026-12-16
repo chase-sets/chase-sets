@@ -1,7 +1,8 @@
 use crate::{REPLAY, envelope::plan};
 use chase_sets_discovery_category_projection::apply::{Bind, apply};
 pub use chase_sets_projection_runner::postgres::{
-    Applied, Endpoint, Error, Receipt, Recovered, Recovery, Request,
+    Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, Receipt, Recovered,
+    Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
@@ -42,6 +43,15 @@ pub async fn recover_fenced(
     request: Request,
 ) -> Result<Option<Recovered>, Error> {
     postgres::recover_fenced(Category, endpoints.into(), owner, request).await
+}
+
+/// An operator's retry of one blocked stream (see `retry_fenced`).
+pub async fn retry_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_fenced(Category, endpoints.into(), owner, stream).await
 }
 
 struct Category;
