@@ -16,7 +16,6 @@ import {
   type PostageLabelProvider,
   type PostageProviderMode,
 } from "@chase-sets/postage-labels";
-import { sandboxLabelPdf } from "@chase-sets/postage-labels/test-support";
 import type { FulfillmentApiEnv } from "../../../api";
 import type {
   ClaimedPostageOperation,
@@ -38,7 +37,7 @@ import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
-import { accepted as fixture, ports } from "./fixtures";
+import { accepted as fixture, labelPdf, ports } from "./fixtures";
 
 const seller = fixture.accountId;
 const actor = {
@@ -312,7 +311,7 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       const shipment = shipments.get(providerShipmentId);
       if (documentsDown || !shipment?.label || shipment.label.labelDocumentUrl !== labelDocumentUrl)
         throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
-      const bytes = sandboxLabelPdf(providerShipmentId);
+      const bytes = labelPdf(providerShipmentId);
       // As the contract asks: a document over the caller's allowance is refused, never returned.
       if (maxBytes !== undefined && bytes.byteLength > maxBytes)
         throw new PostageLabelProviderError({ kind: "provider", message: "Too large" });
@@ -1790,7 +1789,7 @@ describe("weighed packages and label sheets", () => {
   });
 
   it("holds no more label bytes for a sheet than its budget, across every read", async () => {
-    const one = sandboxLabelPdf("shp_1").byteLength;
+    const one = labelPdf("shp_1").byteLength;
     const { accept, postage, provider, buyAll } = setup({ concurrency: 2, labelSheetBytes: one * 2 + one / 2 });
     const { batch } = await buyAll([await accept(), await accept(), await accept()]);
     expect(batch.boughtCount).toBe(3);
@@ -1802,7 +1801,7 @@ describe("weighed packages and label sheets", () => {
 
   it("refuses a sheet with a label document that has no page, or with too many pages", async () => {
     const empty = await (await PDFDocument.create()).save({ addDefaultPage: false });
-    const label = { contentType: "application/pdf" as const, bytes: sandboxLabelPdf("shp_1") };
+    const label = { contentType: "application/pdf" as const, bytes: labelPdf("shp_1") };
     await expect(labelSheet("4x6", [label, { contentType: "application/pdf", bytes: empty }])).rejects.toThrow(
       /no page/,
     );
@@ -1821,7 +1820,7 @@ describe("weighed packages and label sheets", () => {
     const pdf = await labelSheet("4x6", [
       { contentType: "application/pdf", bytes: await wide.save() },
       { contentType: "image/png", bytes: png },
-      { contentType: "application/pdf", bytes: sandboxLabelPdf("shp_1") },
+      { contentType: "application/pdf", bytes: labelPdf("shp_1") },
     ]);
     const sheet = await PDFDocument.load(pdf);
     expect(sheet.getPageCount()).toBe(3);

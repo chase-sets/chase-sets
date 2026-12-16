@@ -34,7 +34,7 @@ function unknownShipment() {
  * A one-page 4x6 PDF that names its shipment, as the sandbox's label document. Only printable
  * ASCII is written, so every byte offset in the cross-reference table is exact.
  */
-export function sandboxLabelPdf(text: string): Uint8Array {
+function sandboxLabelPdf(text: string): Uint8Array {
   const safe = text.replace(/[^ -~]/g, "?").replace(/[\\()]/g, "\\$&");
   const stream = `BT /F1 14 Tf 24 400 Td (SANDBOX TEST LABEL) Tj 0 -24 Td (${safe}) Tj ET`;
   const objects = [
