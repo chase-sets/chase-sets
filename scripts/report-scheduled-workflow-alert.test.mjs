@@ -168,6 +168,7 @@ const callerCases = [
     schedules: ["41 9 * * *"],
     advisory: true,
   },
+  { file: "platform-db-duration-drift.yml", producers: ["digest"], schedules: ["0 16 * * *"] },
   { file: "platform-delivery-health.yml", producers: ["publish"], schedules: ["17 * * * *", "43 8 * * *"] },
   { file: "platform-merge-group-failure-signatures.yml", producers: ["evaluate"], schedules: ["37 12 * * *"] },
   { file: "platform-merge-queue-posture.yml", producers: ["posture"], schedules: ["17 11 * * *"] },
@@ -244,7 +245,7 @@ function producerResult(job, { result = "success", failedStep = 0, error = "" } 
   return { result: job["continue-on-error"] && result === "failure" ? "success" : result, outputs, error };
 }
 
-function reachedAlerts(workflow, states = {}) {
+function reporterSteps(workflow, states = {}) {
   const reporter = workflow.jobs.reporter;
   const needs = Object.fromEntries(
     dependencies(reporter).map((id) => [id, producerResult(workflow.jobs[id], states[id])]),
@@ -252,7 +253,11 @@ function reachedAlerts(workflow, states = {}) {
   if (!condition(reporter.if, { needs, success: Object.values(needs).every((need) => need.result === "success") })) {
     return [];
   }
-  return reporter.steps.filter((candidate) => candidate.uses === reporterAction && condition(candidate.if, { needs }));
+  return reporter.steps.filter((candidate) => condition(candidate.if, { needs }));
+}
+
+function reachedAlerts(workflow, states = {}) {
+  return reporterSteps(workflow, states).filter((candidate) => candidate.uses === reporterAction);
 }
 
 function assertFailureObserved(workflow, producer, failedStep = 0) {
@@ -331,7 +336,9 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
     }
 
     it.each(["success", "skipped", "cancelled"])(`does not classify ${producer} %s as failure`, (result) => {
-      expect(reachedAlerts(workflow, { [producer]: { result } })).toEqual([]);
+      const states = { [producer]: { result } };
+      expect(reachedAlerts(workflow, states)).toEqual([]);
+      if (entry.producers.length === 1) expect(reporterSteps(workflow, states)).toEqual([]);
     });
 
     it(`rejects a missing ${producer} dependency edge`, () => {
@@ -365,7 +372,9 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
 
   it("rejects success() in place of the failure predicate", () => {
     const mutant = structuredClone(workflow);
-    mutant.jobs.reporter.steps.find((candidate) => candidate.uses === reporterAction).if = "${{ success() }}";
+    const reporter = mutant.jobs.reporter;
+    const gate = entry.producers.length === 1 ? reporter : reporter.steps.find((step) => step.uses === reporterAction);
+    gate.if = "${{ success() }}";
     expect(reachedAlerts(mutant)).toHaveLength(1);
     expect(() => expect(reachedAlerts(mutant)).toEqual([])).toThrow();
   });
