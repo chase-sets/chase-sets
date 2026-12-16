@@ -5257,6 +5257,19 @@ describe("change-scope", () => {
     expect(docsScope.deployRequired).toBe(false);
   });
 
+  it.each(["scripts/actionlint-queue.patch", "scripts/build-ci-actionlint-queue.sh"])(
+    "runs workflow lint without a deployment for %s",
+    (file) => {
+      const scope = classifyChanges({ baseDir: process.cwd(), changedFiles: [file], workspaces: [] });
+      expect(scope).toMatchObject({
+        workflowLintRequired: true,
+        deployRequired: false,
+        clusterPreviewRequired: false,
+        composeSmokeRequired: false,
+      });
+    },
+  );
+
   it("routes the platform Kubernetes Secret helper through workflow lint and a cluster preview without deploying", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const scope = classifyChanges({
