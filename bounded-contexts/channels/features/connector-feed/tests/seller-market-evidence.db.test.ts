@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createPostgresEventStore, withPgTransaction } from "@chase-sets/event-core-postgres";
 import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import type { TcgplayerMarketObservationRequest } from "@chase-sets/tcgplayer-market-observations";
@@ -7,6 +7,8 @@ import {
   issueSellerMarketEvidenceRequest,
   resolveSellerMarketEvidenceSubject,
 } from "../read-model/seller-market-evidence";
+import { sellerMarketEvidencePosture } from "../domain/seller-market-evidence";
+import { parseSellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
 import { tcgplayerSellerBindingBackfill } from "../../tcgplayer-orders/read-model/seller-binding";
 import { sellerMarketEvidenceRetentionSweeps } from "../read-model/retention-policy";
 import { buildSellerMarketEvidenceErasureReactions } from "../integrations/seller-market-evidence-erasure";
@@ -465,5 +467,99 @@ describeDb("seller market evidence admission", () => {
     await h.revokeAuthGrant();
     expect((await ingest(evidenceSubmission(request))).status).toBe(403);
     expect(await facts(request)).toEqual([]);
+  });
+
+  /** One in-stock (or sold-out) catalog item linked to a TCGplayer product and its SKUs. */
+  async function stock(catalogItemId: string, productId: number, skuIds: readonly number[], quantity = 1) {
+    await h.db.query(
+      `INSERT INTO channels_inventory_item_facts (item_id,account_id,catalog_item_id,total_quantity,updated_at,item_stream_version)
+       VALUES ($1,$2,$3,$4,now(),1)`,
+      ["item_" + catalogItemId, target.accountId, catalogItemId, quantity],
+    );
+    await h.db.query(
+      `INSERT INTO channels_external_catalog_item_reference_facts
+         (provider_key,external_key,catalog_item_id,link_state,updated_at,reference_stream_version)
+       VALUES ('tcgplayer',$1,$2,'linked',now(),1)`,
+      ["product:" + productId, catalogItemId],
+    );
+    for (const skuId of skuIds)
+      await h.db.query(
+        `INSERT INTO channels_external_product_reference_facts
+           (provider_key,external_key,catalog_item_id,selected_options,selected_option_key,link_state,updated_at,reference_stream_version)
+         VALUES ('tcgplayer',$1,$2,'[]'::jsonb,$1,'linked',now(),1)`,
+        ["sku:" + skuId, catalogItemId],
+      );
+  }
+  async function claim(access: "required" | "granted") {
+    const response = await h.request("claim", { marketEvidence: access, capabilities: ["publish"] });
+    expect(response.status).toBe(200);
+    const header = response.headers.get("X-Channel-Market-Evidence");
+    return {
+      work: header ? parseSellerMarketEvidenceWork(JSON.parse(header)) : null,
+      access: response.headers.get("X-Channel-Market-Evidence-Access"),
+    };
+  }
+  const productIds = (request: TcgplayerMarketObservationRequest) =>
+    request.products.map((product) => product.productId);
+
+  it("issues requests from the claim for in-stock linked products, rotating and pacing them", async () => {
+    await stock("cat_claim_a", 101, [1012, 1011]);
+    await stock("cat_claim_b", 202, [2021]);
+    await stock("cat_claim_c", 303, [3031]);
+    await stock("cat_claim_d", 404, [4041]);
+    // Sold out, and linked to a product with no linked SKU: neither is read.
+    await stock("cat_claim_e", 505, [5051], 0);
+    await stock("cat_claim_f", 606, []);
+    const first = (await claim("granted")).work!;
+    expect(first.seller).toBeNull();
+    expect(first.request.posture).toEqual(sellerMarketEvidencePosture);
+    expect(first.request.products).toEqual([
+      { productId: 101, skuIds: [1011, 1012], skuTargetCount: 2 },
+      { productId: 202, skuIds: [2021], skuTargetCount: 1 },
+      { productId: 303, skuIds: [3031], skuTargetCount: 1 },
+    ]);
+    // An answerable request is outstanding: nothing new.
+    expect((await claim("granted")).work).toBeNull();
+    expect((await ingest(evidenceSubmission(first.request))).status).toBe(202);
+    // Answered, but the interval has not passed.
+    expect((await claim("granted")).work).toBeNull();
+    vi.setSystemTime(Date.now() + 15 * 60_000);
+    const second = (await claim("granted")).work!;
+    // The product never requested goes first, then the least recently requested.
+    expect(productIds(second.request)).toEqual([101, 202, 404]);
+    // The answer bound the seller, so the connector can stop before reading as anyone else.
+    expect(second.seller).toBe(sellerDigest);
+    expect(await requestCount()).toBe(2);
+  });
+
+  it("issues again after an unanswered request expires", async () => {
+    await stock("cat_claim_a", 101, [1011]);
+    expect((await claim("granted")).work).not.toBeNull();
+    vi.setSystemTime(Date.now() + 14 * 60_000);
+    expect((await claim("granted")).work).toBeNull();
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    expect(productIds((await claim("granted")).work!.request)).toEqual([101]);
+  });
+
+  it("asks for access only when there is something to read, and never issues without it", async () => {
+    expect(await claim("required")).toEqual({ work: null, access: null });
+    await stock("cat_claim_a", 101, [1011]);
+    expect(await claim("required")).toEqual({ work: null, access: "required" });
+    expect(await requestCount()).toBe(0);
+  });
+
+  it("issues nothing and asks for nothing once the account is closed", async () => {
+    await stock("cat_claim_a", 101, [1011]);
+    await closeAccount(target.accountId);
+    expect(await claim("required")).toEqual({ work: null, access: null });
+    expect(await claim("granted")).toEqual({ work: null, access: null });
+    expect(await requestCount()).toBe(0);
+  });
+
+  it("issues nothing to a paused connection", async () => {
+    await stock("cat_claim_a", 101, [1011]);
+    await h.pause();
+    expect(await claim("granted")).toEqual({ work: null, access: null });
+    expect(await requestCount()).toBe(0);
   });
 });
