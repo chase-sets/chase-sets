@@ -11,6 +11,10 @@ import { historicalRow, historyProgress } from "../read-model/history-summary";
 import { readHistory, parseHistoryWork } from "../../connector-client/domain/history-read";
 import { assertConnectorClaim, assertConnectorInbound } from "../../connector-feed/domain/transport";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
+import { readFileSync } from "node:fs";
+import * as historyDomain from "../domain/history";
+import * as connectionValidation from "../../connections/domain/validation";
+import { evaluate, mutatedStagedImport } from "../../connector-client/tests/coordinator-mutation-support";
 
 const detail = {
   orderNumber: "SHOP-101",
@@ -28,6 +32,13 @@ const detail = {
 };
 const order = historicalDetail(detail);
 const seller = "a".repeat(64);
+async function sellerDigest(connectionId: string, sellerKey: string) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify([connectionId, sellerKey])),
+  );
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 const work: HistoryWork = {
   scanId: "e1061977-7603-4a34-b802-76e4b52cc822",
   offset: 0,
@@ -166,7 +177,7 @@ describe("paired history reads", () => {
         expect(state).toEqual({
           next: f.now() + 10_000,
           served: { history: f.now() },
-          retry: { [endpoint]: { failures: 1, due: f.now() + 30_000 } },
+          retry: { [endpoint]: { failures: 1, due: f.now() + 30_000, setAt: f.now() } },
         });
       } finally {
         timeout.mockRestore();
@@ -245,6 +256,157 @@ describe("paired history reads", () => {
     });
     expect(JSON.stringify(body)).not.toContain("private marker");
     expect(f.dispatchOnce).not.toHaveBeenCalled();
+  });
+  // A coordinator whose work claims always issue history work; the session read answers `session`.
+  // Each claim answers with a distinct server time, one minute after the last.
+  function historyPolls(options: { session: () => number; sellerKey?: () => string; bound?: boolean }) {
+    const claims: (string | null)[] = [];
+    const times: string[] = [];
+    return {
+      claims,
+      times,
+      async setup() {
+        const f = await coordinatorFixture();
+        // Bound to the seller whose session answers "private marker", when `bound`.
+        const boundSeller = options.bound ? await sellerDigest(f.input.connectionId, "private marker") : null;
+        const ports = {
+          ...f.ports,
+          historyAccess: async () => "granted" as const,
+          wait: async (ms: number) => f.setNow(f.now() + ms),
+          request: async (request: Request) => {
+            if (request.url.endsWith("/claim")) {
+              claims.push(request.headers.get("X-Channel-Seller-Sign-In"));
+              const time = new Date(f.now()).toISOString();
+              times.push(time);
+              return Response.json(
+                { reservation: null, pollWindowSeconds: 60 },
+                {
+                  headers: {
+                    "X-Channel-Server-Time": time,
+                    // A new scan each claim, so each claim reads the session again.
+                    "X-Channel-History": JSON.stringify({
+                      ...work,
+                      seller: boundSeller,
+                      scanId: crypto.randomUUID(),
+                      expiresAt: f.now() + 90000,
+                    }),
+                  },
+                },
+              );
+            }
+            if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+            if (request.url.includes("auth-detail"))
+              return options.session() === 200
+                ? Response.json({ seller: { sellerKey: options.sellerKey?.() ?? "private marker" } })
+                : new Response(null, { status: options.session() });
+            return Response.json({ orders: [detail], totalOrders: 1 });
+          },
+        };
+        const poll = (coordinator: ReturnType<typeof createConnectorOperationCoordinator>, pairing?: number) => {
+          f.setNow(f.now() + 60_000);
+          return coordinator.coordinate({ ...f.input, reason: "work", ...(pairing === undefined ? {} : { pairing }) });
+        };
+        return { f, ports, poll };
+      },
+    };
+  }
+  it("reports the latest observation on every work claim, stamped with the server time of the claim it read under", async () => {
+    let session = 401;
+    const h = historyPolls({ session: () => session });
+    const { ports, poll } = await h.setup();
+    const coordinator = createConnectorOperationCoordinator(ports);
+    await poll(coordinator);
+    await poll(coordinator);
+    session = 200;
+    await poll(coordinator);
+    await poll(coordinator);
+    await poll(coordinator);
+    const [t1, t2, t3, t4] = h.times;
+    // Nothing is cleared on a response: each claim carries the latest observation until a newer one replaces it.
+    expect(h.claims).toEqual([null, `signed-out ${t1}`, `signed-out ${t2}`, `signed-in ${t3}`, `signed-in ${t4}`]);
+  });
+  it("replaces a signed-in observation once the session belongs to another seller", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      let sellerKey = "private marker";
+      const h = historyPolls({ session: () => 200, sellerKey: () => sellerKey, bound: true });
+      const { ports, poll } = await h.setup();
+      const coordinator = create(ports);
+      await poll(coordinator);
+      sellerKey = "another seller";
+      await poll(coordinator);
+      await poll(coordinator);
+      return h.claims.map((claim) => claim?.split(" ")[0] ?? null);
+    };
+    // Signed out is never a release, so another seller's session cannot carry the bound seller's recovery.
+    expect(await run()).toEqual([null, "signed-in", "signed-out"]);
+    // Control: returning `wrong-seller` without replacing the observation keeps sending the old positive.
+    const control = mutatedStagedImport({
+      history: [
+        [
+          '    await ports.signedIn?.(false);\n    return { kind: "wrong-seller" } as const;',
+          '    return { kind: "wrong-seller" } as const;',
+        ],
+      ],
+    });
+    expect(await run(control.createConnectorOperationCoordinator)).toEqual([null, "signed-in", "signed-in"]);
+  });
+  it("sends nothing after a worker restart or a new pairing until a fresh read observes", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      let session = 200;
+      const h = historyPolls({ session: () => session });
+      const { ports, poll } = await h.setup();
+      const before = create(ports);
+      await poll(before, 1);
+      await poll(before, 1);
+      // A restarted worker, then the same worker after a new pairing, each while signed out.
+      session = 401;
+      await poll(create(ports), 1);
+      await poll(before, 2);
+      return h.claims.map((claim) => claim?.split(" ")[0] ?? null);
+    };
+    expect(await run()).toEqual([null, "signed-in", null, null]);
+    // Control: ignoring the pairing number carries the old pairing's observation into the new one.
+    const shared = mutatedStagedImport({
+      coordinator: [["signIn.begin(input.connectionId, input.pairing)", "signIn.begin(input.connectionId)"]],
+    });
+    expect(await run(shared.createConnectorOperationCoordinator)).toEqual([null, "signed-in", null, "signed-in"]);
+  });
+  it("reports signed in only once the session decodes to the bound seller", async () => {
+    const observe = async (read: typeof readHistory, session: () => Response, bound: string | null) => {
+      const observed: boolean[] = [];
+      await read({ ...work, seller: bound }, "connection", {
+        request: async (req) =>
+          req.url.includes("auth-detail") ? session() : Response.json({ orders: [detail], totalOrders: 1 }),
+        now: () => 0,
+        permitted: async () => true,
+        signedIn: (value) => {
+          observed.push(value);
+        },
+      });
+      return observed;
+    };
+    const malformed = () => new Response("{not json", { headers: { "content-type": "application/json" } });
+    const otherSeller = () => Response.json({ seller: { sellerKey: "another seller" } });
+    const own = () => Response.json({ seller: { sellerKey: "private marker" } });
+    expect(await observe(readHistory, malformed, null)).toEqual([]);
+    // Another seller's session replaces any earlier positive with signed out.
+    expect(await observe(readHistory, otherSeller, seller)).toEqual([false]);
+    expect(await observe(readHistory, own, null)).toEqual([true]);
+    // Marked on any 200 JSON response, a body that never decoded or another seller recovers.
+    const early = evaluate(
+      readFileSync(new URL("../../connector-client/domain/history-read.ts", import.meta.url), "utf8")
+        .replace(
+          "    const reader = response.body.getReader();",
+          "    await ports.signedIn?.(true);\n    const reader = response.body.getReader();",
+        )
+        .replace("      await ports.signedIn?.(true);\n", ""),
+      {
+        "../../connections/domain/validation": connectionValidation,
+        "../../tcgplayer-orders/domain/history": historyDomain,
+      },
+    ).readHistory as typeof readHistory;
+    expect(await observe(early, malformed, null)).toEqual([true]);
+    expect(await observe(early, otherSeller, seller)).toEqual([true, false]);
   });
   function fixture(next: unknown) {
     const request = vi.fn(async (req: Request) =>

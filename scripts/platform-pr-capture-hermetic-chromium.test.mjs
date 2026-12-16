@@ -11,7 +11,7 @@ const workflow = parse(readFileSync(resolve(".github/workflows/platform-pr.yml")
 const job = workflow.jobs["capture-hermetic-chromium"];
 const gate = workflow.jobs["pr-required"].steps.find((step) => step.name === "Verify required jobs");
 const condition =
-  "needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')";
+  "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')";
 const bash =
   process.platform === "win32"
     ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")

@@ -15,6 +15,7 @@ import {
   catalogScopeProductDomainContracts,
   normalizeCatalogScopeProductDomain,
 } from "../../scope-registry/domain/contract";
+import { sealedRequestProductLine } from "../../source-observations/api/providers/tcgplayer/sealed-request-coordinates";
 import { observeCountCapturePlan } from "./count-capture-context";
 import {
   buildScopeSyncBatchPreview,
@@ -243,6 +244,12 @@ function catalogSyncScopeFromRecord(
   const languageCode = selection.mode === "matching-scope" ? selection.query.languageCode : null;
   const refreshUnit =
     record.scope_kind === "product-line" ? catalogSetNamesUnitKeyForProductDomain(record.product_domain) : undefined;
+  // Browser sealed-product work plans only per set or expansion; a product-line
+  // record's sealed mapping carries the product line for those scopes, not work here.
+  const sealedPlannable = record.scope_kind === "set" || record.scope_kind === "expansion";
+  const mappedUnitKeys = mappings
+    .map((mapping) => mapping.unit_key)
+    .filter((unitKey) => sealedPlannable || sealedRequestProductLine(unitKey) === null);
   return {
     scopeVersion: "catalog-sync-scope-v2",
     productDomain: record.product_domain,
@@ -252,7 +259,7 @@ function catalogSyncScopeFromRecord(
       scopeRecordId: record.scope_record_id,
     },
     providerParticipation: {
-      selectedUnitKeys: [...mappings.map((mapping) => mapping.unit_key), ...(refreshUnit ? [refreshUnit] : [])],
+      selectedUnitKeys: [...mappedUnitKeys, ...(refreshUnit ? [refreshUnit] : [])],
     },
   };
 }

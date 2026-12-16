@@ -491,9 +491,11 @@
     "bounded-contexts/pricing/features/market-rollups/read-model/stat-hygiene-policy-revision.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/integrity/integrity-projection.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/payout-review-lock.ts",
+    "bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/source/source-projection.ts",
     "bounded-contexts/pricing/features/market-trades/read-model/queries.ts",
     "bounded-contexts/pricing/features/market-trades/read-model/rollup-rederive-queue.ts",
+    "bounded-contexts/pricing/features/market-trades/read-model/shipping-evidence.ts",
     "bounded-contexts/pricing/features/offer-targets/read-model/queries.ts",
     "bounded-contexts/pricing/features/own-sale-observations/integrations/inventory/projection.ts",
     "bounded-contexts/pricing/features/own-sale-observations/read-model/queries.ts",
@@ -599,6 +601,7 @@
     "infrastructure/platform-runtime/evidence-window-registration.ts",
     "infrastructure/platform-runtime/mcp-audit-log.ts",
     "infrastructure/platform-runtime/post-write-token-store.ts",
+    "infrastructure/platform-runtime/projection-wake-relay.ts",
     "infrastructure/platform-runtime/realtime-outbox-store.ts",
     "infrastructure/platform-runtime/retention-sweep.ts",
     "infrastructure/platform-runtime/ucp-profile-resolver.ts",
@@ -610,10 +613,7 @@
     "infrastructure/web-notifications/index.ts",
     "scripts/catalog-provider-send-window.ts"
   ],
-  "unprovableForm": [
-    "infrastructure/platform-runtime/projection-wake-relay.ts",
-    "infrastructure/platform-runtime/realtime-stream-limiter.ts"
-  ],
+  "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
     "count": 296,
     "fileCounts": {
