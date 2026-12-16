@@ -8,8 +8,9 @@ import { buyerVisibleListingPredicateSql, buyerVisibleListingQuantitySql } from 
 
 /**
  * Marketplace facts that change only a Listing's photos. They do not advance the Listing's
- * commercial stream version, so Discovery stores nothing for them; it only tells buyers' listing
- * and item views to read the Listing again.
+ * commercial stream version, so Discovery's buyer-facing rows do not change. The projection
+ * records one decision per fact and tells buyers' listing and item views to read the Listing
+ * again.
  */
 export const MARKETPLACE_LISTING_PHOTO_EVENT_TYPES = [
   "marketplace.listing.photos-added",
