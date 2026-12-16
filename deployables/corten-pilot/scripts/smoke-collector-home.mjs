@@ -87,6 +87,19 @@ async function choose(page, name, current, shot, scripted = true, nextField = nu
   // its final position before taking a screenshot, measuring contrast or clicking.
   await choices.evaluate((form) => Promise.allSettled(form.getAnimations({ subtree: true }).map((a) => a.finished)));
   await expect(choices.getByRole("button", { name: current, exact: true })).toHaveAttribute("aria-pressed", "true");
+  if (shot && page.viewportSize().width < 640) {
+    const search = page.getByRole("link", { name: "Search the marketplace" });
+    const menu = await choices.boundingBox();
+    assert(menu.x >= 12 && menu.x + menu.width <= page.viewportSize().width - 12, "Appearance needs side gutters");
+    assert(menu.y + menu.height <= (await search.boundingBox()).y, "Appearance covers the search action");
+    const modes = choices.getByRole("button");
+    await expect(modes).toHaveCount(3);
+    for (const mode of await modes.all()) {
+      await expect(mode).toBeInViewport({ ratio: 1 });
+      const box = await mode.boundingBox();
+      assert(box.width >= 44 && box.height >= 44, "small appearance target");
+    }
+  }
   if (shot) await capture(page, shot);
   if (scripted && page.viewportSize().width === 390) {
     if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);

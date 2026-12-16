@@ -54,6 +54,9 @@ pub struct BulkFormId;
 pub struct ListingHealthId;
 #[derive(Id)]
 pub struct ListingRowsId;
+/// Keep focus on the same offer when a live refresh moves it to another row.
+#[derive(Id)]
+struct SellerListingRowId<'a>(&'a str);
 #[derive(Id)]
 pub struct FeeReportId;
 
@@ -758,7 +761,7 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
             } else {
                 <ul class={Listings}>
                     for row in &page.items {
-                        <li class={Listing}>
+                        <li id={SellerListingRowId(&row.listing_id)} class={Listing}>
                             <label class={Pick}>
                                 <input
                                     type="checkbox"

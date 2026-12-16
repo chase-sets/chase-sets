@@ -228,6 +228,30 @@
   color-scheme: dark;
   background: Canvas;
 }
+@media (width < 40rem) {
+  .choices:popover-open {
+    width: min(18rem, calc(100% - 2rem));
+    justify-self: center;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .choices strong {
+    grid-column: 1 / -1;
+  }
+  .choices button {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+  .choices button svg {
+    position: absolute;
+    inset: var(--space-2) var(--space-1) auto auto;
+  }
+}
 .nav .button {
   min-height: 2.75rem;
   border-radius: var(--radius-full);

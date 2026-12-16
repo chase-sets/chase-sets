@@ -321,10 +321,10 @@ async function largeCatalog(page, width, theme, js) {
   assert.deepEqual(clipped, [], "large counts fit in full without wrapping");
   if (js && width >= 768) await capture(page, "floor", theme);
   const last = page.locator('main a[href="/account/listings/shop_199749"]');
-  await last.scrollIntoViewIfNeeded();
   await last.focus();
   await expect(last).toBeFocused();
   await last.click({ trial: true });
+  await expect(last).toBeInViewport({ ratio: 1 });
   const next = page.locator("main a[rel=next]");
   await expect(next).toHaveAttribute("href", /limit=250&offset=199750/);
   await next.click();
@@ -346,7 +346,42 @@ async function largeCatalog(page, width, theme, js) {
   );
 }
 
+// Move the second listing into first place using the real server's next window of
+// fixture rows. A live patch must not transfer keyboard focus to a different offer.
+async function liveListingFocus() {
+  const page = await browser.newPage({ baseURL: origin, serviceWorkers: "block" });
+  const release = Promise.withResolvers();
+  await page.context().addCookies([{ name: "chase_sets_session", value: "shop_floor", url: origin }]);
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin || route.request().method() !== "GET") return route.abort();
+    if (url.pathname !== "/account/listings/live") return route.continue();
+    await release.promise;
+    url.searchParams.set("offset", "101");
+    await route.continue({ url: url.href });
+  });
+  try {
+    await visit(page, "/account/listings?limit=25&offset=100");
+    const first = page.locator("main input[name=listingIds]").first();
+    const chosen = page.locator('main input[value="shop_101"]');
+    const open = page.locator('main a[href="/account/listings/shop_101"]');
+    await expect(first).toHaveValue("shop_100");
+    await chosen.check();
+    await open.focus();
+    await expect(open).toBeFocused();
+    release.resolve();
+    await expect(first).toHaveValue("shop_101");
+    await expect(chosen).toBeChecked();
+    await expect(page.locator("main input[name=listingIds]:checked")).toHaveCount(1);
+    await expect(open).toBeFocused();
+  } finally {
+    release.resolve();
+    await page.close();
+  }
+}
+
 try {
+  await liveListingFocus();
   await seller(390, "dark", false);
   for (const width of [390, 1280, 320, 768]) {
     for (const theme of ["dark", "light"]) await seller(width, theme, true);
