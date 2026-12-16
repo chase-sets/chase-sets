@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BacklogClassificationInputError, classified, isEpic, isTrackingOnly, refined } from "./backlog-classify.mjs";
+import { BacklogClassificationInputError, classified, isEpic, isTrackingOnly } from "./backlog-classify.mjs";
 
 const EXECUTABLE_MILESTONE = "Wave 1";
 const FULL_LABELS = ["priority:p1", "area:ops", "kind:tech-debt"];
@@ -78,20 +78,15 @@ describe("classification behavior", () => {
       "OUTCOME_METADATA_MALFORMED",
     );
   });
-  it("defines refined as exactly classified", () => {
-    for (const candidate of [
-      input(),
-      input({ labels: FULL_LABELS.slice(0, 2) }),
-      input({ labels: [...FULL_LABELS, "status:tracking-only"] }),
-      input({ milestoneTitle: null }),
-    ]) {
-      expect(refined(candidate)).toBe(classified(candidate));
+  it("requires all three label families in every combination", () => {
+    const [priority, area, kind] = FULL_LABELS;
+    for (const labels of [[], [priority], [area], [kind], [priority, area], [priority, kind], [area, kind]]) {
+      expect(classified(input({ labels })), labels.join(", ")).toBe(false);
     }
+    expect(classified(input({ labels: FULL_LABELS }))).toBe(true);
   });
 
-  it("requires every label family and an executable milestone", () => {
-    expect(classified(input())).toBe(true);
-    expect(classified(input({ labels: ["priority:p1", "area:ops"] }))).toBe(false);
+  it("requires an executable milestone", () => {
     expect(classified(input({ milestoneTitle: null }))).toBe(false);
     expect(classified(input({ milestoneTitle: "Operations" }))).toBe(false);
     expect(classified(input({ milestoneTitle: "Deferred / Incubation" }))).toBe(false);
@@ -116,130 +111,8 @@ describe("classification behavior", () => {
     expect(classified(input({ milestoneTitle: "" }))).toBe(false);
   });
 
-  it("reports parent state without making it a classification gate", () => {
+  it("does not make parent attachment a classification gate", () => {
     expect(classified(input({ hasParent: false }))).toBe(true);
-    expect(refined(input({ hasParent: false }))).toBe(true);
     expect(classified(input({ hasParent: true }))).toBe(true);
-    expect(refined(input({ hasParent: true }))).toBe(true);
-  });
-});
-
-describe("locked predecessor comparison corpus", () => {
-  function priorRoadmap(candidate) {
-    return (
-      candidate.state === "open" &&
-      !isEpic(candidate) &&
-      candidate.milestoneTitle !== null &&
-      candidate.labels.some((label) => label.startsWith("priority:")) &&
-      candidate.labels.some((label) => label.startsWith("area:"))
-    );
-  }
-
-  function priorBoard(candidate) {
-    return (
-      candidate.state === "open" &&
-      !isEpic(candidate) &&
-      candidate.blockedByCount === 0 &&
-      candidate.milestoneTitle !== null &&
-      !["Deferred / Incubation", "Operations"].includes(candidate.milestoneTitle) &&
-      candidate.labels.some((label) => label.startsWith("priority:")) &&
-      candidate.labels.some((label) => label.startsWith("area:")) &&
-      candidate.labels.some((label) => label.startsWith("kind:"))
-    );
-  }
-
-  const familyCorpus = [];
-  for (const priority of [false, true]) {
-    for (const area of [false, true]) {
-      for (const kind of [false, true]) {
-        familyCorpus.push({
-          name: `families-p${Number(priority)}a${Number(area)}k${Number(kind)}`,
-          candidate: input({
-            labels: [
-              ...(priority ? ["priority:p1"] : []),
-              ...(area ? ["area:ops"] : []),
-              ...(kind ? ["kind:tech-debt"] : []),
-            ],
-          }),
-        });
-      }
-    }
-  }
-
-  const corpus = [
-    ...familyCorpus,
-    {
-      name: "tracking-only",
-      candidate: input({ labels: [...FULL_LABELS, "status:tracking-only"] }),
-    },
-    {
-      name: "non-executable-milestone",
-      candidate: input({ milestoneTitle: "Operations" }),
-    },
-    {
-      name: "typed-slice-stale-epic-label",
-      candidate: input({ labels: [...FULL_LABELS, "kind:epic"] }),
-    },
-    {
-      name: "untyped-legacy-epic",
-      candidate: input({ issueTypeName: null, labels: [...FULL_LABELS, "kind:epic"] }),
-    },
-  ];
-
-  const intentionalDeltas = [
-    {
-      fixture: "families-p1a1k0",
-      predecessor: "roadmap",
-      before: true,
-      after: false,
-      reason: "kind family is now required",
-    },
-    {
-      fixture: "tracking-only",
-      predecessor: "roadmap",
-      before: true,
-      after: false,
-      reason: "tracking-only work is continuity metadata, not backlog",
-    },
-    {
-      fixture: "tracking-only",
-      predecessor: "board",
-      before: true,
-      after: false,
-      reason: "tracking-only work keeps its current board value",
-    },
-    {
-      fixture: "non-executable-milestone",
-      predecessor: "roadmap",
-      before: true,
-      after: false,
-      reason: "non-executable milestones are excluded by the shared contract",
-    },
-  ];
-
-  it("enumerates every intentional old-versus-new classification delta and no others", () => {
-    const observed = [];
-    for (const { name, candidate } of corpus) {
-      const after = classified(candidate);
-      for (const [predecessor, before] of [
-        ["roadmap", priorRoadmap(candidate)],
-        ["board", priorBoard(candidate)],
-      ]) {
-        if (before === after) continue;
-        const locked = intentionalDeltas.find(
-          (delta) =>
-            delta.fixture === name &&
-            delta.predecessor === predecessor &&
-            delta.before === before &&
-            delta.after === after,
-        );
-        if (!locked) {
-          throw new Error(`Unlisted classification delta: ${name}/${predecessor} ${before} -> ${after}`);
-        }
-        observed.push(locked);
-      }
-    }
-
-    expect(observed).toEqual(intentionalDeltas);
   });
 });

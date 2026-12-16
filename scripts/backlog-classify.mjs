@@ -111,7 +111,3 @@ export function classified(input) {
     value.labels.some((label) => label.startsWith("kind:"))
   );
 }
-
-export function refined(input) {
-  return classified(input);
-}
