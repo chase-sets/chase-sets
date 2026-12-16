@@ -921,9 +921,18 @@ export function createLeaseHeldByOtherProbe(db: PgQueryable) {
 
 export function createPostgresPlatformControlPlane(
   db: PgTransactionalPool,
-  options: Readonly<{ lifecycle?: RuntimeLifecycleRegistry }> = {},
+  options: Readonly<{
+    lifecycle?: RuntimeLifecycleRegistry;
+    /**
+     * Direct (session-compatible) pool for projection-operation event LISTEN,
+     * normally `PLATFORM_WORK_SIGNAL_DATABASE_URL`. Defaults to `db`; on a
+     * transaction-pooled pool the waits poll instead of listening.
+     * Issue: https://github.com/chase-sets/chase-sets/issues/12534
+     */
+    notificationWaiterPool?: PgTransactionalPool;
+  }> = {},
 ): PlatformControlPlane {
-  const projectionOperationWaiter = createProjectionOperationNotificationWaiter(db);
+  const projectionOperationWaiter = createProjectionOperationNotificationWaiter(options.notificationWaiterPool ?? db);
   const unregisterProjectionOperationWaiter = options.lifecycle?.register({
     name: "platform-control-plane.projection-operation-waiter",
     stop: () => projectionOperationWaiter.stop(),
@@ -1907,6 +1916,7 @@ async function runControlPlaneWrite<T>(db: PgTransactionalPool, work: (queryable
 }
 
 function createProjectionOperationNotificationWaiter(db: PgTransactionalPool) {
+  // On a transaction-pooled pool the composite waiter never issues LISTEN; waits poll.
   const waiter = createPostgresWorkSignalWaiter(db, {
     channel: PROJECTION_OPERATION_NOTIFY_CHANNEL,
     // Circuit-break LISTEN redials under sustained control-DB connect
