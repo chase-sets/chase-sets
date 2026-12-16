@@ -43,6 +43,68 @@ const blueprint: ProductDefiningBlueprint = {
   ],
 };
 
+describe("merchandise identity", () => {
+  const size = "dim_size" as DimensionId;
+  const color = "dim_color" as DimensionId;
+  const medium = "chc_medium" as OptionId;
+  const blue = "chc_blue" as OptionId;
+  const red = "chc_red" as OptionId;
+  const hoodie = {
+    catalogItemId: "cat_hoodie" as CatalogItemId,
+    blueprint: {
+      dimensionRules: [
+        { dimensionId: color, required: true, allowedOptionIds: [blue, red] },
+        { dimensionId: size, required: true, allowedOptionIds: [medium] },
+      ],
+      canonicalDimensionOrder: [size, color],
+    },
+    selectedOptions: [
+      { dimensionId: color, optionId: blue },
+      { dimensionId: size, optionId: medium },
+    ],
+  };
+
+  it("identifies a hoodie by size and color regardless of selection or rule order", () => {
+    const resolved = resolveProduct(hoodie);
+    expect(resolved).toEqual({
+      productId: "cat_hoodie::dim_size:chc_medium|dim_color:chc_blue",
+      selectedOptions: [...hoodie.selectedOptions].reverse(),
+    });
+    expect(resolveProduct({ ...hoodie, selectedOptions: [...hoodie.selectedOptions].reverse() })).toEqual(resolved);
+    expect(
+      resolveProduct({
+        ...hoodie,
+        selectedOptions: [
+          { dimensionId: size, optionId: medium },
+          { dimensionId: color, optionId: red },
+        ],
+      }).productId,
+    ).not.toBe(resolved.productId);
+  });
+
+  it("rejects repeated dimensions rather than silently picking a color", () => {
+    expect(() =>
+      resolveProduct({
+        ...hoodie,
+        selectedOptions: [...hoodie.selectedOptions, { dimensionId: color, optionId: red }],
+      }),
+    ).toThrowError("Selections may include at most one option per dimension.");
+    expect(() =>
+      resolveProduct({ ...hoodie, blueprint: { ...hoodie.blueprint, canonicalDimensionOrder: [size, size] } }),
+    ).toThrowError("Product resolution requires a canonical order for every blueprint dimension.");
+  });
+
+  it("identifies a plushie without inventing any dimensions", () => {
+    expect(
+      resolveProduct({
+        catalogItemId: "cat_plushie" as CatalogItemId,
+        blueprint: { dimensionRules: [], canonicalDimensionOrder: [] },
+        selectedOptions: [],
+      }),
+    ).toEqual({ productId: "cat_plushie::", selectedOptions: [] });
+  });
+});
+
 describe("catalog product resolution", () => {
   it("resolves a raw card product", () => {
     const result = resolveProduct({

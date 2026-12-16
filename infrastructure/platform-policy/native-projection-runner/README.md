@@ -43,9 +43,11 @@ runs the Discovery marker against the real TypeScript handler set and
 compares documents, history (without the sequence-assigned `history_id`),
 the ledger and quarantine, including retry counts. It covers creates and
 revisions with nested, large-integer, fractional, null and escaped values,
-timestamp spellings, doubles a non-round-trip parser misreads and the largest finite double, a revision without a document, the prefix and type
+timestamp spellings, doubles a non-round-trip parser misreads and the
+largest finite double, a revision without a document, the prefix and type
 filters, handback in both directions, lost-marker recovery over deleted rows,
-each stall with its own handback, and PostgreSQL rejections that quarantine on both
+each stall with its own handback, and PostgreSQL rejections that
+quarantine on both
 sides with an operator retry.
 
 Use only a fresh disposable PG18 cluster. Set `DISCOVERY_POLICY_RUNNER_URL` to
