@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
-import { readSkus, retryAfterSeconds } from "../domain/sku-read";
+import { admittedSkuRead, readSkus, retryAfterSeconds } from "../domain/sku-read";
 import type { ConnectorRequestOptions } from "../domain/connector-background-contract";
 import { createProviderBudget } from "../domain/provider-budget";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
@@ -323,7 +323,7 @@ describe("paired SKU reads", () => {
     expect(providerReads(requests)).toEqual([]);
   });
 
-  it("refuses a raw product read, even from inside the budget's slot", async () => {
+  it("surfaces a raw product read as a wiring error, even from inside the budget's slot", async () => {
     const bypass = mutatedStagedImport({
       coordinator: [
         [
@@ -335,12 +335,10 @@ describe("paired SKU reads", () => {
     const { f, coordinator, requests } = await fixture("granted", () => Response.json(detail), 0, {
       create: bypass.createConnectorOperationCoordinator,
     });
-    await coordinator.coordinate({ ...f.input, reason: "work" });
+    // The reader absorbs network errors, so the coordinator itself must fail rather than report.
+    await expect(coordinator.coordinate({ ...f.input, reason: "work" })).rejects.toThrow("unbudgeted-provider-request");
     expect(providerReads(requests)).toEqual([]);
-    expect((await requests.at(-1)!.json()).results.map((result: { outcome: unknown }) => result.outcome)).toEqual([
-      { kind: "incomplete" },
-      { kind: "incomplete" },
-    ]);
+    expect(requests.filter((request) => request.url.endsWith("/ingest"))).toEqual([]);
   });
 
   it.each([
@@ -386,6 +384,23 @@ describe("paired SKU reads", () => {
   });
 });
 
+describe("the admitted product read", () => {
+  const read = (url: string) => new Request(url, { redirect: "error", credentials: "omit" });
+  it("admits only the product detail on the product host", () => {
+    expect(admittedSkuRead(read("https://mp-search-api.tcgplayer.com/v2/product/610001/details")).url).toBe(
+      "https://mp-search-api.tcgplayer.com/v2/product/610001/details",
+    );
+  });
+  // The budget binds the product endpoint to this host too; this guard holds on its own.
+  it.each([
+    "https://store.tcgplayer.com/v2/product/610001/details",
+    "https://mpapi.tcgplayer.com/v2/product/610001/details",
+    "http://mp-search-api.tcgplayer.com/v2/product/610001/details",
+    "https://mp-search-api.tcgplayer.com:8443/v2/product/610001/details",
+  ])("refuses the detail path on %s", (url) => {
+    expect(() => admittedSkuRead(read(url))).toThrow("sku-read-refused");
+  });
+});
 describe("product reads", () => {
   const permitted = async () => true;
   const now = () => Date.parse("2026-12-15T12:00:00Z");

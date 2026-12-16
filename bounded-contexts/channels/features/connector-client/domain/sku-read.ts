@@ -43,8 +43,6 @@ export function admittedSkuRead(input: Request): Request {
     url.origin !== new URL(origin).origin ||
     !/^\/v2\/product\/[1-9]\d{0,18}\/details$/.test(url.pathname) ||
     url.search !== "" ||
-    url.username !== "" ||
-    url.password !== "" ||
     request.redirect !== "error" ||
     request.credentials !== "omit"
   )

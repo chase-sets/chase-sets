@@ -169,7 +169,9 @@ describe("one TCGplayer budget per browser connection", () => {
       wait: f.wait,
       request: async () => new Response(null, { status: 429, headers: { "retry-after": until } }),
     });
-    await budget.run("a", "history", "search", signal, (send) => send(new Request("https://synthetic.invalid/")));
+    await budget.run("a", "history", "search", signal, (send) =>
+      send(new Request("https://order-management-api.tcgplayer.com/")),
+    );
     f.advance(541_000);
     expect(await budget.ready("a", ["search"])).toBe(false);
     f.advance(60_000);
@@ -193,7 +195,11 @@ describe("one TCGplayer budget per browser connection", () => {
     });
     const read = (lane: "skus" | "orders") =>
       budget.run("a", lane, lane === "skus" ? "product" : "detail", signal, (send) =>
-        send(new Request("https://synthetic.invalid/")),
+        send(
+          new Request(
+            lane === "skus" ? "https://mp-search-api.tcgplayer.com/" : "https://order-management-api.tcgplayer.com/",
+          ),
+        ),
       );
     await read("skus");
     await read("orders");
@@ -220,7 +226,7 @@ describe("one TCGplayer budget per browser connection", () => {
       },
     });
     const firstRead = first.run("a", "skus", "product", signal, (send) =>
-      send(new Request("https://synthetic.invalid/")),
+      send(new Request("https://mp-search-api.tcgplayer.com/")),
     );
     await handedOver.promise;
     // The worker restarts with that response outstanding.
@@ -233,7 +239,9 @@ describe("one TCGplayer budget per browser connection", () => {
         return new Response();
       },
     });
-    await second.run("a", "orders", "detail", signal, (send) => send(new Request("https://synthetic.invalid/")));
+    await second.run("a", "orders", "detail", signal, (send) =>
+      send(new Request("https://order-management-api.tcgplayer.com/")),
+    );
     outstanding.resolve();
     await firstRead;
     expect(sent[1]! - sent[0]!).toBeGreaterThanOrEqual(10_000);
@@ -259,7 +267,7 @@ describe("one TCGplayer budget per browser connection", () => {
       "skus",
       "product",
       signal,
-      (send) => send(new Request("https://synthetic.invalid/")),
+      (send) => send(new Request("https://mp-search-api.tcgplayer.com/")),
       async () => {
         guarding.resolve();
         await guarded.promise;
@@ -278,7 +286,9 @@ describe("one TCGplayer budget per browser connection", () => {
       },
       request: transport("second"),
     });
-    await second.run("a", "orders", "detail", signal, (send) => send(new Request("https://synthetic.invalid/")));
+    await second.run("a", "orders", "detail", signal, (send) =>
+      send(new Request("https://order-management-api.tcgplayer.com/")),
+    );
     guarded.resolve();
     await firstRead;
     expect(Math.abs(sent.second! - sent.first!)).toBeGreaterThanOrEqual(10_000);
@@ -294,7 +304,7 @@ describe("one TCGplayer budget per browser connection", () => {
       "skus",
       "product",
       cancel.signal,
-      (send) => send(new Request("https://synthetic.invalid/")),
+      (send) => send(new Request("https://mp-search-api.tcgplayer.com/")),
       async () => {
         cancel.abort();
       },
@@ -311,7 +321,7 @@ describe("one TCGplayer budget per browser connection", () => {
         sent.push(f.now());
         return new Response();
       },
-    }).run("a", "orders", "detail", signal, (send) => send(new Request("https://synthetic.invalid/")));
+    }).run("a", "orders", "detail", signal, (send) => send(new Request("https://order-management-api.tcgplayer.com/")));
     expect(network).not.toHaveBeenCalled();
     expect(sent).toEqual([start + 10_000]);
   });
@@ -331,7 +341,9 @@ describe("one TCGplayer budget per browser connection", () => {
       },
     });
     await expect(
-      budget.run("a", "skus", "product", cancel.signal, (send) => send(new Request("https://synthetic.invalid/"))),
+      budget.run("a", "skus", "product", cancel.signal, (send) =>
+        send(new Request("https://mp-search-api.tcgplayer.com/")),
+      ),
     ).rejects.toThrow();
     await budget.run("a", "orders", "detail", signal, async () => new Response());
     expect(network).not.toHaveBeenCalled();
@@ -352,7 +364,7 @@ describe("one TCGplayer budget per browser connection", () => {
       },
     });
     await expect(
-      budget.run("a", "skus", "product", signal, (send) => send(new Request("https://synthetic.invalid/"))),
+      budget.run("a", "skus", "product", signal, (send) => send(new Request("https://mp-search-api.tcgplayer.com/"))),
     ).rejects.toThrow("connector-transport-request-expired");
     expect(network).not.toHaveBeenCalled();
   });
