@@ -102,13 +102,26 @@ export function buildNativeInventoryExportCsv(rows: readonly NativeInventoryExpo
   return [headers, ...csvRows].map((row) => row.map(csvCell).join(",")).join("\n");
 }
 
-export function parseImportCsv(text: string): ImportCsvRow[] {
+export function parseImportCsv(text: string, sourceRowNumbers?: number[]): ImportCsvRow[] {
+  return parseImportCsvWithHeaders(text, sourceRowNumbers).rows;
+}
+
+export function parseImportCsvWithHeaders(
+  text: string,
+  sourceRowNumbers?: number[],
+): { headers: string[]; rows: ImportCsvRow[] } {
   if (/[\u0000\uFFFD]/u.test(text)) {
     throw new Error("Import CSV contains invalid text encoding.");
   }
-  const records = parseRecords(text);
+  // Stored row identities count nonempty records. Diagnostics can also point
+  // back to the original spreadsheet rows, including gaps before the header.
+  const records = parseRecords(text).filter((record, index) => {
+    if (!record.some((value) => value.trim().length > 0)) return false;
+    sourceRowNumbers?.push(index + 1);
+    return true;
+  });
   if (records.length === 0) {
-    return [];
+    return { headers: [], rows: [] };
   }
 
   const headers = records[0]?.map((header) => header.trim()) ?? [];
@@ -116,10 +129,7 @@ export function parseImportCsv(text: string): ImportCsvRow[] {
   if (headers.some((header) => !header) || new Set(normalizedHeaders).size !== headers.length) {
     throw new Error("Import CSV headers must be nonempty and unique.");
   }
-  return records.slice(1).flatMap((record, index) => {
-    if (record.every((value) => value.trim().length === 0)) {
-      return [];
-    }
+  const rows = records.slice(1).map((record, index) => {
     if (record.length !== headers.length) {
       throw new Error("Import CSV row does not match its headers.");
     }
@@ -131,8 +141,9 @@ export function parseImportCsv(text: string): ImportCsvRow[] {
       }
     });
 
-    return [{ rowNumber: index + 2, values }];
+    return { rowNumber: index + 2, values };
   });
+  return { headers, rows };
 }
 
 function nativeInventoryExportOptionColumns(rows: readonly NativeInventoryExportRow[]) {
@@ -215,5 +226,5 @@ function parseRecords(text: string): string[][] {
   }
   currentRecord.push(currentValue);
   records.push(currentRecord);
-  return records.filter((record) => record.some((value) => value.trim().length > 0));
+  return records;
 }

@@ -11,22 +11,33 @@ pub use handler::{Cursor, Handler};
 /// The handler never owns the transaction, checkpoint or session.
 pub trait Projection {
     const REPLAY: Replay;
-    /// Whether the group resets by replay alone (`resetStrategy: "replay-only"`):
-    /// the only kind `recover_fenced` rebuilds.
-    const REPLAY_ONLY_RECOVERY: bool = false;
+    /// How `recover_fenced` resets this group; None: it does not recover it.
+    const RESET: Option<crate::recovery::Reset> = None;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
         event: &Fact,
     ) -> impl Future<Output = Result<(), Error>>;
+    /// The group's own reset of its read model (the incumbent's `group.reset`),
+    /// run in the reset transaction after the rebuild starts and before the
+    /// subscription is cleared. The handler has no cascade budget or cursor.
+    fn reset(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>> {
+        let _ = handler;
+        async { Ok(()) }
+    }
 }
 
 mod lease;
 mod recovery;
+mod retry;
 pub(crate) mod source;
 pub(crate) mod target;
 pub use lease::{run_fenced, run_once};
-pub use recovery::{Recovered, Recovery, recover_fenced};
+pub use recovery::{Recovered, Recovery, Request, recover_fenced};
+pub use retry::{
+    BlockedStreamRetried, BlockedStreamRetryState, Retried, STREAM_ID_LIMIT, StillBlocked,
+    retry_fenced,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -78,6 +89,8 @@ pub enum Receipt {
 struct Session {
     db: ManagedClient,
     driver: JoinHandle<()>,
+    /// The schema this session's role writes, as its endpoint declares.
+    schema: String,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -95,6 +108,7 @@ impl Session {
             driver: tokio::spawn(async move {
                 let _ = driver.await;
             }),
+            schema: e.schema.to_owned(),
         };
         let row=s.db.client().query_one("SELECT current_database()::text=$1 AND current_user::text=$2 AND session_user=current_user AND current_schema()::text=$3 AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) AND ($4::text IS NULL OR shobj_description(d.oid,'pg_database')=$4) FROM pg_catalog.pg_roles JOIN pg_catalog.pg_database d ON d.datname=current_database() WHERE rolname=current_user",
             &[&e.database,&e.role,&e.schema,&e.database_comment]).await.map_err(|_|Error::Identity)?;

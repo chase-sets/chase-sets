@@ -39,6 +39,24 @@ pub(crate) async fn pass<P: Projection>(
     .await
 }
 
+/// How a handler's failure is recorded: a rejection quarantines the stream, an
+/// exhausted transaction budget may escalate, and anything else retries.
+pub(crate) fn classify(config: &Replay, err: &Error) -> SubscriptionHandlerFailure<'static> {
+    SubscriptionHandlerFailure {
+        kind: match err {
+            Error::Handler => SubscriptionHandlerFailureKind::Permanent,
+            Error::TransactionBudget => SubscriptionHandlerFailureKind::TransactionBudgetExceeded,
+            _ => SubscriptionHandlerFailureKind::Transient,
+        },
+        message: if matches!(err, Error::Handler) {
+            config.rejected
+        } else {
+            config.interrupted
+        },
+        stack: None,
+    }
+}
+
 async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
     config: Replay,
     t: &mut T,
@@ -108,21 +126,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                     now,
                     active,
                     |e| config.event_types.contains(&e.kind.as_str()),
-                    |err| SubscriptionHandlerFailure {
-                        kind: match err {
-                            Error::Handler => SubscriptionHandlerFailureKind::Permanent,
-                            Error::TransactionBudget => {
-                                SubscriptionHandlerFailureKind::TransactionBudgetExceeded
-                            }
-                            _ => SubscriptionHandlerFailureKind::Transient,
-                        },
-                        message: if matches!(err, Error::Handler) {
-                            config.rejected
-                        } else {
-                            config.interrupted
-                        },
-                        stack: None,
-                    },
+                    |err| classify(&config, err),
                 )
                 .await
                 .map_err(|_| Error::Database)?;

@@ -1,10 +1,11 @@
-//! Recovery of a natively hosted replay-only group: the incumbent's
+//! Recovery of a natively hosted group: the incumbent's
 //! `rebuildProjectionGroup` (bounded-context-runtime/projection-groups.ts) as
 //! one leased step per call. A reset starts a rebuilding generation and clears
 //! the subscription's checkpoint, ledger, recovery marker, cascade progress and
-//! open errors in one transaction; replay passes then refill the read model in
-//! place; the pass that finds the subscription caught up settles the generation
-//! and saves the revision. Each statement matches the incumbent's.
+//! open errors in one transaction, with the group's own table reset if it has
+//! one; replay passes then refill the read model; the pass that finds the
+//! subscription caught up settles (replay-only) or cuts over (generation
+//! cutover) the generation and saves the revision. Each statement matches the incumbent's.
 
 /// The group's generation row, locked for the reset decision.
 pub const GENERATION: &str = "SELECT state, rebuilding_generation, target_projection_revision, started_at::text FROM event_projection_group_generations WHERE target_context_name = $1 AND projection_name = $2 FOR UPDATE";
@@ -27,8 +28,38 @@ pub const BLOCKED: &str = "SELECT COUNT(*) FROM event_projection_blocked_streams
 /// `settleProjectionGroupGeneration` for a rebuild token (replay-only groups):
 /// the rebuilding generation and its start time.
 pub const SETTLE: &str = "UPDATE event_projection_group_generations AS generation SET active_generation = generation.rebuilding_generation, rebuilding_generation = NULL, state = 'active', cutover_at = now(), updated_at = now() WHERE generation.target_context_name = $1 AND generation.projection_name = $2 AND generation.state = 'rebuilding' AND generation.rebuilding_generation = $3 AND generation.started_at = $5::text::timestamptz AND generation.target_projection_revision = $4";
+/// `completeProjectionGroupGenerationRebuild` for a rebuild token (generation-cutover
+/// groups), without an operation id: same parameters as `SETTLE`.
+pub const COMPLETE_CUTOVER: &str = "UPDATE event_projection_group_generations AS generation SET previous_generation = generation.active_generation, previous_generation_retain_until = now() + interval '7 days', active_generation = generation.rebuilding_generation, rebuilding_generation = NULL, state = 'active', operation_id = NULL, cutover_at = now(), updated_at = now() WHERE generation.target_context_name = $1 AND generation.projection_name = $2 AND generation.state = 'rebuilding' AND generation.rebuilding_generation = $3 AND generation.started_at = $5::text::timestamptz AND generation.target_projection_revision = $4";
+/// For the group's own reset only, until its transaction ends: the session's
+/// schema alone, so the tables it creates land there rather than in the
+/// explicitly listed `pg_catalog`. Name lookup is unchanged, since PostgreSQL
+/// searches `pg_catalog` first when the path omits it.
+pub const RESET_PATH: &str = "SELECT set_config('search_path', format('%I', $1::text), true)";
 /// `saveProjectionGroupRevision`.
 pub const SAVE_REVISION: &str = "INSERT INTO event_projection_group_revisions (target_context_name, projection_name, projection_revision, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (target_context_name, projection_name) DO UPDATE SET projection_revision = EXCLUDED.projection_revision, updated_at = EXCLUDED.updated_at";
+
+/// How a group resets, as its manifest's `resetStrategy` declares. Both start a
+/// rebuilding generation and replay into the read model in place; they differ
+/// in the group's own reset step and in how the rebuild completes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reset {
+    /// `replay-only`: no table reset; completion settles the generation.
+    ReplayOnly,
+    /// `generation-cutover`: the group's own reset runs in the reset
+    /// transaction, and completion keeps the previous generation for 7 days.
+    GenerationCutover,
+}
+
+impl Reset {
+    /// The statement that completes a rebuild of this kind.
+    pub fn complete_sql(self) -> &'static str {
+        match self {
+            Self::ReplayOnly => SETTLE,
+            Self::GenerationCutover => COMPLETE_CUTOVER,
+        }
+    }
+}
 
 /// The locked generation row and stored revision, as read under the lease.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +84,7 @@ pub enum Step {
     Reset,
     /// Continue this revision's rebuild into the generation.
     Replay(i64),
-    /// Another build owns the group, or it was never bootstrapped: hand back.
+    /// Another build owns the group, or its state needs an operator: hand back.
     Refuse,
 }
 
@@ -63,8 +94,9 @@ pub enum Step {
 /// rebuild left `failed` is refused, as the worker's dispatcher refuses it: it
 /// needs a handback and an operator's repair. A crash during a rebuild (its
 /// recovery marker gone) restarts the rebuild, as the incumbent's runner does.
-/// A missing revision row resets too: harmless for a replay-only group, and the
-/// dispatcher refuses that state before asking for recovery.
+/// A missing revision row resets too: harmless for a natively recovered group.
+/// A group with neither a generation row nor a revision (a new database) starts
+/// its first rebuild; the dispatcher asks for recovery in exactly that state.
 pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Step {
     let Ok(own) = i32::try_from(revision) else {
         return Step::Refuse;
@@ -73,7 +105,14 @@ pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Ste
         return Step::Refuse;
     }
     let Some(generation) = &state.generation else {
-        return Step::Refuse;
+        // A group no build has bootstrapped (a new database) starts its first
+        // rebuild, as the incumbent's first sync does. A stored revision with no
+        // generation row is refused.
+        return if state.revision.is_none() {
+            Step::Reset
+        } else {
+            Step::Refuse
+        };
     };
     match (
         generation.state.as_str(),

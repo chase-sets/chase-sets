@@ -20,7 +20,10 @@ const reconcileUnrouted = [
   "return undefined;",
 ] as const;
 const reconcileUnreleasable = ["assertStagedImportTimingTransition(reservation.stagedImport, released);", ""] as const;
-const hop = () => new Request("https://synthetic-provider.invalid/hop", { redirect: "error" });
+const hop = () =>
+  new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+    redirect: "error",
+  });
 
 async function fixture(durations = [1000, 1000]) {
   const f = await floorFixture(durations, (["read", "mutation"] as const).slice(0, durations.length));
@@ -33,7 +36,7 @@ async function fixture(durations = [1000, 1000]) {
       if (failures.report) return new Response(null, { status: 500 });
     }
     const response = await request(req);
-    if (failures.overrun && new URL(req.url).origin === "https://synthetic-provider.invalid") f.advance(1);
+    if (failures.overrun && new URL(req.url).origin === "http://127.0.0.1:9") f.advance(1);
     return response;
   };
   const claim = (id: string) => ({

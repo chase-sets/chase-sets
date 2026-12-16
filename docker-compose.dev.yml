@@ -6,6 +6,40 @@ x-sandbox-labels: &sandbox-labels
 services:
   postgres:
     image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+    # The stack's own CA and a localhost server certificate, made once in the data volume (and again
+    # within a day of expiry), so a native client verifies this server as it verifies a managed
+    # cluster. The CA key is discarded after signing. Plaintext clients keep working.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        tls=/var/lib/postgresql/tls
+        if [ ! -s "$$tls/ca.crt" ] || [ ! -s "$$tls/server.key" ] || ! openssl x509 -checkend 86400 -noout -in "$$tls/server.crt" >/dev/null 2>&1; then
+          rm -rf "$$tls"
+          mkdir -m 700 -p "$$tls"
+          # A subshell, so the umask and directory never reach the Postgres entrypoint.
+          (
+          cd "$$tls"
+          umask 077
+          # The CA key never outlives this subshell, even when a later step fails.
+          trap 'rm -f ca.key' EXIT
+          # Quiet on success (openssl req prints key-generation progress), the whole output on failure.
+          run() { out=$$("$$@" 2>&1) || { printf '%s\n' "$$out" >&2; return 1; }; }
+          run openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+            -subj "/CN=Chase Sets development Postgres CA" -keyout ca.key -out ca.crt \
+            -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign
+          run openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost \
+            -keyout server.key -out server.csr
+          printf 'subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' > server.ext
+          run openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 \
+            -extfile server.ext -out server.crt
+          rm -f ca.key ca.srl server.csr server.ext
+          chmod 644 ca.crt server.crt
+          )
+          chown -R postgres:postgres "$$tls"
+        fi
+        exec docker-entrypoint.sh "$$@"
+      - postgres-tls
     command:
       [
         "postgres",
@@ -15,6 +49,12 @@ services:
         "superuser_reserved_connections=3",
         "-c",
         "reserved_connections=0",
+        "-c",
+        "ssl=on",
+        "-c",
+        "ssl_cert_file=/var/lib/postgresql/tls/server.crt",
+        "-c",
+        "ssl_key_file=/var/lib/postgresql/tls/server.key",
       ]
     labels: *sandbox-labels
     ports:

@@ -209,6 +209,7 @@ impl<'a, P: Projection> Target<'a, P> {
         let config = P::REPLAY;
         let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
         let started_at = self.started_at.clone().ok_or(Error::State)?;
+        let complete = P::RESET.ok_or(Error::Identity)?.complete_sql();
         let r = async {
             self.start().await?;
             self.guard()?;
@@ -226,7 +227,7 @@ impl<'a, P: Projection> Target<'a, P> {
             }
             let settled = self
                 .exec(
-                    recovery::SETTLE,
+                    complete,
                     &[
                         &config.target,
                         &config.projection,
@@ -439,6 +440,51 @@ impl<P: Projection> SubscriptionStreamTarget<Fact> for Target<'_, P> {
         version: i64,
     ) -> Result<(), Error> {
         self.write(s, &[&k, &id, &pos, &version]).await
+    }
+}
+impl<P: Projection> SubscriptionStreamRetryTarget<Fact> for Target<'_, P> {
+    async fn applied_events(
+        &mut self,
+        s: &'static str,
+        k: &str,
+        ids: &[&str],
+    ) -> Result<Vec<String>, Error> {
+        self.guard()?;
+        if self.state != State::Idle {
+            return Err(Error::State);
+        }
+        self.session
+            .db
+            .client()
+            .query(s, &[&k, &ids])
+            .await
+            .map_err(|_| Error::Database)?
+            .iter()
+            .map(|r| r.try_get(0))
+            .collect::<Result<_, tokio_postgres::Error>>()
+            .map_err(|_| Error::Database)
+    }
+    async fn write_stream_state(
+        &mut self,
+        statements: [&'static str; 2],
+        k: &str,
+        id: &str,
+    ) -> Result<(), Error> {
+        if self.state != State::Idle {
+            return Err(Error::State);
+        }
+        let r = async {
+            self.start().await?;
+            for s in statements {
+                self.exec(s, &[&k, &id]).await?;
+            }
+            self.finish().await
+        }
+        .await;
+        if r.is_err() {
+            self.undo().await?
+        }
+        r
     }
 }
 impl<P: Projection> SubscriptionBatchTarget<Fact> for Target<'_, P> {

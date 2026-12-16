@@ -61,6 +61,33 @@ describeDb("issue-7169-c3-create-row-recovery", () => {
   });
   const services = () => createInventoryServices(pools.inventory);
 
+  it("refuses conflicting eBay listings before recording any import, mutation attempt or stock", async () => {
+    const inventory = services();
+    const csvText = [
+      "Item number,CD:Professional Grader - (ID: 27501),CDA:Certification Number - (ID: 27503),Available quantity",
+      "101,TAG,#00123456,1",
+      "102,TAG,00123456,1",
+    ].join("\n");
+    await expect(async () =>
+      inventory.importBatches.enqueueCreateBatchJob(
+        { accountId, sourceKey: "ebay-csv", csvText },
+        withInventoryMutationAttempt(authority, randomUUID()),
+      ),
+    ).rejects.toMatchObject({ conflicts: [{ kind: "slab", first: 2, second: 3 }] });
+    const counts = await pools.inventory.query(`SELECT
+      (SELECT count(*)::integer FROM inventory_import_batches) AS batches,
+      (SELECT count(*)::integer FROM inventory_import_batch_rows) AS rows,
+      (SELECT count(*)::integer FROM inventory_import_batch_jobs) AS jobs,
+      (SELECT count(*)::integer FROM inventory_import_batch_job_inputs) AS inputs,
+      (SELECT count(*)::integer FROM inventory_import_snapshot_rows) AS sources,
+      (SELECT count(*)::integer FROM inventory_mutation_attempts) AS attempts,
+      (SELECT count(*)::integer FROM inventory_items) AS items,
+      (SELECT count(*)::integer FROM event_store_events) AS events`);
+    expect(counts.rows).toEqual([
+      { batches: 0, rows: 0, jobs: 0, inputs: 0, sources: 0, attempts: 0, items: 0, events: 0 },
+    ]);
+  });
+
   it.each(["csv", "parsed", "normalized"])(
     "issue-7169-c3-safe-rollout: lossless %s legacy source conversion is replay-safe",
     async (kind) => {

@@ -20,6 +20,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "A scope record ID is required to list failed candidate jobs.",
   "catalog.features.sourceObservations.api.route.catalog.sync.run.not.found": "Catalog sync run was not found.",
   "catalog.features.sourceObservations.api.route.integration.job.invalid.action": "Unknown integration job action.",
+  "catalog.features.sourceObservations.api.route.sync.run.busy":
+    "Another request is starting this sync. Try again shortly.",
   "catalog.features.sourceObservations.api.route.integration.job.lifecycle.unsupported":
     "Integration job lifecycle command is not available for this job state.",
   "catalog.features.sourceObservations.api.route.integration.job.not.found": "Integration job was not found.",

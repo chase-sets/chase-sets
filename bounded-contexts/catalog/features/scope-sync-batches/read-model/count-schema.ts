@@ -16,8 +16,20 @@ export const catalogCountHistoryTableSchemaSql = `CREATE TABLE IF NOT EXISTS cat
   ${eventKindCheck}
 );`;
 
+// One conservative usage authority per account slot, rewritten under the headroom lock
+// in the same transaction that retains each usage observation. `folded_through` is the
+// last usage history position folded in; readers and writers fold any later rows, such
+// as those an older replica appended during a rolling deploy.
+export const catalogCountUsageAuthorityTableSchemaSql = `CREATE TABLE IF NOT EXISTS catalog_scope_sync_count_usage_authority (
+  account_slot text PRIMARY KEY,
+  payload jsonb NOT NULL,
+  folded_through bigint NOT NULL,
+  updated_at timestamptz NOT NULL
+);`;
+
 // The new table's indexes are installed by boot before any count writes; no populated-table index migration is needed.
 export const catalogCountHistorySchemaSql = `${catalogCountHistoryTableSchemaSql}
+${catalogCountUsageAuthorityTableSchemaSql}
 CREATE INDEX IF NOT EXISTS catalog_count_history_slot_kind_idx
   ON catalog_scope_sync_count_history (account_slot, event_kind, position DESC);
 CREATE INDEX IF NOT EXISTS catalog_count_history_query_idx
@@ -63,5 +75,13 @@ export const catalogCountHistorySchemaMigrations = [
       `ALTER TABLE catalog_scope_sync_count_history ADD ${eventKindCheck} NOT VALID`,
       "ALTER TABLE catalog_scope_sync_count_history VALIDATE CONSTRAINT catalog_scope_sync_count_history_event_kind_check",
     ],
+  },
+];
+
+export const catalogCountUsageAuthoritySchemaMigrations = [
+  {
+    migrationId: "catalog-scope-sync-count-usage-authority-v1",
+    description: "Retain the conservative Scrydex usage authority for each count account slot.",
+    statements: [catalogCountUsageAuthorityTableSchemaSql],
   },
 ];

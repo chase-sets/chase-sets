@@ -7523,6 +7523,7 @@ pub struct RepricingClamps {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingTrace {
+    pub shipping_benefit: Option<ShippingBenefit>,
     pub listing_id: String,
     #[serde(default)]
     pub rule_index: usize,
@@ -7538,6 +7539,14 @@ pub struct RepricingTrace {
     pub clamps: RepricingClamps,
     pub target_price_amount: Option<String>,
     pub current_price_amount: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShippingBenefit {
+    pub threshold: String,
+    pub estimated_gain: Option<String>,
+    pub reason: String,
 }
 
 /// A policy a scope would overlap, and how many listings (`RepricingScopePreview`).
@@ -7643,6 +7652,8 @@ pub struct RepricingCategory {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingPolicy {
+    #[serde(default)]
+    pub shipping_terms: Vec<ShippingTerms>,
     pub name: Option<String>,
     pub scope: Option<RepricingScope>,
     #[serde(default)]
@@ -7656,6 +7667,28 @@ pub struct RepricingPolicy {
     /// The policy's last request, when Pricing says (`configuration`).
     #[serde(default)]
     pub configuration: ConfigurationStatus,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShippingTerms {
+    pub revision: u64,
+    pub rule_index: usize,
+    pub currency_code: String,
+    pub enabled: bool,
+    pub multiple: bool,
+    pub threshold: Option<String>,
+    pub cost_below: Option<String>,
+    pub cost_above: Option<String>,
+    pub cost_source: Option<String>,
+    pub evidence_unavailable: Option<bool>,
+    pub nearby_sales_needed: Option<u64>,
+    pub nearby_minimum: Option<String>,
+    pub nearby_maximum: Option<String>,
+    pub eligible_orders: Option<u64>,
+    pub observed_orders: Option<u64>,
+    pub observed_below: Option<String>,
+    pub observed_above: Option<String>,
 }
 
 /// A rule: the conditions a listing must meet, and how it is priced (`RepricingRule`). The first
@@ -7981,6 +8014,12 @@ pub trait RepricingCalls {
         id: &str,
         body: &serde_json::Value,
     ) -> Result<Configured, PricingRefusal>;
+    async fn save_shipping_terms(
+        &self,
+        attempt: Option<&str>,
+        id: &str,
+        body: &serde_json::Value,
+    ) -> Result<Configured, PricingRefusal>;
     async fn repricing_budget(&self) -> Result<RepricingBudget, ApiError>;
     /// A page of the policy's activity under `filter`, after the listing `after`.
     async fn repricing_activity(
@@ -8091,6 +8130,16 @@ impl RepricingCalls for Caller<'_> {
         body: &serde_json::Value,
     ) -> Result<Configured, PricingRefusal> {
         let req = self.request(Method::POST, &format!("{REPRICING}/{}/revise", segment(id)), PRICING);
+        Ok(configuration_answer(attempted(req, attempt).json(body)).await?.1)
+    }
+
+    async fn save_shipping_terms(
+        &self,
+        attempt: Option<&str>,
+        id: &str,
+        body: &serde_json::Value,
+    ) -> Result<Configured, PricingRefusal> {
+        let req = self.request(Method::POST, &format!("{REPRICING}/{}/shipping-terms", segment(id)), PRICING);
         Ok(configuration_answer(attempted(req, attempt).json(body)).await?.1)
     }
 
