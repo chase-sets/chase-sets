@@ -36,7 +36,7 @@ export function composeConnectorBackground({
     clock,
     scheduleDeadline: (when) => alarms.create("connector-retention-deadline", { when }),
   });
-  const executors = register({ retentionStore, request, clock });
+  const executors = register({ retentionStore, clock });
   const coordinator = createConnectorOperationCoordinator({
     ...database,
     executors,

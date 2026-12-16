@@ -6,6 +6,7 @@ import {
   type HostSetting,
   type ProjectionPort,
   type RecoveryReply,
+  type RecoveryRequest,
 } from "./projection-socket";
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
@@ -365,7 +366,7 @@ export function createProjectionDispatch(
   // The host proves the same attestation as for a pass; each step acquires the
   // group lease anew, so its fence must exceed every fence seen so far. The
   // next pass rereads the group and adopts the rebuilt generation.
-  async function recoverStep(signal: AbortSignal): Promise<RecoveryReply> {
+  async function recoverStep(signal: AbortSignal, request: RecoveryRequest = "recover"): Promise<RecoveryReply> {
     const recover = port.recover ?? refuse();
     const limit = deadlineSignal(PASS_LIMIT_MS);
     try {
@@ -377,7 +378,7 @@ export function createProjectionDispatch(
       check();
       if ((await port.attest(within)) !== fingerprint) refuse();
       check();
-      const reply = await recover(fingerprint, within);
+      const reply = await recover(fingerprint, within, request);
       check();
       if (reply.kind === "recovery") {
         if (reply.fencingToken <= lastToken) refuse();
@@ -425,10 +426,13 @@ export function createProjectionDispatch(
     track,
     /** Whether the host recovers this group itself (see recoverStep). */
     recoversNatively: port.recover !== undefined,
-    /** One native recovery step; call only inside exclusive(). */
-    recoverStep: (signal: AbortSignal) => {
+    /**
+     * One native recovery step; call only inside exclusive(). `rebuild` is an
+     * operator's rebuild, which resets even a current group.
+     */
+    recoverStep: (signal: AbortSignal, request?: RecoveryRequest) => {
       if (!exclusiveHeld) return Promise.reject<RecoveryReply>(new ProjectionDispatchBusyError());
-      return recoverStep(signal);
+      return recoverStep(signal, request);
     },
     /**
      * Runs work (a leased recovery) after the queued passes, with no pass admitted

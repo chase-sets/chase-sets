@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RowLeaseContendedError,
   RowLeaseLostError,
+  RowLeaseWaitTimeoutError,
   rowLeaseTableSql,
   tryWithRowLease,
   withRowLease,
@@ -395,6 +396,50 @@ describe("row leases", () => {
     });
     expect(remoteEffect).not.toHaveBeenCalled();
     expect(lease.kinds()).toEqual(["INSERT", "UPDATE", "LEGACY", "DELETE"]);
+  });
+
+  it("backs off to the polling cap and stops a contended wait at its deadline", async () => {
+    const lease = leaseDb();
+    lease.hold("other-holder");
+    const work = vi.fn();
+    const waiting = withRowLease(
+      lease.db,
+      {
+        ...options,
+        pollIntervalMs: 100,
+        backoff: { maxIntervalMs: 400, timeoutMs: 1200 },
+      },
+      work,
+    );
+    const refusal = expect(waiting).rejects.toBeInstanceOf(RowLeaseWaitTimeoutError);
+    await vi.advanceTimersByTimeAsync(1199);
+    // Probes at 0, 100, 300, 700 and 1100ms, never again at the deadline.
+    expect(lease.kinds()).toEqual(Array(5).fill("INSERT"));
+    await vi.advanceTimersByTimeAsync(1);
+    await refusal;
+    expect(lease.kinds()).toHaveLength(5);
+    expect(work).not.toHaveBeenCalled();
+    expect(lease.holder()).toBe("other-holder");
+  });
+
+  it.each(["ok", "fail"] as const)("keeps a late acquisition retryable when release is %s", async (release) => {
+    const lease = leaseDb({ acquireMs: 1201, release });
+    const work = vi.fn();
+    await expect(
+      withRowLease(
+        lease.db,
+        {
+          ...options,
+          pollIntervalMs: 100,
+          backoff: { maxIntervalMs: 400, timeoutMs: 1200 },
+        },
+        work,
+      ),
+    ).rejects.toBeInstanceOf(RowLeaseWaitTimeoutError);
+    expect(work).not.toHaveBeenCalled();
+    if (release === "ok") expect(lease.holder()).toBeNull();
+    else expect(lease.holder()).not.toBeNull();
+    expect(lease.kinds()).toEqual(["INSERT", "DELETE"]);
   });
 
   it("waits for a held lease and runs once the holder releases it", async () => {

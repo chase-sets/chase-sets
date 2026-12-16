@@ -253,9 +253,9 @@ const projectionRunner = {
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
   },
   consumers: {
-    "src/postgres/recovery.rs": "023120c07ac4e87d7d6e81dbc44c9873f2fc9ddd30dabe00ab96939dc75efb34",
+    "src/postgres/recovery.rs": "688253e727756d6d589c3fd031cfef996655972ecdbf83c869812db2d909423b",
     "src/pass.rs": "35baaabdecc94d4d3fb146b6a54a480d637021e4cc5034003367ba5758e8c701",
-    "src/postgres.rs": "de0e265a5b00b36bb1b709415b06d98b22058ad99dd5cf2dbae5f32fc92b23d7",
+    "src/postgres.rs": "7fee5df08659f1823784aa107afe0e93ecbc8813253af66417d8a9c0515b6b3d",
     "src/postgres/source.rs": "89ff778b1734c25c848ff12b36986100f2a935bceb4b90285586c01c20313f2f",
     "src/postgres/target.rs": "7daeb62bcd1f8ae33daab8a4e9e8cac1764c32e6557429a0556e847b5fdf6a79",
     "src/postgres/lease.rs": "aa5ab73bf3cc8016660244b19fdca4cf273cc0318667ee840014d95abb965f86",
@@ -282,7 +282,7 @@ const categoryWriter = {
   consumers: {
     "src/lib.rs": "c14f6d2753c0199488ef78d661a5e9e4cf62521b62d8a5fd72bc8395e23eb91a",
     "src/envelope.rs": "788d52d9f10cd77562e4001a172e890372dc2c6ce16d733841311f4fc1454323",
-    "src/postgres.rs": "22784bcc337979680517d3c4f321f68091295d7877c3727bcf4e23ef389ddd94",
+    "src/postgres.rs": "92a0c7f692765bc29c905a520ad4684bdc1818bea147d821f5fe120b2b39bc5c",
     "examples/category_projection_runner_parity.rs": "d1c1abcb583bdfae057ba0e576c5b84fe2bb6c8564dc25476737487e74aba477",
   },
 };
@@ -290,9 +290,9 @@ const categoryHost = {
   dir: "deployables/platform-worker/native",
   manifest: "7bb55b0d712115177d722722ab04997d50e2ca940694b591f27128ffd8b55929",
   consumers: {
-    "src/bin/discovery-projections.rs": "87d4d1d220acf258c3af5e5677a53df162c052bd1165eebaaca34bf69781e45a",
+    "src/bin/discovery-projections.rs": "c7903bcb13ceb019556769ebc8d7bf11bc87f33ab44ba01ca62796032d8bc8dc",
     "src/projections/config.rs": "faf70cb469261e76f48f7b8bcca99d1b5d371896e10091970cda69e21b0562e6",
-    "src/projections/tests.rs": "c1d606b6c62c7e10824cc7669fcac747c89576ea8dbf24281ebc9fb6ea01cef5",
+    "src/projections/tests.rs": "1cbcc77dc62f759e36b5ae01bbb3af1725cbd40f6dcbd3e1102cbe773c45a454",
   },
 };
 const searchWriter = {
@@ -331,10 +331,10 @@ const searchWriter = {
       "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
   },
   consumers: {
-    "examples/search_projection_runner_parity.rs": "b47f1d7ee7beb527955f67e03af470620f7524c78aa8445dc570a375fbcb8e9f",
+    "examples/search_projection_runner_parity.rs": "c947da6cfa11e97cbe17859b107c36e54cc96bd1d856b30b59be8f000e730952",
     "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
-    "src/postgres.rs": "1abdd028735db72fbc97272cf50f034597e436333e1c31f2fa44c91aedc9306c",
+    "src/postgres.rs": "8a62a6391831731209ed3ca75f6aa5386af9f599c273b83d739f7908c98628f8",
     "src/postgres/statements.rs": "bf4cf4d9d8f85d4a129203bdf6c22a230b44541dd19621473548dff351be0b19",
   },
 };

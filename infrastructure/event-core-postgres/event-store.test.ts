@@ -37,6 +37,50 @@ describe("postgres event store", () => {
     expect(client.calls).toHaveLength(1);
   });
 
+  it("reads the gap-safe horizon and page on the supplied client without keeping the exclusive fence", async () => {
+    const { pool, calls } = createReadPool();
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { rows: [] },
+        { rows: [{ head: "17", isolation: "read committed" }] },
+        { rows: [] },
+        { rows: [] },
+      ])
+      .mockResolvedValueOnce({ rows: [] });
+    const store = createPostgresEventStore({ pool });
+    await expect(store.readAll({ limit: 7 }, { query, release: vi.fn() })).resolves.toEqual([]);
+    expect(calls).toEqual([]);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[0]).toEqual([
+      expect.stringMatching(
+        /SAVEPOINT read_all_horizon;.*pg_advisory_xact_lock\(.*ROLLBACK TO SAVEPOINT read_all_horizon;.*RELEASE SAVEPOINT read_all_horizon/s,
+      ),
+    ]);
+    expect(query.mock.calls[1]).toEqual([expect.stringContaining("events.global_position"), ["0", "17", 7]]);
+  });
+
+  it("recovers the caller savepoint when the head statement aborts the simple query", async () => {
+    const { pool, calls } = createReadPool();
+    const query = vi.fn().mockRejectedValueOnce(new Error("head failed")).mockResolvedValueOnce([]);
+    const store = createPostgresEventStore({ pool });
+    await expect(store.readAll({}, { query, release: vi.fn() })).rejects.toMatchObject({
+      details: { cause: "head failed" },
+    });
+    expect(calls).toEqual([]);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1]).toEqual(["ROLLBACK TO SAVEPOINT read_all_horizon; RELEASE SAVEPOINT read_all_horizon"]);
+  });
+
+  it("refuses a transaction snapshot that cannot see appends committed while waiting for the fence", async () => {
+    const { pool } = createReadPool();
+    const query = vi.fn().mockResolvedValueOnce([{}, { rows: [{ head: "17", isolation: "repeatable read" }] }, {}, {}]);
+    await expect(createPostgresEventStore({ pool }).readAll({}, { query, release: vi.fn() })).rejects.toThrow(
+      "READ COMMITTED",
+    );
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
   it("defaults readStream and readAll to the documented read page size", async () => {
     const { pool, calls } = createReadPool();
     const store = createPostgresEventStore({ pool });

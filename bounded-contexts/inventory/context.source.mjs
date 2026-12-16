@@ -58,6 +58,7 @@ export const contextManifest = {
   slices: [
     "inventory-items",
     "channel-allocations",
+    "channel-sku-links",
     "channel-sales",
     "hold-collisions",
     "import-batches",
@@ -90,7 +91,7 @@ export const contextManifest = {
     {
       sourceContextName: "catalog",
       projectionName: "inventory-catalog-item-projection",
-      subscriptionVersion: 4,
+      subscriptionVersion: 5,
       eventTypes: [
         "catalog.catalog-item.created",
         "catalog.catalog-item.blueprint-assigned",
@@ -102,6 +103,8 @@ export const contextManifest = {
         "catalog.catalog-item.external-product-reference-unlinked",
         "catalog.catalog-item.gtin-linked",
         "catalog.catalog-item.gtin-unlinked",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared",
         "catalog.catalog-item.retired",
         "catalog.catalog-item.archived",
         "catalog.blueprint.created",
@@ -581,6 +584,29 @@ export const contextManifest = {
       },
     },
     {
+      id: "inventory.channel-sku-link-review-commands",
+      owner: "inventory",
+      risk: "informational",
+      strategy: "snapshot-return",
+      surfaces: [
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/answer",
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/ignore",
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/form",
+      ],
+      visibleDestination: {
+        description:
+          "A seller answers one channel SKU question, ignores a SKU, or gives or revokes the one account-level answer about the form of their TCGplayer listings; each command is revision-guarded and returns the committed revision and outcome so the review screen can act again or re-read the summary without trusting a stale list.",
+      },
+      proof: {
+        authoritativeResponse:
+          "answer returns the resolved state and committed revision; ignore returns the saved flag and committed revision; the form answer returns the committed statement revision and how many links it moved; a stale revision is refused with reason changed instead of overwriting newer link or statement state.",
+        tests: [
+          "bounded-contexts/inventory/features/channel-sku-links/api/route.test.ts",
+          "bounded-contexts/inventory/features/channel-sku-links/tests/channel-sku-links.db.test.ts",
+        ],
+      },
+    },
+    {
       id: "inventory.import-batch-job-snapshot",
       owner: "inventory",
       risk: "important",
@@ -1015,6 +1041,12 @@ export const contextManifest = {
         "Own the channel-allocations slice's per-item Channel Stock Allocation commands, event history, read model, and HTTP contract.",
       expectedConsumers: ["Internal Inventory module composition and Channels fact subscribers"],
     },
+    "channel-sku-links": {
+      classification: "slice",
+      purpose:
+        "Own the channel-sku-links slice for the inventory context: each seller account's links from channel SKUs to exact Catalog Products, their paced enrichment work queue, quarantine reasons, and the summary-first seller review contract.",
+      expectedConsumers: ["Internal Inventory module composition and Inventory import row validation"],
+    },
     "channel-sales": {
       classification: "slice",
       purpose:
@@ -1076,6 +1108,7 @@ export const contextManifest = {
       expectedConsumers: [
         "hold-collisions",
         "channel-allocations",
+        "channel-sku-links",
         "channel-sales",
         "holds",
         "import-batches",

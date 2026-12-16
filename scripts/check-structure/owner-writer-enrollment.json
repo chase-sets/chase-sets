@@ -719,6 +719,28 @@
       "reason": "The callback records/ages deletion receipts only; it neither disconnects nor changes a canonical Connection."
     },
     {
+      "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
+      "symbol": "createEbayListingMatches > record",
+      "sink": "deps.eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > record",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "Existing offer management and ending write only the channel-listing stream, never Connection authority."
+    },
+    {
+      "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
+      "symbol": "createEbayListingMatches",
+      "sink": "deps.eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "Seller listing scans append to the eBay listing-scan stream, not the Connection stream."
+    },
+    {
       "file": "bounded-contexts/channels/features/ebay-connection/api/runtime.ts",
       "symbol": "createEbayConnectionRuntime",
       "sink": "deps.eventStore.appendToStreamInTransaction",
@@ -2516,7 +2538,7 @@
     },
     {
       "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitBatchRows",
+      "symbol": "createInventoryImportBatchRuntime > commitBatchRows > commitRow",
       "sink": "deps.items.adjustItem",
       "ordinal": 1,
       "keys": ["stock"],
@@ -2525,7 +2547,7 @@
     },
     {
       "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitBatchRows",
+      "symbol": "createInventoryImportBatchRuntime > commitBatchRows > commitRow",
       "sink": "deps.items.createItem",
       "ordinal": 1,
       "keys": ["stock"],

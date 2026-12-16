@@ -22,14 +22,21 @@ export type RecoveryReply =
     }>
   | Readonly<{ kind: "contended" | "failed" }>;
 
+/** What a recovery step asks of the host: recover if needed, or rebuild regardless. */
+export type RecoveryRequest = "recover" | "rebuild";
+
 export type ProjectionPort = Readonly<{
   probe: (verb: "live" | "ready", signal: AbortSignal) => Promise<void>;
   /** The host's fingerprint line, answered only after its startup verification. */
   attest: (signal: AbortSignal) => Promise<string>;
   /** Runs one pass only if the host still attests exactly `fingerprint`. */
   run: (fingerprint: string, signal: AbortSignal) => Promise<ProjectionReply>;
-  /** One recovery step, on a socket whose host recovers its group; same fingerprint rule. */
-  recover?: (fingerprint: string, signal: AbortSignal) => Promise<RecoveryReply>;
+  /**
+   * One recovery step, on a socket whose host recovers its group; same fingerprint
+   * rule. `rebuild` asks for an operator's rebuild: the step resets even a current
+   * group. Later steps of that rebuild are ordinary recovery steps.
+   */
+  recover?: (fingerprint: string, signal: AbortSignal, request?: RecoveryRequest) => Promise<RecoveryReply>;
 }>;
 
 // A request arriving during another client's pass waits for a second 75 s envelope.
@@ -181,9 +188,16 @@ export function createCategoryProjectionSocket(path: string): ProjectionPort {
 export function createProjectionSocket(path: string, projection: HostProjection): ProjectionPort {
   const run = `${projection}.run` as const;
   const recover = `${projection}.recover` as const;
+  const rebuild = `${projection}.rebuild` as const;
   let busy = false;
   const request = async (
-    verb: `${HostProjection}.run` | `${HostProjection}.recover` | "fingerprint" | "live" | "ready",
+    verb:
+      | `${HostProjection}.run`
+      | `${HostProjection}.recover`
+      | `${HostProjection}.rebuild`
+      | "fingerprint"
+      | "live"
+      | "ready",
     signal: AbortSignal,
     argument?: string,
   ) => {
@@ -197,7 +211,7 @@ export function createProjectionSocket(path: string, projection: HostProjection)
           socket.destroy();
           reject(unavailable());
         };
-        const timer = setTimeout(fail, verb === run || verb === recover ? PASS_DEADLINE_MS : 5_000);
+        const timer = setTimeout(fail, verb === run || verb === recover || verb === rebuild ? PASS_DEADLINE_MS : 5_000);
         signal.addEventListener("abort", fail, { once: true });
         socket.once("error", fail);
         socket.once("close", () => {
@@ -237,9 +251,10 @@ export function createProjectionSocket(path: string, projection: HostProjection)
     },
     // The host recovers each group it serves: category by replay alone, search
     // by rebuilding its index from the mirrors and replaying (generation cutover).
-    recover: async (fingerprint, signal) => {
+    recover: async (fingerprint, signal, step = "recover") => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseRecovery(await request(recover, signal, fingerprint), projection);
+      if (step !== "recover" && step !== "rebuild") throw unavailable();
+      return parseRecovery(await request(step === "rebuild" ? rebuild : recover, signal, fingerprint), projection);
     },
   };
 }

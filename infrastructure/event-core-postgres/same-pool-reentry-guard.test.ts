@@ -155,7 +155,7 @@ describe("same-pool reentry guard", () => {
     expect(samePoolReentryAllowed(stack.replace("readIdentityHorizon", "otherRead"))).toBe(false);
   });
 
-  it("limits draft and review exceptions to their known operations", () => {
+  it("rejects draft reentry and limits the review exception to the intentional race", () => {
     const drafts = "bounded-contexts/marketplace/features/listings/api";
     const reviews = "bounded-contexts/marketplace/features/reviews";
     const draft = [
@@ -165,13 +165,25 @@ describe("same-pool reentry guard", () => {
     expect(samePoolReentryAllowed(draft)).toBe(false);
     expect(
       samePoolReentryAllowed(`${draft}\n    at discoverInventoryListingIds (/repo/${drafts}/runtime.ts:1036:7)`),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      samePoolReentryAllowed(
+        `${draft}\n    at evaluate (/repo/bounded-contexts/marketplace/features/listing-evidence-policy/api/runtime.ts:623:7)`,
+      ),
+    ).toBe(false);
     const review = `    at Object.run (/repo/${reviews}/integrations/opportunity-publication/publication.ts:97:5)`;
     const race = `    at async racePublicationWithHeldRefresh (/repo/${reviews}/tests/review-opportunity-publication.db.test.ts:384:7)`;
     expect(samePoolReentryAllowed(`${review}\n${race}`)).toBe(true);
     expect(samePoolReentryAllowed(`${review}\n${race.replace("racePublicationWithHeldRefresh", "anotherTest")}`)).toBe(
       false,
     );
+  });
+
+  it("rejects nested Catalog browser fanout checkouts", () => {
+    const fanout =
+      "    at fanout (/repo/bounded-contexts/catalog/features/source-observations/api/source-observation-catalog-sync-run-runtime.ts:640:7)";
+    const enqueue = "    at Object.enqueue (/repo/infrastructure/platform-runtime/durable-job-store.ts:330:7)";
+    expect(samePoolReentryAllowed(`${fanout}\n${enqueue}`)).toBe(false);
   });
 
   it("only permits the Checkout inner-commit mutant behind the reset alias", () => {

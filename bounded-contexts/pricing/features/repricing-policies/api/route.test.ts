@@ -22,6 +22,7 @@ import {
 } from "../tests/configuration-fixture";
 import { createRepricingConfigurationWriter } from "./configuration";
 import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
+import { reviseShippingTerms, shippingTerms } from "./shipping-terms";
 
 async function fixture(durable?: ReturnType<typeof createConfigurationPoolFixture>) {
   const eventStore = withMemoryConfigurationTransactions(createInMemoryEventStore().eventStore);
@@ -156,6 +157,214 @@ const post = (body: unknown = {}, requestKey?: string) => ({
 });
 
 describe("account policy controls", () => {
+  it("keeps seller-specific bands, sample limits and unrelated guards when switching off", async () => {
+    const { services } = await fixture();
+    const loaded = await services.loadOwnedRepricingPolicy("rpp_synthetic_7911", "acc_7910");
+    const first = loaded!.state.rules[0]!;
+    const floor = { kind: "market-evidence-floor", percentOfEstimate: 75 } as const;
+    const bands = {
+      kind: "shipping-threshold-snap",
+      thresholdsCents: [700, 4000],
+      netCostCents: [-20, 105, 300],
+      minimumSamples: 70,
+      rangeBps: 500,
+    } as const;
+    const rule = { ...first, directive: { ...first.directive, guardrails: [floor, bands] } };
+    const policy = { ...loaded!.state, rules: [first, rule] };
+    expect(shippingTerms(policy, 9)[1]).toMatchObject({ multiple: true, enabled: true, ruleIndex: 1 });
+    const edit = { revision: 9, ruleIndex: 1, enabled: false };
+    const update = reviseShippingTerms(policy, edit);
+    expect(update.rules[0]).toEqual(first);
+    expect(update.rules[1]!.directive.guardrails).toEqual([floor, { ...bands, enabled: false }]);
+    expect(() => reviseShippingTerms(policy, { ...edit, threshold: "5.00", costBelow: "0", costAbove: "1" })).toThrow();
+    const custom = { ...bands, thresholdsCents: [500], netCostCents: [0, 50] };
+    const single = { ...rule, directive: { ...rule.directive, guardrails: [floor, custom] } };
+    const revised = reviseShippingTerms(
+      { ...policy, rules: [first, single] },
+      {
+        ...edit,
+        threshold: "7.00",
+        costBelow: "0",
+        costAbove: "1.06",
+      },
+    );
+    expect(revised.rules[1]!.directive.guardrails).toEqual([
+      floor,
+      { ...custom, enabled: false, thresholdsCents: [700], netCostCents: [0, 106] },
+    ]);
+  });
+  it("refuses orders mode with several thresholds on the full policy editor", async () => {
+    const { app } = await fixture();
+    const rule = dryRunBody.rules[0]!;
+    const guard = {
+      kind: "shipping-threshold-snap",
+      costSource: "orders",
+      thresholdsCents: [500, 600],
+      netCostCents: [],
+      minimumSamples: 20,
+      rangeBps: 1000,
+    };
+    const revise = () =>
+      app().request(
+        "/policies/rpp_synthetic_7911/revise",
+        post({
+          ...dryRunBody,
+          name: "Revised",
+          rules: [{ ...rule, directive: { ...rule.directive, guardrails: [guard] } }],
+        }),
+      );
+    const result = await revise();
+    expect(result.status).toBe(400);
+    expect(await result.json()).toMatchObject({ error: { code: "validation_failed" } });
+    guard.thresholdsCents = [500];
+    expect((await revise()).status).toBe(200);
+  });
+  it("learns costs after a threshold-only edit, keeps missing evidence inert, and lets a seller override and restore it", async () => {
+    const { app, services } = await fixture(createConfigurationPoolFixture());
+    const api = app();
+    const policy = "/policies/rpp_synthetic_7911";
+    const path = policy + "/shipping-terms";
+    const terms = { ruleIndex: 0, threshold: "5.00", enabled: true };
+    const levels = Array.from({ length: 40 }, (_, index) => ({
+      subtotal: index < 20 ? 499 : 500,
+      netCents: index < 20 ? -13 : 74,
+      allocations: [{ sku: "not-in-response", netCents: 0 }],
+    }));
+    const samples = [
+      { unitCents: 250, remainingCents: 100, units: 12 },
+      { unitCents: 1001, remainingCents: 0, units: 40 },
+    ];
+    const spy = vi.spyOn(services, "shippingCoverage").mockImplementation(async (seller, currencies) => {
+      expect(seller).toBe("acc_7910");
+      expect(currencies).toEqual(["USD"]);
+      return () => ({ eligibleOrders: 45, observations: levels, samples });
+    });
+    expect((await app("acc_other").request(policy)).status).toBe(404);
+    const blank = await (await api.request(policy)).json();
+    expect(blank.shippingTerms[0]).not.toHaveProperty("costSource");
+    expect(spy).not.toHaveBeenCalled();
+    expect((await api.request(path, post({ ...terms, revision: 1 }, "orders-first"))).status).toBe(200);
+    spy.mockRejectedValueOnce(new Error("private DB failure"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const failed = await api.request(policy);
+    const warnings = [...warn.mock.calls];
+    warn.mockRestore();
+    expect(warnings).toEqual([["pricing.shipping-evidence.read-failed"]]);
+    expect(failed.status).toBe(200);
+    const readable = await failed.json();
+    expect(readable).toMatchObject({ shippingTerms: [{ threshold: "5.00", evidenceUnavailable: true }] });
+    expect(JSON.stringify(readable)).not.toContain("private DB failure");
+    const detail = await (await api.request(policy)).json();
+    expect(detail).toMatchObject({
+      shippingTerms: [
+        {
+          costSource: "orders",
+          nearbySalesNeeded: 8,
+          nearbyMinimum: "2.50",
+          nearbyMaximum: "10.00",
+          observedBelow: "-0.13",
+          observedAbove: "0.74",
+          costBelow: "",
+          costAbove: "",
+          eligibleOrders: 45,
+          observedOrders: 40,
+          belowOrders: 20,
+          aboveOrders: 20,
+        },
+      ],
+    });
+    expect(JSON.stringify(detail)).not.toContain("not-in-response");
+    samples[0]!.units = 20;
+    expect((await (await api.request(policy)).json()).shippingTerms[0]).not.toHaveProperty("nearbySalesNeeded");
+    samples[0]!.units = 12;
+    const last = levels.pop()!;
+    const insufficient = await (await api.request(policy)).json();
+    expect(insufficient.shippingTerms[0]).not.toHaveProperty("nearbySalesNeeded");
+    expect(insufficient).toMatchObject({
+      shippingTerms: [{ costSource: "waiting", observedAbove: null, observedBelow: null }],
+    });
+    expect((await api.request(path, post({ ...terms, revision: 2, costBelow: "-1.01" }, "incomplete"))).status).toBe(
+      400,
+    );
+    expect(
+      (await api.request(path, post({ ...terms, revision: 2, costBelow: "-1.01", costAbove: "2.00" }, "override")))
+        .status,
+    ).toBe(200);
+    expect(await (await api.request(policy)).json()).toMatchObject({
+      shippingTerms: [{ costSource: "manual", costBelow: "-1.01", costAbove: "2.00" }],
+    });
+    spy.mockRejectedValueOnce(new Error("read failed"));
+    const manualWarning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const manual = await (await api.request(policy)).json();
+    manualWarning.mockRestore();
+    expect(manual.shippingTerms[0]).toMatchObject({ costSource: "manual", evidenceUnavailable: false });
+    expect((await api.request(path, post({ ...terms, revision: 3 }, "restore"))).status).toBe(200);
+    expect(await (await api.request(policy)).json()).toMatchObject({
+      shippingTerms: [{ costSource: "waiting", costBelow: "", costAbove: "" }],
+    });
+    levels.push(last);
+    expect(
+      (await api.request(path, post({ revision: 4, ruleIndex: 0, enabled: false }, "disable-orders"))).status,
+    ).toBe(200);
+    const disabled = (await (await api.request(policy)).json()).shippingTerms[0];
+    expect(disabled).toMatchObject({ enabled: false, costSource: "orders", observedOrders: 40 });
+    expect(disabled).not.toHaveProperty("nearbySalesNeeded");
+  });
+  it("revises only the seller's shipping terms and retains them across opt-out and reactivation", async () => {
+    const { app, services } = await fixture(createConfigurationPoolFixture());
+    const api = app();
+    const policy = "/policies/rpp_synthetic_7911";
+    const path = policy + "/shipping-terms";
+    const terms = { revision: 1, ruleIndex: 0, enabled: true, threshold: "5.00", costBelow: "0.00", costAbove: "0.65" };
+    expect(await (await api.request(policy)).json()).toMatchObject({
+      shippingTerms: [{ enabled: true, threshold: "", currencyCode: "USD", revision: 1 }],
+    });
+    expect((await app("acc_other").request(path, post(terms))).status).toBe(404);
+    expect((await app("acc_7910", ["pricing.view"]).request(path, post(terms))).status).toBe(403);
+    for (const invalid of [
+      { ruleIndex: 4 },
+      { threshold: "0.01" },
+      { costAbove: "1.019" },
+      { costBelow: "" },
+      { enabled: "yes" },
+    ])
+      expect((await api.request(path, post({ ...terms, ...invalid }))).status).toBe(400);
+    const save = () => api.request(path, post(terms, "shipping-first"));
+    expect((await save()).status).toBe(200);
+    expect((await save()).status).toBe(200);
+    expect((await api.request(path, post({ ...terms, costAbove: "2.00" }, "shipping-first"))).status).toBe(409);
+    expect((await api.request(path, post({ ...terms, costAbove: "2.00" }, "shipping-stale"))).status).toBe(409);
+    for (const [revision, enabled] of [
+      [2, false],
+      [3, true],
+    ] as const) {
+      const update = { revision, ruleIndex: 0, enabled };
+      if (revision === 3) {
+        expect((await api.request(path, post({ revision, ruleIndex: 0 }, "missing-choice"))).status).toBe(400);
+        expect(await (await api.request(policy)).json()).toMatchObject({
+          shippingTerms: [{ enabled: false, revision }],
+        });
+      }
+      expect((await api.request(path, post(update, "shipping-" + revision))).status).toBe(200);
+      expect(await (await api.request(policy)).json()).toMatchObject({
+        shippingTerms: [{ ...terms, revision: revision + 1, enabled }],
+      });
+      const current = await services.loadOwnedRepricingPolicy("rpp_synthetic_7911", "acc_7910");
+      expect(current?.state.rules[0]?.directive).toMatchObject({
+        ...dryRunBody.rules[0]!.directive,
+        guardrails: [
+          {
+            kind: "shipping-threshold-snap",
+            enabled,
+            thresholdsCents: [500],
+            netCostCents: [0, 65],
+            minimumSamples: 20,
+            rangeBps: 1000,
+          },
+        ],
+      });
+    }
+  });
   it("rejects a changed target under the original key even before the owned policy has a configuration head", async () => {
     const durable = createConfigurationPoolFixture();
     const { app, eventStore } = await fixture(durable);

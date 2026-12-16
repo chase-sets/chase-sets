@@ -416,7 +416,7 @@ describe("delegated projection wakes", () => {
     const recover = createNativeProjectionDispatchRecovery(f.dispatch);
     expect(await recover(new AbortController().signal)).toBe(true);
     expect(f.port.recover).toHaveBeenCalledTimes(3);
-    expect(f.port.recover).toHaveBeenCalledWith(f.fingerprint, expect.anything());
+    expect(f.port.recover).toHaveBeenCalledWith(f.fingerprint, expect.anything(), "recover");
     expect(f.port.attest).toHaveBeenCalledTimes(3);
     expect(f.port.run).not.toHaveBeenCalled();
     // A pass afterwards needs a fence above the recovery's.
@@ -500,6 +500,47 @@ describe("delegated projection wakes", () => {
     };
     f.port.recover.mockImplementationOnce(step("reset")).mockImplementationOnce(step("completed"));
     expect(await recover(new AbortController().signal)).toBe(true);
+  });
+  it("rebuilds natively: the first step resets a serving group or continues a rebuild, later steps replay it", async () => {
+    const f = selectedProjection();
+    const step = (s: "reset" | "replayed" | "completed" | "current") => async () => ({
+      kind: "recovery" as const,
+      ownerId: "native-category-" + "a".repeat(32),
+      fencingToken: ++f.state.token,
+      step: s,
+    });
+    const fallback = vi.fn(async () => true);
+    const rebuild = createNativeProjectionDispatchRecovery(f.dispatch, { fallback });
+    f.port.recover
+      .mockImplementationOnce(step("reset"))
+      .mockImplementationOnce(step("replayed"))
+      .mockImplementationOnce(step("completed"));
+    const progress = { started: false };
+    expect(await rebuild(new AbortController().signal, "rebuild", progress)).toBe(true);
+    expect(progress.started).toBe(true);
+    expect(f.port.recover.mock.calls.map((call) => call[2])).toEqual(["rebuild", "recover", "recover"]);
+    // A group already rebuilding continues on the first step instead of resetting.
+    f.port.recover.mockClear();
+    f.port.recover.mockImplementationOnce(step("replayed")).mockImplementationOnce(step("completed"));
+    const continued = { started: false };
+    expect(await rebuild(new AbortController().signal, "rebuild", continued)).toBe(true);
+    expect(continued.started).toBe(true);
+    expect(f.port.recover.mock.calls.map((call) => call[2])).toEqual(["rebuild", "recover"]);
+    // A host that answers a rebuild as current (an older host) fails it, and no
+    // recovery stands in for a rebuild never started; nor does one for a refusal.
+    f.port.recover.mockImplementationOnce(step("current"));
+    await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("did not reset");
+    f.port.recover.mockResolvedValueOnce({ kind: "failed" });
+    await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("step failed");
+    expect(fallback).not.toHaveBeenCalled();
+    // Once the rebuild started, a failed step falls back as a recovery would.
+    f.port.recover.mockImplementationOnce(step("reset")).mockResolvedValueOnce({ kind: "failed" });
+    expect(await rebuild(new AbortController().signal, "rebuild")).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    // Contention before the rebuild starts leaves the group untouched.
+    const untouched = { started: false };
+    expect(await rebuild(new AbortController().signal, "rebuild", untouched)).toBe(false);
+    expect(untouched.started).toBe(false);
   });
   it("reports native contention, and falls back to TypeScript only when a native step fails", async () => {
     const f = selectedProjection();
