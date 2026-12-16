@@ -4787,6 +4787,23 @@ describe("change-scope", () => {
     console.info("cluster-preview safety mutant table", mutantTable);
   });
 
+  it.each([
+    [[], [], "fork", false],
+    [[], [], "same-repository", false],
+    [["deployables/corten-pilot/public/src/home.rs"], [], "same-repository", false],
+    [[], ["preview"], "same-repository", true],
+    [["Dockerfile"], [], "same-repository", true],
+    [["infrastructure/helm/platform/values.yaml"], [], "same-repository", true],
+  ])("builds and smoke-tests image context changes with %j, labels %j, %s", (files, labels, provenance, cluster) => {
+    const scope = classifyChanges({ changedFiles: [".dockerignore", ...files] });
+    expect(scope).toMatchObject({ dockerImageRequired: true, deployRequired: true });
+    const plan = createCiGatePlan({ mode: "pull-request", labels, provenance, scope });
+    expect(ciGatePlanOutputMap(plan)).toMatchObject({
+      preview_deploy_smoke_required: String(cluster),
+      compose_preview_smoke_required: String(!cluster),
+    });
+  });
+
   it("preserves a compose-or-cluster gate for every runtime fixture", () => {
     const runtimeFixtures = [
       "deployables/platform-api/src/main.ts",

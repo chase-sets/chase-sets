@@ -1,9 +1,8 @@
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
-use std::{
-    path::{Component, Path, PathBuf},
-    time::Duration,
-};
+#[cfg(unix)]
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 use tokio::time::{sleep, timeout};
 use url::Url;
 
@@ -44,6 +43,7 @@ pub struct Config {
 
 /// An absolute socket path in normal form (no `.`, `..`, repeated or trailing
 /// separators), so two distinct strings never name the same socket.
+#[cfg(unix)]
 fn socket_path(socket: &str) -> bool {
     let path = Path::new(socket);
     path.is_absolute()
@@ -52,6 +52,18 @@ fn socket_path(socket: &str) -> bool {
             .components()
             .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
         && path.components().collect::<PathBuf>().as_os_str() == socket
+}
+
+/// A named pipe on this machine. Pipe names ignore case, so only lowercase
+/// letters, digits and hyphens: two distinct strings never name the same pipe.
+#[cfg(windows)]
+fn socket_path(socket: &str) -> bool {
+    socket.strip_prefix(r"\\.\pipe\").is_some_and(|name| {
+        (1..=200).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
 }
 
 fn identifier(s: &str) -> bool {

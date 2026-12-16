@@ -124,10 +124,11 @@ export function readSandboxPostgresCa({ invocation, env, execute = spawnSync }) 
 }
 
 // The worker runs the native Discovery host (category and search projections) only when asked;
-// otherwise it keeps the TypeScript projections. The host serves Unix sockets, so it needs Linux or macOS.
+// otherwise it keeps the TypeScript projections. The host serves Unix sockets, or owner-only named
+// pipes on Windows.
 export const devDiscoveryHostModeEnv = "CHASE_SETS_DEV_DISCOVERY_HOST";
 
-export function discoveryHostBinaryPath(environment = process.env) {
+export function discoveryHostBinaryPath(environment = process.env, platform = process.platform) {
   const configured = environment.WORKER_DISCOVERY_HOST_BINARY?.trim();
   if (configured) return path.resolve(configured);
   const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -138,7 +139,7 @@ export function discoveryHostBinaryPath(environment = process.env) {
     "native",
     "target",
     "debug",
-    "discovery-projections",
+    platform === "win32" ? "discovery-projections.exe" : "discovery-projections",
   );
 }
 
@@ -147,12 +148,7 @@ export function resolveDevDiscoveryHost(environment = process.env, platform = pr
   const mode = environment[devDiscoveryHostModeEnv]?.trim() || "typescript";
   if (mode === "typescript") return undefined;
   if (mode !== "native") throw new Error(`${devDiscoveryHostModeEnv} must be typescript or native.`);
-  if (platform === "win32") {
-    throw new Error(
-      `${devDiscoveryHostModeEnv}=native needs Linux or macOS: the native Discovery host serves Unix sockets.`,
-    );
-  }
-  return { binary: discoveryHostBinaryPath(environment) };
+  return { binary: discoveryHostBinaryPath(environment, platform) };
 }
 
 // Explicit development environment the child filter would otherwise read as a database selector:

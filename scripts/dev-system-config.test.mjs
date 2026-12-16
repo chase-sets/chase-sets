@@ -732,15 +732,24 @@ describe("native Discovery host in a development stack", () => {
     controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
   };
 
-  it("keeps the TypeScript projections unless native is asked for, and never on Windows", () => {
+  it("keeps the TypeScript projections unless native is asked for, on every platform", () => {
     expect(resolveDevDiscoveryHost({}, "linux")).toBeUndefined();
     expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "win32")).toBeUndefined();
     expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "linux")).toEqual({
-      binary: discoveryHostBinaryPath({}),
+      binary: discoveryHostBinaryPath({}, "linux"),
     });
     expect(path.isAbsolute(discoveryHostBinaryPath({}))).toBe(true);
     expect(discoveryHostBinaryPath({ WORKER_DISCOVERY_HOST_BINARY: binary })).toBe(binary);
-    expect(() => resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "win32")).toThrow("Unix sockets");
+    // Windows runs the same host on named pipes; Cargo names its build with .exe there.
+    const windows = resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "win32");
+    expect(path.basename(windows.binary)).toBe("discovery-projections.exe");
+    expect(path.basename(discoveryHostBinaryPath({}, "linux"))).toBe("discovery-projections");
+    expect(
+      resolveDevDiscoveryHost(
+        { CHASE_SETS_DEV_DISCOVERY_HOST: "native", WORKER_DISCOVERY_HOST_BINARY: binary },
+        "win32",
+      ),
+    ).toEqual({ binary });
     expect(() => resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "on" }, "linux")).toThrow(
       "typescript or native",
     );
