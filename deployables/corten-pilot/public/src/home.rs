@@ -787,7 +787,7 @@ fn render(req: &Req, config: &Shared, landing: Landing, reads: Reads, sent: Opti
     req.page_with_status(
         status,
         html! {
-            <HomeLayout req={req} t={t} p={p} promos={&screen.promos} web={&screen.web} title={&title} head={head}>
+            <HomeLayout req={req} t={t} p={p} promos={&[]} web={&screen.web} title={&title} head={head}>
                 <views::HomePage req={req} t={t} p={p} screen={screen} />
             </HomeLayout>
         },

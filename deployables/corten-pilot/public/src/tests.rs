@@ -573,7 +573,7 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     assert!(!page.contains(r#"href="https://marketplace.chasesets.com/search?q="#));
     assert!(page.contains(r#"data-theme="dark""#));
     // The seller's hero is shown and the buyer's is hidden; the foil word is one span.
-    assert!(page.contains(r#"The <span class="brand-foil-text__foil">marketplace</span> that works both ways."#), "{page}");
+    assert!(page.contains(r#"Finish a <span class="brand-foil-text__foil">set</span>. Stock a shop."#), "{page}");
     assert!(page.contains(r#"data-variant-copy="seller_first_v2" hidden"#), "{page}");
     // Both forms post to the address, with the hero's role as radios and the source fields.
     assert_eq!(page.matches(r#"<form class="home-page__form" method="post" action="/""#).count(), 2, "{page}");

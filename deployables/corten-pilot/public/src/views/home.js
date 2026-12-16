@@ -390,7 +390,9 @@ export function promos(bar, signal) {
     return;
   }
   const timer = setInterval(() => {
-    if (bar.dataset.paused !== "true") showPromo(bar, Number(bar.dataset.active ?? 0) + 1);
+    if (bar.dataset.paused !== "true" && !bar.matches(":focus-within, :hover") && !document.hidden) {
+      showPromo(bar, Number(bar.dataset.active ?? 0) + 1);
+    }
   }, 7000);
   signal.addEventListener("abort", () => clearInterval(timer), { once: true });
 }

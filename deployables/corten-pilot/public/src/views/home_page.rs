@@ -76,6 +76,9 @@ pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> i
             on:submit={handlers::submitted(event, target)}
         >
             <Hero req={req} t={t} p={p} screen={screen} />
+            if !screen.promos.is_empty() {
+                <PromoBar p={p} promos={&screen.promos} web={&screen.web} />
+            }
             <Roster t={t} screen={screen} />
             <OpenOffers t={t} />
             <Fees t={t} screen={screen} />
@@ -126,18 +129,16 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
                     </p>
                     <HeroTitle t={t} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
                     <HeroTitle t={t} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
-                    <div class={Destinations}>
-                        <a class={(Button, Primary, Shop)} href={&search}>
-                            <KitIcon glyph={glyphs::SEARCH} />
-                            {t.home_collection_search()}
-                        </a>
-                        <a class={(Button, Secondary, Shop)} href={&seller}>
-                            <KitIcon glyph={glyphs::STORE} />
-                            {t.home_collection_seller()}
-                        </a>
-                    </div>
                 </div>
                 <Collection req={req} t={t} />
+                <div class={Access}>
+                    <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
+                    <div class={Destinations}>
+                        <span>{t.home_collection_invited()}</span>
+                        <a class={Shop} href={&search}>{t.home_collection_search()}</a>
+                        <a class={Shop} href={&seller}>{t.home_collection_seller()}</a>
+                    </div>
+                </div>
             </div>
             <div class={Examples}>
                 <p class={Eyebrow} id="collection-examples">{t.home_collection_browse()}</p>
@@ -150,13 +151,9 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
                     }
                 </ul>
             </div>
-            <div class={Access}>
-                <div class={Invitation}>
-                    <h2 class={SectionTitle}>{t.waitlist_form_title()}</h2>
-                    <HeroCopy t={t} p={p} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
-                    <HeroCopy t={t} p={p} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
-                </div>
-                <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
+            <div class={Invitation}>
+                <HeroCopy t={t} p={p} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
+                <HeroCopy t={t} p={p} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
             </div>
         </section>
     }
@@ -164,47 +161,48 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
 
 #[component(css = HomePage)]
 fn HeroTitle(t: HomeMsg, variant: Variant, shown: bool) -> impl Render {
-    let (title, word) =
-        if variant == Variant::BuyerFirst { (t.home_buyer_hero_title(), "cards") } else { (t.home_title(), "marketplace") };
+    let buyer = variant == Variant::BuyerFirst;
+    let (title, word) = if buyer { (t.home_buyer_hero_title(), "card") } else { (t.home_title(), "set") };
     let parts = foil(title, word);
     html! {
-        <h1 class={Headline} data-variant-copy={variant.as_str()} hidden={!shown}>
-            match parts {
-                Some((before, word, after)) => {
-                    {before}<span class={platform::theme::BrandFoilText {}}>{word}</span>{after}
+        <div class={Lead} data-variant-copy={variant.as_str()} hidden={!shown}>
+            <h1 class={Headline}>
+                match parts {
+                    Some((before, word, after)) => {
+                        {before}<span class={platform::theme::BrandFoilText {}}>{word}</span>{after}
+                    }
+                    None => { {title} }
                 }
-                None => { {title} }
-            }
-        </h1>
+            </h1>
+            <p class={Intro}>{if buyer { t.home_buyer_hero_description() } else { t.home_description() }}</p>
+        </div>
     }
 }
 
-/// The six filled pockets and the three missing prints illustrate a set, not marketplace inventory.
+/// A hand of prints from the shipping example, not live inventory. The native group also
+/// handles arrow keys and selection before the script loads.
 #[component(css = HomePage)]
 fn Collection<'a>(req: &'a Req, t: HomeMsg) -> impl Render {
     use crate::app::Static;
-    let landscape = req.asset(Static::CITADEL_SVG);
-    let valley = req.asset(Static::KANTO_SVG);
+    let prints = [
+        ("007", t.home_collection_citadel(), Static::CITADEL_SVG),
+        ("008", t.home_collection_sunwing(), Static::SUNWING_SVG),
+        ("009", t.home_collection_valley(), Static::KANTO_SVG),
+    ];
     html! {
         <div class={Collection} data-collection-art>
-            <div class={Scene} aria-hidden="true">
-                <img class={Sky} src={req.asset(Static::NEBULA_SVG)} fetchpriority="high" alt="">
-                <div class={Binder}>
-                    for image in [&landscape, &valley, &landscape, &valley, &landscape, &valley] {
-                        <div class={Pocket}><img src={image} alt=""></div>
-                    }
-                    for number in ["007", "008", "009"] {
-                        <div class={Empty}>{number}</div>
-                    }
-                </div>
-                <div class={Rare}>
-                    <img src={&valley} alt="">
-                    <span>
-                        <KitIcon glyph={glyphs::STAR} />
-                        "009"
-                    </span>
-                </div>
-            </div>
+            <fieldset class={Scene}>
+                <legend class={Guide}>{t.home_collection_pick()}</legend>
+                for (number, title, art) in prints {
+                    <label class={Print}>
+                        <input type="radio" name="print" value={number} checked={number == "008"}>
+                        <span class={Face}>
+                            <img src={req.asset(art)} alt="" fetchpriority={(number == "008").then_some("high")}>
+                            <span class={Serial}>{number}" / "{title}</span>
+                        </span>
+                    </label>
+                }
+            </fieldset>
             <div class={Caption}>
                 <div>
                     <span class={Eyebrow}>{t.home_collection_example()}</span>
@@ -274,7 +272,11 @@ fn ShippingExample(t: HomeMsg) -> impl Render {
 #[component(css = HomePage)]
 fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render {
     let buyer = variant == Variant::BuyerFirst;
-    let description = if buyer { t.home_buyer_hero_description() } else { t.home_description() };
+    let (title, description) = if buyer {
+        (t.home_collection_buyer_story(), t.home_collection_buyer_plan())
+    } else {
+        (t.home_collection_seller_story(), t.home_collection_seller_plan())
+    };
     let highlights = if buyer {
         [
             (t.home_buyer_hero_highlight_delivered_totals_label(), t.home_buyer_hero_highlight_delivered_totals_value()),
@@ -288,13 +290,11 @@ fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render 
             (t.home_hero_highlight_launch_label(), t.home_hero_highlight_launch_value()),
         ]
     };
-    let (first_label, first_value) = highlights[0];
     html! {
         <div class={InvitationCopy} data-variant-invitation={variant.as_str()} hidden={!shown}>
-            <p class={Muted}>{description}</p>
-            <div class={HighlightOne} role="group" aria-label={p.home_highlight()}>
-                <span class={HighlightLabel}>{first_label}</span>
-                <span class={HighlightValue}>{first_value}</span>
+            <div class={SectionHead}>
+                <h2 class={SectionTitle}>{title}</h2>
+                <p class={Muted}>{description}</p>
             </div>
             <div class={Highlights} role="group" aria-label={p.home_highlights()}>
                 for (label, value) in highlights {
@@ -455,8 +455,8 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
                 <input type="hidden" name="utm_term" value={text(&source.utm_term)}>
                 <input type="hidden" name="referred_by_signup_id" value={text(&source.referred_by)}>
                 <button class={(Button, Primary, Block, (!hero).then_some(ButtonLarge))} type="submit">
-                    <Icon name={IconName::Rocket} />
                     {t.waitlist_submit()}
+                    <KitIcon glyph={glyphs::CHEVRON_RIGHT} />
                 </button>
                 if hero {
                     <p class={Note}>{t.waitlist_compact_description()}</p>
