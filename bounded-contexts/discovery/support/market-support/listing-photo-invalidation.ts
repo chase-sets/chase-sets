@@ -34,6 +34,14 @@ export const marketplaceListingPhotosCheckpointKey = createCheckpointKey({
   subscriptionVersion: 2,
 });
 
+/**
+ * How long a photo change waits for Marketplace before Discovery drops its invalidation. A wait
+ * holds the whole Marketplace subscription, so a Listing stream Marketplace has blocked must not
+ * hold price and availability changes behind it for long. A dropped invalidation costs a buyer one
+ * stale view until the next read.
+ */
+export const LISTING_PHOTO_INVALIDATION_WAIT_MS = 120_000;
+
 type PublicListingPhotosTarget = Readonly<{
   listing_id: string;
   catalog_catalog_item_id: string;
@@ -69,7 +77,8 @@ async function loadPublicListingPhotosTarget(
 
 /**
  * Invalidation-only handlers for photo changes. Each one waits until Marketplace has applied the
- * same fact, so a buyer who reads the Listing on the notification sees the new photos, then
+ * same fact (for at most `LISTING_PHOTO_INVALIDATION_WAIT_MS` after it was recorded), so a buyer
+ * who reads the Listing on the notification sees the new photos, then
  * records a patch on the Listing's `listing:` topic and, when the item page shows it, its `item:`
  * topic. Nothing is written to Discovery's rows.
  *
@@ -90,6 +99,7 @@ export function buildDiscoveryListingPhotoInvalidationHandlers(db: PgQueryable):
       throw new Error(`${event.type} needs its subscription's source projection check to wait for Marketplace.`);
     }
     if (!(await hasSourceProjectionApplied(marketplaceListingPhotosCheckpointKey))) {
+      if (Date.now() - Date.parse(event.timing.recordedAt) >= LISTING_PHOTO_INVALIDATION_WAIT_MS) return;
       throw createProjectionDependencyWaitError(
         `${MARKETPLACE_LISTING_PROJECTION} has not applied ${event.type} ${event.id} yet.`,
         String(event.id),

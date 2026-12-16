@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
 import { isTransientProjectionError, type ProjectorHandlerContext } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -6,6 +6,7 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import marketplaceContextManifest from "@chase-sets/marketplace/context" with { type: "json" };
 import discoveryContextManifest from "../../context.json" with { type: "json" };
 import {
+  LISTING_PHOTO_INVALIDATION_WAIT_MS,
   MARKETPLACE_LISTING_PHOTO_EVENT_TYPES,
   marketplaceListingPhotosCheckpointKey,
 } from "./listing-photo-invalidation";
@@ -90,6 +91,10 @@ async function apply(
 }
 
 describe("Discovery listing photo invalidation", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it.each(MARKETPLACE_LISTING_PHOTO_EVENT_TYPES)(
     "invalidates exactly the listing and item topics of a visible Listing on %s",
     async (type) => {
@@ -165,6 +170,8 @@ describe("Discovery listing photo invalidation", () => {
   it("waits as a dependency until Marketplace has applied the same event, then invalidates", async () => {
     const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
     const event = photoEvent("marketplace.listing.photo-replaced");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse(event.timing.recordedAt) + LISTING_PHOTO_INVALIDATION_WAIT_MS - 1);
 
     const waiting = apply(fake.db, event, { hasSourceProjectionApplied: sourceCheck(false) });
 
@@ -176,6 +183,17 @@ describe("Discovery listing photo invalidation", () => {
 
     await apply(fake.db, event, { hasSourceProjectionApplied: sourceCheck(true) });
     expect(fake.outboxInserts()).toHaveLength(1);
+  });
+
+  it("stops waiting and emits nothing once Marketplace has not applied the event within the wait", async () => {
+    const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
+    const event = photoEvent("marketplace.listing.photo-removed");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse(event.timing.recordedAt) + LISTING_PHOTO_INVALIDATION_WAIT_MS);
+
+    await apply(fake.db, event, { hasSourceProjectionApplied: sourceCheck(false) });
+
+    expect(fake.writes).toEqual([]);
   });
 
   it("refuses to invalidate without a way to check Marketplace", async () => {
