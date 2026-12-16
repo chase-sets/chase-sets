@@ -315,10 +315,46 @@ export function createPgPool(connectionString: string, options: PgPoolOptions = 
   });
 
   if (samePoolReentryGuardActive) guardSamePoolReentry(pool as never);
+  if (isTransactionPooledDatabaseUrl(connectionString)) markTransactionPooledPgPool(pool);
 
   return Object.assign(pool, {
     idleInTransactionSessionTimeoutMillis: options.idleInTransactionSessionTimeoutMillis,
   }) as unknown as PgTransactionalPool;
+}
+
+// DigitalOcean's managed PgBouncer transaction pools use port 25061; direct cluster URLs use 25060.
+const TRANSACTION_POOL_PORT = "25061";
+const transactionPooledMarker = Symbol.for("chase-sets.event-core-postgres.transaction-pooled");
+
+/**
+ * Whether a database URL names a PgBouncer transaction pool. Session state
+ * (LISTEN, session advisory locks, plain SET) does not survive between
+ * transactions there, so such pools must never hold a listener.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12534
+ */
+export function isTransactionPooledDatabaseUrl(connectionString: string): boolean {
+  try {
+    return new URL(connectionString).port === TRANSACTION_POOL_PORT;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Marks a pool as transaction-pooled. `createPgPool` marks every pool built from
+ * a transaction-pool URL; the non-enumerable symbol carries no URL or secret
+ * and reads through forwarding wrappers such as the projection-aware facade.
+ */
+export function markTransactionPooledPgPool<TPool extends object>(pool: TPool): TPool {
+  Object.defineProperty(pool, transactionPooledMarker, { value: true, enumerable: false });
+  return pool;
+}
+
+/** Whether a pool (or a forwarding wrapper of one) is transaction-pooled; LISTEN callers must check this first. */
+export function isTransactionPooledPgPool(pool: unknown): boolean {
+  return (
+    typeof pool === "object" && pool !== null && (pool as Record<symbol, unknown>)[transactionPooledMarker] === true
+  );
 }
 
 type PgActiveClient = pg.PoolClient & {

@@ -2140,8 +2140,16 @@ export function createPublicListingRoutes(
 
   app.get("/products/:productId/listings", async (c) => {
     try {
+      const ids = c.req.queries("listingId");
+      if (ids && (ids.length !== 1 || !ids[0]?.trim() || ids[0].includes("\0"))) {
+        return c.json({ error: { code: "invalid_input" } }, 400);
+      }
+      const productId = c.req.param("productId");
+      const rows = ids
+        ? await services.listItemListings(productId, ids[0])
+        : await services.listItemListings(productId);
       // Anyone may call this route, so each item is copied key by key: a wider row from the service cannot leave here.
-      const items = (await services.listItemListings(c.req.param("productId"))).map(toMarketplaceItemListingRow);
+      const items = rows.map(toMarketplaceItemListingRow);
       return c.json({
         items,
         total: items.length,

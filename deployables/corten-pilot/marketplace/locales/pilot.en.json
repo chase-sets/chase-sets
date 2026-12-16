@@ -104,7 +104,7 @@
     "prompt": "Select the Chase Sets extension in your browser, then choose Allow. If you declined, you can try again there.",
     "pair": "Pair your extension in Channels to bring in past orders automatically.",
     "signin": "Sign in to TCGplayer in the paired browser to resume.",
-    "wrong": "Switch back to the original TCGplayer seller in the paired browser.",
+    "wrong": "This browser is signed in to a different TCGplayer seller than the one connected. Sign back in as that seller to keep syncing.",
     "paused": "History is paused with your connection.",
     "waiting": "Waiting for your paired browser.",
     "importing": "Checking the last three months of TCGplayer orders.",

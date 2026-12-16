@@ -30,7 +30,7 @@ impl Memory {
             fencing_token: 7,
         };
         replay(
-            config,
+            (config, &[]),
             self,
             lease,
             &|| true,
