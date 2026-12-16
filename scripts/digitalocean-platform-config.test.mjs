@@ -5132,20 +5132,60 @@ describe("DigitalOcean platform configuration", () => {
     }
   });
 
-  it("requires both isolated DB cells, including empty-group success, before aggregation or preview", () => {
+  it("selects a separate Discovery parity cell from the original changed files", () => {
+    const scope = parse(platformPrWorkflow).jobs["change-scope"];
+    const selector = scope.steps.find((step) => step.id === "discovery-parity");
+    expect(scope.outputs.discovery_parity).toBe("${{ steps.discovery-parity.outputs.selected }}");
+    expect(selector.env.CHANGED_FILES_JSON).toBe("${{ steps.scope.outputs.changed_files_json }}");
+    for (const [files, expected] of [
+      ['["bounded-contexts/catalog/package.json"]', "false"],
+      ['["deployables/corten-pilot/discovery-api/src/lib.rs"]', "true"],
+      ['[".github/workflows/platform-pr.yml"]', "true"],
+      ["[]", "true"],
+      ["invalid", "true"],
+    ]) {
+      const result = spawnSync(
+        operatorBash,
+        [
+          "-c",
+          `GITHUB_OUTPUT="$(mktemp)" || exit 1
+trap 'rm -f "$GITHUB_OUTPUT"' EXIT
+${selector.run}
+cat "$GITHUB_OUTPUT"`,
+        ],
+        {
+          env: { ...process.env, CHANGED_FILES_JSON: files },
+          encoding: "utf8",
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim()).toBe(`selected=${expected}`);
+    }
+  });
+
+  it("requires both isolated DB cells and any selected parity cell before aggregation or preview", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     expect(job.name).toBe("DB Profile Tests (${{ matrix.db-workspace-group }})");
     expect(job.strategy).toEqual({
       "fail-fast": false,
-      "max-parallel": 2,
-      matrix: { "db-workspace-group": ["api", "other"] },
+      matrix: {
+        "db-workspace-group":
+          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other"]\' || \'["api","other","discovery-parity"]\') }}',
+      },
     });
     expect(job["continue-on-error"]).toBeUndefined();
     expect(job["timeout-minutes"]).toBe("${{ matrix.db-workspace-group == 'api' && 30 || 45 }}");
     const execution = job.steps.filter((step) => step.name === "Run DB-profile tests");
     expect(execution).toHaveLength(1);
-    expect(execution[0].if).toBeUndefined();
+    expect(execution[0].if).toBe("matrix.db-workspace-group != 'discovery-parity'");
     expect(execution[0]["continue-on-error"]).toBeUndefined();
+    const parity = job.steps.filter((step) => step.name === "Test Discovery's Rust suggestion parity");
+    expect(parity).toHaveLength(1);
+    expect(parity[0].if).toBe("matrix.db-workspace-group == 'discovery-parity'");
+    expect(parity[0]["continue-on-error"]).toBeUndefined();
+    expect(parity[0].env.CHANGED_FILES_JSON).toBe("${{ needs['change-scope'].outputs.changed_files_json }}");
+    expect(parity[0].run).toContain("node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image");
+    expect(parity[0].run).toContain("matches the seeded suggestion HTTP contract");
     const prerequisite = workflowPrerequisite(
       workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke"),
       "db_tests_required",
@@ -5154,17 +5194,18 @@ describe("DigitalOcean platform configuration", () => {
     const call = workflowRequiredCall(workflowJob(platformPrWorkflow, "pr-required"), "DB Profile Tests");
     for (const api of ["success", "failure", "cancelled", "skipped", ""]) {
       for (const other of ["success", "failure", "cancelled", "skipped", ""]) {
-        // Actions aggregates a non-optional matrix dependency; only a complete
-        // all-success pair may supply success. A zero-task cell still executes.
-        const aggregate = [api, other].every((result) => result === "success") ? "success" : "failure";
-        const values = {
-          "needs['db-tests'].result": aggregate,
-          "needs['change-scope'].outputs.db_tests_required": "true",
-        };
-        expect(evaluateWorkflowBooleanExpression(prerequisite, values)).toBe(api === "success" && other === "success");
-        expect(evaluateRequiredWorkflowCall(call, { targetedHeavyRequired: false, templateValues: values })).toBe(
-          api === "success" && other === "success",
-        );
+        for (const proof of [undefined, "success", "failure", "cancelled", "skipped", ""]) {
+          const cells = proof === undefined ? [api, other] : [api, other, proof];
+          const values = {
+            "needs['db-tests'].result": cells.every((result) => result === "success") ? "success" : "failure",
+            "needs['change-scope'].outputs.db_tests_required": "true",
+          };
+          const passed = api === "success" && other === "success" && (proof === undefined || proof === "success");
+          expect(evaluateWorkflowBooleanExpression(prerequisite, values)).toBe(passed);
+          expect(evaluateRequiredWorkflowCall(call, { targetedHeavyRequired: false, templateValues: values })).toBe(
+            passed,
+          );
+        }
       }
     }
   });

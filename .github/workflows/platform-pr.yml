@@ -81,6 +81,7 @@ jobs:
       typecheck_required: ${{ steps.gate-plan.outputs.typecheck_required }}
       unit_tests_required: ${{ steps.gate-plan.outputs.unit_tests_required }}
       db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}
+      discovery_parity: ${{ steps.discovery-parity.outputs.selected }}
       e2e_tests_required: ${{ steps.gate-plan.outputs.e2e_tests_required }}
       catalog_uat_synthetic_required: ${{ steps.gate-plan.outputs.catalog_uat_synthetic_required }}
       corten_marketplace_browser_required: ${{ steps.gate-plan.outputs.corten_marketplace_browser_required }}
@@ -140,6 +141,15 @@ jobs:
           fi
 
           node ./scripts/change-scope.mjs github-output --base="${base}" --head="${head}" $first_parent
+
+      - name: Select Discovery suggestion parity
+        id: discovery-parity
+        env:
+          CHANGED_FILES_JSON: ${{ steps.scope.outputs.changed_files_json }}
+        run: |
+          set -euo pipefail
+          selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
+          echo "selected=$selected" >> "$GITHUB_OUTPUT"
 
       - name: Resolve shared gate plan
         id: gate-plan
@@ -333,9 +343,9 @@ jobs:
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        db-workspace-group: [api, other]
+        # Only an explicit negative selection omits the independent proof.
+        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other"]' || '["api","other","discovery-parity"]') }}
     services:
       postgres:
         image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
@@ -450,60 +460,58 @@ jobs:
           fi
 
       - name: Run DB-profile tests
+        if: matrix.db-workspace-group != 'discovery-parity'
         run: node ./scripts/run-workspaces.mjs "test:db*" --concurrency="$DB_WORKSPACE_CONCURRENCY" --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --db-workspace-group=${{ matrix.db-workspace-group }} --command-timeout-ms=${{ matrix.db-workspace-group == 'api' && 600000 || 900000 }}
 
       - name: Test Discovery's Rust suggestion parity
-        if: matrix.db-workspace-group == 'other'
+        if: matrix.db-workspace-group == 'discovery-parity'
         env:
           CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
         run: |
           set -euo pipefail
-          selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
-          if [[ "$selected" == "true" ]]; then
-            discovery=bounded-contexts/discovery
-            target="$RUNNER_TEMP/discovery-suggestion-parity"
-            node ./bounded-contexts/discovery/features/search/read-model/suggestion-backend/generate-unicode17.mjs --check
-            (
-              cd infrastructure/event-core-postgres/native
-              cargo test --locked --target-dir "$target"
-            )
-            (
-              cd "$discovery/features/search/read-model/suggestion-backend"
-              cargo test --locked --target-dir "$target"
-              cargo test --locked --target-dir "$target" --features native-postgres --lib --example native_suggestion_parity
-              cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity
-            )
-            (
-              cd deployables/corten-pilot
-              cargo test --locked --target-dir "$target" -p corten-discovery-api --lib --bins --tests --example corten_suggestion_parity
-              cargo build --locked --target-dir "$target" -p corten-discovery-api --bin corten-discovery-api --example corten_suggestion_parity
-            )
-            unset DISCOVERY_SUGGESTION_PARITY_IMAGE_ID
-            image_selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image)"
-            if [[ "$image_selected" == "true" ]]; then
-              docker=(docker --host unix:///var/run/docker.sock)
-              tag=chase-sets-discovery-suggestion:pr-validation
-              "${docker[@]}" buildx build --load --file Dockerfile.corten-discovery-api --tag "$tag" .
-              image_id="$("${docker[@]}" image inspect --format '{{.Id}}' "$tag")"
-              if ! [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
-                echo "Discovery suggestion build did not produce an exact local image ID." >&2
-                exit 1
-              fi
-              runtime_config="$("${docker[@]}" image inspect --format '{{.Config.User}} {{len .Config.Entrypoint}} {{json .Config.Cmd}}' "$image_id")"
-              if [[ "$runtime_config" != '65532:65532 0 ["/usr/local/bin/corten-discovery-api"]' ]]; then
-                echo "Discovery suggestion image must default to the non-root service user and binary." >&2
-                exit 1
-              fi
-              export DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"
-              echo "Testing local Discovery suggestion image $image_id."
-            elif [[ "$image_selected" != "false" ]]; then
-              echo "Discovery image proof selection did not return true or false." >&2
+          discovery=bounded-contexts/discovery
+          target="$RUNNER_TEMP/discovery-suggestion-parity"
+          node ./bounded-contexts/discovery/features/search/read-model/suggestion-backend/generate-unicode17.mjs --check
+          (
+            cd infrastructure/event-core-postgres/native
+            cargo test --locked --target-dir "$target"
+          )
+          (
+            cd "$discovery/features/search/read-model/suggestion-backend"
+            cargo test --locked --target-dir "$target"
+            cargo test --locked --target-dir "$target" --features native-postgres --lib --example native_suggestion_parity
+            cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity
+          )
+          (
+            cd deployables/corten-pilot
+            cargo test --locked --target-dir "$target" -p corten-discovery-api --lib --bins --tests --example corten_suggestion_parity
+            cargo build --locked --target-dir "$target" -p corten-discovery-api --bin corten-discovery-api --example corten_suggestion_parity
+          )
+          unset DISCOVERY_SUGGESTION_PARITY_IMAGE_ID
+          image_selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image)"
+          if [[ "$image_selected" == "true" ]]; then
+            docker=(docker --host unix:///var/run/docker.sock)
+            tag=chase-sets-discovery-suggestion:pr-validation
+            "${docker[@]}" buildx build --load --file Dockerfile.corten-discovery-api --tag "$tag" .
+            image_id="$("${docker[@]}" image inspect --format '{{.Id}}' "$tag")"
+            if ! [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "Discovery suggestion build did not produce an exact local image ID." >&2
               exit 1
             fi
-            DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
-              pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
-                features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'
+            runtime_config="$("${docker[@]}" image inspect --format '{{.Config.User}} {{len .Config.Entrypoint}} {{json .Config.Cmd}}' "$image_id")"
+            if [[ "$runtime_config" != '65532:65532 0 ["/usr/local/bin/corten-discovery-api"]' ]]; then
+              echo "Discovery suggestion image must default to the non-root service user and binary." >&2
+              exit 1
+            fi
+            export DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"
+            echo "Testing local Discovery suggestion image $image_id."
+          elif [[ "$image_selected" != "false" ]]; then
+            echo "Discovery image proof selection did not return true or false." >&2
+            exit 1
           fi
+          DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
+            pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
+              features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'
 
       - name: Upload bootstrap DB evidence including failures
         if: always() && steps.platform-api-selected.outputs.selected == 'true'
