@@ -877,11 +877,20 @@ try {
     await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
     await visit(page, "/checkout/buy/session/chk_1");
     const mobileSummary = page.locator(".checkout-page__mobile-summary");
-    await expect(mobileSummary.locator("summary").getByText("1 item", { exact: true })).toBeVisible();
-    await mobileSummary.locator("summary").click();
-    await expect(
-      mobileSummary.locator(".checkout-page__summary-head").getByText("1 item", { exact: true }),
-    ).toBeVisible();
+    const toggle = mobileSummary.locator("summary");
+    await expect(toggle.getByText("1 item", { exact: true })).toBeVisible();
+    await expect(toggle.locator("svg")).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 740 });
+    assert(await toggle.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.offsetHeight >= 44));
+    await toggle.press("Enter");
+    await expect(toggle.locator("svg")).toHaveCSS("rotate", "180deg");
+    await expect(mobileSummary.getByRole("heading", { name: "Order summary", exact: true })).toHaveCount(1);
+    await expect(mobileSummary.getByText("1 item", { exact: true })).toHaveCount(1);
+    await expect(toggle.getByText("1 item", { exact: true })).toBeVisible();
+    await toggle.press("Space");
+    await expect(mobileSummary).not.toHaveAttribute("open");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await toggle.tap();
     const quote = page.locator(".checkout-page__mobile-summary dl.foil-panel__amounts");
     await expect(quote).toBeVisible();
     await expect(quote.locator("[data-total]")).toContainText("$638.83");

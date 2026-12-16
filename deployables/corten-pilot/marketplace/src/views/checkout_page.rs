@@ -33,7 +33,11 @@ use crate::{
 use platform::{
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
-    ui::steps::{Step, StepState, Steps as KitSteps, StepsLayout},
+    ui::{
+        motion::{Effect, Motion},
+        steps::{Step, StepState, Steps as KitSteps, StepsLayout},
+        visually_hidden::VisuallyHidden,
+    },
 };
 
 /// The checkout form, which the bar's Pay now also submits.
@@ -217,13 +221,16 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     <p><a class={Button} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
                 </section>
             } else {
-                <details class={MobileSummary}>
+                <details class={(MobileSummary, Motion { effect: Effect::Controls })}>
                     <summary class={MobileSummaryBar}>
-                        <span class={Strong}>{t.page_order_summary()}</span>
-                        <span class={Muted}>{item_count(t, screen)}</span>
+                        <span class={SummaryLabel}>
+                            <span class={Strong}>{t.page_order_summary()}</span>
+                            <span class={Muted}>{item_count(t, screen)}</span>
+                        </span>
                         <span class={Amount}>{shown_total(t, screen)}</span>
+                        <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
                     </summary>
-                    <Summary t={t} screen={screen} />
+                    <Summary t={t} screen={screen} in_disclosure={true} />
                 </details>
                 <div class={Flow}>
                     <div class={Main}>
@@ -268,7 +275,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         }
                     </div>
                     <aside class={Aside} aria-label={t.page_checkout_summary()}>
-                        <Summary t={t} screen={screen} />
+                        <Summary t={t} screen={screen} in_disclosure={false} />
                     </aside>
                 </div>
                 if !screen.expired {
@@ -1204,7 +1211,7 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, screen: &'a ConfirmationScreen) -
 /// The order summary (`CheckoutOrderSummarySection`): each line, the totals, the payable total and
 /// the order's protections.
 #[component(css = CheckoutPage)]
-fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
+fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl Render {
     let preview = screen.preview.as_ref();
     let totals = preview.map(|p| &p.totals);
     let payment = screen.payment.as_ref();
@@ -1214,10 +1221,14 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
     let intent = screen.offer;
     html! {
         <section class={(Panel, SummaryPanel)} aria-label={t.page_order_summary()}>
-            <div class={SummaryHead}>
-                <h2 class={PartTitle}>{t.page_order_summary()}</h2>
-                <span class={Badge}>{item_count(t, screen)}</span>
-            </div>
+            if in_disclosure {
+                <h2 class={VisuallyHidden {}}>{t.page_order_summary()}</h2>
+            } else {
+                <div class={SummaryHead}>
+                    <h2 class={PartTitle}>{t.page_order_summary()}</h2>
+                    <span class={Badge}>{item_count(t, screen)}</span>
+                </div>
+            }
             <ul class={Items}>
                 for line in &screen.session.lines {
                     <li class={ItemRow}>
