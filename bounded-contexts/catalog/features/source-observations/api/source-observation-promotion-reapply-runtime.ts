@@ -981,6 +981,10 @@ export function createSourceObservationPromotionReapplyRuntime({
           ? (observation.promoted_catalog_item_id as CatalogItemId | null)
           : null;
       const catalogMapping = await loadCatalogItemPromotionProfile(reads, providerProfile);
+      // The same expansion or set record the promotion resolves, so the preview blocks what the apply blocks.
+      const resolvedReference = !existingCatalogItemId
+        ? await resolveDuplicatePreventionReference({ deps: reads, profile: providerProfile, normalized })
+        : undefined;
       const duplicatePreventionResult = !existingCatalogItemId
         ? await resolveCatalogProviderDuplicatePrevention({
             db: reads.db,
@@ -993,6 +997,7 @@ export function createSourceObservationPromotionReapplyRuntime({
               categoryId: catalogMapping.categoryId,
               fieldIds: catalogMapping.fieldIds,
             },
+            ...(resolvedReference ? { resolvedReference } : {}),
           })
         : null;
       if (duplicatePreventionResult?.status === "blocked") {
