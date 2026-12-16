@@ -607,6 +607,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "pick_support" => actor(&["fulfillment.view", "support.view","support.manage"]),
             "pick_support_view" => actor(&["fulfillment.view", "support.view"]),
             "label_support" => actor(&["fulfillment.view", "fulfillment.manage", "support.view", "support.manage"]),
+            // A seller who buys labels and may open the Money page to add funds.
+            "label_owner" => actor(&["fulfillment.view", "fulfillment.manage", "payouts.view"]),
             // A seller who may see the shipments but not pack them.
             "tracker" => actor(&["fulfillment.view"]),
             // An account that may change its shipping addresses (`watcher` may only read them).
@@ -27102,20 +27104,28 @@ async fn a_write_without_sec_fetch_site_is_held_to_the_requested_authority() {
 }
 
 /// Fulfillment's channel postage, as the stand-in plays it. Orders are named by their hex digit:
-/// `a` a letter, `b` a parcel, `e` one that cannot get a label, `d` while rates are down. The
-/// digest names the batch's outcome: `f` half bought and still going, `c` done with one label
-/// being checked and one not bought, `0` rates changed since review, `9` no answer.
+/// `a` a letter, `b` a parcel, `e` one that cannot get a label, `d` while rates are down, `7` a
+/// selection the wallet covers only one label of. A weight sent for a package comes back as
+/// weighed. The digest names the batch's outcome: `f` half bought and still going, `c` done with
+/// one label being checked and one not bought, `b` done with one not covered by the wallet, `0`
+/// rates changed since review, `9` no answer. Documents have one 4x6 sheet, printed as a PDF.
 fn postage_api(action: &str, body: &str) -> Response {
     let sent: Value = serde_json::from_str(body).unwrap();
     let id = |digit: char| format!("cfr_{}", digit.to_string().repeat(64));
     let package = |record: &str| {
         let letter = record == id('a');
-        json!({
+        let mut package = json!({
             "recordId":record,"externalOrderReference":if letter { "SHOP-51" } else { "SHOP-52" },
             "mailpiece":if letter { "letter" } else { "parcel" },"service":if letter { "First" } else { "GroundAdvantage" },
             "amountCents":if letter { 73 } else { 499 },"currency":"USD",
-            "notes":if letter { json!([]) } else { json!(["Order SHOP-52 ships as a parcel because of its value."]) }
-        })
+            "notes":if letter { json!([]) } else { json!(["Order SHOP-52 ships as a parcel because of its value."]) },
+            "labelSize":if letter { "7x3" } else { "4x6" },"weightOunces":if letter { 0.5 } else { 4.2 },"weighed":false
+        });
+        if let Some(weight) = sent["weights"].get(record) {
+            package["weightOunces"] = weight.clone();
+            package["weighed"] = json!(true);
+        }
+        package
     };
     let preview = |records: &[String], total: i64| {
         let packages: Vec<Value> = records.iter().filter(|r| **r != id('e')).map(|r| package(r)).collect();
@@ -27128,7 +27138,12 @@ fn postage_api(action: &str, body: &str) -> Response {
             "attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
             "packages":packages,"excluded":excluded,"packageCount":packages.len(),"totalCents":total,"currency":"USD",
             "byService":[{"service":"First","count":1,"totalCents":73},{"service":"GroundAdvantage","count":1,"totalCents":total-73}],
-            "funding":{"kind":"test"},"canBuy":true
+            "funding":if records.contains(&id('7')) {
+                json!({"kind":"wallet","availableCents":100,"balanceAfterCents":100 - total,"coversCount":1,"coversCents":73,"shortfallCents":total - 100})
+            } else {
+                json!({"kind":"test"})
+            },
+            "canBuy":true
         })
     };
     let batch = |states: &[&str], done: bool, notices: Value| {
@@ -27237,6 +27252,7 @@ fn postage_api(action: &str, body: &str) -> Response {
             let lines = |title: &str| json!([{"itemTitle":title,"quantity":2}]);
             Json(json!({
                 "attempt":"123e4567-e89b-42d3-a456-426614174000","packageCount":2,"labelCount":0,"testLabelCount":1,"labelsReady":false,"omittedCount":0,
+                "sheets":[{"size":"4x6","count":1,"testCount":1}],
                 "packages":[
                     {"number":1,"shipTo":to,"shipFrom":from,"state":"bought","labelUrl":"https://labels.test/1.pdf","testLabel":true,"orders":[
                         {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
@@ -27249,6 +27265,19 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
+        "labels" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" && sent["size"] == "4x6" => {
+            ([("content-type", "application/pdf"), ("x-label-count", "1")], "%PDF-1.4 stand-in sheet").into_response()
+        }
+        "labels" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":{"code":"no_labels","message":"This batch has no bought labels of that size.","nextAction":"Go back to the batch to see its labels."}})),
+        )
+            .into_response(),
+        "labels" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174111" => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":{"code":"labels_unavailable","message":"We couldn't put these labels into one file right now. Nothing was bought again.","nextAction":"Try again in a moment, or open each label from the list."}})),
+        )
+            .into_response(),
         "buy" => match sent["digest"].as_str().unwrap_or_default().chars().next() {
             Some('0') => (
                 StatusCode::CONFLICT,
@@ -27259,6 +27288,13 @@ fn postage_api(action: &str, body: &str) -> Response {
             )
                 .into_response(),
             Some('9') => StatusCode::BAD_GATEWAY.into_response(),
+            Some('b') => batch(
+                &["bought", "not-bought"],
+                true,
+                json!([
+                    {"code":"funding-insufficient","message":"Your wallet covered 1 of 2 labels.","nextAction":"Review the rest when your wallet covers them.","amountCents":499}
+                ]),
+            ),
             Some('c') => batch(
                 &["checking", "not-bought", "not-bought"],
                 true,
@@ -27313,7 +27349,8 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
     let reason = review.find("Order SHOP-52 ships as a parcel because of its value.").expect("the parcel's reason is shown");
     assert!(reason < review.find("Show each package").unwrap(), "a parcel's reason is never folded away: {review}");
     assert!(review.contains(r#"name="digest" value="ffff"#) && review.contains(r#"name="step" value="buy""#));
-    assert_eq!(review.matches(r#"name="order""#).count(), 3, "the confirmation names exactly the reviewed orders");
+    let buy = review.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("the buy form");
+    assert_eq!(buy.matches(r#"name="order""#).count(), 3, "the confirmation names exactly the reviewed orders");
     let (_, _, patch) = pilot.send(post(uri, "shipper", &selected, true)).await;
     assert!(text(&patch).contains("Buy 2 labels for $5.72"), "{patch}");
 
@@ -27467,6 +27504,129 @@ async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_p
     let other = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174999";
     let (status, _, _) = pilot.send(get(other, Some("shipper"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn buying_labels_weighs_each_package_and_keeps_its_contents_weight_when_left_blank() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, b) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)));
+    let (_, _, review) = pilot.send(post(uri, "shipper", &format!("step=review&order={a}&order={b}"), false)).await;
+    let shown = text(&review);
+    assert!(shown.contains("Package weights: from what each package holds"), "{shown}");
+    assert!(shown.contains("Blank uses 0.5 oz, what its contents weigh.") && shown.contains("Blank uses 4.2 oz"), "{shown}");
+    assert!(review.contains(r#"placeholder="4.2""#) && review.contains(r#"inputmode="decimal""#), "{review}");
+    assert!(review.contains("Read from USB scale") && review.contains("Update total"), "{review}");
+    assert_eq!(review.matches(r#"name="weighed""#).count(), 2, "one weight per package: {review}");
+    // The weights are tuning, folded under their summary until the seller has weighed one.
+    assert!(!review.contains("<details open"), "{review}");
+
+    // A weight entered goes with the review; a blank one keeps what the contents weigh.
+    let weighed = format!("step=review&order={a}&order={b}&weighed={a}&weight=&weighed={b}&weight=12.5");
+    let (status, _, again) = pilot.send(post(uri, "shipper", &weighed, true)).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    let shown = text(&again);
+    assert!(shown.contains("1 of 2 weighed by you") && shown.contains("You weighed this package."), "{shown}");
+    assert!(again.contains(r#"value="12.5""#), "{again}");
+    // The weights are fields of the confirmation itself, so Buy sends whatever they hold now and a
+    // weight edited after the review is refused as changed, with or without a script.
+    let buy = again.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("the buy form");
+    assert!(buy.contains(&format!(r#"name="weighed" value="{a}""#)), "{buy}");
+    assert!(buy.contains(&format!(r#"name="weighed" value="{b}""#)), "{buy}");
+    assert_eq!(buy.matches(r#"inputmode="decimal""#).count(), 2, "{buy}");
+    assert!(buy.contains(r#"value="12.5""#), "{buy}");
+    // Update total is the form's first submit button, so Enter in a weight reviews, never buys.
+    let update = buy.find("Update total").expect("update in the buy form");
+    assert!(update < buy.find(r#"value="buy""#).unwrap(), "{buy}");
+    assert_eq!(again.matches(r#"name="weighed""#).count(), 2, "one weight per package: {again}");
+
+    for wrong in ["3.55", "0", "1120.1", "12oz", "-1"] {
+        let (_, _, refused) =
+            pilot.send(post(uri, "shipper", &format!("step=review&order={a}&weighed={a}&weight={wrong}"), false)).await;
+        assert!(text(&refused).contains("Enter each weight in ounces, like 3.4"), "{wrong}: {refused}");
+    }
+    let (_, _, unpaired) = pilot.send(post(uri, "shipper", &format!("step=review&order={a}&weighed={a}"), false)).await;
+    assert!(text(&unpaired).contains("Enter each weight in ounces"), "{unpaired}");
+}
+
+#[tokio::test]
+async fn buying_labels_asks_for_funds_once_and_buys_only_what_the_wallet_covers() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, seven) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "7".repeat(64)));
+    let selected = format!("step=review&order={a}&order={seven}");
+    for seller in ["label_owner", "shipper"] {
+        let (status, _, review) = pilot.send(post(uri, seller, &selected, false)).await;
+        assert_eq!(status, StatusCode::OK, "{review}");
+        let shown = text(&review);
+        assert!(shown.contains("Your wallet covers 1 of 2 labels. Add $4.72 to buy them all."), "{shown}");
+        // The button says what it buys: only the label the wallet covers.
+        assert!(shown.contains("Buy 1 label for $0.73") && !shown.contains("Buy 2 labels"), "{shown}");
+        // Money cannot add funds yet, so nothing offers to: the page says it is coming.
+        assert!(shown.contains("Adding funds from the Money page is coming soon."), "{shown}");
+        let page =
+            review.split(r#"id="postage-page""#).nth(1).and_then(|page| page.split("</main>").next()).expect("the postage page");
+        assert!(!shown.contains("Add funds") && !page.contains("/account/desk/money"), "{page}");
+        // Reviewing again submits the confirmation itself, so a weight edited but not yet updated
+        // goes with it rather than the weights first reviewed, with or without a script.
+        let button = review.split("<button").find(|button| button.contains("Review with my new balance")).expect("review again");
+        assert!(button.contains(r#"name="step" value="review""#), "{button}");
+        let owner = button.split(r#"form=""#).nth(1).and_then(|rest| rest.split('"').next()).expect("the form it submits");
+        let form = review.split("<form").find(|form| form.contains(&format!(r#"id="{owner}""#))).expect("its form");
+        assert!(form.contains(r#"name="step" value="buy""#) && form.contains(&format!(r#"name="order" value="{seven}""#)));
+        assert_eq!(form.matches(r#"name="weight""#).count(), 2, "the editable weights: {form}");
+        assert_eq!(review.matches(r#"name="weight""#).count(), 2, "no stale copy of the weights: {review}");
+    }
+
+    // After the covered label is bought the rest waits on funds, with the same words and no dead end.
+    let confirm =
+        format!("step=buy&order={a}&order={seven}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "b".repeat(64));
+    let (_, _, done) = pilot.send(post(uri, "label_owner", &confirm, false)).await;
+    let shown = text(&done);
+    assert!(shown.contains("Your wallet covered 1 of 2 labels. Review the rest when your wallet covers them."), "{shown}");
+    assert!(shown.contains("Adding funds from the Money page is coming soon.") && shown.contains("Review 1 more label"));
+    let page = done.split(r#"id="postage-page""#).nth(1).and_then(|page| page.split("</main>").next()).expect("the postage page");
+    assert!(!shown.contains("Add funds") && !page.contains("/account/desk/money"), "{page}");
+}
+
+#[tokio::test]
+async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174000";
+    let (_, _, page) =
+        pilot.send(get(&format!("/account/sales/shipments/postage/documents?batch={batch}"), Some("shipper"))).await;
+    let shown = text(&page);
+    assert!(shown.contains("Print 1 4x6 label") && shown.contains("Show each label"), "{shown}");
+    assert!(
+        page.contains(&format!("/account/sales/shipments/postage/labels?batch={batch}")) && page.contains("size=4x6"),
+        "{page}"
+    );
+    // Each package's own label stays one click away, under the sheet.
+    assert!(page.contains(r#"href="https://labels.test/1.pdf""#), "{page}");
+
+    let sheet = |batch: &str, size: &str| {
+        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size={size}"), Some("shipper"))
+    };
+    let (status, headers, pdf) = pilot.send(sheet(batch, "4x6")).await;
+    assert_eq!(status, StatusCode::OK, "{pdf}");
+    assert_eq!(headers["content-type"], "application/pdf");
+    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6.pdf""#);
+    assert_eq!(headers["cache-control"], "private, no-store");
+    assert!(pdf.starts_with("%PDF-"), "{pdf}");
+    let (status, _, none) = pilot.send(sheet(batch, "7x3")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        text(&none).contains("This batch has no bought labels of that size. Go back to the batch to see its labels."),
+        "{none}"
+    );
+    let (status, _, down) = pilot.send(sheet("123e4567-e89b-42d3-a456-426614174111", "4x6")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(text(&down).contains("Try again in a moment, or open each label from the list."), "{down}");
+    let (status, _, odd) = pilot.send(sheet(batch, "8x10")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(text(&odd).contains("We couldn’t find that batch."), "{odd}");
+    let (status, _, missing) = pilot.send(sheet("123e4567-e89b-42d3-a456-426614174999", "4x6")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
 }
 
 /// The Marketplace public projection, deliberately ordered with another seller first.

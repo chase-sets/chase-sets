@@ -148,11 +148,13 @@ dependencies = [
 name = "chase-sets-projection-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-bounded-context-runtime",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-managed-postgres",
  "chase-sets-platform-runtime",
  "chrono",
+ "ryu-js",
  "serde_json",
  "tokio",
  "tokio-postgres",

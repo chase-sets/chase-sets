@@ -25,6 +25,7 @@ impl SubscriptionEvent for Fact {
     }
 }
 
+pub mod js;
 #[cfg(feature = "native-postgres")]
 mod pass;
 #[cfg(feature = "native-postgres")]

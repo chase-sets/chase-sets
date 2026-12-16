@@ -26,9 +26,23 @@ const DETECTION_SAMPLE_SIZE = 10;
 const DAY_MS = 86_400_000;
 const RERUN_HORIZON_MS = 30 * DAY_MS + DAY_MS;
 const SPLIT_TOPOLOGY = "api-other/v1";
+const SHARDED_TOPOLOGY = "api-other-sharded/v1";
 const LEGACY_TOPOLOGY = "monolithic/v1";
 const API_WORKSPACE = "@chase-sets/app-platform-api";
-const splitJobNames = ["DB Profile Tests (api)", "DB Profile Tests (other)"];
+const apiJobName = "DB Profile Tests (api)";
+const jobNames = new Map([
+  [LEGACY_TOPOLOGY, ["DB Profile Tests"]],
+  [SPLIT_TOPOLOGY, [apiJobName, "DB Profile Tests (other)"]],
+  [SHARDED_TOPOLOGY, [apiJobName, "DB Profile Tests (other-1)", "DB Profile Tests (other-2)"]],
+]);
+const dbJobNames = new Set([...jobNames.values()].flat());
+
+function jobTopology(jobs) {
+  for (const [topology, names] of jobNames) {
+    if (jobs.length === names.length && names.every((name) => jobs.some((job) => job.name === name))) return topology;
+  }
+  throw new Error("Missing or duplicate DB job.");
+}
 
 export function upperMedian(values) {
   if (!values.length || values.some((value) => !Number.isSafeInteger(value) || value <= 0)) {
@@ -70,6 +84,9 @@ export function classifyDbJob({ run, job, log, workspaceNames, exactCensus = fal
   }
   const tasks = new Map(summary.tasks.map((task) => [task.workspace, task]));
   if (tasks.size !== summary.tasks.length) return exclude("duplicate-workspace");
+  // A shard's membership depends on the historical duration hints. Validate
+  // its actual tasks here and the exact, disjoint union across the attempt below.
+  if (workspaceNames === null) workspaceNames = [...tasks.keys()];
   if (workspaceNames.some((name) => !tasks.has(name))) return exclude("scoped-summary");
   if (exactCensus && tasks.size !== workspaceNames.length) return exclude("unexpected-workspace");
   const workspaces = Object.fromEntries(workspaceNames.map((name) => [name, tasks.get(name).actualDurationMs]));
@@ -89,36 +106,44 @@ export function classifyDbJob({ run, job, log, workspaceNames, exactCensus = fal
   };
 }
 
-// One observation is a causal pair, not two samples or a synthetic job.
-export function classifyDbJobPair({ run, members, workspaceNames }) {
-  if (members.length !== 2 || new Set(members.map(({ job }) => job.id)).size !== 2)
-    throw new Error("Missing or duplicate DB pair.");
-  const ordered = splitJobNames.map((name) => {
-    const matches = members.filter(({ job }) => job.name === name);
-    if (matches.length !== 1) throw new Error(`Missing or duplicate DB pair member: ${name}`);
-    return matches[0];
-  });
+// All cells of a run attempt form one wall-time observation.
+export function classifyDbJobGroup({ run, members, workspaceNames }) {
+  const topology = jobTopology(members.map(({ job }) => job));
+  if (topology === LEGACY_TOPOLOGY || new Set(members.map(({ job }) => job.id)).size !== members.length)
+    throw new Error("Missing or duplicate DB group member.");
+  const ordered = jobNames.get(topology).map((name) => members.find(({ job }) => job.name === name));
   if (!workspaceNames.includes(API_WORKSPACE) || new Set(workspaceNames).size !== workspaceNames.length)
     throw new Error("Invalid split workspace census.");
   const results = ordered.map(({ job, log }, index) => {
     validateDbJobAuthority(run, job);
-    if (job.run_attempt !== ordered[0].job.run_attempt) throw new Error("Cross-attempt DB pair.");
+    if (job.run_attempt !== ordered[0].job.run_attempt) throw new Error("Cross-attempt DB group.");
     return classifyDbJob({
       run,
       job,
       log,
       exactCensus: true,
-      workspaceNames: workspaceNames.filter((name) => (name === API_WORKSPACE) === (index === 0)),
+      workspaceNames: index === 0 ? [API_WORKSPACE] : null,
     });
   });
   const rejected = results.find((result) => !result.eligible);
   if (rejected) return rejected;
+  const partitions = results.map((result) => Object.keys(result.workspaces));
+  const names = partitions.flat();
+  const actual = new Set(names);
+  if (
+    partitions.some((part) => !part.length) ||
+    actual.size !== names.length ||
+    actual.size !== workspaceNames.length ||
+    workspaceNames.some((name) => !actual.has(name))
+  ) {
+    return { eligible: false, runId: run.id, jobId: results[0].jobId, reason: "incomplete-or-overlapping-db-group" };
+  }
   const started = Math.min(...ordered.map(({ job }) => parseBaselineInstant(job.started_at)));
   const completed = Math.max(...ordered.map(({ job }) => parseBaselineInstant(job.completed_at)));
-  if (completed - started > DAY_MS) throw new Error("Invalid DB pair span.");
+  if (completed - started > DAY_MS) throw new Error("Invalid DB group span.");
   return {
     ...results[0],
-    topology: SPLIT_TOPOLOGY,
+    topology,
     runAttempt: ordered[0].job.run_attempt,
     workflowPath: run.path,
     completedAt: new Date(completed).toISOString(),
@@ -130,7 +155,7 @@ export function classifyDbJobPair({ run, members, workspaceNames }) {
       startedAt: job.started_at,
       completedAt: job.completed_at,
     })),
-    reason: "complete-green-pair-validated",
+    reason: topology === SPLIT_TOPOLOGY ? "complete-green-pair-validated" : "complete-green-shards-validated",
   };
 }
 
@@ -416,7 +441,7 @@ export async function collectDbDurationJobs(options) {
     baselineSources,
   });
   try {
-    if (![SPLIT_TOPOLOGY, LEGACY_TOPOLOGY].includes(topology)) throw new Error("Unknown DB topology.");
+    if (!jobNames.has(topology)) throw new Error("Unknown DB topology.");
     const request = apiClient(options);
     const readObservation = async (run, members) => {
       const evidence = [];
@@ -424,8 +449,8 @@ export async function collectDbDurationJobs(options) {
         const { payload: log } = await request(`actions/jobs/${job.id}/logs`, { log: true });
         evidence.push({ job, log });
       }
-      return members.length === 2
-        ? classifyDbJobPair({ run, members: evidence, workspaceNames: options.workspaceNames })
+      return members.length > 1
+        ? classifyDbJobGroup({ run, members: evidence, workspaceNames: options.workspaceNames })
         : {
             ...classifyDbJob({ run, ...evidence[0], workspaceNames: options.workspaceNames }),
             topology: LEGACY_TOPOLOGY,
@@ -438,15 +463,9 @@ export async function collectDbDurationJobs(options) {
       if (anchor.id !== id) throw new Error("Baseline anchor identity mismatch.");
       const { payload: run } = await request(`actions/runs/${anchor.run_id}`);
       const inventory = await collectPages(request, `actions/runs/${run.id}/jobs?filter=all`, "jobs");
-      const members = inventory.filter(
-        (job) => job.run_attempt === anchor.run_attempt && ["DB Profile Tests", ...splitJobNames].includes(job.name),
-      );
-      const sourceTopology = anchor.name === "DB Profile Tests" ? LEGACY_TOPOLOGY : SPLIT_TOPOLOGY;
-      if (
-        members.length !== (sourceTopology === LEGACY_TOPOLOGY ? 1 : 2) ||
-        !members.some((job) => job.id === id) ||
-        (sourceTopology === SPLIT_TOPOLOGY && anchor.name !== splitJobNames[0])
-      )
+      const members = inventory.filter((job) => job.run_attempt === anchor.run_attempt && dbJobNames.has(job.name));
+      const sourceTopology = jobTopology(members);
+      if (!members.some((job) => job.id === id) || anchor.name !== jobNames.get(sourceTopology)[0])
         throw new Error("Baseline anchor has no complete owning observation.");
       members.forEach((job) => validateDbJobAuthority(run, job));
       const observation = await readObservation(run, members);
@@ -509,7 +528,7 @@ export async function collectDbDurationJobs(options) {
           throw new Error(`Run identity mismatch: ${run.id}`);
         }
         const inventory = await collectPages(request, `actions/runs/${run.id}/jobs?filter=all`, "jobs");
-        const candidates = inventory.filter((job) => ["DB Profile Tests", ...splitJobNames].includes(job.name));
+        const candidates = inventory.filter((job) => dbJobNames.has(job.name));
         if (!candidates.length) throw new Error(`Missing or duplicate DB job: ${run.id}`);
         for (const job of candidates) {
           if (jobIds.has(job.id)) throw new Error(`Job identity mismatch: ${job.id}`);
@@ -518,18 +537,11 @@ export async function collectDbDurationJobs(options) {
         }
         for (const attempt of new Set(candidates.map((job) => job.run_attempt))) {
           const members = candidates.filter((job) => job.run_attempt === attempt);
-          const legacy = members.length === 1 && members[0].name === "DB Profile Tests";
-          if (
-            !legacy &&
-            (members.length !== 2 ||
-              splitJobNames.some((name) => members.filter((job) => job.name === name).length !== 1))
-          )
-            throw new Error(`Missing or duplicate DB pair: ${run.id}/${attempt}`);
-          if ((legacy ? LEGACY_TOPOLOGY : SPLIT_TOPOLOGY) !== topology) {
+          if (jobTopology(members) !== topology) {
             excluded.push({ runId: run.id, runAttempt: attempt, reason: "different-topology" });
             continue;
           }
-          const job = members.find((member) => member.name === splitJobNames[0]) ?? members[0];
+          const job = members.find((member) => member.name === apiJobName) ?? members[0];
           const red = members.find((member) => member.status !== "completed" || member.conclusion !== "success");
           if (red) {
             excluded.push({ runId: run.id, jobId: red.id, reason: `job-${red.conclusion ?? red.status}` });
@@ -633,7 +645,7 @@ export async function runDbDurationDrift(options) {
       createdAfter,
       completedAfter,
       required: detecting ? DETECTION_SAMPLE_SIZE : RECOMPUTE_SAMPLE_SIZE,
-      ...((options.topology ?? SPLIT_TOPOLOGY) === SPLIT_TOPOLOGY
+      ...(options.topology !== LEGACY_TOPOLOGY
         ? { baselineJobIds: baseline.recomputes.at(-1)?.sampleJobIds ?? [] }
         : {}),
     });
