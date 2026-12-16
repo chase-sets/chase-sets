@@ -2,7 +2,12 @@ import { createInternalId } from "@chase-sets/primitives/typed-ids";
 import { performance } from "node:perf_hooks";
 
 import type { ReadConsistencyWakeRequest, ReadConsistencyWorkSignalGateway } from "@chase-sets/bounded-context-runtime";
-import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  isTransactionPooledPgPool,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import {
   createPostgresWorkSignalWaiter,
   emitPostgresWorkSignalNotification,
@@ -611,7 +616,9 @@ export function createPostgresWorkSignalStore(
     Math.floor(options.orphanedWakeTransactionMinAgeMs ?? DEFAULT_ORPHANED_WAKE_TRANSACTION_MIN_AGE_MS),
   );
   const checkpointReadyWaiter =
-    options.readConsistencyGateway?.waitForReadinessNotifications && isTransactionalPool(db)
+    options.readConsistencyGateway?.waitForReadinessNotifications &&
+    isTransactionalPool(db) &&
+    !isTransactionPooledPgPool(db)
       ? createPostgresWorkSignalWaiter(db, {
           channel: CHECKPOINT_READY_WORK_SIGNAL_CHANNEL,
           listenRetryCooldownMs: options.readConsistencyGateway.readinessListenRetryCooldownMs,

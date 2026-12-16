@@ -63,7 +63,7 @@ const context: EventStoreContext = {
 describe("policy console API composition", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("passes only the two Pricing ports, even if the bundle would overwrite the console port", () => {
+  it("passes only the Pricing ports, even if the bundle would overwrite the console port", () => {
     const createPricingHostPorts = pricing.createPricingHostPorts;
     const pricingSpy = vi.spyOn(pricing, "createPricingHostPorts").mockImplementationOnce((options) => {
       const pricingHostPorts = createPricingHostPorts(options);
@@ -77,6 +77,8 @@ describe("policy console API composition", () => {
     expect(bundle).toHaveProperty("policyConsoleCrossContext", undefined);
     expect(ports?.commercialTermsResolver).toBe(bundle?.commercialTermsResolver);
     expect(ports?.channelConnectionIdentityReader).toBe(bundle?.channelConnectionIdentityReader);
+    expect(ports?.sellerMarketEvidenceSubjects).toBeDefined();
+    expect(ports?.sellerMarketEvidenceSubjects).toBe(bundle?.sellerMarketEvidenceSubjects);
     expect(entries.map(({ contextName }) => contextName)).toEqual(
       sourceOrder.flatMap(([owner, count]) => Array.from({ length: count }, () => owner)),
     );

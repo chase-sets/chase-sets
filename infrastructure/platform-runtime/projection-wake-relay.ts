@@ -9,6 +9,7 @@ import {
   EVENT_STORE_WAKE_NOTIFICATION_SCHEMA_VERSION,
   type EventStoreWakeNotificationEnvelope,
   type EventStoreWakeNotificationPayload,
+  isTransactionPooledPgPool,
   type PgPoolClient,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
@@ -807,6 +808,17 @@ async function connectSourceListener(state: ProjectionWakeRelaySourceState): Pro
     state.config.channel ?? DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL,
   );
 
+  // A transaction-pooled listener URL is a misconfiguration: never LISTEN there and never redial.
+  // The projections it would wake keep their bounded polling. Issue: https://github.com/chase-sets/chase-sets/issues/12534
+  if (isTransactionPooledPgPool(state.source.listenerPool)) {
+    state.input.observer?.listenerUnavailable?.({
+      sourceContextName: state.source.sourceContextName,
+      channel,
+      error: new Error("Projection wake relay listener pool is transaction-pooled; LISTEN needs a direct connection."),
+    });
+    return false;
+  }
+
   try {
     const client = (await state.source.listenerPool.connect()) as ProjectionWakeRelayListenerClient;
     const onNotification = (message?: Readonly<{ channel?: string; payload?: string }>) => {
@@ -836,7 +848,8 @@ async function connectSourceListener(state: ProjectionWakeRelaySourceState): Pro
     client.on?.("notification", onNotification);
     client.on?.("error", onError);
 
-    await client.query(`LISTEN ${channel}`);
+    const listener: PgPoolClient = client;
+    await listener.query(`LISTEN ${channel}`);
     state.input.observer?.listenerConnected?.({
       sourceContextName: state.source.sourceContextName,
       channel,
@@ -909,7 +922,8 @@ async function disconnectSourceListener(state: ProjectionWakeRelaySourceState): 
 
   let disconnectError: unknown;
   try {
-    await client.query(`UNLISTEN ${channel}`);
+    const listener: PgPoolClient = client;
+    await listener.query(`UNLISTEN ${channel}`);
   } catch (error) {
     disconnectError = error;
   } finally {
