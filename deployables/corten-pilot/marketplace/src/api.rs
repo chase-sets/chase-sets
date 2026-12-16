@@ -3303,9 +3303,11 @@ pub struct BulkCartLine {
     pub selected_options: Vec<serde_json::Value>,
 }
 
-/// A result the bulk add leaves out: why, in a sentence that names it.
+/// A reason can name just a dimension. Older previews may omit the item's identity.
 #[derive(Clone, Debug, Deserialize)]
 pub struct BulkCartSkipped {
+    pub slug: Option<String>,
+    pub title: Option<String>,
     pub message: String,
 }
 

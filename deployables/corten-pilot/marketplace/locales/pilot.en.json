@@ -1,4 +1,9 @@
 {
+  "match_review": {
+    "title": "Ready to add",
+    "quantity": "Qty {count}",
+    "notice": "Adds current matches, which may change. Shipping is calculated at checkout."
+  },
   "evidence": {
     "title": "Seller photos",
     "missing": "We couldn’t confirm photos for this listing.",

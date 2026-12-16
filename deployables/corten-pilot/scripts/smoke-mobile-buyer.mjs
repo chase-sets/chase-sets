@@ -632,7 +632,107 @@ async function refusedAppearance() {
   await page.context().close();
 }
 
+async function reviewMatches(js, theme) {
+  const page = await open(js, theme === "dark" ? "no-preference" : "reduce", theme);
+  const writes = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url() === origin + "/search/cart") writes.push(req.postData());
+  });
+  await visit(page, "/search?q=orbit");
+  const openReview = page.getByRole("button", { name: "Add matching products to Buy Cart" });
+  await openReview.tap();
+  const sheet = page.getByRole("dialog", { name: "Add matching products to Buy Cart" });
+  await expect(sheet).toBeVisible();
+  const submit = sheet.getByRole("button", { name: "Add eligible products" });
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(sheet.getByText(/Adds current matches/)).toBeInViewport({ ratio: 1 });
+  await expect(sheet.getByText("Luna plush", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Sealed / English", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Medium", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Qty 1", { exact: true })).toHaveCount(3);
+  await expect(sheet.getByText("Catalog reference, not seller photos")).toBeVisible();
+  const choice = sheet.getByRole("link", { name: /Charizard.*Choose a condition/ });
+  await expect(choice).toHaveAttribute("href", "/items/charizard");
+  await expect
+    .poll(() => sheet.locator("img").evaluateAll((imgs) => imgs.filter((img) => img.naturalWidth > 0).length))
+    .toBe(3);
+  if (js) {
+    await expect(page.locator("#bulk-cart:modal")).toBeVisible();
+    await auditPanel(page, sheet, "Match review", theme);
+    await capture(page, "match-review", theme);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await capture(page, "match-review-wide", theme);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(openReview).toBeFocused();
+    await openReview.click();
+  } else {
+    await expect(sheet).toHaveCSS("position", "static");
+    await submit.focus();
+    await page.keyboard.press("Tab");
+    const focused = page.locator(":focus");
+    await expect(focused).toBeInViewport();
+    assert(
+      await focused.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        return !el.closest("dialog") && el.contains(hit);
+      }),
+      "the next keyboard target is not behind a non-modal sheet",
+    );
+  }
+  await choice.click();
+  await expect(page).toHaveURL(origin + "/items/charizard");
+  await page.goBack();
+  await expect(page).toHaveURL(js ? /\/search\?q=orbit/ : /\/search\/cart\?q=orbit/);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await visit(page, "/search/cart?q=choices");
+  await expect(sheet.getByRole("link")).toHaveCount(3);
+  await expect(sheet.getByText("Choose a language.")).toBeVisible();
+  await expect(sheet.getByRole("link", { name: /Card four/ })).toHaveAttribute("href", "/items/charizard");
+  await expect(submit).toBeDisabled();
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await visit(page, "/search/cart?q=binder");
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(sheet.getByText("Qty 1", { exact: true })).toHaveCount(250);
+  const last = sheet.getByText("Card 250", { exact: true });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(sheet.getByText(/Adds current matches/)).toBeInViewport({ ratio: 1 });
+  assert(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await visit(page, "/search/cart?q=lots");
+  await expect(sheet.getByText("Too many matches")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await visit(page, "/search/cart?q=partial");
+  assert.deepEqual(writes, [], "reviewing, choosing and closing never change the cart");
+  await submit.click();
+  const partial = page.getByRole("dialog", { name: "Buy Cart updated" });
+  await expect(partial).toContainText("Card 3: No listings are available.");
+  await expect(partial.getByText("Ready to add")).toHaveCount(0);
+  await expect(partial.getByRole("link", { name: "Review Buy Cart" })).toBeInViewport({ ratio: 1 });
+  await visit(page, "/search/cart?q=refused");
+  await submit.click();
+  await expect(sheet.getByRole("alert")).toContainText("Buy Cart is closed for changes.");
+  await expect(sheet.getByText("Ready to add")).toBeVisible();
+  await expect(sheet.getByText("Card 3", { exact: true })).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await visit(page, "/search/cart?q=lost");
+  const attempt = await sheet.locator("input[name=attempt]").inputValue();
+  await submit.click();
+  await expect(sheet.getByRole("alert")).toContainText("may or may not");
+  await expect(sheet.getByText("Ready to add")).toHaveCount(0);
+  await expect(submit).toHaveCount(0);
+  await expect(sheet.locator("input[name=attempt]")).toHaveValue(attempt);
+  assert.equal(writes.length, 3, "no automatic retry after an uncertain write");
+  await page.context().close();
+}
+
 try {
+  await reviewMatches(false, "dark");
+  await reviewMatches(true, "dark");
+  await reviewMatches(true, "light");
   await signedInAppearance(true);
   await signedInAppearance(false);
   await editAppearance(true);

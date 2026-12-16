@@ -2618,6 +2618,44 @@ fn bulk_cart(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         return Some(match words {
             "broken" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             "lots" => Json(preview(300, true, Vec::new(), json!([]))).into_response(),
+            "binder" => Json(preview(250, false, (1..=250).map(line).collect(), json!([]))).into_response(),
+            "orbit" => {
+                let illustrated = |n, title, subtitle, art, summary: Option<&str>| {
+                    let mut row = line(n);
+                    row["title"] = json!(title);
+                    row["subtitle"] = json!(subtitle);
+                    row["image_url"] = json!(format!("/fake-cdn/{art}.svg"));
+                    row["product_summary"] = json!(summary);
+                    row["selected_options"] = json!([]);
+                    row
+                };
+                let products = vec![
+                    illustrated(1, "Luna plush", "Orbit / 9 in", "orbit", None),
+                    illustrated(2, "Lunar Tides", "Orbit TCG / 24 packs", "lunar", Some("Sealed / English")),
+                    illustrated(3, "Eclipse hoodie", "Apparel / Ink black", "eclipse", Some("Medium")),
+                ];
+                Json(preview(
+                    3,
+                    false,
+                    products,
+                    json!([{
+                        "title": "Charizard", "slug": "charizard", "message": "Choose a condition.",
+                    }]),
+                ))
+                .into_response()
+            }
+            "choices" => Json(preview(
+                0,
+                false,
+                Vec::new(),
+                json!([
+                    {"title":"Card one", "slug":"first", "message":"Choose a condition."},
+                    {"title":"Card two", "slug":"second", "message":"Choose a condition."},
+                    {"message":"Choose a language."},
+                    {"title":"Card four", "slug":"charizard", "message":"Choose a condition."}
+                ]),
+            ))
+            .into_response(),
             "none" => Json(preview(0, false, Vec::new(), skipped)).into_response(),
             _ => Json(preview(2, false, vec![line(1), line(3)], skipped)).into_response(),
         });
@@ -6752,6 +6790,8 @@ async fn add_matching_products_to_buy_cart_previews_what_the_search_would_add() 
         assert!(sheet.contains(said), "{said}: {sheet}");
     }
     assert!(sheet.contains("Card 2 needs product options before it can be added."), "{sheet}");
+    assert!(sheet.contains("Card 1") && sheet.contains("Raw / Near Mint") && sheet.contains("Card 3"), "{sheet}");
+    assert!(html.contains(r#"href="/items/card-2""#), "{html}");
     let read = bulk_previews(&pilot).pop().unwrap();
     assert_eq!((read["search"].as_str(), read["dimension.dim_grade"].as_str()), ("pika", "chc_10"), "{read:?}");
     assert!(!read.contains_key("limit") && !read.contains_key("includeTotal"), "every match, as the API reads them: {read:?}");
@@ -6875,6 +6915,7 @@ async fn a_bulk_add_that_did_not_wholly_apply_says_so_in_its_sheet() {
     }
     assert!(html.contains(r#"href="/account/cart">Review Buy Cart</a>"#), "{html}");
     assert!(!sheet.contains("Add eligible products"), "{sheet}");
+    assert!(!sheet.contains("Ready to add"), "the preview is not a receipt: {sheet}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.path == CART && waits_for(&c.headers).as_deref() == Some("14")), "the count waits for 14");
     // Without a script, the search with it open, and the shell's count read after the add.
@@ -6891,6 +6932,7 @@ async fn a_bulk_add_that_did_not_wholly_apply_says_so_in_its_sheet() {
     assert!(sheet.contains("We couldn&#39;t confirm this bulk add"), "{sheet}");
     assert!(html.contains(&format!(r#"<input type="hidden" name="attempt" value="{}">"#, attempt("lost"))), "{html}");
     assert!(html.contains(">Send the same add again</button>") && !sheet.contains("Add eligible products"), "{html}");
+    assert!(!sheet.contains("Ready to add"), "the write's outcome is still unknown: {sheet}");
     // Refused: nothing added, with the API's reason, and the add offered again.
     let (status, _, html) = pilot.send(post(BULK, "watcher", &sent("refused"), true)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
