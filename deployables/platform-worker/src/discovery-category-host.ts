@@ -1331,17 +1331,19 @@ export async function startDiscoveryCategoryNative(
         return false;
       }
     };
-    if (allocation && !accepted(false, true) && accepted(false, false)) {
-      allocation = false;
-      input.logger.error("Inventory allocation binding refused at boot; the TypeScript runner keeps the group.", {
-        type: "discovery-allocation-host.boot_refused",
-        stage: "host",
-      });
-    }
-    if (picker && !accepted(true, allocation) && accepted(false, allocation)) {
+    // The established picker is judged alone first, so a refused Inventory
+    // binding (even one colliding with Collections) drops only the allocation.
+    if (picker && !accepted(true, false) && accepted(false, false)) {
       picker = false;
       input.logger.error("Discovery picker binding refused at boot; the TypeScript runner keeps the group.", {
         type: "discovery-picker-host.boot_refused",
+        stage: "host",
+      });
+    }
+    if (allocation && !accepted(picker, true) && accepted(picker, false)) {
+      allocation = false;
+      input.logger.error("Inventory allocation binding refused at boot; the TypeScript runner keeps the group.", {
+        type: "discovery-allocation-host.boot_refused",
         stage: "host",
       });
     }
