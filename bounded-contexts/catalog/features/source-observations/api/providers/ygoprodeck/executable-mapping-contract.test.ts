@@ -9,6 +9,8 @@ import { SOURCE_OBSERVATION_INLINE_EVENT_TARGET_BYTES } from "../../../domain/so
 import type { SourceObservationListRow } from "../../../read-model/queries";
 import { buildCatalogMergeCandidatesFromObservations } from "../../promotion/catalog-merge-candidate-matcher";
 import {
+  CatalogProviderSourceObservationNormalizationError,
+  normalizeCatalogProviderSourceObservation,
   requireCatalogProviderSourceObservation,
   type CatalogProviderSourceObservationInput,
 } from "../../promotion/provider-source-observation-normalizer";
@@ -184,6 +186,53 @@ describe("YGOPRODeck executable mapping contract", () => {
     });
   });
 
+  it.each(["", "   "])(
+    "refuses a print with a blank print code (%j) before it can join any merge candidate",
+    (setCode) => {
+      const cards = Array.from({ length: 120 }, (_, index) =>
+        cardPayload({
+          id: 30_000_000 + index,
+          name: `Blank Code Card ${index + 1}`,
+          prints: [{ set_name: "Blank Code Set", set_code: setCode, set_rarity: "Common", set_rarity_code: "(C)" }],
+        }),
+      );
+
+      for (const payload of cards) {
+        const result = normalizeCatalogProviderSourceObservation({
+          contract: ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
+          payload,
+          observedAt: "2026-12-16T00:00:00.000Z",
+        });
+        expect(result.observation).toBeNull();
+        expect(result.diagnostics).toContainEqual(
+          expect.objectContaining({
+            code: "transform-type-mismatch",
+            path: "normalizedObservation.fields.cardNumber",
+          }),
+        );
+      }
+      const refusal = (() => {
+        try {
+          requireCatalogProviderSourceObservation({
+            contract: ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
+            payload: cards[0]!,
+            observedAt: "2026-12-16T00:00:00.000Z",
+          });
+        } catch (error) {
+          return error;
+        }
+        return null;
+      })();
+      expect(refusal).toBeInstanceOf(CatalogProviderSourceObservationNormalizationError);
+      expect(refusal).toMatchObject({
+        providerKey: "ygoprodeck",
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({ path: "normalizedObservation.fields.cardNumber" }),
+        ]),
+      });
+    },
+  );
+
   it("records a heavily reprinted card whose payload exceeds the event cap as bounded events", () => {
     const prints = Array.from({ length: 600 }, (_, index) => ({
       set_name: `Reprint Collection ${index + 1}`,
@@ -223,8 +272,16 @@ function normalizeCard(input: {
   prints: readonly CardPrint[];
   desc?: string;
 }): CatalogProviderSourceObservationInput {
+  return requireCatalogProviderSourceObservation({
+    contract: ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
+    payload: cardPayload(input),
+    observedAt: "2026-12-16T00:00:00.000Z",
+  });
+}
+
+function cardPayload(input: { id: number; name: string; prints: readonly CardPrint[]; desc?: string }): JsonValue {
   const selectedPrint = input.prints[0]!;
-  const payload = {
+  return {
     kind: "single-card",
     card: {
       id: input.id,
@@ -240,11 +297,6 @@ function normalizeCard(input: {
     selectedPrint,
     sourceUrl: `https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(selectedPrint.set_name)}`,
   } satisfies JsonValue;
-  return requireCatalogProviderSourceObservation({
-    contract: ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
-    payload,
-    observedAt: "2026-12-16T00:00:00.000Z",
-  });
 }
 
 function candidateRow(observation: CatalogProviderSourceObservationInput): SourceObservationListRow {
