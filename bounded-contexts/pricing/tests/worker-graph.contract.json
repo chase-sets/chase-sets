@@ -689,7 +689,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["channels.seller-market-evidence.admitted", "channels.seller-market-evidence.withdrawn"],
       "streamPrefixes": "<undefined>",
-      "order": 120
+      "order": 150
     },
     {
       "subscriptionName": "pricing.seller-market-evidence-projection",
@@ -710,7 +710,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["identity.account.closed"],
       "streamPrefixes": "<undefined>",
-      "order": 130
+      "order": 160
     }
   ],
   "subscriptions": [
@@ -1183,7 +1183,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
-      "order": 120
+      "order": 150
     },
     {
       "subscriptionName": "pricing.seller-market-evidence-projection",
@@ -1203,7 +1203,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
-      "order": 130
+      "order": 160
     }
   ]
 }
