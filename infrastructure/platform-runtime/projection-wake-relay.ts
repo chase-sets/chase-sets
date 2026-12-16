@@ -403,15 +403,31 @@ export async function runProjectionWakeRelayActiveSession(
   );
   renewalTimer.unref?.();
 
+  // One stop budget from the first abort covers both the in-flight catch-up wait and the listener
+  // stop, so the session always reaches its lease release within it.
+  const stopTimeoutMs = projectionWakeRelayListenerStopTimeoutMs(input);
+  let stopDeadlineAtMs: number | null = null;
+  const remainingStopMs = () => {
+    stopDeadlineAtMs ??= performance.now() + stopTimeoutMs;
+    return Math.max(0, stopDeadlineAtMs - performance.now());
+  };
+
   try {
-    // A hung startup connect or LISTEN must not outlive an abort: the stop below bounds it.
+    // A hung startup connect, LISTEN or catch-up must not outlive an abort: the stop below bounds it.
     await Promise.race([
       Promise.all(sourceStates.map((state) => connectSourceListener(state))),
       waitForProjectionWakeRelayAbort(abortController.signal),
     ]);
-    await Promise.all(sourceStates.map((state) => enqueueSourceCatchUp(state, "startup")));
+    if (!abortController.signal.aborted) {
+      await Promise.race([
+        Promise.all(sourceStates.map((state) => enqueueSourceCatchUp(state, "startup"))),
+        waitForProjectionWakeRelayAbort(abortController.signal),
+      ]);
+    }
     await waitForProjectionWakeRelayAbort(abortController.signal);
-    await Promise.allSettled(sourceStates.map((state) => state.processing));
+    // A catch-up still pending at the deadline is abandoned; its cursor advance carries this
+    // session's lease fencing token.
+    await settleWithin(Promise.allSettled(sourceStates.map((state) => state.processing)), remainingStopMs());
 
     return {
       status: leaseActive ? "stopped" : "lease-lost",
@@ -424,7 +440,8 @@ export async function runProjectionWakeRelayActiveSession(
     input.signal?.removeEventListener("abort", abortFromInput);
     clearInterval(renewalTimer);
     abortController.abort();
-    await Promise.allSettled(sourceStates.map((state) => stopSourceListener(state)));
+    const stopWithinMs = remainingStopMs();
+    await Promise.allSettled(sourceStates.map((state) => stopSourceListener(state, stopWithinMs)));
     await input.controlPlane.releaseLease(lease);
   }
 }
@@ -938,17 +955,32 @@ function scheduleSourceListenerReconnect(state: ProjectionWakeRelaySourceState):
   state.reconnectTimer.unref?.();
 }
 
-async function stopSourceListener(state: ProjectionWakeRelaySourceState): Promise<void> {
+function projectionWakeRelayListenerStopTimeoutMs(input: ProjectionWakeRelayActiveSessionInput): number {
+  return Math.max(1, Math.floor(input.listenerStopTimeoutMs ?? DEFAULT_PROJECTION_WAKE_RELAY_LISTENER_STOP_TIMEOUT_MS));
+}
+
+async function settleWithin(work: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function stopSourceListener(state: ProjectionWakeRelaySourceState, timeoutMs: number): Promise<void> {
   state.stopped = true;
   if (state.reconnectTimer) {
     clearTimeout(state.reconnectTimer);
     state.reconnectTimer = null;
   }
 
-  const timeoutMs = Math.max(
-    1,
-    Math.floor(state.input.listenerStopTimeoutMs ?? DEFAULT_PROJECTION_WAKE_RELAY_LISTENER_STOP_TIMEOUT_MS),
-  );
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<"deadline">((resolve) => {
     deadlineTimer = setTimeout(() => {
@@ -1107,6 +1139,10 @@ async function catchUpRelaySource(
 ): Promise<ProjectionWakeRelaySourceCatchUpResult> {
   const now = state.input.now ?? (() => new Date());
   const startedAtMs = now().getTime();
+  // A stopping session starts no new control-plane read.
+  if (state.signal.aborted) {
+    return { eventCount: 0, cursorAdvanceCount: 0, lastFanOutPosition: null };
+  }
   const cursor = await state.input.controlPlane.getProjectionWakeRelayCursor(state.source.sourceContextName);
   let afterGlobalPosition = cursorPosition(cursor);
   let eventCount = 0;

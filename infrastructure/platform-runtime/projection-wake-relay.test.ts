@@ -504,7 +504,9 @@ describe("projection wake relay active runtime", () => {
             listener.emit("platform_event_store_commits", "{}");
             return;
           }
-          if (event.reason === "notification") {
+          // Stop once both duplicate notifications have caught up: a catch-up queued after the
+          // abort reads nothing.
+          if (completed.filter((completedEvent) => completedEvent.reason === "notification").length === 2) {
             abortController.abort();
           }
         },
@@ -785,10 +787,19 @@ describe("projection wake relay active runtime", () => {
     const order: string[] = [];
     const listenerEvents: string[] = [];
     const caughtUp: string[] = [];
+    let cursorReads = 0;
     setTimeout(() => abortController.abort(), 5);
+    const sessionInput = stopTestSessionInput(abortController, listenerPoolFromClients([listener]), order);
 
     const result = await runProjectionWakeRelayActiveSession({
-      ...stopTestSessionInput(abortController, listenerPoolFromClients([listener]), order),
+      ...sessionInput,
+      controlPlane: {
+        ...sessionInput.controlPlane,
+        getProjectionWakeRelayCursor: async (sourceContextName: string) => {
+          cursorReads += 1;
+          return sessionInput.controlPlane.getProjectionWakeRelayCursor(sourceContextName);
+        },
+      },
       listenerStopTimeoutMs: 25,
       observer: {
         listenerConnected: () => listenerEvents.push("connected"),
@@ -808,7 +819,66 @@ describe("projection wake relay active runtime", () => {
 
     // A LISTEN that completes on the destroyed client is not reported as a live listener.
     expect(listenerEvents).toEqual([]);
-    expect(caughtUp).not.toContain("reconnect");
+    // An aborted startup starts no catch-up, so no cursor read can hold the stop.
+    expect(caughtUp).toEqual([]);
+    expect(cursorReads).toBe(0);
+  });
+
+  it("releases the lease within the stop budget when a catch-up cursor read never settles", async () => {
+    const abortController = new AbortController();
+    const listener = new FakeRelayListenerClient();
+    const order: string[] = [];
+    let cursorReads = 0;
+    const sessionInput = stopTestSessionInput(abortController, listenerPoolFromClients([listener]), order);
+
+    const result = await runProjectionWakeRelayActiveSession({
+      ...sessionInput,
+      controlPlane: {
+        ...sessionInput.controlPlane,
+        getProjectionWakeRelayCursor: () => {
+          cursorReads += 1;
+          // The control database stops answering after the session is told to stop.
+          abortController.abort();
+          return new Promise<never>(() => {});
+        },
+      },
+      listenerStopTimeoutMs: 25,
+    });
+
+    expect(result).toMatchObject({ status: "stopped" });
+    expect(cursorReads).toBe(1);
+    expect(order).toEqual(["lease-released"]);
+    expect(listener.releasedWith).toBeDefined();
+  });
+
+  it("starts no cursor read for a catch-up queued after the session aborted", async () => {
+    const abortController = new AbortController();
+    const listener = new FakeRelayListenerClient();
+    const order: string[] = [];
+    let cursorReads = 0;
+    const sessionInput = stopTestSessionInput(abortController, listenerPoolFromClients([listener]), order);
+
+    await runProjectionWakeRelayActiveSession({
+      ...sessionInput,
+      controlPlane: {
+        ...sessionInput.controlPlane,
+        getProjectionWakeRelayCursor: async (sourceContextName: string) => {
+          cursorReads += 1;
+          return sessionInput.controlPlane.getProjectionWakeRelayCursor(sourceContextName);
+        },
+      },
+      listenerStopTimeoutMs: 25,
+      observer: {
+        sourceCatchUpCompleted: () => {
+          // A notification arrives as the session stops; its queued catch-up reads nothing.
+          abortController.abort();
+          listener.emit("platform_event_store_commits", "{}");
+        },
+      },
+    });
+
+    expect(cursorReads).toBe(1);
+    expect(order).toEqual(["lease-released"]);
   });
 
   it("destroys the listener client at the stop deadline when UNLISTEN never settles", async () => {
