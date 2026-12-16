@@ -254,12 +254,14 @@ function parseRetry(frame: string, projection: HostProjection): RetryReply {
   };
 }
 
-export function createCategoryProjectionSocket(path: string): ProjectionPort {
+export function createCategoryProjectionSocket(path: string | (() => string)): ProjectionPort {
   return createProjectionSocket(path, "category");
 }
 
 /** A client for one projection's socket on the native host; it sends only that projection's run verb. */
-export function createProjectionSocket(path: string, projection: HostProjection): ProjectionPort {
+/** `path` may name the endpoint at each connection: a restarted Windows development host listens on new pipes. */
+export function createProjectionSocket(path: string | (() => string), projection: HostProjection): ProjectionPort {
+  const endpoint = typeof path === "function" ? path : () => path;
   const run = `${projection}.run` as const;
   const recover = `${projection}.recover` as const;
   const rebuild = `${projection}.rebuild` as const;
@@ -281,7 +283,9 @@ export function createProjectionSocket(path: string, projection: HostProjection)
     busy = true;
     try {
       return await new Promise<string>((resolve, reject) => {
-        const socket = net.createConnection({ path, allowHalfOpen: true });
+        const target = endpoint();
+        const pipe = target.startsWith("\\\\.\\pipe\\");
+        const socket = net.createConnection({ path: target, allowHalfOpen: true });
         let frame = "";
         const fail = () => {
           socket.destroy();
@@ -306,7 +310,11 @@ export function createProjectionSocket(path: string, projection: HostProjection)
           resolve(frame);
           socket.destroy();
         });
-        socket.end(argument === undefined ? verb + "\n" : `${verb} ${argument}`);
+        const line = argument === undefined ? verb + "\n" : `${verb} ${argument}`;
+        // A named pipe (a Windows development host) cannot half-close: ending it closes
+        // the reply's way back too, so the host reads the frame to its newline instead.
+        if (pipe) socket.write(line);
+        else socket.end(line);
       });
     } catch {
       throw unavailable();

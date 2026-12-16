@@ -5,8 +5,8 @@ import { pricingEnglishTranslations } from "./locales/en/pricing";
 // Tripwire for unintended Pricing locale key changes. Rebaseline this fingerprint
 // in the same PR whenever you intentionally add/remove/rename Pricing keys.
 const englishPricingKeySet = {
-  count: 704,
-  sha256: "dda3c2fdedcb9ff5f691d46ebe4761d265282eb708bc3dbb9725158ab6fc796e",
+  count: 714,
+  sha256: "d651e5c9f811780b596de2f9bb1a4d0175808679ed3c7f931192de29401c0a21",
 } as const;
 
 describe("pricing locale key set", () => {

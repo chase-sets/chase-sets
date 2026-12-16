@@ -157,9 +157,22 @@ const catalogUatSyntheticPatterns = [
 // the Corten pilot's marketplace, which serves production. A change to the pilot's marketplace or platform
 // code, its build inputs, those specs and their support modules or the dev-system target that boots it can
 // turn them red. The Bounded Context, route and spec ownership in e2e-suites.mjs selects it too, wherever
-// that ownership picked a marketplace suite before the Corten marketplace replaced marketplace-web.
+// that ownership picked a marketplace suite before the Corten marketplace replaced marketplace-web. Its worker
+// runs the native Discovery host against the sandbox Postgres's TLS, so the host, the crates it builds from,
+// the worker code that supervises it and dispatches to it, and that Postgres's definition select it as well.
 const cortenMarketplaceBrowserPatterns = [
   /^deployables\/corten-pilot\/(?:marketplace|platform)\/(?!.*\.md$)/,
+  /^deployables\/platform-worker\/native\/(?!.*\.md$)/,
+  /^deployables\/platform-worker\/src\/(?:discovery-category-host|config|main)\.ts$/,
+  /^infrastructure\/platform-runtime\/(?:projection-dispatch|worker)\.ts$/,
+  /^infrastructure\/bounded-context-runtime\/projection-groups\.ts$/,
+  /^bounded-contexts\/discovery\/support\/runtime-support\/slug-backend\/(?!.*\.md$)/,
+  /^bounded-contexts\/discovery\/features\/(?:categories|search)\/read-model\/(?:category|search)-projection-(?:runner|backend)\/(?!.*\.md$)/,
+  /^bounded-contexts\/identity\/features\/founders-cohort\/read-model\/founders-cohort-worker\/(?!.*\.md$)/,
+  /^infrastructure\/bounded-context-runtime\/native(?:-projection-runner)?\/(?!.*\.md$)/,
+  /^infrastructure\/platform-runtime\/native\/(?!.*\.md$)/,
+  /^infrastructure\/event-core-postgres\/native(?:-read-model)?\/(?!.*\.md$)/,
+  /^docker-compose\.dev\.yml$/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/(?!admin\/|public\/|account-payment-stripe-embed\.uat\.spec\.ts$|support\/stripe-embed-uat-identity\.ts$)/,
@@ -224,7 +237,7 @@ const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
 const terraformPatterns = [/^infrastructure\/digitalocean\//];
 const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
 const helmPatterns = [/^infrastructure\/helm\//];
-const dockerPatterns = [/^Dockerfile$/, /^\.dockerignore$/, /^deployables\/[^/]+\/Dockerfile$/];
+const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // The root Dockerfile's category-host stage builds the native Discovery category host from
 // exactly these crates (its COPY lines); their sources ship in the platform image.
 export const categoryHostImageCrates = Object.freeze([
@@ -250,6 +263,7 @@ const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
 ];
 const imageAssetPatterns = [
+  /^\.dockerignore$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];
@@ -303,6 +317,7 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/platform-kubernetes-secret\.mjs$/,
   /^scripts\/platform-ingress-wait\.mjs$/,
   /^scripts\/platform-smoke(?!.*\.(?:test|spec)\.[^/]+$)/,
+  /^scripts\/preview-native-discovery-host\.mjs$/,
   /^scripts\/public-web-route-smoke(?:\.test)?\.mjs$/,
   /^scripts\/render-platform-helm-values\.mjs$/,
   /^scripts\/stripe-money-smoke-test/,

@@ -6,12 +6,14 @@ import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { categoryHostFingerprint, HOST_CASCADE_BUDGET } from "@chase-sets/platform-runtime/worker";
-import { loadDiscoveryCategoryHostMode, loadDiscoveryCategoryHostUrls } from "../src/config";
+import { loadDiscoveryCategoryHostMode, loadDiscoveryCategoryHostUrls, loadDiscoveryLocalHost } from "../src/config";
 import {
   DISCOVERY_CATEGORY_PROJECTION_BINDING,
   categoryHostEnvironment,
   categoryHostTarget,
   categoryHostTargets,
+  previewHostUrl,
+  PREVIEW_POSTGRES_CA,
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,
   createHostAdmission,
@@ -258,6 +260,83 @@ describe("Discovery category host configuration", () => {
     });
   });
 
+  it("gives a preview release's host its own Postgres over TLS against the release's CA", () => {
+    const host = "chase-sets-pr-7-chase-sets-platform-preview-postgres";
+    const plain = (role: string, database: string, server = host) =>
+      `postgresql://${role}:preview-app@${server}:5432/${database}?sslmode=disable`;
+    const preview = {
+      catalog: plain("catalog_user", "catalog"),
+      discovery: plain("discovery_user", "discovery"),
+      control: plain("control_user", "control"),
+    };
+    const inherited = { DEPLOYMENT_ENVIRONMENT: "preview", CHASE_SETS_PREVIEW_POSTGRES_HOST: host };
+    const targets = categoryHostTargets(preview, inherited);
+    const verified = new URL(targets.catalog.url);
+    expect(verified.hostname).toBe(host);
+    expect([...verified.searchParams]).toEqual([
+      ["sslmode", "verify-full"],
+      ["sslrootcert", PREVIEW_POSTGRES_CA],
+      ["uselibpqcompat", "true"],
+    ]);
+    expect(targets.catalog.database).toEqual({
+      database: "catalog",
+      schema: "public",
+      role: "catalog_user",
+      server: `${host}:5432`,
+    });
+    // The connector picks the preview CA from the release's host, so the host gets it.
+    expect(
+      categoryHostEnvironment("/tmp/x/host.sock", targets, { ...inherited, KUBERNETES_SERVICE_HOST: "10.0.0.1" }),
+    ).toMatchObject({ ...inherited, DISCOVERY_CATEGORY_DISCOVERY_URL: targets.discovery.url });
+    // Outside a preview, for another release's host, or with any other query, the URL is unchanged.
+    for (const [url, env] of [
+      [preview.catalog, { CHASE_SETS_PREVIEW_POSTGRES_HOST: host }],
+      [preview.catalog, { DEPLOYMENT_ENVIRONMENT: "preview" }],
+      [plain("catalog_user", "catalog", "chase-sets-pr-8-chase-sets-platform-preview-postgres"), inherited],
+      [preview.catalog.replace("?sslmode=disable", "?sslmode=disable&application_name=x"), inherited],
+      [preview.catalog.replace("?sslmode=disable", ""), inherited],
+      [urls.catalog, inherited],
+    ] as const) {
+      expect(previewHostUrl(url, env)).toBe(url);
+    }
+  });
+
+  it("lets only a development stack run its own host build against its own CA", () => {
+    const binary = join(tmpdir(), "discovery-projections");
+    const ca = join(tmpdir(), "dev-ca.pem");
+    const env = { WORKER_DISCOVERY_HOST_BINARY: binary, CHASE_SETS_DEV_POSTGRES_CA: ca };
+    expect(loadDiscoveryLocalHost({}, "production")).toBeUndefined();
+    for (const environment of ["dev", "local", "test"]) {
+      expect(loadDiscoveryLocalHost(env, environment)).toEqual({ binary, ca, deploymentEnvironment: environment });
+    }
+    for (const environment of ["production", "staging", "preview", "remote-dev"]) {
+      expect(() => loadDiscoveryLocalHost(env, environment), environment).toThrow("development stacks only");
+    }
+    for (const partial of [
+      { WORKER_DISCOVERY_HOST_BINARY: binary },
+      { CHASE_SETS_DEV_POSTGRES_CA: ca },
+      { ...env, WORKER_DISCOVERY_HOST_BINARY: "discovery-projections" },
+      { ...env, CHASE_SETS_DEV_POSTGRES_CA: "dev-ca.pem" },
+    ]) {
+      expect(() => loadDiscoveryLocalHost(partial, "dev")).toThrow("absolute paths");
+    }
+
+    // The host gets the CA and the stack's environment explicitly, whatever the worker inherited.
+    const local = loadDiscoveryLocalHost(env, "dev")!;
+    const hostEnv = categoryHostEnvironment(
+      "/tmp/x/host.sock",
+      categoryHostTargets(urls),
+      { DEPLOYMENT_ENVIRONMENT: "production", CHASE_SETS_DEV_POSTGRES_CA: "/elsewhere.pem" },
+      undefined,
+      local,
+    );
+    expect(hostEnv).toMatchObject({ DEPLOYMENT_ENVIRONMENT: "dev", CHASE_SETS_DEV_POSTGRES_CA: ca });
+    // Without a local host the CA never reaches the host, even if the worker has it.
+    expect(
+      categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls), { CHASE_SETS_DEV_POSTGRES_CA: ca }),
+    ).not.toHaveProperty("CHASE_SETS_DEV_POSTGRES_CA");
+  });
+
   it("binds the host to the direct app-role URLs, never the pooled query URLs", () => {
     expect(
       loadDiscoveryCategoryHostUrls({
@@ -306,6 +385,32 @@ describe("Discovery category host configuration", () => {
       "catalog=chase_sets_production_catalog.public.cs_production_catalog@private-db.example.ondigitalocean.com:25060",
     );
     expect(line).not.toContain("s3cret");
+  });
+
+  it("accepts an unversioned host only from the development stack that launched it", () => {
+    const control = { query: async () => ({ rows: [] }) } as never;
+    const admission = { pass: async () => ({ admitted: false as const }) };
+    const host = { build: "unversioned", socket: "/tmp/none.sock", databases: hostDatabases() };
+    const search = { socket: "/tmp/none-search.sock", setting: "aliases=on" as const };
+    const searchGroup = projectionGroup(DISCOVERY_SEARCH_PROJECTION_BINDING);
+    const groups = [categoryGroup(), searchGroup];
+    for (const development of [undefined, false]) {
+      const deployed = { ...host, ...(development === undefined ? {} : { development }) };
+      expect(() =>
+        createDiscoveryCategoryDispatch({ projectionGroups: groups, host: deployed, control, admission }),
+      ).toThrow("Unverified projection dispatch");
+      expect(() =>
+        createDiscoverySearchDispatch({ projectionGroups: groups, host: { ...deployed, search }, control, admission }),
+      ).toThrow("Unverified projection dispatch");
+    }
+    const local = { ...host, development: true };
+    expect(
+      createDiscoveryCategoryDispatch({ projectionGroups: groups, host: local, control, admission }).fingerprint,
+    ).toContain("unversioned");
+    expect(
+      createDiscoverySearchDispatch({ projectionGroups: groups, host: { ...local, search }, control, admission })
+        .fingerprint,
+    ).toContain("unversioned");
   });
 
   it("refuses a dispatcher when the worker does not host the exact category group", () => {
@@ -903,8 +1008,7 @@ describe("Discovery category host admission", () => {
     const admission = createHostAdmission(port, "worker-a", { retryMs: 10 });
     let stopping = false;
     const starting = admission.start(() => stopping);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(calls.length).toBeGreaterThan(1);
+    await waitFor(() => calls.length > 1, 5_000);
     free = true;
     const end = await starting;
     expect(end).not.toBeNull();
@@ -1002,9 +1106,10 @@ describe("Discovery category host admission", () => {
       logger,
       leases: port,
       retryMs: 10,
+      // The default deadline counts process uptime; a long test run must not expire it.
+      uptimeMs: () => 0,
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(calls.length).toBeGreaterThan(1);
+    await waitFor(() => calls.length > 1, 5_000);
     free = true;
     const startup = await admitting;
     if (startup.mode !== "native") throw new Error("expected native");
@@ -1078,6 +1183,106 @@ describe("Discovery category host supervisor", () => {
     expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
   });
 
+  it("runs a development stack's own host build without reading the image build file", async () => {
+    const root = await socketRoot();
+    const launched: string[] = [];
+    const { children, spawnProcess } = fakeSpawn();
+    const local = {
+      binary: join(root, "discovery-projections"),
+      ca: join(root, "dev-ca.pem"),
+      deploymentEnvironment: "dev" as const,
+    };
+    const host = await startDiscoveryCategoryHost({
+      urls,
+      logger,
+      spawnProcess: ((binary: string, args: string[], options: never) => {
+        launched.push(binary);
+        return spawnProcess(binary, args, options);
+      }) as never,
+      socketRoot: root,
+      buildFile: join(root, "missing-build-file"),
+      local,
+      platform: "linux",
+    });
+    expect(host.build).toBe("unversioned");
+    expect(launched).toEqual([local.binary]);
+    expect(children[0]!.env).toMatchObject({ DEPLOYMENT_ENVIRONMENT: "dev", CHASE_SETS_DEV_POSTGRES_CA: local.ca });
+    const stopping = host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
+
+  it("runs a Windows development host on fresh named pipes and stops it by closing its input", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const spawned: { stdio?: unknown; windowsHide?: boolean }[] = [];
+    const ended: number[] = [];
+    const local = {
+      binary: join(root, "discovery-projections.exe"),
+      ca: join(root, "dev-ca.pem"),
+      deploymentEnvironment: "dev" as const,
+    };
+    const start = () =>
+      startDiscoveryCategoryHost({
+        urls,
+        logger,
+        spawnProcess: ((binary: string, args: string[], options: { stdio?: unknown; windowsHide?: boolean }) => {
+          spawned.push(options);
+          const child = spawnProcess(binary, args, options as never) as unknown as FakeChild;
+          const index = children.length - 1;
+          Object.assign(child, { stdin: Object.assign(new EventEmitter(), { end: () => ended.push(index) }) });
+          return child;
+        }) as never,
+        socketRoot: root,
+        local,
+        search: { aliases: true },
+        platform: "win32",
+      });
+    const host = await start();
+    const pipe = /^\\\\\.\\pipe\\chase-sets-(category|search)-([0-9a-f]{32})$/u;
+    const [, , suffix] = pipe.exec(host.socket)!;
+    expect(pipe.exec(host.search!.socket)?.slice(1)).toEqual(["search", suffix]);
+    expect(children[0]!.env).toMatchObject({
+      DISCOVERY_CATEGORY_SOCKET: host.socket,
+      DISCOVERY_SEARCH_SOCKET: host.search!.socket,
+    });
+    expect(spawned[0]).toMatchObject({ stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    // No private directory: the pipes' own DACL keeps other users out.
+    expect((await promisify(readdir)(root)).filter((name) => name.startsWith("chase"))).toEqual([]);
+    // Nothing answers on these names, so the host is not ready.
+    await expect(host.waitForSocket(300)).resolves.toBe(false);
+
+    // An exited host's names are retired before the restart backoff, so no name
+    // outlives the host that bound it, and the worker's view follows.
+    const before = { category: host.socket, search: host.search!.socket };
+    children[0]!.exit(1);
+    await waitFor(() => host.socket !== before.category, 5_000);
+    expect(children).toHaveLength(1);
+    expect(host.search!.socket).not.toBe(before.search);
+    const retired = { category: host.socket, search: host.search!.socket };
+    await waitFor(() => children.length === 2, 5_000);
+    expect({ category: host.socket, search: host.search!.socket }).toEqual(retired);
+    expect(children[1]!.env).toMatchObject({
+      DISCOVERY_CATEGORY_SOCKET: host.socket,
+      DISCOVERY_SEARCH_SOCKET: host.search!.socket,
+    });
+    expect(pipe.exec(host.search!.socket)?.[2]).toBe(pipe.exec(host.socket)?.[2]);
+
+    const stopping = host.stop();
+    expect(ended).toEqual([1]);
+    expect(children[1]!.signals).toEqual([]);
+    children[1]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+    expect(host.socket).not.toBe(retired.category);
+    expect(host.search!.socket).not.toBe(retired.search);
+    // Every start names new pipes.
+    const again = await start();
+    expect(again.socket).not.toBe(host.socket);
+    const stoppingAgain = again.stop();
+    children[2]!.exit(0);
+    await expect(stoppingAgain).resolves.toBe(true);
+  });
+
   it("does not restart a host after stop and reports an unclean exit", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -1140,6 +1345,44 @@ describe("Discovery category host supervisor", () => {
       ],
     ]);
     expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
+  });
+
+  it("fails a development stack's boot instead of falling back when its own host is refused", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { calls, startup } = await nativeStartup();
+    const local = {
+      binary: join(root, "discovery-projections"),
+      ca: join(root, "ca.crt"),
+      deploymentEnvironment: "dev",
+    } as const;
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      // No category group is mounted, so the dispatcher refuses.
+      projectionGroups: [],
+      urls,
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      local,
+      launch: { spawnProcess, socketRoot: root, platform: "linux" },
+    });
+    await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
+    children[0]!.exit(0);
+    await expect(starting).rejects.toThrow("native Discovery host refused at boot (dispatcher)");
+    // The host is stopped and the startup hold released before the worker fails.
+    expect(calls).toEqual(["acquire", "release 1"]);
+    expect(errors).toEqual([
+      [
+        expect.any(String),
+        expect.objectContaining({
+          type: "discovery-category-host.boot_refused",
+          stage: "dispatcher",
+          hostStoppedCleanly: true,
+        }),
+      ],
+    ]);
   });
 
   it("falls back without spawning when the build or bindings are refused, never echoing a URL", async () => {
@@ -1622,13 +1865,16 @@ describe("platform-worker category host wiring", () => {
       /\s+/gu,
       " ",
     );
+    // Each port names the host's current endpoint at every connection.
     expect(host).toContain(
-      "port: admittedHostPort(timedHostPort(createCategoryProjectionSocket(input.host.socket), observe), input.admission),",
+      "port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      'port: admittedHostPort(timedHostPort(createProjectionSocket(search.socket, "search"), observe), input.admission),',
+      'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
     );
-    expect(host).toContain("const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}) };");
+    expect(host).toContain(
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(input.local ? { local: input.local } : {}), };",
+    );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
     );
@@ -1637,8 +1883,13 @@ describe("platform-worker category host wiring", () => {
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {
-    for (const file of ["../src/main.ts", "../src/discovery-category-host.ts"]) {
-      expect(readFileSync(new URL(file, import.meta.url), "utf8"), file).not.toMatch(/allowUnversioned/u);
-    }
+    expect(readFileSync(new URL("../src/main.ts", import.meta.url), "utf8")).not.toMatch(/allowUnversioned/u);
+    // Only a host the development stack launched itself (the local option) may attest "unversioned".
+    const host = readFileSync(new URL("../src/discovery-category-host.ts", import.meta.url), "utf8");
+    expect(host.match(/allowUnversioned/gu)).toHaveLength(1);
+    expect(host).toContain(
+      "return host.development === true && host.build === LOCAL_HOST_BUILD ? { allowUnversioned: true } : {};",
+    );
+    expect(host).toContain("development: options.local !== undefined,");
   });
 });

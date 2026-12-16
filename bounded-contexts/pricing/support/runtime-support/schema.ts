@@ -44,6 +44,10 @@ import {
   pricingBulkRepriceIngestionSchemaSql,
 } from "../../features/bulk-reprice-ingestion/read-model/schema";
 import { pricingOwnSaleObservationsSchemaSql } from "../../features/own-sale-observations/read-model/schema";
+import {
+  pricingSellerMarketEvidenceSchemaMigrations,
+  pricingSellerMarketEvidenceSchemaSql,
+} from "../../features/price-signals/read-model/seller-market-evidence-schema";
 import { pricingForecastLedgerSchemaSql } from "../../features/forecast-ledger/read-model/schema";
 import {
   pricingEconomicsSchemaMigrations,
@@ -55,6 +59,7 @@ export const pricingFeatureSchemaMigrations = [
   ...pricingRepricingDryRunSchemaMigrations,
   ...pricingRepricingEngineSchemaMigrations,
   ...pricingProviderObservationsSchemaMigrations,
+  ...pricingSellerMarketEvidenceSchemaMigrations,
   ...pricingMarketTradesSchemaMigrations,
   ...pricingRecommendationSourceSchemaMigrations,
   ...pricingRecommendationSchemaMigrations,
@@ -75,6 +80,7 @@ export const pricingSchemaSql = [
   pricingOwnSaleObservationsSchemaSql,
   pricingPriceSignalSchemaSql,
   pricingProviderObservationsSchemaSql,
+  pricingSellerMarketEvidenceSchemaSql,
   pricingRecommendationSchemaSql,
   pricingMarketTradesSchemaSql,
   pricingMarketTradeLinkageExpansionSchemaSql,

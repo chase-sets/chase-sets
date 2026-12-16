@@ -7,7 +7,8 @@ import { syntheticClaim } from "../__tests__/harness/claim";
 import { settlement } from "../__tests__/harness/executors.harness";
 
 type Executor = ReturnType<Parameters<typeof composeConnectorBackground>[0]["executors"]>[number];
-const providerOrigin = "https://synthetic-floor.invalid";
+const providerOrigin = "http://127.0.0.1:46175";
+const stagedReadPath = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -95,6 +96,7 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
         key: "synthetic-floor",
         unit: "reservation",
         providerRequests: "tcgplayer-staged-import",
+        providerOrigin,
         accepts: [["publish", "draft"]],
         dispatchDeadlineMs: 600000,
         prepare: async (unit) => ({
@@ -134,8 +136,12 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
         }),
         dispatchOnce: async (unit, _signal, _pull, send) => {
           if (!send) throw new Error("missing-production-send-port");
+          // The planned read must be the qualified Staged read; the mutations go anywhere on the origin.
           for (const i of [0, 1, 2])
-            await send.send(`synthetic-${i}`, new Request(`${providerOrigin}/request`, { redirect: "error" }));
+            await send.send(
+              `synthetic-${i}`,
+              new Request(`${providerOrigin}${i === 0 ? stagedReadPath : "/request"}`, { redirect: "error" }),
+            );
           return {
             outcomes: unit.members.map((m) => {
               if (!("desiredStateSequence" in m)) throw new Error("synthetic-listing-only");

@@ -314,6 +314,58 @@ export const contextManifest = {
       order: 110,
       projectionHandlerSetNames: ["pricing-market-trades-projection"],
     },
+    {
+      sourceContextName: "ordering",
+      projectionName: "pricing-shipping-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: ["ordering.order.created", "ordering.order.cancelled"],
+      order: 120,
+      projectionHandlerSetNames: ["pricing-shipping-evidence-projection"],
+    },
+    {
+      sourceContextName: "payments",
+      projectionName: "pricing-shipping-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: ["payments.payment-captured", "payments.payment-refunded", "payments.payment-disputed"],
+      order: 130,
+      projectionHandlerSetNames: ["pricing-shipping-evidence-projection"],
+    },
+    {
+      sourceContextName: "fulfillment",
+      projectionName: "pricing-shipping-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.package-prepared",
+        "fulfillment.shipment.cancelled",
+        "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-voided",
+        "fulfillment.shipment.label-refund-status-recorded",
+      ],
+      order: 140,
+      projectionHandlerSetNames: ["pricing-shipping-evidence-projection"],
+    },
+    {
+      sourceContextName: "channels",
+      projectionName: "pricing-seller-market-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: ["channels.seller-market-evidence.admitted", "channels.seller-market-evidence.withdrawn"],
+      order: 150,
+      projectionHandlerSetNames: ["pricing-seller-market-evidence-projection"],
+    },
+    {
+      sourceContextName: "identity",
+      projectionName: "pricing-seller-market-evidence-projection",
+      subscriptionVersion: 1,
+      filterToEventTypes: true,
+      eventTypes: ["identity.account.closed"],
+      order: 160,
+      projectionHandlerSetNames: ["pricing-seller-market-evidence-projection"],
+    },
   ],
   eventReactions: [
     {
@@ -396,6 +448,18 @@ export const contextManifest = {
       resetStrategy: "replay-only",
     },
     {
+      projectionName: "pricing-seller-market-evidence-projection",
+      sourceContextNames: ["channels", "identity"],
+      ownedTables: [
+        "pricing_seller_market_captures",
+        "pricing_seller_market_sales",
+        "pricing_seller_market_asks",
+        "pricing_seller_market_account_erasures",
+      ],
+      requiredDuringBootstrap: false,
+      resetStrategy: "replay-only",
+    },
+    {
       projectionName: "pricing-market-input-projection",
       sourceContextNames: ["marketplace"],
       ownedTables: ["pricing_market_listing_inputs", "pricing_buyer_offer_inputs"],
@@ -414,6 +478,13 @@ export const contextManifest = {
       sourceContextNames: ["fulfillment"],
       ownedTables: ["pricing_fulfillment_signal_lines"],
       requiredDuringBootstrap: true,
+      resetStrategy: "replay-only",
+    },
+    {
+      projectionName: "pricing-shipping-evidence-projection",
+      sourceContextNames: ["ordering", "payments", "fulfillment"],
+      ownedTables: ["pricing_shipping_evidence"],
+      requiredDuringBootstrap: false,
       resetStrategy: "replay-only",
     },
     {
@@ -467,6 +538,12 @@ export const contextManifest = {
       providedBy: "channels",
       purpose:
         "Resolve account-qualified Channel Connection identity before provider selection for the channel-connection Economics scope.",
+    },
+    {
+      portName: "sellerMarketEvidenceSubjects",
+      providedBy: "channels",
+      purpose:
+        "Resolve the pseudonym in seller market evidence events to its seller; erased on disconnect and account closure, so replays project nothing.",
     },
     {
       portName: "pricingPredicateConsumerPool",

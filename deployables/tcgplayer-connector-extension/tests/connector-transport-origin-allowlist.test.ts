@@ -61,6 +61,54 @@ describe("connector-transport-origin-allowlist", () => {
     await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
     expect(network).not.toHaveBeenCalled();
   });
+  it("reads market prices only through their registered endpoints, without the TCGplayer session", async () => {
+    const network = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("chrome", { permissions: { contains: vi.fn(async () => true) } });
+    const sales = "https://sales.example";
+    const shared = "https://shared.example";
+    const capture = "https://example.invalid/capture";
+    const request = connectorTransport({
+      platformOrigin,
+      hostRegistry: [
+        { origin: sales, optional: "market-evidence", endpoint: "latest-sales", capture },
+        // One origin serving two purposes answers each purpose's own endpoint.
+        { origin: shared, optional: "order-history", endpoint: "seller", capture },
+        { origin: shared, optional: "market-evidence", endpoint: "listings", capture },
+      ],
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    const post = (url: string, init: RequestInit = {}) =>
+      new Request(url, {
+        method: "POST",
+        redirect: "error",
+        credentials: "omit",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+        ...init,
+      });
+    await request(post(sales + "/v2/product/101/latestsales"));
+    await request(post(shared + "/v1/product/101/listings"));
+    await request(
+      new Request(shared + "/account/auth-detail?api-version=1.0", { redirect: "error", credentials: "include" }),
+    );
+    expect(network).toHaveBeenCalledTimes(3);
+    network.mockClear();
+    for (const refused of [
+      post(sales + "/v2/product/101/latestsales", { credentials: "include" }),
+      post(sales + "/v2/product/101/latestsales?mpfev=1"),
+      post(sales + "/v2/product/0/latestsales"),
+      post(sales + "/v2/product/101/details"),
+      post(sales + "/v1/product/101/listings"),
+      post(sales + "/v2/product/101/latestsales", { headers: { "content-type": "text/plain" } }),
+      new Request(sales + "/v2/product/101/latestsales", { redirect: "error", credentials: "omit" }),
+      post(shared + "/v1/product/101/listings", { credentials: "include" }),
+      post(shared + "/v2/product/101/latestsales"),
+      new Request(shared + "/account/auth-detail?api-version=1.0", { redirect: "error", credentials: "omit" }),
+    ])
+      await expect(request(refused)).rejects.toThrow("connector-transport-origin-refused");
+    expect(network).not.toHaveBeenCalled();
+  });
   it("uses exactly the manifest origins and refuses before fetch, including redirects", async () => {
     const network = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", network);

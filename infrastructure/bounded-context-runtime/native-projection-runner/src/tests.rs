@@ -185,6 +185,13 @@ fn recovery_resets_replays_or_refuses_like_the_incumbent() {
         ),
         Step::Refuse
     );
+    // A new database: no build has bootstrapped the group, so its first rebuild starts.
+    let fresh = GroupState {
+        generation: None,
+        revision: None,
+    };
+    assert_eq!(decide(2, &fresh, false), Step::Reset);
+    assert_eq!(decide(2, &fresh, true), Step::Reset);
     assert_eq!(decide(u32::MAX, &healthy, false), Step::Refuse);
 }
 
@@ -204,6 +211,8 @@ fn each_reset_kind_completes_its_rebuild_like_the_incumbent() {
     use recovery::{COMPLETE_CUTOVER, Reset, SETTLE};
     assert_eq!(Reset::ReplayOnly.complete_sql(), SETTLE);
     assert_eq!(Reset::GenerationCutover.complete_sql(), COMPLETE_CUTOVER);
+    // markRevisionSynced settles a truncating group as it does a replay-only one.
+    assert_eq!(Reset::TruncateOwnedTables.complete_sql(), SETTLE);
     // Both fence the same rebuild token with the same parameters.
     let fence = "WHERE generation.target_context_name = $1 AND generation.projection_name = $2 AND generation.state = 'rebuilding' AND generation.rebuilding_generation = $3 AND generation.started_at = $5::text::timestamptz AND generation.target_projection_revision = $4";
     assert!(SETTLE.ends_with(fence));

@@ -2,6 +2,12 @@ name: Project Status Sync
 
 on:
   workflow_dispatch:
+    inputs:
+      apply:
+        description: Update board statuses, target dates and outcome order instead of previewing changes
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +43,8 @@ jobs:
       # or the script fails before it reads or writes anything.
       - name: Sync status
         env:
+          # Credential rotation dispatches without inputs to verify project access.
+          APPLY_CHANGES: ${{ inputs.apply }}
           GITHUB_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
           PROJECT_ID: ${{ vars.DELIVERY_PROJECT_ID }}
           STATUS_FIELD_ID: ${{ vars.DELIVERY_STATUS_FIELD_ID }}
@@ -48,4 +56,9 @@ jobs:
           # Optional during rollout; an agent configures this Number field once.
           # Values are derived from milestone descriptions, never hand-ranked.
           OUTCOME_ORDER_FIELD_ID: ${{ vars.DELIVERY_OUTCOME_ORDER_FIELD_ID }}
-        run: node ./scripts/project-status-sync.mjs
+        run: |
+          if [[ "$APPLY_CHANGES" == "true" ]]; then
+            node ./scripts/project-status-sync.mjs
+          else
+            node ./scripts/project-status-sync.mjs --dry-run
+          fi

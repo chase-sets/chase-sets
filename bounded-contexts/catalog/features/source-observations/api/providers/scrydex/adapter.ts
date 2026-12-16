@@ -395,9 +395,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
     },
     async planImport(scope) {
       assertScrydexOnePieceUnit(scope.unitKey);
-      const usageReadiness = await runCountCaptureUsage({ purpose: "planImport", unitKey: scope.unitKey }, () =>
-        getScrydexUsageReadiness(options),
-      );
+      const usageReadiness = await usageObservations.readLive({ purpose: "planImport", unitKey: scope.unitKey });
       const productDomain = scrydexProductDomainForUnit(scope.unitKey);
 
       if (
@@ -707,11 +705,9 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
       ];
     },
     async getUsageSnapshot() {
-      const snapshot = scrydexUsageSnapshot(
+      return scrydexUsageSnapshot(
         scrydexCredentialState(options).configured ? await usageObservations.read("bootstrap") : null,
       );
-      await options.onUsageObserved?.(snapshot);
-      return snapshot;
     },
   };
 }
@@ -1968,16 +1964,21 @@ async function getScrydexUsageReadiness(
 // immutable credentials and endpoints, so its slot is the provider/environment key.
 // Concurrent readers join the in-flight read, and at most one usage request is sent
 // per freshness window, whether the latest attempt succeeded or failed. Import
-// planning deliberately reads usage live and never consumes this cache.
+// planning deliberately reads usage live and never consumes this cache. Every provider
+// read, cached or live, is retained once, when it completes, stamped with its own attempt
+// and response times; a cache hit is not new evidence and is never retained again.
 function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdapterOptions) {
   const now = options.now ?? (() => new Date());
   let latest: ScrydexUsageObservation | null = null;
   let pending: Promise<ScrydexUsageObservation> | null = null;
 
-  async function refresh(purpose: "readiness" | "bootstrap"): Promise<ScrydexUsageObservation> {
+  async function readProvider(
+    usage: Parameters<typeof runCountCaptureUsage>[0],
+    keep: (observation: ScrydexUsageObservation) => void,
+  ): Promise<ScrydexUsageObservation> {
     const attemptedAt = now().toISOString();
-    const readiness = await runCountCaptureUsage({ purpose }, () => getScrydexUsageReadiness(options));
-    latest = {
+    const readiness = await runCountCaptureUsage(usage, () => getScrydexUsageReadiness(options));
+    const observation: ScrydexUsageObservation = {
       attemptedAt,
       readiness,
       lastChecked:
@@ -1985,10 +1986,22 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
           ? { observedAt: now().toISOString(), readiness }
           : (latest?.lastChecked ?? null),
     };
-    return latest;
+    keep(observation);
+    await options.onUsageObserved?.(scrydexUsageSnapshot(observation));
+    return observation;
+  }
+
+  async function refresh(purpose: "readiness" | "bootstrap"): Promise<ScrydexUsageObservation> {
+    return readProvider({ purpose }, (observation) => {
+      latest = observation;
+    });
   }
 
   return {
+    /** A live provider read for import planning: retained, but never served from or stored in the cache. */
+    async readLive(usage: Parameters<typeof runCountCaptureUsage>[0]): Promise<ScrydexUsageReadiness> {
+      return (await readProvider(usage, () => undefined)).readiness;
+    },
     read(purpose: "readiness" | "bootstrap" = "readiness"): Promise<ScrydexUsageObservation> {
       if (latest && secondsSince(latest.attemptedAt, now()) < SCRYDEX_USAGE_FRESH_WITHIN_SECONDS) {
         return Promise.resolve(latest);

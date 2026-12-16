@@ -36,11 +36,16 @@ pub const COMPLETE_CUTOVER: &str = "UPDATE event_projection_group_generations AS
 /// explicitly listed `pg_catalog`. Name lookup is unchanged, since PostgreSQL
 /// searches `pg_catalog` first when the path omits it.
 pub const RESET_PATH: &str = "SELECT set_config('search_path', format('%I', $1::text), true)";
+/// `resolveTruncateResetGroups`'s foreign keys, narrowed to the tables outside
+/// `$1` that reference one of `$1`. The incumbent resets the groups owning
+/// such tables with this one; a native reset refuses instead. Names are
+/// `regclass` text under the reset's search path, as the incumbent reads them.
+pub const TRUNCATE_DEPENDENTS: &str = "SELECT conrelid::regclass::text FROM pg_constraint WHERE contype = 'f' AND confrelid::regclass::text = ANY($1::text[]) AND NOT (conrelid::regclass::text = ANY($1::text[]))";
 /// `saveProjectionGroupRevision`.
 pub const SAVE_REVISION: &str = "INSERT INTO event_projection_group_revisions (target_context_name, projection_name, projection_revision, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (target_context_name, projection_name) DO UPDATE SET projection_revision = EXCLUDED.projection_revision, updated_at = EXCLUDED.updated_at";
 
-/// How a group resets, as its manifest's `resetStrategy` declares. Both start a
-/// rebuilding generation and replay into the read model in place; they differ
+/// How a group resets, as its manifest's `resetStrategy` declares. Each starts a
+/// rebuilding generation and replays into the read model in place; they differ
 /// in the group's own reset step and in how the rebuild completes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reset {
@@ -49,13 +54,17 @@ pub enum Reset {
     /// `generation-cutover`: the group's own reset runs in the reset
     /// transaction, and completion keeps the previous generation for 7 days.
     GenerationCutover,
+    /// `truncate-owned-tables`: the group's own reset truncates its tables in
+    /// the reset transaction (see `postgres::truncate_owned_tables`), and
+    /// completion settles the generation as replay-only does.
+    TruncateOwnedTables,
 }
 
 impl Reset {
     /// The statement that completes a rebuild of this kind.
     pub fn complete_sql(self) -> &'static str {
         match self {
-            Self::ReplayOnly => SETTLE,
+            Self::ReplayOnly | Self::TruncateOwnedTables => SETTLE,
             Self::GenerationCutover => COMPLETE_CUTOVER,
         }
     }
@@ -84,7 +93,7 @@ pub enum Step {
     Reset,
     /// Continue this revision's rebuild into the generation.
     Replay(i64),
-    /// Another build owns the group, or it was never bootstrapped: hand back.
+    /// Another build owns the group, or its state needs an operator: hand back.
     Refuse,
 }
 
@@ -94,8 +103,9 @@ pub enum Step {
 /// rebuild left `failed` is refused, as the worker's dispatcher refuses it: it
 /// needs a handback and an operator's repair. A crash during a rebuild (its
 /// recovery marker gone) restarts the rebuild, as the incumbent's runner does.
-/// A missing revision row resets too: harmless for a natively recovered group, and the
-/// dispatcher refuses that state before asking for recovery.
+/// A missing revision row resets too: harmless for a natively recovered group.
+/// A group with neither a generation row nor a revision (a new database) starts
+/// its first rebuild; the dispatcher asks for recovery in exactly that state.
 pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Step {
     let Ok(own) = i32::try_from(revision) else {
         return Step::Refuse;
@@ -104,7 +114,14 @@ pub fn decide(revision: u32, state: &GroupState, recovery_required: bool) -> Ste
         return Step::Refuse;
     }
     let Some(generation) = &state.generation else {
-        return Step::Refuse;
+        // A group no build has bootstrapped (a new database) starts its first
+        // rebuild, as the incumbent's first sync does. A stored revision with no
+        // generation row is refused.
+        return if state.revision.is_none() {
+            Step::Reset
+        } else {
+            Step::Refuse
+        };
     };
     match (
         generation.state.as_str(),

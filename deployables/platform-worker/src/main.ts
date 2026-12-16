@@ -160,7 +160,10 @@ await runWorkerStartupDatabaseStep("bootstrap platform control plane", () =>
   bootstrapPlatformControlPlane(pools.control),
 );
 const runtimeLifecycle = createRuntimeLifecycleRegistry();
-const controlPlane = createPostgresPlatformControlPlane(pools.control, { lifecycle: runtimeLifecycle });
+const controlPlane = createPostgresPlatformControlPlane(pools.control, {
+  lifecycle: runtimeLifecycle,
+  notificationWaiterPool: pools.workSignal,
+});
 const evidenceWindowCorrelation =
   config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
     ? createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(pools.control))
@@ -264,6 +267,10 @@ const pricingHostPorts = createPricingHostPorts({
   getChannelConnections: () => {
     const services = runtime?.services.channels;
     return isChannelsServices(services) ? services.connections : undefined;
+  },
+  getSellerMarketEvidenceSubjects: () => {
+    const services = runtime?.services.channels;
+    return isChannelsServices(services) ? services.connectorFeed.resolveSellerMarketEvidenceSubject : undefined;
   },
 });
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;
@@ -423,6 +430,8 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   urls: config.discoveryCategoryHostUrls,
   control: pools.control,
   logger,
+  // A development stack runs the host it built, against its own TLS Postgres.
+  ...(config.discoveryLocalHost ? { local: config.discoveryLocalHost } : {}),
   // Default off. When native, the same host also serves the search-item group on
   // its own socket, with the alias setting this worker's TypeScript projection
   // would apply. A dispatcher that refuses at boot leaves search on TypeScript.

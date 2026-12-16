@@ -24,7 +24,10 @@ import {
   buildPricingOrderingInputProjectionHandlers,
 } from "./features/recommendations/integrations/source/source-projection";
 import { buildPricingOwnSaleObservationProjectionHandlers } from "./features/own-sale-observations/integrations/inventory/projection";
+import { buildPricingSellerMarketEvidenceProjectionHandlers } from "./features/price-signals/integrations/channels/seller-market-evidence-projection";
+import { pricingSellerMarketEvidenceRetentionSweeps } from "./features/price-signals/read-model/seller-market-evidence-retention-policy";
 import { buildPricingMarketTradesProjectionHandlers } from "./features/market-trades/integrations/source/source-projection";
+import { shippingEvidenceHandlers } from "./features/market-trades/integrations/source/shipping-evidence";
 import {
   buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers,
   buildPricingMarketTradesIdentityIntegrityProjectionHandlers,
@@ -59,6 +62,7 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
     ...pricingUnloggedProjectionSchemaMigrations,
     ...platformPolicySchemaMigrations,
   ],
+  retentionSweeps: pricingSellerMarketEvidenceRetentionSweeps,
   createServices: (pool, ports) => createPricingServices(pool, ports),
   buildApis: (services) => [
     { mountPath: "/api/marketplace", contextMountOrdinal: 1, router: buildPricingApi(services) },
@@ -67,6 +71,7 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
   projectionHandlerSets: (services) => services.projectors,
   buildSubscriptions: (services) => {
     const marketTradesHandlers = buildPricingMarketTradesProjectionHandlers(services.db);
+    const shipping = shippingEvidenceHandlers(services.db);
 
     return [
       ...buildEventSubscriptionsFromManifest({
@@ -88,6 +93,9 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
           "fulfillment.pricing-fulfillment-input-projection": () =>
             buildPricingFulfillmentInputProjectionHandlers(services.db),
           "ordering.pricing-market-trades-projection": () => marketTradesHandlers,
+          "ordering.pricing-shipping-evidence-projection": () => shipping,
+          "payments.pricing-shipping-evidence-projection": () => shipping,
+          "fulfillment.pricing-shipping-evidence-projection": () => shipping,
           "fulfillment.pricing-market-trades-projection": () => marketTradesHandlers,
           "identity.pricing-market-trades-projection": () =>
             buildPricingMarketTradesIdentityIntegrityProjectionHandlers(services.db),
@@ -99,6 +107,10 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
             buildPricingMarketTradesSettlementIntegrityProjectionHandlers(services.db),
           "authenticity.pricing-market-trades-projection": () =>
             buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers(services.db),
+          "channels.pricing-seller-market-evidence-projection": () =>
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db, services.sellerMarketEvidenceSubjects),
+          "identity.pricing-seller-market-evidence-projection": () =>
+            buildPricingSellerMarketEvidenceProjectionHandlers(services.db, services.sellerMarketEvidenceSubjects),
         },
       }),
       ...buildEventReactionsFromManifest({

@@ -25,6 +25,7 @@ export const fulfillmentWakeRegistryEntry = registryEntry({
     "payments:payments-fulfillment-dispute-evidence-source-projection",
     "pricing:pricing-fulfillment-input-projection",
     "pricing:pricing-market-trades-projection",
+    "pricing:pricing-shipping-evidence-projection",
     "marketplace:marketplace-review-shipment-source-projection",
     "marketplace:marketplace-seller-metrics-shipment-source-projection",
     "settlement:settlement-fulfillment-source-projection",

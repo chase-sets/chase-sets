@@ -128,6 +128,7 @@
     "bounded-contexts/channels/features/connector-feed/read-model/dispatch-window.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/inbound.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/liveness.ts",
+    "bounded-contexts/channels/features/connector-feed/read-model/seller-market-evidence.ts",
     "bounded-contexts/channels/features/credentials/api/runtime.ts",
     "bounded-contexts/channels/features/ebay-account-deletion/api/consumer.ts",
     "bounded-contexts/channels/features/ebay-account-deletion/api/runtime.ts",
@@ -176,6 +177,7 @@
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history-summary.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/recorded-facts.ts",
+    "bounded-contexts/channels/features/tcgplayer-orders/read-model/seller-binding.ts",
     "bounded-contexts/channels/support/seed-support/channel-publication-browser.ts",
     "bounded-contexts/checkout/features/cart/integrations/identity/identity-projection.ts",
     "bounded-contexts/checkout/features/cart/integrations/identity/identity-queries.ts",
@@ -491,9 +493,11 @@
     "bounded-contexts/pricing/features/market-rollups/read-model/stat-hygiene-policy-revision.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/integrity/integrity-projection.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/payout-review-lock.ts",
+    "bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/source/source-projection.ts",
     "bounded-contexts/pricing/features/market-trades/read-model/queries.ts",
     "bounded-contexts/pricing/features/market-trades/read-model/rollup-rederive-queue.ts",
+    "bounded-contexts/pricing/features/market-trades/read-model/shipping-evidence.ts",
     "bounded-contexts/pricing/features/offer-targets/read-model/queries.ts",
     "bounded-contexts/pricing/features/own-sale-observations/integrations/inventory/projection.ts",
     "bounded-contexts/pricing/features/own-sale-observations/read-model/queries.ts",
@@ -501,8 +505,10 @@
     "bounded-contexts/pricing/features/price-signals/domain/price-signal-policy.ts",
     "bounded-contexts/pricing/features/price-signals/domain/provider-observation-policy.ts",
     "bounded-contexts/pricing/features/price-signals/integrations/catalog/projection.ts",
+    "bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-projection.ts",
     "bounded-contexts/pricing/features/price-signals/read-model/provider-observation-queries.ts",
     "bounded-contexts/pricing/features/price-signals/read-model/provider-observation-writes.ts",
+    "bounded-contexts/pricing/features/price-signals/read-model/seller-market-evidence-queries.ts",
     "bounded-contexts/pricing/features/pricing-health/read-model/pricing-health-browser-seed.ts",
     "bounded-contexts/pricing/features/pricing-health/read-model/queries.ts",
     "bounded-contexts/pricing/features/public-market-pages/read-model/queries.ts",
@@ -599,6 +605,7 @@
     "infrastructure/platform-runtime/evidence-window-registration.ts",
     "infrastructure/platform-runtime/mcp-audit-log.ts",
     "infrastructure/platform-runtime/post-write-token-store.ts",
+    "infrastructure/platform-runtime/projection-wake-relay.ts",
     "infrastructure/platform-runtime/realtime-outbox-store.ts",
     "infrastructure/platform-runtime/retention-sweep.ts",
     "infrastructure/platform-runtime/ucp-profile-resolver.ts",
@@ -610,10 +617,7 @@
     "infrastructure/web-notifications/index.ts",
     "scripts/catalog-provider-send-window.ts"
   ],
-  "unprovableForm": [
-    "infrastructure/platform-runtime/projection-wake-relay.ts",
-    "infrastructure/platform-runtime/realtime-stream-limiter.ts"
-  ],
+  "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
     "count": 296,
     "fileCounts": {
