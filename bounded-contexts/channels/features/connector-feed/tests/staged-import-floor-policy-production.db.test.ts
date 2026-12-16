@@ -149,6 +149,17 @@ describeDb("staged-import-floor-policy-production", () => {
       { listing_id: "linked-listing", staged_hold_count: 0, minutes: 0 },
       { listing_id: "new-listing", staged_hold_count: 1, minutes: 60 },
     ]);
+    // The report records when each staged hold was reported, and only for a staged hold.
+    expect(
+      (
+        await h.db.query(
+          "SELECT listing_id, staged_hold_at IS NOT NULL AS stamped FROM channel_outbound_operations ORDER BY listing_id",
+        )
+      ).rows,
+    ).toEqual([
+      { listing_id: "linked-listing", stamped: false },
+      { listing_id: "new-listing", stamped: true },
+    ]);
     const second = await claim();
     expect(second!.operations.map((row) => row.listingId)).toEqual(["linked-listing"]);
     await release(second!, "staged-overflow");
@@ -213,15 +224,13 @@ describeDb("staged-import-floor-policy-production", () => {
       { listing_id: "missing", staged_hold_count: 7, ready: false },
       { listing_id: "signed-out", staged_hold_count: 7, ready: false },
     ]);
-    expect(
-      await h.services.connectorFeed.claim(
-        { connectionId: target.connectionId, token: h.token },
-        { capabilities: ["publish"] },
-        () => {},
-        true,
-        true,
-      ),
-    ).toMatchObject({ signInRecovery: "admitted" });
+    await h.services.connectorFeed.claim(
+      { connectionId: target.connectionId, token: h.token },
+      { capabilities: ["publish"] },
+      () => {},
+      true,
+      { state: "signed-in", observedAt: new Date().toISOString() },
+    );
     expect(await read()).toMatchObject([
       { listing_id: "expired", staged_hold_count: 0 },
       { listing_id: "missing", staged_hold_count: 7, ready: false },
@@ -229,46 +238,76 @@ describeDb("staged-import-floor-policy-production", () => {
     ]);
     const log = await h.services.outboundSync.readOutboundOperationLog(target);
     expect(log.items.find((item) => item.listingId === "missing")?.rejectionCode).toBeNull();
+  });
+  it("releases a sign-in hold only for a signed-in observation newer than the hold and this pairing", async () => {
     await h.enqueue("again");
-    await h.db.query(
-      `UPDATE channel_outbound_operations SET staged_hold_count=3, last_rejection_code='staged-signIn', next_attempt_at=$1
-       WHERE listing_id='again'`,
-      [new Date(Date.now() + 3600000).toISOString()],
-    );
-    const hint = () =>
-      h.services.connectorFeed.claim(
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const hold = (reportedAt: string) =>
+      h.db.query(
+        `UPDATE channel_outbound_operations SET staged_hold_count=3, last_rejection_code='staged-signIn',
+           next_attempt_at=$1, staged_hold_at=$2 WHERE listing_id='again'`,
+        [new Date(Date.now() + 3600000).toISOString(), reportedAt],
+      );
+    const held = async () =>
+      (
+        await h.db.query<{ staged_hold_count: number }>(
+          "SELECT staged_hold_count FROM channel_outbound_operations WHERE listing_id='again'",
+        )
+      ).rows[0]!.staged_hold_count === 3;
+    // Each claim may run the release again: this test is about which evidence counts, not the cooldown.
+    const report = async (state: "signed-in" | "signed-out", observedAt: string) => {
+      await h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=NULL WHERE pairing_id=$1", [
+        h.pairingId,
+      ]);
+      await h.services.connectorFeed.claim(
         { connectionId: target.connectionId, token: h.token },
         { capabilities: ["publish"], maxOperations: 0 },
         () => {},
         true,
-        true,
+        { state, observedAt },
       );
-    // Inside the cooldown nothing is admitted, so nothing is acknowledged and the connector keeps it.
-    expect(await hint()).not.toHaveProperty("signInRecovery");
-    expect((await read())[0]).toMatchObject({ listing_id: "again", staged_hold_count: 3, ready: false });
-    const reset = () =>
-      h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=$1 WHERE pairing_id=$2", [
-        new Date().toISOString(),
-        h.pairingId,
-      ]);
-    await reset();
-    expect(await hint()).toMatchObject({ signInRecovery: "admitted" });
-    expect((await read())[0]).toMatchObject({ listing_id: "again", staged_hold_count: 0, ready: true });
-    // Through the route the acknowledgment is a header, sent only for a recovery the claim admitted.
-    const routed = async (headers: Record<string, string>) => {
-      const response = await h.request("claim", { capabilities: ["publish"], maxOperations: 0 }, { headers });
-      expect(response.status).toBe(200);
-      return response.headers.get("X-Channel-Sign-In-Recovery");
     };
-    await reset();
-    expect(await routed({})).toBeNull();
-    expect(await routed({ "X-Channel-Sign-In-Recovered": "1" })).toBe("admitted");
-    expect(await routed({ "X-Channel-Sign-In-Recovered": "1" })).toBeNull();
-    // A paused connection answers 200 but admits nothing, even outside the cooldown.
-    await reset();
+    await h.db.query("UPDATE channel_connector_pairings SET created_at=$2 WHERE pairing_id=$1", [
+      h.pairingId,
+      minutesAgo(60),
+    ]);
+    await hold(minutesAgo(10));
+    // Observed before the hold was reported: the seller signed out after it. Resending it changes nothing.
+    await report("signed-in", minutesAgo(20));
+    await report("signed-in", minutesAgo(20));
+    expect(await held()).toBe(true);
+    // Signed out after the hold: nothing to release.
+    await report("signed-out", minutesAgo(5));
+    expect(await held()).toBe(true);
+    // Signed in after the hold: released.
+    await report("signed-in", minutesAgo(5));
+    expect(await held()).toBe(false);
+    // The connector resends that observation; a hold reported since then stays.
+    await hold(minutesAgo(1));
+    await report("signed-in", minutesAgo(5));
+    expect(await held()).toBe(true);
+    // Evidence from before this pairing never counts, even against an older hold.
+    await hold(minutesAgo(90));
+    await report("signed-in", minutesAgo(70));
+    expect(await held()).toBe(true);
+    // A hold reported before staged_hold_at existed is released by any current signed-in evidence.
+    await h.db.query("UPDATE channel_outbound_operations SET staged_hold_at=NULL WHERE listing_id='again'");
+    await report("signed-in", minutesAgo(5));
+    expect(await held()).toBe(false);
+    // Paused, nothing is released; the connector loses nothing since it resends on its next claim.
+    await hold(minutesAgo(10));
     await h.pause();
-    expect(await hint()).not.toHaveProperty("signInRecovery");
-    expect(await routed({ "X-Channel-Sign-In-Recovered": "1" })).toBeNull();
+    await report("signed-in", minutesAgo(5));
+    expect(await held()).toBe(true);
+    // Through the route, the observation travels in a closed-grammar header.
+    const routed = (value: string) =>
+      h.request(
+        "claim",
+        { capabilities: ["publish"], maxOperations: 0 },
+        { headers: { "X-Channel-Seller-Sign-In": value } },
+      );
+    expect((await routed(`signed-in ${minutesAgo(5)}`)).status).toBe(200);
+    expect((await routed("signed-in")).status).toBe(400);
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();

@@ -176,11 +176,15 @@ const createOrderPullIndexes = [
 
 const addStagedHoldCount = `ALTER TABLE channel_outbound_operations
   ADD COLUMN IF NOT EXISTS staged_hold_count integer NOT NULL DEFAULT 0`;
+// When the current staged hold was reported. NULL for holds recorded before this column existed.
+const addStagedHoldAt = `ALTER TABLE channel_outbound_operations
+  ADD COLUMN IF NOT EXISTS staged_hold_at timestamptz`;
 
 export const outboundSyncSchemaSql = `
 ${createOutboundOperationsTable};
 ${addOperationOriginColumn};
 ${addStagedHoldCount};
+${addStagedHoldAt};
 ${createReservationSettlementsTable};
 ${createProviderRateStateTable};
 ${createOutboundLanesTable};
@@ -272,5 +276,10 @@ export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261214_channels_staged_hold_count",
     description: "Track consecutive seller connector holds separately from publication attempts.",
     statements: ["SET LOCAL lock_timeout = '5s'", addStagedHoldCount],
+  },
+  {
+    migrationId: "20261216_channels_staged_hold_at",
+    description: "Record when each seller connector hold was reported, so only newer sign-in evidence releases it.",
+    statements: ["SET LOCAL lock_timeout = '5s'", addStagedHoldAt],
   },
 ];

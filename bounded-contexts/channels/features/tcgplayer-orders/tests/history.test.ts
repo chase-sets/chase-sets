@@ -250,85 +250,36 @@ describe("paired history reads", () => {
     expect(JSON.stringify(body)).not.toContain("private marker");
     expect(f.dispatchOnce).not.toHaveBeenCalled();
   });
-  it("sends one sign-in recovery on the claim after a signed-out history read is followed by a signed-in one", async () => {
-    const f = await coordinatorFixture();
-    let session = 401;
+  // A coordinator whose work claims always issue history work; the session read answers `session`.
+  // Each claim answers with a distinct server time, one minute after the last.
+  function historyPolls(options: { session: () => number }) {
     const claims: (string | null)[] = [];
-    const coordinator = createConnectorOperationCoordinator({
-      ...f.ports,
-      historyAccess: async () => "granted",
-      wait: async (ms: number) => f.setNow(f.now() + ms),
-      request: async (request) => {
-        if (request.url.endsWith("/claim")) {
-          const recovered = request.headers.get("X-Channel-Sign-In-Recovered");
-          claims.push(recovered);
-          return Response.json(
-            { reservation: null, pollWindowSeconds: 60 },
-            {
-              headers: {
-                "X-Channel-Server-Time": new Date(f.now()).toISOString(),
-                "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90000 }),
-                ...(recovered === "1" ? { "X-Channel-Sign-In-Recovery": "admitted" } : {}),
-              },
-            },
-          );
-        }
-        if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
-        if (request.url.includes("auth-detail"))
-          return session === 200
-            ? Response.json({ seller: { sellerKey: "private marker" } })
-            : new Response(null, { status: session });
-        return Response.json({ orders: [detail], totalOrders: 1 });
-      },
-    });
-    const poll = async () => {
-      f.setNow(f.now() + 60_000);
-      return coordinator.coordinate({ ...f.input, reason: "work" });
-    };
-    await poll();
-    await poll();
-    expect(claims).toEqual([null, null]);
-    session = 200;
-    await poll();
-    await poll();
-    await poll();
-    expect(claims).toEqual([null, null, null, "1", null]);
-  });
-  // A coordinator whose history claims always issue work; the session read answers `session`.
-  // The server acknowledges a recovery it received unless `admit` says otherwise.
-  function historyPolls(options: {
-    claimStatus?: () => number;
-    hold?: () => string | null;
-    admit?: () => boolean;
-    session: () => number;
-    indexedDB?: IDBFactory;
-  }) {
-    const claims: (string | null)[] = [];
+    const times: string[] = [];
     return {
       claims,
+      times,
       async setup() {
         const f = await coordinatorFixture();
         const ports = {
           ...f.ports,
-          ...(options.indexedDB ? { indexedDB: options.indexedDB } : {}),
           historyAccess: async () => "granted" as const,
           wait: async (ms: number) => f.setNow(f.now() + ms),
           request: async (request: Request) => {
             if (request.url.endsWith("/claim")) {
-              const recovered = request.headers.get("X-Channel-Sign-In-Recovered");
-              claims.push(recovered);
-              const status = options.claimStatus?.() ?? 200;
-              if (status !== 200) return new Response(null, { status });
-              const hold = options.hold?.() ?? null;
-              const admitted = recovered === "1" && (options.admit?.() ?? true);
+              claims.push(request.headers.get("X-Channel-Seller-Sign-In"));
+              const time = new Date(f.now()).toISOString();
+              times.push(time);
               return Response.json(
                 { reservation: null, pollWindowSeconds: 60 },
                 {
                   headers: {
-                    "X-Channel-Server-Time": new Date(f.now()).toISOString(),
-                    "X-Channel-History": JSON.stringify({ ...work, expiresAt: f.now() + 90000 }),
-                    ...(hold ? { "X-Channel-Inventory-Hold": hold } : {}),
-                    ...(admitted ? { "X-Channel-Sign-In-Recovery": "admitted" } : {}),
+                    "X-Channel-Server-Time": time,
+                    // A new scan each claim, so each claim reads the session again.
+                    "X-Channel-History": JSON.stringify({
+                      ...work,
+                      scanId: crypto.randomUUID(),
+                      expiresAt: f.now() + 90000,
+                    }),
                   },
                 },
               );
@@ -341,104 +292,50 @@ describe("paired history reads", () => {
             return Response.json({ orders: [detail], totalOrders: 1 });
           },
         };
-        return { f, ports };
+        const poll = (coordinator: ReturnType<typeof createConnectorOperationCoordinator>, pairing?: number) => {
+          f.setNow(f.now() + 60_000);
+          return coordinator.coordinate({ ...f.input, reason: "work", ...(pairing === undefined ? {} : { pairing }) });
+        };
+        return { f, ports, poll };
       },
     };
   }
-  it("keeps an undelivered recovery through a failed claim and a worker restart", async () => {
-    const run = async (create = createConnectorOperationCoordinator) => {
-      let session = 401;
-      let claimStatus = 200;
-      const h = historyPolls({ session: () => session, claimStatus: () => claimStatus });
-      const { f, ports } = await h.setup();
-      const poll = (coordinator: ReturnType<typeof create>) => {
-        f.setNow(f.now() + 60_000);
-        return coordinator.coordinate({ ...f.input, reason: "work" });
-      };
-      let coordinator = create(ports);
-      await poll(coordinator);
-      session = 200;
-      await poll(coordinator);
-      claimStatus = 503;
-      await poll(coordinator);
-      // The worker restarts with the same browser storage before the recovery was delivered.
-      coordinator = create(ports);
-      claimStatus = 200;
-      await poll(coordinator);
-      await poll(coordinator);
-      return h.claims;
-    };
-    expect(await run()).toEqual([null, null, "1", "1", null]);
-    // Spent on any answer, the recovery is lost with the 503.
-    const unconditional = mutatedStagedImport({
-      coordinator: [['response.ok && response.headers.get("X-Channel-Sign-In-Recovery") === "admitted"', "true"]],
-    });
-    expect(await run(unconditional.createConnectorOperationCoordinator)).toEqual([null, null, "1", null, null]);
+  it("reports the latest observation on every work claim, stamped with the server time of the claim it read under", async () => {
+    let session = 401;
+    const h = historyPolls({ session: () => session });
+    const { ports, poll } = await h.setup();
+    const coordinator = createConnectorOperationCoordinator(ports);
+    await poll(coordinator);
+    await poll(coordinator);
+    session = 200;
+    await poll(coordinator);
+    await poll(coordinator);
+    await poll(coordinator);
+    const [t1, t2, t3, t4] = h.times;
+    // Nothing is cleared on a response: each claim carries the latest observation until a newer one replaces it.
+    expect(h.claims).toEqual([null, `signed-out ${t1}`, `signed-out ${t2}`, `signed-in ${t3}`, `signed-in ${t4}`]);
   });
-  it("records a sign-in hold before the same claim's reads, so a signed-in read still recovers", async () => {
+  it("sends nothing after a worker restart or a new pairing until a fresh read observes", async () => {
     const run = async (create = createConnectorOperationCoordinator) => {
-      let hold: string | null = "signIn:1";
-      const h = historyPolls({ session: () => 200, hold: () => hold });
-      const { f, ports } = await h.setup();
-      const coordinator = create(ports);
-      await coordinator.coordinate({ ...f.input, reason: "work" });
-      hold = null;
-      f.setNow(f.now() + 60_000);
-      await coordinator.coordinate({ ...f.input, reason: "work" });
-      return h.claims;
+      let session = 200;
+      const h = historyPolls({ session: () => session });
+      const { ports, poll } = await h.setup();
+      const before = create(ports);
+      await poll(before, 1);
+      await poll(before, 1);
+      // A restarted worker, then the same worker after a new pairing, each while signed out.
+      session = 401;
+      await poll(create(ports), 1);
+      await poll(before, 2);
+      return h.claims.map((claim) => claim?.split(" ")[0] ?? null);
     };
-    expect(await run()).toEqual([null, "1"]);
-    const late = mutatedStagedImport({ coordinator: [["await sellerSignIn(input).held();", ""]] });
-    expect(await run(late.createConnectorOperationCoordinator)).toEqual([null, null]);
+    expect(await run()).toEqual([null, "signed-in", null, null]);
+    // Control: ignoring the pairing number carries the old pairing's observation into the new one.
+    const shared = mutatedStagedImport({
+      coordinator: [["signIn.begin(input.connectionId, input.pairing)", "signIn.begin(input.connectionId)"]],
+    });
+    expect(await run(shared.createConnectorOperationCoordinator)).toEqual([null, "signed-in", null, "signed-in"]);
   });
-  it("keeps the recovery until the server acknowledges it admitted it, not on any 2xx", async () => {
-    const run = async (create = createConnectorOperationCoordinator) => {
-      let session = 401;
-      let admit = false;
-      const h = historyPolls({ session: () => session, admit: () => admit });
-      const { f, ports } = await h.setup();
-      const coordinator = create(ports);
-      const poll = () => {
-        f.setNow(f.now() + 60_000);
-        return coordinator.coordinate({ ...f.input, reason: "work" });
-      };
-      await poll();
-      session = 200;
-      await poll();
-      // A paused connection, or one inside the server's cooldown, answers 200 without admitting it.
-      await poll();
-      await poll();
-      admit = true;
-      await poll();
-      await poll();
-      return h.claims;
-    };
-    expect(await run()).toEqual([null, null, "1", "1", "1", null]);
-    const anyOk = mutatedStagedImport({
-      coordinator: [['response.headers.get("X-Channel-Sign-In-Recovery") === "admitted"', "true"]],
-    });
-    expect(await run(anyOk.createConnectorOperationCoordinator)).toEqual([null, null, "1", null, null, null]);
-  });
-  it("still sends the work claim when the sign-in storage is blocked", async () => {
-    const h = historyPolls({ session: () => 200 });
-    const { f, ports } = await h.setup();
-    // A holder that never yields, with a deletion queued behind it: every later open of this database waits.
-    const holder = await new Promise<IDBDatabase>((resolve) => {
-      const open = ports.indexedDB.open("connector-seller-sign-in", 1);
-      open.onsuccess = () => resolve(open.result);
-    });
-    const deleted = new Promise<void>((resolve) => {
-      ports.indexedDB.deleteDatabase("connector-seller-sign-in").onsuccess = () => resolve();
-    });
-    const result = await Promise.race([
-      createConnectorOperationCoordinator(ports).coordinate({ ...f.input, reason: "work" }),
-      new Promise((resolve) => setTimeout(resolve, 8_000, "hung")),
-    ]);
-    expect(result).toMatchObject({ outcome: "ok" });
-    expect(h.claims).toEqual([null]);
-    holder.close();
-    await deleted;
-  }, 20_000);
   it("reports signed in only once the session decodes to the bound seller", async () => {
     const observe = async (read: typeof readHistory, session: () => Response, bound: string | null) => {
       const observed: boolean[] = [];

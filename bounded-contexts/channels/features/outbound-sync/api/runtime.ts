@@ -1207,6 +1207,12 @@ async function settleClaimedMember(
       ],
     );
     if (Number(result.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
+    // Only sign-in evidence observed after this report may release the hold it records.
+    if (reason)
+      await db.query("UPDATE channel_outbound_operations SET staged_hold_at = $2 WHERE operation_id = $1", [
+        operation.operationId,
+        terminalAt,
+      ]);
     return;
   }
   const outcome =

@@ -13,6 +13,7 @@ import {
   type ConnectorOperation,
 } from "../domain/contracts";
 import { ConnectorTransportError } from "../domain/transport";
+import { parseSellerSignIn, sellerSignInHeader } from "../domain/seller-sign-in-observation";
 import { connectorReportMaxBytes } from "../domain/policy";
 import { recordConnectorAudit } from "../read-model/audit";
 import type { ConnectorTransportServices } from "./transport";
@@ -43,19 +44,17 @@ export function createConnectorTransportRoutes(services: ConnectorTransportServi
           identity = verified;
           c.set("connectorIdentity", verified);
         };
-        if (operation === "claim") {
-          const result = await services.claim(
-            input,
-            value,
-            identify,
-            c.req.header("X-Channel-Dispatch-Protocol") === "1",
-            c.req.header("X-Channel-Sign-In-Recovered") === "1",
+        if (operation === "claim")
+          response = claimResponse(
+            await services.claim(
+              input,
+              value,
+              identify,
+              c.req.header("X-Channel-Dispatch-Protocol") === "1",
+              signIn(c.req.header(sellerSignInHeader)),
+            ),
           );
-          response = claimResponse(result);
-          // Only a recovery the server applied is acknowledged; the connector keeps any other.
-          if ("signInRecovery" in result && result.signInRecovery === "admitted")
-            response.headers.set("X-Channel-Sign-In-Recovery", "admitted");
-        } else {
+        else {
           await services[operation](input, value, identify);
           response = new Response("{}", {
             status: operation === "ingest" ? 202 : 200,
@@ -93,6 +92,12 @@ export function createConnectorTransportRoutes(services: ConnectorTransportServi
     });
   }
   return app;
+}
+
+function signIn(value: string | undefined) {
+  const observation = parseSellerSignIn(value, Date.now());
+  if (observation === "invalid") throw new ConnectorTransportError("invalid-input");
+  return observation;
 }
 
 async function readBody(request: Request, maxBytes: number): Promise<unknown> {

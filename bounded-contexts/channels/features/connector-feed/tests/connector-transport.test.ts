@@ -132,37 +132,36 @@ it("signals an eligible permission request without returning provider work or ch
   expect(await result.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
 });
 
-it("acknowledges a sign-in recovery only when the claim service admitted it, on either claim body", async () => {
+it("passes only a closed-grammar seller sign-in observation to the claim, and refuses anything else", async () => {
   const route = http();
-  const ack = async (result: Awaited<ReturnType<ConnectorTransportServices["claim"]>>) => {
-    route.services.claim.mockResolvedValueOnce(result);
-    const response = await route.request("claim", {}, "connection_test", { "X-Channel-Sign-In-Recovered": "1" });
-    expect(response.status).toBe(200);
-    return response.headers.get("X-Channel-Sign-In-Recovery");
-  };
-  const reservation: ClaimedOperationReservation = {
-    reservationId: "cor_ack",
-    connectionId: "connection_test",
-    providerIdentity: { providerKey: "tcgplayer", environment: "sandbox" },
-    claimant: { claimantKind: "connector", claimantId: "pair_test" },
-    reservedAt: "2026-10-07T12:00:00Z",
-    leaseExpiresAt: "2026-10-07T12:30:00Z",
-    operations: [],
-  };
-  expect(await ack({ reservation: null, pollWindowSeconds: 60 })).toBeNull();
-  expect(await ack({ reservation: null, pollWindowSeconds: 60, signInRecovery: "admitted" })).toBe("admitted");
-  expect(await ack({ reservation, pollWindowSeconds: 60 })).toBeNull();
-  expect(await ack({ reservation, pollWindowSeconds: 60, signInRecovery: "admitted" })).toBe("admitted");
-  // The service receives the hint only for the literal value.
-  expect(route.services.claim.mock.calls.map((call) => call[4])).toEqual([true, true, true, true]);
-  await route.request("claim", {}, "connection_test", { "X-Channel-Sign-In-Recovered": "true" });
-  expect(route.services.claim.mock.calls.at(-1)?.[4]).toBe(false);
-  // A claim whose audit cannot be recorded is not acknowledged.
-  route.query.mockRejectedValueOnce(new Error("audit-unavailable"));
-  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, signInRecovery: "admitted" });
-  const unaudited = await route.request("claim", {}, "connection_test", { "X-Channel-Sign-In-Recovered": "1" });
-  expect(unaudited.status).toBe(503);
-  expect(unaudited.headers.get("X-Channel-Sign-In-Recovery")).toBeNull();
+  const at = "2026-10-07T12:00:00.000Z";
+  const claim = (headers: Record<string, string>) => route.request("claim", {}, "connection_test", headers);
+  expect((await claim({})).status).toBe(200);
+  expect((await claim({ "X-Channel-Seller-Sign-In": `signed-in ${at}` })).status).toBe(200);
+  expect((await claim({ "X-Channel-Seller-Sign-In": `signed-out ${at}` })).status).toBe(200);
+  // The fixture-era boolean hint is no longer read.
+  expect((await claim({ "X-Channel-Sign-In-Recovered": "1" })).status).toBe(200);
+  expect(route.services.claim.mock.calls.map((call) => call[4])).toEqual([
+    null,
+    { state: "signed-in", observedAt: at },
+    { state: "signed-out", observedAt: at },
+    null,
+  ]);
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  for (const value of [
+    "signed-in",
+    "1",
+    `signed-in  ${at}`,
+    `Signed-In ${at}`,
+    `signed-in 2026-10-07T12:00:00Z`,
+    `signed-in 2026-02-30T12:00:00.000Z`,
+    `signed-in ${future}`,
+    `signed-in ${at} extra`,
+  ]) {
+    const response = await claim({ "X-Channel-Seller-Sign-In": value });
+    expect(response.status, value).toBe(400);
+  }
+  expect(route.services.claim).toHaveBeenCalledTimes(4);
 });
 
 describe("connector-policy-manual-ingest-parity", () => {

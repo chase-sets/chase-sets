@@ -1,3 +1,4 @@
+import type { SellerSignInObservation } from "../domain/seller-sign-in-observation";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
@@ -55,7 +56,7 @@ export function createConnectorTransport(
       value: unknown,
       identify: Identify,
       dispatchWindows = false,
-      signedIn = false,
+      signIn: SellerSignInObservation | null = null,
     ) {
       assertConnectorClaim(value);
       const admittedPolicy = await snapshot();
@@ -94,21 +95,21 @@ export function createConnectorTransport(
         async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
-          let signInRecovered = false;
-          if (signedIn && dispatchWindows && authority.connectionState === "active") {
-            // This fixture hint is not proof of sign-in. Only release retry timing,
-            // never dispatch pacing, and never more than once per five minutes.
+          if (signIn?.state === "signed-in" && dispatchWindows && authority.connectionState === "active") {
+            // Seller-local evidence, not proof of sign-in: it only releases retry timing for sign-in holds,
+            // never dispatch pacing, and at most once per five minutes. The connector resends its latest
+            // observation on every work claim, so this is idempotent: only a hold reported before the
+            // observation's server-issued time is released, and nothing observed before this pairing counts.
+            const observedAt = new Date(Math.min(Date.parse(signIn.observedAt), Date.parse(at))).toISOString();
             const admitted = await db.query(
               `UPDATE channel_connector_pairings SET inventory_recovery_after=$3::timestamptz + interval '5 minutes'
-               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired'
+               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired' AND created_at < $4::timestamptz
                  AND (inventory_recovery_after IS NULL OR inventory_recovery_after <= $3)
                RETURNING pairing_id`,
-              [input.connectionId, authority.pairingId, at],
+              [input.connectionId, authority.pairingId, at, observedAt],
             );
-            if (admitted.rows.length) {
-              await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
-              signInRecovered = true;
-            }
+            if (admitted.rows.length)
+              await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in", observedAt);
           }
           await recordConnectorHeartbeat(db, {
             connectionId: input.connectionId,
@@ -122,7 +123,6 @@ export function createConnectorTransport(
             accessExpiresAtMs,
             paused: authority.connectionState === "paused",
             pairingId: authority.pairingId,
-            signInRecovered,
             canaryGrantId:
               value.readyToShipCanary && authority.grant.userId === deps.readyToShipCanaryOwnerUserId
                 ? authority.grant.grantId
@@ -131,8 +131,6 @@ export function createConnectorTransport(
         },
         identify,
       );
-      // The connector keeps its recovery until it sees this: a paused connection or the cooldown admits nothing.
-      const recovery = admission.signInRecovered ? { signInRecovery: "admitted" as const } : {};
       // The committed authority transaction must release the connection stream before the canonical health hold reads it.
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
@@ -155,12 +153,7 @@ export function createConnectorTransport(
               ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
             });
       if (!reservation && !admission.paused && insufficient())
-        return {
-          reservation: null,
-          pollWindowSeconds: resolved.pollWindowSeconds,
-          requiredLeaseMs: resolved.leaseMs,
-          ...recovery,
-        };
+        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
       const permission = value.history;
       const history =
         !reservation &&
@@ -206,15 +199,9 @@ export function createConnectorTransport(
           pollWindowSeconds: resolved.pollWindowSeconds,
           inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
           history,
-          ...recovery,
         };
       }
-      return {
-        reservation,
-        pollWindowSeconds: resolved.pollWindowSeconds,
-        ...(history ? { history } : {}),
-        ...recovery,
-      };
+      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds, ...(history ? { history } : {}) };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();

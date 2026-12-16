@@ -8,7 +8,6 @@ import {
   RetentionError,
   type RawExportRecord,
 } from "./raw-export-record";
-import { forgetSellerSignIn } from "./seller-sign-in";
 
 type Ports = Readonly<{
   indexedDB: IDBFactory;
@@ -222,8 +221,6 @@ export function createConnectorRetentionStore(ports: Ports) {
             }
             after = rows.at(-1)!.rawExportId;
           } while (true);
-          // Teardown also drops the seller-local sign-in hint; a failure retries like any cleanup.
-          if (input.deleteAll) await forgetSellerSignIn(ports.indexedDB);
           return { ok: true, nextDeadline: await database.deadline() };
         } catch (error) {
           return {
