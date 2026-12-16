@@ -33,6 +33,8 @@ async function open(width, javaScriptEnabled = true) {
   const hand = page.getByRole("group", { name: "Explore three sets" });
   await expect(hand.getByRole("radio")).toHaveCount(3);
   await expect(hand.getByText("Bulbasaur")).toBeVisible();
+  await expect(hand.locator('img[loading="eager"]')).toHaveCount(1);
+  await expect(hand.locator('img[loading="lazy"]')).toHaveCount(2);
   for (const label of await hand.locator("label").all()) {
     await expect(label).toBeInViewport({ ratio: 1 });
     const box = await label.boundingBox();
@@ -250,8 +252,8 @@ try {
       });
       console.log("First mobile visit, image requests and encoded body bytes:", art);
       assert.ok(
-        art.requests === 3 && art.bytes > 0 && art.bytes < 200_000,
-        "the three first-party publisher examples must stay below 200 KB",
+        art.requests === 1 && art.bytes > 0 && art.bytes < 50_000,
+        "only the selected publisher example should load on entry, under 50 KB",
       );
     }
     if (width === 390) {
@@ -262,6 +264,7 @@ try {
       await left.tap();
       await expect(left).toBeChecked();
       await expect(hand.getByText("Monkey.D.Luffy")).toBeVisible();
+      await hand.locator("img:visible").evaluate((image) => image.decode());
       await capture(page, "hand-left");
       await left.press("ArrowRight");
       const center = hand.getByRole("radio", { name: /166\/165/i });
@@ -269,6 +272,7 @@ try {
       await center.press("ArrowRight");
       await expect(hand.getByRole("radio", { name: /137\/204/i })).toBeChecked();
       await expect(hand.getByText("Ariel - Whoseit Collector")).toBeVisible();
+      await hand.locator("img:visible").evaluate((image) => image.decode());
       await capture(page, "hand-right");
       await expect(page.locator('#waitlist-form input[value="both"]')).toBeChecked();
     }

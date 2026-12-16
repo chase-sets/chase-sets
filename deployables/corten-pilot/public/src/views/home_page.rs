@@ -188,7 +188,7 @@ struct CatalogItem<'a> {
     slug: &'a str,
 }
 
-/// These examples identify published prints, not stock or offers. Never substitute an
+/// These examples identify published products, not stock or offers. Never substitute an
 /// unrelated image for an example: the live row carries its own title and item link.
 #[component(css = HomePage)]
 fn Collection<'a>(req: &'a Req, t: HomeMsg, origin: &'a str, prints: &'a [CatalogPrint], campaign: Option<Game>) -> impl Render {
@@ -218,7 +218,12 @@ fn Collection<'a>(req: &'a Req, t: HomeMsg, origin: &'a str, prints: &'a [Catalo
                             >
                             <span class={Serial}>{game}</span>
                             <span class={Face}>
-                                <img src={req.asset(art)} alt="" fetchpriority={if initial { "high" } else { "low" }}>
+                                <img
+                                    src={req.asset(art)}
+                                    alt=""
+                                    loading={if initial { "eager" } else { "lazy" }}
+                                    fetchpriority={if initial { "high" } else { "low" }}
+                                >
                                 <span class={Identity}>
                                     <span>{t.home_collection_example_prints()}</span>
                                     <strong>{name}</strong>
