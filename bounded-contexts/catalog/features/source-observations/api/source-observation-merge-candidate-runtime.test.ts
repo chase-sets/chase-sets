@@ -869,10 +869,15 @@ describe("source observation merge candidate reconciliation regressions", () => 
           [acceptedScopeMapping()],
         );
       } else {
-        await expect(runtime.persistCatalogMergeCandidatesFromObservations([second!], context)).rejects.toThrow(
-          "re-keying",
+        // b sorts ahead of a and re-keys the group; a's unreviewed candidate is refreshed in place.
+        const [predecessorId] = [...harness.streams.keys()];
+        const result = await runtime.persistCatalogMergeCandidatesFromObservations([second!], context);
+        expect(catalogMergeCandidateStreamId(result.candidates[0]!.candidateId)).toBe(predecessorId);
+        expect(withoutTimestamps(result.candidates.map((candidate) => candidate.snapshot))).toEqual(
+          withoutTimestamps(oracleCandidates([a, b]).map((candidate) => candidate.snapshot)),
         );
-        expect([...harness.streams.values()].reduce((count, events) => count + events.length, 0)).toBe(before);
+        expect([...harness.streams.values()].reduce((count, events) => count + events.length, 0)).toBe(before + 1);
+        expectPersistedOracle(harness, result);
       }
       expectNoDuplicateMembers(harness);
     },
@@ -1153,6 +1158,88 @@ describe("source observation merge candidate reconciliation regressions", () => 
     ).toMatchObject({ sourceRecordHash: refreshed.source_record_hash });
   });
 });
+
+describe("source observation merge candidate repeat-import re-keying (#12660)", () => {
+  const primary = observationRow("tcgdex_ja_sv9_001", "sv9-001");
+  const reKeyed = {
+    ...primary,
+    sync_run_id: "job_sync_2",
+    source_record_hash: "tcgdex_ja_sv9_001-holofoil-hash",
+    normalized: normalizedObservation({
+      ...pokemonFacts(primary),
+      cardVariantKey: "holofoil",
+      cardVariantLabel: "Holofoil",
+      cardVariantSourceKey: "holo",
+    }),
+  };
+
+  it("refreshes an unreviewed candidate in place when newer provider facts re-key its member", async () => {
+    const harness = createPersistenceHarness([primary]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([primary], context);
+    const predecessorId = created.candidates[0]!.candidateId;
+    harness.project();
+    expect(oracleCandidates([reKeyed])[0]!.candidateId).not.toBe(predecessorId);
+
+    harness.rows.splice(0, harness.rows.length, reKeyed);
+    const repeated = await runtime.persistCatalogMergeCandidatesFromObservations([reKeyed], context);
+    const again = await runtime.persistCatalogMergeCandidatesFromObservations([reKeyed], context);
+
+    for (const result of [repeated, again]) {
+      expect(result.candidates.map((candidate) => candidate.candidateId)).toEqual([predecessorId]);
+      expect(result.candidates[0]!.snapshot).toMatchObject({
+        identity: { variantKey: "holofoil" },
+        syncRunIds: ["job_sync_2"],
+        membership: [{ observationId: primary.observation_id, sourceRecordHash: reKeyed.source_record_hash }],
+      });
+    }
+    expect([...harness.streams.keys()]).toEqual([catalogMergeCandidateStreamId(predecessorId)]);
+    expect(harness.states()[0]).toMatchObject({ status: "ready", statusReason: null });
+    expectPersistedOracle(harness, again);
+    expectNoDuplicateMembers(harness);
+  });
+
+  it("keeps failing closed when the re-keyed predecessor carries a review decision", async () => {
+    const harness = createPersistenceHarness([primary]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([primary], context);
+    const streamId = catalogMergeCandidateStreamId(created.candidates[0]!.candidateId);
+    const deferred = decideCatalogMergeCandidate(harness.states()[0]!, {
+      type: "DeferCatalogMergeCandidate",
+      reason: "Waiting for the printed rarity.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      deferredAt: "2026-12-16T00:00:00.000Z",
+    });
+    await harness.deps.eventStore.appendToStream({
+      streamId,
+      expectedVersion: 1,
+      context,
+      events: deferred.map((event) => ({ eventType: event.type, payload: event.data })),
+    });
+    harness.project();
+
+    harness.rows.splice(0, harness.rows.length, reKeyed);
+    await expect(runtime.persistCatalogMergeCandidatesFromObservations([reKeyed], context)).rejects.toThrow(
+      "stale after re-keying",
+    );
+    expect([...harness.streams.keys()]).toEqual([streamId]);
+    expect(harness.states()[0]).toMatchObject({ status: "deferred" });
+  });
+});
+
+function oracleCandidates(rows: readonly SourceObservationListRow[]) {
+  return buildCatalogMergeCandidatesFromObservations(rows, {
+    addedAt: "2026-07-14T12:00:00.000Z",
+    acceptedScopeMappings: [acceptedScopeMapping()],
+    providerUnitKeyByObservationId: pokemonUnitKeys(rows),
+  }).candidates;
+}
 
 function createHarness(canonicalMembers = false) {
   const { eventStore, streams } = createInMemoryEventStore();

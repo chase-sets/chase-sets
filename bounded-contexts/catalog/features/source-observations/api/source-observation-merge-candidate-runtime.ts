@@ -276,6 +276,7 @@ export function createSourceObservationMergeCandidateRuntime({
       completeGenerated = { ...completeGenerated, candidates };
     }
 
+    completeGenerated = continueRekeyedCandidates(completeGenerated, existing, loaded, allRows);
     const completeIds = new Set(completeGenerated.candidates.map((candidate) => candidate.candidateId));
     for (const { state } of existing) {
       if (state.id !== null && !completeIds.has(state.id)) {
@@ -711,6 +712,84 @@ function applyCatalogMergeCandidateEdit(
     fieldProvenance,
     promotionIntent: edit.promotionIntent,
   };
+}
+
+const MATCHER_IDENTITY_FINGERPRINT = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * A repeat import can re-key a candidate when newer provider facts change a member's merge identity
+ * (for example TCGdex adding a variant to a card, or a new member sorting ahead of the old
+ * representative). When every still-eligible member of an unreviewed predecessor moved into one new
+ * regenerated candidate, that candidate keeps the predecessor's stream and is refreshed in place, so
+ * no observation is left with two holders. Predecessors carrying review state (an operator edit,
+ * split, deferral, membership change or promotion plan), or whose members scatter, still fail closed.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12660
+ */
+function continueRekeyedCandidates(
+  batch: CatalogMergeCandidateMatchBatch,
+  existing: readonly Readonly<{ state: CatalogMergeCandidateState }>[],
+  loaded: ReadonlyMap<string, Readonly<{ state: CatalogMergeCandidateState }>>,
+  eligibleRows: ReadonlyMap<string, SourceObservationListRow>,
+): CatalogMergeCandidateMatchBatch {
+  const generatedIds = new Set(batch.candidates.map((candidate) => candidate.candidateId));
+  const ownerByMember = new Map(
+    batch.candidates.flatMap((candidate) =>
+      candidate.snapshot.membership.map((member) => [member.observationId, candidate.candidateId] as const),
+    ),
+  );
+  const predecessorBySuccessor = new Map<string, string>();
+  const contested = new Set<string>();
+  for (const { state } of existing) {
+    if (state.id === null || generatedIds.has(state.id)) continue;
+    const successor = soleSuccessorOfUnreviewedPredecessor(state, ownerByMember, eligibleRows);
+    // Only a candidate with no stream of its own can take over a predecessor's stream.
+    if (!successor || loaded.get(successor)?.state.id !== null) continue;
+    if (predecessorBySuccessor.has(successor)) contested.add(successor);
+    predecessorBySuccessor.set(successor, state.id);
+  }
+  if (predecessorBySuccessor.size === contested.size) {
+    return batch;
+  }
+
+  return {
+    ...batch,
+    candidates: batch.candidates
+      .map((candidate) => {
+        const predecessorId = predecessorBySuccessor.get(candidate.candidateId);
+        return predecessorId && !contested.has(candidate.candidateId)
+          ? { ...candidate, candidateId: predecessorId }
+          : candidate;
+      })
+      .sort((left, right) => left.candidateId.localeCompare(right.candidateId)),
+  };
+}
+
+function soleSuccessorOfUnreviewedPredecessor(
+  state: CatalogMergeCandidateState,
+  ownerByMember: ReadonlyMap<string, string>,
+  eligibleRows: ReadonlyMap<string, SourceObservationListRow>,
+): string | null {
+  const snapshot = state.snapshot;
+  if (
+    snapshot === null ||
+    state.promotionPlan !== null ||
+    (state.status !== "ready" && state.status !== "has-conflicts") ||
+    state.statusReason !== null ||
+    !MATCHER_IDENTITY_FINGERPRINT.test(snapshot.identityFingerprint)
+  ) {
+    return null;
+  }
+
+  const successors = new Set<string>();
+  for (const member of snapshot.membership) {
+    const owner = ownerByMember.get(member.observationId);
+    if (owner) {
+      successors.add(owner);
+    } else if (eligibleRows.has(member.observationId)) {
+      return null;
+    }
+  }
+  return successors.size === 1 ? [...successors][0]! : null;
 }
 
 function sameCandidateSourceMembership(
