@@ -1493,19 +1493,22 @@ describe("workflow contracts", () => {
       "cancel-in-progress": false,
       queue: "max",
     });
+    expect(workflow.jobs.reporter.concurrency).toEqual({
+      group: "platform-delivery-failure-signatures-alert",
+      "cancel-in-progress": false,
+      queue: "max",
+    });
     expect(workflow.on.workflow_dispatch).toEqual({});
+    expect(workflow.on.workflow_run).toEqual({
+      workflows: ["Platform PR", "Platform Deploy", "Platform Ephemeral Verification"],
+      types: ["completed"],
+    });
+    expect(workflow.jobs.evaluate.permissions.issues).toBe("write");
   });
 
   it("runs event detection and guards merge-group and release mutation lanes", async () => {
-    const detector = await readFile(
-      new URL("../.github/workflows/platform-merge-group-failure-signatures.yml", import.meta.url),
-      "utf8",
-    );
     const platformPr = await readFile(new URL("../.github/workflows/platform-pr.yml", import.meta.url), "utf8");
     const production = await readFile(new URL("../.github/workflows/platform-production.yml", import.meta.url), "utf8");
-    expect(detector).toContain("workflow_run:");
-    expect(detector).toContain("workflows: [Platform PR, Platform Deploy, Platform Ephemeral Verification]");
-    expect(detector).toContain("issues: write");
     expect(platformPr).toContain("known-failure-guard:");
     expect(platformPr).toContain("DELIVERY_FAILURE_MERGE_GROUP_CIRCUIT_ENFORCEMENT");
     expect(platformPr.indexOf("known-failure-guard:")).toBeLessThan(platformPr.indexOf("  static:"));

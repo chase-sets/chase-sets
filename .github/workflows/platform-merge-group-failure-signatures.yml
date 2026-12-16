@@ -69,6 +69,11 @@ jobs:
     name: Report Delivery Failure Signatures Failure
     needs: evaluate
     if: ${{ always() && needs.evaluate.result == 'failure' }}
+    # The alert action looks up an existing issue before creating one.
+    concurrency:
+      group: platform-delivery-failure-signatures-alert
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
