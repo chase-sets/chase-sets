@@ -572,11 +572,11 @@ export function formatCensusSummary(record) {
     // A changed status format must not hide the census or echo raw provider messages.
   }
   return [
-    "### Preview pool",
+    `### Preview pool at ${record.finishedAt}`,
     "",
     `- Ready: ${ready}; free: ${free}; namespaces: ${record.namespaces.length}.`,
     `- Observed node sizes: ${[...sizes].sort().join(", ") || "unknown"}.`,
-    `- Cluster scale-up backoff: ${backoff}.`,
+    `- Last reported cluster scale-up backoff: ${backoff}.`,
     "",
   ].join("\n");
 }

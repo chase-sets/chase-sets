@@ -36,6 +36,7 @@ describe("preview-pool-census reducers and controls", () => {
   it("reports observed capacity and regional backoff without publishing provider details", () => {
     const record = {
       result: "success",
+      finishedAt: "2026-12-16T12:04:40.661Z",
       nodes: [
         { pool: "preview", ready: true, instanceType: "s-4vcpu-16gb-320gb-intel" },
         { pool: "runtime", ready: true, instanceType: "runtime-only" },
@@ -50,6 +51,7 @@ describe("preview-pool-census reducers and controls", () => {
         errorMessage: "422 private-request-id region has insufficient capacity for pool resize"`,
     };
     const summary = formatCensusSummary(record);
+    expect(summary).toContain(record.finishedAt);
     expect(summary).toContain("Ready: 1; free: 0; namespaces: 2");
     expect(summary).toContain("s-4vcpu-16gb-320gb-intel");
     expect(summary).toContain("insufficient regional capacity");
