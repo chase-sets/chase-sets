@@ -174,7 +174,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     if (!pass) signInPasses.set(input, (pass = signIn.begin(input.connectionId, input.pairing)));
     return pass;
   };
-  const serverAuthority = createServerAuthorityFence({ now: () => (ports.clock.monotonic ?? ports.clock.now)() });
+  const serverAuthority = createServerAuthorityFence({
+    now: () => ports.clock.now(),
+    ...(ports.clock.monotonic ? { monotonic: () => ports.clock.monotonic!() } : {}),
+  });
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -1347,12 +1350,18 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             marketHeader ||
             response.headers.get("X-Channel-Connection-State") === "active"
           )
-            serverAuthority.confirmed(input.connectionId, claimStarted.monotonic ?? claimStarted.wall);
+            serverAuthority.confirmed(input.connectionId, claimStarted);
           // Each provider read confirms with the server again before it asks for a budget slot once
           // the confirmation is getting old, so heartbeat time is never charged to provider spacing.
-          // In the slot only local checks run, then the read. A refusal stops every remaining read
-          // and the answer.
+          // In the slot only local checks run, then the read; the transport checks the confirmation's
+          // freshness once more after its own waits (ownership, permission), directly before fetch, and
+          // a stale one sends nothing and confirms again. A refusal stops every remaining read and the
+          // answer.
           let serverRefused = false;
+          const lastly = (fresh: () => Promise<void>) => async () => {
+            await fresh();
+            return true;
+          };
           const authorized = <T>(slot: (fresh: () => Promise<void>) => Promise<T>) => {
             const read = serverAuthority.run(input.connectionId, () => serverActive(input), slot);
             return read.catch((error: unknown) => {
@@ -1384,6 +1393,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                             new Request(req, {
                               signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
                             }),
+                            { beforeSend: lastly(fresh) },
                           ),
                         // After any heartbeat, directly before the send.
                         async () => {
@@ -1416,6 +1426,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
+                // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
+                if (admitted.status === 403) return { outcome: "authorization-refused" };
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
@@ -1441,7 +1453,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                       "skus",
                       "product",
                       signal,
-                      (request) => request(admittedSkuRead(build()), { beforeSend: inTime }),
+                      (request) =>
+                        request(admittedSkuRead(build()), {
+                          beforeSend: async () => inTime() && (await lastly(fresh)()),
+                        }),
                       async () => {
                         if (
                           (await authority(input)) !== "paired-idle" ||
@@ -1481,6 +1496,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
+                if (admitted.status === 403) return { outcome: "authorization-refused" };
               }
             } catch {
               /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */
@@ -1505,7 +1521,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                         "market",
                         endpoint,
                         signal,
-                        (send) => send(build()),
+                        (send) => send(build(), { beforeSend: lastly(fresh) }),
                         async () => {
                           await fence();
                           await fresh();

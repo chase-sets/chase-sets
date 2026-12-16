@@ -5,6 +5,7 @@ import { admittedSkuRead, readSkus, retryAfterSeconds } from "../domain/sku-read
 import type { ConnectorRequestOptions } from "../domain/connector-background-contract";
 import { createProviderBudget } from "../domain/provider-budget";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
+import { changeProviderBudget } from "../integrations/connector-indexeddb";
 
 const digest = "d".repeat(64);
 const work = [
@@ -34,6 +35,7 @@ async function fixture(
     permissionMs = 0,
     serverBehindMs = 0,
     history = false,
+    historyIngestStatus = 202,
     firstWaitMs,
     create = createConnectorOperationCoordinator,
   }: {
@@ -46,6 +48,8 @@ async function fixture(
     serverBehindMs?: number;
     /** Also issue order history work on each claim, with history access granted. */
     history?: boolean;
+    /** How the server answers the history read's answer. */
+    historyIngestStatus?: number;
     /** How far the first budget wait moves the clocks, standing in for one long wait for a slot. */
     firstWaitMs?: number;
     create?: typeof createConnectorOperationCoordinator;
@@ -100,7 +104,10 @@ async function fixture(
           },
         );
       }
-      if (request.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+      if (request.url.endsWith("/ingest")) {
+        const { inboundKind } = (await request.clone().json()) as { inboundKind: string };
+        return Response.json({}, { status: inboundKind === "order-history/v1" ? historyIngestStatus : 202 });
+      }
       const checking = typeof permissionMs === "number" ? permissionMs : (permissionMs[permissionChecks] ?? 0);
       permissionChecks += 1;
       f.setNow(f.now() + checking);
@@ -338,13 +345,75 @@ describe("paired SKU reads", () => {
     const fenced = await run();
     expect(fenced.heartbeats).toHaveLength(1);
     expect(fenced.sentAt).toHaveLength(1);
-    // Checked only before the slot, the stale confirmation would still be read.
+    // Checked only before the slot (neither in its guard nor before fetch), the stale confirmation is read.
     const unchecked = mutatedStagedImport({
-      coordinator: [["\n                        await fresh();\n", "\n"]],
+      coordinator: [
+        ["\n                        await fresh();\n", "\n"],
+        ["inTime() && (await lastly(fresh)())", "inTime()"],
+      ],
     }).createConnectorOperationCoordinator;
     const stale = await run(unchecked);
     expect(stale.heartbeats).toEqual([]);
     expect(stale.sentAt).toHaveLength(2);
+  });
+
+  it("checks the confirmation again after the transport's own waits, directly before the request leaves", async () => {
+    // The second read's slot opens 29 s after its claim, in bound; the permission check then takes 2 s.
+    const h = await fixture("granted", () => Response.json(detail), 0, {
+      firstWaitMs: 29_000,
+      permissionMs: [0, 2_000],
+    });
+    await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+    h.answerHeartbeats(refused);
+    await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+    // Stale at 31 s: nothing sent, and the server, asked again, refused.
+    expect(h.sentAt).toHaveLength(1);
+    expect(h.heartbeats).toHaveLength(1);
+    // A local refusal is not a provider failure: no cooldown, and the next claim reads.
+    const state = await changeProviderBudget(h.f.indexedDB, h.f.input.connectionId, (row) => ({ result: row }));
+    const { retry, limited } = state as { retry: object; limited?: object };
+    expect(retry).toEqual({});
+    expect(limited ?? {}).toEqual({});
+    await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+    expect(h.sentAt).toHaveLength(2);
+    // Checked only in the slot, before the permission wait: sent at 31 s without asking.
+    const slotOnly = mutatedStagedImport({
+      coordinator: [["inTime() && (await lastly(fresh)())", "inTime()"]],
+    }).createConnectorOperationCoordinator;
+    const late = await fixture("granted", () => Response.json(detail), 0, {
+      firstWaitMs: 29_000,
+      permissionMs: [0, 2_000],
+      create: slotOnly,
+    });
+    await late.coordinator.coordinate({ ...late.f.input, reason: "work" });
+    late.answerHeartbeats(refused);
+    await late.coordinator.coordinate({ ...late.f.input, reason: "work" });
+    expect(late.heartbeats).toEqual([]);
+    expect(late.sentAt[1]! - late.sentAt[0]!).toBe(31_000);
+  });
+
+  it("checks with the server after a suspension the monotonic clock did not see", async () => {
+    // Delivered 45 s of wall-clock time later, of which the monotonic clock saw 1 s: in time for the
+    // lease, but the confirmation is 45 s old.
+    const h = await fixture("granted", () => Response.json(detail), 45_000, { monotonicMs: 1_000 });
+    h.answerHeartbeats(refused);
+    await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+    expect(h.heartbeats).toHaveLength(1);
+    expect(h.sentAt).toEqual([]);
+  });
+
+  it("stops the claim's SKU work when the server refuses authorization for the history answer", async () => {
+    const h = await fixture("granted", () => Response.json(detail), 0, { history: true, historyIngestStatus: 403 });
+    expect(await h.coordinator.coordinate({ ...h.f.input, reason: "work" })).toMatchObject({
+      outcome: "authorization-refused",
+    });
+    expect(providerReads(h.requests)).toEqual([]);
+    const kinds = await Promise.all(
+      h.requests
+        .filter((request) => request.url.endsWith("/ingest"))
+        .map(async (request) => ((await request.clone().json()) as { inboundKind: string }).inboundKind),
+    );
+    expect(kinds).toEqual(["order-history/v1"]);
   });
 
   it("never reads a claim that outlives the lease the server grants", async () => {
@@ -429,12 +498,7 @@ describe("paired SKU reads", () => {
 
   it("surfaces a raw product read as a wiring error, even from inside the budget's slot", async () => {
     const bypass = mutatedStagedImport({
-      coordinator: [
-        [
-          "(request) => request(admittedSkuRead(build()), { beforeSend: inTime })",
-          "() => ports.request(admittedSkuRead(build()), { beforeSend: inTime })",
-        ],
-      ],
+      coordinator: [["request(admittedSkuRead(build()), {", "ports.request(admittedSkuRead(build()), {"]],
     });
     const { f, coordinator, requests } = await fixture("granted", () => Response.json(detail), 0, {
       create: bypass.createConnectorOperationCoordinator,
