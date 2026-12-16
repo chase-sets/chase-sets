@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { IDBObjectStore } from "fake-indexeddb";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
-import { floorFixture } from "./staged-import-floor-test-support";
+import { floorFixture, stagedOrigin } from "./staged-import-floor-test-support";
 import { openConnectorDatabase } from "../integrations/connector-indexeddb";
 
 describe("synthetic staged-import floor lifecycle", () => {
@@ -125,7 +125,7 @@ describe("synthetic staged-import floor lifecycle", () => {
     const request = f.ports.request;
     f.ports.request = async (req) => {
       const response = await request(req);
-      if (req.url.startsWith("http://127.0.0.1:9/")) f.advance(1);
+      if (new URL(req.url).origin === stagedOrigin) f.advance(1);
       return response;
     };
     await createConnectorOperationCoordinator(f.ports).coordinate(f.input);
