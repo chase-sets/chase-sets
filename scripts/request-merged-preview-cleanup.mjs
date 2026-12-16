@@ -46,7 +46,7 @@ export function requestMergedPreviewCleanup(repository, sha, gh = github) {
   if (
     run.pull_requests?.length === 1 &&
     run.pull_requests[0].number === pr.number &&
-    deploy.steps?.some((step) => step.name === "Release disposable preview namespace" && step.conclusion === "success")
+    deploy.steps?.some((step) => step.name === "Confirm smoke-only preview released" && step.conclusion === "success")
   )
     return;
 

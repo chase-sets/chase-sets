@@ -792,6 +792,19 @@ describe("preview deploy under the PR lock", () => {
       "always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' || (success() && steps.smoke_retention.outputs.release == 'true'))",
     );
     expect(cleanup.env.PR_NUMBER).toBe("${{ github.event.pull_request.number }}");
+    expect(cleanup["continue-on-error"]).toBe("${{ steps.smoke_retention.outputs.release == 'true' }}");
+    const retention = steps.findIndex(({ id }) => id === "smoke_retention");
+    for (const name of ["Smoke check", "Stripe money smoke", "Snapshot preview Postgres connections"]) {
+      const index = steps.findIndex((step) => step.name === name);
+      expect(index).toBeGreaterThan(deploy);
+      expect(index).toBeLessThan(retention);
+    }
+    expect(retention).toBeLessThan(steps.indexOf(cleanup));
+    expect(cleanup.id).toBe("preview_release");
+    expect(steps[steps.indexOf(cleanup) + 1]).toMatchObject({
+      name: "Confirm smoke-only preview released",
+      if: "success() && steps.preview_release.outcome == 'success'",
+    });
     for (const name of ["Capture preview Kubernetes deploy diagnostics", "Snapshot preview Postgres connections"]) {
       const index = steps.findIndex((step) => step.name === name);
       expect(index).toBeGreaterThan(deploy);

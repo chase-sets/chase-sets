@@ -2430,9 +2430,11 @@ jobs:
       # Same lock and namespace reset for both cases. Failed installs can leave a
       # Pending Postgres hook; a successful unlabelled smoke needs no review URL.
       - name: Release disposable preview namespace
+        id: preview_release
         if: >-
           always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' ||
           (success() && steps.smoke_retention.outputs.release == 'true'))
+        continue-on-error: ${{ steps.smoke_retention.outputs.release == 'true' }}
         timeout-minutes: 6
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -2443,6 +2445,12 @@ jobs:
             exit 1
           fi
           kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true --timeout=5m
+
+      # A tolerated delete error can have a successful conclusion. Only the raw
+      # outcome confirms removal to the post-merge cleanup requester.
+      - name: Confirm smoke-only preview released
+        if: success() && steps.preview_release.outcome == 'success'
+        run: echo "Smoke checks passed. Preview released; no review URL was retained." >> "$GITHUB_STEP_SUMMARY"
 
       # Server-side evidence for a failure after a successful deploy (deploy
       # failures keep the diagnostics step above): workload state, events and

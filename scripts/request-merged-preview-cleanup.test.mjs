@@ -64,7 +64,11 @@ it.each([
   [[], "success", 1],
 ])("requires release evidence specific to the merged PR (%j, %s)", (numbers, conclusion, count) => {
   const runs = [{ ...run, pull_requests: numbers.map((number) => ({ number })) }];
-  const jobs = [{ ...job, steps: [{ name: "Release disposable preview namespace", conclusion }] }];
+  const steps = [
+    { name: "Release disposable preview namespace", conclusion: "success" },
+    { name: "Confirm smoke-only preview released", conclusion },
+  ];
+  const jobs = [{ ...job, steps }];
   expect(requests({ runs, jobs })).toHaveLength(count);
 });
 
