@@ -1111,7 +1111,7 @@ describe("managed Postgres Rust client recognition", () => {
     ],
     ["src/postgres/marketplace/sql.rs", "discovery_market_account_reviews", "discovery_market_accounts"],
     ["src/lib.rs", "pub const REVISION: u32 = 2;", "pub const REVISION: u32 = 3;"],
-    ["src/measures.rs", "!digest.bytes().all", "digest.bytes().all"],
+    ["src/measures.rs", "|| !digest", "|| digest"],
   ])("refuses the unchanged market group writer manifest after changing %s: %s", (target, before, after) => {
     const files = marketWriterFiles();
     const path = posix.join(marketWriterDir, target);
