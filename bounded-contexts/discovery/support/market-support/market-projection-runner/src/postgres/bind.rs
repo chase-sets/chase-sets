@@ -10,6 +10,7 @@ use serde_json::Value;
 use tokio_postgres::Row;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
+#[derive(Clone)]
 pub enum Bind {
     Null,
     Text(String),
@@ -62,15 +63,15 @@ impl Bind {
 
     /// node-postgres's `prepareValue` for a value read from a payload: null
     /// and undefined are NULL, a string itself, a number or boolean its
-    /// `toString`, an object its `JSON.stringify`. Arrays (which it writes as
-    /// array literals) are not ported: the group stalls without writing.
+    /// `toString`, an object its `JSON.stringify` and an array the array
+    /// literal `arrayString` writes.
     pub fn value(value: Option<&Value>) -> Result<Self, Error> {
         Ok(match value {
             None | Some(Value::Null) => Self::Null,
             Some(Value::String(s)) => Self::Text(s.clone()),
             Some(Value::Bool(b)) => Self::bool(*b),
             Some(n @ (Value::Number(_) | Value::Object(_))) => Self::Text(js::stringify(n)),
-            Some(Value::Array(_)) => return Err(Error::State),
+            Some(Value::Array(items)) => Self::Text(array_string(items)),
         })
     }
 
@@ -80,6 +81,32 @@ impl Bind {
     pub fn json(value: Option<&Value>) -> Self {
         value.map_or(Self::Null, |v| Self::Text(js::stringify(v)))
     }
+}
+
+/// node-postgres's `arrayString`: NULL for null, a nested array in braces, and
+/// any other element its `prepareValue` text, quoted with backslash escapes.
+fn array_string(items: &[Value]) -> String {
+    let mut out = String::from("{");
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match item {
+            Value::Null => out.push_str("NULL"),
+            Value::Array(nested) => out.push_str(&array_string(nested)),
+            Value::String(s) => escape_element(s, &mut out),
+            Value::Bool(b) => escape_element(&b.to_string(), &mut out),
+            other => escape_element(&js::stringify(other), &mut out),
+        }
+    }
+    out.push('}');
+    out
+}
+
+fn escape_element(text: &str, out: &mut String) {
+    out.push('"');
+    out.push_str(&text.replace('\\', "\\\\").replace('"', "\\\""));
+    out.push('"');
 }
 
 fn params(binds: &[Bind]) -> Vec<&(dyn ToSql + Sync)> {

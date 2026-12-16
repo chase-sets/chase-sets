@@ -88,6 +88,7 @@ pub const ORDERING_ORDER: u32 = 31;
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod scoring;
 #[cfg(test)]
 mod tests;
 

@@ -196,7 +196,7 @@ async fn status(handler: &mut Handler<'_>, row: &Fact, status: &str) -> Result<(
     if projected.is_empty() {
         return Ok(());
     }
-    emit_account_market_patches(handler, row, account_id).await?;
+    emit_account_market_patches(handler, row, &Bind::text(account_id)).await?;
     let patch = if status == "active" {
         let mut account = Map::new();
         account.insert("account_id".into(), account_id.into());

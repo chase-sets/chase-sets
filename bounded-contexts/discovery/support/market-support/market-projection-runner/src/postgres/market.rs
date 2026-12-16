@@ -426,12 +426,12 @@ pub async fn emit_offer_patch(
 pub async fn emit_buyer_offer_patches(
     handler: &Handler<'_>,
     row: &Fact,
-    account_id: &str,
+    account: &Bind,
     prefix: &str,
 ) -> Result<(), Error> {
     let mut cursor = String::new();
     loop {
-        let page = ids(&query(handler, BUYER_OFFERS, &[Bind::text(account_id), Bind::text(&cursor)]).await?)?;
+        let page = ids(&query(handler, BUYER_OFFERS, &[account.clone(), Bind::text(&cursor)]).await?)?;
         for id in &page {
             emit_offer_patch(handler, row, id, &format!("{prefix}:{id}")).await?;
         }
@@ -443,10 +443,10 @@ pub async fn emit_buyer_offer_patches(
 }
 
 /// `emitAccountMarketPatches` (`emitAccountReputationPatches`).
-pub async fn emit_account_market_patches(handler: &Handler<'_>, row: &Fact, account_id: &str) -> Result<(), Error> {
+pub async fn emit_account_market_patches(handler: &Handler<'_>, row: &Fact, account: &Bind) -> Result<(), Error> {
     let mut cursor = String::new();
     loop {
-        let page = ids(&query(handler, ACCOUNT_LISTINGS, &[Bind::text(account_id), Bind::text(&cursor)]).await?)?;
+        let page = ids(&query(handler, ACCOUNT_LISTINGS, &[account.clone(), Bind::text(&cursor)]).await?)?;
         for id in &page {
             emit_listing_patch(handler, row, id).await?;
         }
@@ -455,7 +455,7 @@ pub async fn emit_account_market_patches(handler: &Handler<'_>, row: &Fact, acco
             _ => break,
         }
     }
-    emit_buyer_offer_patches(handler, row, account_id, "offer").await
+    emit_buyer_offer_patches(handler, row, account, "offer").await
 }
 
 /// `emitSellerListingPatches`: the seller's active listings, in the order the
