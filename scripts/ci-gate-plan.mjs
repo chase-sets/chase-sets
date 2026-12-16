@@ -10,6 +10,7 @@ export const CI_GATE_SELECTIONS = Object.freeze(["REQUIRED", "NOT_REQUIRED", "UN
 export const CI_GATE_EXECUTABILITY = Object.freeze(["REPOSITORY_LOCAL", "HOSTED_ONLY"]);
 export const CI_GATE_CATEGORIES = Object.freeze([
   "always-required",
+  "merge-group-only",
   "scope-gated",
   "targeted-heavy",
   "full-battery-only",
@@ -35,7 +36,7 @@ const hostedOnlyReasons = Object.freeze({
 });
 
 export const CI_GATE_DEFINITIONS = Object.freeze([
-  gate("known-failure-guard", "Known Failure Guard", "always-required", "HOSTED_ONLY"),
+  gate("known-failure-guard", "Known Failure Guard", "merge-group-only", "HOSTED_ONLY"),
   gate("change-scope", "Change Scope", "always-required", "REPOSITORY_LOCAL"),
   // Both hosted static jobs share static_required, but the local runner only proves source checks.
   gate("static", "Static Source Checks", "scope-gated", "REPOSITORY_LOCAL", "localChecksRequired"),
@@ -199,7 +200,10 @@ function laneState(mode, labels, scope) {
   };
 }
 
-function standardSelection(definition, scope, lane) {
+function standardSelection(definition, scope, lane, mode) {
+  if (definition.category === "merge-group-only") {
+    return { selection: mode === "merge-group" ? "REQUIRED" : "NOT_REQUIRED", reason: mode };
+  }
   if (definition.category === "always-required" || definition.category === "aggregation") {
     return { selection: "REQUIRED", reason: "always" };
   }
@@ -266,7 +270,7 @@ export function createCiGatePlan({ mode, labels = [], provenance, scope, definit
             provenance: normalizedProvenance,
             scope,
           })
-        : standardSelection(definition, scope, lane);
+        : standardSelection(definition, scope, lane, mode);
     return {
       id: definition.id,
       name: definition.name,
@@ -349,6 +353,12 @@ export function validateCiGatePlan(plan) {
       throw new Error(`GATE_CATEGORY_MISMATCH: ${entry.id}`);
     }
     if (!CI_GATE_SELECTIONS.includes(entry.selection)) throw new Error(`UNKNOWN_GATE_SELECTION: ${entry.id}`);
+    if (
+      entry.category === "merge-group-only" &&
+      entry.selection !== (plan.mode === "merge-group" ? "REQUIRED" : "NOT_REQUIRED")
+    ) {
+      throw new Error(`GATE_MODE_MISMATCH: ${entry.id}`);
+    }
     if (!CI_GATE_EXECUTABILITY.includes(entry.executability) || entry.executability !== definition.executability) {
       throw new Error(`GATE_EXECUTABILITY_MISMATCH: ${entry.id}`);
     }

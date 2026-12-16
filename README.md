@@ -1,8 +1,8 @@
 # Chase Sets
 
-Chase Sets is a trading card and collectibles marketplace built for high-volume, low-value commerce. The platform is designed to make buying and selling fair, efficient, and transparent while protecting seller margins through predictable fees, efficient workflows, and scalable marketplace operations.
+Chase Sets is a marketplace and commerce automation platform for trading cards at every price point, collectibles and related gaming merchandise. Buyers compare exact products by total delivered cost. Sellers manage inventory, pricing, orders and fulfillment across channels.
 
-The codebase is a TypeScript monorepo organized around bounded contexts, event-sourced domain behavior, event-driven integration, and thin deployable composition roots.
+The web applications run on Corten. The migration from TypeScript to Rust and Corten extends to the APIs, workers, contracts and agent interfaces. See the [Corten applications](deployables/corten-pilot/README.md) for current coverage.
 
 ## License
 
@@ -22,13 +22,9 @@ exceptions remain unaffected. See [LICENSE](LICENSE) for the complete terms.
 
 ## Product Direction
 
-Chase Sets prioritizes:
-
-- Competitive product pricing and transparent marketplace economics.
-- Efficient buying workflows for collectors, players, bulk buyers, and resellers.
-- Sales workflows that support bulk inventory, low-friction fulfillment, repricing, and better low-value card margins.
-- A scalable catalog and listing model where downstream commerce references resolved products, not ambiguous labels.
-- Natural language that matches both internal implementation and external product surfaces.
+- Make high-volume, low-value orders economical and protect high-value transactions with accurate identity and evidence.
+- Model each kind of merchandise on its own terms, from graded cards and sealed boxes to apparel and supplies.
+- Let operators manage routine work through authorized agents using the same capabilities as the human interface.
 
 Start with [docs/PRODUCT.md](docs/PRODUCT.md) for the product brief and [docs/GLOSSARY.md](docs/GLOSSARY.md) for marketplace language.
 
@@ -39,7 +35,7 @@ Start with [docs/PRODUCT.md](docs/PRODUCT.md) for the product brief and [docs/GL
 - Vertical slices are preferred over layered sprawl.
 - Shared code stays tiny and explicit. Code used by one slice belongs in that slice.
 - Cross-context contracts belong in `contracts/`; provider and runtime implementations belong in `infrastructure/`.
-- Domain behavior favors clear event-sourced state transitions, functional patterns, composition, and single responsibility.
+- Business events are the authoritative history. Commands enforce invariants; queries use purpose-built, rebuildable projections.
 - The design system is the canonical source of truth for UI components and patterns. Application code should compose exported design-system components without custom overrides.
 
 Breaking changes are welcome when they reduce entropy and make the model clearer.

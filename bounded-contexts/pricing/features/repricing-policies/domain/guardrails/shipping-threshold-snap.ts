@@ -1,5 +1,6 @@
 import { centsToMoneyAmount } from "@chase-sets/primitives/money";
 import { z } from "zod";
+import { shippingBands } from "../../../market-trades/domain/net-shipping";
 import type { EconomicsForPricingGoal } from "../../../economics/domain/resolution";
 import { netProceedsInMillionths, readBackAtPrice, type GoalCurveViews } from "../goals/curve-math";
 import type { GuardrailDefinition, RepricingGuardrail } from "./registry";
@@ -12,6 +13,7 @@ const founderUsd = [500, 5_000, 25_000];
 const positive = z.number().int().positive();
 const settings = z.strictObject({
   enabled: z.boolean().optional(),
+  costSource: z.literal("orders").optional(),
   thresholdsCents: z.union([z.literal("founder-usd"), z.array(positive.min(2)).min(1).max(16).readonly()]),
   // Postage less buyer shipping after fees, starting with the lowest band.
   netCostCents: z.array(z.number().int().min(-1_000_000).max(1_000_000)).readonly(),
@@ -22,19 +24,26 @@ export type ShippingThresholdSettings = Readonly<z.infer<typeof settings>>;
 const bands = (parameters: ShippingThresholdSettings) =>
   parameters.thresholdsCents === "founder-usd" ? founderUsd : parameters.thresholdsCents;
 
+const basketSamples = z
+  .array(
+    z.strictObject({
+      unitCents: positive,
+      remainingCents: z.number().int().nonnegative(),
+      units: positive,
+    }),
+  )
+  .readonly();
 export const shippingBasketsSchema = z.strictObject({
   sellerAccountId: z.string().min(1),
   currencyCode: z.string().regex(/^[A-Z]{3}$/),
   version: z.string().min(1),
-  samples: z
-    .array(
-      z.strictObject({
-        unitCents: positive,
-        remainingCents: z.number().int().nonnegative(),
-        units: positive,
-      }),
-    )
-    .readonly(),
+  observations: z
+    .array(z.strictObject({ subtotal: positive, netCents: z.number().int() }))
+    .max(500)
+    .readonly()
+    .optional(),
+  samples: basketSamples,
+  observedSamples: basketSamples.optional(),
 });
 export type ShippingBaskets = Readonly<z.infer<typeof shippingBasketsSchema>>;
 export type ShippingEvidence = Readonly<{
@@ -72,6 +81,13 @@ export const shippingThresholdTraceSchema = z.strictObject({
 });
 export type ShippingThresholdTrace = Readonly<z.infer<typeof shippingThresholdTraceSchema>>;
 
+export function nearbyShippingSamples(source: ShippingBaskets["samples"], threshold: number) {
+  const minimum = Math.ceil(threshold / 2);
+  const maximum = threshold * 2;
+  const samples = source.filter(({ unitCents }) => unitCents >= minimum && unitCents <= maximum);
+  return { minimum, maximum, samples, sampleCount: samples.reduce((total, sample) => total + sample.units, 0) };
+}
+
 export const shippingThresholdSnap: GuardrailDefinition = {
   kind: "shipping-threshold-snap",
   version: 1,
@@ -88,7 +104,9 @@ export const shippingThresholdSnap: GuardrailDefinition = {
     const thresholds = bands(result.data);
     if (
       thresholds.some((value, i) => i > 0 && value <= thresholds[i - 1]!) ||
-      result.data.netCostCents.length !== thresholds.length + 1
+      (result.data.costSource === "orders"
+        ? thresholds.length !== 1 || result.data.netCostCents.length !== 0
+        : result.data.netCostCents.length !== thresholds.length + 1)
     )
       return { kind: "rejected", reason: "guardrail-parameter-out-of-bounds" };
     return { kind: "valid", parameters: result.data };
@@ -107,9 +125,8 @@ export const shippingThresholdSnap: GuardrailDefinition = {
       shipping.baskets.currencyCode === context.currencyCode
         ? shipping.baskets
         : null;
-    const samples =
-      baskets?.samples.filter(({ unitCents }) => unitCents * 2 >= threshold && unitCents <= threshold * 2) ?? [];
-    const sampleCount = samples.reduce((total, sample) => total + sample.units, 0);
+    const source = parameters.costSource === "orders" ? baskets?.observedSamples : baskets?.samples;
+    const { samples, sampleCount } = nearbyShippingSamples(source ?? [], threshold);
     const trace: ShippingThresholdTrace = {
       guardrailVersion: shippingThresholdSnap.version,
       curveVersion: shipping?.curveVersion ?? null,
@@ -124,6 +141,11 @@ export const shippingThresholdSnap: GuardrailDefinition = {
       reason: "insufficient-samples",
     };
     if (!baskets || sampleCount < parameters.minimumSamples) return { outcome: "comparison", trace };
+    const costs =
+      parameters.costSource === "orders"
+        ? shippingBands(baskets.observations ?? [], threshold).netCostCents
+        : parameters.netCostCents;
+    if (!costs) return { outcome: "comparison", trace };
     const economics = shipping?.economics;
     if (!economics || !shipping.economicsRevision || economics.currency.toUpperCase() !== context.currencyCode)
       return { outcome: "comparison", trace: { ...trace, reason: "economics-unavailable" } };
@@ -131,7 +153,7 @@ export const shippingThresholdSnap: GuardrailDefinition = {
     // Learn the marginal cost of adding one unit, not the cost of the whole
     // order. Other copies and other lines remain in the basket at both prices.
     const cost = (total: number) =>
-      total === 0 ? 0 : parameters.netCostCents[thresholds.filter((boundary) => total >= boundary).length]!;
+      total === 0 ? 0 : costs[thresholds.filter((boundary) => total >= boundary).length]!;
     const valueAt = (cents: bigint) => {
       const price = Number(cents) / 100;
       const forecast = shipping.curve && readBackAtPrice(shipping.curve, price).forecast;

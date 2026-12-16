@@ -300,7 +300,7 @@ export const contextManifest = {
       classification: "support",
       purpose:
         "Provide reusable request parsing and context-local API client assets shared by catalog-owned features and composition seams.",
-      expectedConsumers: ["dimensions", "scope-sync-batches"],
+      expectedConsumers: ["dimensions", "product-contents", "scope-sync-batches"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {

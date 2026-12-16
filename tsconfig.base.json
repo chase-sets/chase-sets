@@ -780,6 +780,9 @@
       "@chase-sets/platform-runtime/internal-auth": [
         "./infrastructure/platform-runtime/internal-auth.ts"
       ],
+      "@chase-sets/platform-runtime/link-intent-test-support": [
+        "./infrastructure/platform-runtime/link-intent-test-support.ts"
+      ],
       "@chase-sets/platform-runtime/link-intents": [
         "./infrastructure/platform-runtime/link-intents.ts"
       ],

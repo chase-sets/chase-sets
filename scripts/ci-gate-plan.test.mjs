@@ -81,6 +81,11 @@ function assertPreservedSelection(planner = createCiGatePlan) {
       const prior = priorCreateCiGatePlan(inputs);
       const candidate = planner(inputs);
       const expected = withPostBaseGates(structuredClone(prior), entry.scope);
+      const guard = expected.gates.find(({ id }) => id === "known-failure-guard");
+      expect(guard.selection).toBe("REQUIRED");
+      guard.category = "merge-group-only";
+      guard.selection = scenario.mode === "merge-group" ? "REQUIRED" : "NOT_REQUIRED";
+      guard.reason = scenario.mode;
       const staticGate = expected.gates.find(({ id }) => id === "static");
       expect(staticGate.name).toBe("Static Checks");
       staticGate.name = "Static Source Checks";
@@ -280,6 +285,7 @@ function baseSelection(id, inputs) {
 }
 
 function expectedReason(id, category, required, { mode, labels, scope, provenance }) {
+  if (category === "merge-group-only") return mode;
   if (category === "always-required" || category === "aggregation") return "always";
   if (category === "pr-complement") {
     if (mode === "merge-group") return "merge-group";
@@ -479,9 +485,18 @@ describe("shared E2E setup regression and enforcement", () => {
       const outputs = ciGatePlanOutputMap(createCiGatePlan({ mode, labels: [], provenance: "same-repository", scope }));
       const selected = changedFiles.includes(workflowPath) || changedFiles.includes(helperPath);
       expect(outputs.e2e_tests_required).toBe(String(selected));
-      for (const result of ["success", "failure", "skipped"]) {
+      for (const [id, result] of [
+        ["e2e-tests", "success"],
+        ["e2e-tests", "failure"],
+        ["e2e-tests", "skipped"],
+        ["known-failure-guard", "failure"],
+        ["known-failure-guard", "skipped"],
+        ["known-failure-guard", "cancelled"],
+      ]) {
         const run = gate.run.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression) => {
-          if (expression === "needs['e2e-tests'].result") return result;
+          if (expression === `needs['${id}'].result`) return result;
+          if (expression === "needs['known-failure-guard'].result")
+            return mode === "merge-group" ? "success" : "skipped";
           if (expression.endsWith(".result")) return "success";
           const key = expression.match(/^needs\['change-scope'\]\.outputs\.(\w+)$/)?.[1];
           if (key && key in outputs) return outputs[key];
@@ -496,11 +511,14 @@ describe("shared E2E setup regression and enforcement", () => {
           },
         });
         if (execution.error) throw execution.error;
+        const required = id === "e2e-tests" ? selected : mode === "merge-group";
         expect(execution.status, execution.stdout + execution.stderr).toBe(
-          result === "success" || (!selected && result === "skipped") ? 0 : 1,
+          result === "success" || (!required && result === "skipped") ? 0 : 1,
         );
-        if (selected && result !== "success")
-          expect(execution.stderr).toContain(`E2E Tests was required but finished with result '${result}'`);
+        if (required && result !== "success") {
+          const name = id === "e2e-tests" ? "E2E Tests" : "Known Failure Guard";
+          expect(execution.stderr).toContain(`${name} was required but finished with result '${result}'`);
+        }
       }
     },
   );
@@ -918,7 +936,7 @@ describe("shared CI gate plan", () => {
       expect(executedSuiteIds(JSON.parse(outputs.plan_json))).toEqual(["tcgplayer_connector_extension"]);
       expect(outputs.corten_marketplace_browser_required).toBe("true");
       expect(workflowCondition(headWorkflow, "e2e-tests")).toBe(
-        "needs['change-scope'].outputs.e2e_tests_required == 'true'",
+        "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'",
       );
       expect(workflowJob(headWorkflow, "e2e-tests").text).toContain(
         "suite_batch: ${{ fromJson(needs['change-scope'].outputs.e2e_suite_batches_json) }}",
@@ -986,8 +1004,43 @@ describe("shared CI gate plan", () => {
     });
   });
 
+  it("runs the guard only for merge groups and admits scope only after the expected result", () => {
+    const { jobs } = parseYaml(headWorkflow);
+    const guard = jobs["known-failure-guard"];
+    const scope = jobs["change-scope"];
+    const evaluate = guard.steps.find(({ run }) => run?.includes("--command guard"));
+    expect(evaluate.run).toContain("--lane merge-group");
+    expect(evaluate.if).toBeUndefined();
+    expect(scope.needs).toBe("known-failure-guard");
+    const changed = classifyChanges({ changedFiles: ["README.md"] });
+    for (const scenario of scenarios) {
+      const merge = scenario.mode === "merge-group";
+      const github = { event_name: merge ? "merge_group" : "pull_request" };
+      const outputs = ciGatePlanOutputMap(createCiGatePlan({ ...scenario, scope: changed }));
+      expect(outputs.known_failure_guard_required).toBe(String(merge));
+      expect(runInNewContext(guard.if, { github })).toBe(merge);
+      for (const result of ["success", "skipped", "failure", "cancelled"]) {
+        const needs = { "known-failure-guard": { result } };
+        const expected = result === (merge ? "success" : "skipped");
+        expect(runInNewContext(scope.if, { github, needs, cancelled: () => false })).toBe(expected);
+        expect(runInNewContext(scope.if, { github, needs, cancelled: () => true })).toBe(false);
+      }
+    }
+  });
+
+  it("does not inherit an implicit success check from the skipped PR guard", () => {
+    const { jobs } = parseYaml(headWorkflow);
+    const consumers = Object.entries(jobs).filter(([, job]) => job.needs === "change-scope");
+    expect(consumers.map(([id]) => id)).toContain("typecheck");
+    for (const [id, job] of consumers) {
+      expect(job.if, id).toContain("!cancelled()");
+      expect(job.if, id).toContain("needs['change-scope'].result == 'success'");
+    }
+  });
+
   it("matches the base workflow over the full parity corpus", () => {
     const baseCategories = derivedCategories(baseWorkflow);
+    baseCategories.set("known-failure-guard", "merge-group-only");
     const deltas = [];
     for (const testCase of corpus) {
       const scope = classifyChanges({ changedFiles: testCase.changedFiles });
@@ -1001,7 +1054,11 @@ describe("shared CI gate plan", () => {
           };
           const category = gate.id in scopeOnly ? "scope-gated" : baseCategories.get(gate.id);
           const required =
-            gate.id in scopeOnly ? scope[scopeOnly[gate.id]] : baseSelection(gate.id, { ...scenario, scope });
+            category === "merge-group-only"
+              ? scenario.mode === "merge-group"
+              : gate.id in scopeOnly
+                ? scope[scopeOnly[gate.id]]
+                : baseSelection(gate.id, { ...scenario, scope });
           const expected = required ? "REQUIRED" : "NOT_REQUIRED";
           const reason = expectedReason(gate.id, category, required, { ...scenario, scope });
           if (gate.selection !== expected || gate.reason !== reason) {
@@ -1022,7 +1079,9 @@ describe("shared CI gate plan", () => {
     expect(baseWorkflow).not.toBe(headWorkflow);
     expect(baseWorkflow).toContain("require_heavy_job()");
     expect(baseWorkflow).toContain("preview_required=");
-    expect(new Set(derivedCategories(baseWorkflow).values())).toEqual(new Set(CI_GATE_CATEGORIES));
+    expect(new Set(derivedCategories(baseWorkflow).values())).toEqual(
+      new Set(CI_GATE_CATEGORIES.filter((category) => category !== "merge-group-only")),
+    );
     const scope = classifyChanges({ changedFiles: ["README.md"] });
     expect(
       baseSelection("static", { mode: "pull-request", labels: [], provenance: "same-repository", scope }),
@@ -1034,7 +1093,9 @@ describe("shared CI gate plan", () => {
     const categories = derivedCategories(baseWorkflow);
     const universe = [...needs, "pr-required"];
     expect([...categories.keys()]).toEqual(universe);
-    expect(new Set(categories.values())).toEqual(new Set(CI_GATE_CATEGORIES));
+    expect(new Set(categories.values())).toEqual(
+      new Set(CI_GATE_CATEGORIES.filter((category) => category !== "merge-group-only")),
+    );
     expect(categories.get("db-tests")).toBe("scope-gated");
     expect(categories.get("terraform-observability-plan")).toBe("scope-gated");
     expect(categories.get("e2e-tests")).toBe("targeted-heavy");
@@ -1186,7 +1247,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "catalog-uat-synthetic").text;
     expect(job).toContain("    name: Catalog UAT Synthetic Tests\n");
     expect(workflowCondition(headWorkflow, "catalog-uat-synthetic")).toBe(
-      "needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     expect(job).not.toMatch(/CATALOG_STAGING_PROVIDER_UAT:/);
@@ -1257,7 +1318,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "corten-marketplace-browser").text;
     expect(job).toContain("    name: Corten Marketplace Browser Tests\n");
     expect(workflowCondition(headWorkflow, "corten-marketplace-browser")).toBe(
-      "needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     // Playwright has no Chromium build for a newer Ubuntu, and the installer refuses its fallback.
@@ -1337,7 +1398,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "corten-admin-browser").text;
     expect(job).toContain("    name: Corten Admin Browser Tests (${{ matrix.shard }}/3)\n");
     expect(workflowCondition(headWorkflow, "corten-admin-browser")).toBe(
-      "needs['change-scope'].outputs.corten_admin_browser_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     expect(job).toContain("    runs-on: ubuntu-24.04\n");
@@ -1406,7 +1467,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "corten-public-browser").text;
     expect(job).toContain("    name: Corten Public Browser Tests\n");
     expect(workflowCondition(headWorkflow, "corten-public-browser")).toBe(
-      "needs['change-scope'].outputs.corten_public_browser_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_public_browser_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     expect(job).toContain("    runs-on: ubuntu-24.04\n");
@@ -1475,7 +1536,7 @@ describe("shared CI gate plan", () => {
     const job = workflowJob(headWorkflow, "corten-pilot-check").text;
     expect(job).toContain("    name: Corten Pilot Check\n");
     expect(workflowCondition(headWorkflow, "corten-pilot-check")).toBe(
-      "needs['change-scope'].outputs.corten_pilot_check_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_pilot_check_required == 'true'",
     );
     expect(job).not.toMatch(/secrets\./);
     expect(job).toContain("    runs-on: ubuntu-24.04\n");
@@ -1706,6 +1767,7 @@ describe("shared CI gate plan", () => {
     expect(() => validateCiGatePlan(unknown)).toThrow("UNKNOWN_OR_MISSING_GATE_IDS");
     for (const [field, token, message] of [
       ["selection", "INDETERMINATE", "UNKNOWN_GATE_SELECTION"],
+      ["selection", "NOT_REQUIRED", "GATE_MODE_MISMATCH"],
       ["executability", "MAYBE_LOCAL", "GATE_EXECUTABILITY_MISMATCH"],
       ["category", "misc", "GATE_CATEGORY_MISMATCH"],
     ]) {

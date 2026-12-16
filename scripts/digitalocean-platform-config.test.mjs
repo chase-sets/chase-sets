@@ -4904,16 +4904,16 @@ describe("DigitalOcean platform configuration", () => {
     }
 
     expect(workflowJobCondition(platformPrWorkflow, "db-tests")).toBe(
-      "needs['change-scope'].outputs.db_tests_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'",
     );
     expect(dbProfileJob).not.toContain("needs['change-scope'].outputs.full_battery_required == 'true'");
     expect(dbProfileJob).not.toContain("needs['change-scope'].outputs.integration_risk_required == 'true'");
     expect(workflowJobCondition(platformPrWorkflow, "e2e-tests")).toBe(
-      "needs['change-scope'].outputs.e2e_tests_required == 'true'",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'",
     );
 
     expect(terraformObservabilityJob).toContain(
-      "if: needs['change-scope'].outputs.terraform_observability_plan_required == 'true'",
+      "if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_observability_plan_required == 'true'",
     );
     expect(terraformObservabilityJob).not.toContain("needs['change-scope'].outputs.full_battery_required == 'true'");
     expect(terraformObservabilityJob).toContain("Terraform plan shared observability");
@@ -4951,14 +4951,20 @@ describe("DigitalOcean platform configuration", () => {
     const dbCondition = workflowJobCondition(platformPrWorkflow, "db-tests");
     const e2eCondition = workflowJobCondition(platformPrWorkflow, "e2e-tests");
     const overlapValues = {
+      "needs['change-scope'].result": "success",
+      "cancelled()": false,
       "needs['change-scope'].outputs.db_tests_required": "true",
       "needs['change-scope'].outputs.e2e_tests_required": "false",
     };
 
     expect(evaluateWorkflowBooleanExpression(dbCondition, overlapValues)).toBe(true);
     expect(evaluateWorkflowBooleanExpression(e2eCondition, overlapValues)).toBe(false);
-    expect(dbCondition).toBe("needs['change-scope'].outputs.db_tests_required == 'true'");
-    expect(e2eCondition).toBe("needs['change-scope'].outputs.e2e_tests_required == 'true'");
+    expect(dbCondition).toBe(
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'",
+    );
+    expect(e2eCondition).toBe(
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'",
+    );
 
     const dbProfileJob = workflowJob(platformPrWorkflow, "db-tests");
     expect(dbProfileJob).toContain("timeout-minutes: ${{ matrix.db-workspace-group == 'api' && 30 || 45 }}");
@@ -4994,21 +5000,26 @@ describe("DigitalOcean platform configuration", () => {
     );
   });
 
-  it("splits the full-scope unit tests into two fail-closed duration shards", () => {
+  it("runs a single workspace on one unit shard and keeps two shards for multiple workspaces or a full sweep", () => {
     const job = parse(platformPrWorkflow).jobs["unit-tests"];
-    expect(job.name).toBe("Unit Tests (${{ matrix.shard }}/2)");
+    expect(job.name).toBe("Unit Tests (${{ matrix.shard }})");
     expect(job.strategy).toEqual({
       "fail-fast": false,
-      matrix: { shard: [1, 2] },
+      matrix: {
+        shard:
+          "${{ fromJSON(needs['change-scope'].outputs.affected_workspaces != '' && !contains(needs['change-scope'].outputs.affected_workspaces, ',') && '[\"1/1\"]' || '[\"1/2\",\"2/2\"]') }}",
+      },
     });
     expect(job["timeout-minutes"]).toBe(20);
-    expect(job.if).toBe("needs['change-scope'].outputs.unit_tests_required == 'true'");
+    expect(job.if).toBe(
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.unit_tests_required == 'true'",
+    );
     const execution = job.steps.find((step) => step.name === "Run non-DB tests");
     expect(execution.run).toContain(
-      "node ./scripts/run-workspaces.mjs test --exclude-test-profile=db --concurrency=4 --workspace-list=\"${{ needs['change-scope'].outputs.affected_workspaces }}\" --shard=${{ matrix.shard }}/2",
+      "node ./scripts/run-workspaces.mjs test --exclude-test-profile=db --concurrency=4 --workspace-list=\"${{ needs['change-scope'].outputs.affected_workspaces }}\" --shard=${{ matrix.shard }}",
     );
     expect(execution.run).toContain(
-      "node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --exclusive-workspace-list=@chase-sets/catalog --workspace-list=\"${{ needs['change-scope'].outputs.affected_workspaces }}\" --shard=${{ matrix.shard }}/2",
+      "node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --exclusive-workspace-list=@chase-sets/catalog --workspace-list=\"${{ needs['change-scope'].outputs.affected_workspaces }}\" --shard=${{ matrix.shard }}",
     );
     expect(execution.run).toContain("--concurrency=4");
 

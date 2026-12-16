@@ -599,7 +599,9 @@ describe("canonical proof sets:", () => {
 
     const source = workflow.jobs["static-source"];
     expect(source.needs).toBe("change-scope");
-    expect(source.if).toBe("needs['change-scope'].outputs.static_required == 'true'");
+    expect(source.if).toBe(
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.static_required == 'true'",
+    );
     const installIndex = source.steps.findIndex(
       (step) => step.uses === "./.github/actions/setup-pnpm-workspace" && step.with?.install === true,
     );
@@ -683,7 +685,9 @@ describe("canonical proof sets:", () => {
     const job = workflow.jobs["canonical-proof-sets"];
     expect(job.name).toBe("Canonical Proof Sets");
     expect(job.needs).toBe("change-scope");
-    expect(job.if).toBe("needs['change-scope'].outputs.required_proof_paths_json != '[]'");
+    expect(job.if).toBe(
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.required_proof_paths_json != '[]'",
+    );
     expect(job.steps[0].with.ref).toBe("${{ github.sha }}");
     const run = job.steps.find((step) => step.run);
     expect(run.run).toBe("node ./scripts/lib/context-proof-sets.mjs run");
