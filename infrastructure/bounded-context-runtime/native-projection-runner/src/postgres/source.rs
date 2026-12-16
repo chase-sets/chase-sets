@@ -6,13 +6,15 @@ use serde_json::Value;
 use tokio_postgres::{Row, types::ToSql};
 
 /// The incumbent event store's `readStream`: one stream from a version, in order.
-pub(crate) const STREAM: &str = "SELECT event_id, stream_id, stream_version, global_position, event_type, payload, metadata, recorded_at FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2::bigint ORDER BY stream_version ASC LIMIT $3::bigint";
+pub(crate) const STREAM: &str = "SELECT event_id, stream_id, stream_version, global_position, event_type, payload, metadata, occurred_at, recorded_at, trace_id FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2::bigint ORDER BY stream_version ASC LIMIT $3::bigint";
 
 /// One stored row as the incumbent's `mapDbEventRow` accepts it: its read
 /// throws, failing the whole page or stream read, unless the payload is a JSON
 /// object and the metadata an object or null (read as `{}`).
 fn fact(r: &Row) -> Option<Fact> {
     let at = r.try_get::<_, DateTime<Utc>>("recorded_at").ok()?;
+    let occurred = r.try_get::<_, DateTime<Utc>>("occurred_at").ok()?;
+    let trace: Option<String> = r.try_get("trace_id").ok()?;
     let payload: Value = r.try_get("payload").ok()?;
     let metadata: Value = r.try_get("metadata").ok()?;
     if !readable(&payload, &metadata) {
@@ -26,6 +28,8 @@ fn fact(r: &Row) -> Option<Fact> {
         kind: r.try_get("event_type").ok()?,
         payload,
         recorded_at: at.to_rfc3339_opts(SecondsFormat::Millis, true),
+        occurred_at: occurred.to_rfc3339_opts(SecondsFormat::Millis, true),
+        trace_id: trace.filter(|t| !t.is_empty()),
     })
 }
 

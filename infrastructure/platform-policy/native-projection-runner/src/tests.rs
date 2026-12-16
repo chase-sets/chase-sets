@@ -148,6 +148,8 @@ fn fact(kind: &str, payload: Value) -> Fact {
         kind: kind.into(),
         payload,
         recorded_at: "2026-01-02T03:04:05.006Z".into(),
+        occurred_at: "2026-01-02T03:04:05.006Z".into(),
+        trace_id: None,
     }
 }
 
