@@ -478,6 +478,11 @@ function ygoprodeckCardNormalizedObservation(): YgoprodeckNormalizedObservation 
         "hash-material",
         "merge-identity",
       ]),
+      // A Yu-Gi-Oh! print code (for example GLAS-EN001) is the printed card number within its set.
+      cardNumber: ygoprodeckPathExpression("selectedPrint.set_code", "catalog-truth", [
+        "normalized-observation",
+        "merge-identity",
+      ]),
       rarity: ygoprodeckOptionalPathExpression("selectedPrint.set_rarity", "catalog-truth", [
         "normalized-observation",
         "hash-material",
@@ -502,6 +507,10 @@ function ygoprodeckCardNormalizedObservation(): YgoprodeckNormalizedObservation 
           printedProductName: ygoprodeckPathExpression("card.name", "catalog-merge-evidence", ["merge-identity"]),
           setName: ygoprodeckPathExpression("selectedPrint.set_name", "catalog-merge-evidence", ["merge-identity"]),
           setCode: ygoprodeckPathExpression("selectedPrint.set_code", "catalog-merge-evidence", ["merge-identity"]),
+          // Without a collector number every card in a set shares one merge identity and one candidate.
+          collectorNumber: ygoprodeckPathExpression("selectedPrint.set_code", "catalog-merge-evidence", [
+            "merge-identity",
+          ]),
           languageCode: ygoprodeckConstantExpression("en", "catalog-merge-evidence", ["merge-identity"]),
           productForm: ygoprodeckConstantExpression("yugioh-card-print", "catalog-merge-evidence", ["merge-identity"]),
         },
