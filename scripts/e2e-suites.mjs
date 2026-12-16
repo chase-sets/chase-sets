@@ -48,12 +48,10 @@ export const e2eSuites = Object.freeze([
     grep: "@tcgplayer-connector-extension-authority",
     command: ["--filter", "@chase-sets/app-tcgplayer-connector-extension", "run", "test:chromium"],
     requiresDisplay: true,
-    // Measured suite phase, not whole job: solo runs 39190003901 and 39197730983
-    // reported 194 passed in 16.6m and 16.7m. Their whole jobs, with checkout,
-    // install and evidence steps, took 17.38m and 17.77m, about 7m inside the
-    // 25m job limit. Paired with marketplace_account (8.0m) it exceeded that
-    // limit in runs 39233257411 and 39236645773, so it always runs alone.
-    estimatedDurationSeconds: 1002,
+    // The single job hit 25 minutes. Keep one logical selection for the hermetic
+    // Chromium gate, but give each single-worker Playwright project its own runner.
+    browserProjects: ["authority", "restart_probe"],
+    estimatedDurationSeconds: 641 + 548,
     unpaired: true,
   },
   {
@@ -70,6 +68,16 @@ export const e2eSuites = Object.freeze([
 
 const suiteOrder = new Map(e2eSuites.map((suite, index) => [suite.id, index]));
 const suitesById = new Map(e2eSuites.map((suite) => [suite.id, suite]));
+const projectBatches = new Map();
+for (const suite of e2eSuites) {
+  if (!suite.browserProjects) continue;
+  const batches = suite.browserProjects.map((project) => {
+    const id = `${suite.id}_${project}`;
+    suitesById.set(id, { ...suite, id, command: [...suite.command, `--project=${project}`] });
+    return id;
+  });
+  projectBatches.set(suite.id, batches);
+}
 const allMarketplaceSuiteIds = Object.freeze([marketplaceBrowser]);
 const allBrowserSuiteIds = Object.freeze([adminBrowser, marketplaceBrowser]);
 const defaultSuiteBatchSize = 2;
@@ -512,6 +520,11 @@ export function batchE2eSuiteIds(suiteIds, batchSize = defaultSuiteBatchSize) {
 
 export function e2eSuiteById(suiteId) {
   return suitesById.get(suiteId);
+}
+
+// Only browser dispatch expands an unpaired suite into one batch per Playwright project.
+export function batchBrowserE2eSuiteIds(suiteIds) {
+  return batchE2eSuiteIds(suiteIds).flatMap((batch) => projectBatches.get(batch) ?? [batch]);
 }
 
 export function estimatedE2eSuiteDurationSeconds(suiteId) {

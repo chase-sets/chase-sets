@@ -51,6 +51,13 @@ const scopedCases = selectionFixture.cases.map((entry) => ({
   scope: classifyChanges({ changedFiles: entry.changedFiles, workspaces }),
 }));
 
+const connectorBatches = ["tcgplayer_connector_extension_authority", "tcgplayer_connector_extension_restart_probe"];
+
+// Browser dispatch runs each connector extension Playwright project in its own batch.
+function expectedBrowserBatches(batches) {
+  return batches.flatMap((batch) => (batch === "tcgplayer_connector_extension" ? connectorBatches : [batch]));
+}
+
 function executedSuiteIds(plan, outputMap = ciGatePlanOutputMap) {
   const gate = plan.gates.find(({ id }) => id === "e2e-tests");
   return outputMap(plan).e2e_tests_required === "true"
@@ -91,11 +98,16 @@ function assertPreservedSelection(planner = createCiGatePlan) {
       staticGate.name = "Static Source Checks";
       const e2e = expected.gates.find(({ id }) => id === "e2e-tests");
       expect(e2e.e2eBatches).toEqual(entry.batches);
+      e2e.e2eBatches = expectedBrowserBatches(entry.batches);
       e2e.category = "scope-gated";
       e2e.selection = entry.suiteIds.length > 0 ? "REQUIRED" : "NOT_REQUIRED";
       e2e.reason = entry.suiteIds.length > 0 ? "scope" : "not-affected";
       expect(candidate, `${JSON.stringify(entry.changedFiles)} ${JSON.stringify(scenario)}`).toEqual(expected);
-      expect(executedSuiteIds(candidate)).toEqual(entry.batches.flatMap((batch) => batch.split(",")).sort());
+      expect(executedSuiteIds(candidate)).toEqual(
+        expectedBrowserBatches(entry.batches)
+          .flatMap((batch) => batch.split(","))
+          .sort(),
+      );
     }
   }
 }
@@ -668,11 +680,10 @@ describe("shared CI gate plan", () => {
       workspaces,
     });
     // The account and seller coverage moved to the Corten Marketplace Browser Tests job with marketplace-web's
-    // retirement, so the extension runs alone in the E2E matrix.
-    const batches = ["tcgplayer_connector_extension"];
+    // retirement, so only the two extension projects run in the E2E matrix.
     expect(scope.e2eSuiteIds).toEqual(["tcgplayer_connector_extension"]);
     expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
-    expect(JSON.parse(toOutputMap(scope).e2e_suite_batches_json)).toEqual(batches);
+    expect(JSON.parse(toOutputMap(scope).e2e_suite_batches_json)).toEqual(connectorBatches);
     for (const scenario of scenarios) {
       const plan = createCiGatePlan({ ...scenario, scope });
       expect(
@@ -681,10 +692,10 @@ describe("shared CI gate plan", () => {
       ).toMatchObject({
         selection: "REQUIRED",
         reason: "scope",
-        e2eBatches: batches,
+        e2eBatches: connectorBatches,
       });
       expect(ciGatePlanOutputMap(plan).e2e_tests_required).toBe("true");
-      expect(executedSuiteIds(plan)).toEqual(["tcgplayer_connector_extension"]);
+      expect(executedSuiteIds(plan)).toEqual(connectorBatches);
       expect(plan.gates.find(({ id }) => id === "corten-marketplace-browser").selection).toBe("REQUIRED");
     }
   });
@@ -815,9 +826,8 @@ describe("shared CI gate plan", () => {
           const group = createCiGatePlan({ mode: "merge-group", scope });
           const priorGroup = priorCreateCiGatePlan({ mode: "merge-group", scope });
           expect(executedSuiteIds(group)).toEqual(
-            priorGroup.gates
-              .find((gate) => gate.id === "e2e-tests")
-              .e2eBatches.flatMap((batch) => batch.split(","))
+            expectedBrowserBatches(priorGroup.gates.find((gate) => gate.id === "e2e-tests").e2eBatches)
+              .flatMap((batch) => batch.split(","))
               .sort(),
           );
           expect(group.gates.find(({ id }) => id === "e2e-tests").e2eBatches).toEqual(batches);
@@ -1066,7 +1076,9 @@ describe("shared CI gate plan", () => {
           }
           expect(gate.category).toBe(category);
           expect(gate.affectedWorkspaces).toEqual(scope.affectedWorkspaces);
-          expect(gate.e2eBatches).toEqual(gate.id === "e2e-tests" ? batchE2eSuiteIds(scope.e2eSuiteIds) : []);
+          expect(gate.e2eBatches).toEqual(
+            gate.id === "e2e-tests" ? expectedBrowserBatches(batchE2eSuiteIds(scope.e2eSuiteIds)) : [],
+          );
         }
       }
     }

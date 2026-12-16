@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import * as channelsClient from "../bounded-contexts/channels/client.ts";
@@ -125,6 +125,40 @@ describe("unpaired connector extension batching", () => {
     expect(batches.filter((batch) => batch.split(",").includes(extension))).toEqual([extension]);
     expect(suitesIn(batches).sort()).toEqual([...roster].sort());
     expect(batchE2eSuiteIds(roster, batchSize)).toEqual(batches);
+  });
+
+  it("dispatches each connector project alone, once, even beside other suites", () => {
+    const legs = [`${extension}_authority`, `${extension}_restart_probe`];
+    expect(suiteRegistry.batchBrowserE2eSuiteIds([extension, extension])).toEqual(legs);
+    expect(suiteRegistry.batchBrowserE2eSuiteIds([extension, "platform_mcp_sdk"])).toEqual(["platform_mcp_sdk", ...legs]);
+  });
+
+  it("partitions the former Chromium selection by whole spec without dropping or repeating serial groups", async () => {
+    vi.doMock("./lib/heavy-slot.mjs", () => ({ acquireHeavySlot: vi.fn() }));
+    try {
+      const { default: config } = await import("../deployables/tcgplayer-connector-extension/playwright.config.ts");
+      expect(config).toMatchObject({ testDir: ".", fullyParallel: false, workers: 1, retries: 0 });
+      const root = "deployables/tcgplayer-connector-extension/";
+      const files = [...walkFiles(root + "e2e"), ...walkFiles(root + "__tests__")].map((file) =>
+        file.slice(root.length),
+      );
+      const restart = "__tests__/extension-restart-probe-chromium.spec.ts";
+      const original = files.filter((file) => posix.matchesGlob(file, "e2e/**/*.spec.ts") || file === restart);
+      const [suite] = parseSuiteArgs([extension]);
+      const legs = suiteRegistry.batchBrowserE2eSuiteIds([extension]).map((batch) => {
+        const [leg] = parseSuiteArgs([batch]);
+        expect(leg.requiresDisplay).toBe(true);
+        const project = config.projects.find(({ name }) => leg.command.at(-1) === `--project=${name}`);
+        expect(leg.command).toEqual([...suite.command, `--project=${project.name}`]);
+        return files.filter((file) => posix.matchesGlob(file, project.testMatch));
+      });
+      expect(legs[0].length).toBeGreaterThan(0);
+      expect(legs[1]).toEqual([restart]);
+      expect(legs.flat().sort()).toEqual(original.sort());
+      expect(new Set(legs.flat()).size).toBe(legs.flat().length);
+    } finally {
+      vi.doUnmock("./lib/heavy-slot.mjs");
+    }
   });
 
   it("matches the pinned planner for small and near-complete selections and appends the extension alone", async () => {

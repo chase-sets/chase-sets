@@ -8,13 +8,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { ReferenceRecordId, ReferenceTypeId } from "../../../ids";
 import { createReferenceDataRuntime, type ReferenceDataServices } from "../../reference-data/api/runtime";
-import { pokemonExpansionReferenceRecordSeeds } from "../../reference-data/api/seed";
+import { lorcanaReferenceRecordSeeds, pokemonExpansionReferenceRecordSeeds } from "../../reference-data/api/seed";
 import type { ReferenceRecordCommand, ReferenceTypeCommand } from "../../reference-data/domain/domain";
-import type { SourceObservationPokemonCardNormalized } from "../domain/domain";
+import type {
+  SourceObservationLorcanaCardPrintNormalized,
+  SourceObservationPokemonCardNormalized,
+} from "../domain/domain";
 import enSets from "./__fixtures__/tcgdex/en-sets.json";
 import jaSets from "./__fixtures__/tcgdex/ja-sets.json";
 import {
   lorcanajsonLorcanaCardReferenceProviderProfile,
+  lorcastLorcanaCardReferenceProviderProfile,
   scrydexLorcanaCardPrintProviderProfile,
   tcgdexPokemonTcgProviderProfile,
   type CatalogProviderIntegrationProfile,
@@ -27,6 +31,7 @@ import {
   tcgdexSetObservation,
 } from "./seeding/runtime-test-harness";
 import {
+  PromotionReferenceProviderAttributeAmbiguityError,
   resolvePromotionReferenceHierarchy,
   resolvePromotionReferenceHierarchyReadOnly,
 } from "./source-observation-promotion-reference-hierarchy";
@@ -729,11 +734,15 @@ const surgingSparks = pokemonExpansionReferenceRecordSeeds.find((def) => def.key
 const provisionedSurgingSparksDuplicateId = "ref_tcgdex_expansion_sv08" as ReferenceRecordId;
 
 /**
- * The seeded Pokemon expansions behind the real Reference Data command handlers,
- * with a projection that follows each command the way the read model does, so
- * the discovery queries see each record's projected lifecycle status.
+ * Seeded Reference Records (the Pokemon expansions by default) behind the real
+ * Reference Data command handlers, with a projection that follows each command
+ * the way the read model does, so the discovery queries see each record's
+ * projected lifecycle status.
  */
-function seededExpansionHarness() {
+function seededExpansionHarness(
+  seeds = pokemonExpansionReferenceRecordSeeds,
+  profile: CatalogProviderIntegrationProfile = tcgdexPokemonTcgProviderProfile,
+) {
   const { eventStore } = createInMemoryEventStore();
   const projected = new Map<string, ProjectedReferenceRecord & { status: string }>();
   const deps = {
@@ -794,9 +803,9 @@ function seededExpansionHarness() {
     recordCommand,
     text,
     types,
-    seededHistories: () => Promise.all(pokemonExpansionReferenceRecordSeeds.map((def) => types(def.referenceRecordId))),
+    seededHistories: () => Promise.all(seeds.map((def) => types(def.referenceRecordId))),
     seedExpansions: async () => {
-      for (const def of pokemonExpansionReferenceRecordSeeds) {
+      for (const def of seeds) {
         await recordCommand(def.referenceRecordId, {
           type: "CreateReferenceRecord",
           referenceRecordId: def.referenceRecordId,
@@ -810,21 +819,23 @@ function seededExpansionHarness() {
         await recordCommand(def.referenceRecordId, { type: "PublishReferenceRecord" });
       }
     },
-    provision: async (normalized: SourceObservationPokemonCardNormalized) =>
+    provision: async (
+      normalized: SourceObservationPokemonCardNormalized | SourceObservationLorcanaCardPrintNormalized,
+    ) =>
       (
         await resolvePromotionReferenceHierarchy({
           deps,
           referenceData,
-          profile: tcgdexPokemonTcgProviderProfile,
+          profile,
           normalized,
           context,
         })
       ).targetReferenceRecordId,
-    preview: async (normalized: SourceObservationPokemonCardNormalized) =>
+    preview: async (normalized: SourceObservationPokemonCardNormalized | SourceObservationLorcanaCardPrintNormalized) =>
       (
         await resolvePromotionReferenceHierarchyReadOnly({
           deps,
-          profile: tcgdexPokemonTcgProviderProfile,
+          profile,
           normalized,
         })
       ).targetReferenceRecordId,
@@ -914,6 +925,112 @@ describe("TCGdex English and Japanese set ids against the seeded Pokemon expansi
   });
 });
 
+describe("LorcanaJSON and Lorcast sets resolve to the seeded Lorcana sets (#12666)", () => {
+  const seededSet = (key: string) => lorcanaReferenceRecordSeeds.find((def) => def.key === key)!.referenceRecordId;
+  const sets = [
+    { setCode: "1", setName: "The First Chapter", seeded: seededSet("the-first-chapter"), suffix: "1" },
+    { setCode: "D23", setName: "D23", seeded: seededSet("d23-collection"), suffix: "d23" },
+  ] as const;
+  const providers = [
+    { profile: lorcanajsonLorcanaCardReferenceProviderProfile, prefix: "ref_lorcanajson_lorcana_set" },
+    { profile: lorcastLorcanaCardReferenceProviderProfile, prefix: "ref_lorcast_lorcana_set" },
+  ] as const;
+  const observation = (set: (typeof sets)[number]) =>
+    lorcanaCardPrintObservation({
+      setId: set.setCode,
+      setCode: set.setCode,
+      setName: set.setName,
+      expansionName: set.setName,
+    });
+
+  it("reuses The First Chapter and D23 Collection instead of provisioning a provider set beside them", async () => {
+    for (const { profile, prefix } of providers) {
+      const h = seededExpansionHarness(lorcanaReferenceRecordSeeds, profile);
+      await h.seedExpansions();
+      const seededHistories = await h.seededHistories();
+
+      for (const set of sets) {
+        const providerSetId = `${prefix}_${set.suffix}` as ReferenceRecordId;
+        expect(await h.preview(observation(set))).toBe(set.seeded);
+        expect(await h.provision(observation(set))).toBe(set.seeded);
+        expect(await h.types(providerSetId)).toEqual([]);
+      }
+      expect(await h.seededHistories()).toEqual(seededHistories);
+    }
+  });
+
+  it("keeps reusing a LorcanaJSON set an environment already provisioned beside the seed", async () => {
+    const h = seededExpansionHarness(lorcanaReferenceRecordSeeds, lorcanajsonLorcanaCardReferenceProviderProfile);
+    await h.seedExpansions();
+    const provisionedId = "ref_lorcanajson_lorcana_set_1" as ReferenceRecordId;
+    await h.recordCommand(provisionedId, {
+      type: "CreateReferenceRecord",
+      referenceRecordId: provisionedId,
+      typeKey: "set",
+      key: "1",
+      name: h.text("The First Chapter"),
+      description: h.text("The First Chapter Disney Lorcana set."),
+      attributes: { "lorcanajson-set-code": "1", "lorcanajson-set-name": "The First Chapter" },
+    });
+    await h.recordCommand(provisionedId, { type: "PublishReferenceRecord" });
+    const provisionedHistory = await h.types(provisionedId);
+    const seededHistories = await h.seededHistories();
+
+    expect(await h.preview(observation(sets[0]))).toBe(provisionedId);
+    expect(await h.provision(observation(sets[0]))).toBe(provisionedId);
+    expect(await h.types(provisionedId)).toEqual(provisionedHistory);
+    expect(await h.seededHistories()).toEqual(seededHistories);
+  });
+
+  it("refuses a provider code two active sets carry instead of taking the first by ID", async () => {
+    const h = seededExpansionHarness(lorcanaReferenceRecordSeeds, lorcanajsonLorcanaCardReferenceProviderProfile);
+    await h.seedExpansions();
+    // Control: one active set carries code 1, so the seeded The First Chapter resolves.
+    expect(await h.provision(observation(sets[0]))).toBe(sets[0].seeded);
+
+    const unrelatedId = "ref_aaa_promo" as ReferenceRecordId;
+    await h.recordCommand(unrelatedId, {
+      type: "CreateReferenceRecord",
+      referenceRecordId: unrelatedId,
+      typeKey: "set",
+      key: "unrelated-promo",
+      name: h.text("Unrelated promo"),
+      description: h.text("Unrelated promo set."),
+      attributes: { "lorcanajson-set-code": "1", "lorcanajson-set-name": "Unrelated promo" },
+    });
+    await h.recordCommand(unrelatedId, { type: "PublishReferenceRecord" });
+    const histories = await Promise.all([unrelatedId, sets[0].seeded].map((id) => h.types(id)));
+
+    for (const resolve of [h.preview, h.provision]) {
+      const refusal = await resolve(observation(sets[0])).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(PromotionReferenceProviderAttributeAmbiguityError);
+      expect(refusal).toMatchObject({
+        code: "promotion-reference-provider-attribute-ambiguous",
+        attributeKey: "lorcanajson-set-code",
+        attributeValue: "1",
+      });
+      expect([...(refusal as PromotionReferenceProviderAttributeAmbiguityError).referenceRecordIds].sort()).toEqual(
+        [unrelatedId, sets[0].seeded].sort(),
+      );
+    }
+    expect(await Promise.all([unrelatedId, sets[0].seeded].map((id) => h.types(id)))).toEqual(histories);
+    expect(await h.types("ref_lorcanajson_lorcana_set_1" as ReferenceRecordId)).toEqual([]);
+
+    // A direct key match still takes precedence over the ambiguous code.
+    const keyedId = "ref_lorcanajson_lorcana_set_1" as ReferenceRecordId;
+    await h.recordCommand(keyedId, {
+      type: "CreateReferenceRecord",
+      referenceRecordId: keyedId,
+      typeKey: "set",
+      key: "1",
+      name: h.text("The First Chapter"),
+      description: h.text("The First Chapter Disney Lorcana set."),
+      attributes: { "lorcanajson-set-code": "1", "lorcanajson-set-name": "The First Chapter" },
+    });
+    await h.recordCommand(keyedId, { type: "PublishReferenceRecord" });
+    expect(await h.provision(observation(sets[0]))).toBe(keyedId);
+  });
+});
 /**
  * The real TCGdex profile over normalized Pokemon card payloads. Record ids,
  * keys and attributes are the staging Reference Records read at

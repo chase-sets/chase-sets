@@ -4335,7 +4335,7 @@ describe("change-scope", () => {
       ],
       // Their marketplace account and seller coverage now runs in the Corten marketplace job.
       suites: ["tcgplayer_connector_extension"],
-      batches: ["tcgplayer_connector_extension"],
+      batches: ["tcgplayer_connector_extension_authority", "tcgplayer_connector_extension_restart_probe"],
       cortenMarketplaceBrowser: true,
     },
     {
@@ -4345,11 +4345,11 @@ describe("change-scope", () => {
       ],
       // The Access route's admin coverage now runs in the Corten admin job.
       suites: ["tcgplayer_connector_extension"],
-      batches: ["tcgplayer_connector_extension"],
+      batches: ["tcgplayer_connector_extension_authority", "tcgplayer_connector_extension_restart_probe"],
       cortenMarketplaceBrowser: false,
     },
   ])(
-    "emits the connector extension as its own matrix batch for $suites",
+    "emits two dedicated connector extension matrix batches for $suites",
     ({ changedFiles, suites, batches, cortenMarketplaceBrowser }) => {
       const scope = classifyChanges({ changedFiles });
       const output = toOutputMap(scope);
