@@ -108,7 +108,20 @@ const catalogItemIndexMigration = catalogItemIndex.replace(
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS",
 );
 
-export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${catalogItemIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};\n${channelSkuReviewLookTable};`;
+/**
+ * The newest channel export whose rows opened links, per account and connection, by the channel's
+ * admission order. Rows from an older export never reopen links a newer one already opened.
+ */
+const channelSkuListingMarkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_listing_marks (
+  account_id text NOT NULL,
+  provider_key text NOT NULL CHECK (provider_key = 'tcgplayer'),
+  connection_id text NOT NULL,
+  export_sequence bigint NOT NULL CHECK (export_sequence >= 1),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, provider_key, connection_id)
+)`;
+
+export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${catalogItemIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};\n${channelSkuReviewLookTable};\n${channelSkuListingMarkTable};`;
 
 export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -127,5 +140,10 @@ export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration
     migrationId: "20261215_inventory_channel_sku_review_looks",
     description: "Keep each reviewer's look through the TCGplayer listings held on the form question.",
     statements: [channelSkuReviewLookTable],
+  },
+  {
+    migrationId: "20261215_inventory_channel_sku_listing_marks",
+    description: "Record the newest channel export that opened SKU links, so an older export cannot reopen them.",
+    statements: [channelSkuListingMarkTable],
   },
 ];

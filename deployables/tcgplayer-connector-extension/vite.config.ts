@@ -140,7 +140,7 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
             throw new Error("connector-product-harness-leak");
           const manifest = buildConnectorManifest(input);
           if (!harness) {
-            // The access page asks once for every optional TCGplayer origin: orders and market prices.
+            // The access page asks once for every optional TCGplayer origin: orders, card details and market prices.
             const origins = [
               ...new Set(connectorHostRegistry.filter((host) => host.optional).map((host) => host.origin + "/*")),
             ];
