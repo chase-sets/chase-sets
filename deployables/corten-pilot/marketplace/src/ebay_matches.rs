@@ -1,0 +1,137 @@
+//! Existing offers on a connected seller's eBay account. Channels supplies the choices and checks them again on submit.
+use corten::{
+    http::{HeaderMap, StatusCode},
+    prelude::*,
+};
+use platform::api::segment;
+use serde::Deserialize;
+
+use crate::{
+    api::Method,
+    app::{Shared, read_failed, sign_in, url},
+    auth::{ChannelsManager, Viewer},
+    text::ChannelsMsg,
+    views::{EbayMatchesPage, Layout},
+};
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Matches {
+    pub summary: bool,
+    pub proof: String,
+    pub held: bool,
+    pub pending: usize,
+    pub price_changes: usize,
+    pub quantity_changes: usize,
+    pub unknown: usize,
+    pub can_review: bool,
+    pub found: usize,
+    pub needs_access: bool,
+    pub linked: usize,
+    pub needs_review: usize,
+    pub untouched: usize,
+    pub rows: Vec<Listing>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    pub title: Option<String>,
+    pub price_usd: Option<String>,
+    pub quantity: Option<i64>,
+    pub certificate: Option<String>,
+    pub status: String,
+    pub leave_key: Option<String>,
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Choice {
+    pub key: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub price_usd: Option<String>,
+    pub quantity: i64,
+}
+
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(default)]
+pub struct Choices {
+    pub choices: Vec<String>,
+    pub intent: String,
+    pub proof: String,
+    pub confirm_unknown: String,
+}
+
+pub(crate) async fn page(
+    req: Req,
+    Caller(ChannelsManager(viewer)): Caller<ChannelsManager>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::ebay::EbayMatches<'_>>,
+) -> HtmlResult {
+    render(&req, &viewer, &config, &headers, &route.id, None).await
+}
+
+pub(crate) async fn link(
+    req: Req,
+    Caller(ChannelsManager(viewer)): Caller<ChannelsManager>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::ebay::EbayMatches<'_>>,
+    Form(form): Form<Choices>,
+) -> HtmlResult {
+    render(&req, &viewer, &config, &headers, &route.id, Some(form)).await
+}
+
+async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, form: Option<Choices>) -> HtmlResult {
+    let t: ChannelsMsg = req.t();
+    let caller = config.platform.caller(headers, config.proto, None);
+    let path = format!("/api/channels/ebay/connections/{}/listing-matches", segment(id));
+    let answer = if let Some(form) = form {
+        let choices: Vec<_> = form.choices.into_iter().filter(|value| !value.is_empty()).collect();
+        let body = if form.intent == "review" {
+            serde_json::json!({"intent":form.intent,"proof":form.proof,"choices":choices,"confirmUnknown":form.confirm_unknown=="yes"})
+        } else if form.intent == "manage" {
+            serde_json::json!({"intent":form.intent,"proof":form.proof,"choices":choices})
+        } else {
+            serde_json::json!({"intent":"scan"})
+        };
+        let request = caller.request(Method::POST, &path, "channels").json(&body);
+        caller.write::<Matches>(request).await.map(|(screen, _)| screen)
+    } else {
+        caller.read::<Matches>(&path, "channels").await
+    };
+    let (screen, status, reason) = match answer {
+        Ok(screen) => (Some(screen), StatusCode::OK, None),
+        Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(req),
+        Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => return read_failed(req, Some(viewer), error, None),
+        Err(error) => {
+            let reason = match error.code() {
+                Some("generation-conflict") => t.ebay_matches_stale(),
+                Some("incomplete") => t.ebay_matches_incomplete(),
+                Some("read-only") => t.ebay_matches_read_only(),
+                _ => t.ebay_matches_failed(),
+            };
+            (None, StatusCode::CONFLICT, Some(reason))
+        }
+    };
+    if let Some(action) = req.action() {
+        return action
+            .patch_with_status(status, html! { <EbayMatchesPage t={t} id={id} screen={screen.as_ref()} reason={reason} /> });
+    }
+    req.page_with_status(
+        status,
+        html! {
+            <Layout
+                req={req}
+                viewer={Some(viewer)}
+                title={t.ebay_matches_title()}
+                head={html! { <meta name="robots" content="noindex"> }}
+            >
+                <EbayMatchesPage t={t} id={id} screen={screen.as_ref()} reason={reason} />
+            </Layout>
+        },
+    )
+}
