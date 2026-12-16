@@ -84,6 +84,118 @@ async function checkStickyActions(page, names) {
   }
 }
 
+async function reviewListings(page, account, width, theme, js) {
+  const path = "/account/inventory/tcgplayer-listings";
+  const main = page.getByRole("main");
+  const writes = [];
+  const record = (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === path) writes.push(request);
+  };
+  page.on("request", record);
+  await visit(page, path);
+  const question = main.getByRole("region", { name: "Are your TCGplayer listings raw cards?" });
+  const raw = question.getByRole("button", { name: "Yes, all raw cards" });
+  const mixed = question.getByRole("button", { name: "Some are graded slabs" });
+  await expect(raw).toHaveCount(1);
+  await expect(mixed).toBeVisible();
+  await expect(question).toContainText("Listings waiting on this answer: 40");
+  await expect(main.locator("dl dd")).toHaveText(["412", "42"]);
+  await capture(page, "review", theme);
+  if (width < 600) {
+    const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+    for (const control of [raw, mixed]) {
+      const box = await control.boundingBox();
+      assert.ok(box.height >= 44 && box.y + box.height <= dock.y, "Both account choices must clear the phone dock");
+      assert.ok(
+        await control.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        }),
+        "The account question should accept a tap without scrolling",
+      );
+    }
+  } else if (width >= 1024) {
+    const prompt = await question.boundingBox();
+    const queue = await main.getByRole("region", { name: "Needs you" }).boundingBox();
+    assert.ok(prompt.x + prompt.width <= queue.x && Math.abs(prompt.y - queue.y) <= 1, "Review beside the question");
+  }
+  if (js && (width === 390 || width === 1280)) await audit(page, main, theme);
+  const umbreon = main.getByRole("listitem").filter({ hasText: "Umbreon ex" });
+  await expect(umbreon).toContainText("Pokemon");
+  await expect(umbreon).toContainText("Prismatic Evolutions");
+  await expect(umbreon).toContainText("161/131");
+  await expect(umbreon).toContainText("Near Mint");
+  await expect(umbreon.getByText("Near Mint", { exact: true })).toHaveCSS("border-top-style", "solid");
+  const choices = umbreon.getByRole("group", {
+    name: "Umbreon ex, Pokemon, Prismatic Evolutions, 161/131, Near Mint",
+    exact: true,
+  });
+  const printing = choices.getByRole("button", { name: "Reverse Holofoil" });
+  const target = await printing.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44, "The printing choice needs a full tap target");
+  await printing.focus();
+  await expect(printing).toBeFocused();
+  await printing.click({ trial: true });
+  await main.getByRole("link", { name: "Show listings we can't link yet (3)" }).click();
+  await expect(main.getByText("Link this again")).toBeVisible();
+  const held = main.getByRole("region", { name: "Listings we can't link yet", exact: true });
+  await expectReviewHeading(held);
+  await capture(page, "held", theme);
+  assert.equal(writes.length, 0, "Inspecting exceptions must not link stock");
+  if (width === 390) {
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === path),
+      printing.press("Enter"),
+    ]);
+    assert.equal(response.status(), js ? 200 : 303);
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(main.getByText("Link this again")).toBeVisible();
+    assert.equal(writes.length, 1);
+    const sent = new URLSearchParams(writes[0].postData());
+    assert.equal(sent.get("sku"), "7001001");
+    assert.equal(sent.get("option"), "opt_reverse");
+    assert.equal(sent.get("show"), "held");
+    if (!js) {
+      await page.reload();
+      await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
+      assert.equal(writes.length, 1, "Reload must not repeat a listing choice");
+    }
+  }
+  await account("slab_seller");
+  await visit(page, path);
+  const slabs = main.getByRole("region", { name: "Mark your graded slabs" });
+  await expect(slabs.getByText("Charizard ex")).toBeVisible();
+  const finish = slabs.getByRole("button", { name: "The rest are raw cards" });
+  await expect(finish).toHaveCount(0);
+  await capture(page, "slabs", theme);
+  await slabs.getByRole("link", { name: "Show more" }).click();
+  await expect(slabs.getByText("Blastoise ex")).toBeVisible();
+  await expectReviewHeading(slabs);
+  await expect(finish).toBeVisible();
+  await finish.click({ trial: true });
+  await account("reader");
+  await visit(page, path);
+  await expect(main.getByText("Ask an account owner to answer these.")).toBeVisible();
+  await expect(main.locator("form[method=post]")).toHaveCount(0);
+  assert.equal(writes.length, width === 390 ? 1 : 0, "Reviewing slabs must not apply a choice");
+  page.off("request", record);
+  await account("seller");
+}
+
+// Check where navigation actually landed, before a click or focus can scroll the list into view.
+async function expectReviewHeading(region) {
+  const heading = region.getByRole("heading", { level: 2 });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      heading.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 1));
+      }),
+    )
+    .toBe(true);
+}
+
 async function seller(width, theme, js) {
   const context = await browser.newContext({
     baseURL: origin,
@@ -109,6 +221,7 @@ async function seller(width, theme, js) {
     if (request.method() === "POST" && request.url().startsWith(origin + imports))
       commands.push(new URL(request.url()).pathname);
   });
+  await reviewListings(page, account, width, theme, js);
   await visit(page, imports);
   if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
