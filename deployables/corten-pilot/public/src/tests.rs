@@ -216,10 +216,14 @@ impl Site {
     }
 
     async fn fixture(indexing: bool, origin: &str, developers: bool) -> (Config, Calls) {
+        Self::fixture_with(indexing, origin, developers, Router::new()).await
+    }
+
+    async fn fixture_with(indexing: bool, origin: &str, developers: bool, routes: Router<Calls>) -> (Config, Calls) {
         let calls = Calls::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
-        let stand_in = Router::new().fallback(pricing).with_state(calls.clone());
+        let stand_in = routes.fallback(pricing).with_state(calls.clone());
         tokio::spawn(async move { axum::serve(listener, stand_in).await.unwrap() });
         let config = Config {
             platform: Platform::new(&api),
@@ -229,6 +233,7 @@ impl Site {
             discord: None,
             developers,
             home: Default::default(),
+            showcase: Default::default(),
             prices: Default::default(),
         };
         (config, calls)
@@ -581,6 +586,45 @@ async fn promoted_prints_link_to_the_actual_item_and_never_inherit_an_example_id
         assert!(page.contains(r#"srcset="https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp 160w""#));
     }
     assert_eq!(site.calls.lock().unwrap().iter().filter(|(path, _)| path == "/api/marketplace/items").count(), 1);
+}
+
+#[tokio::test]
+async fn slow_catalog_refresh_keeps_the_waitlist_open_and_fills_the_next_visit() {
+    use std::time::Duration;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let held = release.clone();
+    let routes = Router::new().route(
+        "/api/marketplace/items",
+        axum::routing::get(move |state: State<Calls>, uri: Uri, headers: HeaderMap| async move {
+            let response = pricing(state, uri, headers, Bytes::new()).await;
+            held.notified().await;
+            response
+        }),
+    );
+    let (config, calls) = Site::fixture_with(false, "https://catalog.example.test", false, routes).await;
+    let site = Site { router: app(config).router(), calls };
+    let reads = || site.calls.lock().unwrap().iter().filter(|(path, _)| path == "/api/marketplace/items").count();
+    for cookie in [None, Some("chase_sets_color_mode=light")] {
+        let (status, headers, page) = site.get("/", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains("data-checklist") && page.contains(r#"id="waitlist-form""#));
+    }
+    assert_eq!(reads(), 1);
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, _, page) = site.get("/", None).await;
+            if page.contains("data-catalog-prints") {
+                assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the original read should fill the showcase cache");
+    assert_eq!(reads(), 1);
 }
 
 #[tokio::test]

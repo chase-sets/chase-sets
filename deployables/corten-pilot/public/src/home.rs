@@ -38,8 +38,6 @@ pub struct Kept {
     pub schedule: crate::kept::Kept<crate::compare::Schedule>,
     pub promos: crate::kept::Kept<Vec<Promo>>,
     pub count: crate::kept::Kept<Option<f64>>,
-    pub prints: crate::kept::Kept<Vec<crate::api::showcase::Print>>,
-    loading_prints: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for Kept {
@@ -49,8 +47,6 @@ impl Default for Kept {
             schedule: crate::kept::Kept::new(crate::compare::SCHEDULE_LIFE),
             promos: crate::kept::Kept::new(SHELL_LIFE),
             count: crate::kept::Kept::new(SHELL_LIFE),
-            prints: crate::kept::Kept::new(SHELL_LIFE),
-            loading_prints: Default::default(),
         }
     }
 }
@@ -607,20 +603,32 @@ pub(crate) async fn page(req: Req, State(config): State<Shared>, uri: Uri) -> Ht
     render(&req, &config, landing, reads, &prints, None, StatusCode::OK)
 }
 
+/// Catalog art has its own refresh budget, independent of the waitlist and fee reads.
+pub struct Showcase {
+    prints: crate::kept::Kept<Vec<crate::api::showcase::Print>>,
+    loading: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Default for Showcase {
+    fn default() -> Self {
+        Self { prints: crate::kept::Kept::new(SHELL_LIFE), loading: Default::default() }
+    }
+}
+
 /// Keep one anonymous refresh in flight. A slow read can fill the next visit's cache
 /// without holding this visitor's waitlist form for the full read budget.
 async fn showcase(config: &Shared) -> Vec<crate::api::showcase::Print> {
-    if let Some(prints) = config.home.prints.get() {
+    if let Some(prints) = config.showcase.prints.get() {
         return prints;
     }
-    let Ok(guard) = config.home.loading_prints.clone().try_lock_owned() else {
+    let Ok(guard) = config.showcase.loading.clone().try_lock_owned() else {
         return Vec::new();
     };
     let config = config.clone();
     let refresh = tokio::spawn(async move {
         let _guard = guard;
         let api = config.api();
-        let fetch = config.home.prints.or_read(crate::api::showcase::prints(&api, &config.marketplace));
+        let fetch = config.showcase.prints.or_read(crate::api::showcase::prints(&api, &config.marketplace));
         tokio::time::timeout(READ_WAIT, fetch).await.ok().and_then(Result::ok).unwrap_or_default()
     });
     tokio::time::timeout(Duration::from_millis(300), refresh).await.ok().and_then(Result::ok).unwrap_or_default()
@@ -743,7 +751,7 @@ pub(crate) async fn join(
             };
             let landing = Landing::read(&uri);
             let reads = read(&config).await;
-            let prints = config.home.prints.get().unwrap_or_default();
+            let prints = config.showcase.prints.get().unwrap_or_default();
             render(&req, &config, landing, reads, &prints, Some(sent), status)
         }
     }

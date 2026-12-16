@@ -200,7 +200,7 @@ export const colorModeWriters: readonly PrivacyPilotEvidence[] = [
     token: "response.with_cookie(current.color_mode.preference_cookie(proto))",
   },
   {
-    ref: `deployables/corten-pilot/public/src/home.rs:587`,
+    ref: `deployables/corten-pilot/public/src/home.rs:583`,
     token: "response.with_cookie(mode.preference_cookie(config.proto()))",
   },
 ];
