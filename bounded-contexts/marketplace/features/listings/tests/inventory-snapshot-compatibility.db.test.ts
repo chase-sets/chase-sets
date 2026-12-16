@@ -23,7 +23,7 @@ import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceServices, type MarketplaceServiceOptions } from "../../../support/runtime-support/services";
 import { createAccountListingRoutes } from "../api/route";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
-import { getInventoryItemSupply, listSellerInventoryItemSupply } from "../read-model/queries";
+import { getInventoryItemSupply, listItemListings, listSellerInventoryItemSupply } from "../read-model/queries";
 import { directPortInput, draftContext, draftMessage, draftProductMeasure } from "./issue-7169-c4-fixture";
 
 const adminUrl = process.env.TEST_DATABASE_URL;
@@ -206,6 +206,34 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
     } = snapshot();
     return value;
   }
+
+  it("finds public listing 51 outside the first page but never exposes held or inactive stock", async () => {
+    const db = pools.marketplace;
+    await db.query(`INSERT INTO marketplace_supply_items
+      (item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity)
+      SELECT 'inv_' || n, 'acc_' || n, 'cat_c4', 'cat_c4::', 'loc_' || n, 1
+      FROM generate_series(1, 52) AS n`);
+    await db.query(`INSERT INTO marketplace_listing_pages
+      (listing_id, account_id, inventory_item_id, catalog_catalog_item_id, product_id, price_amount,
+       price_currency_code, listing_stream_version, quantity_cap, status)
+      SELECT 'lst_' || n, 'acc_' || n, 'inv_' || n, 'cat_c4', 'cat_c4::', n, 'USD', 1, 1,
+             CASE WHEN n = 52 THEN 'draft' ELSE 'active' END
+      FROM generate_series(1, 52) AS n`);
+
+    const first = await listItemListings(db, "cat_c4::");
+    expect(first).toHaveLength(50);
+    expect(first.at(-1)?.listing_id).toBe("lst_50");
+    const target = { listingId: "lst_51" };
+    const exact = await listItemListings(db, "cat_c4::", target);
+    expect(exact).toMatchObject([{ listing_id: "lst_51", visible_quantity: 1 }]);
+    expect(exact).toEqual(await listItemListings(db, "cat_c4::", { offset: 50 }));
+    expect(await listItemListings(db, "different-product", target)).toEqual([]);
+    expect(await listItemListings(db, "cat_c4::", { listingId: "lst_52" })).toEqual([]);
+    expect(await listItemListings(db, "cat_c4::", { listingId: "lst_absent" })).toEqual([]);
+    await db.query(`INSERT INTO marketplace_supply_holds (hold_id, account_id, item_id, quantity, status)
+      VALUES ('hold_last_unit', 'acc_51', 'inv_51', 1, 'active')`);
+    expect(await listItemListings(db, "cat_c4::", target)).toEqual([]);
+  });
 
   it("retains synthetic non-null cost and verification through HTTP, SQL reads and Listing normalization", async () => {
     const { response, services } = await post(routeSnapshot());
