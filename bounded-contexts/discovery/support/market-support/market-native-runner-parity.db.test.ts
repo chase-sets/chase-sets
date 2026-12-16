@@ -689,6 +689,163 @@ it.skipIf(!config)(
         await compare("b", false);
         console.info("b: re-resolved measures update listings; indexing off");
 
+        // Every remaining handled type, with listings made active so the
+        // buyable upsert, search signals, summaries and active feed rows are
+        // compared, and a listing whose snapshot arrives in its payload with
+        // keys out of jsonb order.
+        const t = (minute: number) => `2026-03-04T00:${String(minute).padStart(2, "0")}:00.000Z`;
+        await append("identity.account-acc_s", "identity.account.badge-removed", { badgeKey: "founder" });
+        await append("identity.account-acc_x", "identity.account.created", { accountId: "acc_x", displayName: "Closer" });
+        await append("identity.account-acc_x", "identity.account.closed", {});
+        await append("inventory.storage-location-loc_1", "inventory.storage-location.updated", {
+          storageLocationId: "loc_1",
+          name: "Shelf B",
+          shipFromCode: "78702",
+          shipFromAddress: { line1: "2 Main", city: "Austin", region: "TX", postalCode: "78702", country: "US" },
+        });
+        await append("inventory.storage-location-loc_2", "inventory.storage-location.created", {
+          storageLocationId: "loc_2",
+          accountId: "acc_s",
+          name: "Bin",
+          shipFromCode: "78703",
+          shipFromAddress: null,
+        });
+        await append("inventory.storage-location-loc_2", "inventory.storage-location.archived", {
+          storageLocationId: "loc_2",
+        });
+        await append("inventory.hold-hold_2", "inventory.hold.placed", { holdId: "hold_2", itemId: "inv_1", quantity: 1 });
+        await append("inventory.hold-hold_2", "inventory.hold.extended", { holdId: "hold_2" });
+        await append("inventory.hold-hold_2", "inventory.hold.converted", { holdId: "hold_2" });
+        await append("inventory.hold-hold_3", "inventory.hold.placed", { holdId: "hold_3", itemId: "inv_1", quantity: 1 });
+        await append("inventory.hold-hold_3", "inventory.hold.expired", { holdId: "hold_3", expiredAt: t(1) });
+        await append("checkout.sell-list-acc_s", "checkout.sell-list.line-added", {
+          sellerAccountId: "acc_s",
+          lineId: "line_2",
+          lineType: "selected-offer",
+          offerId: "off_1",
+          catalogItemId: "cat_a",
+          productId: "prd_1",
+          quantity: 1,
+        });
+        await append("checkout.sell-list-acc_s", "checkout.sell-list.line-added", {
+          sellerAccountId: "acc_s",
+          lineId: "line_3",
+          lineType: "product",
+          offerId: null,
+          catalogItemId: "cat_b",
+          productId: "prd_b1",
+          quantity: 1,
+        });
+        await append("checkout.sell-list-acc_s", "checkout.sell-list.line-removed", { lineId: "line_3" });
+        const snapshot = { productId: "prd_3", z: 1, catalogItemId: "cat_a", unitWeightOunces: 0.1, ab: [true] };
+        await append(
+          "marketplace.listing-lst_3",
+          "marketplace.listing.created",
+          listingCreated("lst_3", {
+            productId: "prd_3",
+            productMeasureSnapshot: snapshot,
+            gradedCard: { grader: "BGS", grade: "9.5" },
+          }),
+        );
+        await append("marketplace.listing-lst_3", "marketplace.listing.certification-number-set", {
+          certificationNumber: "0012345",
+        });
+        await append("marketplace.listing-lst_1", "marketplace.listing.published", {});
+        await append("marketplace.listing-lst_1", "marketplace.listing.quantity-cap-updated", {
+          quantityCap: 2,
+          shippingAllowancePercentageBps: 300,
+          purchaseLimits: { maxUnitsPerOrder: 1, maxUnitsPerDay: 2, maxUnitsPerCustomerAccount: null },
+        });
+        await append("marketplace.listing-lst_1", "marketplace.listing.purchase-limits-updated", {
+          purchaseLimits: { maxUnitsPerOrder: 2, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: 5 },
+        });
+        await append("marketplace.listing-lst_1", "marketplace.listing.price-updated", {
+          priceAmount: "47.50",
+          priceCurrencyCode: "USD",
+          shippingAllowancePercentageBps: 125,
+        });
+        for (const type of ["paused", "auto-unlisted", "operator-unlisted"])
+          for (const next of [`marketplace.listing.${type}`, "marketplace.listing.published"])
+            await append("marketplace.listing-lst_3", next, {});
+        await append("marketplace.offer-off_1", "marketplace.offer.price-updated", {
+          offerId: "off_1",
+          priceAmount: "46.00",
+          priceCurrencyCode: "USD",
+        });
+        await append("marketplace.offer-off_1", "marketplace.offer.paused", { offerId: "off_1" });
+        await append("marketplace.offer-off_1", "marketplace.offer.resumed", { offerId: "off_1" });
+        await append("marketplace.offer-off_1", "marketplace.offer.accepted", {
+          offerId: "off_1",
+          sellerAccountId: "acc_s",
+          acceptedAt: t(2),
+        });
+        await append("marketplace.offer-off_2", "marketplace.offer.submitted", {
+          offerId: "off_2",
+          buyerAccountId: "acc_b",
+          catalogItemId: "cat_b",
+          productId: "prd_b1",
+          itemTitle: "Booster Box",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          priceAmount: "120.00",
+          priceCurrencyCode: "USD",
+          quantityRequested: 2,
+        });
+        await append("marketplace.offer-off_2", "marketplace.offer.withdrawn", { offerId: "off_2" });
+        await append("marketplace.review-rev_1", "marketplace.review.updated", {
+          reviewId: "rev_1",
+          rating: 4,
+          feedback: "Good",
+          updatedAt: t(3),
+        });
+        await append("marketplace.review-rev_1", "marketplace.review.revealed", { reviewId: "rev_1", revealedAt: t(4) });
+        await append("marketplace.review-rev_1", "marketplace.review.reply-submitted", {
+          reviewId: "rev_1",
+          replyId: "rep_1",
+          feedback: "Thanks",
+          submittedAt: t(5),
+        });
+        await append("marketplace.review-rev_1", "marketplace.review.reply-withdrawn", {
+          reviewId: "rev_1",
+          withdrawnAt: t(6),
+        });
+        await append("marketplace.review-rev_1", "marketplace.review.feedback-redacted", {
+          reviewId: "rev_1",
+          redactedAt: t(7),
+        });
+        await append("marketplace.review-rev_2", "marketplace.review.submitted", {
+          reviewId: "rev_2",
+          orderId: "ord_1",
+          authorAccountId: "acc_s",
+          subjectAccountId: "acc_b",
+          authorRole: "seller",
+          rating: 3,
+          feedback: null,
+          submittedAt: t(8),
+        });
+        const holds = [["buyer-to-seller"], ["buyer-to-seller", "seller-to-buyer"], ["seller-to-buyer"], [], []];
+        for (const [index, type] of ["placed", "extended", "reduced", "released", "terminal-recorded"].entries())
+          await append("marketplace.review-hold-ord_1", `marketplace.review-hold.${type}`, {
+            orderId: "ord_1",
+            heldDirections: holds[index]!,
+            lifecycleAt: t(10 + index),
+          });
+        await append("marketplace.review-rev_2", "marketplace.review.withdrawn", { reviewId: "rev_2", withdrawnAt: t(20) });
+        await compare("b2");
+        const market = await rows(native);
+        const active = market.discovery_market_listings.filter(
+          (r) => (r as { status: string }).status === "active",
+        ) as { listing_id: string; product_measure_snapshot: unknown }[];
+        expect(active.map((r) => r.listing_id).sort()).toEqual(["lst_1", "lst_3"]);
+        // The payload snapshot is kept as its JSON.stringify text in the
+        // stored fact's jsonb key order (length, then bytes), which a sorted
+        // map would reorder.
+        expect(active.find((r) => r.listing_id === "lst_3")?.product_measure_snapshot).toBe(
+          '{"z":1,"ab":[true],"productId":"prd_3","catalogItemId":"cat_a","unitWeightOunces":0.1}',
+        );
+        console.info("b2: every remaining handled type; active listings and a payload snapshot");
+
         // Hand the group's leased checkpoints to the incumbent on the native
         // target and back.
         await append("identity.account-acc_b", "identity.account.suspended", {});
@@ -744,18 +901,20 @@ it.skipIf(!config)(
         "a-wakes=5",
         "b=applied 29:0:0 29:1:0 29:1:0 29:1:0 29:2:0 29:1:0",
         "b-wakes=2",
+        "b2=applied 73:3:0 73:0:0 73:8:0 73:3:0 73:30:0 73:0:0",
+        "b2-wakes=5",
         "c-incumbent=1",
-        "c-native=applied 31:1:0 31:0:0 31:0:0 31:0:0 31:0:0 31:0:0",
-        "c-native-wakes=2",
+        "c-native=applied 75:1:0 75:0:0 75:0:0 75:0:0 75:0:0 75:0:0",
+        "c-native-wakes=1",
         // The blocked Catalog order stops every later order.
-        "d=applied 34:0:0 34:2:1",
+        "d=applied 78:0:0 78:2:1",
         "d-wakes=0",
         'd-blocked=[["discovery-market-projection:catalog:v2","catalog.product-measures-cat_c"]]',
         // Identity's refused page rolls back the pass; the incumbent applies the
         // fact and the native pass resumes behind the still-blocked Catalog order.
         "e-native=page refused",
         "e-incumbent=1",
-        "e-resume=applied 35:0:0 35:0:1",
+        "e-resume=applied 79:0:0 79:0:1",
       ]);
     } finally {
       listener.release();

@@ -53,6 +53,9 @@ are for Product to decide on, not for this port to change:
   measure, is stringified again for the `jsonb` cast, so the listing holds a
   `jsonb` string. With no snapshot it holds `jsonb` `'null'`, not SQL NULL. A
   later Catalog replacement writes an object.
+- A payload snapshot's text keeps the key order of the stored fact, which is
+  `jsonb` order (shorter keys first), not the order the producer wrote. The
+  port depends on `serde_json`'s `preserve_order` to keep that order.
 - A `null` graded card on that fact is stored as `jsonb` `'null'`, not SQL
   NULL.
 
@@ -69,7 +72,12 @@ outbox rows, heads, checkpoints, the ledger, quarantine and the distinct wake
 hints. It covers every member in one pass, measures published in two parts and
 read by new listings, re-resolved measures with indexing off, handback in both
 directions, a digest mismatch that quarantines Catalog and halts the later
-orders, and a stall the incumbent applies on handback.
+orders, and a stall the incumbent applies on handback. Every handled event
+type is appended at least once, including published, paused and unlisted
+listings, so active listings, their search signals, summaries and feed rows
+are compared, along with a listing whose measure snapshot arrives in its
+payload. Each type is exercised with one representative payload, not every
+branch of its handler.
 
 Use only a fresh disposable PG18 cluster. Set `DISCOVERY_MARKET_RUNNER_URL` to
 a literal 127.0.0.1 nondefault port, with database and disposable superuser
@@ -83,7 +91,11 @@ managed authority or live cutover.
 ## Before cutover
 
 - Census stored facts for every subscription for values the port stalls on,
-  listed above.
+  listed above. These include a missing or non-string `subjectAccountId` on
+  `marketplace.review.submitted` and a non-string `offerId` on offer updates.
+- Census the target's item pages for the feed row runner's stall classes
+  (asset order and image host). Through the listing refresh, those stall this
+  whole group, not only the feed row group.
 - Census stored Product Measure Publications for incomplete or invalid ones,
   which quarantine on both sides.
 - The group writes the search index's market signal columns, which the search

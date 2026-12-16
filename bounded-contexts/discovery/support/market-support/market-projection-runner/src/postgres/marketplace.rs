@@ -467,14 +467,14 @@ impl Marketplace {
         let product = field(data, "productId")?;
         let catalog = field(data, "catalogItemId")?;
         let item = field(data, "inventoryItemId")?;
+        // `createSlugBase` throws a TypeError on a non-string id.
+        let listing_id = listing.and_then(Value::as_str).ok_or(Error::Handler)?;
+        let product_id = product.and_then(Value::as_str).ok_or(Error::Handler)?;
         let parts = [
             part(field(data, "itemTitle")?)?,
             part(field(data, "itemSubtitle")?)?,
             part(field(data, "productSummary")?)?,
         ];
-        // `createSlugBase` throws a TypeError on a non-string id.
-        let listing_id = listing.and_then(Value::as_str).ok_or(Error::Handler)?;
-        let product_id = product.and_then(Value::as_str).ok_or(Error::Handler)?;
         let listing_slug = create_marketplace_slug(&parts, listing_id);
         let product_slug = create_marketplace_slug(&parts, product_id);
         // `productMeasureSnapshotFromUnknown(...) ?? load(...)`: the snapshot's

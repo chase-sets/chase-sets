@@ -480,7 +480,7 @@ const affectedLineWriter = {
 // runner; its listings refresh feed rows through the bound feed row writer.
 const marketWriter = {
   dir: "bounded-contexts/discovery/support/market-support/market-projection-runner",
-  manifest: "64f0100f700a07bc456ae0880373e519d724f08416dea7eb48f5cb055a7cf12c",
+  manifest: "79ec8f67fdb104e93f0e38118942aadb501b9f4473d551c0105721536041e231",
   statements: {
     "src/postgres/marketplace/sql.rs": "0320a3132766bc4bed3af9b7e9f0a91a4fc9302f6c7710146707699a7d8fb76d",
     "../../runtime-support/slug-backend/Cargo.toml": "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
@@ -499,7 +499,7 @@ const marketWriter = {
     "src/postgres/identity.rs": "f3fcb06dbce2b0731a7e486024b48ea625dfcf4f4816f86e4e2d8c852603cb7d",
     "src/postgres/inventory.rs": "c0cbbd16e30fbafb7d02fd7172921d25bc9188e86a27a3ea5abcad911e21257b",
     "src/postgres/market.rs": "428f234b78f6d0924a8572f99dc993deb67623b82875a4ce075d5d0c297d0752",
-    "src/postgres/marketplace.rs": "8c25c414844bf6364a8ffe3a9fad20ebbc385cb484a340d02d4ed9820493a434",
+    "src/postgres/marketplace.rs": "4e3e178c298bc599a5d91dfd76daceebbcf82eb7657ae64f2ff754c5f1301a57",
     "src/postgres/ordering.rs": "4aa0c5e7d3c1fc927b45fb7c18a53db346b997312f2a2f9d96bc1185f02f29be",
   },
 };
