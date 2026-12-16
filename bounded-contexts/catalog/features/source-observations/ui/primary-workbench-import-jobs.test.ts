@@ -497,6 +497,61 @@ describe("Catalog primary workbench read model - import jobs", () => {
     });
   });
 
+  it("shows an extension child's closed-set failure code and nothing for free-text reasons", () => {
+    const baseOverview = controlPlaneOverview();
+    const failed = (jobId: string, redactedFailureReasons: string[]) =>
+      integrationJobSummary({
+        jobId,
+        phase: "failed",
+        operatorStatus: "failed",
+        completed: 0,
+        total: 1,
+        result: {
+          requested: 1,
+          imported: 0,
+          observed: 0,
+          reapplied: 0,
+          skipped: 0,
+          failed: 1,
+          outcomeCount: 1,
+          usage: null,
+          redactedFailureReasons,
+        },
+      });
+    const readModel = buildCatalogPrimaryWorkbenchReadModel({
+      requestUrl:
+        "https://admin.example/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex:pokemon:card:import&importScope=en:3:base:base1",
+      scopes: { items: [sourceObservationScope()], total: 1, count: 1 },
+      profileReviews: { items: [profileReview({ active: true, lifecycle: "active" })], total: 1, count: 1 },
+      controlPlaneOverview: controlPlaneOverview({
+        unitActivity: {
+          ...baseOverview.unitActivity,
+          units: [
+            {
+              unitKey: "tcgdex:pokemon:card:import",
+              recentJobs: [
+                failed("job_stale", ["extension-request-stale"]),
+                failed("job_text", ["Provider said something with seller@example.test"]),
+              ],
+            },
+          ],
+        },
+      }),
+      canManageCatalog: true,
+    });
+
+    const groups = (jobId: string) =>
+      readModel.importJobs.jobs.find((job) => job.jobId === jobId)?.failureGroups.map((group) => group.key);
+    expect(readModel.importJobs.jobs.find((job) => job.jobId === "job_stale")?.failureGroups).toContainEqual({
+      key: "extension-failure-extension-request-stale",
+      label: "extension-request-stale",
+      count: 1,
+      severity: "error",
+    });
+    expect(groups("job_text")).toContain("durable-job-failed");
+    expect(groups("job_text")?.some((key) => key.startsWith("extension-failure-"))).toBe(false);
+  });
+
   it("maps stale and cancelled provider import jobs to lifecycle recovery actions", () => {
     const baseOverview = controlPlaneOverview();
     const readModel = buildCatalogPrimaryWorkbenchReadModel({
