@@ -32,7 +32,7 @@ import { recordCartReadinessObservability } from "./cart-readiness-observability
 import { createCartReadinessRead, parseCartReadinessDecisionInput } from "../domain/readiness";
 import type { CheckoutCartServices } from "./runtime";
 import { normalizePresentedAnonymousCartId, toPublicCheckoutCartLines } from "./contracts";
-import { publicCartReadiness, readCartDeliveredQuote } from "./delivered-quote";
+import { publicCartReadiness, publicCartSnapshot, readCartDeliveredQuote } from "./delivered-quote";
 import type { CheckoutSessionServices } from "../../sessions/api/runtime";
 import type { AccountId, UserId } from "@chase-sets/primitives/typed-ids";
 
@@ -428,7 +428,7 @@ export function createAccountCartRoutes(
   const app = new Hono<CheckoutApiEnv>();
 
   const readCart = async (c: Context<CheckoutApiEnv>, withDelivery: boolean) => {
-    const access = requireCartAccess(c, { allowGuestCheckout: true });
+    const access = requireCartAccess(c, { allowGuestCheckout: !withDelivery });
     if (access.response) {
       return access.response;
     }
@@ -489,7 +489,7 @@ export function createAccountCartRoutes(
       fallbackActorMode: "signed-in",
     });
 
-    return c.json({ readiness: snapshot });
+    return c.json({ readiness: publicCartSnapshot(snapshot) });
   });
 
   /** Resolves the signed-in writer, or the refusal response every account write shares. */
@@ -644,7 +644,7 @@ export function createGuestCartRoutes(
       fallbackActorMode: "guest",
     });
 
-    return c.json({ readiness: snapshot });
+    return c.json({ readiness: publicCartSnapshot(snapshot) });
   });
 
   /**

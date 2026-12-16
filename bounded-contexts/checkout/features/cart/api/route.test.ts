@@ -4,7 +4,7 @@ import {
   type TestActorOverrides,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { CheckoutApiEnv } from "../../../api";
@@ -20,19 +20,13 @@ import { createCheckoutCartRuntime, type CheckoutCartServices } from "./runtime"
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { CheckoutCartLineOutcome } from "../../command-attempts/api/contracts";
 import { CheckoutCommandAttemptRefusal } from "../../command-attempts/api/cart-attempt";
-import { createCartReadinessRead } from "../domain/readiness";
+import {
+  cartReadinessDecisionsFromSnapshot,
+  createCartReadinessRead,
+  createCartReadinessSnapshot,
+  validateCartReadinessSnapshot,
+} from "../domain/readiness";
 import type { CheckoutSessionServices } from "../../sessions/api/runtime";
-
-const { previewCheckoutFulfillment, previewCheckoutStatus } = vi.hoisted(() => ({
-  previewCheckoutFulfillment: vi.fn(),
-  previewCheckoutStatus: vi.fn(),
-}));
-vi.mock("@chase-sets/ordering/server", () => ({
-  createOrderingRequestApiClient: () => ({ previewCheckoutFulfillment }),
-}));
-vi.mock("@chase-sets/payments/server", () => ({
-  createPaymentsRequestApiClient: () => ({ previewCheckoutStatus }),
-}));
 
 function buildApp(
   options: Readonly<{
@@ -366,6 +360,18 @@ function collectCheckoutObservabilityEvents() {
 }
 
 describe("cart delivered quotes", () => {
+  const previewCheckoutFulfillment = vi.fn();
+  const previewCheckoutStatus = vi.fn();
+  const forwarded = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname === "/api/marketplace/account/purchases/checkout/preview") {
+      return Response.json(await previewCheckoutFulfillment(JSON.parse(String(init?.body))));
+    }
+    if (url.pathname === "/api/marketplace/account/checkout/preview-status") {
+      return Response.json(await previewCheckoutStatus(Object.fromEntries(url.searchParams)));
+    }
+    throw new Error("Unexpected cart preview request");
+  });
   const address = {
     name: "Buyer",
     line1: "123 Test St",
@@ -394,8 +400,15 @@ describe("cart delivered quotes", () => {
     const services = createServices();
     const readiness = createCartReadinessRead(lines);
     services.readCart.mockResolvedValue({ lines, readiness });
-    const app = buildApp({ services, actor, firstPreviewShippingAddress: saved });
+    const { events, telemetry } = collectCheckoutObservabilityEvents();
+    const app = buildApp({
+      services,
+      actor,
+      firstPreviewShippingAddress: saved,
+      checkoutObservabilityTelemetry: telemetry,
+    });
     return {
+      events,
       app,
       services,
       readiness,
@@ -445,10 +458,18 @@ describe("cart delivered quotes", () => {
       amount,
       can_start_payment: true,
       currency_code: "usd",
+      order_ids: [],
+      payment_method_quotes: [],
+      unavailable_reasons: [],
+      unavailable_reason_details: [],
+      wallet_credit: { requested_amount: "0.00", applied_amount: "0.00", external_amount: amount },
       marketplace_checkout_fee: {
         payment_method_category: "card",
         external_basis_amount: amount,
         marketplace_checkout_fee_amount: feeAmount,
+        marketplace_checkout_fee_reduction_amount: "0.00",
+        policy_version: "policy-v1",
+        quoted_at: "2026-12-15T00:00:00Z",
         total_amount: gross,
         processor_amount: "0.99",
         quote_fingerprint: "private-fingerprint",
@@ -460,6 +481,13 @@ describe("cart delivered quotes", () => {
     saved.mockReset().mockResolvedValue(address);
     previewCheckoutFulfillment.mockReset();
     previewCheckoutStatus.mockReset();
+    forwarded.mockClear();
+    vi.stubGlobal("fetch", forwarded);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("quotes both checkout locks at the buyer's saved destination and compares gross totals, not item or processor amounts", async () => {
@@ -597,6 +625,134 @@ describe("cart delivered quotes", () => {
       },
     });
   });
+
+  it("combines a seller's two shipping origins, their full delivery window and a single fee", async () => {
+    const other = internalCartLineRow({
+      line_id: "cli_2",
+      locked_listing_id: "lst_lower",
+      seller_options: [{ ...withCandidate.seller_options[1]!, seller_account_id: "acc_seller" }],
+    });
+    const second = preview("lst_lower", "4.00", "26.00").sellerGroups[0]!;
+    second.sellerAccountId = second.lines[0]!.sellerAccountId = "acc_seller";
+    second.lines[0]!.lineKey = "cli_2";
+    second.deliveryEstimate = { earliestDate: "2026-12-24", latestDate: "2026-12-28" };
+    previewCheckoutFulfillment.mockResolvedValueOnce({
+      ...preview(),
+      readyLineKeys: ["cli_1", "cli_2"],
+      sellerGroups: [second, ...preview().sellerGroups],
+      totals: { itemSubtotalAmount: "46.00", shippingAmount: "6.00", salesTaxAmount: "2.00", totalAmount: "54.00" },
+    });
+    previewCheckoutStatus.mockResolvedValueOnce(fee("54.00", "1.01", "55.01"));
+    const { read, readiness } = setup([original, other]);
+    const body = await (await read()).json();
+    expect(previewCheckoutStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ amount: "54.00" }));
+    expect(body.deliveredQuote.current.sellers).toEqual([
+      {
+        groupId: readiness.loaded.fulfillmentGroups[0]!.groupId,
+        items: { state: "exact", amount: "46.00" },
+        shipping: { state: "exact", amount: "6.00" },
+        tax: { state: "estimated", amount: "2.00" },
+        fees: { state: "estimated", amount: "1.01" },
+        deliveredTotal: { state: "estimated", amount: "55.01" },
+        deliveryEstimate: { earliestDate: "2026-12-21", latestDate: "2026-12-28" },
+      },
+    ]);
+  });
+
+  it("replays a non-saving cart without a hidden decline or optimization telemetry", async () => {
+    previewCheckoutFulfillment
+      .mockResolvedValueOnce(preview())
+      .mockResolvedValueOnce(preview("lst_lower", "8.00", "30.00"));
+    previewCheckoutStatus
+      .mockResolvedValueOnce(fee("28.00", "1.00", "29.00"))
+      .mockResolvedValueOnce(fee("30.00", "1.00", "31.00"));
+    const { app, services, read, events } = setup();
+    services.createReadinessSnapshot.mockImplementation(async ({ decisions }) =>
+      createCartReadinessSnapshot([withCandidate], decisions),
+    );
+    const { readiness, deliveredQuote } = await (await read()).json();
+    const current = readiness.declined;
+    expect(current).toEqual(readiness.loaded);
+    expect(current.optimization).toEqual({
+      available: false,
+      decision: "none",
+      proposedLineId: null,
+      proposedListingId: null,
+      currentListingId: null,
+      savingsAmount: null,
+      currency: null,
+    });
+    expect(deliveredQuote.current.snapshotId).toBe(current.snapshotId);
+    const decisions = cartReadinessDecisionsFromSnapshot(current);
+    expect(decisions.optimization).toBeNull();
+    expect(validateCartReadinessSnapshot([withCandidate], { ...current, decisions }).valid).toBe(true);
+    const replay = await app.request("/account/cart/readiness", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(decisions),
+    });
+    expect(await replay.json()).toEqual({ readiness: current });
+    expect(events).toEqual([]);
+
+    for (const decision of ["accepted", "declined"] as const) {
+      const explicit = { optimization: { decision, lineId: "cli_1", listingId: "lst_lower" } };
+      const response = await app.request("/account/cart/readiness", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(explicit),
+      });
+      const snapshot = (await response.json()).readiness;
+      expect(cartReadinessDecisionsFromSnapshot(snapshot).optimization).toEqual(explicit.optimization);
+      expect(validateCartReadinessSnapshot([withCandidate], { ...snapshot, decisions: explicit }).valid).toBe(true);
+    }
+    expect(events.map((event) => event.scenarioState)).toEqual(["optimization-accepted", "optimization-declined"]);
+  });
+
+  it("rejects a guest-checkout actor before looking up the cart or saved address", async () => {
+    const { services, read } = setup([original], guestCheckoutActor());
+    expect((await read()).status).toBe(403);
+    expect(services.readCart).not.toHaveBeenCalled();
+    expect(saved).not.toHaveBeenCalled();
+    expect(forwarded).not.toHaveBeenCalled();
+  });
+
+  it.each(["address", "ordering", "payments"] as const)(
+    "bounds the entire quote when %s ignores cancellation",
+    async (stage) => {
+      vi.useFakeTimers();
+      const stalled = () => new Promise<never>(() => {});
+      if (stage === "address") saved.mockImplementationOnce(stalled);
+      if (stage === "ordering") previewCheckoutFulfillment.mockImplementation(stalled);
+      if (stage === "payments") {
+        previewCheckoutFulfillment
+          .mockImplementationOnce(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 2_000));
+            return preview();
+          })
+          .mockResolvedValueOnce(preview("lst_lower", "4.00", "26.00"));
+        previewCheckoutStatus.mockImplementation(stalled);
+      }
+      const { read } = setup();
+      const pending = read();
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(forwarded).toHaveBeenCalledTimes(stage === "address" ? 0 : stage === "ordering" ? 2 : 4);
+      const signals = forwarded.mock.calls.map(([, init]) => init?.signal);
+      for (const signal of signals) expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const body = await (await pending).json();
+      for (const signal of signals) expect(signal?.aborted).toBe(true);
+      expect(body).toMatchObject({
+        readiness: { accepted: null, savings: null, declined: { optimization: { decision: "none" } } },
+        deliveredQuote: {
+          current: { unavailableReason: "quote-timeout", deliveredTotal: { state: "unavailable", amount: null } },
+          alternative: null,
+          comparison: "unavailable",
+          savings: { state: "unavailable", amount: null },
+        },
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 
   it("reconciles split fee records for the same locked listing without dropping or double-counting units", async () => {
     const two = internalCartLineRow({
@@ -975,8 +1131,22 @@ describe("checkout cart routes", () => {
         );
         expect(response.status, `${routeKind} ${testCase.name}`).toBe(200);
         const body = (await response.json()) as { readiness: unknown };
+        const neutral = {
+          ...readiness.loaded,
+          optimization: {
+            available: false,
+            decision: "none",
+            proposedLineId: null,
+            proposedListingId: null,
+            currentListingId: null,
+            savingsAmount: null,
+            currency: null,
+          },
+        };
         expect(body.readiness, `${routeKind} ${testCase.name}`).toEqual({
           ...readiness,
+          loaded: neutral,
+          declined: neutral,
           accepted: null,
           savings: null,
         });

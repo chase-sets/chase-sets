@@ -23,6 +23,7 @@ type Allocation = Breakdown &
       | "cart-not-ready"
       | "fulfillment-unavailable"
       | "fees-unavailable"
+      | "quote-timeout"
       | null;
     sellers: readonly (Breakdown &
       Readonly<{
@@ -73,7 +74,7 @@ function matchesCart(
     preview.unavailableLines.length ||
     preview.materialChangeReasons.length ||
     preview.readyLineKeys.length !== lines.length ||
-    preview.sellerGroups.length !== snapshot.fulfillmentGroups.length
+    new Set(preview.sellerGroups.map((group) => group.sellerAccountId)).size !== snapshot.fulfillmentGroups.length
   )
     return false;
   const ready = new Set(preview.readyLineKeys);
@@ -153,9 +154,9 @@ function matchesCart(
   );
 }
 
-async function previewFees(request: Request, amount: string) {
+async function previewFees(request: Request, amount: string, fetch: typeof globalThis.fetch) {
   try {
-    const status = await createPaymentsRequestApiClient(request).previewCheckoutStatus({
+    const status = await createPaymentsRequestApiClient(request, { fetch }).previewCheckoutStatus({
       amount,
       currencyCode: "usd",
       requestedBalanceCreditAmount: basis.requestedBalanceCreditAmount,
@@ -177,14 +178,13 @@ async function previewFees(request: Request, amount: string) {
   }
 }
 
-async function quoteAllocation(
-  request: Request,
+function unavailableAllocation(
   cartLines: readonly CheckoutCartLineRow[],
   snapshot: CartReadinessSnapshot,
-  address: CheckoutShippingAddress | null | undefined,
-): Promise<Allocation> {
+  unavailableReason: Allocation["unavailableReason"],
+): Allocation {
   const subtotal = estimateCartReadinessSubtotal(cartLines, snapshot);
-  const missing = (unavailableReason: Allocation["unavailableReason"]): Allocation => ({
+  return {
     ...unknown,
     snapshotId: snapshot.snapshotId,
     unavailableReason,
@@ -194,7 +194,18 @@ async function quoteAllocation(
       groupId: group.groupId,
       deliveryEstimate: null,
     })),
-  });
+  };
+}
+
+async function quoteAllocation(
+  request: Request,
+  cartLines: readonly CheckoutCartLineRow[],
+  snapshot: CartReadinessSnapshot,
+  address: CheckoutShippingAddress | null | undefined,
+  fetch: typeof globalThis.fetch,
+): Promise<Allocation> {
+  const subtotal = estimateCartReadinessSubtotal(cartLines, snapshot);
+  const missing = (reason: Allocation["unavailableReason"]) => unavailableAllocation(cartLines, snapshot, reason);
   if (
     subtotal?.currency !== "USD" ||
     !snapshot.fulfillmentGroups.length ||
@@ -206,7 +217,7 @@ async function quoteAllocation(
   const lines = applyCartReadinessToLines(cartLines, snapshot);
   let preview: CheckoutFulfillmentPreview;
   try {
-    preview = await createOrderingRequestApiClient(request).previewCheckoutFulfillment({
+    preview = await createOrderingRequestApiClient(request, { fetch }).previewCheckoutFulfillment({
       checkoutSessionId: `cart-preview:${snapshot.snapshotId}`,
       sourceType: "cart-checkout",
       shippingOption: basis.shippingOption,
@@ -220,10 +231,12 @@ async function quoteAllocation(
   }
 
   const { totals } = preview;
-  const fee = await previewFees(request, totals.totalAmount);
+  const fee = await previewFees(request, totals.totalAmount, fetch);
   const feeCents = fee ? moneyToCents(fee.marketplace_checkout_fee_amount) : 0n;
   const totalCents = moneyToCents(totals.totalAmount);
   let remainder = feeCents;
+  // Ordering creates one draft per shipping origin. Cart groups all origins for each seller.
+  const sellers = [...new Set(preview.sellerGroups.map((group) => group.sellerAccountId))];
   return {
     snapshotId: snapshot.snapshotId,
     unavailableReason: fee ? null : "fees-unavailable",
@@ -232,23 +245,29 @@ async function quoteAllocation(
     tax: estimated(totals.salesTaxAmount),
     fees: fee ? estimated(fee.marketplace_checkout_fee_amount) : unavailable,
     deliveredTotal: fee ? estimated(fee.total_amount) : unavailable,
-    sellers: preview.sellerGroups.map((group, index) => {
+    sellers: sellers.map((seller, index) => {
+      const origins = preview.sellerGroups.filter((group) => group.sellerAccountId === seller);
+      const sum = (field: "itemSubtotalAmount" | "shippingChargeAmount" | "salesTaxAmount" | "totalAmount") =>
+        origins.reduce((total, origin) => total + moneyToCents(origin[field]), 0n);
+      const estimates = origins.map((group) => group.deliveryEstimate);
       // One cart fee, never one fixed charge per seller. These shares are display estimates only.
-      const sellerCents = moneyToCents(group.totalAmount);
-      const share =
-        index === preview.sellerGroups.length - 1 ? remainder : totalCents ? (sellerCents * feeCents) / totalCents : 0n;
+      const sellerCents = sum("totalAmount");
+      const share = index === sellers.length - 1 ? remainder : totalCents ? (sellerCents * feeCents) / totalCents : 0n;
       remainder -= share;
       return {
-        groupId: snapshot.fulfillmentGroups.find((g) => g.sellerAccountId === group.sellerAccountId)!.groupId,
-        items: exact(group.itemSubtotalAmount),
-        shipping: exact(group.shippingChargeAmount),
-        tax: estimated(group.salesTaxAmount),
+        groupId: snapshot.fulfillmentGroups.find((g) => g.sellerAccountId === seller)!.groupId,
+        items: exact(centsToMoneyAmount(sum("itemSubtotalAmount"))),
+        shipping: exact(centsToMoneyAmount(sum("shippingChargeAmount"))),
+        tax: estimated(centsToMoneyAmount(sum("salesTaxAmount"))),
         fees: fee ? estimated(centsToMoneyAmount(share)) : unavailable,
         deliveredTotal: fee ? estimated(centsToMoneyAmount(sellerCents + share)) : unavailable,
-        deliveryEstimate: group.deliveryEstimate
+        deliveryEstimate: estimates.every((estimate) => estimate?.earliestDate && estimate.latestDate)
           ? {
-              earliestDate: group.deliveryEstimate.earliestDate,
-              latestDate: group.deliveryEstimate.latestDate,
+              earliestDate: estimates.map((estimate) => estimate.earliestDate).sort()[0]!,
+              latestDate: estimates
+                .map((estimate) => estimate.latestDate)
+                .sort()
+                .at(-1)!,
             }
           : null,
       };
@@ -256,36 +275,93 @@ async function quoteAllocation(
   };
 }
 
+// One budget covers the address lookup and both rounds of parallel previews.
+// A transport that ignores cancellation must not keep the cart response open.
+const CART_QUOTE_TIMEOUT_MS = 3_000;
+
 export async function readCartDeliveredQuote(
   request: Request,
   lines: readonly CheckoutCartLineRow[],
   readiness: CartReadinessRead,
   firstAddress: () => Promise<CheckoutShippingAddress | null>,
 ): Promise<CartDeliveredQuote> {
-  const address = await firstAddress().catch(() => undefined);
-  const [current, candidate] = await Promise.all([
-    quoteAllocation(request, lines, readiness.declined, address),
-    readiness.accepted ? quoteAllocation(request, lines, readiness.accepted, address) : null,
-  ]);
-  const delta =
-    current.deliveredTotal.amount && candidate?.deliveredTotal.amount
-      ? moneyToCents(current.deliveredTotal.amount) - moneyToCents(candidate.deliveredTotal.amount)
-      : null;
-  const lower = delta !== null && delta > 0n;
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([request.signal, deadline.signal]);
+  const timer = setTimeout(() => deadline.abort(), CART_QUOTE_TIMEOUT_MS);
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    signal.throwIfAborted();
+    return globalThis.fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
+  };
+  const aborted = new Promise<null>((resolve) => {
+    if (signal.aborted) resolve(null);
+    else signal.addEventListener("abort", () => resolve(null), { once: true });
+  });
+  try {
+    const address = signal.aborted ? null : await Promise.race([firstAddress().catch(() => undefined), aborted]);
+    const result = signal.aborted
+      ? null
+      : await Promise.race([
+          Promise.all([
+            quoteAllocation(request, lines, readiness.declined, address, fetch),
+            readiness.accepted ? quoteAllocation(request, lines, readiness.accepted, address, fetch) : null,
+          ]),
+          aborted,
+        ]);
+    if (!result || signal.aborted) {
+      return {
+        ...basis,
+        sourceRevision: readiness.loaded.sourceRevision,
+        destination: address ? "first-saved" : "unavailable",
+        current: unavailableAllocation(lines, readiness.loaded, "quote-timeout"),
+        alternative: null,
+        comparison: "unavailable",
+        savings: unavailable,
+      };
+    }
+    const [current, candidate] = result;
+    const delta =
+      current.deliveredTotal.amount && candidate?.deliveredTotal.amount
+        ? moneyToCents(current.deliveredTotal.amount) - moneyToCents(candidate.deliveredTotal.amount)
+        : null;
+    const lower = delta !== null && delta > 0n;
+    return {
+      ...basis,
+      sourceRevision: readiness.declined.sourceRevision,
+      destination: address && !checkoutDeliveryServiceabilityIssue(address) ? "first-saved" : "unavailable",
+      current: lower ? current : { ...current, snapshotId: readiness.loaded.snapshotId },
+      alternative: lower ? candidate : null,
+      comparison: !candidate ? "no-candidate" : delta === null ? "unavailable" : lower ? "lower" : "not-lower",
+      savings: lower ? estimated(centsToMoneyAmount(delta)) : unavailable,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function publicCartSnapshot(snapshot: CartReadinessSnapshot): CartReadinessSnapshot {
+  if (snapshot.optimization.decision !== "none") return snapshot;
   return {
-    ...basis,
-    sourceRevision: readiness.declined.sourceRevision,
-    destination: address && !checkoutDeliveryServiceabilityIssue(address) ? "first-saved" : "unavailable",
-    current,
-    alternative: lower ? candidate : null,
-    comparison: !candidate ? "no-candidate" : delta === null ? "unavailable" : lower ? "lower" : "not-lower",
-    savings: lower ? estimated(centsToMoneyAmount(delta)) : unavailable,
+    ...snapshot,
+    optimization: {
+      available: false,
+      decision: "none",
+      proposedLineId: null,
+      proposedListingId: null,
+      currentListingId: null,
+      savingsAmount: null,
+      currency: null,
+    },
   };
 }
 
 export function publicCartReadiness(readiness: CartReadinessRead, quote?: CartDeliveredQuote): CartReadinessRead {
   const amount = quote?.savings.amount;
-  if (!amount || !readiness.accepted) return { ...readiness, accepted: null };
+  if (!amount || !readiness.accepted) {
+    // Clients submit the declined slot for normal checkout. Without an offer
+    // that must be the original no-decision snapshot, including its replay ID.
+    const neutral = publicCartSnapshot(readiness.loaded);
+    return { ...readiness, loaded: neutral, declined: neutral, accepted: null, savings: null };
+  }
   const offered = (snapshot: CartReadinessSnapshot) => ({
     ...snapshot,
     optimization: { ...snapshot.optimization, available: true, savingsAmount: amount },
