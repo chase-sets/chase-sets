@@ -191,7 +191,10 @@ async function seller(width, theme, js) {
   const search = page.getByRole("searchbox", { name: "Search by title" });
   await expect(search).toBeInViewport({ ratio: 1 });
   const first = page.locator('input[value="lst_active"]');
-  const firstBox = await first.boundingBox();
+  // A live patch can replace the row between finding the input and reading its box.
+  await expect(first).toBeInViewport({ ratio: 1 });
+  const firstBox = await first.evaluate((input) => input.getBoundingClientRect().toJSON());
+  assert(firstBox.height > 0 && firstBox.width > 0, "the first checkbox is rendered");
   const bottom =
     width < 768 ? await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox() : null;
   console.log(
@@ -265,6 +268,11 @@ async function seller(width, theme, js) {
     await expect(page.locator('[data-shell-header-box="painted"] input[type="search"]')).toBeHidden();
     await expect(page.locator("main a[rel=next]")).toBeVisible();
     if (js) await capture(page, "floor", theme);
+    // Switching shells can start a document navigation after the URL changes.
+    if (js)
+      await page.waitForFunction(
+        () => window.__hydratedAt && !document.querySelector("main")?.hasAttribute("aria-busy"),
+      );
     await dock.getByRole("link", { name: "Browse", exact: true }).tap();
     await expect(page).toHaveURL(origin + "/search");
     await expect(dock.getByRole("link", { name: /Buy Cart/ })).toBeVisible();
@@ -273,7 +281,12 @@ async function seller(width, theme, js) {
     await expect(cartBadge).toHaveText("2");
     await expect(dock.getByRole("link", { name: "Inventory", exact: true })).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "Marketplace search" })).toBeVisible();
-    if (js) await page.evaluate(() => navigation.transition?.finished);
+    if (js) {
+      await page.waitForFunction(
+        () => window.__hydratedAt && !document.querySelector("main")?.hasAttribute("aria-busy"),
+      );
+      await page.evaluate(() => navigation.transition?.finished);
+    }
     await page.goBack();
     await expect(page).toHaveURL(origin + "/account/listings");
     await expect(search).toBeVisible();
