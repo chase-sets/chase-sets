@@ -4,6 +4,7 @@ import type { ChannelsApiEnv } from "../../../api";
 import { historyRoutes } from "../api/history-route";
 import { coordinatorFixture } from "../../connector-client/tests/coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../../connector-client/domain/operation-coordinator";
+import { changeProviderBudget } from "../../connector-client/integrations/connector-indexeddb";
 import { assertHistoryResult, historicalDetail, type HistoryWork } from "../domain/history";
 import { historyHeader, parseHistoryFile } from "../domain/history-file";
 import { historicalRow, historyProgress } from "../read-model/history-summary";
@@ -126,13 +127,59 @@ describe("address-free history", () => {
   });
 });
 describe("paired history reads", () => {
+  it.each(["session", "search", "detail"] as const)(
+    "limits only the failing history %s endpoint and starts its timeout inside the slot",
+    async (endpoint) => {
+      const f = await coordinatorFixture();
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      const calls: number[] = [];
+      try {
+        const coordinator = createConnectorOperationCoordinator({
+          ...f.ports,
+          historyAccess: async () => "granted",
+          wait: async (ms) => f.setNow(f.now() + ms),
+          request: async (req) => {
+            if (req.url.endsWith("/claim"))
+              return Response.json(
+                { reservation: null, pollWindowSeconds: 60 },
+                {
+                  headers: {
+                    "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+                    "X-Channel-History": JSON.stringify({
+                      ...work,
+                      expiresAt: f.now() + 90_000,
+                      orderNumber: endpoint === "detail" ? detail.orderNumber : null,
+                    }),
+                  },
+                },
+              );
+            if (req.url.endsWith("/ingest")) return Response.json({}, { status: 202 });
+            calls.push(timeout.mock.calls.at(-1)![0]);
+            if (endpoint !== "session" && req.url.includes("auth-detail"))
+              return Response.json({ seller: { sellerKey: "private marker" } });
+            return new Response(null, { status: 503 });
+          },
+        });
+        await coordinator.coordinate({ ...f.input, reason: "work" });
+        expect(calls).toEqual(endpoint === "session" ? [10_000] : [10_000, 10_000]);
+        const state = await changeProviderBudget(f.indexedDB, f.input.connectionId, (row) => ({ result: row }));
+        expect(state).toEqual({
+          next: f.now() + 10_000,
+          served: { history: f.now() },
+          retry: { [endpoint]: { failures: 1, due: f.now() + 30_000 } },
+        });
+      } finally {
+        timeout.mockRestore();
+      }
+    },
+  );
   it("treats bad history control and a failed admission independently of the stock hold", async () => {
     for (const header of ["not-json", JSON.stringify({ ...work, expiresAt: Date.now() + 90_000 })]) {
       const f = await coordinatorFixture();
       const coordinator = createConnectorOperationCoordinator({
         ...f.ports,
         historyAccess: async () => "granted",
-        wait: async () => {},
+        wait: async (ms) => f.setNow(f.now() + ms),
         request: async (req) =>
           req.url.endsWith("/claim")
             ? Response.json(
@@ -154,10 +201,11 @@ describe("paired history reads", () => {
     const f = await coordinatorFixture();
     let access: "required" | "granted" = "required";
     const requests: Request[] = [];
+    const wait = vi.fn(async (ms: number) => f.setNow(f.now() + ms));
     const coordinator = createConnectorOperationCoordinator({
       ...f.ports,
       historyAccess: async () => access,
-      wait: async () => {},
+      wait,
       request: async (request) => {
         requests.push(request);
         if (request.url.endsWith("/claim")) {
@@ -186,6 +234,7 @@ describe("paired history reads", () => {
     access = "granted";
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
     expect(requests).toHaveLength(6);
+    expect(wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
     const last = requests[5]!;
     expect(last.url).toMatch(/\/ingest$/);
     const body = await last.json();
@@ -203,8 +252,7 @@ describe("paired history reads", () => {
         ? Response.json({ seller: { sellerKey: "private marker" } })
         : Response.json(next),
     );
-    const wait = vi.fn(async () => {});
-    return { request, wait, now: () => 0, permitted: async () => true };
+    return { request, now: () => 0, permitted: async () => true };
   }
   it("caches only for this scan, excludes buyer fields from signatures and distinguishes a missing detail from an outage", async () => {
     const summary = {
@@ -224,7 +272,7 @@ describe("paired history reads", () => {
     await readHistory(work, "connection", ports, cache);
     expect(ports.request).toHaveBeenCalledTimes(3);
     await readHistory({ ...work, scanId: crypto.randomUUID() }, "connection", ports, cache);
-    expect(ports.wait).toHaveBeenCalledTimes(2);
+    expect(ports.request.mock.calls.filter(([request]) => request.url.includes("auth-detail"))).toHaveLength(2);
     for (const status of [404, 429, 500, 503, 0]) {
       const failing = fixture(detail);
       failing.request.mockImplementation(async (req) => {
@@ -237,12 +285,11 @@ describe("paired history reads", () => {
       });
     }
   });
-  it("only sends the seller key to the browser's list read, spaces the reads, strips addresses and sends no platform bearer", async () => {
+  it("only sends the seller key to the browser's list read, strips addresses and sends no platform bearer", async () => {
     const ports = fixture({ orders: [{ ...detail }], totalOrders: 1 });
     const page = await readHistory(work, "connection", ports);
     expect(page).toMatchObject({ kind: "page", references: ["SHOP-101"], total: 1 });
     expect(JSON.stringify(page)).not.toContain("private marker");
-    expect(ports.wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
     const search = ports.request.mock.calls[1]![0];
     expect(search.method).toBe("POST");
     expect(await search.json()).toMatchObject({

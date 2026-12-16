@@ -63,6 +63,7 @@ import {
   createProjectionDispatchRecovery,
   createNativeProjectionDispatchRecovery,
   startProjectionDispatchPump,
+  type ProjectionDispatch,
   type WorkerHostRuntime,
   type WorkerRunner,
   type WorkerRunnerLoop,
@@ -445,6 +446,8 @@ const projectionRunners = collectWorkerRunners(runtime, {
 // and a hung operation cannot pin projection replay capacity.
 const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
   dispatches: nativeDispatches,
+  // An operator's rebuild of a group its host recovers runs on that host.
+  rebuildDispatch: (dispatch, signal, request, progress) => nativeDispatchRecovery(dispatch)(signal, request, progress),
   controlPlane,
   runnerCount: config.projectionOperations.runnerCount,
   claimTtlMs: config.leaseTtlMs * 4,
@@ -564,29 +567,35 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
 // is reset and replayed under its group lease: by the host itself when it
 // recovers the group (category and search), else in TypeScript. A failed native recovery
 // falls back to the TypeScript one; native passes resume once it is caught up.
-const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
-  const typescript = createProjectionDispatchRecovery(dispatch, {
+function recoveryFailureReason(cause: unknown) {
+  return cause instanceof Error ? cause.message.slice(0, 300) : String(cause).slice(0, 300);
+}
+function typescriptDispatchRecovery(dispatch: ProjectionDispatch) {
+  return createProjectionDispatchRecovery(dispatch, {
     controlPlane,
     workerId: config.workerId,
     leaseTtlMs: config.leaseTtlMs,
     leaseRenewIntervalMs: config.leaseRenewIntervalMs,
     workSignalStore,
   });
-  const native = dispatch.recoversNatively;
-  const reason = (cause: unknown) =>
-    cause instanceof Error ? cause.message.slice(0, 300) : String(cause).slice(0, 300);
+}
+// The host's own recovery of a group it recovers, falling back to TypeScript.
+function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
+  const host = dispatch === discoverySearchDispatch ? "discovery-search-host" : "discovery-category-host";
+  return createNativeProjectionDispatchRecovery(dispatch, {
+    workSignalStore,
+    fallback: typescriptDispatchRecovery(dispatch),
+    onFallback: (cause) =>
+      logger.error("Native projection group recovery failed; recovering it in TypeScript.", {
+        type: `${host}.recovery_native_failed`,
+        reason: recoveryFailureReason(cause),
+      }),
+  });
+}
+const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
+  const reason = recoveryFailureReason;
   return {
-    recover: native
-      ? createNativeProjectionDispatchRecovery(dispatch, {
-          workSignalStore,
-          fallback: typescript,
-          onFallback: (cause) =>
-            logger.error("Native projection group recovery failed; recovering it in TypeScript.", {
-              type: `${host}.recovery_native_failed`,
-              reason: reason(cause),
-            }),
-        })
-      : typescript,
+    recover: dispatch.recoversNatively ? nativeDispatchRecovery(dispatch) : typescriptDispatchRecovery(dispatch),
     onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
       const fields = { type: `${host}.recovery_${outcome}` };
       if (outcome === "failed")

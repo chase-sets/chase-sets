@@ -18,6 +18,7 @@ import {
   createWorkerRunnerLeaseName,
   createWorkerRunnerLoop,
   DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
+  ProjectionRunnerLeaseUnavailableError,
   tryRunWithRenewedLease,
   type WorkerHolderLifecycleEvent,
   type WorkerRuntimeObserver,
@@ -152,6 +153,31 @@ describe("native projection transport", () => {
       connect.mockRestore();
     }
   });
+  it.each(["category", "search"] as const)(
+    "sends the %s rebuild verb only for a rebuild request",
+    async (projection) => {
+      const owner = `native-${projection}-${"a".repeat(32)}`;
+      const { connect, peer, writes, port } = socket(projection);
+      try {
+        const step = port.recover!(hostLine, new AbortController().signal, "rebuild");
+        expect(writes).toEqual([`${projection}.rebuild ` + hostLine]);
+        peer.push(`recovery ${owner} 7 reset\n`);
+        peer.push(null);
+        expect(await step).toEqual({ kind: "recovery", ownerId: owner, fencingToken: 7n, step: "reset" });
+      } finally {
+        connect.mockRestore();
+      }
+      const unknown = socket(projection);
+      try {
+        await expect(unknown.port.recover!(hostLine, new AbortController().signal, "reset" as never)).rejects.toThrow(
+          /^Projection host unavailable or invalid reply\.$/u,
+        );
+        expect(unknown.writes).toEqual([]);
+      } finally {
+        unknown.connect.mockRestore();
+      }
+    },
+  );
   it.each(["abort", "deadline"])("destroys a stalled connection on %s even with partial bytes", async (mode) => {
     vi.useFakeTimers();
     const { connect, peer, port } = socket();
@@ -583,6 +609,114 @@ describe("projection dispatch selection", () => {
       expect(error instanceof Error && error.message.includes("handback required"), label).toBe(refused);
       expect(recordProjectionOperationProgress.mock.calls.length, label).toBe(refused ? 0 : 1);
     }
+  });
+
+  it("rebuilds a dispatched group on its host, retrying contention and finishing a started rebuild as a recovery", async () => {
+    const subscription = (projectionName: string) => ({
+      checkpointKey: `${projectionName}:catalog:v1`,
+      projectionName,
+      targetContextName: "inventory",
+    });
+    const [first, second] = ["first", "second"].map((name) => ({
+      ...createProjectionGroup({ subscriptionRunners: [subscription(name)] }),
+      projectionName: name,
+    }));
+    const runtime = {
+      projectionGroups: [first!, second!],
+      subscriptionRunners: [first!, second!].flatMap((group) => group.subscriptionRunners),
+    };
+    const dispatchOf = (group: typeof first, recoversNatively = true) =>
+      ({
+        group,
+        binding: group,
+        assertBound: vi.fn(),
+        recoversNatively,
+      }) as unknown as ProjectionDispatch;
+    const native = dispatchOf(first);
+    type Rebuild = NonNullable<Parameters<typeof collectProjectionOperationRunners>[1]["rebuildDispatch"]>;
+    const run = async (
+      dispatch: ProjectionDispatch,
+      operationKind: "rebuild-projection-group" | "retry-blocked-stream",
+      rebuildDispatch: Rebuild,
+      leaseAcquireTimeoutMs = 60_000,
+      state: "running" | "cancel_requested" = "running",
+    ) => {
+      const operation = createClaimedOperationRecord({
+        operationKind,
+        projectionKey: "first:catalog:v1",
+        streamId: "item-1",
+      });
+      const completeProjectionOperation = vi.fn<PlatformControlPlane["completeProjectionOperation"]>(async () => true);
+      const failProjectionOperation = vi.fn<PlatformControlPlane["failProjectionOperation"]>(async () => true);
+      const acquireLease = vi.fn(async () => null);
+      const controlPlane = createAlwaysLeasedControlPlane({
+        claimProjectionOperation: vi
+          .fn<PlatformControlPlane["claimProjectionOperation"]>()
+          .mockResolvedValueOnce({ ...operation, contextName: "inventory", projectionName: "first" })
+          .mockResolvedValue(null),
+        recordProjectionOperationProgress: async () => true,
+        getProjectionOperation: async () => ({ ...operation, state }),
+        completeProjectionOperation,
+        failProjectionOperation,
+        acquireLease,
+      });
+      const [runner] = collectProjectionOperationRunners(runtime as never, {
+        dispatches: [dispatch, dispatchOf(second)],
+        rebuildDispatch,
+        controlPlane,
+        leaseAcquireTimeoutMs,
+        leaseAcquireRetryIntervalMs: 1,
+      });
+      const error = await runner.runOnce().then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      return { error, completeProjectionOperation, failProjectionOperation, acquireLease };
+    };
+    // Contended before the rebuild starts: ask for it again. Once a step has
+    // started it, later calls continue it as a recovery, never resetting it twice,
+    // and contention no longer counts against the acquire timeout: other workers
+    // may be replaying it.
+    const requests: string[] = [];
+    const rebuild = (replies: ("contended" | "started" | "done")[]): Rebuild =>
+      vi.fn(async (dispatch, _signal, request, progress) => {
+        expect(dispatch).toBe(native);
+        requests.push(request);
+        const reply = replies.shift()!;
+        if (reply === "started") {
+          progress.started = true;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        return reply === "done";
+      });
+    const done = await run(
+      native,
+      "rebuild-projection-group",
+      rebuild(["contended", "started", "contended", "done"]),
+      5,
+    );
+    expect(done.error).toBeUndefined();
+    expect(requests).toEqual(["rebuild", "rebuild", "recover", "recover"]);
+    expect(done.completeProjectionOperation).toHaveBeenCalledTimes(1);
+    // The TypeScript path never takes the group lease for a dispatched group.
+    expect(done.acquireLease).not.toHaveBeenCalled();
+    // A lease that never frees before the rebuild starts requeues the operation,
+    // as the TypeScript path does.
+    const contended = await run(native, "rebuild-projection-group", async () => false, 5);
+    expect(contended.error).toBeInstanceOf(ProjectionRunnerLeaseUnavailableError);
+    expect(contended.failProjectionOperation).toHaveBeenCalledWith(expect.objectContaining({ retryable: true }));
+    // A cancel stops it before the next call.
+    const unused = vi.fn(async () => true);
+    const cancelled = await run(native, "rebuild-projection-group", unused, 60_000, "cancel_requested");
+    expect(cancelled.completeProjectionOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ result: expect.objectContaining({ state: "cancelled" }) }),
+    );
+    // No native blocked-stream retry, and no rebuild on a host that does not recover the group.
+    expect(String((await run(native, "retry-blocked-stream", unused)).error)).toContain("handback required");
+    expect(String((await run(dispatchOf(first, false), "rebuild-projection-group", unused)).error)).toContain(
+      "handback required",
+    );
+    expect(unused).not.toHaveBeenCalled();
   });
 
   it("keeps the unselected runner, timer, heartbeat, readiness and status trace byte-identical", async () => {
