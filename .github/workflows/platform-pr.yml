@@ -2449,7 +2449,7 @@ jobs:
 
       # A tolerated delete error can have a successful conclusion. Only the raw
       # outcome confirms removal to the post-merge cleanup requester.
-      - name: Confirm smoke-only preview released
+      - name: Confirm smoke-only preview released (pr-${{ github.event.pull_request.number }})
         if: success() && steps.preview_release.outcome == 'success'
         run: echo "Smoke checks passed. Preview released; no review URL was retained." >> "$GITHUB_STEP_SUMMARY"
 

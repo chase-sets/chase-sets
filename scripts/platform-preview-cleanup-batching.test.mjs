@@ -803,7 +803,7 @@ describe("preview deploy under the PR lock", () => {
     expect(retention).toBeLessThan(steps.indexOf(cleanup));
     expect(cleanup.id).toBe("preview_release");
     expect(steps[steps.indexOf(cleanup) + 1]).toMatchObject({
-      name: "Confirm smoke-only preview released",
+      name: "Confirm smoke-only preview released (pr-${{ github.event.pull_request.number }})",
       if: "success() && steps.preview_release.outcome == 'success'",
     });
     for (const name of ["Capture preview Kubernetes deploy diagnostics", "Snapshot preview Postgres connections"]) {

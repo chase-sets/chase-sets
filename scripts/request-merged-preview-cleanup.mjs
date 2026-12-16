@@ -42,11 +42,15 @@ export function requestMergedPreviewCleanup(repository, sha, gh = github) {
   const { jobs } = get(`actions/runs/${run.id}/jobs?per_page=100`);
   const deploy = jobs.find((job) => job.name === "Deploy Preview and Smoke" && job.conclusion === "success");
   if (!deploy) return;
-  // A shared head is not evidence that this PR's namespace was released.
+  // GitHub can clear the linked PRs after merge. A head SHA can be shared,
+  // so require the exact namespace's confirmation even when a link survives.
   if (
-    run.pull_requests?.length === 1 &&
-    run.pull_requests[0].number === pr.number &&
-    deploy.steps?.some((step) => step.name === "Confirm smoke-only preview released" && step.conclusion === "success")
+    Array.isArray(run.pull_requests) &&
+    (run.pull_requests.length === 0 ||
+      (run.pull_requests.length === 1 && run.pull_requests[0]?.number === pr.number)) &&
+    deploy.steps?.some(
+      (step) => step.name === `Confirm smoke-only preview released (pr-${pr.number})` && step.conclusion === "success",
+    )
   )
     return;
 
