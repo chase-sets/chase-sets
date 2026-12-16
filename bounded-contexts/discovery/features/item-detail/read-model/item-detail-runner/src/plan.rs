@@ -20,8 +20,10 @@ pub enum Bind {
 pub enum Refusal {
     /// The incumbent throws a plain error, which quarantines the stream.
     WrongStream,
-    /// A shape this port does not reproduce. The group stalls, and the
-    /// incumbent applies the fact on handback.
+    /// A shape this port does not reproduce. The group stalls until an
+    /// operator hands it back: the incumbent then applies the fact (a numeric
+    /// bind) or throws and quarantines its stream (a non-string `subtitle`, a
+    /// non-array `lines` or `optionIds`).
     Payload(&'static str),
 }
 
@@ -80,6 +82,12 @@ pub(crate) fn json(value: Option<&Value>) -> Bind {
 
 pub(crate) fn text(value: &str) -> Bind {
     Bind::Text(value.to_owned())
+}
+
+/// JavaScript's `<` on strings: UTF-16 code units, so a supplementary
+/// character sorts before U+E000 to U+FFFF.
+pub fn js_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
 }
 
 /// JavaScript truthiness of a payload member; undefined is falsy.

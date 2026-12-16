@@ -195,11 +195,10 @@ async fn cascade(db: &mut Db<'_, '_>, ids: Vec<String>) -> Result<(), Error> {
     if cursor.completed {
         return Ok(());
     }
-    // JavaScript's `<` on strings compares UTF-16 code units.
     let mut ids = ids;
-    ids.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    ids.sort_by(|a, b| plan::js_cmp(a, b));
     if let Some(after) = &cursor.id {
-        ids.retain(|id| id.encode_utf16().cmp(after.encode_utf16()).is_gt());
+        ids.retain(|id| plan::js_cmp(id, after).is_gt());
     }
     if ids.is_empty() {
         let done = Cursor {

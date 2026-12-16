@@ -965,6 +965,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../../../search/read-model/search-projection-backend/Cargo.toml",
       "../../../search/read-model/search-projection-backend/src/lib.rs",
       "../../../search/read-model/search-projection-backend/src/localized.rs",
+      "../../../search/read-model/search-projection-backend/src/envelope.rs",
     ]) {
       const path = posix.join(itemDetailWriterDir, target);
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");

@@ -548,6 +548,18 @@ it.skipIf(!config)(
         await item("itm_two", "retired");
         await item("itm_three", "created", { itemId: "itm_three", title: "Archived Promo", subtitle: "" });
         await item("itm_three", "archived");
+        // Field values whose ids are not strings, or absent (each set drops the
+        // entries whose id is not text, so each odd shape gets its own item),
+        // and an empty blueprint id, which the incumbent treats as none.
+        await item("itm_odd", "created", { itemId: "itm_odd", title: "Odd Fields" });
+        await item("itm_odd", "blueprint-assigned", { blueprintId: "" });
+        await item("itm_odd", "field-value-set", { fieldId: 5, value: "five" });
+        await item("itm_odd", "field-value-set", { fieldId: true, value: 1 });
+        await item("itm_odd", "field-value-set", { fieldId: "fld_set", value: { reference_record_id: "ref_set" } });
+        await item("itm_null", "created", { itemId: "itm_null", title: "Null Field" });
+        await item("itm_null", "field-value-set", { fieldId: null, value: "null id" });
+        await item("itm_orphan", "created", { itemId: "itm_orphan", title: "Orphan Field" });
+        await item("itm_orphan", "field-value-set", { value: "orphan" });
         // Revisions that fan out to the pages that read them.
         await append("catalog.field-fld_rarity", "field.configured", { name: "Rarity Tier" });
         await append("catalog.reference-record-ref_series", "reference-record.revised", {
@@ -583,7 +595,15 @@ it.skipIf(!config)(
           )
         ).rows;
         console.info("pages", JSON.stringify(pages));
-        expect(pages.map((p) => p.catalog_item_id)).toEqual(["itm_box", "itm_one", "itm_three", "itm_two"]);
+        expect(pages.map((p) => p.catalog_item_id)).toEqual([
+          "itm_box",
+          "itm_null",
+          "itm_odd",
+          "itm_one",
+          "itm_orphan",
+          "itm_three",
+          "itm_two",
+        ]);
         const redirects = (
           await native.query<{ entity_kind: string }>(
             "SELECT entity_kind,slug,target_slug FROM discovery_slug_redirects ORDER BY 1,2",
@@ -598,6 +618,13 @@ it.skipIf(!config)(
             )
           ).rows,
         ).toEqual([{ schema: true }]);
+        expect(
+          (
+            await native.query(
+              "SELECT blueprint_id,blueprint,product_schema,jsonb_array_length(field_values) AS n FROM discovery_item_detail_pages WHERE catalog_item_id='itm_odd'",
+            )
+          ).rows,
+        ).toEqual([{ blueprint_id: "", blueprint: null, product_schema: null, n: 3 }]);
         console.info("a: every handler, localized and numeric shapes, redirects, contents and fan-out revisions");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
@@ -701,6 +728,10 @@ it.skipIf(!config)(
           label: "Value",
           numericValue: "abc",
         });
+        // A handler-less lifecycle fact on a quarantined stream is neither
+        // deferred nor claimed, by a pass or by a retry.
+        await append("catalog.categories-x", "category.revised", { name: "Elsewhere" });
+        const lifecycle = await append("catalog.categories-x", "category.published");
         await item("itm_one", "tags-set", { tags: ["moves on"] });
         note("e", await probe({}));
         await ts();
@@ -719,7 +750,21 @@ it.skipIf(!config)(
             )
           ).state,
         );
+        note("e-retry-unhandled", await probe({ retry: "catalog.categories-x" }));
+        note(
+          "e-retry-unhandled-incumbent",
+          (
+            await leased(otherControl, "detail-incumbent", (ctx) =>
+              incumbent(inc, source).runner.retryBlockedStream("catalog.categories-x", ctx),
+            )
+          ).state,
+        );
         await parity();
+        for (const db of [native, inc])
+          expect(
+            (await db.query("SELECT 1 FROM event_subscription_applications WHERE event_id=$1", [lifecycle.eventId]))
+              .rows,
+          ).toEqual([]);
         console.info("e: rejections quarantine the same streams; retries match");
 
         // A 501-item category cascade: each side refreshes one 500-item budget,
@@ -764,35 +809,37 @@ it.skipIf(!config)(
       console.info("receipts", JSON.stringify(receipts), head);
       expect(receipts).toEqual([
         "empty=applied 0 0",
-        // 56 facts; the unread type and the three unhandled lifecycle facts are not claimed.
-        "a=applied 56 55",
+        // 65 facts; the unread type is not read and the unhandled lifecycle facts are not claimed.
+        "a=applied 65 64",
         "b-incumbent=1",
-        "b-native=applied 58 1",
+        "b-native=applied 67 1",
         "c-steps=reset,completed",
         "c-current=current",
-        "c-after=applied 58 0",
+        "c-after=applied 67 0",
         // A stalled fact fails the pass; nothing past it commits.
         "d-native=page refused",
         "d-incumbent=1",
-        "d-resume=applied 59 0",
+        "d-resume=applied 68 0",
         "f-native=source refused",
         "f-incumbent=global read failed",
-        "f-repaired=applied 60 1",
-        "e=applied 67 7",
-        'e-blocked=[["catalog.dimension-dim_bad",1],["catalog.dimension-dim_value",0],["catalog.items-x",0]]',
+        "f-repaired=applied 69 1",
+        "e=applied 78 9",
+        'e-blocked=[["catalog.categories-x",0],["catalog.dimension-dim_bad",1],["catalog.dimension-dim_value",0],["catalog.items-x",0]]',
         "e-retry=still blocked",
         "e-retry-none=already resolved",
         "e-retry-incumbent=still-blocked",
+        "e-retry-unhandled=still blocked",
+        "e-retry-unhandled-incumbent=still-blocked",
         // One 500-item budget per pass; the checkpoint stays before the cascade.
-        "g-native=applied 67 500",
+        "g-native=applied 78 500",
         "g-incumbent=500",
-        "g-native-done=applied 68 1",
+        "g-native-done=applied 79 1",
         "g-incumbent-done=1",
-        "h-native=applied 68 500",
+        "h-native=applied 79 500",
         "h-incumbent-native-target=1",
         "h-incumbent=500",
         "h-incumbent-done=1",
-        "h-after=applied 69 0",
+        "h-after=applied 80 0",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

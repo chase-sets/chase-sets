@@ -59,7 +59,7 @@ pub const BUDGET: u32 = 500;
 
 mod plan;
 mod sql;
-pub use plan::{Bind, Plan, Redirect, Refresh, Refusal, Statement, plan};
+pub use plan::{Bind, Plan, Redirect, Refresh, Refusal, Statement, js_cmp, plan};
 #[cfg(feature = "native-postgres")]
 mod page;
 #[cfg(feature = "native-postgres")]

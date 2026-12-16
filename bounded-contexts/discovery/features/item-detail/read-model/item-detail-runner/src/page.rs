@@ -91,6 +91,10 @@ struct Item {
 }
 
 impl Item {
+    /// `item.blueprint_id` when truthy: an empty id is no blueprint.
+    fn blueprint(&self) -> Option<&str> {
+        self.blueprint_id.as_deref().filter(|id| !id.is_empty())
+    }
     fn read(row: &Row) -> Result<Self, Error> {
         Ok(Self {
             id: string(row, "catalog_item_id")?,
@@ -116,8 +120,18 @@ impl Item {
     }
 }
 
+/// A field-value entry's `fieldId` as the incumbent reads it.
+enum FieldId<'a> {
+    /// `entry.fieldId` is undefined: the page entry omits fieldId and fieldName.
+    Absent,
+    /// A string id, looked up by name.
+    Text(&'a str),
+    /// null, a number or a boolean: never a name map key, so it is its own name.
+    Raw(&'a Value),
+}
+
 struct Field<'a> {
-    id: &'a str,
+    id: FieldId<'a>,
     entry: &'a Value,
 }
 
@@ -127,14 +141,25 @@ struct Parsed<'a> {
     categories: Vec<&'a str>,
 }
 
-/// A field-value entry this port reproduces: an object with a string fieldId.
-/// Others reach the incumbent's set-based lookups as other key types.
+/// The field-value entries this port reproduces. The incumbent throws on a
+/// null entry (`entry.fieldId`), and an array or object id reaches
+/// node-postgres's array encoding; both refuse.
 fn fields(item: &Item) -> Result<Vec<Field<'_>>, Error> {
     items(&item.field_values)
         .iter()
-        .map(|entry| match entry.get("fieldId") {
-            Some(Value::String(id)) if entry.is_object() => Ok(Field { id, entry }),
-            _ => Err(Error::State),
+        .map(|entry| {
+            let id = match entry {
+                Value::Null => return Err(Error::State),
+                Value::Object(map) => match map.get("fieldId") {
+                    None => FieldId::Absent,
+                    Some(Value::String(id)) => FieldId::Text(id),
+                    Some(Value::Array(_) | Value::Object(_)) => return Err(Error::State),
+                    Some(raw) => FieldId::Raw(raw),
+                },
+                // A primitive or array entry has no fieldId or value member.
+                _ => FieldId::Absent,
+            };
+            Ok(Field { id, entry })
         })
         .collect()
 }
@@ -188,14 +213,16 @@ pub(crate) async fn refresh(
         let raw = strings(&item.category_ids);
         let categories = unique(raw.iter().copied());
         for field in &fields {
-            field_ids.insert(field.id);
+            if let FieldId::Text(id) = field.id {
+                field_ids.insert(id);
+            }
             if let Some(id) = reference_id(field.entry.get("value")) {
                 reference_ids.insert(id);
             }
         }
         category_ids.extend(categories.iter().copied());
-        if let Some(id) = &item.blueprint_id {
-            blueprint_ids.insert(id.as_str());
+        if let Some(id) = item.blueprint() {
+            blueprint_ids.insert(id);
         }
         if categories.len() != raw.len() {
             let deduped = Value::from(categories.clone());
@@ -244,14 +271,18 @@ pub(crate) async fn refresh(
             .iter()
             .map(|field| {
                 let mut out = Map::new();
-                out.insert("fieldId".into(), field.id.into());
-                out.insert(
-                    "fieldName".into(),
-                    field_names
-                        .get(field.id)
-                        .map_or(field.id, String::as_str)
-                        .into(),
-                );
+                match field.id {
+                    FieldId::Absent => {}
+                    FieldId::Text(id) => {
+                        out.insert("fieldId".into(), id.into());
+                        let name = field_names.get(id).map_or(id, String::as_str);
+                        out.insert("fieldName".into(), name.into());
+                    }
+                    FieldId::Raw(id) => {
+                        out.insert("fieldId".into(), id.clone());
+                        out.insert("fieldName".into(), id.clone());
+                    }
+                }
                 if let Some(value) = field.entry.get("value") {
                     out.insert("value".into(), value.clone());
                 }
@@ -272,15 +303,14 @@ pub(crate) async fn refresh(
                 json!({ "categoryId": id, "slug": slug, "name": name })
             })
             .collect();
-        let blueprint = item.blueprint_id.as_deref().map(|id| {
+        let blueprint = item.blueprint().map(|id| {
             json!({
                 "blueprintId": id,
                 "name": blueprint_names.get(id).map_or(id, String::as_str),
             })
         });
         let schema = item
-            .blueprint_id
-            .as_deref()
+            .blueprint()
             .and_then(|id| schemas.get(id))
             .cloned()
             .unwrap_or(Value::Null);

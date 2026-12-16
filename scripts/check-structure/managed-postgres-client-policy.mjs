@@ -414,6 +414,8 @@ const itemDetailWriter = {
       "ebbb4ce78e3990320e7736ec7378dd11e8fbb9b33ee6e15267c1007663cb34ea",
     "../../../search/read-model/search-projection-backend/src/localized.rs":
       "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
+    "../../../search/read-model/search-projection-backend/src/envelope.rs":
+      "6772c012e5785cb66d430de485c1d0d3d465fe8aa5f577d1e976c7849d8491df",
     "../../../../support/runtime-support/slug-backend/Cargo.toml":
       "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
     "../../../../support/runtime-support/slug-backend/src/lib.rs":
@@ -421,11 +423,11 @@ const itemDetailWriter = {
   },
   consumers: {
     "examples/item_detail_runner_parity.rs": "578efad0d45fb70b309848fb6b9e3a558c9c2dfeb54271d5d05bdc28906c56e6",
-    "src/lib.rs": "788d40b5578a896c7847a8ff55472d7be74568b15de05ff8b481725c696a03c8",
-    "src/page.rs": "c12b9cc59dc1349869368eea43aa979732bf3d73afb536c056f93ecd83b18609",
-    "src/plan.rs": "85a60a41d912cd7b13ab886c4805913c59679dde63368e650350b2e29876fe1b",
-    "src/postgres.rs": "eb7dd711f8af497b1ac66db8d68fb6887fa0f7cb00693357fb5b0b84816b9393",
-    "src/tests.rs": "c504731ea523d3caf49aecba9fce75f3c09558cc5f1c06972a98abc6ac8cf07b",
+    "src/lib.rs": "695ca6dcc5cac8e5a3d144a2be4571288d4a078ff0fe1a75a0d7eeb4e024d5c5",
+    "src/page.rs": "ebdc37b7709cf38ca0c48c4ddcf53c755634f8d229e4f43813ff0328da649dfe",
+    "src/plan.rs": "8059ad6ae9881801fc0caabc89ac7b7549235de055ca34ec8e2e7db9ac663042",
+    "src/postgres.rs": "b0c40a0ec3b6404bd392a0c0be6c0bb874b1205c2c7dd12e4e36f5dffcd25b8f",
+    "src/tests.rs": "ff06c8c44775b823f159c87a9d04a30cfba5af38880d179a83dc9ca6b2a50ce7",
   },
 };
 const rustDriver =

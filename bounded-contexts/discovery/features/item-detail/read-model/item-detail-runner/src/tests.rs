@@ -281,3 +281,15 @@ fn quarantines_a_wrong_stream_and_ignores_unhandled_category_lifecycle() {
     assert_eq!(revised.refresh, Refresh::Category("c".into()));
     assert_eq!(revised.redirect.unwrap().entity_kind, "category");
 }
+
+#[test]
+fn orders_cascade_ids_by_utf16_code_units() {
+    use std::cmp::Ordering::*;
+    // U+1F600 is a surrogate pair (0xD83D...), below U+E000 and U+FFFD.
+    assert_eq!(js_cmp("\u{1F600}", "\u{E000}"), Less);
+    assert_eq!(js_cmp("\u{FFFD}", "\u{1F600}"), Greater);
+    assert_eq!(js_cmp("a", "ab"), Less);
+    assert_eq!(js_cmp("item-10", "item-9"), Less);
+    // Rust's own order would put the supplementary character last.
+    assert!("\u{1F600}" > "\u{E000}");
+}
