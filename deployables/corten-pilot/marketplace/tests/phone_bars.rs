@@ -11,9 +11,6 @@ use std::{fs, path::Path};
 const ALLOWED: &[(&str, &str, &str)] = &[
     ("market_nav.css", ".phone", "the bottom bar itself"),
     ("search_page.css", ".filters-foot", "the foot of the filters <dialog>, a modal over the bar"),
-    // Each is fixed by an open pull request, which drops its entry here.
-    ("postage_page.css", ".confirm", "Buy labels: chase-sets/chase-sets#12615"),
-    ("seller_listings_page.css", ".bar", "seller listings: chase-sets/chase-sets#12683"),
 ];
 
 /// The innermost rules of a stylesheet, as (selector, declarations), comments removed.
