@@ -1086,7 +1086,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               signal,
               execution(dispatched[0]!.operationId, signal),
               stagedImport
-                ? { send: (requestId, request) => stagedImport.send(requestId, request, signal) }
+                ? {
+                    send: (requestId, request) => stagedImport.send(requestId, request, signal),
+                    bind: (stagedRun) => stagedImport.bind(stagedRun, signal),
+                  }
                 : undefined,
               liveExecution(dispatched[0]!.operationId, signal),
             ),
@@ -1114,6 +1117,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         )
           refuse();
         if (executor.unit === "reservation" && !result.runSettlement && !runless) refuse();
+        // A bound run settles only as itself; a run-less result after a bind would orphan it.
+        const boundRunId = stagedImport?.boundRunId() ?? null;
+        if (boundRunId !== null && (runless || result.runSettlement?.runId !== boundRunId)) refuse();
         if (signal.aborted) throw new OperationProtocolError("incomplete-authority");
         const settlement = result.runSettlement;
         if (

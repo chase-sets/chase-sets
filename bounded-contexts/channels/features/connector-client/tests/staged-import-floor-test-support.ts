@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
 import type { ConnectorExecutor, ExecutorResult, OperationUnit } from "../domain/operation-protocol";
-import { stagedImportMembershipDigest } from "../domain/staged-import-dispatch";
+import { stagedImportBoundRunId, stagedImportMembershipDigest } from "../domain/staged-import-dispatch";
 import type { StagedImportCapturePlan } from "../domain/staged-import-fit";
 import { deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifecycle";
 import type { ChannelSyncRun } from "../../tcgplayer-csv/domain/contracts";
@@ -28,11 +28,14 @@ export function validationRejectedResult(
     state: "validation-rejected",
     basisSnapshotId: "synthetic-basis",
     basisSnapshotGeneration: 1,
+    basisKind: "snapshot",
+    basisDigest: null,
     verificationSnapshotId: null,
     verificationSnapshotGeneration: null,
     uploadAttemptedAt: null,
     uploadFileName: null,
     importSummary: null,
+    stagedReadback: null,
     createdAt: at,
     updatedAt: at,
     membershipCompleteness: { kind: "complete", total: unit.members.length },
@@ -93,6 +96,7 @@ export async function floorFixture(
   const starts: number[] = [];
   const completions: number[] = [];
   const policyReads: string[] = [];
+  const binds: unknown[] = [];
   let revision = "b".repeat(64);
   let plan: StagedImportCapturePlan | null;
   const request = vi.fn(async (request: Request) => {
@@ -118,6 +122,13 @@ export async function floorFixture(
           revision,
         },
       });
+    }
+    if (url.pathname.endsWith("/report") && request.method === "POST") {
+      const body = await request.clone().json();
+      if (Object.hasOwn(body, "stagedRun")) {
+        binds.push(body);
+        return Response.json({});
+      }
     }
     if (url.origin === stagedOrigin) {
       starts.push(monotonic);
@@ -158,8 +169,16 @@ export async function floorFixture(
   };
   const dispatch = vi.fn<ConnectorExecutor["dispatchOnce"]>(async (unit, _signal, _pull, stagedImport) => {
     if (!stagedImport) throw new Error("missing-guarded-port");
-    for (let i = 0; i < durations.length; i++) await stagedImport.send(`synthetic-hop-${i}`, hop());
-    return f.result(unit);
+    for (let i = 0; i < durations.length; i++) {
+      // The server binds the run before the first write.
+      if (kinds[i] !== "read" && !kinds.slice(0, i).some((kind) => kind !== "read"))
+        await stagedImport.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
+      await stagedImport.send(`synthetic-hop-${i}`, hop());
+    }
+    const result = f.result(unit);
+    return result.runSettlement
+      ? { ...result, runSettlement: { ...result.runSettlement, runId: stagedImportBoundRunId("d".repeat(64)) } }
+      : result;
   });
   const executor: ConnectorExecutor = {
     ...f.executor,
@@ -188,6 +207,7 @@ export async function floorFixture(
     starts,
     completions,
     policyReads,
+    binds,
     advance,
     setRevision: (value: string) => {
       revision = value;

@@ -144,6 +144,17 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
     invalid();
 }
 
+/** A report that binds a connector-composed Staged run before any write; the run grammar is Channels' own. */
+export function isConnectorStagedRunBinding(
+  value: unknown,
+): value is Readonly<{ reservationId: string; stagedRun: unknown }> {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.hasOwn(value, "stagedRun"))
+    return false;
+  assertClosedRecord(value, ["reservationId", "stagedRun"], "connector staged run binding");
+  text(value.reservationId);
+  return true;
+}
+
 export function assertConnectorReport(value: unknown): asserts value is ConnectorReport {
   assertClosedRecord(value, ["reservationId", "outcomes", "runSettlement"], "connector report");
   text(value.reservationId);

@@ -12,6 +12,7 @@ import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
 import {
   boundedResponseBody,
   StagedImportResponseOverflowError,
+  stagedImportBoundRunId,
   stagedImportMembershipDigest,
   type StagedImportSend,
 } from "./staged-import-dispatch";
@@ -171,6 +172,34 @@ export function tcgplayerStagedImportHoldResult(
  */
 function nothingToStageResult(unit: OperationUnit): ExecutorResult {
   return listingOutcomes(unit, () => ({ kind: "abandoned", reason: "released" }));
+}
+
+/**
+ * The production run law for a completed bracket against the server-bound connector-readback run. A
+ * Staged observation is not a Live publication, so every member settles outcome-unknown and the run
+ * settles application-unknown carrying the readback verdict, until a Staged-only outcome exists.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export function tcgplayerStagedImportRunSettlement(
+  unit: OperationUnit,
+  run: StagedBasisRun,
+  decision: TcgplayerStagedImportBracketDecision,
+): ExecutorResult {
+  return {
+    ...listingOutcomes(unit, () => ({ kind: "outcome-unknown" })),
+    runSettlement: {
+      runId: stagedImportBoundRunId(run.batchDigest),
+      expectedRunRevision: 0,
+      fromState: "awaiting-verification",
+      toState: "application-unknown",
+      verificationSnapshotId: null,
+      verificationSnapshotGeneration: null,
+      uploadAttemptedAt: null,
+      uploadFileName: null,
+      importSummary: null,
+      stagedReadback: decision.readback,
+    },
+  };
 }
 
 function unknown(): never {
@@ -486,6 +515,20 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         );
       if (!basisStillHolds(prior.readback.rows, run, referenceColumns))
         return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
+      // The server binds this exact run before the first write; a stated refusal writes nothing.
+      try {
+        await staged.bind({
+          batchDigest: run.batchDigest,
+          csvHeader: Object.keys(run.composedRows[0]!),
+          members: run.members,
+        });
+      } catch (error) {
+        if (error instanceof StagedImportDispatchError && error.code === "staged-import-bind-invalid")
+          return tcgplayerStagedImportHoldResult(unit, "member-projection-mismatch");
+        if (error instanceof StagedImportDispatchError && error.code === "staged-import-bind-unfit")
+          return tcgplayerStagedImportHoldResult(unit, "unfit-batch");
+        throw error;
+      }
 
       const uploadAttemptedAt = new Date(ports.clock.now()).toISOString();
       if (entry.initialize.includes(continuationPlaceholder)) unknown();
