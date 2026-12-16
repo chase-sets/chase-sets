@@ -101,10 +101,11 @@ pub fn submitted(record: &Map<String, Value>) -> Snapshot {
         || defined(record, "scoringPolicyVersion");
     if has_scoring {
         let policy = record.get("scoringPolicyVersion").and_then(Value::as_str);
-        let Some((disposition, reason)) =
-            decision(record.get("scoringDisposition"), record.get("scoringReasonCode"))
-                .filter(|_| policy == Some(POLICY_VERSION))
-        else {
+        let Some((disposition, reason)) = decision(
+            record.get("scoringDisposition"),
+            record.get("scoringReasonCode"),
+        )
+        .filter(|_| policy == Some(POLICY_VERSION)) else {
             return unknown_policy();
         };
         return Snapshot {
@@ -229,7 +230,11 @@ mod tests {
                 unknown,
             ),
         ] {
-            assert_eq!(pick(&submitted(payload.as_object().unwrap())), expected, "{payload}");
+            assert_eq!(
+                pick(&submitted(payload.as_object().unwrap())),
+                expected,
+                "{payload}"
+            );
         }
     }
 
@@ -244,7 +249,13 @@ mod tests {
             "operationalSignal": "responsibility-unrecognized"
         }))
         .unwrap();
-        assert_eq!((recognized.order_id.as_str(), recognized.projected_at.as_str()), ("o", "t"));
+        assert_eq!(
+            (
+                recognized.order_id.as_str(),
+                recognized.projected_at.as_str()
+            ),
+            ("o", "t")
+        );
         assert_eq!(
             pick(&recognized.buyer_to_seller),
             json!([
@@ -264,7 +275,12 @@ mod tests {
         .unwrap();
         assert_eq!(pick(&unrecognized.buyer_to_seller), unknown);
         assert_eq!(pick(&unrecognized.seller_to_buyer), unknown);
-        for bad in [json!(null), json!([]), json!({ "orderId": "o" }), json!({ "orderId": 1, "projectedAt": "t" })] {
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({ "orderId": "o" }),
+            json!({ "orderId": 1, "projectedAt": "t" }),
+        ] {
             assert_eq!(fact(&bad), None, "{bad}");
         }
     }

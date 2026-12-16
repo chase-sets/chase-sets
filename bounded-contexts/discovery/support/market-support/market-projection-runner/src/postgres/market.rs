@@ -190,8 +190,7 @@ const BUYER_OFFERS: &str = "SELECT offer_id
        LIMIT 100";
 
 /// `refreshAffectedRows` over a seller's active listings.
-const SELLER_ACTIVE_LISTINGS: &str =
-    "SELECT listing_id AS listing_id FROM discovery_market_listings WHERE account_id = $1 AND status = $2";
+const SELLER_ACTIVE_LISTINGS: &str = "SELECT listing_id AS listing_id FROM discovery_market_listings WHERE account_id = $1 AND status = $2";
 /// `refreshAffectedRows` over all of a seller's listings.
 const SELLER_LISTINGS: &str =
     "SELECT listing_id AS listing_id FROM discovery_market_listings WHERE account_id = $1";
@@ -235,7 +234,9 @@ pub fn projection_patch(topics: &[String], changes: Vec<Value>) -> Value {
 pub fn account_upsert_patch(account_id: &str, account: Value) -> Value {
     projection_patch(
         &[PUBLIC_MARKET.to_owned(), account_topic(account_id)],
-        vec![json!({"op": "upsert", "entity": "discovery.publicAccount", "id": account_id, "value": account})],
+        vec![
+            json!({"op": "upsert", "entity": "discovery.publicAccount", "id": account_id, "value": account}),
+        ],
     )
 }
 
@@ -247,7 +248,12 @@ pub fn account_remove_patch(account_id: &str) -> Value {
 }
 
 /// `recordRealtimeProjectionPatch` with `topics: patch.topics`.
-pub async fn emit(handler: &Handler<'_>, row: &Fact, patch_key: &str, patch: &Value) -> Result<(), Error> {
+pub async fn emit(
+    handler: &Handler<'_>,
+    row: &Fact,
+    patch_key: &str,
+    patch: &Value,
+) -> Result<(), Error> {
     let topics = patch["topics"]
         .as_array()
         .and_then(|topics| {
@@ -322,7 +328,11 @@ async fn summary(handler: &Handler<'_>, catalog_item_id: &str) -> Result<Value, 
 }
 
 /// `createDiscoveryListingPatch`.
-fn listing_patch(topics: &[String], listing: &Map<String, Value>, summary: Value) -> Result<Value, Error> {
+fn listing_patch(
+    topics: &[String],
+    listing: &Map<String, Value>,
+    summary: Value,
+) -> Result<Value, Error> {
     let listing_id = text(listing, "listing_id")?;
     let catalog = text(listing, "catalog_catalog_item_id")?;
     let seller_active = active_or_missing(listing.get("seller_account_status"));
@@ -338,11 +348,18 @@ fn listing_patch(topics: &[String], listing: &Map<String, Value>, summary: Value
         )
         && visible > 0.0;
     let buyable = real
-        && listing.get("seller_listing_availability_status").and_then(Value::as_str) == Some("available")
+        && listing
+            .get("seller_listing_availability_status")
+            .and_then(Value::as_str)
+            == Some("available")
         && seller_active;
     let public: Map<String, Value> = PUBLIC_LISTING_FIELDS
         .iter()
-        .filter_map(|field| listing.get(*field).map(|v| ((*field).to_owned(), v.clone())))
+        .filter_map(|field| {
+            listing
+                .get(*field)
+                .map(|v| ((*field).to_owned(), v.clone()))
+        })
         .collect();
     let change = |entity: &str, upsert: bool| {
         if upsert {
@@ -362,7 +379,11 @@ fn listing_patch(topics: &[String], listing: &Map<String, Value>, summary: Value
 }
 
 /// `emitListingPatch`.
-pub async fn emit_listing_patch(handler: &Handler<'_>, row: &Fact, listing_id: &str) -> Result<(), Error> {
+pub async fn emit_listing_patch(
+    handler: &Handler<'_>,
+    row: &Fact,
+    listing_id: &str,
+) -> Result<(), Error> {
     let rows = query(handler, LISTING, &[Bind::text(listing_id)]).await?;
     let Some(listing) = loaded(&rows)? else {
         return Ok(());
@@ -431,7 +452,12 @@ pub async fn emit_buyer_offer_patches(
 ) -> Result<(), Error> {
     let mut cursor = String::new();
     loop {
-        let page = ids(&query(handler, BUYER_OFFERS, &[account.clone(), Bind::text(&cursor)]).await?)?;
+        let page = ids(&query(
+            handler,
+            BUYER_OFFERS,
+            &[account.clone(), Bind::text(&cursor)],
+        )
+        .await?)?;
         for id in &page {
             emit_offer_patch(handler, row, id, &format!("{prefix}:{id}")).await?;
         }
@@ -443,10 +469,19 @@ pub async fn emit_buyer_offer_patches(
 }
 
 /// `emitAccountMarketPatches` (`emitAccountReputationPatches`).
-pub async fn emit_account_market_patches(handler: &Handler<'_>, row: &Fact, account: &Bind) -> Result<(), Error> {
+pub async fn emit_account_market_patches(
+    handler: &Handler<'_>,
+    row: &Fact,
+    account: &Bind,
+) -> Result<(), Error> {
     let mut cursor = String::new();
     loop {
-        let page = ids(&query(handler, ACCOUNT_LISTINGS, &[account.clone(), Bind::text(&cursor)]).await?)?;
+        let page = ids(&query(
+            handler,
+            ACCOUNT_LISTINGS,
+            &[account.clone(), Bind::text(&cursor)],
+        )
+        .await?)?;
         for id in &page {
             emit_listing_patch(handler, row, id).await?;
         }
@@ -460,8 +495,17 @@ pub async fn emit_account_market_patches(handler: &Handler<'_>, row: &Fact, acco
 
 /// `emitSellerListingPatches`: the seller's active listings, in the order the
 /// server returns them.
-pub async fn emit_seller_listing_patches(handler: &Handler<'_>, row: &Fact, account: Bind) -> Result<(), Error> {
-    let listings = ids(&query(handler, SELLER_ACTIVE_LISTINGS, &[account, Bind::text("active")]).await?)?;
+pub async fn emit_seller_listing_patches(
+    handler: &Handler<'_>,
+    row: &Fact,
+    account: Bind,
+) -> Result<(), Error> {
+    let listings = ids(&query(
+        handler,
+        SELLER_ACTIVE_LISTINGS,
+        &[account, Bind::text("active")],
+    )
+    .await?)?;
     for id in &listings {
         emit_listing_patch(handler, row, id).await?;
     }

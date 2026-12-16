@@ -164,7 +164,9 @@ impl Projection for Inventory {
                 // `gradedCard === null || typeof gradedCard !== "object"`: an
                 // array is an object and is kept.
                 let graded = match field(data, "gradedCard")? {
-                    Some(card @ (Value::Object(_) | Value::Array(_))) => Bind::Text(js::stringify(card)),
+                    Some(card @ (Value::Object(_) | Value::Array(_))) => {
+                        Bind::Text(js::stringify(card))
+                    }
                     _ => Bind::Null,
                 };
                 let binds = [
@@ -209,7 +211,9 @@ impl Projection for Inventory {
                 let binds = [Bind::value(field(data, "holdId")?)?, recorded(), version()];
                 execute(handler, HOLD_TOUCHED, &binds).await.map(drop)
             }
-            "inventory.hold.released" => self.terminal(handler, row, "released", "releasedAt").await,
+            "inventory.hold.released" => {
+                self.terminal(handler, row, "released", "releasedAt").await
+            }
             "inventory.hold.expired" => self.terminal(handler, row, "expired", "expiredAt").await,
             _ => Err(Error::State),
         }
@@ -251,7 +255,12 @@ impl Inventory {
 
     /// `recomputeDiscoveryMarketListingSupply`, then
     /// `refreshAvailabilityListingPatches` over the listings it updated.
-    async fn recompute(&self, handler: &mut Handler<'_>, row: &Fact, item: Bind) -> Result<(), Error> {
+    async fn recompute(
+        &self,
+        handler: &mut Handler<'_>,
+        row: &Fact,
+        item: Bind,
+    ) -> Result<(), Error> {
         let listings = ids(&query(handler, LISTING_SUPPLY, &[item]).await?)?;
         for listing in &listings {
             refresh_feed_row(handler, row, listing, "availability", self.indexing).await?;

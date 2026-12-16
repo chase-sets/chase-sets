@@ -13,7 +13,16 @@ pub struct Invalid;
 
 pub const STREAM_PREFIX: &str = "catalog.product-measures-";
 /// Physical Flags, then the stored product kind flags that stay readable.
-const PHYSICAL_FLAGS: [&str; 8] = ["rigid", "bendable", "metal", "jumbo", "irregular", "raw-card", "slab", "sealed"];
+const PHYSICAL_FLAGS: [&str; 8] = [
+    "rigid",
+    "bendable",
+    "metal",
+    "jumbo",
+    "irregular",
+    "raw-card",
+    "slab",
+    "sealed",
+];
 const STACK_BEHAVIORS: [&str; 3] = ["stackable-thickness", "stackable-height", "non-stackable"];
 const SOURCES: [&str; 3] = ["profile", "catalog-item-override", "product-override"];
 const CONFIDENCES: [&str; 3] = ["measured", "provider", "conservative-estimate"];
@@ -44,11 +53,14 @@ fn nonempty(value: Option<&Value>) -> Option<&str> {
 /// `JSON.parse` reads.
 fn integer(value: Option<&Value>, minimum: i64) -> Option<i64> {
     let f = value?.as_f64()?;
-    (f.is_finite() && f.fract() == 0.0 && f.abs() <= MAX_SAFE_INTEGER && f >= minimum as f64).then_some(f as i64)
+    (f.is_finite() && f.fract() == 0.0 && f.abs() <= MAX_SAFE_INTEGER && f >= minimum as f64)
+        .then_some(f as i64)
 }
 
 fn one_of(value: Option<&Value>, allowed: &[&str]) -> bool {
-    value.and_then(Value::as_str).is_some_and(|s| allowed.contains(&s))
+    value
+        .and_then(Value::as_str)
+        .is_some_and(|s| allowed.contains(&s))
 }
 
 /// `validateSnapshot`.
@@ -60,19 +72,33 @@ fn snapshot(value: &Value, catalog_item_id: &str) -> Result<(), Invalid> {
     {
         return Err(Invalid);
     }
-    for key in ["unitLengthInches", "unitWidthInches", "unitHeightInches", "unitWeightOunces"] {
+    for key in [
+        "unitLengthInches",
+        "unitWidthInches",
+        "unitHeightInches",
+        "unitWeightOunces",
+    ] {
         match product.get(key).and_then(Value::as_f64) {
             Some(f) if f.is_finite() && f >= 0.0 => {}
             _ => return Err(Invalid),
         }
     }
-    for option in product.get("selectedOptions").and_then(Value::as_array).ok_or(Invalid)? {
+    for option in product
+        .get("selectedOptions")
+        .and_then(Value::as_array)
+        .ok_or(Invalid)?
+    {
         let selected = record(option)?;
-        if nonempty(selected.get("dimensionId")).is_none() || nonempty(selected.get("optionId")).is_none() {
+        if nonempty(selected.get("dimensionId")).is_none()
+            || nonempty(selected.get("optionId")).is_none()
+        {
             return Err(Invalid);
         }
     }
-    let flags = product.get("physicalFlags").and_then(Value::as_array).ok_or(Invalid)?;
+    let flags = product
+        .get("physicalFlags")
+        .and_then(Value::as_array)
+        .ok_or(Invalid)?;
     if !flags.iter().all(|flag| one_of(Some(flag), &PHYSICAL_FLAGS))
         || !one_of(product.get("stackBehavior"), &STACK_BEHAVIORS)
         || !one_of(product.get("source"), &SOURCES)
@@ -88,11 +114,18 @@ pub fn part(data: &Value) -> Result<Part<'_>, Invalid> {
     let data = record(data)?;
     let catalog_item_id = nonempty(data.get("catalogItemId")).ok_or(Invalid)?;
     let part_index = integer(data.get("partIndex"), 0).ok_or(Invalid)?;
-    let products = data.get("products").and_then(Value::as_array).ok_or(Invalid)?;
+    let products = data
+        .get("products")
+        .and_then(Value::as_array)
+        .ok_or(Invalid)?;
     for product in products {
         snapshot(product, catalog_item_id)?;
     }
-    Ok(Part { catalog_item_id, part_index, products })
+    Ok(Part {
+        catalog_item_id,
+        part_index,
+        products,
+    })
 }
 
 /// `parseProductMeasurePublicationCompletion`.
@@ -101,11 +134,23 @@ pub fn completion(data: &Value) -> Result<Completion<'_>, Invalid> {
     let catalog_item_id = nonempty(data.get("catalogItemId")).ok_or(Invalid)?;
     let part_count = integer(data.get("partCount"), 1).ok_or(Invalid)?;
     let product_count = integer(data.get("productCount"), 0).ok_or(Invalid)?;
-    let digest = data.get("productsDigest").and_then(Value::as_str).ok_or(Invalid)?;
-    if digest.len() != 64 || !digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    let digest = data
+        .get("productsDigest")
+        .and_then(Value::as_str)
+        .ok_or(Invalid)?;
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return Err(Invalid);
     }
-    Ok(Completion { catalog_item_id, part_count, product_count, digest })
+    Ok(Completion {
+        catalog_item_id,
+        part_count,
+        product_count,
+        digest,
+    })
 }
 
 /// `assertProductMeasurePublicationIdentity`.
@@ -119,7 +164,12 @@ pub fn identity(stream: &str, version: i64, catalog_item_id: &str) -> Result<(),
 
 /// `assembleProductMeasurePublication` over the staged `(version, payload)`
 /// parts.
-pub fn assemble(stream: &str, version: i64, data: &Value, parts: &[(i64, Value)]) -> Result<Vec<Value>, Invalid> {
+pub fn assemble(
+    stream: &str,
+    version: i64,
+    data: &Value,
+    parts: &[(i64, Value)],
+) -> Result<Vec<Value>, Invalid> {
     let completion = completion(data)?;
     identity(stream, version, completion.catalog_item_id)?;
     if parts.len() as i64 != completion.part_count || version <= completion.part_count {
@@ -166,7 +216,10 @@ pub fn digest(products: &[Value]) -> String {
         canonical_json(product, &mut canonical);
     }
     canonical.push(']');
-    Sha256::digest(canonical.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(canonical.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `canonicalJson`: object keys in code point (UTF-8 byte) order, whatever
@@ -220,7 +273,12 @@ mod tests {
     fn products() -> Vec<Value> {
         let mut last = product("a");
         last["z"] = json!({ "y": 2, "b": -0.0 });
-        vec![product("\u{1f600}"), product("\u{ff61}"), product("b"), last]
+        vec![
+            product("\u{1f600}"),
+            product("\u{ff61}"),
+            product("b"),
+            last,
+        ]
     }
 
     /// `digestProductMeasures` of the same products under Node 24, where
@@ -236,8 +294,14 @@ mod tests {
     fn staged(products: &[Value]) -> (Value, Vec<(i64, Value)>) {
         let (first, second) = products.split_at(1);
         let parts = vec![
-            (3, json!({ "catalogItemId": "item-1", "partIndex": 0, "products": first })),
-            (4, json!({ "catalogItemId": "item-1", "partIndex": 1.0, "products": second })),
+            (
+                3,
+                json!({ "catalogItemId": "item-1", "partIndex": 0, "products": first }),
+            ),
+            (
+                4,
+                json!({ "catalogItemId": "item-1", "partIndex": 1.0, "products": second }),
+            ),
         ];
         let completion = json!({
             "catalogItemId": "item-1", "partCount": 2, "productCount": products.len(),
@@ -250,7 +314,8 @@ mod tests {
     fn assembles_contiguous_parts_in_version_order() {
         let (completion, mut parts) = staged(&products());
         parts.reverse();
-        let assembled = assemble("catalog.product-measures-item-1", 5, &completion, &parts).unwrap();
+        let assembled =
+            assemble("catalog.product-measures-item-1", 5, &completion, &parts).unwrap();
         assert_eq!(assembled, products());
     }
 
@@ -258,7 +323,10 @@ mod tests {
     fn refuses_what_the_contract_refuses() {
         let stream = "catalog.product-measures-item-1";
         let (completion, parts) = staged(&products());
-        assert_eq!(assemble("catalog.product-measures-item-2", 5, &completion, &parts), Err(Invalid));
+        assert_eq!(
+            assemble("catalog.product-measures-item-2", 5, &completion, &parts),
+            Err(Invalid)
+        );
         assert_eq!(assemble(stream, 6, &completion, &parts), Err(Invalid));
         assert_eq!(assemble(stream, 5, &completion, &parts[..1]), Err(Invalid));
         assert_eq!(assemble(stream, 2, &completion, &parts), Err(Invalid));
@@ -272,7 +340,9 @@ mod tests {
         let (completion, parts) = staged(&duplicate);
         assert_eq!(assemble(stream, 5, &completion, &parts), Err(Invalid));
 
-        assert!(part(&json!({ "catalogItemId": "item-1", "partIndex": 0, "products": [] })).is_ok());
+        assert!(
+            part(&json!({ "catalogItemId": "item-1", "partIndex": 0, "products": [] })).is_ok()
+        );
         for bad in [
             json!(null),
             json!([]),

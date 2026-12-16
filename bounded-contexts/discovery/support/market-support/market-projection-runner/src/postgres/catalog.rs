@@ -79,7 +79,11 @@ pub struct Catalog {
 
 impl Catalog {
     async fn purge(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
-        let binds = [Bind::text(CATALOG.checkpoint), Bind::text(&row.stream), Bind::int(row.version)];
+        let binds = [
+            Bind::text(CATALOG.checkpoint),
+            Bind::text(&row.stream),
+            Bind::int(row.version),
+        ];
         execute(handler, PURGE, &binds).await.map(drop)
     }
 
@@ -98,7 +102,12 @@ impl Catalog {
         });
         let recorded = Bind::text(&row.recorded_at);
         execute(handler, DELETE_MEASURES, &[item.clone(), products.clone()]).await?;
-        execute(handler, UPSERT_MEASURES, &[item.clone(), products.clone(), recorded.clone()]).await?;
+        execute(
+            handler,
+            UPSERT_MEASURES,
+            &[item.clone(), products.clone(), recorded.clone()],
+        )
+        .await?;
         let listings = ids(&query(handler, UPDATE_LISTINGS, &[item, products, recorded]).await?)?;
         for listing in &listings {
             refresh_feed_row(handler, row, listing, "catalog", self.indexing).await?;
@@ -143,7 +152,12 @@ impl Projection for Catalog {
                     .map(|staged| Ok((staged.try_get(0)?, staged.try_get(1)?)))
                     .collect::<Result<Vec<(i64, Value)>, tokio_postgres::Error>>()
                     .map_err(|_| Error::State)?;
-                let products = Value::Array(measures::assemble(&row.stream, row.version, &row.payload, &parts)?);
+                let products = Value::Array(measures::assemble(
+                    &row.stream,
+                    row.version,
+                    &row.payload,
+                    &parts,
+                )?);
                 let item = Bind::text(completion.catalog_item_id);
                 Self::purge(handler, row).await?;
                 self.replace(handler, row, item, Some(&products)).await

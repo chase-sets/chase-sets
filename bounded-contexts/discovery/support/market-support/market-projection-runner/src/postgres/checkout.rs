@@ -86,12 +86,17 @@ impl Projection for Checkout {
         match row.kind.as_str() {
             "checkout.sell-list.line-added" => {
                 let offer = field(data, "offerId")?;
-                let sql = if truthy(offer) { LINE_ADDED_BY_OFFER } else { LINE_ADDED_BY_LINE };
-                let line_type = if field(data, "lineType")?.and_then(Value::as_str) == Some("selected-offer") {
-                    "selected-offer"
+                let sql = if truthy(offer) {
+                    LINE_ADDED_BY_OFFER
                 } else {
-                    "product"
+                    LINE_ADDED_BY_LINE
                 };
+                let line_type =
+                    if field(data, "lineType")?.and_then(Value::as_str) == Some("selected-offer") {
+                        "selected-offer"
+                    } else {
+                        "product"
+                    };
                 let binds = [
                     Bind::value(field(data, "sellerAccountId")?)?,
                     Bind::value(field(data, "lineId")?)?,
@@ -112,13 +117,17 @@ impl Projection for Checkout {
                         let binds = [Bind::text(seller), line, quantity, recorded()];
                         execute(handler, SELLER_QUANTITY, &binds).await.map(drop)
                     }
-                    None => execute(handler, LINE_QUANTITY, &[line, quantity, recorded()]).await.map(drop),
+                    None => execute(handler, LINE_QUANTITY, &[line, quantity, recorded()])
+                        .await
+                        .map(drop),
                 }
             }
             "checkout.sell-list.line-removed" => {
                 let line = Bind::value(field(data, "lineId")?)?;
                 match seller(row)? {
-                    Some(seller) => execute(handler, SELLER_REMOVE, &[Bind::text(seller), line]).await.map(drop),
+                    Some(seller) => execute(handler, SELLER_REMOVE, &[Bind::text(seller), line])
+                        .await
+                        .map(drop),
                     None => execute(handler, LINE_REMOVE, &[line]).await.map(drop),
                 }
             }

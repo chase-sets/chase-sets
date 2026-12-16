@@ -37,7 +37,13 @@ async fn probe(data: Value) -> Option<String> {
     let indexing = data.get("indexing")?.as_bool()?;
     let comment = format!("market-runner-parity:{marker}");
     // Every member reads the one fixture event store through the reader role.
-    let source = endpoint(&data, "source", "market_events", "market_source_reader", &comment)?;
+    let source = endpoint(
+        &data,
+        "source",
+        "market_events",
+        "market_source_reader",
+        &comment,
+    )?;
     let sources = Sources {
         identity: source,
         catalog: source,
@@ -46,8 +52,20 @@ async fn probe(data: Value) -> Option<String> {
         marketplace: source,
         ordering: source,
     };
-    let target = endpoint(&data, "target", "market_native", "market_target_writer", &comment)?;
-    let control = endpoint(&data, "control", "market_control", "market_lease_writer", &comment)?;
+    let target = endpoint(
+        &data,
+        "target",
+        "market_native",
+        "market_target_writer",
+        &comment,
+    )?;
+    let control = endpoint(
+        &data,
+        "control",
+        "market_control",
+        "market_lease_writer",
+        &comment,
+    )?;
     Some(
         match run_group_fenced(sources, target, control, "market-native", indexing).await {
             Ok(None) => "contended".into(),

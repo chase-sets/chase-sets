@@ -2,7 +2,14 @@ use super::*;
 
 #[test]
 fn checkpoints_follow_the_incumbent_key_shape() {
-    for replay in [IDENTITY, CATALOG, INVENTORY, CHECKOUT, MARKETPLACE, ORDERING] {
+    for replay in [
+        IDENTITY,
+        CATALOG,
+        INVENTORY,
+        CHECKOUT,
+        MARKETPLACE,
+        ORDERING,
+    ] {
         assert_eq!(
             replay.checkpoint,
             format!("{PROJECTION}:{}:v{}", replay.source, replay.version)

@@ -59,7 +59,8 @@ impl Projection for Marketplace {
                     recorded(),
                 ];
                 execute(handler, QUANTITY_CAP_UPDATED, &binds).await?;
-                self.refresh_listing(handler, row, listing, "availability").await
+                self.refresh_listing(handler, row, listing, "availability")
+                    .await
             }
             "marketplace.listing.purchase-limits-updated" => {
                 let listing = stream_id(row, LISTING_STREAM_PREFIX)?;
@@ -72,7 +73,8 @@ impl Projection for Marketplace {
                     Bind::text(listing),
                 ];
                 execute(handler, PURCHASE_LIMITS_UPDATED, &binds).await?;
-                self.refresh_listing(handler, row, listing, "eligibility").await
+                self.refresh_listing(handler, row, listing, "eligibility")
+                    .await
             }
             "marketplace.listing.certification-number-set" => {
                 let listing = stream_id(row, LISTING_STREAM_PREFIX)?;
@@ -88,7 +90,9 @@ impl Projection for Marketplace {
             "marketplace.listing.published" => self.listing_status(handler, row, "active").await,
             "marketplace.listing.paused"
             | "marketplace.listing.auto-unlisted"
-            | "marketplace.listing.operator-unlisted" => self.listing_status(handler, row, "paused").await,
+            | "marketplace.listing.operator-unlisted" => {
+                self.listing_status(handler, row, "paused").await
+            }
             "marketplace.listing.withdrawn" => self.listing_status(handler, row, "withdrawn").await,
             "marketplace.seller-listing-availability.disabled" => {
                 let account = field(data, "accountId")?;
@@ -151,7 +155,10 @@ impl Projection for Marketplace {
                     version(),
                     recorded(),
                 ];
-                if query(handler, OFFER_PRICE_UPDATED, &binds).await?.is_empty() {
+                if query(handler, OFFER_PRICE_UPDATED, &binds)
+                    .await?
+                    .is_empty()
+                {
                     return Ok(());
                 }
                 offer_patch(handler, row, offer).await
@@ -228,7 +235,9 @@ impl Projection for Marketplace {
                 let subject = first_text(&query(handler, REPLY_WITHDRAWN, &binds).await?, 0)?;
                 reply_patches(handler, row, subject).await
             }
-            "marketplace.review-scoring.disposition-projected.v1" => scoring_projected(handler, row).await,
+            "marketplace.review-scoring.disposition-projected.v1" => {
+                scoring_projected(handler, row).await
+            }
             "marketplace.review-hold.placed"
             | "marketplace.review-hold.extended"
             | "marketplace.review-hold.reduced"
@@ -267,7 +276,11 @@ fn field_of<'v>(value: Option<&'v Value>, key: &str) -> Result<Option<&'v Value>
 }
 
 /// `emitOfferPatch(db, event, data.offerId)`, keyed `offer:${offerId}`.
-async fn offer_patch(handler: &Handler<'_>, row: &Fact, offer: Option<&Value>) -> Result<(), Error> {
+async fn offer_patch(
+    handler: &Handler<'_>,
+    row: &Fact,
+    offer: Option<&Value>,
+) -> Result<(), Error> {
     let offer = string(offer)?;
     emit_offer_patch(handler, row, offer, &format!("offer:{offer}")).await
 }
@@ -288,7 +301,11 @@ async fn offer_lifecycle(handler: &Handler<'_>, row: &Fact, status: &str) -> Res
 }
 
 /// `refreshAccountReputation`.
-async fn refresh_reputation(handler: &Handler<'_>, account: &str, updated_at: Bind) -> Result<(), Error> {
+async fn refresh_reputation(
+    handler: &Handler<'_>,
+    account: &str,
+    updated_at: Bind,
+) -> Result<(), Error> {
     execute(handler, REPUTATION, &[Bind::text(account), updated_at])
         .await
         .map(drop)
@@ -310,7 +327,11 @@ async fn reputation(
 }
 
 /// A reply's account patches when the update returned a non-empty subject.
-async fn reply_patches(handler: &Handler<'_>, row: &Fact, subject: Option<String>) -> Result<(), Error> {
+async fn reply_patches(
+    handler: &Handler<'_>,
+    row: &Fact,
+    subject: Option<String>,
+) -> Result<(), Error> {
     match subject {
         Some(subject) if !subject.is_empty() => {
             emit_account_market_patches(handler, row, &Bind::text(&subject)).await
@@ -356,7 +377,10 @@ async fn review_submitted(handler: &Handler<'_>, row: &Fact) -> Result<(), Error
         Bind::text(&snapshot.reason),
         Bind::text(&snapshot.policy_version),
         Bind::Text(js::stringify(&snapshot.source_fact_versions)),
-        snapshot.operational_signal.as_deref().map_or(Bind::Null, Bind::text),
+        snapshot
+            .operational_signal
+            .as_deref()
+            .map_or(Bind::Null, Bind::text),
     ];
     execute(handler, REVIEW_SUBMITTED, &binds).await?;
     // The account patches key their topics by the subject.
@@ -406,11 +430,21 @@ impl Marketplace {
     }
 
     /// `transitionStatus` on the stream's listing, then its visibility refresh.
-    async fn listing_status(&self, handler: &mut Handler<'_>, row: &Fact, status: &str) -> Result<(), Error> {
+    async fn listing_status(
+        &self,
+        handler: &mut Handler<'_>,
+        row: &Fact,
+        status: &str,
+    ) -> Result<(), Error> {
         let listing = stream_id(row, LISTING_STREAM_PREFIX)?;
-        let binds = [Bind::text(status), Bind::text(&row.recorded_at), Bind::text(listing)];
+        let binds = [
+            Bind::text(status),
+            Bind::text(&row.recorded_at),
+            Bind::text(listing),
+        ];
         execute(handler, LISTING_STATUS, &binds).await?;
-        self.refresh_listing(handler, row, listing, "visibility").await
+        self.refresh_listing(handler, row, listing, "visibility")
+            .await
     }
 
     async fn availability(
@@ -422,7 +456,8 @@ impl Marketplace {
     ) -> Result<(), Error> {
         execute(handler, AVAILABILITY, binds).await?;
         let reason = "seller-availability";
-        refresh_seller_feed_rows(handler, row, Bind::value(account)?, reason, self.indexing).await?;
+        refresh_seller_feed_rows(handler, row, Bind::value(account)?, reason, self.indexing)
+            .await?;
         emit_seller_listing_patches(handler, row, Bind::value(account)?).await
     }
 
@@ -506,9 +541,26 @@ impl Marketplace {
         let listing_bind = Bind::text(listing_id);
         let product_bind = Bind::text(product_id);
         let previous = current_listing_slug.as_deref();
-        remember_slug_redirect(handler, "listing", listing_bind, previous, &listing_slug, at).await?;
+        remember_slug_redirect(
+            handler,
+            "listing",
+            listing_bind,
+            previous,
+            &listing_slug,
+            at,
+        )
+        .await?;
         let previous = current_product_slug.as_deref();
-        remember_slug_redirect(handler, "product", product_bind, previous, &product_slug, at).await?;
-        self.refresh_listing(handler, row, listing_id, "listing-created").await
+        remember_slug_redirect(
+            handler,
+            "product",
+            product_bind,
+            previous,
+            &product_slug,
+            at,
+        )
+        .await?;
+        self.refresh_listing(handler, row, listing_id, "listing-created")
+            .await
     }
 }

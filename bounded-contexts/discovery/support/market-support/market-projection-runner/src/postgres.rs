@@ -60,6 +60,9 @@ pub fn run_group_fenced<'a>(
             Marketplace { indexing },
             Ordering,
         );
-        chase_sets_projection_runner::postgres::run_group_fenced(members, &sources, target, control, owner).await
+        chase_sets_projection_runner::postgres::run_group_fenced(
+            members, &sources, target, control, owner,
+        )
+        .await
     })
 }

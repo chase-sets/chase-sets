@@ -126,13 +126,21 @@ async fn statement(
 }
 
 /// Runs one incumbent statement; the affected row count.
-pub async fn execute(handler: &Handler<'_>, sql: &'static str, binds: &[Bind]) -> Result<u64, Error> {
+pub async fn execute(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    binds: &[Bind],
+) -> Result<u64, Error> {
     let stmt = statement(handler, sql, binds).await?;
     handler.execute(&stmt, &params(binds)).await
 }
 
 /// Runs one incumbent statement; its rows.
-pub async fn query(handler: &Handler<'_>, sql: &'static str, binds: &[Bind]) -> Result<Vec<Row>, Error> {
+pub async fn query(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    binds: &[Bind],
+) -> Result<Vec<Row>, Error> {
     let stmt = statement(handler, sql, binds).await?;
     handler.query(&stmt, &params(binds)).await
 }
@@ -140,7 +148,10 @@ pub async fn query(handler: &Handler<'_>, sql: &'static str, binds: &[Bind]) -> 
 /// The first row's text column, as `result.rows[0]?.column`.
 pub fn first_text(rows: &[Row], column: usize) -> Result<Option<String>, Error> {
     rows.first()
-        .map(|row| row.try_get::<_, Option<String>>(column).map_err(|_| Error::State))
+        .map(|row| {
+            row.try_get::<_, Option<String>>(column)
+                .map_err(|_| Error::State)
+        })
         .transpose()
         .map(Option::flatten)
 }
@@ -201,10 +212,19 @@ mod tests {
     fn writes_arrays_as_node_postgres_does() {
         for (items, expected) in [
             (json!([]), r#"{}"#),
-            (json!(["a", "b\"c", "d\\e", null]), r#"{"a","b\"c","d\\e",NULL}"#),
-            (json!([1.5, 1e21, -0.0, true, false]), r#"{"1.5","1e+21","0","true","false"}"#),
+            (
+                json!(["a", "b\"c", "d\\e", null]),
+                r#"{"a","b\"c","d\\e",NULL}"#,
+            ),
+            (
+                json!([1.5, 1e21, -0.0, true, false]),
+                r#"{"1.5","1e+21","0","true","false"}"#,
+            ),
             (json!([[1, 2], ["x", null]]), r#"{{"1","2"},{"x",NULL}}"#),
-            (json!([{ "a": 1 }, ["n", { "b": [1] }]]), r#"{"{\"a\":1}",{"n","{\"b\":[1]}"}}"#),
+            (
+                json!([{ "a": 1 }, ["n", { "b": [1] }]]),
+                r#"{"{\"a\":1}",{"n","{\"b\":[1]}"}}"#,
+            ),
         ] {
             assert_eq!(array_string(items.as_array().unwrap()), expected, "{items}");
         }

@@ -18,7 +18,8 @@ const ACCOUNT_STREAM_PREFIX: &str = "identity.account-";
 /// and `created_at` updated, guarded by `status_stream_version`.
 const CREATED: &str = "INSERT INTO discovery_market_accounts (account_id, seller_slug, seller_display_name, seller_listing_availability_status, status, status_stream_version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (account_id) DO UPDATE SET seller_slug = EXCLUDED.seller_slug, seller_display_name = EXCLUDED.seller_display_name, seller_listing_availability_status = EXCLUDED.seller_listing_availability_status, status = EXCLUDED.status, status_stream_version = EXCLUDED.status_stream_version, updated_at = EXCLUDED.updated_at WHERE discovery_market_accounts.status_stream_version < EXCLUDED.status_stream_version RETURNING account_id";
 
-const CURRENT_SLUG: &str = "SELECT seller_slug FROM discovery_market_accounts WHERE account_id = $1";
+const CURRENT_SLUG: &str =
+    "SELECT seller_slug FROM discovery_market_accounts WHERE account_id = $1";
 
 const PROFILE_UPDATED: &str = "INSERT INTO discovery_market_accounts (
           account_id,
@@ -34,7 +35,8 @@ const PROFILE_UPDATED: &str = "INSERT INTO discovery_market_accounts (
           updated_at = EXCLUDED.updated_at
         RETURNING status";
 
-const STATUS: &str = "INSERT INTO discovery_market_accounts (account_id, status, status_stream_version, updated_at)
+const STATUS: &str =
+    "INSERT INTO discovery_market_accounts (account_id, status, status_stream_version, updated_at)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (account_id) DO UPDATE SET
        status = EXCLUDED.status,
@@ -96,7 +98,12 @@ fn slug_id(value: Option<&Value>) -> Result<&str, Error> {
 
 /// The upsert patch's account value. An undefined display name is a key
 /// `JSON.stringify` drops.
-fn public_account(account_id: &str, slug: &str, display_name: Option<&Value>, updated_at: &str) -> Value {
+fn public_account(
+    account_id: &str,
+    slug: &str,
+    display_name: Option<&Value>,
+    updated_at: &str,
+) -> Value {
     let mut account = Map::new();
     account.insert("account_id".into(), account_id.into());
     account.insert("seller_slug".into(), slug.into());
@@ -215,7 +222,11 @@ async fn badge(handler: &mut Handler<'_>, row: &Fact, assigned: bool) -> Result<
     let data = &row.payload;
     let badge = field(data, "badgeKey")?;
     // `founderNumber ?? null`; the removal passes none.
-    let founder = if assigned { field(data, "founderNumber")? } else { None };
+    let founder = if assigned {
+        field(data, "founderNumber")?
+    } else {
+        None
+    };
     execute(
         handler,
         BADGES,
