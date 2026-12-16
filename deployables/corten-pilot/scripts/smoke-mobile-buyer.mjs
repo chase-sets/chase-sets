@@ -876,7 +876,12 @@ try {
     // A different fixture owns the address-aware checkout quote. Never submit a payment.
     await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
     await visit(page, "/checkout/buy/session/chk_1");
-    await page.locator(".checkout-page__mobile-summary > summary").click();
+    const mobileSummary = page.locator(".checkout-page__mobile-summary");
+    await expect(mobileSummary.locator("summary").getByText("1 item", { exact: true })).toBeVisible();
+    await mobileSummary.locator("summary").click();
+    await expect(
+      mobileSummary.locator(".checkout-page__summary-head").getByText("1 item", { exact: true }),
+    ).toBeVisible();
     const quote = page.locator(".checkout-page__mobile-summary dl.foil-panel__amounts");
     await expect(quote).toBeVisible();
     await expect(quote.locator("[data-total]")).toContainText("$638.83");
@@ -891,6 +896,7 @@ try {
     assert(summary.includes("$620.00") && summary.includes("$18.83") && summary.includes("$638.83"));
     await page.setViewportSize({ width: 1280, height: 900 });
     const rail = page.locator("aside dl.foil-panel__amounts");
+    await expect(page.locator("aside .checkout-page__summary-head").getByText("1 item", { exact: true })).toBeVisible();
     await expect(rail).toBeVisible();
     await expect(rail.locator("[data-total]")).toHaveText("$638.83");
     await expect(rail.locator("[data-fee]")).toHaveText("$18.83");

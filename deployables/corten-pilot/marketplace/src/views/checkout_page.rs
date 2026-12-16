@@ -220,7 +220,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 <details class={MobileSummary}>
                     <summary class={MobileSummaryBar}>
                         <span class={Strong}>{t.page_order_summary()}</span>
-                        <span class={Muted}>{t.page_item_count(&lines(screen).to_string())}</span>
+                        <span class={Muted}>{item_count(t, screen)}</span>
                         <span class={Amount}>{shown_total(t, screen)}</span>
                     </summary>
                     <Summary t={t} screen={screen} />
@@ -279,8 +279,10 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
     }
 }
 
-fn lines(screen: &Screen) -> u64 {
-    screen.session.lines.iter().map(|l| l.quantity).sum()
+fn item_count(t: CheckoutMsg, screen: &Screen) -> String {
+    let count = screen.session.lines.iter().map(|line| line.quantity).sum::<u64>();
+    let item_label = if count == 1 { t.start_item() } else { t.start_items() };
+    t.start_item_count(crate::text::checkout_msg::StartItemCount { count, item_label }).to_string()
 }
 
 fn total(t: CheckoutMsg, screen: &Screen) -> MoneyDisplay {
@@ -1214,7 +1216,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
         <section class={(Panel, SummaryPanel)} aria-label={t.page_order_summary()}>
             <div class={SummaryHead}>
                 <h2 class={PartTitle}>{t.page_order_summary()}</h2>
-                <span class={Badge}>{t.page_item_count(&lines(screen).to_string())}</span>
+                <span class={Badge}>{item_count(t, screen)}</span>
             </div>
             <ul class={Items}>
                 for line in &screen.session.lines {
