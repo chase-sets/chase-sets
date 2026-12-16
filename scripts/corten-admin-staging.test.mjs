@@ -50,8 +50,8 @@ describe("Corten admin staging deployment", () => {
       // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
       // Then for pooled production query URLs outside the landing profile (#12534).
-      // Both Buildx setup attempts use the same digest-pinned BuildKit mirror as CI.
-      "deploy-production": "0a34974f16d347e63cd47125ae3a978dbf909deb7e6cfe2fb3e9f7e1f185cb46",
+      // Promotion verifies registry manifests without starting a builder.
+      "deploy-production": "f8893304540cd567b18981530463424d77e3ffca16e1d4c0a692ff9d86008bdb",
       "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
