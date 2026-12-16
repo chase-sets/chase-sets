@@ -254,6 +254,7 @@ export function createInventoryDraftListingConsumer(
             }
             const eventStore: EventStore = {
               ...deps.eventStore,
+              readAll: (input) => deps.eventStore.readAll(input, client),
               readStream: (input) => deps.eventStore.readStreamInTransaction(client, input),
               appendToStream: (input) => deps.eventStore.appendToStreamInTransaction(client, input),
               appendToStreams: (inputs) => deps.eventStore.appendToStreamsInTransaction(client, inputs),
