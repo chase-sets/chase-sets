@@ -106,6 +106,29 @@ export function createInventorySavedListImportBatchCreator(
 }
 
 /**
+ * The paired connector's SKU reads, bound lazily to the mounted Inventory services: Channels opens
+ * links from a listed export, hands due SKUs to the seller's connector and records what it read.
+ */
+export function createInventoryChannelSkuReadPort(getInventoryServices: () => unknown) {
+  function links(): InventoryChannelSkuLinkServices {
+    const services = getInventoryServices();
+    if (services && typeof services === "object" && "channelSkuLinks" in services && services.channelSkuLinks)
+      return services.channelSkuLinks as InventoryChannelSkuLinkServices;
+    throw new Error("Inventory channel SKU links are unavailable.");
+  }
+  return {
+    noteListed: (input: Parameters<InventoryChannelSkuLinkServices["noteListedSkus"]>[0]) =>
+      links().noteListedSkus(input),
+    pending: (accountId: string) => links().hasEnrichmentWork({ accountId }),
+    linked: (accountId: string) => links().hasLinks({ accountId }),
+    claim: (input: Parameters<InventoryChannelSkuLinkServices["claimProductReadWork"]>[0]) =>
+      links().claimProductReadWork(input),
+    record: (input: Parameters<InventoryChannelSkuLinkServices["recordEnrichment"]>[0]) =>
+      links().recordEnrichment(input),
+  };
+}
+
+/**
  * Builds the Inventory cleanup authority against a bare Inventory pool.
  *
  * The composition root binds this to Ordering's own port type, so the two

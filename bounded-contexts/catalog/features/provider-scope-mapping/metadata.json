@@ -30,7 +30,6 @@
       "route": {
         "routeId": "scope-coverage",
         "routePath": "scope-coverage",
-        "fileExport": "./routes/admin/scope-coverage",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -43,7 +42,6 @@
       "route": {
         "routeId": "scope-coverage-detail",
         "routePath": "scope-coverage/:id",
-        "fileExport": "./routes/admin/scope-coverage-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"

@@ -17,15 +17,16 @@ import {
 } from "./change-scope.mjs";
 import {
   batchE2eSuiteIds,
+  cortenAdminBrowserSelectedByChangedFile,
   cortenMarketplaceBrowserOwnership,
   cortenMarketplaceBrowserSelectedByChangedFile,
   e2eSuiteById,
   e2eSuiteIdsForChangedFile,
+  e2eSuites,
   estimatedE2eSuiteDurationSeconds,
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
-import { renderedCopyTuples } from "../infrastructure/playwright-evidence/rendered-copy.ts";
 import { selectVerifyStaticGuardTests } from "./verify-static-surfaces.mjs";
 import { ciGatePlanOutputMap, createCiGatePlan } from "./ci-gate-plan.mjs";
 import {
@@ -66,8 +67,8 @@ function expectedRequiredProofPaths(changedFiles) {
 
 // The base classifier predates the Catalog UAT synthetic gate, so its scope never carries the flag.
 const catalogUatSyntheticPaths = [
-  /^deployables\/admin-web\/e2e\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
-  /^deployables\/admin-web\/e2e\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
   /^playwright\.config\.ts$/,
   /^deployables\/corten-pilot\/admin\/src\/catalog\//,
 ];
@@ -104,61 +105,99 @@ const retiredMarketplaceSuiteIds = [
   "marketplace_seller",
 ];
 
-function withoutRetiredMarketplaceSuites(suites) {
-  return suites.filter((id) => !retiredMarketplaceSuiteIds.includes(id));
+// admin-web's eight suites and its rendered-copy sweep retired with admin-web the same way: their ownership
+// selects the Corten Admin Browser Tests job instead.
+const retiredAdminSuiteIds = [
+  "catalog_admin_integrations",
+  "catalog_admin_modeling",
+  "admin_growth",
+  "admin_commerce",
+  "admin_support",
+  "admin_platform",
+  "admin_auth",
+  "admin_access",
+  "rendered_copy",
+];
+
+function withoutRetiredSuites(suites) {
+  return suites.filter((id) => !retiredMarketplaceSuiteIds.includes(id) && !retiredAdminSuiteIds.includes(id));
 }
 
 function selectsRetiredMarketplaceSuite(suites) {
   return suites.some((id) => retiredMarketplaceSuiteIds.includes(id));
 }
 
-// Paths under the deleted deployables/marketplace tree select nothing.
+function selectsRetiredAdminSuite(suites) {
+  return suites.some((id) => retiredAdminSuiteIds.includes(id));
+}
+
+// Paths under the deleted deployables/marketplace and deployables/admin-web trees select nothing.
 function isRetiredMarketplaceWebPath(file) {
   return file.startsWith("deployables/marketplace/");
 }
 
-// Ownership data names the Corten job where it named the first retired suite.
-function withCortenForRetiredSuites(suites) {
-  const first = suites.findIndex((id) => retiredMarketplaceSuiteIds.includes(id));
-  if (first < 0) return suites;
-  return suites.flatMap((id, index) =>
-    index === first ? ["corten-marketplace-browser"] : retiredMarketplaceSuiteIds.includes(id) ? [] : [id],
-  );
+function isRetiredAdminWebPath(file) {
+  return file.startsWith("deployables/admin-web/");
 }
 
-// The scope a classifier captured before the retirement reports once its ownership names the Corten job.
+// Ownership data names the Corten job where it named the first retired suite of its host.
+function withCortenForRetiredSuites(suites) {
+  const named = suites.map((id) =>
+    retiredMarketplaceSuiteIds.includes(id)
+      ? "corten-marketplace-browser"
+      : retiredAdminSuiteIds.includes(id)
+        ? "corten-admin-browser"
+        : id,
+  );
+  return named.filter((id, index) => named.indexOf(id) === index);
+}
+
+// admin-web's retirement deleted the route modules many ownership families used as their example path. Those
+// families keep their patterns as synthetic inputs with no tracked candidates, and name the Corten jobs.
+function withAdminWebRouteModulesDeleted(family) {
+  const named = { ...family, suites: family.suites && withCortenForRetiredSuites(family.suites) };
+  return family.synthetic || existsSync(path.join(repoRoot, family.path))
+    ? named
+    : { ...named, synthetic: true, trackedCandidates: 0 };
+}
+
+// The scope a classifier captured before the retirements reports once its ownership names the Corten jobs.
 function withRetiredMarketplaceScope(scope) {
-  if (!selectsRetiredMarketplaceSuite(scope.e2eSuiteIds)) return scope;
-  const e2eSuiteIds = withRetiredMarketplaceSuiteIds(scope.changedFiles, scope.e2eSuiteIds);
-  return { ...scope, e2eSuiteIds, e2eTestsRequired: e2eSuiteIds.length > 0, cortenMarketplaceBrowserRequired: true };
+  const marketplace = selectsRetiredMarketplaceSuite(scope.e2eSuiteIds);
+  const admin = selectsRetiredAdminSuite(scope.e2eSuiteIds);
+  if (!marketplace && !admin) return scope;
+  const e2eSuiteIds = withoutRetiredSuites(scope.e2eSuiteIds);
+  return {
+    ...scope,
+    e2eSuiteIds,
+    e2eTestsRequired: e2eSuiteIds.length > 0,
+    ...(marketplace ? { cortenMarketplaceBrowserRequired: true } : {}),
+    ...(admin ? { cortenAdminBrowserRequired: true } : {}),
+  };
 }
 
 // A captured output map drops the retired suites and rebatches what remains.
 function withRetiredMarketplaceOutput(output) {
   const captured = JSON.parse(output.e2e_suites_json);
-  if (!selectsRetiredMarketplaceSuite(captured)) return output;
-  const suites = withoutRetiredMarketplaceSuites(captured);
-  const renderedCopy = JSON.parse(output.e2e_suite_batches_json).includes("rendered_copy") ? ["rendered_copy"] : [];
+  const batches = JSON.parse(output.e2e_suite_batches_json);
+  if (
+    !selectsRetiredMarketplaceSuite(captured) &&
+    !selectsRetiredAdminSuite(captured) &&
+    !batches.includes("rendered_copy")
+  )
+    return output;
+  const suites = withoutRetiredSuites(captured);
   return {
     ...output,
-    e2e_tests: String(suites.length > 0 || renderedCopy.length > 0),
+    e2e_tests: String(suites.length > 0),
     e2e_suites: suites.join(","),
     e2e_suites_json: JSON.stringify(suites),
-    e2e_suite_batches_json: JSON.stringify([...batchE2eSuiteIds(suites), ...renderedCopy]),
+    e2e_suite_batches_json: JSON.stringify(batchE2eSuiteIds(suites)),
   };
 }
 
-// The Auth seed named rendered_copy through marketplace_account's sweep tuples; with those gone it names the
-// dedicated sweep itself, as every other seed whose suites hold no tuple does.
-const retirementRenderedCopySeeds = ["bounded-contexts/auth/support/runtime-support/seed.ts"];
-
 function withRetiredMarketplaceSuiteIds(changedFiles, suites) {
-  const remaining = withoutRetiredMarketplaceSuites(suites);
-  return changedFiles.some((file) => retirementRenderedCopySeeds.includes(file)) &&
-    selectsRetiredMarketplaceSuite(suites) &&
-    !remaining.includes("rendered_copy")
-    ? [...remaining, "rendered_copy"]
-    : remaining;
+  return withoutRetiredSuites(suites);
 }
 
 // Nor the Corten admin browser flag.
@@ -166,12 +205,16 @@ const cortenAdminBrowserPaths = [
   /^deployables\/corten-pilot\/(?:admin|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^deployables\/corten-pilot\/e2e\/admin\//,
+  /^deployables\/corten-pilot\/e2e\/admin\/(?!catalog-staging-provider-sync\.uat\.spec\.ts$|support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$)/,
   /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 
+// Since admin-web retired, the ownership that picked one of its suites selects the Corten admin job too.
 function expectedCortenAdminBrowser(changedFiles) {
-  return changedFiles.some((file) => cortenAdminBrowserPaths.some((pattern) => pattern.test(file)));
+  return changedFiles.some(
+    (file) =>
+      cortenAdminBrowserPaths.some((pattern) => pattern.test(file)) || cortenAdminBrowserSelectedByChangedFile(file),
+  );
 }
 
 // Nor the Corten public browser flag.
@@ -1129,6 +1172,8 @@ describe("shared E2E setup selection", () => {
   const baseSha = "4e22cd5906069f661bc129e7e15f4b43b3cdf780";
   const workspaces = listWorkspacePackages({ repoRoot });
   const setupPaths = [".github/workflows/platform-pr.yml", "scripts/playwright-chromium-install.mjs"];
+  // admin_auth was the shortest Chromium suite until it retired with admin-web; Agent Apps is now.
+  const setupSuite = "agent_apps";
   const nearMisses = [
     "scripts/playwright-chromium-install.test.mjs",
     ".github/workflows/platform-pr.yaml",
@@ -1147,14 +1192,21 @@ describe("shared E2E setup selection", () => {
   async function loadSelectorClassifier(source) {
     const directory = mkdtempSync(path.join(tmpdir(), "setup-e2e-selector-"));
     const file = path.join(directory, "e2e-suites.mjs");
-    // Before marketplace-web retired, no ownership selected the Corten Marketplace Browser Tests job.
-    const ownershipExport = "export function cortenMarketplaceBrowserSelectedByChangedFile(";
+    // Before marketplace-web and admin-web retired, no ownership selected the Corten browser test jobs.
+    const ownershipExports = [
+      "export function cortenMarketplaceBrowserSelectedByChangedFile(",
+      "export function cortenAdminBrowserSelectedByChangedFile(",
+    ];
     writeFileSync(
       file,
       source.replace(
         '"./lib/risk-policy-v1.mjs"',
         JSON.stringify(pathToFileURL(path.join(repoRoot, "scripts/lib/risk-policy-v1.mjs")).href),
-      ) + (source.includes(ownershipExport) ? "" : `\n${ownershipExport}) {\n  return false;\n}\n`),
+      ) +
+        ownershipExports
+          .filter((ownershipExport) => !source.includes(ownershipExport))
+          .map((ownershipExport) => `\n${ownershipExport}) {\n  return false;\n}\n`)
+          .join(""),
     );
     try {
       const variant = await importChangeScopeVariant(
@@ -1177,19 +1229,19 @@ describe("shared E2E setup selection", () => {
   const inputs = [[setupPaths[0]], [setupPaths[1]], setupPaths];
   function assertSelected(classifier, changedFiles, options = {}) {
     const scope = classifier.classifyChanges({ changedFiles, workspaces, ...options });
-    expect(scope.e2eSuiteIds).toEqual(["admin_auth"]);
+    expect(scope.e2eSuiteIds).toEqual([setupSuite]);
     expect(scope.e2eTestsRequired).toBe(true);
     expect(classifier.toOutputMap(scope)).toMatchObject({
       e2e_tests: "true",
-      e2e_suites: "admin_auth",
-      e2e_suites_json: '["admin_auth"]',
-      e2e_suite_batches_json: '["admin_auth"]',
+      e2e_suites: setupSuite,
+      e2e_suites_json: JSON.stringify([setupSuite]),
+      e2e_suite_batches_json: JSON.stringify([setupSuite]),
     });
     for (const mode of ["pull-request", "merge-group"]) {
       const plan = createCiGatePlan({ mode, labels: [], provenance: "same-repository", scope });
       expect(plan.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
         selection: "REQUIRED",
-        e2eBatches: ["admin_auth"],
+        e2eBatches: [setupSuite],
       });
       expect(ciGatePlanOutputMap(plan).e2e_tests_required).toBe("true");
     }
@@ -1250,10 +1302,12 @@ describe("shared E2E setup selection", () => {
     const fallback = captured.cases.find(({ changedFiles }) =>
       changedFiles.includes("deployables/marketplace/e2e/unmapped.spec.ts"),
     );
+    const retiredAdminUat = "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts";
+    const relocatedAdminUat = "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts";
     // Specs that moved to another E2E root keep their case and suites under the new path; the only
     // scope deltas are the workspace they left and the gate their new root selects.
-    const movedSpecs = new Map(
-      routeMoves.flatMap(({ movedSpecs }) =>
+    const movedSpecs = new Map([
+      ...routeMoves.flatMap(({ movedSpecs }) =>
         movedSpecs
           ? movedSpecs.files.map((file) => [
               `${movedSpecs.legacyDirectory}${file}`,
@@ -1261,7 +1315,17 @@ describe("shared E2E setup selection", () => {
             ])
           : [],
       ),
-    );
+      // admin-web's retirement moved the Catalog staging UAT beside the Corten admin specs, where only its
+      // synthetic-tests gate selects it.
+      [
+        retiredAdminUat,
+        {
+          path: relocatedAdminUat,
+          leftWorkspaces: ["@chase-sets/app-admin-web"],
+          addedScope: { catalogUatSyntheticRequired: true },
+        },
+      ],
+    ]);
     // Five agent/MCP cases and the Chromium install setup case were added independently of route moves.
     const nonRouteCasesAdded = 6;
     // marketplace-web's retirement removed cases for its own paths. The Corten buyer journey has its
@@ -1269,7 +1333,10 @@ describe("shared E2E setup selection", () => {
     const retiredCases = captured.cases.filter(
       ({ changedFiles }) =>
         changedFiles.length > 0 &&
-        changedFiles.every((file) => isRetiredMarketplaceWebPath(movedSpecs.get(file)?.path ?? file)),
+        changedFiles.every((file) => {
+          const current = movedSpecs.get(file)?.path ?? file;
+          return isRetiredMarketplaceWebPath(current) || isRetiredAdminWebPath(current);
+        }),
     );
     const retirementCasesAdded = [
       "deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts",
@@ -1287,12 +1354,13 @@ describe("shared E2E setup selection", () => {
       ["scope-sync-batches/ui/routes/scope-sync-batches.tsx", "catalog_admin_modeling"],
     ].map(([suffix, suite]) => ({
       changedFiles: [`bounded-contexts/catalog/features/${suffix}`],
-      suiteIds: [suite],
-      batches: [suite],
+      suiteIds: withoutRetiredSuites([suite]),
+      batches: withoutRetiredSuites([suite]),
       cortenMarketplaceBrowser: false,
     }));
     expect(captured.cases).toHaveLength(150);
-    expect(retiredCases).toHaveLength(17);
+    // 17 marketplace-web cases, and admin-web's rendered-copy sweep.
+    expect(retiredCases).toHaveLength(18);
     expect(candidate.cases).toHaveLength(
       captured.cases.length +
         nonRouteCasesAdded +
@@ -1306,6 +1374,7 @@ describe("shared E2E setup selection", () => {
       const scope = classifyChanges({ changedFiles, workspaces });
       expect(scope.e2eSuiteIds, changedFiles[0]).toEqual(suiteIds);
       expect(scope.cortenMarketplaceBrowserRequired, changedFiles[0]).toBe(false);
+      expect(scope.cortenAdminBrowserRequired, changedFiles[0]).toBe(true);
     }
 
     const expectedFamilies = new Map(
@@ -1338,7 +1407,26 @@ describe("shared E2E setup selection", () => {
             }
           : family,
       )
-      .filter((family) => !isRetiredMarketplaceWebPath(family.path));
+      // admin-web's retirement does the same: its rendered-copy sweep family leaves, the Catalog staging UAT
+      // exclusion names the relocated spec, and the browser runtime family no longer names the sweep's
+      // rendered-copy module.
+      .map((family) =>
+        family.path === retiredAdminUat
+          ? {
+              ...family,
+              pattern: String(/^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/),
+              path: relocatedAdminUat,
+            }
+          : family.pattern.includes("rendered-copy\\.ts")
+            ? {
+                ...family,
+                pattern: String(
+                  /^infrastructure\/playwright-evidence\/(?:index\.ts|package\.json|responsive-evidence-manifest\.json)$/,
+                ),
+              }
+            : family,
+      )
+      .filter((family) => !isRetiredMarketplaceWebPath(family.path) && !isRetiredAdminWebPath(family.path));
     // Index-keyed families take the rank of their surviving index within their registry.
     const survivingIndexes = (name) =>
       survivingFamilies
@@ -1354,7 +1442,7 @@ describe("shared E2E setup selection", () => {
         suites: family.suites && withCortenForRetiredSuites(family.suites),
       };
     });
-    expect(expectedFamilies.size - expectedRetiredFamilies.length).toBe(15);
+    expect(expectedFamilies.size - expectedRetiredFamilies.length).toBe(16);
     // Deleting marketplace-web's bounded-context route modules leaves these ownership families naming paths
     // that no longer exist. They keep their patterns and suites as synthetic inputs; only the tracked
     // candidate counts change (pricing keeps its public market history page, checkout a route test).
@@ -1401,12 +1489,14 @@ describe("shared E2E setup selection", () => {
       ["boundedContextRouteSuiteOwnership:50", 0],
     ]);
     expect(deletedRouteModuleFamilies.size).toBe(34);
-    const expectedFamiliesAfterRouteDeletion = expectedRetiredFamilies.map((family) => {
-      if (!deletedRouteModuleFamilies.has(family.family)) return family;
-      expect(family.synthetic, family.family).toBe(false);
-      expect(existsSync(path.join(repoRoot, family.path)), family.path).toBe(false);
-      return { ...family, synthetic: true, trackedCandidates: deletedRouteModuleFamilies.get(family.family) };
-    });
+    const expectedFamiliesAfterRouteDeletion = expectedRetiredFamilies
+      .map((family) => {
+        if (!deletedRouteModuleFamilies.has(family.family)) return family;
+        expect(family.synthetic, family.family).toBe(false);
+        expect(existsSync(path.join(repoRoot, family.path)), family.path).toBe(false);
+        return { ...family, synthetic: true, trackedCandidates: deletedRouteModuleFamilies.get(family.family) };
+      })
+      .map(withAdminWebRouteModulesDeleted);
     // The replacement Stripe UAT is only runnable through its manual config, not a browser suite.
     expectedFamiliesAfterRouteDeletion.splice(
       expectedFamiliesAfterRouteDeletion.findIndex(({ family }) => family === "e2eNoSuiteExclusions:1") + 1,
@@ -1429,15 +1519,16 @@ describe("shared E2E setup selection", () => {
         .slice(expectedFamiliesAfterRouteDeletion.length, catalogFamiliesEnd)
         .map(({ family, path, suites, synthetic }) => ({ family, path, suites, synthetic })),
     ).toEqual(
-      catalogLocalityCases.map(({ changedFiles: [path], suiteIds: suites }, index) => ({
+      catalogLocalityCases.map(({ changedFiles: [path] }, index) => ({
         family: `boundedContextRouteSuiteOwnership:${53 + index}`,
         path,
-        suites,
-        synthetic: false,
+        suites: ["corten-admin-browser"],
+        // admin-web's retirement deleted these feature route modules.
+        synthetic: true,
       })),
     );
     expect(candidate.families.slice(catalogFamiliesEnd)).toEqual(
-      routeMoves.flatMap(({ appendedFamilies = [] }) => appendedFamilies),
+      routeMoves.flatMap(({ appendedFamilies = [] }) => appendedFamilies).map(withAdminWebRouteModulesDeleted),
     );
     for (const { movedRoutes, selectorCases = [] } of routeMoves) {
       for (const { file, suites, batches, cortenMarketplaceBrowser } of selectorCases) {
@@ -1455,8 +1546,8 @@ describe("shared E2E setup selection", () => {
       ).toEqual(
         files.map(([file, suite]) => ({
           changedFiles: [`${featureDirectory}${file}`],
-          suiteIds: withoutRetiredMarketplaceSuites([suite]),
-          batches: withoutRetiredMarketplaceSuites([suite]),
+          suiteIds: withoutRetiredSuites([suite]),
+          batches: withoutRetiredSuites([suite]),
           cortenMarketplaceBrowser: selectsRetiredMarketplaceSuite([suite]),
         })),
       );
@@ -1466,7 +1557,7 @@ describe("shared E2E setup selection", () => {
         expect(baseline.classifyChanges({ changedFiles: [legacyPath] }).e2eSuiteIds, legacyPath).toEqual([suite]);
         for (const route of [legacyPath, featurePath]) {
           const scope = classifyChanges({ changedFiles: [route], workspaces });
-          expect(scope.e2eSuiteIds, route).toEqual(withoutRetiredMarketplaceSuites([suite]));
+          expect(scope.e2eSuiteIds, route).toEqual(withoutRetiredSuites([suite]));
           expect(scope.cortenMarketplaceBrowserRequired, route).toBe(selectsRetiredMarketplaceSuite([suite]));
         }
       }
@@ -1528,18 +1619,18 @@ describe("shared E2E setup selection", () => {
         ownsRetired
           ? { ...old, e2eSuiteIds: fallback.suiteIds, e2eTestsRequired: true }
           : ownsSetup
-            ? { ...old, e2eSuiteIds: ["admin_auth"], e2eTestsRequired: true }
+            ? { ...old, e2eSuiteIds: [setupSuite], e2eTestsRequired: true }
             : { ...old, ...moveDelta },
       );
       expect(next, JSON.stringify(changedFiles)).toEqual(expected);
       const capturedCase = ownsRetired
         ? { ...entry, suiteIds: fallback.suiteIds, batches: fallback.batches }
         : ownsSetup
-          ? { ...entry, suiteIds: ["admin_auth"], batches: ["admin_auth"] }
+          ? { ...entry, suiteIds: [setupSuite], batches: [setupSuite] }
           : { ...entry, changedFiles };
       expect(candidate.cases.find(sameFiles)).toEqual({
         ...capturedCase,
-        ...(selectsRetiredMarketplaceSuite(capturedCase.suiteIds)
+        ...(selectsRetiredMarketplaceSuite(capturedCase.suiteIds) || selectsRetiredAdminSuite(capturedCase.suiteIds)
           ? {
               suiteIds: withRetiredMarketplaceSuiteIds(changedFiles, capturedCase.suiteIds),
               batches: batchE2eSuiteIds(withRetiredMarketplaceSuiteIds(changedFiles, capturedCase.suiteIds)),
@@ -1557,8 +1648,8 @@ describe("shared E2E setup selection", () => {
       candidate.cases.find(({ changedFiles }) => JSON.stringify(changedFiles) === JSON.stringify([setupPaths[1]])),
     ).toEqual({
       changedFiles: [setupPaths[1]],
-      suiteIds: ["admin_auth"],
-      batches: ["admin_auth"],
+      suiteIds: [setupSuite],
+      batches: [setupSuite],
       cortenMarketplaceBrowser: false,
     });
     const mixed = ["bounded-contexts/catalog/features/operator-session/api/route.ts"];
@@ -1570,14 +1661,13 @@ describe("shared E2E setup selection", () => {
         toOutputMap(classifyChanges({ changedFiles: [...mixed, ...setupPaths, ...setupPaths], workspaces }))
           .e2e_suite_batches_json,
       ),
-    ).toEqual(["catalog_admin_integrations,admin_auth", "rendered_copy"]);
+    ).toEqual([setupSuite]);
     const auth = ["bounded-contexts/auth/features/auth/api/route.ts"];
     const authScope = classifyChanges({ changedFiles: auth, workspaces });
-    expect(authScope.e2eSuiteIds).toEqual(["admin_auth"]);
+    expect(authScope.e2eSuiteIds).toEqual([]);
     expect(authScope.cortenMarketplaceBrowserRequired).toBe(true);
-    expect(classifyChanges({ changedFiles: [...auth, ...setupPaths], workspaces }).e2eSuiteIds).toEqual(
-      authScope.e2eSuiteIds,
-    );
+    expect(authScope.cortenAdminBrowserRequired).toBe(true);
+    expect(classifyChanges({ changedFiles: [...auth, ...setupPaths], workspaces }).e2eSuiteIds).toEqual([setupSuite]);
   });
 
   it("kills removal of either setup mapping with all other inputs frozen", async () => {
@@ -1631,70 +1721,6 @@ function importPathFixtureHistory(directory, commits, parentMarks = {}) {
   git(["fast-import", "--quiet"], `${stream.join("\n")}\n`);
   return refs;
 }
-
-describe("rendered-copy real-provider selection corpus", () => {
-  it("preserves current-main owning selection for modified, added, deleted and --no-renames paths", async () => {
-    const fixture = JSON.parse(readFileSync("scripts/fixtures/ci-e2e-selection.json", "utf8")).renderedCopy;
-    const workspaces = listWorkspacePackages({ repoRoot });
-    const directory = mkdtempSync(path.join(tmpdir(), "rendered-copy-selection-"));
-    const priorSource = execFileSync("git", ["show", `${fixture.baseSha}:scripts/e2e-suites.mjs`], {
-      encoding: "utf8",
-      timeout: 30_000,
-    }).replace(
-      '"./lib/risk-policy-v1.mjs"',
-      JSON.stringify(pathToFileURL(path.resolve("scripts/lib/risk-policy-v1.mjs")).href),
-    );
-    const priorFile = path.join(directory, "prior.mjs");
-    writeFileSync(priorFile, priorSource);
-    const prior = await import(pathToFileURL(priorFile).href);
-    const owners = new Set(renderedCopyTuples.map((tuple) => tuple.suite));
-    const check = (base, head, paths) => {
-      const changed = listChangedFiles(base, head, { cwd: directory });
-      expect(changed).toEqual([...paths].sort());
-      for (const entry of fixture.cases) {
-        const relevant = changed.filter((filename) => filename === entry.path);
-        if (!relevant.length) continue;
-        const old = prior.e2eSuiteIdsForChangedFile(entry.path).some((id) => owners.has(id));
-        const scope = classifyChanges({ changedFiles: relevant, workspaces });
-        const selected = JSON.parse(toOutputMap(scope).e2e_suite_batches_json).includes("rendered_copy");
-        expect(selected, `${entry.path}: ${entry.reason}`).toBe(entry.selected);
-        expect(!old || selected, `never narrower: ${entry.path}`).toBe(true);
-        expect(entry.reason.length).toBeGreaterThan(20);
-        if (selected !== old) expect(entry.reason).toMatch(/^intentional delta:/);
-      }
-    };
-    try {
-      for (const entry of fixture.cases) {
-        if (!entry.reason.startsWith("intentional delta: the new"))
-          expect(existsSync(entry.path), entry.path).toBe(true);
-      }
-      const paths = fixture.cases.map((entry) => entry.path);
-      const files = (content) => paths.map((file) => [file, content]);
-      const from = "bounded-contexts/payments/features/payments/api/provider-webhook-paths.ts";
-      const to = "infrastructure/stripe-payments/index.ts";
-      const [base, modified, deleted, added, beforeRename, renamed] = importPathFixtureHistory(directory, [
-        files("Synthetic baseline\n"),
-        files("Synthetic modified\n"),
-        files(null),
-        files("Synthetic added\n"),
-        [[to, null]],
-        [
-          [from, null],
-          [to, "Synthetic added\n"],
-        ],
-      ]);
-      check(base, modified, paths);
-      check(modified, deleted, paths);
-      check(deleted, added, paths);
-      check(beforeRename, renamed, [from, to]);
-      console.log(
-        `RENDERED_COPY_PROVIDER_CORPUS base=${fixture.baseSha} cases=${fixture.cases.length} operations=modified,added,deleted,renamed--no-renames`,
-      );
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
-});
 
 const googleMerchantProviderChangeCorpus = [
   {
@@ -1876,8 +1902,8 @@ const schedulerVocabularyLookalikePaths = [
 // Accepted inventory delta removes the unused Review Eligibility contract workspace.
 // Accepted inventory delta removes @chase-sets/app-marketplace-web with the deleted marketplace-web deployable.
 // Accepted inventory delta removes @chase-sets/app-public-web with the deleted public-web deployable.
+// Accepted inventory delta removes @chase-sets/app-admin-web with the deleted admin-web deployable.
 const baseCapturedSchedulerFanoutWorkspaces = [
-  "@chase-sets/app-admin-web",
   "@chase-sets/app-agent-apps",
   "@chase-sets/app-platform-api",
   "@chase-sets/app-platform-worker",
@@ -2299,11 +2325,12 @@ const hostedDbAdmissionCorpusSeeds = [
   },
   {
     name: "DB-and-E2E overlap",
-    changedFiles: ["bounded-contexts/catalog/routes/admin/integrations.tsx"],
+    // admin-web's Catalog integrations route was the overlap until it retired; the operator extension's
+    // protocol selects Catalog DB tests and the extension's own E2E suite.
+    changedFiles: ["bounded-contexts/catalog/features/operator-session/domain/extension/protocol.ts"],
     eventName: "pull_request",
     expected: { db: true, e2e: true, integrationRisk: false, clusterPreview: false },
     expectedAffectedWorkspaces: [
-      "@chase-sets/app-admin-web",
       "@chase-sets/app-platform-api",
       "@chase-sets/app-platform-worker",
       "@chase-sets/app-tcgplayer-operator-extension",
@@ -2328,7 +2355,8 @@ const hostedDbAdmissionCorpusSeeds = [
     siblingKind: "seeding",
     changedFiles: ["bounded-contexts/catalog/features/source-observations/api/seed.ts"],
     eventName: "pull_request",
-    expected: { db: true, e2e: true, integrationRisk: false, clusterPreview: false },
+    // Its browser coverage retired with admin-web's suites; the Corten admin job covers it now.
+    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: false },
     deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
   },
   {
@@ -2336,7 +2364,8 @@ const hostedDbAdmissionCorpusSeeds = [
     siblingKind: "bootstrap",
     changedFiles: ["deployables/platform-api/src/bootstrap.ts"],
     eventName: "pull_request",
-    expected: { db: true, e2e: true, integrationRisk: false, clusterPreview: false },
+    // Its browser coverage retired with admin-web's suites; the Corten admin job covers it now.
+    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: false },
     deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
   },
   {
@@ -2346,7 +2375,8 @@ const hostedDbAdmissionCorpusSeeds = [
       "bounded-contexts/catalog/features/source-observations/api/source-observation-provider-import-runtime.ts",
     ],
     eventName: "pull_request",
-    expected: { db: true, e2e: true, integrationRisk: false, clusterPreview: false },
+    // Its browser coverage retired with admin-web's suites; the Corten admin job covers it now.
+    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: false },
     deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
   },
   {
@@ -2546,44 +2576,21 @@ function withWorkerJobDependents(names, changedFiles) {
 // Public Presence joins the affected and direct lists once and the unit gate
 // turns on. An empty diff, and an empty list that requires DB tests (the
 // all-DB sweep), keep their captured outputs.
-function withRenderedCopyOutput(output) {
-  const batches = JSON.parse(output.e2e_suite_batches_json);
-  const owners = new Set(renderedCopyTuples.map((tuple) => tuple.suite));
-  const ids = batches.flatMap((batch) => batch.split(","));
-  if (ids.includes("rendered_copy")) {
-    // A selection naming rendered_copy itself runs it in its dedicated batch.
-    return {
-      ...output,
-      e2e_suite_batches_json: JSON.stringify([
-        ...batchE2eSuiteIds(ids.filter((id) => id !== "rendered_copy")),
-        "rendered_copy",
-      ]),
-    };
-  }
-  return {
-    ...output,
-    e2e_suite_batches_json: JSON.stringify([
-      ...batches,
-      ...(batches.some((batch) => batch.split(",").some((id) => owners.has(id))) ? ["rendered_copy"] : []),
-    ]),
-  };
-}
-
 function withSetupE2eOutput(output) {
   const setupPaths = [".github/workflows/platform-pr.yml", "scripts/playwright-chromium-install.mjs"];
   return JSON.parse(output.changed_files_json).some((file) => setupPaths.includes(file))
     ? {
         ...output,
         e2e_tests: "true",
-        e2e_suites: "admin_auth",
-        e2e_suites_json: '["admin_auth"]',
-        e2e_suite_batches_json: '["admin_auth"]',
+        e2e_suites: "agent_apps",
+        e2e_suites_json: '["agent_apps"]',
+        e2e_suite_batches_json: '["agent_apps"]',
       }
     : output;
 }
 
 function withPublicPresenceEnrollmentOutputs(baseOutputMap) {
-  baseOutputMap = withCanonicalProofOutput(withRenderedCopyOutput(baseOutputMap));
+  baseOutputMap = withCanonicalProofOutput(withRetiredMarketplaceOutput(baseOutputMap));
   const affected = JSON.parse(baseOutputMap.affected_workspaces_json);
   if (
     JSON.parse(baseOutputMap.changed_files_json).length === 0 ||
@@ -2642,7 +2649,7 @@ function expectOnlyPublicPresenceEnrollmentDelta(changedFiles, workspaces = list
   const label = JSON.stringify(changedFiles);
   expect(head, label).toEqual(expected);
   expect(toGithubOutputMap(head), label).toEqual(
-    withCanonicalProofOutput(withRenderedCopyOutput(baseChangeScope.toGithubOutputMap(expected))),
+    withCanonicalProofOutput(withRetiredMarketplaceOutput(baseChangeScope.toGithubOutputMap(expected))),
   );
   return { base, head };
 }
@@ -2903,11 +2910,11 @@ describe("change-scope", () => {
   ])("selects hosted browser coverage for shared sandbox runtime %s", (file) => {
     const scope = classifyChanges({ changedFiles: [file], workspaces: [] });
     const output = toOutputMap(scope);
-    expect(scope.e2eTestsRequired).toBe(true);
-    expect(scope.e2eSuiteIds).toEqual(expect.arrayContaining(["admin_auth", "catalog_admin_integrations"]));
-    const covered = JSON.parse(output.e2e_suite_batches_json).flatMap((batch) => batch.split(","));
-    expect(covered).toEqual(expect.arrayContaining(["admin_auth", "catalog_admin_integrations"]));
+    expect(scope.e2eTestsRequired).toBe(false);
+    expect(scope.e2eSuiteIds).toEqual([]);
+    expect(JSON.parse(output.e2e_suite_batches_json)).toEqual([]);
     expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
+    expect(scope.cortenAdminBrowserRequired).toBe(true);
   });
 
   it("diffs changed files from the merge-base instead of the moving base branch tip", () => {
@@ -3086,23 +3093,15 @@ describe("change-scope", () => {
     expect(scope.dbTestsRequired).toBe(true);
   });
 
-  it("escalates shared admin shell and router changes to affected admin E2E", () => {
+  it("keeps the deleted admin-web shell paths as shell risk without selecting browser coverage", () => {
     const scope = classifyChanges({
       changedFiles: ["deployables/admin-web/app/admin-root-shell.tsx"],
     });
 
     expect(scope.integrationRiskRequired).toBe(true);
     expect(scope.integrationRiskReason).toBe("Shared application shell or router changed");
-    expect(scope.e2eSuiteIds).toEqual([
-      "catalog_admin_integrations",
-      "catalog_admin_modeling",
-      "admin_growth",
-      "admin_commerce",
-      "admin_support",
-      "admin_platform",
-      "admin_auth",
-      "admin_access",
-    ]);
+    expect(scope.e2eSuiteIds).toEqual([]);
+    expect(scope.cortenAdminBrowserRequired).toBe(false);
   });
 
   it("escalates design-system navigation changes to affected browser E2E", () => {
@@ -3112,17 +3111,29 @@ describe("change-scope", () => {
 
     expect(scope.integrationRiskRequired).toBe(true);
     expect(scope.integrationRiskReason).toBe("Design-system navigation changed");
-    expect(scope.e2eSuiteIds).toEqual([
-      "catalog_admin_integrations",
-      "catalog_admin_modeling",
-      "admin_growth",
-      "admin_commerce",
-      "admin_support",
-      "admin_platform",
-      "admin_auth",
-      "admin_access",
-    ]);
+    expect(scope.e2eSuiteIds).toEqual([]);
     expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
+    expect(scope.cortenAdminBrowserRequired).toBe(true);
+  });
+
+  it("selects the Corten admin browser job for a seed change in a context its kept specs read", () => {
+    for (const changedFile of [
+      "bounded-contexts/settlement/support/runtime-support/seed.ts",
+      "bounded-contexts/catalog/support/authoring-support/seed.ts",
+      "bounded-contexts/inventory/support/runtime-support/seed.ts",
+      "bounded-contexts/catalog/support/seed-support/context.ts",
+      "bounded-contexts/inventory/support/seed-support/mutation-command.ts",
+    ]) {
+      const scope = classifyChanges({ changedFiles: [changedFile] });
+      expect(scope.e2eSuiteIds, changedFile).toEqual([]);
+      expect(scope.cortenAdminBrowserRequired, changedFile).toBe(true);
+    }
+    for (const changedFile of [
+      "bounded-contexts/discovery/support/runtime-support/seed.ts",
+      "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts",
+    ]) {
+      expect(classifyChanges({ changedFiles: [changedFile] }).cortenAdminBrowserRequired, changedFile).toBe(false);
+    }
   });
 
   it("keeps docs and ordinary single-slice changes on the fast lane", () => {
@@ -3503,26 +3514,17 @@ describe("change-scope", () => {
     }
   });
 
-  it("routes root browser runtime changes to browser E2E suites", () => {
+  it("routes root browser runtime changes to both Corten browser jobs", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const scope = classifyChanges({
       baseDir,
       changedFiles: ["package.json", "pnpm-lock.yaml"],
-      workspaces: [workspace(baseDir, "deployables", "admin-web", "@test/admin-web")],
+      workspaces: [workspace(baseDir, "deployables", "agent-apps", "@test/agent-apps")],
     });
 
-    expect(scope.e2eTestsRequired).toBe(true);
-    expect(scope.e2eSuiteIds).toEqual([
-      "catalog_admin_integrations",
-      "catalog_admin_modeling",
-      "admin_growth",
-      "admin_commerce",
-      "admin_support",
-      "admin_platform",
-      "admin_auth",
-      "admin_access",
-    ]);
+    expect(scope.e2eSuiteIds).toEqual([]);
     expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
+    expect(scope.cortenAdminBrowserRequired).toBe(true);
   });
 
   it("keeps test typecheck configuration changes out of runtime fanout", () => {
@@ -3563,11 +3565,13 @@ describe("change-scope", () => {
   it("runs browser verification for Playwright configuration changes without releasing the app", () => {
     const scope = classifyChanges({ changedFiles: ["playwright.config.ts"] });
 
+    // No Playwright suite is left in the e2e battery; the Corten admin and marketplace browser jobs run the kept specs.
     expect(scope).toMatchObject({
       localChecksRequired: true,
       unitTestsRequired: true,
-      e2eTestsRequired: true,
+      e2eTestsRequired: false,
       catalogUatSyntheticRequired: true,
+      cortenAdminBrowserRequired: true,
       cortenMarketplaceBrowserRequired: true,
       runtimeAffectedWorkspaces: [],
       buildRequired: false,
@@ -3783,10 +3787,9 @@ describe("change-scope", () => {
         // Making Auth -> Payments test-only stops Ordering's runtime fan-out at
         // Auth, before Channels, Pricing, public-web and the connector extension. Preserve the frozen
         // baseline above and enumerate only the affected-workspace delta here. The expected set is filtered
-        // through the live workspace list, so the deleted marketplace-web and public-web workspaces drop out
-        // of both.
+        // through the live workspace list, so the deleted marketplace-web, public-web and admin-web workspaces drop
+        // out of both.
         const affected = [
-          "@chase-sets/app-admin-web",
           "@chase-sets/app-agent-apps",
           "@chase-sets/app-platform-api",
           "@chase-sets/app-platform-worker",
@@ -4302,34 +4305,19 @@ describe("change-scope", () => {
   });
 
   it("emits duration-balanced suite batches for E2E matrix fanout", () => {
-    const baseDir = path.join(process.cwd(), "repo");
-    const scope = classifyChanges({
-      baseDir,
-      changedFiles: ["package.json"],
-      workspaces: [workspace(baseDir, "deployables", "admin-web", "@test/admin-web")],
-    });
-    const allBatches = JSON.parse(toOutputMap(scope).e2e_suite_batches_json);
-    expect(allBatches.filter((batch) => batch.includes("rendered_copy"))).toEqual(["rendered_copy"]);
-    const suiteBatches = allBatches.filter((batch) => batch !== "rendered_copy");
-    const oldStaticBatches = [
-      "catalog_admin_integrations,catalog_admin_modeling",
-      "admin_growth,admin_commerce",
-      "admin_support,admin_platform",
-      "admin_auth,admin_access",
-    ];
-    const batchMeanSeconds =
-      suiteBatches.reduce((total, batch) => total + batchDurationSeconds(batch), 0) / suiteBatches.length;
-    const longestBatchDistanceFromMean = (batches) => Math.max(...batches.map(batchDurationSeconds)) - batchMeanSeconds;
-
-    expect(suiteBatches).toEqual([
-      "catalog_admin_integrations,admin_auth",
-      "catalog_admin_modeling,admin_platform",
-      "admin_commerce,admin_support",
-      "admin_growth,admin_access",
+    const suiteIds = e2eSuites.map(({ id }) => id);
+    const batches = batchE2eSuiteIds(suiteIds);
+    // The connector extension always runs alone; the short suites pair by duration.
+    expect(batches).toEqual([
+      "platform_mcp_sdk",
+      "agent_apps,tcgplayer_operator_extension",
+      "tcgplayer_connector_extension",
     ]);
-    expect(suiteBatches.flatMap((batch) => batch.split(",")).sort()).toEqual([...scope.e2eSuiteIds].sort());
-    expect(new Set(suiteBatches.flatMap((batch) => batch.split(","))).size).toBe(scope.e2eSuiteIds.length);
-    expect(longestBatchDistanceFromMean(suiteBatches)).toBeLessThan(longestBatchDistanceFromMean(oldStaticBatches) / 2);
+    expect(batches.flatMap((batch) => batch.split(",")).sort()).toEqual([...suiteIds].sort());
+    expect(Math.max(...batches.slice(0, -1).map(batchDurationSeconds))).toBeLessThan(
+      batchDurationSeconds("tcgplayer_connector_extension"),
+    );
+    const scope = classifyChanges({ changedFiles: ["package.json"], workspaces: [] });
     expect(toOutputMap(scope)).not.toHaveProperty("coverage_fast");
     expect(toOutputMap(scope)).not.toHaveProperty("coverage_summary");
     expect(toOutputMap(scope).exposure_posture_changed).toBe("false");
@@ -4354,13 +4342,9 @@ describe("change-scope", () => {
         "bounded-contexts/identity/routes/admin/users.tsx",
         "deployables/tcgplayer-connector-extension/src/background.ts",
       ],
-      suites: ["admin_access", "tcgplayer_connector_extension"],
-      batches: [
-        "admin_access",
-        "tcgplayer_connector_extension_authority",
-        "tcgplayer_connector_extension_restart_probe",
-        "rendered_copy",
-      ],
+      // The Access route's admin coverage now runs in the Corten admin job.
+      suites: ["tcgplayer_connector_extension"],
+      batches: ["tcgplayer_connector_extension_authority", "tcgplayer_connector_extension_restart_probe"],
       cortenMarketplaceBrowser: false,
     },
   ])(
@@ -4397,194 +4381,70 @@ describe("change-scope", () => {
       ],
     });
 
-    expect(scope.e2eTestsRequired).toBe(true);
-    expect(scope.e2eSuiteIds).toEqual(["admin_commerce", "admin_access"]);
+    expect(scope.e2eTestsRequired).toBe(false);
+    expect(scope.e2eSuiteIds).toEqual([]);
     expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
+    expect(scope.cortenAdminBrowserRequired).toBe(true);
   });
 
-  it("routes catalog admin integration routes to admin E2E", () => {
-    const baseDir = path.join(process.cwd(), "repo");
-    const scope = classifyChanges({
-      baseDir,
-      changedFiles: [
-        "bounded-contexts/catalog/routes/admin/integrations.tsx",
-        "deployables/admin-web/app/routes/catalog-layout.tsx",
-      ],
-      workspaces: [
-        workspace(baseDir, "bounded-contexts", "catalog", "@test/catalog"),
-        workspace(baseDir, "deployables", "admin-web", "@test/admin-web"),
-      ],
-    });
-
-    expect(scope.e2eTestsRequired).toBe(true);
-    expect(scope.e2eSuiteIds).toEqual([
-      "catalog_admin_integrations",
-      "catalog_admin_modeling",
-      "admin_growth",
-      "admin_commerce",
-      "admin_support",
-      "admin_platform",
-      "admin_auth",
-      "admin_access",
-    ]);
-  });
-
-  it("preserves isolated E2E selection for the relocated Catalog record and scope routes", () => {
+  // admin-web's Catalog suites split modeling from integrations; with admin-web gone, every Catalog admin route,
+  // its feature route module and the operator panel select the Corten Admin Browser Tests job instead, and the
+  // provider UAT and near misses select neither.
+  it("routes Catalog admin routes, feature routes and panels to the Corten admin browser job", () => {
     const catalog = "bounded-contexts/catalog";
-    const workspaces = [
-      workspace(repoRoot, "bounded-contexts", "catalog", "@test/catalog"),
-      workspace(repoRoot, "deployables", "admin-web", "@test/admin-web"),
-    ];
+    const workspaces = [workspace(repoRoot, "bounded-contexts", "catalog", "@test/catalog")];
     const classifyFile = (file) => classifyChanges({ baseDir: repoRoot, changedFiles: [file], workspaces });
-
-    for (const [owner, name] of [
-      ["catalog-items", "catalog-items"],
-      ["reference-data", "reference-types"],
-      ["reference-data", "reference-records"],
-      ["provider-scope-mapping", "scope-coverage"],
-    ]) {
-      for (const dir of ["routes/admin", "features/" + owner + "/ui/routes"]) {
-        for (const suffix of [".tsx", "-detail.tsx"]) {
-          const file = catalog + "/" + dir + "/" + name + suffix;
-          expect(existsSync(path.join(repoRoot, file)), file).toBe(true);
-          expect(e2eSuiteIdsForChangedFile(file), file).toEqual(["catalog_admin_modeling"]);
-          expect(classifyFile(file), file).toMatchObject({
-            e2eSuiteIds: ["catalog_admin_modeling"],
-            e2eTestsRequired: true,
-            catalogUatSyntheticRequired: false,
-          });
-        }
-      }
-    }
-
-    const operatorPanel = catalog + "/features/operator-session/ui/admin-panel/operator-session-panel.tsx";
-    expect(existsSync(path.join(repoRoot, operatorPanel)), operatorPanel).toBe(true);
-    for (const file of [
-      operatorPanel,
-      catalog + "/features/provider-scope-mapping/ui/routes/scope-coverage-summary.tsx",
-      catalog + "/features/provider-scope-mapping/ui/routes/reference-records.tsx",
-      catalog + "/features/reference-data/ui/routes/catalog-items.tsx",
-      catalog + "/features/catalog-items/ui/routes/scope-coverage.tsx",
-    ]) {
-      expect(e2eSuiteIdsForChangedFile(file), file).toEqual(["catalog_admin_integrations"]);
-      expect(classifyFile(file), file).toMatchObject({
-        e2eSuiteIds: ["catalog_admin_integrations"],
-        e2eTestsRequired: true,
-        catalogUatSyntheticRequired: false,
-      });
-    }
-
-    for (const [file, synthetic] of [
-      [catalog + "/features/provider-scope-mapping/ui/routes/scope-coverage-detail.test.tsx", false],
-      [catalog + "/tests/admin-record-scope-routes.test.ts", false],
-      ["deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", true],
-    ]) {
-      if (synthetic) expect(existsSync(path.join(repoRoot, file)), file).toBe(true);
+    const routeNames = [
+      ["catalog-items", ["catalog-items", "catalog-items-detail"]],
+      [
+        "reference-data",
+        ["reference-types", "reference-types-detail", "reference-records", "reference-records-detail"],
+      ],
+      ["provider-scope-mapping", ["scope-coverage", "scope-coverage-detail"]],
+      [
+        "source-observations",
+        ["catalog-provider-detail", "source-observations-detail", "scope-landing", "scope-detail"],
+      ],
+      ["scope-sync-batches", ["scope-sync-batches"]],
+      [
+        "source-observations",
+        ["integrations", "integrations-governance", "integrations-settings", "integrations-health"],
+      ],
+      ["source-observations", ["integrations-observation-evidence"]],
+      ["dimensions", ["dimensions", "dimensions-detail"]],
+      ["blueprints", ["blueprints", "blueprints-detail"]],
+      ["categories", ["categories", "categories-detail"]],
+      ["components", ["components", "components-detail"]],
+      ["display-templates", ["display-templates", "display-templates-detail"]],
+      ["fields", ["fields", "fields-detail"]],
+    ];
+    const selected = [
+      ...routeNames.flatMap(([owner, names]) =>
+        names.flatMap((name) => [
+          `${catalog}/routes/admin/${name}.tsx`,
+          `${catalog}/features/${owner}/ui/routes/${name}.tsx`,
+        ]),
+      ),
+      catalog + "/features/operator-session/ui/admin-panel/operator-session-panel.tsx",
+      catalog + "/features/categories/ui/routes/categories-summary.tsx",
+      catalog + "/features/source-observations/ui/routes/integrations-health-extra.tsx",
+    ];
+    for (const file of selected) {
       expect(e2eSuiteIdsForChangedFile(file), file).toEqual([]);
+      expect(cortenAdminBrowserSelectedByChangedFile(file), file).toBe(true);
       expect(classifyFile(file), file).toMatchObject({
         e2eSuiteIds: [],
         e2eTestsRequired: false,
-        catalogUatSyntheticRequired: synthetic,
-      });
-    }
-  });
-
-  it("preserves isolated E2E selection for the relocated Catalog observation and scope routes", () => {
-    const catalog = "bounded-contexts/catalog";
-    const workspaces = [
-      workspace(repoRoot, "bounded-contexts", "catalog", "@test/catalog"),
-      workspace(repoRoot, "deployables", "admin-web", "@test/admin-web"),
-    ];
-    const classifyFile = (file) => classifyChanges({ baseDir: repoRoot, changedFiles: [file], workspaces });
-
-    for (const [owner, name] of [
-      ["source-observations", "catalog-provider-detail"],
-      ["source-observations", "source-observations-detail"],
-      ["source-observations", "scope-landing"],
-      ["source-observations", "scope-detail"],
-      ["scope-sync-batches", "scope-sync-batches"],
-    ]) {
-      for (const dir of ["routes/admin", "features/" + owner + "/ui/routes"]) {
-        const file = catalog + "/" + dir + "/" + name + ".tsx";
-        expect(existsSync(path.join(repoRoot, file)), file).toBe(true);
-        expect(e2eSuiteIdsForChangedFile(file), file).toEqual(["catalog_admin_modeling"]);
-        expect(classifyFile(file), file).toMatchObject({
-          e2eSuiteIds: ["catalog_admin_modeling"],
-          e2eTestsRequired: true,
-          catalogUatSyntheticRequired: false,
-          cortenMarketplaceBrowserRequired: false,
-        });
-      }
-    }
-
-    const integrations = catalog + "/routes/admin/integrations-health.tsx";
-    const operatorPanel = catalog + "/features/operator-session/ui/admin-panel/operator-session-panel.tsx";
-    for (const file of [integrations, operatorPanel]) {
-      expect(existsSync(path.join(repoRoot, file)), file).toBe(true);
-    }
-    for (const file of [
-      integrations,
-      operatorPanel,
-      catalog + "/features/source-observations/ui/routes/scope-detail-extra.tsx",
-      catalog + "/features/source-observations/ui/routes/scope-sync-batches.tsx",
-      catalog + "/features/scope-sync-batches/ui/routes/scope-detail.tsx",
-    ]) {
-      expect(e2eSuiteIdsForChangedFile(file), file).toEqual(["catalog_admin_integrations"]);
-      expect(classifyFile(file), file).toMatchObject({
-        e2eSuiteIds: ["catalog_admin_integrations"],
-        e2eTestsRequired: true,
         catalogUatSyntheticRequired: false,
+        cortenAdminBrowserRequired: true,
       });
     }
 
-    const uat = "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts";
-    expect(existsSync(path.join(repoRoot, uat)), uat).toBe(true);
-    expect(e2eSuiteIdsForChangedFile(uat)).toEqual([]);
-    expect(classifyFile(uat)).toMatchObject({
-      e2eSuiteIds: [],
-      e2eTestsRequired: false,
-      catalogUatSyntheticRequired: true,
-      cortenMarketplaceBrowserRequired: false,
-    });
-  });
-
-  it("preserves isolated Integrations E2E selection for the relocated Catalog routes", () => {
-    const catalog = "bounded-contexts/catalog";
-    const workspaces = [
-      workspace(repoRoot, "bounded-contexts", "catalog", "@test/catalog"),
-      workspace(repoRoot, "deployables", "admin-web", "@test/admin-web"),
-    ];
-    const classifyFile = (file) => classifyChanges({ baseDir: repoRoot, changedFiles: [file], workspaces });
-
-    for (const name of [
-      "integrations",
-      "integrations-governance",
-      "integrations-settings",
-      "integrations-health",
-      "integrations-observation-evidence",
-    ]) {
-      for (const dir of ["routes/admin", "features/source-observations/ui/routes"]) {
-        const file = catalog + "/" + dir + "/" + name + ".tsx";
-        expect(existsSync(path.join(repoRoot, file)), file).toBe(true);
-        expect(e2eSuiteIdsForChangedFile(file), file).toEqual(["catalog_admin_integrations"]);
-        expect(classifyFile(file), file).toMatchObject({
-          e2eSuiteIds: ["catalog_admin_integrations"],
-          e2eTestsRequired: true,
-          catalogUatSyntheticRequired: false,
-          cortenMarketplaceBrowserRequired: false,
-        });
-      }
-    }
-
-    const nearby = catalog + "/features/source-observations/ui/routes/integrations-health-extra.tsx";
-    expect(classifyFile(nearby).cortenMarketplaceBrowserRequired).toBe(true);
-
-    const obsolete = catalog + "/support/route-support/admin-integrations/observation-evidence-loader.ts";
-    const uat = "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts";
-    expect(existsSync(path.join(repoRoot, obsolete)), obsolete).toBe(false);
+    const uat = "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts";
     expect(existsSync(path.join(repoRoot, uat)), uat).toBe(true);
     for (const [file, synthetic] of [
-      [obsolete, false],
+      [catalog + "/features/categories/ui/routes/categories-detail.test.tsx", false],
+      [catalog + "/tests/admin-record-scope-routes.test.ts", false],
       [uat, true],
     ]) {
       expect(e2eSuiteIdsForChangedFile(file), file).toEqual([]);
@@ -4592,112 +4452,27 @@ describe("change-scope", () => {
         e2eSuiteIds: [],
         e2eTestsRequired: false,
         catalogUatSyntheticRequired: synthetic,
+        cortenAdminBrowserRequired: false,
         cortenMarketplaceBrowserRequired: false,
       });
     }
   });
 
-  it("routes catalog admin modeling routes to modeling E2E", () => {
+  it("routes support and platform admin routes to the Corten admin browser job", () => {
     const baseDir = path.join(process.cwd(), "repo");
-    const scope = classifyChanges({
-      baseDir,
-      changedFiles: [
-        "bounded-contexts/catalog/routes/admin/dimensions.tsx",
-        "bounded-contexts/catalog/features/dimensions/ui/dimension-list-page.tsx",
-      ],
-      workspaces: [workspace(baseDir, "bounded-contexts", "catalog", "@test/catalog")],
-    });
-
-    expect(scope.e2eTestsRequired).toBe(true);
-    expect(scope.e2eSuiteIds).toEqual(["catalog_admin_modeling"]);
-  });
-
-  it.each([
-    ["features/blueprints/ui/routes/blueprints.tsx", "catalog_admin_modeling"],
-    ["features/blueprints/ui/routes/blueprints-detail.tsx", "catalog_admin_modeling"],
-    ["routes/admin/blueprints.tsx", "catalog_admin_modeling"],
-    ["routes/admin/blueprints-detail.tsx", "catalog_admin_modeling"],
-    ["features/operator-session/ui/admin-panel/operator-session-panel.tsx", "catalog_admin_integrations"],
-  ])("selects only the owning catalog E2E suite for isolated route or panel %s", (file, suite) => {
-    const changedFile = "bounded-contexts/catalog/" + file;
-    expect(existsSync(path.join(repoRoot, changedFile))).toBe(true);
-
-    const scope = classifyChanges({
-      baseDir: repoRoot,
-      changedFiles: [changedFile],
-      workspaces: [workspace(repoRoot, "bounded-contexts", "catalog", "@test/catalog")],
-    });
-
-    expect(scope.e2eSuiteIds).toEqual([suite]);
-  });
-
-  it("routes support platform feedback admin routes to admin support E2E", () => {
-    const baseDir = path.join(process.cwd(), "repo");
-    const scope = classifyChanges({
-      baseDir,
-      changedFiles: ["bounded-contexts/platform-operations/routes/admin/platform-feedback.tsx"],
-      workspaces: [workspace(baseDir, "bounded-contexts", "platform-operations", "@test/platform-operations")],
-    });
-
-    expect(scope.e2eTestsRequired).toBe(true);
-    expect(scope.e2eSuiteIds).toEqual(["admin_support"]);
-  });
-
-  it("routes platform projection operations admin routes to admin platform E2E", () => {
-    const baseDir = path.join(process.cwd(), "repo");
-    const scope = classifyChanges({
-      baseDir,
-      changedFiles: ["bounded-contexts/platform-operations/routes/admin/projection-operations.tsx"],
-      workspaces: [workspace(baseDir, "bounded-contexts", "platform-operations", "@test/platform-operations")],
-    });
-
-    expect(scope.e2eTestsRequired).toBe(true);
-    expect(scope.e2eSuiteIds).toEqual(["admin_platform"]);
-  });
-
-  it("preserves isolated E2E selection for the relocated Catalog modeling route pairs", () => {
-    const catalog = "bounded-contexts/catalog";
-    const workspaces = [
-      workspace(repoRoot, "bounded-contexts", "catalog", "@test/catalog"),
-      workspace(repoRoot, "deployables", "admin-web", "@test/admin-web"),
-    ];
-    const classifyFile = (file) => classifyChanges({ baseDir: repoRoot, changedFiles: [file], workspaces });
-
-    for (const feature of ["categories", "components", "display-templates", "fields"]) {
-      for (const name of [feature, feature + "-detail"]) {
-        for (const dir of ["routes/admin", "features/" + feature + "/ui/routes"]) {
-          const file = `${catalog}/${dir}/${name}.tsx`;
-          expect(existsSync(path.join(repoRoot, file)), file).toBe(true);
-          expect(classifyFile(file), file).toMatchObject({
-            e2eSuiteIds: ["catalog_admin_modeling"],
-            e2eTestsRequired: true,
-            catalogUatSyntheticRequired: false,
-          });
-        }
-      }
-    }
-
-    const operatorPanel = catalog + "/features/operator-session/ui/admin-panel/operator-session-panel.tsx";
-    expect(existsSync(path.join(repoRoot, operatorPanel)), operatorPanel).toBe(true);
-    expect(classifyFile(operatorPanel).e2eSuiteIds).toEqual(["catalog_admin_integrations"]);
-
-    const categoryRoutes = catalog + "/features/categories/ui/routes/";
-    expect(classifyFile(categoryRoutes + "categories-detail.test.tsx").e2eSuiteIds).toEqual([]);
     for (const file of [
-      categoryRoutes + "categories-summary.tsx",
-      categoryRoutes + "components.tsx",
-      catalog + "/features/operator-session/ui/routes/categories.tsx",
+      "bounded-contexts/platform-operations/routes/admin/platform-feedback.tsx",
+      "bounded-contexts/platform-operations/routes/admin/projection-operations.tsx",
     ]) {
-      expect(classifyFile(file).e2eSuiteIds, file).toEqual(["catalog_admin_integrations"]);
+      const scope = classifyChanges({
+        baseDir,
+        changedFiles: [file],
+        workspaces: [workspace(baseDir, "bounded-contexts", "platform-operations", "@test/platform-operations")],
+      });
+      expect(scope.e2eTestsRequired, file).toBe(false);
+      expect(scope.e2eSuiteIds, file).toEqual([]);
+      expect(scope.cortenAdminBrowserRequired, file).toBe(true);
     }
-
-    const providerUat = "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts";
-    expect(existsSync(path.join(repoRoot, providerUat)), providerUat).toBe(true);
-    expect(classifyFile(providerUat)).toMatchObject({
-      e2eSuiteIds: [],
-      e2eTestsRequired: false,
-      catalogUatSyntheticRequired: true,
-    });
   });
 
   it("routes bounded-context marketplace and admin routes by owned journey", () => {
@@ -4726,8 +4501,9 @@ describe("change-scope", () => {
       workspaces: [workspace(baseDir, "bounded-contexts", "identity", "@test/identity")],
     });
 
-    expect(adminScope.e2eTestsRequired).toBe(true);
-    expect(adminScope.e2eSuiteIds).toEqual(["admin_access"]);
+    expect(adminScope.e2eTestsRequired).toBe(false);
+    expect(adminScope.e2eSuiteIds).toEqual([]);
+    expect(adminScope.cortenAdminBrowserRequired).toBe(true);
     expect(adminScope.cortenMarketplaceBrowserRequired).toBe(false);
   });
 
@@ -4755,9 +4531,10 @@ describe("change-scope", () => {
 
   it.each(routeMoves.flatMap(({ selectorCases = [] }) => selectorCases))(
     "selects the owning E2E suites for route-move files: $file",
-    ({ file, suites, cortenMarketplaceBrowser }) => {
+    ({ file, suites, cortenMarketplaceBrowser, cortenAdminBrowser = false }) => {
       expect(e2eSuiteIdsForChangedFile(file)).toEqual(suites);
       expect(cortenMarketplaceBrowserSelectedByChangedFile(file)).toBe(cortenMarketplaceBrowser);
+      expect(cortenAdminBrowserSelectedByChangedFile(file)).toBe(cortenAdminBrowser);
     },
   );
 

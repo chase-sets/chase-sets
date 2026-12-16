@@ -60,6 +60,29 @@ describe("preview-pool-census reducers and controls", () => {
     expect(formatCensusSummary({ ...record, autoscalerStatus: "[" })).toContain("unknown");
   });
 
+  it("counts namespaces with unassigned Pending pods only in a complete snapshot", () => {
+    const record = {
+      result: "success",
+      mode: "snapshot",
+      finishedAt: "2026-12-16T19:31:28.000Z",
+      nodes: [],
+      namespaces: [{}, {}, {}, {}],
+      containers: [
+        { namespace: "chase-sets-pr-41", phase: "Pending", node: null },
+        { namespace: "chase-sets-pr-41", phase: "Pending", node: null },
+        { namespace: "chase-sets-pr-42", phase: "Pending", node: "preview-1" },
+        { namespace: "chase-sets-gate-43-1", phase: "Pending", node: null },
+        { namespace: "chase-sets-verify-44-1", phase: "Failed", node: null },
+      ],
+    };
+    const summary = formatCensusSummary(record);
+    expect(summary).toContain("Namespaces with unscheduled Pending pods: 2.");
+    expect(summary).not.toContain("chase-sets-");
+    expect(formatCensusSummary({ ...record, containers: [] })).toContain("unscheduled Pending pods: 0.");
+    expect(formatCensusSummary({ ...record, mode: "sample" })).not.toContain("unscheduled");
+    expect(formatCensusSummary({ ...record, result: "partial" })).not.toContain("unscheduled");
+  });
+
   it("keeps only preview namespaces and classifies their pool kind", () => {
     expect(
       filterPreviewNamespaces([

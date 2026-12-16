@@ -15,22 +15,15 @@ const rawValuePattern =
   /account_type|role_key|auth_methods|authentication_method|policy_key|recorded_at|withdrawn_at|updated_at|expires_at|last_used_at|[.]status/;
 
 const expectedHitsByFile = {
-  "features/access-hub/ui/access-home-page.tsx": 8,
-  "features/access-hub/ui/account-access-hub-page.tsx": 25,
   "features/accounts/ui/account-detail-page.tsx": 6,
-  "features/accounts/ui/account-list-page.tsx": 10,
   "features/accounts/ui/account-profile-page.tsx": 8,
   "features/api-keys/ui/account-security-page.tsx": 10,
   "features/api-keys/ui/api-key-detail-page.tsx": 5,
-  "features/api-keys/ui/api-key-list-page.tsx": 8,
   "features/consents/ui/consent-history-page.tsx": 10,
   "features/invitations/ui/invitation-detail-page.tsx": 5,
-  "features/invitations/ui/invitation-list-page.tsx": 10,
   "features/memberships/ui/account-team-page.tsx": 7,
   "features/memberships/ui/membership-detail-page.tsx": 5,
-  "features/memberships/ui/membership-list-page.tsx": 10,
   "features/users/ui/user-detail-page.tsx": 5,
-  "features/users/ui/user-list-page.tsx": 10,
 } as const;
 
 const machineOnlyLine =
@@ -138,14 +131,14 @@ describe("Identity human-readable values", () => {
     );
     const partition = hits.map((hit) => ({ ...hit, disposition: classify(hit) }));
 
-    expect(hits).toHaveLength(142);
+    expect(hits).toHaveLength(61);
     expect(counts).toEqual(expectedHitsByFile);
     expect(partition).toHaveLength(hits.length);
     expect(
       partition.every((hit) => ["VISIBLE_LABEL", "MACHINE_ONLY", "OPERATOR_REFERENCE"].includes(hit.disposition)),
     ).toBe(true);
     expect(() =>
-      classify({ file: "features/accounts/ui/account-list-page.tsx", line: 999, source: "row.status" }),
+      classify({ file: "features/accounts/ui/account-detail-page.tsx", line: 999, source: "row.status" }),
     ).toThrow(/Unclassified Identity raw-value hit/);
   });
 
@@ -154,14 +147,13 @@ describe("Identity human-readable values", () => {
       path.join(identityRoot, "features/consents/ui/consent-history-page.tsx"),
       "utf8",
     );
-    const invitationSource = readFileSync(
-      path.join(identityRoot, "features/invitations/ui/invitation-list-page.tsx"),
+    const membershipSource = readFileSync(
+      path.join(identityRoot, "features/memberships/ui/membership-detail-page.tsx"),
       "utf8",
     );
 
     expect(consentSource).toContain('name="consentId" value={consent.consent_id}');
-    expect(invitationSource).toContain("value: account.account_id");
-    expect(invitationSource).toContain("value: status");
+    expect(membershipSource).toContain("value: membershipRoleLabel(data.role_key)");
     expect(render(consentPage()).container.textContent).toContain("Terms of Service · Version v2");
   });
 

@@ -557,6 +557,13 @@ export function formatCensusSummary(record) {
   const sizes = new Set(nodes.map((node) => node.instanceType).filter((size) => /^[a-z0-9-]+$/.test(size ?? "")));
   const ready = nodes.filter((node) => node.ready).length;
   const free = record.sizing?.N.live ?? "unknown";
+  // Sample peaks retain earlier pods, including ones that have since disappeared.
+  const waiting = new Set();
+  if (record.mode === "snapshot") {
+    for (const container of record.containers) {
+      if (container.phase === "Pending" && !container.node) waiting.add(container.namespace);
+    }
+  }
   // The autoscaler reports cluster-wide groups, not a guaranteed mapping to the preview pool.
   let backoff = "unknown";
   try {
@@ -575,6 +582,7 @@ export function formatCensusSummary(record) {
     `### Preview pool at ${record.finishedAt}`,
     "",
     `- Ready: ${ready}; free: ${free}; namespaces: ${record.namespaces.length}.`,
+    ...(record.mode === "snapshot" ? [`- Namespaces with unscheduled Pending pods: ${waiting.size}.`] : []),
     `- Observed node sizes: ${[...sizes].sort().join(", ") || "unknown"}.`,
     `- Last reported cluster scale-up backoff: ${backoff}.`,
     "",

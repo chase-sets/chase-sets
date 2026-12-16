@@ -25,7 +25,7 @@ export const contextManifest = {
     "authenticity-fee",
   ],
   allowedSupportDirectories: ["runtime-support", "seed-support"],
-  publicExports: [".", "./context", "./routes/*", "./seed-support/*", "./server"],
+  publicExports: [".", "./context", "./seed-support/*", "./server"],
   allowedContextDependencies: ["@chase-sets/identity", "@chase-sets/public-presence"],
   seedRequirements: ["identity"],
   eventSubscriptions: [
@@ -163,102 +163,6 @@ export const contextManifest = {
         ],
       },
     },
-    {
-      id: "commercial-terms.schedule-create-form-fresh-read",
-      owner: "commercial-terms",
-      risk: "important",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/commercial-terms/features/home/ui/commercial-terms-home-page.tsx:Hb08a81ecfd73#1",
-        "route-action:bounded-contexts/commercial-terms/features/home/ui/routes/home.tsx",
-      ],
-      visibleDestination: {
-        routeId: "commercial-terms-home",
-        apiContextName: "commercial-terms",
-        apiRoutePath: "/home",
-        readModelTables: ["platform_policy_documents"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "Schedule create redirects with afterWrite and the home loader waits before reopening the created schedule sheet.",
-        },
-      },
-      proof: {
-        tests: ["bounded-contexts/commercial-terms/features/home/ui/routes/home.test.ts"],
-      },
-    },
-    {
-      id: "commercial-terms.schedule-update-form-fresh-read",
-      owner: "commercial-terms",
-      risk: "important",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/commercial-terms/features/home/ui/commercial-terms-home-page.tsx:Hb08a81ecfd73#2",
-        "route-action:bounded-contexts/commercial-terms/features/home/ui/routes/home.tsx",
-      ],
-      visibleDestination: {
-        routeId: "commercial-terms-home",
-        apiContextName: "commercial-terms",
-        apiRoutePath: "/schedules/:id",
-        readModelTables: ["platform_policy_documents", "platform_policy_document_history"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "Schedule update redirects with afterWrite and the home loader waits before reopening the revised schedule sheet.",
-        },
-      },
-      proof: {
-        tests: ["bounded-contexts/commercial-terms/features/home/ui/routes/home.test.ts"],
-      },
-    },
-    {
-      id: "commercial-terms.agreement-create-form-fresh-read",
-      owner: "commercial-terms",
-      risk: "important",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/commercial-terms/features/home/ui/commercial-terms-home-page.tsx:Hb08a81ecfd73#3",
-        "route-action:bounded-contexts/commercial-terms/features/home/ui/routes/home.tsx",
-      ],
-      visibleDestination: {
-        routeId: "commercial-terms-home",
-        apiContextName: "commercial-terms",
-        apiRoutePath: "/home",
-        readModelTables: ["platform_policy_documents"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "Agreement create redirects with afterWrite and the home loader waits before reopening the created account override.",
-        },
-      },
-      proof: {
-        tests: ["bounded-contexts/commercial-terms/features/home/ui/routes/home.test.ts"],
-      },
-    },
-    {
-      id: "commercial-terms.agreement-update-form-fresh-read",
-      owner: "commercial-terms",
-      risk: "important",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/commercial-terms/features/home/ui/commercial-terms-home-page.tsx:Hb08a81ecfd73#4",
-        "route-action:bounded-contexts/commercial-terms/features/home/ui/routes/home.tsx",
-      ],
-      visibleDestination: {
-        routeId: "commercial-terms-home",
-        apiContextName: "commercial-terms",
-        apiRoutePath: "/agreements/:id",
-        readModelTables: ["platform_policy_documents", "platform_policy_document_history"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "Agreement update redirects with afterWrite and the home loader waits before reopening the revised account override.",
-        },
-      },
-      proof: {
-        tests: ["bounded-contexts/commercial-terms/features/home/ui/routes/home.test.ts"],
-      },
-    },
   ],
   crossContextFallbackInventory: [
     {
@@ -325,7 +229,6 @@ export const contextManifest = {
         {
           routeId: "commercial-terms-home",
           routePath: "terms",
-          fileExport: "./routes/admin/home",
           routeType: "route",
           sourceContext: "commercial-terms",
           section: "commerce",
@@ -333,7 +236,6 @@ export const contextManifest = {
         {
           routeId: "commercial-terms-schedules",
           routePath: "terms/schedules",
-          fileExport: "./routes/admin/schedules",
           routeType: "route",
           sourceContext: "commercial-terms",
           section: "commerce",
@@ -341,7 +243,6 @@ export const contextManifest = {
         {
           routeId: "commercial-terms-schedules-detail",
           routePath: "terms/schedules/:id",
-          fileExport: "./routes/admin/schedules-detail",
           routeType: "route",
           sourceContext: "commercial-terms",
           section: "commerce",
@@ -349,7 +250,6 @@ export const contextManifest = {
         {
           routeId: "commercial-terms-agreements",
           routePath: "terms/agreements",
-          fileExport: "./routes/admin/agreements",
           routeType: "route",
           sourceContext: "commercial-terms",
           section: "commerce",
@@ -357,7 +257,6 @@ export const contextManifest = {
         {
           routeId: "commercial-terms-account-agreement-new",
           routePath: "terms/accounts/:accountId/agreements/new",
-          fileExport: "./routes/admin/account-agreement-new",
           routeType: "route",
           sourceContext: "commercial-terms",
           section: "commerce",
@@ -365,7 +264,6 @@ export const contextManifest = {
         {
           routeId: "commercial-terms-agreements-detail",
           routePath: "terms/agreements/:id",
-          fileExport: "./routes/admin/agreements-detail",
           routeType: "route",
           sourceContext: "commercial-terms",
           section: "commerce",

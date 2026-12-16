@@ -2,6 +2,8 @@
 
 Chase Sets helps people buy and sell trading cards, collectibles and gaming merchandise at every price point. Making small orders profitable at volume is a competitive advantage, not a limit on what belongs in the marketplace. A high-value graded card needs evidence about the specific copy; a bulk order of inexpensive singles needs accurate quantities and economical shipping.
 
+**Launch scope:** Start with trading card singles at every price point, graded cards and sealed products such as booster boxes and collection boxes. Design the catalog for other merchandise, but do not make support for those categories a launch requirement.
+
 These are product goals, not a list of features already available.
 
 ## Seller Workflow

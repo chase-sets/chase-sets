@@ -1,16 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv, ResolvedActor } from "@chase-sets/auth-context";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatDateTime } from "@chase-sets/localization";
+import { describe, expect, it, vi } from "vitest";
 import type { ReportedContentQueueDetail, ReportedContentQueueItem } from "../api/contracts";
 import { createReportedContentRoutes } from "../api/http";
 import { createReportedContentRuntime } from "../api/runtime";
-import { ReportedContentAdminDetailPage, ReportedContentAdminListPage } from "../ui/admin-pages";
 
 const reporterAccountMarker = "acc_PLANTED_REPORTER_ACCOUNT_10301";
 const reporterKeyMarker = "visitor:PLANTED_REPORTER_KEY_10301";
@@ -103,57 +100,6 @@ function expectNoReporterIdentifiers(text: string) {
 }
 
 describe("reported-content-operator-minimization", () => {
-  it("lists severity, due times, overdue state and accountable role in the existing queue", () => {
-    const open = {
-      ...item,
-      response_open: true,
-      overdue: true,
-      acknowledge_due_at: "2026-11-16T16:00:00.000Z",
-      disposition_due_at: "2026-11-17T16:00:00.000Z",
-    };
-    render(
-      <ReportedContentAdminListPage
-        queue={{ items: [open], count: 1, total: 1 }}
-        metrics={{ total_count: 1, needs_review_count: 1, auto_unlisted_count: 0 }}
-        filters={{ status: "all", targetType: "all" }}
-      />,
-    );
-    for (const text of [
-      "High",
-      "Founder",
-      "Overdue",
-      "Acknowledgement due",
-      "Disposition or escalation due",
-      formatDateTime(open.acknowledge_due_at),
-      formatDateTime(open.disposition_due_at),
-    ])
-      expect(within(screen.getByRole("table")).getByText(text)).toBeTruthy();
-  });
-  it("shows response severity, deadlines, overdue state and the acknowledge action only while open", () => {
-    const open = {
-      ...item,
-      response_open: true,
-      overdue: true,
-      acknowledge_due_at: "2026-11-16T16:00:00.000Z",
-      disposition_due_at: "2026-11-17T16:00:00.000Z",
-      reports: [],
-      distinct_reporter_count: 0,
-    };
-    const { rerender } = render(<ReportedContentAdminDetailPage item={open} />);
-    expect(screen.getByText("High")).toBeTruthy();
-    expect(screen.getByText("Founder")).toBeTruthy();
-    expect(screen.getByText("Overdue")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Acknowledge" })).toBeTruthy();
-    rerender(<ReportedContentAdminDetailPage item={{ ...open, acknowledged_at: "2026-11-16T15:30:00.000Z" }} />);
-    expect(screen.queryByRole("button", { name: "Acknowledge" })).toBeNull();
-    rerender(<ReportedContentAdminDetailPage item={{ ...open, response_open: false }} />);
-    expect(screen.queryByRole("button", { name: "Acknowledge" })).toBeNull();
-    expect(screen.getByText("Disposed")).toBeTruthy();
-  });
-  afterEach(() => {
-    cleanup();
-  });
-
   it("list output carries no reports and never selects them", async () => {
     const { app, db } = createApp();
     const response = await app.request("/");
@@ -178,41 +124,5 @@ describe("reported-content-operator-minimization", () => {
       storedReports.map(() => ["details", "reason", "reportId", "reporterKind", "submittedAt"]),
     );
     expectNoReporterIdentifiers(text);
-  });
-
-  it("admin pages render Account Profile targets and actions without reporter identifiers", () => {
-    const leakyDetail = {
-      ...item,
-      distinct_reporter_count: 2,
-      // A payload that still carried identifiers must not surface them.
-      reports: storedReports,
-    } as unknown as ReportedContentQueueDetail;
-    const { container } = render(<ReportedContentAdminDetailPage item={leakyDetail} marketplaceOrigin={null} />);
-
-    expect(screen.getAllByText(`Account profile ${target}`).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Profile display name redacted").length).toBeGreaterThan(0);
-    expect(screen.getByText("Distinct reporters")).toBeTruthy();
-    const form = container.querySelector("form[method='post']") as HTMLFormElement;
-    expect(
-      within(form)
-        .getAllByRole("button")
-        .map((button) => (button as HTMLButtonElement).value),
-    ).toEqual(["dismiss", "contact-account", "redact-profile-display-name", "escalate-account-suspension"]);
-    expect(screen.getAllByText(/Signed-in account at|Visitor at/)).toHaveLength(3);
-    expect(screen.getByText(/redact display name/)).toBeTruthy();
-    expect(screen.queryByText("Open marketplace target")).toBeNull();
-    expectNoReporterIdentifiers(container.innerHTML);
-
-    cleanup();
-    const list = render(
-      <ReportedContentAdminListPage
-        queue={{ items: [item], total: 1, count: 1 }}
-        metrics={{ total_count: 1, needs_review_count: 0, auto_unlisted_count: 0 }}
-        filters={{ status: "all", targetType: "account-profile" }}
-      />,
-    );
-    expect(screen.getAllByText("Account profile").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(`Account profile ${target}`).length).toBeGreaterThan(0);
-    expectNoReporterIdentifiers(list.container.innerHTML);
   });
 });

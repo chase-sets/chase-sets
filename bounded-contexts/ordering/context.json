@@ -27,7 +27,7 @@
   "apiBasePath": "/api/marketplace",
   "slices": ["orders", "postage-policies", "tax-quotes", "tax-nexus"],
   "allowedSupportDirectories": ["account-support", "request-support", "runtime-support", "seed-support", "ucp-support"],
-  "publicExports": [".", "./context", "./routes/*", "./seed-support/*", "./server", "./integration/link-intents"],
+  "publicExports": [".", "./context", "./seed-support/*", "./server", "./integration/link-intents"],
   "allowedContextDependencies": ["@chase-sets/marketplace"],
   "seedRequirements": ["catalog", "identity", "inventory", "marketplace"],
   "eventSubscriptions": [
@@ -767,8 +767,7 @@
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /:id/clone",
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /:id/retire",
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /preview",
-        "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:PUT /:id",
-        "post-form:bounded-contexts/ordering/features/postage-policies/ui/postage-policy-detail-drawer.tsx:H2df726441e2a#3"
+        "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:PUT /:id"
       ],
       "visibleDestination": {
         "description": "Postage policy writes return command-owned id/version receipts, and preview returns a package-plan snapshot without relying on the policy projection."
@@ -776,35 +775,8 @@
       "proof": {
         "authoritativeResponse": "Postage policy lifecycle endpoints return the policy id and aggregate version; previewPostagePolicy returns the evaluated PackagePlan snapshot directly from the policy evaluator.",
         "tests": [
-          "bounded-contexts/ordering/features/postage-policies/api/route.test.ts",
-          "bounded-contexts/ordering/tests/postage-policy-routes.test.ts"
+          "bounded-contexts/ordering/features/postage-policies/api/route.test.ts"
         ]
-      }
-    },
-    {
-      "id": "ordering.postage-policy-home-fresh-read",
-      "owner": "ordering",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/ordering/features/postage-policies/ui/postage-policy-list-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/ordering/features/postage-policies/ui/postage-policy-detail-drawer.tsx:H367d201fba25#1",
-        "post-form:bounded-contexts/ordering/features/postage-policies/ui/postage-policy-detail-drawer.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/ordering/features/postage-policies/ui/postage-policy-detail-drawer.tsx:H2df726441e2a#2",
-        "route-action:bounded-contexts/ordering/features/postage-policies/ui/routes/postage-policies.tsx"
-      ],
-      "visibleDestination": {
-        "routeId": "ordering-postage-policies",
-        "apiContextName": "ordering",
-        "apiRoutePath": "/admin/postage-policies/:id",
-        "readModelTables": ["ordering_postage_policy_pages", "ordering_postage_policy_history"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Create, revise, activate, retire, and clone redirects keep the selected drawer on the postage policy home and include afterWrite; the home loader forwards the receipt and retries fresh-write not-found while policy page and history projections catch up."
-        }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/ordering/tests/postage-policy-routes.test.ts"]
       }
     },
     {
@@ -849,7 +821,6 @@
         {
           "routeId": "ordering-postage-policies",
           "routePath": "postage-policies",
-          "fileExport": "./routes/admin/postage-policies",
           "routeType": "route",
           "sourceContext": "ordering",
           "section": "commerce"
@@ -857,7 +828,6 @@
         {
           "routeId": "ordering-postage-policies-detail",
           "routePath": "postage-policies/:id",
-          "fileExport": "./routes/admin/postage-policies-detail",
           "routeType": "route",
           "sourceContext": "ordering",
           "section": "commerce"
