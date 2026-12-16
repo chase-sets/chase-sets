@@ -501,6 +501,37 @@
       "order": 35
     },
     {
+      "subscriptionName": "discovery.marketplace-listing-photos",
+      "handlerKind": "projection",
+      "projectionName": "discovery-listing-photo-projection",
+      "sourceContextName": "marketplace",
+      "targetContextName": "discovery",
+      "subscriptionVersion": 1,
+      "checkpointKey": "discovery-listing-photo-projection:marketplace:v1",
+      "handlers": {
+        "marketplace.listing.photos-added": "<function>",
+        "marketplace.listing.photo-classified": "<function>",
+        "marketplace.listing.photo-replaced": "<function>",
+        "marketplace.listing.photo-removed": "<function>",
+        "marketplace.listing.photos-reordered": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "marketplace.listing.photos-added",
+        "marketplace.listing.photo-classified",
+        "marketplace.listing.photo-replaced",
+        "marketplace.listing.photo-removed",
+        "marketplace.listing.photos-reordered"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 36
+    },
+    {
       "subscriptionName": "discovery.product-alert-page-projection",
       "handlerKind": "projection",
       "projectionName": "discovery-product-alert-page-projection",
@@ -1176,6 +1207,36 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 35
+    },
+    {
+      "subscriptionName": "discovery.marketplace-listing-photos",
+      "handlerKind": "projection",
+      "sourceContextName": "marketplace",
+      "projectionName": "discovery-listing-photo-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "marketplace.listing.photos-added": "<function>",
+        "marketplace.listing.photo-classified": "<function>",
+        "marketplace.listing.photo-replaced": "<function>",
+        "marketplace.listing.photo-removed": "<function>",
+        "marketplace.listing.photos-reordered": "<function>"
+      },
+      "eventTypes": [
+        "marketplace.listing.photos-added",
+        "marketplace.listing.photo-classified",
+        "marketplace.listing.photo-replaced",
+        "marketplace.listing.photo-removed",
+        "marketplace.listing.photos-reordered"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 36
     },
     {
       "subscriptionName": "discovery.product-alert-page-projection",
