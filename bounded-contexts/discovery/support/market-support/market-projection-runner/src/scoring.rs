@@ -162,3 +162,110 @@ pub fn fact(data: &Value) -> Option<Fact> {
         projected_at: projected_at.to_owned(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_projection_runner::js;
+
+    fn pick(s: &Snapshot) -> Value {
+        json!([
+            s.disposition,
+            s.reason,
+            s.policy_version,
+            js::stringify(&s.source_fact_versions),
+            s.operational_signal
+        ])
+    }
+
+    /// Expected rows are the incumbent contract's output for the same
+    /// payloads under Node 24.
+    #[test]
+    fn normalizes_submitted_reviews_as_the_contract_does() {
+        let included = json!(["included", "normal-completion", POLICY_VERSION, "[]", null]);
+        let legacy = json!([
+            "context-only",
+            "responsibility-undetermined",
+            "legacy-unattributed-resolution-v0",
+            "[]",
+            "responsibility-missing"
+        ]);
+        let unknown = pick(&unknown_policy());
+        for (payload, expected) in [
+            (json!({}), included.clone()),
+            (json!({ "resolutionContext": null }), included),
+            (json!({ "resolutionContext": {} }), legacy.clone()),
+            (json!({ "resolutionContext": false }), legacy),
+            (json!({ "scoringDisposition": null }), unknown.clone()),
+            (
+                json!({
+                    "scoringPolicyVersion": POLICY_VERSION, "scoringDisposition": "included",
+                    "scoringReasonCode": "support-request-open",
+                    "scoringSourceFactVersions": [
+                        { "supportRequestId": "s", "sourceStreamVersion": 2.0, "status": "open", "extra": 1 },
+                        { "supportRequestId": "t", "sourceStreamVersion": 2.5, "status": "open" },
+                        ["s", 1, "open"], null,
+                        { "supportRequestId": "u", "sourceStreamVersion": 1e300, "status": "cancelled" }
+                    ],
+                    "scoringOperationalSignal": "responsibility-missing"
+                }),
+                json!([
+                    "included",
+                    "support-request-open",
+                    POLICY_VERSION,
+                    "[{\"supportRequestId\":\"s\",\"sourceStreamVersion\":2,\"status\":\"open\"},{\"supportRequestId\":\"u\",\"sourceStreamVersion\":1e+300,\"status\":\"cancelled\"}]",
+                    "responsibility-missing"
+                ]),
+            ),
+            (
+                json!({ "scoringPolicyVersion": POLICY_VERSION, "scoringDisposition": "included", "scoringReasonCode": "nope" }),
+                unknown.clone(),
+            ),
+            (
+                json!({
+                    "scoringPolicyVersion": "v0", "scoringDisposition": "included",
+                    "scoringReasonCode": "normal-completion", "resolutionContext": {}
+                }),
+                unknown,
+            ),
+        ] {
+            assert_eq!(pick(&submitted(payload.as_object().unwrap())), expected, "{payload}");
+        }
+    }
+
+    #[test]
+    fn normalizes_scoring_facts_as_the_contract_does() {
+        let unknown = pick(&unknown_policy());
+        let recognized = fact(&json!({
+            "orderId": "o", "projectedAt": "t", "factSchemaVersion": 1.0, "policyVersion": POLICY_VERSION,
+            "sourceFactVersions": [{ "supportRequestId": "s", "sourceStreamVersion": 3, "status": "resolved" }],
+            "buyerToSeller": { "scoringDisposition": "context-only", "reasonCode": "subject-responsible", "x": 1 },
+            "sellerToBuyer": ["context-only"],
+            "operationalSignal": "responsibility-unrecognized"
+        }))
+        .unwrap();
+        assert_eq!((recognized.order_id.as_str(), recognized.projected_at.as_str()), ("o", "t"));
+        assert_eq!(
+            pick(&recognized.buyer_to_seller),
+            json!([
+                "context-only",
+                "subject-responsible",
+                POLICY_VERSION,
+                "[{\"supportRequestId\":\"s\",\"sourceStreamVersion\":3,\"status\":\"resolved\"}]",
+                "responsibility-unrecognized"
+            ])
+        );
+        assert_eq!(pick(&recognized.seller_to_buyer), unknown);
+        let unrecognized = fact(&json!({
+            "orderId": "o", "projectedAt": "t", "factSchemaVersion": 2, "policyVersion": POLICY_VERSION,
+            "buyerToSeller": { "scoringDisposition": "included", "reasonCode": "normal-completion" },
+            "sellerToBuyer": null
+        }))
+        .unwrap();
+        assert_eq!(pick(&unrecognized.buyer_to_seller), unknown);
+        assert_eq!(pick(&unrecognized.seller_to_buyer), unknown);
+        for bad in [json!(null), json!([]), json!({ "orderId": "o" }), json!({ "orderId": 1, "projectedAt": "t" })] {
+            assert_eq!(fact(&bad), None, "{bad}");
+        }
+    }
+}

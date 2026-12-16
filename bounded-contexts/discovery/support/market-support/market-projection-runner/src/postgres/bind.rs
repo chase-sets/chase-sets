@@ -190,3 +190,23 @@ pub fn part(value: Option<&Value>) -> Result<Option<&str>, Error> {
 pub fn stream_id<'f>(row: &'f Fact, prefix: &str) -> Result<&'f str, Error> {
     row.stream.strip_prefix(prefix).ok_or(Error::Handler)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// node-postgres 8.20's `prepareValue` of the same arrays.
+    #[test]
+    fn writes_arrays_as_node_postgres_does() {
+        for (items, expected) in [
+            (json!([]), r#"{}"#),
+            (json!(["a", "b\"c", "d\\e", null]), r#"{"a","b\"c","d\\e",NULL}"#),
+            (json!([1.5, 1e21, -0.0, true, false]), r#"{"1.5","1e+21","0","true","false"}"#),
+            (json!([[1, 2], ["x", null]]), r#"{{"1","2"},{"x",NULL}}"#),
+            (json!([{ "a": 1 }, ["n", { "b": [1] }]]), r#"{"{\"a\":1}",{"n","{\"b\":[1]}"}}"#),
+        ] {
+            assert_eq!(array_string(items.as_array().unwrap()), expected, "{items}");
+        }
+    }
+}
