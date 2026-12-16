@@ -42,6 +42,8 @@ type Ports = {
   permitted(): Promise<boolean>;
   /** Server-aligned clock, so every capture time falls inside the request's admission window. */
   now(): number;
+  /** Seller-local sign-in evidence from the session check: never the session, only signed in or out. */
+  signedIn?(signedIn: boolean): Promise<void> | void;
 };
 export type MarketEvidenceReadResult =
   | Readonly<{ kind: "submission"; submission: SellerMarketEvidenceSubmission }>
@@ -342,7 +344,13 @@ export async function readSellerMarketEvidence(
     if (typeof sellerKey !== "string" || !sellerKey.trim() || sellerKey.length > 512) throw new SignIn();
     const seller = await marketEvidenceSellerDigest(connectionId, sellerKey);
     // Another seller is signed in: read nothing more. The server would refuse the answer anyway.
-    if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
+    // That session is no recovery for the bound seller, and it replaces an earlier positive.
+    if (work.seller !== null && seller !== work.seller) {
+      await ports.signedIn?.(false);
+      return { kind: "wrong-seller" };
+    }
+    // Signed in only once the session decoded to a seller and that seller is the bound one.
+    await ports.signedIn?.(true);
     const products: SecondaryProduct[] = [];
     for (const product of request.products)
       products.push({
@@ -387,6 +395,7 @@ export async function readSellerMarketEvidence(
       },
     };
   } catch (error) {
+    if (error instanceof SignIn) await ports.signedIn?.(false);
     return { kind: error instanceof SignIn ? "sign-in" : "unavailable" };
   }
 }

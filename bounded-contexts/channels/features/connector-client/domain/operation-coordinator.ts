@@ -1399,6 +1399,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     ),
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: answerable,
+                  // Like history: these reads run under this claim, so its server time stamps the observation.
+                  signedIn: (value) => sellerSignIn(input).observe(value, time),
                 },
               );
               // Access can be withdrawn while the last page is read: check again before answering.
