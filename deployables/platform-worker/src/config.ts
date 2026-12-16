@@ -28,6 +28,7 @@ import {
   isPlatformWorkerRuntimeProfile,
   type PlatformWorkerRuntimeProfile,
 } from "@chase-sets/platform-runtime/runtime-profiles";
+import { isAbsolute } from "node:path";
 import { workerContextRegistry } from "./context-registry";
 import {
   parseChannelCredentialKeyring,
@@ -118,6 +119,8 @@ export type PlatformWorkerConfig = Readonly<{
    * URLs go through transaction pools, which the host cannot verify or use.
    */
   discoveryCategoryHostUrls: Readonly<{ catalog?: string; discovery?: string; control?: string }>;
+  /** A locally built host and the development stack's Postgres CA; never set for a deployed worker. */
+  discoveryLocalHost?: DiscoveryLocalHost;
   paymentReconciliationIntervalMs: number | null;
   paymentDeadlineSweepIntervalMs: number | null;
   channelsConnectorLivenessSweepIntervalMs: number | null;
@@ -499,6 +502,7 @@ export function loadConfig(): PlatformWorkerConfig {
     discoveryCategoryHost,
     discoverySearchHost: loadDiscoverySearchHostMode(process.env.WORKER_DISCOVERY_SEARCH_HOST, discoveryCategoryHost),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
+    ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
     paymentDeadlineSweepIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_DEADLINE_SWEEP_INTERVAL_MS", 60_000),
     channelsConnectorLivenessSweepIntervalMs: getOptionalPositiveNumberEnv(
@@ -751,6 +755,41 @@ export function loadDiscoveryCategoryHostUrls(env: Readonly<Record<string, strin
     discovery: env.BOOTSTRAP_DATABASE_URL_DISCOVERY?.trim() || undefined,
     control: env.BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL?.trim() || undefined,
   };
+}
+
+export type DiscoveryLocalHost = Readonly<{
+  binary: string;
+  ca: string;
+  deploymentEnvironment: "dev" | "local" | "test";
+}>;
+
+const LOCAL_HOST_ENVIRONMENTS = ["dev", "local", "test"] as const;
+
+/**
+ * A development stack runs a host it built itself (which attests "unversioned")
+ * against its own TLS Postgres. Both paths are required together, must be
+ * absolute, and are refused outside development, local and test environments,
+ * so a deployed worker only ever runs the image's host.
+ */
+export function loadDiscoveryLocalHost(
+  env: Readonly<Record<string, string | undefined>>,
+  deploymentEnvironment: string,
+): DiscoveryLocalHost | undefined {
+  const binary = env.WORKER_DISCOVERY_HOST_BINARY?.trim() || undefined;
+  const ca = env.CHASE_SETS_DEV_POSTGRES_CA?.trim() || undefined;
+  if (binary === undefined && ca === undefined) return undefined;
+  const environment = LOCAL_HOST_ENVIRONMENTS.find((name) => name === deploymentEnvironment);
+  if (!environment) {
+    throw new Error("WORKER_DISCOVERY_HOST_BINARY and CHASE_SETS_DEV_POSTGRES_CA are for development stacks only.");
+  }
+  if (!binary || !ca || !isAbsolute(binary) || !isAbsolute(ca)) {
+    throw new Error("WORKER_DISCOVERY_HOST_BINARY and CHASE_SETS_DEV_POSTGRES_CA must both be absolute paths.");
+  }
+  return { binary, ca, deploymentEnvironment: environment };
+}
+
+function optionalDiscoveryLocalHost(local: DiscoveryLocalHost | undefined) {
+  return local ? { discoveryLocalHost: local } : {};
 }
 
 export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" | "native" {
