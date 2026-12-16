@@ -455,7 +455,7 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str
     }
 }
 
-/// A browse window, not a listing: the illustrated cards never stand in for catalog photos.
+/// Feature one of the actual results, never a fallback back or a seller's listing photo.
 #[component(css = SearchPage)]
 fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
     let headline = t.page_find_cards_comics_figures_sneakers_and();
@@ -466,6 +466,33 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
     let foil = headline.match_indices(FOIL_WORD).count() == 1;
     let terms = &screen.terms;
     let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } }.href();
+    let featured = screen
+        .shelf
+        .as_ref()
+        .map(|s| s.arrivals.as_slice())
+        .or_else(|| screen.results.as_ref().map(|r| r.items.as_slice()))
+        .unwrap_or_default()
+        .iter()
+        .find_map(|item| {
+            let card = &item.card;
+            let variants = card
+                .product_asset_sets
+                .iter()
+                .map(|set| &set.variants)
+                .find(|set| set.iter().any(|v| v.role == "search-card"))?;
+            if card.slug.is_empty()
+                || card.title.trim().is_empty()
+                || card.catalog_item_id.is_empty()
+                || !variants
+                    .iter()
+                    .filter(|v| v.role == "search-card")
+                    .all(|v| platform::catalog_art::promoted(crate::app::marketplace_origin(), &v.public_url))
+            {
+                return None;
+            }
+            let href = url::Item { slug: &card.slug, state: Address::default(), after: Default::default() }.href();
+            Some((href, &card.title, similar_image(card)?))
+        });
     html! {
         <div class={Hero}>
             <ul class={Chips} aria-label={t.page_browse_categories()}>
@@ -486,13 +513,11 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
             </ul>
             <section class={Window}>
                 <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
-                <div class={Fan} aria-hidden="true">
-                    <div class={Plate}><img src={req.asset(crate::app::Static::CITADEL_SVG)} alt=""></div>
-                    <div class={Plate}><img src={req.asset(crate::app::Static::KANTO_SVG)} alt=""></div>
-                    <div class={Plate}>
-                        <div class={Crest}><platform::brand_mark::BrandMark gradient_id="chase-catalog-foil" /></div>
-                    </div>
-                </div>
+                if let Some((href, title, image)) = &featured {
+                    <a class={Feature} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
+                        <CatalogArt image={Some(image)} priority={true} />
+                    </a>
+                }
                 <div class={Pitch}>
                     <p class={Kicker}>
                         <Icon glyph={platform::glyphs::STAR} />

@@ -408,15 +408,23 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
       if (onCortenPublic) {
-        // Early access and the sample hand lead. Trading is for invited accounts only.
+        // Both states keep the invitation primary, even before the catalog is populated.
         const access = page.locator('nav [data-cta="nav"]');
         await expect(access).toBeInViewport({ ratio: 1 });
-        const hand = page.getByRole("group", { name: "Choose a sample card" });
-        const print = hand.getByRole("radio", { name: /Sunwing/i });
-        await expect(print).toBeInViewport({ ratio: 1 });
-        await expect(print).toBeChecked();
-        await print.press("ArrowRight");
-        await expect(hand.getByRole("radio", { name: /Moon Valley/i })).toBeChecked();
+        const checklist = page.getByRole("group", { name: "Explore three sets" });
+        if (await checklist.count()) {
+          const print = checklist.getByRole("radio", { name: /OP01-001/i });
+          await expect(print).toBeInViewport({ ratio: 1 });
+          await expect(print).toBeChecked();
+          await print.press("ArrowRight");
+          await expect(checklist.getByRole("radio", { name: /41\/204/i })).toBeChecked();
+          await expect(checklist.getByText("Elsa - Snow Queen")).toBeVisible();
+        } else {
+          const link = page.locator("[data-catalog-prints] a").first();
+          await expect(link).toBeInViewport();
+          await expect(link).toHaveAttribute("href", /\/items\/.+/);
+          await expect(link.locator("img")).toHaveCSS("object-fit", "contain");
+        }
         await expect(page.getByRole("link", { name: "Search the marketplace" })).toHaveAttribute("href", /\/search$/);
         await expect(page.getByRole("link", { name: "Seller access" })).toHaveAttribute("href", /\/account\/sales$/);
         await page.screenshot({ path: testInfo.outputPath("first-screen.png") });

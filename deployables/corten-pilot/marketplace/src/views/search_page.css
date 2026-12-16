@@ -393,85 +393,27 @@
 .explore:focus-visible {
   outline-color: white;
 }
-.fan {
+.feature {
   position: absolute;
-  right: 1%;
-  top: 0;
-  height: 100%;
-  width: 43%;
+  inset: 6% 3% 6% auto;
+  width: min(36%, 14rem);
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  pointer-events: none;
-  filter: drop-shadow(0 1rem 1rem #160b4355);
 }
-.plate {
-  position: absolute;
-  width: min(48%, 12rem);
-  aspect-ratio: 5/7;
-  padding: 2%;
-  border-radius: 7% / 5%;
-  background: linear-gradient(125deg, #fff6ca, #fdaadc 23%, #a6e7ff 58%, #fef6c4 82%, #c7b7ff);
-  box-shadow:
-    inset 0 0 0 2px #fff6,
-    0 0.4rem 1rem #1a0b4366;
-  overflow: hidden;
-}
-.plate:first-child {
-  transform: translate(-48%, 7%) rotate(-19deg);
-}
-.plate:nth-child(2) {
-  transform: translate(48%, 4%) rotate(19deg);
-}
-.plate:last-child {
-  transform: translateY(-4%) rotate(-3deg);
-}
-.plate img,
-.crest {
+.feature img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: 72% center;
-  border-radius: 5% / 4%;
+  min-height: 0;
+  object-fit: contain;
 }
-.crest {
-  display: grid;
-  place-items: center;
-  position: relative;
-  background:
-    repeating-radial-gradient(ellipse at center, transparent 0 6%, #f2e4ff2e 6.5% 7%),
-    linear-gradient(145deg, #180e3a, #7552d3 48%, #34215e 70%, #171334);
-  box-shadow: inset 0 0 0 2px #241644;
+.feature:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
 }
-.crest::before {
-  content: "";
-  position: absolute;
-  inset: 7%;
-  border: 1px solid #ffe9a7;
-  border-radius: 50%;
-  transform: rotate(30deg);
-}
-.crest svg {
-  width: 75%;
-  height: auto;
-  filter: drop-shadow(0 3px 3px #181039);
-}
-.plate::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(128deg, transparent 30%, #a2eaff49 40%, #fff8e340 46%, transparent 58%);
-}
-@media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  .plate {
-    transition: rotate var(--motion-settle) var(--motion-ease);
-  }
-  .window:has(.explore:hover) .plate:first-child {
-    rotate: -6deg;
-  }
-  .window:has(.explore:hover) .plate:nth-child(2) {
-    rotate: 6deg;
-  }
+.window:not(:has(.feature)) .pitch {
+  width: min(70%, 36rem);
 }
 .promo,
 .banner {

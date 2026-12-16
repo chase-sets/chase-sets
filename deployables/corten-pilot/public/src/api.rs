@@ -6,6 +6,7 @@ use corten::http::{HeaderMap, header};
 use serde::Deserialize;
 
 pub use platform::api::{ApiError, Caller, Platform, segment};
+pub mod showcase;
 
 /// `GET /api/marketplace/public/market-pages/{slug}` (`PublicMarketPageData`), the fields the page
 /// draws.

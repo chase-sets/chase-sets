@@ -38,6 +38,7 @@ pub struct Kept {
     pub schedule: crate::kept::Kept<crate::compare::Schedule>,
     pub promos: crate::kept::Kept<Vec<Promo>>,
     pub count: crate::kept::Kept<Option<f64>>,
+    pub prints: crate::kept::Kept<Vec<crate::api::showcase::Print>>,
 }
 
 impl Default for Kept {
@@ -47,6 +48,7 @@ impl Default for Kept {
             schedule: crate::kept::Kept::new(crate::compare::SCHEDULE_LIFE),
             promos: crate::kept::Kept::new(SHELL_LIFE),
             count: crate::kept::Kept::new(SHELL_LIFE),
+            prints: crate::kept::Kept::new(SHELL_LIFE),
         }
     }
 }
@@ -599,8 +601,11 @@ pub(crate) async fn page(req: Req, State(config): State<Shared>, uri: Uri) -> Ht
         let to = crate::app::url::compare::Compare { competitor: "tcgplayer", inputs };
         return req.moved(&to.at(views::FeeCalculatorId));
     }
-    let reads = read(&config).await;
-    render(&req, &config, landing, reads, None, StatusCode::OK)
+    let api = config.api();
+    let showcase = config.home.prints.or_read(crate::api::showcase::prints(&api, &config.marketplace));
+    let (reads, prints) = tokio::join!(read(&config), tokio::time::timeout(Duration::from_millis(300), showcase));
+    let prints = prints.ok().and_then(Result::ok).unwrap_or_default();
+    render(&req, &config, landing, reads, &prints, None, StatusCode::OK)
 }
 
 /// The form's fields (`WaitlistSignupPanel`), named as the pilot names them.
@@ -720,12 +725,21 @@ pub(crate) async fn join(
             };
             let landing = Landing::read(&uri);
             let reads = read(&config).await;
-            render(&req, &config, landing, reads, Some(sent), status)
+            let prints = config.home.prints.get().unwrap_or_default();
+            render(&req, &config, landing, reads, &prints, Some(sent), status)
         }
     }
 }
 
-fn render(req: &Req, config: &Shared, landing: Landing, reads: Reads, sent: Option<Sent>, status: StatusCode) -> HtmlResult {
+fn render(
+    req: &Req,
+    config: &Shared,
+    landing: Landing,
+    reads: Reads,
+    prints: &[crate::api::showcase::Print],
+    sent: Option<Sent>,
+    status: StatusCode,
+) -> HtmlResult {
     let t: HomeMsg = req.t();
     let p: Pilot = req.t();
     let role = sent.as_ref().map_or(landing.role, |s| s.role);
@@ -788,7 +802,7 @@ fn render(req: &Req, config: &Shared, landing: Landing, reads: Reads, sent: Opti
         status,
         html! {
             <HomeLayout req={req} t={t} p={p} promos={&[]} web={&screen.web} title={&title} head={head}>
-                <views::HomePage req={req} t={t} p={p} screen={screen} />
+                <views::HomePage t={t} p={p} screen={screen} prints={prints} />
             </HomeLayout>
         },
     )

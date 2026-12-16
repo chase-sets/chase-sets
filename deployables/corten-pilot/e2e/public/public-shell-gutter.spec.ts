@@ -134,9 +134,15 @@ for (const viewport of heroViewports) {
     const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
 
     if (onCortenPublic) {
-      const sky = heroImage.locator('img[fetchpriority="high"]');
-      await expect(sky).toBeVisible();
-      await sky.evaluate((img: HTMLImageElement) => img.decode());
+      if (await heroImage.locator("[data-checklist]").count()) {
+        await expect(heroImage.getByRole("radio")).toHaveCount(3);
+        await expect(heroImage.getByText("One Piece · Romance Dawn")).toBeVisible();
+        await expect(heroImage.locator("img")).toHaveCount(0);
+      } else {
+        const front = heroImage.locator('[data-catalog-prints] img[fetchpriority="high"]');
+        await expect(front).toBeVisible();
+        await front.evaluate((img: HTMLImageElement) => img.decode());
+      }
       const radius = await heroImage.evaluate((el) => Number.parseFloat(getComputedStyle(el).borderTopLeftRadius));
       expect(radius, "the collection clips its artwork at rounded corners").toBeGreaterThan(0);
       expect(Math.abs(heading.left - promo.left)).toBeLessThanOrEqual(edgeToleranceCssPx);

@@ -1,0 +1,131 @@
+//! The public Discovery read only. No listing evidence, compatibility URLs or card backs.
+use super::{ApiError, Caller};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Page {
+    items: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    catalog_item_id: String,
+    slug: String,
+    title: String,
+    subtitle: Option<String>,
+    blueprint_name: Option<String>,
+    #[serde(default)]
+    product_asset_sets: Vec<AssetSet>,
+}
+
+#[derive(Deserialize)]
+struct AssetSet {
+    variants: Vec<Variant>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Variant {
+    role: String,
+    public_url: String,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Clone)]
+pub struct Print {
+    pub title: String,
+    pub subtitle: String,
+    pub slug: String,
+    pub src: String,
+    pub srcset: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Page {
+    fn prints(self, marketplace: &str) -> Vec<Print> {
+        let mut seen = std::collections::HashSet::new();
+        self.items
+            .into_iter()
+            .filter_map(|item| {
+                let subtitle = item.subtitle?;
+                let blueprint = item.blueprint_name?;
+                if !(blueprint.ends_with(" Card Single") || blueprint.ends_with(" Card Print"))
+                    || item.catalog_item_id.trim().is_empty()
+                    || item.slug.trim().is_empty()
+                    || item.title.trim().is_empty()
+                    || subtitle.trim().is_empty()
+                {
+                    return None;
+                }
+                let mut images = item.product_asset_sets.into_iter().find_map(|set| {
+                    let variants: Vec<_> = set
+                        .variants
+                        .into_iter()
+                        .filter(|v| {
+                            v.role == "search-card"
+                                && v.width > 0
+                                && v.height > 0
+                                && platform::catalog_art::promoted(marketplace, &v.public_url)
+                        })
+                        .collect();
+                    (!variants.is_empty()).then_some(variants)
+                })?;
+                if !seen.insert(item.catalog_item_id) {
+                    return None;
+                }
+                images.sort_by_key(|v| v.width);
+                images.dedup_by_key(|v| v.width);
+                let srcset = images.iter().map(|v| format!("{} {}w", v.public_url, v.width)).collect::<Vec<_>>().join(", ");
+                let image = images.into_iter().next()?;
+                Some(Print {
+                    title: item.title,
+                    subtitle,
+                    slug: item.slug,
+                    src: image.public_url,
+                    srcset,
+                    width: image.width,
+                    height: image.height,
+                })
+            })
+            .take(3)
+            .collect()
+    }
+}
+
+pub async fn prints(api: &Caller<'_>, marketplace: &str) -> Result<Vec<Print>, ApiError> {
+    let page = api.read::<Page>("/api/marketplace/items?sort=newest&limit=24", "discovery").await?;
+    Ok(page.prints(marketplace))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_exact_public_prints_from_a_single_asset_set_are_featured() {
+        let base = "https://assets.chasesets.com/catalog/items/cat_001/product-image";
+        let print = json!({
+            "catalog_item_id": "cat_001", "slug": "bulbasaur", "title": "Bulbasaur",
+            "subtitle": "Base Set 44/102", "blueprint_name": "Pokemon Card Single",
+            "image_urls": ["https://example.org/compat.webp"],
+            "product_asset_sets": [{"variants": [
+                {"role":"search-card","publicUrl":format!("{base}/large.webp"),"width":320,"height":448},
+                {"role":"search-card","publicUrl":format!("{base}/small.webp"),"width":160,"height":224},
+                {"role":"source","publicUrl":format!("{base}/source.webp"),"width":960,"height":1344}
+            ]}]
+        });
+        let mut wrong = print.clone();
+        wrong["blueprint_name"] = json!("Pokemon Sealed Product");
+        let mut back = print.clone();
+        back["product_asset_sets"] = json!([]);
+        back["image_fallback"] = json!({"usage":"permanent","url":format!("{base}/back.webp")});
+        let page: Page = serde_json::from_value(json!({"items":[wrong,back,print,print]})).unwrap();
+        let prints = page.prints("https://marketplace.chasesets.com");
+        assert_eq!(prints.len(), 1);
+        assert_eq!(prints[0].slug, "bulbasaur");
+        assert_eq!(prints[0].srcset, format!("{base}/small.webp 160w, {base}/large.webp 320w"));
+    }
+}

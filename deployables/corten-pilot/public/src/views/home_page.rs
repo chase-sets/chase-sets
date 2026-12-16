@@ -22,6 +22,7 @@ use platform::{
 };
 
 use crate::{
+    api::showcase::Print as CatalogPrint,
     home::{Game, Interest, Panel, Role, Screen, Variant},
     presence::{Promo, Tone},
     text::{HomeMsg, Pilot},
@@ -60,7 +61,7 @@ fn foil<'a>(title: &'a str, word: &str) -> Option<(&'a str, &'a str, &'a str)> {
 
 /// The page, inside `<main>`.
 #[component(css)]
-pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Render {
+pub fn HomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]) -> impl Render {
     let variant = screen.variant();
     let failed = screen.sent.is_some();
     html! {
@@ -75,7 +76,7 @@ pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> i
             on:focusin={handlers::focused(event, target)}
             on:submit={handlers::submitted(event, target)}
         >
-            <Hero req={req} t={t} p={p} screen={screen} />
+            <Hero t={t} p={p} screen={screen} prints={prints} />
             if !screen.promos.is_empty() {
                 <PromoBar p={p} promos={&screen.promos} web={&screen.web} />
             }
@@ -107,18 +108,12 @@ struct CollectionId;
 struct ShippingTitleId;
 
 #[component(css = HomePage)]
-fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Render {
-    use crate::app::Static;
+fn Hero<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]) -> impl Render {
     let variant = screen.variant();
     let origin = screen.marketplace.trim_end_matches('/');
     let search = format!("{origin}{}", Search.href());
     let seller = format!("{origin}{}", Sales.href());
-    let shelf = [
-        (t.home_collection_foils(), Static::CITADEL_SVG),
-        (t.home_collection_boosters(), Static::LUNAR_SVG),
-        (t.home_collection_plush(), Static::ORBIT_SVG),
-        (t.home_collection_hoodies(), Static::ECLIPSE_SVG),
-    ];
+    let shelf = [t.home_collection_foils(), t.home_collection_boosters(), t.home_collection_plush(), t.home_collection_hoodies()];
     html! {
         <section class={Hero} data-section="hero">
             <div class={HeroGrid}>
@@ -130,7 +125,7 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
                     <HeroTitle t={t} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
                     <HeroTitle t={t} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
                 </div>
-                <Collection req={req} t={t} />
+                <Collection t={t} origin={origin} prints={prints} />
                 <div class={Access}>
                     <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
                     <div class={Destinations}>
@@ -143,13 +138,11 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
             <div class={Examples}>
                 <p class={Eyebrow} id="collection-examples">{t.home_collection_browse()}</p>
                 <ul class={Shelf} aria-labelledby="collection-examples">
-                    for (label, image) in shelf {
-                        <li class={Department}>
-                            <img src={req.asset(image)} alt="" width="88" height="88">
-                            <span>{label}</span>
-                        </li>
+                    for label in shelf {
+                        <li class={Department}>{label}</li>
                     }
                 </ul>
+                <p class={Note}>{t.home_collection_rights()}</p>
             </div>
             <div class={Invitation}>
                 <HeroCopy t={t} p={p} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
@@ -179,30 +172,65 @@ fn HeroTitle(t: HomeMsg, variant: Variant, shown: bool) -> impl Render {
     }
 }
 
-/// A hand of prints from the shipping example, not live inventory. The native group also
-/// handles arrow keys and selection before the script loads.
+#[derive(Route)]
+#[route("/items/{slug}")]
+struct CatalogItem<'a> {
+    slug: &'a str,
+}
+
+/// These examples identify published prints, not stock or offers. Never substitute an
+/// unrelated image for an example: the live row carries its own title and item link.
 #[component(css = HomePage)]
-fn Collection<'a>(req: &'a Req, t: HomeMsg) -> impl Render {
-    use crate::app::Static;
-    let prints = [
-        ("007", t.home_collection_citadel(), Static::CITADEL_SVG),
-        ("008", t.home_collection_sunwing(), Static::SUNWING_SVG),
-        ("009", t.home_collection_valley(), Static::KANTO_SVG),
+fn Collection<'a>(t: HomeMsg, origin: &'a str, prints: &'a [CatalogPrint]) -> impl Render {
+    let examples = [
+        (t.home_collection_pokemon(), "Bulbasaur", "44/102"),
+        (t.home_collection_one_piece(), "Monkey.D.Luffy", "OP01-001"),
+        (t.home_collection_lorcana(), "Elsa - Snow Queen", "41/204"),
     ];
     html! {
         <div class={Collection} data-collection-art>
-            <fieldset class={Scene}>
-                <legend class={Guide}>{t.home_collection_pick()}</legend>
-                for (number, title, art) in prints {
-                    <label class={Print}>
-                        <input type="radio" name="print" value={number} checked={number == "008"}>
-                        <span class={Face}>
-                            <img src={req.asset(art)} alt="" fetchpriority={(number == "008").then_some("high")}>
-                            <span class={Serial}>{number}" / "{title}</span>
-                        </span>
-                    </label>
-                }
-            </fieldset>
+            if prints.is_empty() {
+                <fieldset class={Scene} data-checklist>
+                    <legend class={Guide}>{t.home_collection_pick()}</legend>
+                    for (set, name, number) in examples {
+                        <label class={Print}>
+                            <input
+                                type="radio"
+                                name="print"
+                                value={number}
+                                checked={number == "OP01-001"}
+                                aria-label={&format!("{name}, {set}, {number}")}
+                            >
+                            <span class={Serial}>{number}</span>
+                            <span class={Face}>
+                                <span>{t.home_collection_example_prints()}</span>
+                                <strong>{name}</strong>
+                                <span>{set}</span>
+                            </span>
+                        </label>
+                    }
+                </fieldset>
+            } else {
+                <section class={Gallery} aria-label={t.home_collection_catalog()} data-catalog-prints>
+                    <p class={Guide}>{t.home_collection_catalog()}</p>
+                    for (index, print) in prints.iter().enumerate() {
+                        let link = format!("{origin}{}", CatalogItem { slug: &print.slug }.href());
+                        <a class={CatalogPrintLink} href={&link}>
+                            <img
+                                src={&print.src}
+                                srcset={&print.srcset}
+                                sizes="(min-width: 768px) 160px, 28vw"
+                                width={print.width}
+                                height={print.height}
+                                alt=""
+                                fetchpriority={(index == 0).then_some("high")}
+                            >
+                            <strong>{&print.title}</strong>
+                            <span>{&print.subtitle}</span>
+                        </a>
+                    }
+                </section>
+            }
             <div class={Caption}>
                 <div>
                     <span class={Eyebrow}>{t.home_collection_example()}</span>

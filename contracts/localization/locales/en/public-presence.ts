@@ -260,10 +260,14 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.collection.seller": "Seller access",
   "publicPresence.home.collection.browse": "Collection examples",
   "publicPresence.home.collection.invited": "Already invited?",
-  "publicPresence.home.collection.pick": "Choose a sample card",
-  "publicPresence.home.collection.citadel": "Citadel",
-  "publicPresence.home.collection.sunwing": "Sunwing",
-  "publicPresence.home.collection.valley": "Moon Valley",
+  "publicPresence.home.collection.pick": "Explore three sets",
+  "publicPresence.home.collection.catalog": "From the catalog",
+  "publicPresence.home.collection.examplePrints": "Collector checklist",
+  "publicPresence.home.collection.pokemon": "Pokémon · Base Set",
+  "publicPresence.home.collection.onePiece": "One Piece · Romance Dawn",
+  "publicPresence.home.collection.lorcana": "Disney Lorcana · The First Chapter",
+  "publicPresence.home.collection.rights":
+    "Card artwork and trademarks belong to their respective owners. Chase Sets is independent and is not endorsed by the publishers.",
   "publicPresence.home.collection.sellerStory": "Your shop sets the rules.",
   "publicPresence.home.collection.buyerStory": "The right copy, down to the finish.",
   "publicPresence.home.collection.sellerPlan":
@@ -279,7 +283,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.collection.compare": "Compare shipping",
   "publicPresence.home.collection.close": "Close",
   "publicPresence.home.collection.copies":
-    "Same three cards in both carts: #007, #008 and #009. English, near mint, non-foil.",
+    "Compare two ways to buy the same three singles. Both carts match on printing, language, finish and condition.",
   "publicPresence.home.collection.choose": "Compare ways to buy",
   "publicPresence.home.collection.split": "Lowest item prices",
   "publicPresence.home.collection.together": "One seller",

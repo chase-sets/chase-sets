@@ -41,7 +41,7 @@ async function open(javaScriptEnabled, reducedMotion, theme) {
         url.pathname,
       )
     ) {
-      const art = new URL("../public/static/" + url.pathname.split("/").pop(), import.meta.url);
+      const art = new URL("./fixtures/" + url.pathname.split("/").pop(), import.meta.url);
       return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
     }
     return url.origin === origin ? route.continue() : route.abort();

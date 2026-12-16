@@ -30,9 +30,9 @@ async function open(width, javaScriptEnabled = true) {
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("h1:visible")).toHaveText("Finish a set. Stock a shop.");
-  const hand = page.getByRole("group", { name: "Choose a sample card" });
+  const hand = page.getByRole("group", { name: "Explore three sets" });
   await expect(hand.getByRole("radio")).toHaveCount(3);
-  await expect(hand.getByRole("radio", { name: /Sunwing/i })).toBeChecked();
+  await expect(hand.getByRole("radio", { name: /OP01-001/i })).toBeChecked();
   await expect(page.getByRole("link", { name: "Search the marketplace" })).toHaveAttribute(
     "href",
     "https://marketplace.chasesets.com/search",
@@ -218,7 +218,7 @@ try {
         await page.goto(path);
         const access = page.locator('nav [data-cta="nav"]');
         await expect(access).toBeInViewport({ ratio: 1 });
-        await expect(page.getByRole("radio", { name: /Sunwing/i })).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole("radio", { name: /OP01-001/i })).toBeInViewport({ ratio: 1 });
         await access.click();
         await expect(page.locator('#waitlist-form input[name="email"]')).toBeInViewport({ ratio: 1 });
         if (width === 390)
@@ -241,20 +241,23 @@ try {
         };
       });
       console.log("First mobile visit, image requests and encoded body bytes:", art);
-      assert.ok(art.requests > 0 && art.bytes > 0 && art.bytes < 100_000, "keep initial artwork under 100 kB");
+      assert.ok(
+        art.requests === 0 && art.bytes === 0,
+        "an empty catalog must never fetch fictional or third-party artwork",
+      );
     }
     if (width === 390) {
       await expect(page.locator('#waitlist-form button[type="submit"]')).toBeInViewport({ ratio: 1 });
       await auditMain(page, "landing dark");
-      const hand = page.getByRole("group", { name: "Choose a sample card" });
-      const left = hand.getByRole("radio", { name: /Citadel/i });
+      const hand = page.getByRole("group", { name: "Explore three sets" });
+      const left = hand.getByRole("radio", { name: /44\/102/i });
       await left.tap();
       await expect(left).toBeChecked();
       await left.press("ArrowRight");
-      const center = hand.getByRole("radio", { name: /Sunwing/i });
+      const center = hand.getByRole("radio", { name: /OP01-001/i });
       await expect(center).toBeFocused();
       await center.press("ArrowRight");
-      await expect(hand.getByRole("radio", { name: /Moon Valley/i })).toBeChecked();
+      await expect(hand.getByRole("radio", { name: /41\/204/i })).toBeChecked();
       await capture(page, "hand-right");
       await expect(page.locator('#waitlist-form input[value="both"]')).toBeChecked();
     }
@@ -359,7 +362,7 @@ try {
   await noScript.goto("/compare/ebay?price=40&cards=3");
   await choose(noScript, "Dark", "System", null, false);
   await noScript.goto("/");
-  const print = noScript.getByRole("radio", { name: /Citadel/i });
+  const print = noScript.getByRole("radio", { name: /44\/102/i });
   await print.tap();
   await expect(print).toBeChecked();
   await noScript.getByRole("link", { name: "Compare shipping" }).click();

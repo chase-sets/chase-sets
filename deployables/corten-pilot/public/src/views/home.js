@@ -201,6 +201,15 @@ const fieldName = (name) => (name === "marketing_consent" ? "marketingConsent" :
  */
 export function start(root) {
   bridge();
+  // A Catalog asset can be withdrawn after this page was rendered. Keep the item link.
+  for (const node of root.querySelectorAll("[data-catalog-prints] img")) {
+    if (!(node instanceof HTMLImageElement)) continue;
+    const unavailable = () => {
+      node.hidden = true;
+    };
+    node.addEventListener("error", unavailable, { once: true });
+    if (node.complete && !node.naturalWidth) unavailable();
+  }
   const checked = /** @type {HTMLInputElement | null} */ (
     root.querySelector('input[type="radio"][name="role"]:checked')
   );
