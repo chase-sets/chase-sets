@@ -189,7 +189,7 @@ const stripeLoaderUrl: PrivacyPilotEvidence = {
   token: "https://js.stripe.com/endive/stripe.js",
 };
 const stripeCspOrigin: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1951`,
+  ref: `${pilotMarketplace}/app.rs:1961`,
   token: 'STRIPE_JS: &str = "https://js.stripe.com"',
 };
 const connectLoaderUrl: PrivacyPilotEvidence = {
@@ -201,15 +201,15 @@ const connectScriptAdded: PrivacyPilotEvidence = {
   token: "script.src = connectScriptUrl()",
 };
 const connectCspOrigin: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1978`,
+  ref: `${pilotMarketplace}/app.rs:1988`,
   token: 'CONNECT_JS: &str = "https://connect-js.stripe.com"',
 };
 const payoutSetupRoute: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1156`,
+  ref: `${pilotMarketplace}/app.rs:1166`,
   token: '"/account/desk/settings"',
 };
 const payoutSetupArea: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:2127-2129`,
+  ref: `${pilotMarketplace}/app.rs:2137-2139`,
   token: "stripe_connect(p)",
 };
 
@@ -220,10 +220,10 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     evidence: [
       { ref: `${pilotMarketplace}/views/payment_entry.js:135`, token: "await loadStripe()" },
       stripeLoaderUrl,
-      { ref: `${pilotMarketplace}/app.rs:1209`, token: '"/account/payments/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:1240`, token: '"/checkout/payments/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:2133`, token: "views::PAYMENT).policy(stripe)" },
-      { ref: `${pilotMarketplace}/app.rs:2134`, token: "views::GUEST_PAYMENT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:1219`, token: '"/account/payments/{id}"' },
+      { ref: `${pilotMarketplace}/app.rs:1250`, token: '"/checkout/payments/{id}"' },
+      { ref: `${pilotMarketplace}/app.rs:2143`, token: "views::PAYMENT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:2144`, token: "views::GUEST_PAYMENT).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -233,8 +233,8 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     evidence: [
       { ref: `${pilotMarketplace}/views/payment_setup.js:84`, token: "await loadStripe()" },
       stripeLoaderUrl,
-      { ref: `${pilotMarketplace}/app.rs:1286`, token: '"/account/payment-methods"' },
-      { ref: `${pilotMarketplace}/app.rs:2136`, token: "views::PAYMENT_METHODS).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:1296`, token: '"/account/payment-methods"' },
+      { ref: `${pilotMarketplace}/app.rs:2146`, token: "views::PAYMENT_METHODS).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -244,8 +244,8 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     evidence: [
       { ref: `${pilotMarketplace}/views/checkout_page.js:140`, token: "await loadStripe()" },
       stripeLoaderUrl,
-      { ref: `${pilotMarketplace}/app.rs:1803`, token: '"/checkout/buy/session/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:2072`, token: "views::CHECKOUT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:1813`, token: '"/checkout/buy/session/{id}"' },
+      { ref: `${pilotMarketplace}/app.rs:2082`, token: "views::CHECKOUT).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -279,9 +279,9 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     followUp: "https://github.com/chase-sets/chase-sets/issues/12095",
     evidence: [
       { ref: `${pilotMarketplace}/app.rs:57`, token: "/service-worker.js" },
-      { ref: `${pilotMarketplace}/app.rs:2002-2013`, token: "const NETWORK_ONLY" },
-      { ref: `${pilotMarketplace}/app.rs:2018`, token: "fn pwa() -> corten::pwa::Pwa" },
-      { ref: `${pilotMarketplace}/app.rs:2050`, token: ".pwa(pwa())" },
+      { ref: `${pilotMarketplace}/app.rs:2012-2023`, token: "const NETWORK_ONLY" },
+      { ref: `${pilotMarketplace}/app.rs:2028`, token: "fn pwa() -> corten::pwa::Pwa" },
+      { ref: `${pilotMarketplace}/app.rs:2060`, token: ".pwa(pwa())" },
     ],
   },
 ];

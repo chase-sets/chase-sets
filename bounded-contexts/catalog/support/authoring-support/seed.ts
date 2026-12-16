@@ -37,7 +37,7 @@ import {
 } from "../../features/source-observations/api/representative-catalog-replay";
 import { seedCatalogProviderIntegrationProfileVersions } from "../../features/source-observations/api/provider-integration-profile-store";
 import { catalogSeedIds, representativeProductContentsScenario } from "@chase-sets/catalog-seed";
-import type { BlueprintId, CatalogItemId, CategoryId, ComponentId, DimensionId, FieldId, OptionId } from "../../ids";
+import type { CatalogItemId } from "../../ids";
 import { seedContext } from "../seed-support/context";
 import {
   assertCatalogIntegrationSeedComplete,
@@ -56,11 +56,6 @@ export async function seedCatalogDatabase(
   const shouldSeedScenarioData = profileEnabled(options, "scenario-seed");
   const shouldSeedRepresentativeProductContents = profileEnabled(options, "representative-commerce-state");
   const shouldSeedRepresentativeCatalog = profileEnabled(options, "representative-catalog");
-  const shouldSeedAuthoring =
-    shouldSeedIntegrationProfile ||
-    shouldSeedScenarioData ||
-    shouldSeedRepresentativeProductContents ||
-    shouldSeedRepresentativeCatalog;
 
   if (
     !shouldSeedIntegrationProfile &&
@@ -74,9 +69,7 @@ export async function seedCatalogDatabase(
 
   console.log("Starting Catalog integration profile seed...\n");
 
-  const authoring = shouldSeedAuthoring
-    ? await seedCatalogIntegrationProfile(pool, services)
-    : staticCatalogIntegrationIds();
+  const authoring = await seedCatalogIntegrationProfile(pool, services);
 
   // Profiles are seeded before this seed publishes any Catalog Item. The Product Measure reaction waits while no
   // profile exists, and a bootstrap that drains it before this seed runs could not get past published items
@@ -550,199 +543,4 @@ function profileEnabled(
   ];
 
   return (options?.enabledDataProfiles ?? defaultProfiles).includes(profile);
-}
-
-function staticCatalogIntegrationIds(): CatalogIntegrationIds {
-  const dimensions: DimensionIds = {
-    form: {
-      dimensionId: catalogSeedIds.dimensions.form.dimensionId as DimensionId,
-      optionIds: {
-        raw: catalogSeedIds.dimensions.form.optionIds.raw as OptionId,
-        graded: catalogSeedIds.dimensions.form.optionIds.graded as OptionId,
-      },
-      orderedOptionIds: [
-        catalogSeedIds.dimensions.form.optionIds.raw as OptionId,
-        catalogSeedIds.dimensions.form.optionIds.graded as OptionId,
-      ],
-    },
-    condition: {
-      dimensionId: catalogSeedIds.dimensions.condition.dimensionId as DimensionId,
-      optionIds: catalogSeedIds.dimensions.condition.optionIds as Record<string, OptionId>,
-      orderedOptionIds: [
-        catalogSeedIds.dimensions.condition.optionIds.pristine,
-        catalogSeedIds.dimensions.condition.optionIds.mint,
-        catalogSeedIds.dimensions.condition.optionIds.nearMint,
-        catalogSeedIds.dimensions.condition.optionIds.excellent,
-        catalogSeedIds.dimensions.condition.optionIds.good,
-        catalogSeedIds.dimensions.condition.optionIds.poor,
-        catalogSeedIds.dimensions.condition.optionIds.damaged,
-      ] as OptionId[],
-    },
-    "grading-company": {
-      dimensionId: catalogSeedIds.dimensions.gradingCompany.dimensionId as DimensionId,
-      optionIds: catalogSeedIds.dimensions.gradingCompany.optionIds as Record<string, OptionId>,
-      orderedOptionIds: [
-        catalogSeedIds.dimensions.gradingCompany.optionIds.psa,
-        catalogSeedIds.dimensions.gradingCompany.optionIds.bgs,
-        catalogSeedIds.dimensions.gradingCompany.optionIds.cgc,
-        catalogSeedIds.dimensions.gradingCompany.optionIds.sgc,
-        catalogSeedIds.dimensions.gradingCompany.optionIds.ace,
-        catalogSeedIds.dimensions.gradingCompany.optionIds.tag,
-      ] as OptionId[],
-    },
-    grade: {
-      dimensionId: catalogSeedIds.dimensions.grade.dimensionId as DimensionId,
-      optionIds: catalogSeedIds.dimensions.grade.optionIds as Record<string, OptionId>,
-      orderedOptionIds: [
-        catalogSeedIds.dimensions.grade.optionIds.pristine10,
-        catalogSeedIds.dimensions.grade.optionIds.gemMint10,
-        catalogSeedIds.dimensions.grade.optionIds.mint95,
-        catalogSeedIds.dimensions.grade.optionIds.mint9,
-        catalogSeedIds.dimensions.grade.optionIds.nmMt85,
-        catalogSeedIds.dimensions.grade.optionIds.nmMt8,
-        catalogSeedIds.dimensions.grade.optionIds.nm7,
-        catalogSeedIds.dimensions.grade.optionIds.ex6,
-        catalogSeedIds.dimensions.grade.optionIds.ex5,
-        catalogSeedIds.dimensions.grade.optionIds.vg4,
-        catalogSeedIds.dimensions.grade.optionIds.good3,
-        catalogSeedIds.dimensions.grade.optionIds.good2,
-        catalogSeedIds.dimensions.grade.optionIds.poor1,
-      ] as OptionId[],
-    },
-  };
-  const fields: FieldIds = {
-    "card-number": catalogSeedIds.fields.cardNumber as FieldId,
-    "card-name": catalogSeedIds.fields.cardName as FieldId,
-    set: catalogSeedIds.fields.set as FieldId,
-    expansion: catalogSeedIds.fields.expansion as FieldId,
-    rarity: catalogSeedIds.fields.rarity as FieldId,
-    "card-variant": catalogSeedIds.fields.cardVariant as FieldId,
-    "card-illustrator": catalogSeedIds.fields.cardIllustrator as FieldId,
-    "ink-color": catalogSeedIds.fields.inkColor as FieldId,
-    "card-type": catalogSeedIds.fields.cardType as FieldId,
-    "card-classifications": catalogSeedIds.fields.cardClassifications as FieldId,
-    "card-properties": catalogSeedIds.fields.cardProperties as FieldId,
-    "release-year": catalogSeedIds.fields.releaseYear as FieldId,
-    "pack-count": catalogSeedIds.fields.packCount as FieldId,
-    "sealed-product-form": catalogSeedIds.fields.sealedProductForm as FieldId,
-  };
-  const references: CatalogReferenceIds = {
-    expansions: {
-      "base-set": catalogSeedIds.referenceRecords.expansions.baseSet,
-      jungle: catalogSeedIds.referenceRecords.expansions.jungle,
-      "neo-genesis": catalogSeedIds.referenceRecords.expansions.neoGenesis,
-      "wizards-black-star-promos": catalogSeedIds.referenceRecords.expansions.wizardsBlackStarPromos,
-      "prismatic-evolutions": catalogSeedIds.referenceRecords.expansions.prismaticEvolutions,
-      "surging-sparks": catalogSeedIds.referenceRecords.expansions.surgingSparks,
-      "twilight-masquerade": catalogSeedIds.referenceRecords.expansions.twilightMasquerade,
-    },
-    magic: {
-      sets: {
-        "time-spiral": catalogSeedIds.referenceRecords.sets.timeSpiral,
-      },
-    },
-    onePiece: {
-      sets: {
-        "romance-dawn": catalogSeedIds.referenceRecords.sets.romanceDawn,
-      },
-    },
-    lorcana: {
-      sets: {
-        "the-first-chapter": catalogSeedIds.referenceRecords.sets.lorcanaTheFirstChapter,
-        "d23-collection": catalogSeedIds.referenceRecords.sets.lorcanaD23Collection,
-      },
-    },
-  };
-  const components: ComponentIds = {
-    "single-card-identity": catalogSeedIds.components.singleCardIdentity as ComponentId,
-    "single-card-product-resolution": catalogSeedIds.components.singleCardProductResolution as ComponentId,
-    "sealed-product-identity": catalogSeedIds.components.sealedProductIdentity as ComponentId,
-    "magic-card-print-identity": catalogSeedIds.components.magicCardPrintIdentity as ComponentId,
-    "magic-card-product-resolution": catalogSeedIds.components.magicCardProductResolution as ComponentId,
-    "magic-sealed-product-identity": catalogSeedIds.components.magicSealedProductIdentity as ComponentId,
-    "one-piece-card-print-identity": catalogSeedIds.components.onePieceCardPrintIdentity as ComponentId,
-    "one-piece-card-product-resolution": catalogSeedIds.components.onePieceCardProductResolution as ComponentId,
-    "one-piece-sealed-product-identity": catalogSeedIds.components.onePieceSealedProductIdentity as ComponentId,
-    "lorcana-card-print-identity": catalogSeedIds.components.lorcanaCardPrintIdentity as ComponentId,
-    "lorcana-card-product-resolution": catalogSeedIds.components.lorcanaCardProductResolution as ComponentId,
-    "lorcana-sealed-product-identity": catalogSeedIds.components.lorcanaSealedProductIdentity as ComponentId,
-  };
-  const blueprints: BlueprintIds = {
-    "pokemon-card-single": catalogSeedIds.blueprints.pokemonCardSingle as BlueprintId,
-    "pokemon-sealed-product": catalogSeedIds.blueprints.pokemonSealedProduct as BlueprintId,
-    "magic-card-print": catalogSeedIds.blueprints.magicCardPrint as BlueprintId,
-    "magic-sealed-product": catalogSeedIds.blueprints.magicSealedProduct as BlueprintId,
-    "one-piece-card-print": catalogSeedIds.blueprints.onePieceCardPrint as BlueprintId,
-    "one-piece-sealed-product": catalogSeedIds.blueprints.onePieceSealedProduct as BlueprintId,
-    "lorcana-card-print": catalogSeedIds.blueprints.lorcanaCardPrint as BlueprintId,
-    "lorcana-sealed-product": catalogSeedIds.blueprints.lorcanaSealedProduct as BlueprintId,
-  };
-  const categories: CategoryIds = {
-    "pokemon-tcg": catalogSeedIds.categories.pokemonTcg as CategoryId,
-    singles: catalogSeedIds.categories.singles as CategoryId,
-    "sealed-products": catalogSeedIds.categories.sealedProducts as CategoryId,
-    "booster-packs": catalogSeedIds.categories.boosterPacks as CategoryId,
-    "booster-boxes": catalogSeedIds.categories.boosterBoxes as CategoryId,
-    "elite-trainer-boxes": catalogSeedIds.categories.eliteTrainerBoxes as CategoryId,
-    "by-generation": catalogSeedIds.categories.byGeneration as CategoryId,
-    "gen-1": catalogSeedIds.categories.gen1 as CategoryId,
-    "gen-2": catalogSeedIds.categories.gen2 as CategoryId,
-    "gen-3": catalogSeedIds.categories.gen3 as CategoryId,
-    "gen-4": catalogSeedIds.categories.gen4 as CategoryId,
-    "gen-5": catalogSeedIds.categories.gen5 as CategoryId,
-    "gen-6": catalogSeedIds.categories.gen6 as CategoryId,
-    "gen-7": catalogSeedIds.categories.gen7 as CategoryId,
-    "gen-8": catalogSeedIds.categories.gen8 as CategoryId,
-    "gen-9": catalogSeedIds.categories.gen9 as CategoryId,
-    "by-type": catalogSeedIds.categories.byType as CategoryId,
-    fire: catalogSeedIds.categories.fire as CategoryId,
-    water: catalogSeedIds.categories.water as CategoryId,
-    grass: catalogSeedIds.categories.grass as CategoryId,
-    electric: catalogSeedIds.categories.electric as CategoryId,
-    psychic: catalogSeedIds.categories.psychic as CategoryId,
-    fighting: catalogSeedIds.categories.fighting as CategoryId,
-    dark: catalogSeedIds.categories.dark as CategoryId,
-    metal: catalogSeedIds.categories.metal as CategoryId,
-    dragon: catalogSeedIds.categories.dragon as CategoryId,
-    fairy: catalogSeedIds.categories.fairy as CategoryId,
-    normal: catalogSeedIds.categories.normal as CategoryId,
-    colorless: catalogSeedIds.categories.colorless as CategoryId,
-    "trainer-cards": catalogSeedIds.categories.trainerCards as CategoryId,
-    "energy-cards": catalogSeedIds.categories.energyCards as CategoryId,
-    "magic-the-gathering": catalogSeedIds.categories.magicTheGathering as CategoryId,
-    "magic-card-prints": catalogSeedIds.categories.magicCardPrints as CategoryId,
-    "magic-sealed-products": catalogSeedIds.categories.magicSealedProducts as CategoryId,
-    "magic-booster-packs": catalogSeedIds.categories.magicBoosterPacks as CategoryId,
-    "magic-booster-boxes": catalogSeedIds.categories.magicBoosterBoxes as CategoryId,
-    "one-piece-card-game": catalogSeedIds.categories.onePieceCardGame as CategoryId,
-    "one-piece-card-prints": catalogSeedIds.categories.onePieceCardPrints as CategoryId,
-    "one-piece-sealed-products": catalogSeedIds.categories.onePieceSealedProducts as CategoryId,
-    "one-piece-booster-packs": catalogSeedIds.categories.onePieceBoosterPacks as CategoryId,
-    "one-piece-booster-boxes": catalogSeedIds.categories.onePieceBoosterBoxes as CategoryId,
-    "one-piece-starter-decks": catalogSeedIds.categories.onePieceStarterDecks as CategoryId,
-    lorcana: catalogSeedIds.categories.lorcana as CategoryId,
-    "lorcana-sets": catalogSeedIds.categories.lorcanaSets as CategoryId,
-    "lorcana-special-sets": catalogSeedIds.categories.lorcanaSpecialSets as CategoryId,
-    "lorcana-card-prints": catalogSeedIds.categories.lorcanaCardPrints as CategoryId,
-    "lorcana-sealed-products": catalogSeedIds.categories.lorcanaSealedProducts as CategoryId,
-    "lorcana-booster-packs": catalogSeedIds.categories.lorcanaBoosterPacks as CategoryId,
-    "lorcana-sleeved-boosters": catalogSeedIds.categories.lorcanaSleevedBoosters as CategoryId,
-    "lorcana-booster-boxes": catalogSeedIds.categories.lorcanaBoosterBoxes as CategoryId,
-    "lorcana-booster-cases": catalogSeedIds.categories.lorcanaBoosterCases as CategoryId,
-    "lorcana-starter-decks": catalogSeedIds.categories.lorcanaStarterDecks as CategoryId,
-    "lorcana-troves": catalogSeedIds.categories.lorcanaTrove as CategoryId,
-    "lorcana-gift-sets": catalogSeedIds.categories.lorcanaGiftSets as CategoryId,
-    "lorcana-collection-starters": catalogSeedIds.categories.lorcanaCollectionStarters as CategoryId,
-    "lorcana-prerelease-boxes": catalogSeedIds.categories.lorcanaPrereleaseBoxes as CategoryId,
-    "lorcana-quests-and-product-bundles": catalogSeedIds.categories.lorcanaQuestsAndProductBundles as CategoryId,
-  };
-
-  return {
-    dimensions,
-    fields,
-    references,
-    components,
-    blueprints,
-    categories,
-  };
 }
