@@ -15,24 +15,38 @@ export function connectorTransport(
     const redirect =
       request.redirect === "error" ||
       (request.redirect === "manual" && url.origin !== input.platformOrigin && isLiveExportAuthorityRequest(request));
-    const endpoint = input.hostRegistry.find((host) => host.optional && host.origin === url.origin)?.endpoint;
-    const read =
-      endpoint === "seller"
-        ? request.method === "GET" && url.pathname === "/account/auth-detail" && url.search === "?api-version=1.0"
-        : endpoint === "product-details"
-          ? request.method === "GET" && /^\/v2\/product\/[1-9]\d{0,15}\/details$/.test(url.pathname) && !url.search
-          : endpoint === "orders" &&
-            url.search === "?api-version=2.0" &&
-            ((request.method === "GET" &&
-              url.pathname !== "/orders/search" &&
-              /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}$/.test(url.pathname)) ||
-              (request.method === "POST" &&
-                url.pathname === "/orders/search" &&
-                request.headers.get("content-type") === "application/json"));
-    // Product detail is public catalog data, so it is read without the seller's TCGplayer session.
-    const credentials = endpoint === "product-details" ? "omit" : "include";
+    const json = request.headers.get("content-type") === "application/json";
+    // One origin can serve several purposes; the request must match one of its registered endpoints.
+    const endpoint = input.hostRegistry
+      .filter((host) => host.optional && host.origin === url.origin)
+      .map((host) => host.endpoint)
+      .find((candidate) =>
+        candidate === "seller"
+          ? request.method === "GET" && url.pathname === "/account/auth-detail" && url.search === "?api-version=1.0"
+          : candidate === "orders"
+            ? url.search === "?api-version=2.0" &&
+              ((request.method === "GET" &&
+                url.pathname !== "/orders/search" &&
+                /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}$/.test(url.pathname)) ||
+                (request.method === "POST" && url.pathname === "/orders/search" && json))
+            : candidate === "product-details"
+              ? request.method === "GET" && /^\/v2\/product\/[1-9]\d{0,15}\/details$/.test(url.pathname) && !url.search
+              : candidate === "latest-sales"
+                ? request.method === "POST" &&
+                  /^\/v2\/product\/[1-9]\d{0,9}\/latestsales$/.test(url.pathname) &&
+                  !url.search &&
+                  json
+                : candidate === "listings" &&
+                  request.method === "POST" &&
+                  /^\/v1\/product\/[1-9]\d{0,9}\/listings$/.test(url.pathname) &&
+                  !url.search &&
+                  json,
+      );
+    // Product details, market prices and listings are public, so they are read without the seller's TCGplayer session.
+    const credentials =
+      endpoint === "product-details" || endpoint === "latest-sales" || endpoint === "listings" ? "omit" : "include";
     const optional =
-      read &&
+      endpoint &&
       !url.hash &&
       request.redirect === "error" &&
       manifest.optional_host_permissions?.includes(url.origin + "/*") &&

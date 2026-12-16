@@ -8,7 +8,7 @@ import { chromeFixture } from "./chrome-test-support";
 
 afterEach(() => vi.unstubAllGlobals());
 describe("extension-popup-less-contract", () => {
-  it("does not disable an installed connector: read access is optional and requested once, on the paired seller's click", async () => {
+  it("does not disable an installed connector: TCGplayer read access is optional and requested once, on the paired seller's click", async () => {
     const manifest = buildConnectorManifest({
       platformOrigin: "https://platform.example",
       hostRegistry: connectorHostRegistry,
@@ -17,6 +17,7 @@ describe("extension-popup-less-contract", () => {
     expect(manifest.host_permissions).toEqual(["https://platform.example/*", "https://store.tcgplayer.com/*"]);
     expect(manifest.optional_host_permissions).toEqual([
       "https://mp-search-api.tcgplayer.com/*",
+      "https://mpapi.tcgplayer.com/*",
       "https://order-management-api.tcgplayer.com/*",
       "https://sp-api.tcgplayer.com/*",
     ]);
@@ -39,8 +40,8 @@ describe("extension-popup-less-contract", () => {
     });
     const original = vi.fn(async () => {});
     await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
-    // Orders and card details share one grant, so the seller answers one browser prompt.
-    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution"], 3);
+    // Orders, card details and market prices share one grant, so the seller answers a single browser prompt.
+    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
     const action = chromeAction(orders);
     action.onClicked(original);
     const status = {
@@ -56,7 +57,7 @@ describe("extension-popup-less-contract", () => {
     await vi.waitFor(() => expect(original).toHaveBeenCalledOnce());
     original.mockClear();
     await action.setTitle({ ...status, needsHistoryAccess: true });
-    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders and card details");
+    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders, card details and market prices");
     const restarted = chromeAction(orders);
     restarted.onClicked(original);
     await fixture.chrome.action.onClicked.listeners[1]!();
@@ -65,7 +66,7 @@ describe("extension-popup-less-contract", () => {
     );
     fixture.chrome.tabs.create.mockClear();
     await chromeAction(orders).setTitle(status);
-    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders and card details");
+    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders, card details and market prices");
     expect(await orders.access()).toBe("required");
     expect(await optionalHosts([], "order-history", 2).access()).toBeUndefined();
     expect(await optionalHosts(connectorHostRegistry, "sku-resolution", 1).access()).toBe("required");
@@ -73,18 +74,18 @@ describe("extension-popup-less-contract", () => {
     expect(permissions.request).not.toHaveBeenCalled();
     await fixture.click();
     await vi.waitFor(() => expect(permissions.request).toHaveBeenCalledTimes(1));
-    expect(permissions.request).toHaveBeenCalledWith({
+    expect(permissions.request).toHaveBeenCalledExactlyOnceWith({
       origins: expect.arrayContaining(manifest.optional_host_permissions!),
     });
     expect(permissions.request.mock.calls[0]).toEqual([{ origins: expect.any(Array) }]);
-    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toHaveLength(3);
+    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toHaveLength(4);
     expect(original).not.toHaveBeenCalled();
     permissions.request.mockResolvedValue(false);
     await action.setTitle({ ...status, needsHistoryAccess: true });
     await fixture.click();
     await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledOnce());
     await action.setTitle({ ...status, needsHistoryAccess: true });
-    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders and card details");
+    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders, card details and market prices");
     await fixture.click();
     await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledTimes(2));
     expect(permissions.request).toHaveBeenCalledTimes(2);

@@ -6,8 +6,8 @@ export type ConnectorManifestInput = Readonly<{
   hostRegistry: readonly Readonly<{
     origin: string;
     capture: string;
-    optional?: "order-history" | "sku-resolution";
-    endpoint?: "seller" | "orders" | "product-details";
+    optional?: "order-history" | "sku-resolution" | "market-evidence";
+    endpoint?: "seller" | "orders" | "product-details" | "latest-sales" | "listings";
   }>[];
   permissionRegistry: readonly string[];
 }>;
@@ -30,6 +30,7 @@ function origin(value: string): string {
 const optionalEndpoints: Readonly<Record<string, readonly string[]>> = {
   "order-history": ["seller", "orders"],
   "sku-resolution": ["product-details"],
+  "market-evidence": ["latest-sales", "listings"],
 };
 
 function exactKeys(value: object, keys: readonly string[]) {
