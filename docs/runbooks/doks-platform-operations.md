@@ -38,6 +38,8 @@ For a preview-pool size repair, first verify that no active previews would be di
 
 ### Idle Draft Retirement (#9964)
 
+On a push to protected `main`, the release candidate runner requests a closed-only recheck for a single merged PR whose head passed Deploy Preview and Smoke. It uses GitHub metadata only, never checks out a PR head, and cannot directly delete resources. A cancelled run, missing evidence, skipped preview or failed lookup leaves cleanup to the scheduled sweeps. Cleanup is not a release gate.
+
 Every live preview reserves pool memory until its namespace is deleted, so an idle draft preview holds a pool slot. `Platform Preview Cleanup` retires idle drafts; open non-draft previews are never retired because reviewers may use their URLs.
 
 The daily sweep also reconciles closed PR previews. Cleanup runs only on a schedule or via a dispatch on the exact protected default branch; it does not use GitHub's blocked `pull_request_target` close trigger. On the existing three-hour schedule, the idle-draft inventory also supplies up to ten live namespace candidates for closed-PR lookup. Absence from the open-PR listing does not authorize cleanup: the scheduler dispatches only after confirming a closed PR through GitHub, and the destroy job checks its closure and the observed head before touching resources. This head is not a checkout ref. The daily sweep still owns non-namespace leftovers. Each discovery batch expands into separate workers that re-check current closure under the per-PR lock. To free a slot sooner after a PR has closed, use the closed-only mode from the default branch; do not use the unconditional emergency cleanup:
