@@ -6,20 +6,24 @@ import {
   expectAccessibleMain,
 } from "@chase-sets/playwright-evidence";
 import { registerSyntheticAccount, signInWithPassword, syntheticAccountFor } from "./support/auth";
+import { registerMarketCoverageTests } from "./support/market-coverage";
 import { registerMarketplaceInkFoilTests } from "./support/marketplace-ink-foil";
 import { registerMarketplaceInteractionTests } from "./support/marketplace-interactions";
 import { registerSellerPickTests } from "./support/seller-picks";
 import { registerSellerPostageTests } from "./support/seller-postage";
+import { registerSellerSkuReviewTests } from "./support/seller-sku-review";
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
 import { settleSearchResults } from "./support/search-settle";
 import { hasIdentifierSubmitHandler } from "./support/sign-in-readiness";
 import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // The required Corten browser gate runs an explicit list of specs that includes this file.
+registerMarketCoverageTests();
 registerMarketplaceInkFoilTests();
 registerMarketplaceInteractionTests();
 registerSellerPickTests();
 registerSellerPostageTests();
+registerSellerSkuReviewTests();
 
 const configuredMarketplaceAccount = {
   email: process.env.MARKETPLACE_E2E_EMAIL?.trim() ?? "",

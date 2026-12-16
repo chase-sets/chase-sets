@@ -25,6 +25,7 @@ export const marketplaceWakeRegistryEntry = registryEntry({
     "checkout:checkout-seller-accounts-projection",
     "checkout:checkout.offer-standing-projection",
     "checkout:checkout.sell-list-projection",
+    "discovery:discovery-listing-photo-projection",
     "discovery:discovery-market-projection",
     "discovery:discovery-product-alert-notification-projection",
     "discovery:discovery.offer-standing-projection",

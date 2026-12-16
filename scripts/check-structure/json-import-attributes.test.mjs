@@ -647,12 +647,13 @@ describe("real repository execution membership", () => {
       // marketplace-web's deletion removed 34 declarations, all in deleted route
       // and test files (30 vite-excluded, 4 vitest-excluded); none were added.
       // public-web's deletion removed the three vite-excluded manifest imports
-      // in its context registry.
-      expect(result.inventory.declarations).toHaveLength(100);
+      // in its context registry. The listing photo invalidation unit test added
+      // two vitest-excluded manifest imports (Discovery's and Marketplace's).
+      expect(result.inventory.declarations).toHaveLength(102);
       expect(result.inventory.partition).toEqual({
         "node-enforced": 58,
         "vite-excluded": 18,
-        "vitest-excluded": 24,
+        "vitest-excluded": 26,
         "manifest-only": 0,
         indeterminate: 0,
       });
@@ -700,7 +701,7 @@ describe("real repository execution membership", () => {
         },
       ]);
       expect(createHash("sha256").update(JSON.stringify(normalized)).digest("hex")).toBe(
-        "0f99b587f7ada821d1c16f0a93a43d08c8709afd79eb04718d8c1862e26e482f",
+        "21cefd4dbea36d755ad81fa945353af8609975a323d400b865e9c641322720b2",
       );
       expect(
         normalized.find(

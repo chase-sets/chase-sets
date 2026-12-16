@@ -14,7 +14,12 @@ import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
 import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
-import { platformPrChangeDoesNotAffectDb, platformPrWorkflow, setupPnpmAction } from "./lib/platform-pr-db-scope.mjs";
+import {
+  onlySelectedBrowserStepsChanged,
+  platformPrChangeDoesNotAffectDb,
+  platformPrWorkflow,
+  setupPnpmAction,
+} from "./lib/platform-pr-db-scope.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -237,7 +242,7 @@ const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
 const terraformPatterns = [/^infrastructure\/digitalocean\//];
 const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
 const helmPatterns = [/^infrastructure\/helm\//];
-const dockerPatterns = [/^Dockerfile$/, /^\.dockerignore$/, /^deployables\/[^/]+\/Dockerfile$/];
+const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // The root Dockerfile's category-host stage builds the native Discovery category host from
 // exactly these crates (its COPY lines); their sources ship in the platform image.
 export const categoryHostImageCrates = Object.freeze([
@@ -263,6 +268,7 @@ const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
 ];
 const imageAssetPatterns = [
+  /^\.dockerignore$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];
@@ -829,14 +835,14 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function hasUnrelatedPlatformPrChange(comparisonBase, head, options) {
+function checkPlatformPrChange(comparisonBase, head, options, changedFiles, check) {
   const exec = options.execFileSync ?? execFileSync;
   const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
   try {
     const diffRef = `${comparisonBase}...${head}`;
-    // Verify the single path losslessly without changing the other selectors.
+    // Refuse a narrower selection if Git quoted or split any path.
     const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
-    if (names !== `${platformPrWorkflow}\0`) return false;
+    if (names !== `${changedFiles.join("\0")}\0`) return false;
     const status = exec(
       "git",
       ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
@@ -848,11 +854,7 @@ function hasUnrelatedPlatformPrChange(comparisonBase, head, options) {
       const before = readBlob(comparisonBase, setupPnpmAction);
       return before === readBlob(head, setupPnpmAction) ? before : undefined;
     };
-    return platformPrChangeDoesNotAffectDb(
-      readBlob(comparisonBase, platformPrWorkflow),
-      readBlob(head, platformPrWorkflow),
-      { readSetupAction },
-    );
+    return check(readBlob(comparisonBase, platformPrWorkflow), readBlob(head, platformPrWorkflow), { readSetupAction });
   } catch {
     return false;
   }
@@ -935,6 +937,22 @@ export function resolveChangeScope(base, head, options = {}) {
   }
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
+  // Browser steps run in their own jobs, not on the preview cluster. Keep all
+  // of their gates and boot the image only when no other path needs Kubernetes.
+  if (
+    inventoryComplete &&
+    scope.dockerImageRequired &&
+    changedFiles.includes(platformPrWorkflow) &&
+    checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
+      onlySelectedBrowserStepsChanged(before, after, scope),
+    )
+  ) {
+    const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
+    const other = classifyChanges({ ...input, changedFiles: otherFiles });
+    if (other.composeSmokeRequired) {
+      return { scope: { ...scope, clusterPreviewRequired: false, composeSmokeRequired: true }, fallbackReason: null };
+    }
+  }
   const hasDbCapability = (name) =>
     workspaces.some(
       (workspace) =>
@@ -949,7 +967,7 @@ export function resolveChangeScope(base, head, options = {}) {
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&
-    hasUnrelatedPlatformPrChange(comparisonBase, head, options)
+    checkPlatformPrChange(comparisonBase, head, options, changedFiles, platformPrChangeDoesNotAffectDb)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.

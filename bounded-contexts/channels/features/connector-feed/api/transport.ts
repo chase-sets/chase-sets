@@ -33,7 +33,7 @@ import {
   isSellerMarketEvidenceSubmission,
   sellerMarketEvidenceEventContext,
 } from "../domain/seller-market-evidence";
-import { admitSellerMarketEvidence } from "../read-model/seller-market-evidence";
+import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
 import { assertClosedRecord } from "../../connections/domain/validation";
@@ -140,6 +140,7 @@ export function createConnectorTransport(
             accountId: authority.accountId,
             accessExpiresAtMs,
             paused: authority.connectionState === "paused",
+            active: authority.connectionState === "active",
             pairingId: authority.pairingId,
             canaryGrantId:
               value.readyToShipCanary && authority.grant.userId === deps.readyToShipCanaryOwnerUserId
@@ -170,8 +171,15 @@ export function createConnectorTransport(
               capabilities: value.capabilities ?? [],
               ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
             });
+      // Lets a connector confirm, between provider reads, that the server still authorizes them.
+      const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
       if (!reservation && !admission.paused && insufficient())
-        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          requiredLeaseMs: resolved.leaseMs,
+          connectionState,
+        };
       const permission = value.history;
       const history =
         !reservation &&
@@ -207,6 +215,48 @@ export function createConnectorTransport(
               identify,
             )
           : null;
+      // One TCGplayer read per claim: market evidence waits while order history has work.
+      const marketAccess = value.marketEvidence;
+      const marketEvidence =
+        deps.eventStore &&
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        marketAccess &&
+        (history === null || history === "permission") &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await deps.authority.withAuthority(
+              { ...input, operation: "claim" },
+              async (authority, db) => {
+                if (
+                  !authority.pairingId ||
+                  !authority.grant ||
+                  !authority.claimReportAllowed ||
+                  authority.connectionState !== "active" ||
+                  authority.pairingId !== admission.pairingId
+                )
+                  throw new ConnectorPairingError("authorization-refused");
+                const connection = await db.query(
+                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+                  [authority.connectionId, authority.accountId],
+                );
+                if (!connection.rows.length) return null;
+                return claimSellerMarketEvidence(
+                  db,
+                  {
+                    connectionId: authority.connectionId,
+                    accountId: authority.accountId,
+                    pairingId: authority.pairingId,
+                    grantId: authority.grant.grantId,
+                  },
+                  marketAccess,
+                  now(),
+                );
+              },
+              identify,
+            )
+          : null;
       if (!reservation && value.capabilities?.some((kind) => ["publish", "update", "delist"].includes(kind))) {
         const [hold] = await readStagedHolds(deps.db, {
           accountId: admission.accountId,
@@ -217,9 +267,17 @@ export function createConnectorTransport(
           pollWindowSeconds: resolved.pollWindowSeconds,
           inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
           history,
+          marketEvidence,
+          connectionState,
         };
       }
-      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds, ...(history ? { history } : {}) };
+      return {
+        reservation,
+        pollWindowSeconds: resolved.pollWindowSeconds,
+        ...(history ? { history } : {}),
+        ...(marketEvidence ? { marketEvidence } : {}),
+        connectionState,
+      };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();

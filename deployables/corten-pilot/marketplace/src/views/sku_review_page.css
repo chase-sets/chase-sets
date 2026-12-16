@@ -1,0 +1,105 @@
+.page,
+.card {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-4);
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.page {
+  max-width: 48rem;
+}
+.title {
+  margin: 0;
+  font: 600 1.75rem/1.2 var(--font-display);
+}
+.part-title,
+.card-title {
+  margin: 0;
+  font: 600 1.15rem/1.4 var(--font-display);
+}
+.tools,
+.actions,
+.name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.name {
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.muted {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  margin: 0;
+}
+.counts div {
+  display: grid;
+}
+.counts dt {
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}
+.counts dd {
+  margin: 0;
+  font: 600 1.5rem/1.2 var(--font-display);
+}
+.saved,
+.warning {
+  margin: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+.saved {
+  background: var(--color-success-soft);
+}
+.warning {
+  background: var(--color-warning-soft);
+}
+.card {
+  gap: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  background: var(--color-surface);
+}
+.card p {
+  margin: 0;
+}
+.list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.listing {
+  display: grid;
+  gap: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+.listing p {
+  margin: 0;
+}
+.page button,
+.page a {
+  min-height: 2.75rem;
+}
+.page a {
+  display: inline-flex;
+  align-items: center;
+}
+.answered summary {
+  cursor: pointer;
+  min-height: 2.75rem;
+  color: var(--color-text-secondary);
+}
