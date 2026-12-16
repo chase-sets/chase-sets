@@ -88,16 +88,36 @@ it("does not dispatch on a failed GitHub read", () => {
   expect(calls).toEqual(["api"]);
 });
 
-it("runs only as a bounded follow-up to the existing protected main dispatch", () => {
+it("supersedes only the release, not a prior merge's protected cleanup request", () => {
   const workflow = parse(
     readFileSync(new URL("../.github/workflows/platform-release-candidate.yml", import.meta.url), "utf8"),
   );
-  const { steps } = workflow.jobs["dispatch-release-candidate"];
-  expect(steps.at(-2).name).toBe("Dispatch automatic release");
-  expect(steps.at(-1)).toMatchObject({
+  expect(workflow.concurrency).toBeUndefined();
+  const release = workflow.jobs["dispatch-release-candidate"];
+  expect(release.concurrency).toEqual({ group: "platform-release-candidate", "cancel-in-progress": true });
+  expect(release.steps.at(-1).name).toBe("Dispatch automatic release");
+  expect(release.needs).toBeUndefined();
+
+  const cleanup = workflow.jobs["request-merged-preview-cleanup"];
+  expect(cleanup.needs).toBeUndefined();
+  expect(cleanup.concurrency).toBeUndefined();
+  expect(cleanup.environment).toBeUndefined();
+  expect(cleanup.permissions).toEqual({ actions: "write", contents: "read", "pull-requests": "read" });
+  expect(cleanup).toMatchObject({
     if: "github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.run_attempt == '1'",
     "continue-on-error": true,
-    "timeout-minutes": 1,
-    run: "node scripts/request-merged-preview-cleanup.mjs",
+    "timeout-minutes": 2,
   });
+  expect(cleanup.steps).toMatchObject([
+    {
+      uses: release.steps[0].uses,
+      with: {
+        "persist-credentials": false,
+        "sparse-checkout": "scripts/request-merged-preview-cleanup.mjs",
+        "sparse-checkout-cone-mode": false,
+      },
+    },
+    { run: "node scripts/request-merged-preview-cleanup.mjs", "timeout-minutes": 1 },
+  ]);
+  expect(cleanup.steps[0].with.ref).toBeUndefined();
 });

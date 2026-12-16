@@ -8,13 +8,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: platform-release-candidate
-  cancel-in-progress: true
-
 jobs:
   dispatch-release-candidate:
     name: Dispatch Latest Release Candidate
+    # Only the latest release matters. Each merged preview still needs its own recheck.
+    concurrency:
+      group: platform-release-candidate
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -66,9 +66,23 @@ jobs:
             --field dispatch_attempt="${{ github.run_attempt }}"
           echo "Dispatched automatic release candidate ${RELEASE_COMMIT}." | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Request cleanup of the merged preview
-        if: github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.run_attempt == '1'
-        continue-on-error: true
+  request-merged-preview-cleanup:
+    name: Request cleanup of the merged preview
+    if: github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/request-merged-preview-cleanup.mjs
+          sparse-checkout-cone-mode: false
+      - name: Request a closed-only recheck
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}

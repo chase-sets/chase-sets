@@ -38,7 +38,7 @@ For a preview-pool size repair, first verify that no active previews would be di
 
 ### Idle Draft Retirement (#9964)
 
-On a push to protected `main`, the release candidate runner requests a closed-only recheck for a single merged PR whose head passed Deploy Preview and Smoke. It uses GitHub metadata only, never checks out a PR head, and cannot directly delete resources. A cancelled run, missing evidence, skipped preview or failed lookup leaves cleanup to the scheduled sweeps. Cleanup is not a release gate.
+On a push to protected `main`, a separate job in the release candidate workflow requests a closed-only recheck for a single merged PR whose head passed Deploy Preview and Smoke. A newer merge supersedes only the release job, not the earlier cleanup request. The request uses GitHub metadata only, never checks out a PR head, and cannot directly delete resources. A cancelled workflow, missing evidence, skipped preview or failed lookup leaves cleanup to the scheduled sweeps. Cleanup is not a release gate.
 
 Every live preview reserves pool memory until its namespace is deleted, so an idle draft preview holds a pool slot. `Platform Preview Cleanup` retires idle drafts; open non-draft previews are never retired because reviewers may use their URLs.
 
