@@ -101,6 +101,16 @@ describe("one Staged CSV, not independent provider pages", () => {
     expect(await measureStagedExportOnce(f.ports)).toBeNull();
     expect(f.request).not.toHaveBeenCalled();
   });
+  it.each(["\r\n", "\r", "\n"])("excludes only unquoted %j separators from the record limit", async (separator) => {
+    const prefix = '123,"a\r\nb",';
+    const body = columns.join(",") + separator + prefix + "x".repeat(65_536 - prefix.length);
+    const exact = body + separator;
+    expect(await measureStagedExportOnce(fixture(csv(exact, {}, 4093)).ports)).toMatchObject({
+      rows: 1,
+      bytes: encoder.encode(exact).byteLength,
+    });
+    expect(await measureStagedExportOnce(fixture(csv(body + "x" + separator, {}, 4093)).ports)).toBeNull();
+  });
   it("keeps split UTF-8, quotes, commas and CRLF together without inventing completeness", async () => {
     const read = await readStagedExport(csv(header + row), columns);
     expect(read.completeness).toBeNull();

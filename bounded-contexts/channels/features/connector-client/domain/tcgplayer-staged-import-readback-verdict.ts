@@ -267,8 +267,10 @@ function stagedCsv(maxRows: number, expected: readonly string[] | undefined, ret
           if (character === '"') state = "closing";
           else field += character;
         } else if (character === ",") pushField();
-        else if (character === "\r" || character === "\n") pushRecord();
-        else if (character === '"') {
+        else if (character === "\r" || character === "\n") {
+          pushRecord();
+          continue;
+        } else if (character === '"') {
           if (state === "plain") invalid();
           if (state === "closing") field += '"';
           state = "quoted";

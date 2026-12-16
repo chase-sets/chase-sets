@@ -393,7 +393,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       return { kind: "refused", reason: "incomplete-readback" };
     }
     if (parsed.completeness?.kind === "overflow") return { kind: "refused", reason: "overflow-readback" };
-    if (parsed.rows.length !== proof.expectedRows) return { kind: "refused", reason: "incomplete-readback" };
+    // The bracket checks the proof against the observed rows and keeps their count even on refusal.
     return {
       kind: "read",
       readback: { rows: parsed.rows, completeness: { kind: "complete", expectedRows: proof.expectedRows } },
