@@ -1,4 +1,6 @@
 //! Verified managed connections only. There is no plaintext or ambient-CA mode.
+//! A local development stack may name its own CA explicitly; that trust reaches
+//! `localhost` targets only.
 use percent_encoding::percent_decode_str;
 use rustls::pki_types::{CertificateDer, DnsName, pem::PemObject};
 use rustls::{ClientConfig, RootCertStore};
@@ -12,6 +14,17 @@ use url::{Host, Url};
 
 const POD_CA: &str = "/var/run/secrets/chase-sets/managed-postgres/ca.crt";
 const RUNNER_CA: &str = "digitalocean-managed-postgres-ca.pem";
+/// The local development stack's own CA, honoured only outside pods and previews
+/// and only for a development, local or test deployment environment.
+const DEV_CA: &str = "CHASE_SETS_DEV_POSTGRES_CA";
+const DEV_ENVIRONMENTS: &[&str] = &["dev", "local", "test"];
+
+/// The CA to trust, and whether it may only reach `localhost`.
+#[derive(Debug, PartialEq, Eq)]
+struct Trust {
+    ca: PathBuf,
+    loopback: bool,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConnectionError {
@@ -29,12 +42,22 @@ fn ca_location(
     runner: bool,
     pod: bool,
     runner_temp: Option<&Path>,
-) -> Result<PathBuf, ConnectionError> {
-    match (preview, runner, pod) {
-        (false, false, true) => Ok(PathBuf::from(POD_CA)),
-        (false, true, false) => runner_temp
+    dev: Option<&Path>,
+) -> Result<Trust, ConnectionError> {
+    let managed = |ca: PathBuf| Trust {
+        ca,
+        loopback: false,
+    };
+    match (preview, runner, pod, dev) {
+        // A development stack's CA wins over a CI runner's, but never inside a pod.
+        (false, _, false, Some(ca)) if ca.is_absolute() => Ok(Trust {
+            ca: ca.to_path_buf(),
+            loopback: true,
+        }),
+        (false, false, true, None) => Ok(managed(PathBuf::from(POD_CA))),
+        (false, true, false, None) => runner_temp
             .filter(|p| p.is_absolute())
-            .map(|p| p.join(RUNNER_CA))
+            .map(|p| managed(p.join(RUNNER_CA)))
             .ok_or(ConnectionError::UnknownTrustLocation),
         _ => Err(ConnectionError::UnknownTrustLocation),
     }
@@ -50,13 +73,16 @@ fn field(value: &str) -> Result<String, ConnectionError> {
     Ok(decoded.into_owned())
 }
 
-fn config(input: &str, ca: &Path) -> Result<Config, ConnectionError> {
+fn config(input: &str, ca: &Path, loopback: bool) -> Result<Config, ConnectionError> {
     let url = Url::parse(input).map_err(|_| ConnectionError::InvalidTarget)?;
     if !matches!(url.scheme(), "postgres" | "postgresql") || url.fragment().is_some() {
         return Err(ConnectionError::InvalidTarget);
     }
     let host = url.host_str().ok_or(ConnectionError::InvalidTarget)?;
     if !matches!(Host::parse(host), Ok(Host::Domain(_))) || DnsName::try_from(host).is_err() {
+        return Err(ConnectionError::InvalidTarget);
+    }
+    if loopback && host != "localhost" {
         return Err(ConnectionError::InvalidTarget);
     }
     let mut verify = false;
@@ -140,15 +166,20 @@ pub async fn connect(
     if env::var("NODE_TLS_REJECT_UNAUTHORIZED").as_deref() == Ok("0") {
         return Err(ConnectionError::UnverifiedTransport);
     }
-    let ca = ca_location(
-        env::var("DEPLOYMENT_ENVIRONMENT").as_deref() == Ok("preview"),
+    let deployment = env::var("DEPLOYMENT_ENVIRONMENT").ok();
+    let dev = env::var_os(DEV_CA)
+        .filter(|_| DEV_ENVIRONMENTS.contains(&deployment.as_deref().unwrap_or_default()))
+        .map(PathBuf::from);
+    let trust = ca_location(
+        deployment.as_deref() == Some("preview"),
         env::var("GITHUB_ACTIONS").as_deref() == Ok("true"),
         env::var_os("KUBERNETES_SERVICE_HOST").is_some_and(|v| !v.is_empty()),
         env::var_os("RUNNER_TEMP").as_deref().map(Path::new),
+        dev.as_deref(),
     )?;
-    let cfg = config(input, &ca)?;
+    let cfg = config(input, &trust.ca, trust.loopback)?;
     let (client, driver) = cfg
-        .connect(transport(&ca)?)
+        .connect(transport(&trust.ca)?)
         .await
         .map_err(|_| ConnectionError::ConnectionFailed)?;
     Ok((ManagedClient(client), async move {
@@ -170,24 +201,44 @@ mod tests {
     }
 
     #[test]
-    fn only_an_unambiguous_runner_or_pod_selects_the_ca() {
+    fn only_an_unambiguous_runner_pod_or_dev_stack_selects_the_ca() {
         let temp = env::temp_dir();
+        let dev = temp.join("dev-ca.pem");
         assert_eq!(
-            ca_location(false, true, false, Some(&temp)).unwrap(),
-            temp.join(RUNNER_CA)
+            ca_location(false, true, false, Some(&temp), None).unwrap(),
+            Trust {
+                ca: temp.join(RUNNER_CA),
+                loopback: false
+            }
         );
         assert_eq!(
-            ca_location(false, false, true, None).unwrap(),
-            Path::new(POD_CA)
+            ca_location(false, false, true, None, None).unwrap(),
+            Trust {
+                ca: PathBuf::from(POD_CA),
+                loopback: false
+            }
         );
-        for (preview, runner, pod, dir) in [
-            (false, false, false, None),
-            (false, true, true, Some(temp.as_path())),
-            (false, true, false, Some(Path::new("relative"))),
-            (true, false, true, None),
+        for runner in [false, true] {
+            assert_eq!(
+                ca_location(false, runner, false, Some(&temp), Some(&dev)).unwrap(),
+                Trust {
+                    ca: dev.clone(),
+                    loopback: true
+                }
+            );
+        }
+        for (preview, runner, pod, dir, dev) in [
+            (false, false, false, None, None),
+            (false, true, true, Some(temp.as_path()), None),
+            (false, true, false, Some(Path::new("relative")), None),
+            (true, false, true, None, None),
+            // A dev CA never applies inside a pod or a preview, or as a relative path.
+            (false, false, true, None, Some(dev.as_path())),
+            (true, false, false, None, Some(dev.as_path())),
+            (false, false, false, None, Some(Path::new("dev-ca.pem"))),
         ] {
             assert_eq!(
-                ca_location(preview, runner, pod, dir),
+                ca_location(preview, runner, pod, dir, dev),
                 Err(ConnectionError::UnknownTrustLocation)
             );
         }
@@ -197,7 +248,7 @@ mod tests {
     fn builds_one_explicit_verified_target_without_forwarding_driver_options() {
         let ca = env::temp_dir().join(RUNNER_CA);
         let input = target(&ca);
-        let cfg = config(&input, &ca).unwrap();
+        let cfg = config(&input, &ca, false).unwrap();
         assert_eq!(cfg.get_hosts().len(), 1);
         assert_eq!(cfg.get_ports(), &[5544]);
         assert_eq!(cfg.get_dbname(), Some("discovery"));
@@ -210,11 +261,24 @@ mod tests {
             format!("{input}&host=other.invalid"),
             format!("{input}&options=ignored"),
         ] {
-            assert!(config(&refused, &ca).is_err());
+            assert!(config(&refused, &ca, false).is_err());
         }
         assert!(matches!(
-            config(&input, Path::new("another-ca")),
+            config(&input, Path::new("another-ca"), false),
             Err(ConnectionError::WrongCaLocation)
         ));
+    }
+
+    #[test]
+    fn a_dev_stack_ca_reaches_only_localhost() {
+        let ca = env::temp_dir().join("dev-ca.pem");
+        let input = target(&ca);
+        assert!(config(&input, &ca, true).is_ok());
+        let remote = input.replace("localhost", "db.example.com");
+        assert!(config(&remote, &ca, false).is_ok());
+        assert_eq!(
+            config(&remote, &ca, true).err(),
+            Some(ConnectionError::InvalidTarget)
+        );
     }
 }
