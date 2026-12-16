@@ -2,6 +2,84 @@
   "contextName": "pricing",
   "runners": [
     {
+      "subscriptionName": "pricing.shipping-evidence-projection",
+      "handlerKind": "projection",
+      "projectionName": "pricing-shipping-evidence-projection",
+      "sourceContextName": "ordering",
+      "targetContextName": "pricing",
+      "subscriptionVersion": 1,
+      "checkpointKey": "pricing-shipping-evidence-projection:ordering:v1",
+      "handlers": {
+        "ordering.order.created": "<function>",
+        "ordering.order.cancelled": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["ordering.order.created", "ordering.order.cancelled"],
+      "streamPrefixes": "<undefined>",
+      "order": 120
+    },
+    {
+      "subscriptionName": "pricing.shipping-evidence-projection",
+      "handlerKind": "projection",
+      "projectionName": "pricing-shipping-evidence-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "pricing",
+      "subscriptionVersion": 1,
+      "checkpointKey": "pricing-shipping-evidence-projection:payments:v1",
+      "handlers": {
+        "payments.payment-captured": "<function>",
+        "payments.payment-refunded": "<function>",
+        "payments.payment-disputed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["payments.payment-captured", "payments.payment-refunded", "payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "order": 130
+    },
+    {
+      "subscriptionName": "pricing.shipping-evidence-projection",
+      "handlerKind": "projection",
+      "projectionName": "pricing-shipping-evidence-projection",
+      "sourceContextName": "fulfillment",
+      "targetContextName": "pricing",
+      "subscriptionVersion": 1,
+      "checkpointKey": "pricing-shipping-evidence-projection:fulfillment:v1",
+      "handlers": {
+        "fulfillment.shipment.created": "<function>",
+        "fulfillment.shipment.package-prepared": "<function>",
+        "fulfillment.shipment.cancelled": "<function>",
+        "fulfillment.shipment.label-attached": "<function>",
+        "fulfillment.shipment.label-voided": "<function>",
+        "fulfillment.shipment.label-refund-status-recorded": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.package-prepared",
+        "fulfillment.shipment.cancelled",
+        "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-voided",
+        "fulfillment.shipment.label-refund-status-recorded"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 140
+    },
+    {
       "subscriptionName": "pricing.platform-policy-document-projection",
       "handlerKind": "projection",
       "projectionName": "platform-policy-document-projection",
@@ -636,6 +714,81 @@
     }
   ],
   "subscriptions": [
+    {
+      "subscriptionName": "pricing.shipping-evidence-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "ordering",
+      "projectionName": "pricing-shipping-evidence-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "ordering.order.created": "<function>",
+        "ordering.order.cancelled": "<function>"
+      },
+      "eventTypes": ["ordering.order.created", "ordering.order.cancelled"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 120
+    },
+    {
+      "subscriptionName": "pricing.shipping-evidence-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "projectionName": "pricing-shipping-evidence-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.payment-captured": "<function>",
+        "payments.payment-refunded": "<function>",
+        "payments.payment-disputed": "<function>"
+      },
+      "eventTypes": ["payments.payment-captured", "payments.payment-refunded", "payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 130
+    },
+    {
+      "subscriptionName": "pricing.shipping-evidence-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "fulfillment",
+      "projectionName": "pricing-shipping-evidence-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "fulfillment.shipment.created": "<function>",
+        "fulfillment.shipment.package-prepared": "<function>",
+        "fulfillment.shipment.cancelled": "<function>",
+        "fulfillment.shipment.label-attached": "<function>",
+        "fulfillment.shipment.label-voided": "<function>",
+        "fulfillment.shipment.label-refund-status-recorded": "<function>"
+      },
+      "eventTypes": [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.package-prepared",
+        "fulfillment.shipment.cancelled",
+        "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-voided",
+        "fulfillment.shipment.label-refund-status-recorded"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 140
+    },
     {
       "subscriptionName": "pricing.catalog-input-projection",
       "handlerKind": "projection",

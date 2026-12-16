@@ -11,6 +11,7 @@ import type {
   PgTransactionalPool,
   PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
+import type { CatalogItemId } from "../../../ids";
 import { localizedTextMapFromEnglish } from "../../../support/runtime-support/common";
 import { createProductContentRuntime } from "./runtime";
 
@@ -68,7 +69,10 @@ function parseJson(value: unknown) {
   return typeof value === "string" ? (JSON.parse(value) as unknown) : value;
 }
 
-function createContentDb(items: readonly CatalogItemRow[]) {
+function createContentDb(
+  items: readonly CatalogItemRow[],
+  optionRules: readonly { dimension_id: string; option_id: string; applies_when: unknown }[] = [],
+) {
   const contentTypes: ProductContentTypeRow[] = [];
   const inclusionPolicies: InclusionPolicyRow[] = [];
   const resolved = new Map<string, ProductContentRow>();
@@ -118,6 +122,15 @@ function createContentDb(items: readonly CatalogItemRow[]) {
 
       if (sql.includes("FROM catalog_items") && sql.includes("catalog_item_id = $1")) {
         return { rows: items.filter((item) => item.catalog_item_id === params?.[0]) as T[] };
+      }
+
+      if (sql.includes("JOIN catalog_dimension_options")) {
+        const [dimensions, options] = params as [string[], string[]];
+        return {
+          rows: dimensions.flatMap((dimension, index) =>
+            optionRules.filter((row) => dimension === row.dimension_id && options[index] === row.option_id),
+          ) as T[],
+        };
       }
 
       if (sql.includes("FROM catalog_product_content_types")) {
@@ -256,6 +269,160 @@ const context = {
 };
 
 describe("product content runtime", () => {
+  it("resolves raw and graded contents without requiring or accepting inactive dimensions", async () => {
+    const raw = { dimensionId: "form", optionId: "raw" };
+    const graded = { dimensionId: "form", optionId: "graded" };
+    const condition = { dimensionId: "condition", optionId: "nm" };
+    const grade = { dimensionId: "grade", optionId: "10" };
+    const { db, resolved } = createContentDb([
+      {
+        catalog_item_id: "cat_box",
+        status: "active",
+        blueprint_id: null,
+        canonical_dimension_order: [],
+        dimension_rules: [],
+      },
+      {
+        catalog_item_id: "cat_card",
+        status: "active",
+        blueprint_id: "bp_card",
+        canonical_dimension_order: ["form", "condition", "grade"],
+        dimension_rules: [
+          { dimensionId: "form", required: true, allowedOptionIds: ["raw", "graded"] },
+          {
+            dimensionId: "condition",
+            required: true,
+            allowedOptionIds: ["nm"],
+            appliesWhen: [{ dimensionId: "form", optionIds: ["raw"] }],
+          },
+          {
+            dimensionId: "grade",
+            required: true,
+            allowedOptionIds: ["10"],
+            appliesWhen: [{ dimensionId: "form", optionIds: ["graded"] }],
+          },
+        ],
+      },
+    ]);
+    const { eventStore } = createEventStore();
+    const services = createProductContentRuntime({ db, eventStore, checkpointStore: createCheckpointStore() });
+    await services.upsertContentType({
+      contentTypeId: "pct_card",
+      key: "card",
+      displayName: localizedTextMapFromEnglish("Card"),
+    });
+    const line = { containedCatalogItemId: "cat_card" as CatalogItemId, quantity: 1, contentTypeId: "pct_card" };
+    const box = { containerCatalogItemId: "cat_box" as CatalogItemId, expectedVersion: 0 };
+    const fact = await services.replaceProductContents(
+      {
+        ...box,
+        lines: [
+          { ...line, containedSelectedOptions: [condition, raw] },
+          { ...line, containedSelectedOptions: [grade, graded] },
+        ],
+      },
+      context,
+    );
+    expect(fact.containerProductId).toBeNull();
+    const ids = ["cat_card::form:graded|condition:-|grade:10", "cat_card::form:raw|condition:nm|grade:-"];
+    expect(fact.lines.map((item) => item.containedProductId).sort()).toEqual(ids);
+    expect([...resolved.values()].map((item) => item.contained_product_id).sort()).toEqual(ids);
+    for (const [containedSelectedOptions, message] of [
+      [[raw, condition, grade], "inactive dimensions"],
+      [[graded], "every required dimension"],
+      [[raw, { ...condition, optionId: "unknown" }], "options allowed by the blueprint"],
+    ] as const) {
+      await expect(
+        services.replaceProductContents(
+          { ...box, expectedVersion: fact.version, lines: [{ ...line, containedSelectedOptions }] },
+          context,
+        ),
+      ).rejects.toThrow(message);
+    }
+    expect(await eventStore.readStream({ streamId: "catalog.product-contents-cat_box" })).toHaveLength(2);
+  });
+
+  it("checks a bundle's option restrictions without borrowing a selection from its contents", async () => {
+    const size = { dimensionId: "size", optionId: "large" };
+    const color = { dimensionId: "color", optionId: "blue" };
+    const item = {
+      status: "active",
+      blueprint_id: "bp_merch",
+      canonical_dimension_order: ["size", "color", "finish"],
+      dimension_rules: [
+        { dimensionId: "size", required: false, allowedOptionIds: ["large"] },
+        { dimensionId: "color", required: false, allowedOptionIds: ["blue"] },
+        { dimensionId: "finish", required: false, allowedOptionIds: [] },
+      ],
+    };
+    const blue = {
+      dimension_id: "color",
+      option_id: "blue",
+      applies_when: [{ dimensionId: "size", optionIds: ["large"] }],
+    };
+    const { db, resolved } = createContentDb(
+      [
+        { ...item, catalog_item_id: "cat_bundle" },
+        { ...item, catalog_item_id: "cat_hoodie" },
+      ],
+      [blue],
+    );
+    const { eventStore } = createEventStore();
+    const services = createProductContentRuntime({ db, eventStore, checkpointStore: createCheckpointStore() });
+    await services.upsertContentType({
+      contentTypeId: "pct_item",
+      key: "item",
+      displayName: localizedTextMapFromEnglish("Item"),
+    });
+    const bundle = {
+      containerCatalogItemId: "cat_bundle" as CatalogItemId,
+      expectedVersion: 0,
+      lines: [
+        {
+          containedCatalogItemId: "cat_hoodie" as CatalogItemId,
+          containedSelectedOptions: [size],
+          quantity: 1,
+          contentTypeId: "pct_item",
+        },
+      ],
+    };
+    await expect(
+      services.replaceProductContents({ ...bundle, containerSelectedOptions: [color] }, context),
+    ).rejects.toThrow("apply to the other selected options");
+    await expect(
+      services.replaceProductContents(
+        { ...bundle, containerSelectedOptions: [{ dimensionId: "finish", optionId: "unlisted" }] },
+        context,
+      ),
+    ).rejects.toThrow("not allowed");
+    const fact = await services.replaceProductContents({ ...bundle, containerSelectedOptions: [color, size] }, context);
+    expect(fact.containerProductId).toBe("cat_bundle::size:large|color:blue|finish:-");
+    expect(fact.lines[0]?.containedProductId).toBe("cat_hoodie::size:large|color:-|finish:-");
+    const latestLookup = vi
+      .mocked(db.query)
+      .mock.calls.filter(([sql]) => sql.includes("JOIN catalog_dimension_options"))
+      .at(-1);
+    expect(latestLookup?.[1]).toEqual([
+      ["color", "size"],
+      ["blue", "large"],
+    ]);
+
+    blue.applies_when = [{ dimensionId: "size", optionIds: ["small"] }];
+    const removal = { containerCatalogItemId: bundle.containerCatalogItemId, containerSelectedOptions: [size, color] };
+    await expect(services.removeProductContents({ ...removal, expectedVersion: 0 }, context)).rejects.toMatchObject({
+      code: "concurrency_conflict",
+    });
+    const cleared = await services.removeProductContents({ ...removal, expectedVersion: fact.version }, context);
+    expect(cleared.containerProductId).toBe(fact.containerProductId);
+    expect(resolved.size).toBe(0);
+    const events = await eventStore.readStream({ streamId: "catalog.product-contents-cat_bundle" });
+    const handler = services.projectors[0]!.handlers["catalog.product-contents.resolved"]!;
+    for (const event of events.filter((event) => event.eventType === "catalog.product-contents.resolved")) {
+      await handler({ data: event.payload, streamVersion: event.streamVersion } as never, { db });
+    }
+    expect(resolved.size).toBe(0);
+  });
+
   it("retains delayed cross-selection writeback and replays both selections from empty rows", async () => {
     const { db, resolved } = createContentDb([
       {
