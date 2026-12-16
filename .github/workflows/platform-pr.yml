@@ -7,7 +7,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
 
 concurrency:
   group: platform-pr-${{ github.event.pull_request.number || github.sha }}
@@ -962,7 +962,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
       actions: read
     timeout-minutes: 25
     needs: change-scope
@@ -2521,50 +2521,16 @@ jobs:
           CANONICAL_PROOF_RESULT: ${{ needs['canonical-proof-sets'].result }}
         run: node ./scripts/lib/context-proof-sets.mjs require-result
 
-  release-status:
-    name: PR Release Status
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    if: always() && github.event_name == 'pull_request'
-    needs:
-      - change-scope
-      - preview-deploy-smoke
-      - pr-required
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Write PR release status
+      - name: Summarize PR release status
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
         env:
-          PR_RELEASE_STATUS_OUT: artifacts/pr-release-status.md
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_REQUIRED_RESULT: ${{ needs['pr-required'].result }}
+          PR_REQUIRED_RESULT: ${{ job.status }}
           DEPLOYMENT_REQUIRED: ${{ needs['change-scope'].outputs.deploy }}
           PREVIEW_RESULT: ${{ needs['preview-deploy-smoke'].result }}
           EXPOSURE_POSTURE_CHANGED: ${{ needs['change-scope'].outputs.exposure_posture_changed }}
           EXPOSURE_POSTURE_CATEGORIES: ${{ needs['change-scope'].outputs.exposure_posture_categories }}
-        run: node ./scripts/pr-release-status.mjs
-
-      - name: Add status to job summary
-        if: always()
-        run: cat artifacts/pr-release-status.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Update PR release status comment
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          comment_id="$(
-            gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- chase-sets-pr-release-status -->"))) | .id' | tail -n 1
-          )"
-          if [ -n "$comment_id" ]; then
-            gh api --method PATCH "repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              -f body="$(cat artifacts/pr-release-status.md)" >/dev/null
-          else
-            gh api --method POST "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-              -f body="$(cat artifacts/pr-release-status.md)" >/dev/null
-          fi
+        run: node ./scripts/pr-release-status.mjs --out "$GITHUB_STEP_SUMMARY"
 
   # Advisory-only release qualification lane classifier (issue #5837).
   # Not a required check: classification outcomes — including fail-closed

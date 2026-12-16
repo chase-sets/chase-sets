@@ -4857,18 +4857,28 @@ describe("DigitalOcean platform configuration", () => {
     expect(ADMIN_WEB_API_DEPENDENCIES.filter((dependency) => dependency.proofAdminIngressPrefix)).toEqual([]);
   });
 
-  it("adds Shipit-like PR release status without replacing merge queue", () => {
-    expect(platformPrWorkflow).toContain("pull-requests: write");
-    expect(platformPrWorkflow).toContain("release-status:");
-    expect(platformPrWorkflow).toContain("name: PR Release Status");
-    expect(platformPrWorkflow).toContain("PR_REQUIRED_RESULT: ${{ needs['pr-required'].result }}");
-    expect(platformPrWorkflow).toContain("DEPLOYMENT_REQUIRED: ${{ needs['change-scope'].outputs.deploy }}");
-    expect(platformPrWorkflow).toContain("node ./scripts/pr-release-status.mjs");
-    expect(platformPrWorkflow).toContain('cat artifacts/pr-release-status.md >> "$GITHUB_STEP_SUMMARY"');
-    expect(platformPrWorkflow).toContain("github.event.pull_request.head.repo.full_name == github.repository");
-    expect(platformPrWorkflow).toContain(
-      'gh api --method POST "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments"',
-    );
+  it("reports release status after the required checks without a separate runner or PR write access", () => {
+    const { jobs, permissions } = parse(platformPrWorkflow);
+    expect(jobs).not.toHaveProperty("release-status");
+    expect(permissions["pull-requests"]).toBe("read");
+    for (const job of Object.values(jobs)) {
+      expect(job.permissions?.["pull-requests"]).not.toBe("write");
+    }
+    const steps = jobs["pr-required"].steps;
+    expect(steps.at(-2).name).toBe("Verify canonical proof sets");
+    expect(steps.at(-1)).toMatchObject({
+      if: "${{ !cancelled() && github.event_name == 'pull_request' }}",
+      "continue-on-error": true,
+      env: {
+        PR_REQUIRED_RESULT: "${{ job.status }}",
+        DEPLOYMENT_REQUIRED: "${{ needs['change-scope'].outputs.deploy }}",
+        PREVIEW_RESULT: "${{ needs['preview-deploy-smoke'].result }}",
+        EXPOSURE_POSTURE_CHANGED: "${{ needs['change-scope'].outputs.exposure_posture_changed }}",
+        EXPOSURE_POSTURE_CATEGORIES: "${{ needs['change-scope'].outputs.exposure_posture_categories }}",
+      },
+      run: 'node ./scripts/pr-release-status.mjs --out "$GITHUB_STEP_SUMMARY"',
+    });
+    expect(steps.slice(0, -1).some((step) => step["continue-on-error"])).toBe(false);
   });
 
   it("passes changed files into static checks for PR-scoped structure guards", () => {

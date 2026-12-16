@@ -48,7 +48,6 @@ export function buildPrReleaseStatus(input) {
   const previewLine = input.previewResult === "skipped" ? "Preview: not required." : `Preview: ${input.previewResult}.`;
 
   return [
-    "<!-- chase-sets-pr-release-status -->",
     "## Release Status",
     "",
     `Checked at: \`${input.checkedAt}\``,

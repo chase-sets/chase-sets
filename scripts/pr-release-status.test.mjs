@@ -22,7 +22,7 @@ describe("PR release status", () => {
       checkedAt: "2026-06-01T12:00:00.000Z",
     });
 
-    expect(markdown).toContain("<!-- chase-sets-pr-release-status -->");
+    expect(markdown).toMatch(/^## Release Status\n/);
     expect(markdown).toContain("GitHub merge queue remains the admission gate");
     expect(markdown).toContain("Deployable change: staging and production promotion will be required");
     expect(markdown).toContain("Exposure posture changed: live-money-provider, tax-posture.");
@@ -43,7 +43,7 @@ describe("PR release status", () => {
     expect(markdown).toContain("Preview: not required.");
   });
 
-  it("writes markdown for comments and job summaries", async () => {
+  it("writes the release summary to the requested file", async () => {
     const directory = await mkdtemp(join(tmpdir(), "chase-sets-pr-release-status-"));
     temporaryDirectories.push(directory);
     const outFile = join(directory, "status.md");

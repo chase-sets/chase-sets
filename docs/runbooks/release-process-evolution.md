@@ -180,7 +180,7 @@ For recovery, start with the root failure job/signature in the artifact. Use the
 
 Every deployable release attempt should produce a structured release-health record keyed by release commit and workflow run. Production releases write `production-release.json`; staging failures, cancellations, and stale automatic skips write `staging-release.json` before production starts.
 
-PRs get a lightweight Release Status summary after `PR Required` evaluates. The summary explains whether the change is deployable, whether preview was required, whether exposure posture changed, and whether GitHub merge queue is ready. This is informational only; GitHub native merge queue remains the admission and ordering mechanism.
+Open the latest Platform PR run and read **Release Status** in the `PR Required` job summary. It reports deployment, preview, exposure changes and check results for that run, not a persistent PR comment. The summary is informational; GitHub's merge queue still controls admission and ordering.
 
 Minimum schema:
 
