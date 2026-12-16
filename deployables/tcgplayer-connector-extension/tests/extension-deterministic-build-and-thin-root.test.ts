@@ -18,8 +18,8 @@ function assertThinRoot(worker: string) {
   expect(worker).toContain("const alarms = chromeAlarms();");
   expect(worker).toContain("const database = chromeIndexedDB();");
   expect(worker).toContain("coordinate: coordinator.coordinate,");
-  expect(worker.replace(/\s+/g, " ")).toMatch(
-    /createConnectorOperationCoordinator\(\{ \.\.\.database, executors, platformOrigin, request, clock, historyAccess: orders\.access,? \}\)/,
+  expect(worker.replace(/\s+/g, " ")).toContain(
+    'createConnectorOperationCoordinator({ ...database, executors, platformOrigin, storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin, request, clock, historyAccess: orders.access, })',
   );
   expect(worker).toContain('const orders = optionalHosts(connectorHostRegistry, "order-history", 2);');
   expect(worker).toContain("action: chromeAction(orders),");
@@ -60,6 +60,7 @@ describe("extension-deterministic-build-and-thin-root", () => {
     assertThinRoot(worker);
     for (const mutant of [
       worker.replace("const session = chromeSession();", ""),
+      worker.replace('origin.startsWith("http://127.0.0.1:")', "true"),
       `await sweep.run({ reason: 'boot' });\n${worker}`,
       `${worker}\nchrome.runtime.onInstalled.addListener(() => chrome.storage.local.clear());`,
     ])
