@@ -2,9 +2,13 @@
 //! always, the search projection only when the worker configures its socket.
 //! One exact ASCII line followed by EOF per connection. Each socket also takes
 //! its recovery verb (`category.recover`, `search.recover`), one leased step of
-//! its group's reset and replay. Readiness is local admission after startup
+//! its group's reset and replay, and its rebuild verb (`category.rebuild`,
+//! `search.rebuild`), an operator's rebuild: the same step, resetting even a
+//! current group. Readiness is local admission after startup
 //! verification, not projection freshness.
-use chase_sets_discovery_category_runner::postgres::{self, Applied, Error, Recovered, Recovery};
+use chase_sets_discovery_category_runner::postgres::{
+    self, Applied, Error, Recovered, Recovery, Request,
+};
 use chase_sets_discovery_search_runner::postgres as search;
 use chase_sets_projection_runner::Replay;
 use std::{
@@ -85,11 +89,13 @@ fn retires<T>(result: &Result<T, Error>) -> bool {
     matches!(result, Err(Error::Drain | Error::Lease))
 }
 
-/// What a socket admits: its pass, or a leased recovery step.
+/// What a socket admits: its pass, a leased recovery step, or an operator's
+/// rebuild step. Each kind forms its own flights.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Run,
     Recover,
+    Rebuild,
 }
 
 /// The work in flight; it settles to its reply and whether it retires the owner.
@@ -114,12 +120,20 @@ impl<F: Future<Output = Outcome>, G: Future<Output = RecoveryOutcome>> Flight<F,
     }
 }
 
-/// A socket's recovery verb and step, when it serves one.
-type Recover<H> = Option<(&'static str, H)>;
+/// A socket's recovery verbs: a step that resets only when the group needs it,
+/// and an operator's rebuild, which resets even a current group.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Verbs {
+    recover: &'static str,
+    rebuild: &'static str,
+}
+
+/// A socket's recovery verbs and step, when it serves recovery.
+type Recover<H> = Option<(Verbs, H)>;
 
 /// For a socket that serves no recovery.
 #[cfg(test)]
-fn no_recovery() -> Recover<fn() -> std::future::Ready<RecoveryOutcome>> {
+fn no_recovery() -> Recover<fn(Request) -> std::future::Ready<RecoveryOutcome>> {
     None
 }
 
@@ -169,7 +183,7 @@ fn search_setting(aliases: bool) -> &'static str {
 async fn request(
     mut stream: UnixStream,
     verb: &'static str,
-    recover: Option<&'static str>,
+    recover: Option<Verbs>,
     fingerprint: Arc<str>,
 ) -> Option<(UnixStream, Kind)> {
     let mut buf = Vec::new();
@@ -177,8 +191,12 @@ async fn request(
     // repeats the worker's expected fingerprint, so a host that replaced the one
     // the worker attested refuses instead of running. So does a recovery step.
     let run = format!("{verb} {fingerprint}");
-    let recovery = recover.map(|verb| format!("{verb} {fingerprint}"));
-    let longest = run.len().max(recovery.as_ref().map_or(0, String::len));
+    let recovery = recover.map(|verbs| format!("{} {fingerprint}", verbs.recover));
+    let rebuild = recover.map(|verbs| format!("{} {fingerprint}", verbs.rebuild));
+    let longest = run
+        .len()
+        .max(recovery.as_ref().map_or(0, String::len))
+        .max(rebuild.as_ref().map_or(0, String::len));
     // The extra byte rejects trailing input without waiting for an unbounded EOF.
     let mut frame = (&mut stream).take(longest as u64 + 1);
     let read = timeout(IO_LIMIT, frame.read_to_end(&mut buf)).await;
@@ -188,6 +206,9 @@ async fn request(
         }
         if recovery.is_some_and(|recovery| buf == recovery.as_bytes()) {
             return Some((stream, Kind::Recover));
+        }
+        if rebuild.is_some_and(|rebuild| buf == rebuild.as_bytes()) {
+            return Some((stream, Kind::Rebuild));
         }
     }
     let response = match (read, buf.as_slice()) {
@@ -215,12 +236,12 @@ async fn serve<F: Future<Output = Outcome>, G: Future<Output = RecoveryOutcome>>
     verb: &'static str,
     fingerprint: Arc<str>,
     run: impl Fn() -> F,
-    recover: Recover<impl Fn() -> G>,
+    recover: Recover<impl Fn(Request) -> G>,
     shutdown: impl Future<Output = ()>,
     on_stop: impl Fn(),
     #[cfg(test)] admitted: &tokio::sync::Notify,
 ) -> Result<(), ()> {
-    let recover_verb = recover.as_ref().map(|(verb, _)| *verb);
+    let recover_verbs = recover.as_ref().map(|(verbs, _)| *verbs);
     let mut clients = JoinSet::new();
     // The admitted group the next flight answers, all of one kind.
     let mut waiters = Vec::new();
@@ -257,7 +278,12 @@ async fn serve<F: Future<Output = Outcome>, G: Future<Output = RecoveryOutcome>>
             (response, retire) = async {
                 flight
                     .get_or_insert_with(|| match (waiting, &recover) {
-                        (Kind::Recover, Some((_, step))) => Flight::Recover(Box::pin(step())),
+                        (Kind::Recover, Some((_, step))) => {
+                            Flight::Recover(Box::pin(step(Request::Recover)))
+                        }
+                        (Kind::Rebuild, Some((_, step))) => {
+                            Flight::Recover(Box::pin(step(Request::Rebuild)))
+                        }
                         _ => Flight::Run(Box::pin(run())),
                     })
                     .settle()
@@ -300,7 +326,7 @@ async fn serve<F: Future<Output = Outcome>, G: Future<Output = RecoveryOutcome>>
             }
             accepted = listener.accept(), if !stopped && clients.len() + waiters.len() + next.len() < CLIENTS => {
                 match accepted {
-                    Ok((stream, _)) => { clients.spawn(request(stream, verb, recover_verb, fingerprint.clone())); }
+                    Ok((stream, _)) => { clients.spawn(request(stream, verb, recover_verbs, fingerprint.clone())); }
                     Err(_) => {
                         status = Err(());
                         stopped = true;
@@ -504,18 +530,25 @@ async fn host() -> Result<(), ()> {
                         },
                         // A search reset rebuilds and swaps the index from the
                         // mirrors in its transaction, inside the same outer limit.
-                        Some(("search.recover", || async {
-                            timeout(
-                                PASS_LIMIT,
-                                search::recover_fenced(
-                                    config.search_endpoints(),
-                                    &host.owner,
-                                    host.aliases,
-                                ),
-                            )
-                            .await
-                            .unwrap_or(Err(Error::Drain))
-                        })),
+                        Some((
+                            Verbs {
+                                recover: "search.recover",
+                                rebuild: "search.rebuild",
+                            },
+                            |request| async move {
+                                timeout(
+                                    PASS_LIMIT,
+                                    search::recover_fenced(
+                                        config.search_endpoints(),
+                                        &host.owner,
+                                        host.aliases,
+                                        request,
+                                    ),
+                                )
+                                .await
+                                .unwrap_or(Err(Error::Drain))
+                            },
+                        )),
                         wait_stop(stopping),
                         || {
                             stop.send_replace(true);
@@ -545,16 +578,26 @@ async fn host() -> Result<(), ()> {
                         .await
                         .unwrap_or(Err(Error::Drain))
                 },
-                // A crash, revision change or unfinished rebuild: one leased step
-                // of the group's reset and replay, serialized with its passes.
-                Some(("category.recover", || async {
-                    timeout(
-                        PASS_LIMIT,
-                        postgres::recover_fenced(config.endpoints(), &owner),
-                    )
-                    .await
-                    .unwrap_or(Err(Error::Drain))
-                })),
+                // A crash, revision change or unfinished rebuild (or an operator's
+                // rebuild): one leased step of the group's reset and replay,
+                // serialized with its passes.
+                Some((
+                    Verbs {
+                        recover: "category.recover",
+                        rebuild: "category.rebuild",
+                    },
+                    |request| {
+                        let owner = &owner;
+                        async move {
+                            timeout(
+                                PASS_LIMIT,
+                                postgres::recover_fenced(config.endpoints(), owner, request),
+                            )
+                            .await
+                            .unwrap_or(Err(Error::Drain))
+                        }
+                    },
+                )),
                 wait_stop(stopping),
                 || {
                     stop.send_replace(true);

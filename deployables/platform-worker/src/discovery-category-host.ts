@@ -21,6 +21,7 @@ import {
   type ProjectionDispatch,
   type ProjectionPort,
   type ProjectionReply,
+  type RecoveryRequest,
 } from "@chase-sets/platform-runtime/worker";
 import {
   createPostgresWorkerLeasePort,
@@ -855,8 +856,8 @@ export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmis
     // A recovery step opens the same three sessions as a pass.
     ...(recover
       ? {
-          recover: async (fingerprint: string, signal: AbortSignal) => {
-            const result = await admission.pass(signal, () => recover(fingerprint, signal));
+          recover: async (fingerprint: string, signal: AbortSignal, request?: RecoveryRequest) => {
+            const result = await admission.pass(signal, () => recover(fingerprint, signal, request));
             return result.admitted ? result.value : { kind: "contended" as const };
           },
         }
