@@ -270,6 +270,7 @@
     "bounded-contexts/discovery/features/search/read-model/suggestion-vocabulary-reader-view.test-support.ts",
     "bounded-contexts/discovery/features/search/read-model/suggestions.ts",
     "bounded-contexts/discovery/support/item-support/reference-records.ts",
+    "bounded-contexts/discovery/support/market-support/listing-photo-invalidation.ts",
     "bounded-contexts/discovery/support/market-support/offer-standing.ts",
     "bounded-contexts/discovery/support/market-support/projection.ts",
     "bounded-contexts/discovery/support/market-support/queries.ts",
