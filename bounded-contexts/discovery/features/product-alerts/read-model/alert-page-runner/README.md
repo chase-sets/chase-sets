@@ -21,9 +21,12 @@ payload.
 ## Differences from the incumbent
 
 - A non-string field (where the incumbent would send a number's or boolean's
-  text) and a payload that is not an object stall the group without writing.
-  The ledger records the fact as transient; the incumbent applies it on
-  handback, and the native runner resumes after it.
+  text) stalls the group without writing. The ledger records the fact as
+  transient; the incumbent applies it on handback, and the native runner
+  resumes after it.
+- A stored payload that is not an object (or metadata that is neither an
+  object nor null) stops both runners: the incumbent's row mapping throws and
+  the shared native read refuses the same page, with no ledger row on either.
 - A transition on a stream outside `discovery.product-alert-` quarantines the
   stream on both sides, as the incumbent's stream id parse throws.
 
@@ -39,8 +42,8 @@ shapes (nested values, a large integer, doubles a parser can misread,
 escapes), absent and null optional fields, non-array options, a rounded
 amount, a create outside the alert prefix, every transition, a transition of
 a page never created, a re-create, an unread type, handback in both
-directions, lost-marker recovery over deleted rows, a stall with its
-handback, and rejections (a stream outside the prefix, a market side the
+directions, lost-marker recovery over deleted rows, a stall with its handback, a non-object payload that stops both
+reads until repaired, and rejections (a stream outside the prefix, a market side the
 check refuses and an amount numeric refuses) that quarantine on both sides
 with operator retries.
 
@@ -55,8 +58,9 @@ authority or live cutover.
 
 ## Before cutover
 
-- Census stored product-alert created facts for non-string fields and
-  non-object payloads; each one would stall the native group.
+- Census stored product-alert created facts for non-string fields; each one
+  would stall the native group. A non-object payload already stops the
+  incumbent today.
 - A timestamp without an offset is read in the session time zone on both
   sides. Stored facts carry `Z`; confirm the native host's roles and the
   incumbent's resolve the same `TimeZone` in the target database.

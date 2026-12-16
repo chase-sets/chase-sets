@@ -443,10 +443,9 @@ it.skipIf(!config)(
         await parity();
         console.info("c: lost marker reset and replay restores deleted rows");
 
-        // A numeric amount and a non-object payload: the incumbent applies the
-        // first (node-postgres sends the number's text) and nulls every field of
-        // the second; the native runner stalls the group without writing. Each
-        // stalls and hands back on its own.
+        // A numeric amount: the incumbent applies it (node-postgres sends the
+        // number's text); the native runner stalls the group without writing,
+        // then resumes after the incumbent applies it on handback.
         async function stallAndHandBack(label: string, write: () => Promise<number>) {
           const before = await ledger(native);
           const at = await write();
@@ -468,6 +467,27 @@ it.skipIf(!config)(
           threshold_amount: "7.25",
         });
         console.info("d: a port-only refusal stalls the native group; the incumbent applies it on handback");
+
+        // A stored non-object payload fails the incumbent's row mapping, so its
+        // page read throws; the native read refuses the same page. Neither side
+        // writes until the row is repaired.
+        const bad = await append("pa_full", "resumed");
+        await source.query("UPDATE event_store_events SET payload='[]'::jsonb WHERE global_position=$1", [bad]);
+        const unread = { native: await ledger(native), inc: await ledger(inc) };
+        note("f-native", await probe({}));
+        note(
+          "f-incumbent",
+          await ts().then(
+            (r) => "applied " + r.processed,
+            () => "threw",
+          ),
+        );
+        expect({ native: await ledger(native), inc: await ledger(inc) }).toEqual(unread);
+        await source.query("UPDATE event_store_events SET payload='{}'::jsonb WHERE global_position=$1", [bad]);
+        note("f-repaired", await probe({}));
+        await ts();
+        await parity();
+        console.info("f: a non-object payload stops both reads until repaired");
 
         // A transition on a stream outside the prefix (the incumbent's stream id
         // parse throws), a market side the CHECK rejects and an amount numeric
@@ -511,7 +531,10 @@ it.skipIf(!config)(
         "d-native=page refused",
         "d-incumbent=1",
         "d-resume=applied 14 0",
-        "e=applied 19 5",
+        "f-native=source refused",
+        "f-incumbent=threw",
+        "f-repaired=applied 15 1",
+        "e=applied 20 5",
         'e-blocked=[["discovery.alerts-x",0],["discovery.product-alert-pa_amount",0],["discovery.product-alert-pa_side",1]]',
         "e-retry=still blocked",
         "e-retry-none=already resolved",

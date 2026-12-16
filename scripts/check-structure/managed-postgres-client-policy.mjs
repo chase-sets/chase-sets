@@ -263,7 +263,7 @@ const projectionRunner = {
     "src/postgres.rs": "e61cb3b22e53c5e30925b86453288387ae66dc1a202e108e85a3e9a331a3b87c",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     "src/postgres/realtime.rs": "eedacda585da3e41ffaa5051819f3225c00dc4c6e974af73eb1a5172f366421a",
-    "src/postgres/source.rs": "4d5d6e11eea89896c8791d3b6689660ce50c9172bc8fa952eb5c718319ce3cb8",
+    "src/postgres/source.rs": "c7f8ed2a04003a0e60d6a30edc3c4301af9326720a52ffbdc6b6ae7062403440",
     "src/postgres/target.rs": "b6ed0af059efe7eeb45eee0a89cf459044c1e8905f039417fe6e240527e26d9e",
     "src/postgres/lease.rs": "aa5ab73bf3cc8016660244b19fdca4cf273cc0318667ee840014d95abb965f86",
     "src/postgres/handler.rs": "86236506b2245ffa3f6372868dce62365569798341cabc6a98cb0ac774e131dd",
@@ -398,7 +398,7 @@ const alertPageWriter = {
     "src/lib.rs": "866ebec169280c4ff7bd0ba68bbc6922493028c8dfab814d564ba53495665a70",
     "src/plan.rs": "014645f057e667980e934f559b0faa0323f4487aeea1b45932f4dd122af747c0",
     "src/postgres.rs": "8cd21c8c2bc0f7d07e02f0e7cd812d4da3cce03fc99e73ff9715789498222511",
-    "src/tests.rs": "107e41fa18e5bc1ab100fb9dea012ee5b1b4acd42818cda19d6d7419c54f2d60",
+    "src/tests.rs": "06c128b28e31f4903e83edb08ad1ec098de2c7062d1cedaa23ffb7e2d6120949",
   },
 };
 const rustDriver =

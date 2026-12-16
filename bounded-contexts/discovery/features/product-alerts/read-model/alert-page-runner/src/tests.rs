@@ -22,9 +22,8 @@ fn binds_the_registered_manifest_contract_and_checkpoint() {
         "../../../../../tests/worker-graph.contract.json"
     ))
     .unwrap();
-    // A local projection: context.json declares only its group, which the
-    // worker turns into this subscription.
-    let runner = find(&contract, "subscriptionName", SUBSCRIPTION).unwrap();
+    // The generated contract's runner entry is the subscription the worker builds.
+    let runner = find(&contract["runners"], "subscriptionName", SUBSCRIPTION).unwrap();
     assert!(REPLAY.valid());
     {
         let v = runner;
