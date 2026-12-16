@@ -120,6 +120,16 @@ const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only Discovery picker decode census exports only the Collections database URL, behind its confirmation job.
+const discoveryPickerDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-picker-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The advisory Corten admin smoke that sat at deploy-staging position 43 was deleted with admin-web's retirement
 // from staging and production, together with the seven grants its reviewed insertion had added, and so was the
 // advisory Corten marketplace smoke that sat at position 44 with marketplace-web's, together with its nine. The
@@ -1382,7 +1392,8 @@ describe("managed Postgres authority source generator", () => {
         .concat(postgresConvergencePreflightDelta)
         .concat(discoveryImagePublisherDelta)
         .map(applyKedaManagedPostgresCaStepInsertions)
-        .concat(discoveryCategoryDecodeCensusDelta),
+        .concat(discoveryCategoryDecodeCensusDelta)
+        .concat(discoveryPickerDecodeCensusDelta),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),

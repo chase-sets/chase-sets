@@ -7,7 +7,12 @@ export type PolicyType = (typeof policyTypes)[number];
 
 export class EbaySetupError extends Error {
   constructor(
-    public readonly code: "incomplete" | "invalid-selection" | "generation-conflict" | "credential-not-current",
+    public readonly code:
+      | "incomplete"
+      | "invalid-selection"
+      | "generation-conflict"
+      | "credential-not-current"
+      | "read-only",
   ) {
     super(code);
   }

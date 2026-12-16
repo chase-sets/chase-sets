@@ -981,7 +981,23 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             if body == "conflict" {
                 return (StatusCode::CONFLICT, Json(json!({"error":{"reason":"out-of-order","part":2}}))).into_response();
             }
+            if body == "oversized" {
+                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            }
             return Json(json!({"run":run,"part":1,"accepted":58})).into_response();
+        }
+        if uri.query().unwrap_or_default().contains("run=96cc50fc") {
+            return Json(json!({
+                "run":"96cc50fc-a6c3-4761-a575-83a33dc5dfde","sourceKind":"tcgplayer-file","status":"review",
+                "importedAt":"2026-12-11T16:10:00.000Z","staged":1534,"expected":1534,"pendingEdits":2,
+                "comparison":{
+                    "units":{"agreeingUnits":2367,"expected":2373,"available":2372,"unresolved":28},"differenceCount":29,"offset":0,"groupOffset":0,
+                    "soldOutUnlinked":{"count":28,"examples":["991019","991022","991024","991027","991028"]},
+                    "differences":[{"reason":"quantity","sku":"991017","location":"","expected":6,"available":5,"price":"4.50","currency":"USD",
+                        "item":"item-m21","title":"Ember Hound","printing":"Core Set 2021","language":"en","options":["Near Mint","Foil"]}],
+                    "groups":[{"game":"Magic","form":"Near Mint Foil","language":"","location":"","currency":"USD","expected":2373,"available":2372}]
+                }
+            })).into_response();
         }
         return Json(json!({
             "run":run,"source":"Card-Shop","status":"review","asOf":"2026-12-11T16:10:00.000Z","staged":58,"expected":58,
@@ -15465,7 +15481,9 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
 fn repricing_policy_stand() -> Value {
     json!({
         "shippingTerms": [{"revision":1,"ruleIndex":0,"enabled":true,"multiple":false,
-            "currencyCode":"USD","threshold":"5.00","costBelow":"0.00","costAbove":"0.53"}],
+            "currencyCode":"USD","threshold":"5.00","costBelow":"","costAbove":"","costSource":"orders",
+            "eligibleOrders":63,"observedOrders":58,"observedBelow":"0.00","observedAbove":"0.53",
+            "nearbySalesNeeded":8,"nearbyMinimum":"2.50","nearbyMaximum":"10.00"}],
         "policyId": "pol_1", "accountId": "acct_1", "name": "Track", "scope": { "kind": "all-listings" },
         "excludedListingIds": ["lst_8", "lst_9"], "maxChangesPerDay": 250, "status": "active",
         "createdAt": "2026-10-20T08:00:00.000Z", "updatedAt": "2026-10-28T08:00:00.000Z",
@@ -16142,6 +16160,25 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, _) = pilot.send(get("/account/desk/repricing/pol_9", Some("pricer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn shipping_costs_show_the_sellers_coverage_and_do_not_post_estimates_as_overrides() {
+    let pilot = Pilot::new().await;
+    let page = "/account/desk/repricing/pol_1";
+    let (_, _, html) = pilot.send(get(&format!("{page}?after=lst_2"), Some("pricer"))).await;
+    assert!(!text(&html).contains("From your orders"));
+    assert!(text(&html).contains("Your price stays as set until 8 more sales between $2.50 and $10.00 have shipping costs."));
+    assert!(text(&html).contains("58 of 63 delivered orders"));
+    assert!(html.contains(r#"placeholder="0.53""#));
+    let edit = "intent=shipping-terms&shippingRevision=1&shippingRule=0&threshold=5.00&costBelow=&costAbove=&shippingEnabled=yes";
+    let (status, _, _) = pilot.send(post(page, "pricer", edit, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, _, body) = pricing_calls(&pilot).into_iter().find(|(_, path, _)| path.ends_with("/shipping-terms")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"ruleIndex":0,"revision":1,"enabled":true,"threshold":"5.00"})
+    );
 }
 
 #[tokio::test]
@@ -22335,6 +22372,45 @@ async fn the_payment_methods_are_an_accounts_with_orders_view() {
 const IMPORT_BATCHES: &str = "/api/inventory/import-batches";
 
 #[tokio::test]
+async fn switching_tools_keeps_a_portal_file_distinct_from_a_full_ledger() {
+    let pilot = Pilot::new().await;
+    let (status, _, page) =
+        pilot.send(get("/account/inventory/switching?run=96cc50fc-a6c3-4761-a575-83a33dc5dfde", Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let copy = text(&page);
+    for expected in [
+        "TCGplayer CSV uploaded",
+        "Rows with pending edits: 2",
+        "All active locations",
+        "not a full inventory check",
+        "Ember Hound",
+        "Near Mint · Foil · English",
+        "Sold-out SKUs without a catalog link: 28",
+        "Example SKUs: 991019, 991022",
+        "No editing needed",
+    ] {
+        assert!(copy.contains(expected), "{expected}: {copy}");
+    }
+    assert!(!copy.contains("Receipt lots:"));
+    assert!(copy.contains("TCGplayer file") && !copy.contains("Old tool") && !copy.contains("Records saved"));
+    assert!(pilot.writes().is_empty());
+}
+
+#[tokio::test]
+async fn switching_tools_explains_the_file_limit_at_both_upload_boundaries() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/inventory/switching";
+    for body in [b"oversized".to_vec(), vec![b'x'; crate::imports::LIMITS.file + 1]] {
+        let request = post_multipart(uri, "seller", &[("attempt", &new_attempt())], &[("file", "stock.csv", "text/csv", &body)]);
+        let (status, _, page) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(page.contains("This CSV is too large") && page.contains("whichever comes first"), "{page}");
+        assert!(page.contains("ledger parts") && !page.contains("Export a smaller selection from TCGplayer"), "{page}");
+    }
+    assert_eq!(pilot.writes().len(), 1);
+}
+
+#[tokio::test]
 async fn switching_tools_compares_without_committing_inventory() {
     let pilot = Pilot::new().await;
     let uri = "/account/inventory/switching";
@@ -23454,6 +23530,36 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
 /// generation the connection holds activates it; any other is a `generation-conflict`.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
+    if rest == "connections/conn_active/listing-matches" {
+        if body.contains("stale") {
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
+        }
+        if body.contains("incomplete") || body.contains("read-only") {
+            let code = if body.contains("read-only") { "read-only" } else { "incomplete" };
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":code}}))).into_response());
+        }
+        let managed = body.contains("manage");
+        let chosen = body.contains("choice-b") || managed;
+        let options = if chosen {
+            json!([])
+        } else {
+            json!([
+                {"key":"choice-a","title":"Pikachu · Base Set","subtitle":"Near mint · Binder","priceUsd":"12.00","quantity":1},
+                {"key":"choice-b","title":"Pikachu · Base Set","subtitle":"Near mint · Display case","priceUsd":"14.00","quantity":1}
+            ])
+        };
+        return Some(Json(json!({
+            "found":4, "needsAccess":false, "linked":if chosen {2} else {1}, "pending":if managed {0} else if chosen {2} else {1},
+            "proof":"snapshot","quantityChanges":0,"priceChanges":1,"unknown":if chosen {0} else {1},"held":!chosen,
+            "canReview":!chosen,"needsReview":if chosen {0} else {1}, "untouched":2,
+            "rows":[
+                {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options,"leaveKey":if chosen {None} else {Some("skip-pikachu")}},
+                {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
+                {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]},
+                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"choices":[]}
+            ]
+        })).into_response());
+    }
     let refused = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "stale-authorization" } }))).into_response();
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/setup")) {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
@@ -24054,6 +24160,56 @@ async fn ebays_return_commits_consent_or_says_it_was_declined_or_failed() {
         let (_, headers, _) = pilot.send(get(&format!("/channels/ebay/declined?{refused}"), Some("channeler"))).await;
         assert_eq!(headers[header::LOCATION], failed, "{refused}");
     }
+}
+
+#[tokio::test]
+async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scripts() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/listings";
+    let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
+    assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert!(
+        html.contains(r#"<option value="">Decide later</option>"#)
+            && html.contains(r#"<option value="skip-pikachu">Leave unmatched</option>"#),
+        "{html}"
+    );
+    assert!(!html.contains(r#"value="yes" checked"#));
+    assert!(
+        html.contains("Manage 1 matched listing with Chase Sets")
+            && html.contains("Price changes: 1")
+            && html.contains("Quantity changes: 0"),
+        "{html}"
+    );
+    assert!(html.contains("Couldn’t identify") && html.contains("These aren’t in Chase Sets"), "{html}");
+    assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
+    let (status, headers, saved) = pilot
+        .send(post(path, "channeler", "intent=review&proof=snapshot&choices=choice-b&choices=&confirm_unknown=yes", true))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(headers.contains_key("corten-patch") && !saved.contains("Confirm matches"), "{saved}");
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.body.contains(r#""choices":["choice-b"]"#)
+        && c.body.contains(r#""intent":"review""#)
+        && c.body.contains(r#""confirmUnknown":true"#)));
+    assert!(saved.contains("Manage 2 matched listings with Chase Sets"), "{saved}");
+    let (status, _, managed) = pilot.send(post(path, "channeler", "intent=manage&proof=snapshot", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!managed.contains("Ready to manage"));
+    for (proof, message) in [("incomplete", "couldn’t check every eBay listing"), ("read-only", "connection is read-only")] {
+        let (status, _, html) = pilot.send(post(path, "channeler", &format!("intent=review&proof={proof}"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(html.contains(message), "{html}");
+    }
+    let (status, _, refused) = pilot.send(post(path, "channeler", "intent=review&proof=stale", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused.contains("connection changed")
+            && refused.contains("Check listings again")
+            && !refused.contains("Confirm matches")
+    );
+    let (status, _, _) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

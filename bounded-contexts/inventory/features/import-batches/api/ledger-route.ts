@@ -38,7 +38,13 @@ export function ledgerRoutes(pool: PgTransactionalPool) {
     );
     return result ? c.json(result) : c.json({ error: { code: "missing-ledger" } }, 404);
   });
-  app.use("/", bodyLimit({ maxSize: 1048576 }));
+  app.use(
+    "/",
+    bodyLimit({
+      maxSize: 8 * 1024 * 1024,
+      onError: (c) => c.json({ error: { code: "invalid-ledger", reason: "file-limit" } }, 413),
+    }),
+  );
   app.post("/", async (c) => {
     const attempt = c.req.header("Inventory-Mutation-Attempt");
     if (!attempt || !uuid.test(attempt)) return c.json({ error: { code: "invalid-attempt" } }, 400);

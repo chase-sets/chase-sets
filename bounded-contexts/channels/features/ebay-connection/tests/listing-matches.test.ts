@@ -1,0 +1,410 @@
+import { describe, expect, it, vi } from "vitest";
+import { discoverEbayOffers } from "../api/listing-discovery";
+import { matchEbayListings, parseMatchCommand, type Scan, type EbayOffer, type Stock } from "../domain/listing-matches";
+import { channelListingEventCodec } from "../../listing-composition/domain/codecs";
+import { evolveChannelListing, initialChannelListingAggregateState } from "../../listing-composition/domain/link";
+import { composeChannelListingPublication } from "../../listing-composition/domain/compose";
+import { listingInput, publishedLink } from "../../listing-composition/tests/test-support";
+
+const scope = { connectionId: "conn", bindingId: "seller", generation: 1, setupGeneration: 2, writable: true };
+const offer: EbayOffer = {
+  listingId: "123",
+  offerId: "900",
+  variation: "a".repeat(64),
+  title: "Dragonite",
+  quantity: 1,
+  priceUsd: "15.00",
+  product: "567",
+  condition: "LIKE_NEW",
+  certificate: null,
+  location: "store",
+  supported: true,
+};
+const item: Stock = {
+  listingId: "listing",
+  itemId: "item",
+  revision: "2:1:1:1",
+  title: "Dragonite",
+  subtitle: "Fossil",
+  quantity: 1,
+  priceUsd: "14.00",
+  product: "567",
+  condition: "LIKE_NEW",
+  certificate: null,
+  location: "store",
+  graded: false,
+};
+const second = { ...item, listingId: "listing-2", itemId: "item-2", priceUsd: "16.00" };
+const other = { ...offer, offerId: "901", variation: "b".repeat(64) };
+const scan = (offers: EbayOffer[], stock: Stock[], previous: Scan | null = null, target = scope) =>
+  matchEbayListings(target, offers, stock, previous, { intent: "scan" });
+const match = (offers: EbayOffer[], stock: Stock[], choices?: string[]) => {
+  const initial = scan(offers, stock);
+  return choices
+    ? matchEbayListings(scope, offers, stock, initial.scan, {
+        intent: "review",
+        proof: initial.screen.proof,
+        choices,
+        confirmUnknown: true,
+      })
+    : initial;
+};
+const manage = (prior: Scan, offers = [offer], stock = [item]) =>
+  matchEbayListings(scope, offers, stock, prior, { intent: "manage", proof: prior.proof, choices: [] });
+
+describe("existing eBay listing matches", () => {
+  it("reserves a unique match without a publication identity until the seller accepts an exact preview", () => {
+    const first = match([offer], [item]);
+    expect(first.approved).toEqual([]);
+    expect(first.scan.assigned).toMatchObject([
+      { managed: false, inventoryItemId: "item", externalListingId: "123", externalOfferId: "900" },
+    ]);
+    expect(first.screen).toMatchObject({ linked: 1, pending: 1, priceChanges: 1, quantityChanges: 0 });
+    expect(match([offer], [{ ...item, publishQuantity: 0, priceUsd: "15.0" }]).screen).toMatchObject({
+      priceChanges: 0,
+      quantityChanges: 1,
+    });
+    expect(() => manage(first.scan, [offer], [{ ...item, priceUsd: "9.00" }])).toThrow("generation-conflict");
+    const confirmed = manage(first.scan);
+    expect(confirmed.approved).toHaveLength(1);
+    const data = confirmed.approved[0]!;
+    const event = channelListingEventCodec.decode(
+      channelListingEventCodec.encode({ type: "channels.channel-listing.existing-managed", data }),
+    );
+    const state = evolveChannelListing(initialChannelListingAggregateState, event);
+    expect(state).toMatchObject({
+      externalListingId: "123",
+      externalOfferId: "900",
+      lastPushedQuantity: null,
+      lastDesiredIntent: null,
+    });
+    const input = listingInput();
+    expect(
+      composeChannelListingPublication({
+        ...input,
+        connection: { ...input.connection, providerKey: "ebay", publicationScopeState: { kind: "current" } },
+        link: { kind: "existing", state },
+      }),
+    ).toMatchObject({ kind: "publishable", intent: "update" });
+    expect(scan([offer], [item], confirmed.scan).approved).toEqual([]);
+    const disappeared = scan([], [item], confirmed.scan);
+    expect(disappeared.scan).toMatchObject({ assigned: [], heldItems: [] });
+    expect(disappeared.ended).toHaveLength(1);
+    expect(evolveChannelListing(state, { type: "channels.channel-listing.existing-ended", data })).toMatchObject({
+      externalListingId: null,
+      externalOfferId: null,
+    });
+  });
+  it("keeps a managed offer current after another sale changes stock from two to one", () => {
+    const pair = [{ ...offer, quantity: 2 }],
+      stock = [{ ...item, quantity: 2 }];
+    const approved = manage(match(pair, stock).scan, pair, stock);
+    const next = scan(pair, [item], approved.scan);
+    expect(next.screen).toMatchObject({ linked: 1, pending: 0, held: false, rows: [{ status: "managed" }] });
+    expect(next.scan.assigned).toEqual(approved.scan.assigned);
+  });
+  it("refuses an older tab's approval even when a second tab already scanned the new price", () => {
+    const first = match([offer], [item]);
+    const changed = [{ ...offer, priceUsd: "19.00" }];
+    const latest = scan(changed, [item], first.scan);
+    expect(() =>
+      matchEbayListings(scope, changed, [item], latest.scan, {
+        intent: "manage",
+        choices: [],
+        proof: first.screen.proof,
+      }),
+    ).toThrow("generation-conflict");
+  });
+  it("retains the original physical choice across reconnect but never carries over management", () => {
+    const first = match([offer], [item, second]);
+    const linked = match([offer], [item, second], [first.screen.rows[0]!.choices[1]!.key]);
+    const managed = manage(linked.scan, [offer], [item, second]);
+    const reconnected = scan([offer], [item, second], managed.scan, { ...scope, connectionId: "new" });
+    expect(reconnected.scan.assigned).toMatchObject([
+      { connectionId: "new", inventoryItemId: "item-2", managed: false },
+    ]);
+    expect(reconnected.screen).toMatchObject({ linked: 1, pending: 1, needsReview: 0 });
+    expect(reconnected.approved).toEqual([]);
+    expect(
+      scan([offer], [item, second], managed.scan, { ...scope, bindingId: "someone else" }).screen.needsReview,
+    ).toBe(1);
+  });
+  it("honors Leave unmatched on rescan and requests the seller's bulk decision for unknown SKUs", async () => {
+    const untouched = match([offer], [item, second], []);
+    expect(untouched.scan.heldItems).toEqual(["item", "item-2"]);
+    const left = match([offer], [item, second], [untouched.screen.rows[0]!.leaveKey!]);
+    expect(left.scan).toMatchObject({ assigned: [], heldItems: [], heldProducts: [] });
+    expect(scan([offer], [item, second], left.scan).screen.needsReview).toBe(0);
+    const reconnect = { ...scope, connectionId: "new", setupGeneration: 1 };
+    expect(scan([offer], [item, second], left.scan, reconnect).screen.needsReview).toBe(0);
+    const unknown = { ...offer, product: null };
+    const check = match([unknown], [item]);
+    expect(check.scan.unidentified).toBe(true);
+    expect(
+      matchEbayListings(scope, [unknown], [item], check.scan, {
+        intent: "review",
+        proof: check.scan.proof,
+        choices: [],
+        confirmUnknown: false,
+      }).scan.unidentified,
+    ).toBe(true);
+    const resolved = match([unknown], [item], []);
+    expect(resolved.scan.unidentified).toBe(false);
+    expect(scan([unknown], [item], resolved.scan).scan.unidentified).toBe(false);
+    expect(scan([unknown], [item], resolved.scan, reconnect).scan.unidentified).toBe(false);
+    expect(scan([unknown], [item], resolved.scan, { ...reconnect, bindingId: "other" }).scan.unidentified).toBe(true);
+    const [sku] = await discover({ ...items, inventoryItems: [{ ...inventory, product: {} }] }, offers);
+    expect(match([sku!], [{ ...item, itemId: inventory.sku }]).screen.linked).toBe(1);
+  });
+
+  it("shows a read-only preview, and makes no guess when a printing, condition, location, certificate or count differs", () => {
+    for (const mismatch of [
+      { product: "568" },
+      { condition: "NEW" },
+      { location: "other" },
+      { quantity: 2 },
+      { graded: true },
+      { certificate: "1234" },
+    ]) {
+      expect(match([offer], [{ ...item, ...mismatch }])).toMatchObject({
+        approved: [],
+        screen: { untouched: 1, rows: [{ status: "unmatched" }] },
+      });
+    }
+    expect(match([{ ...offer, supported: false }], [item]).screen.rows[0]?.status).toBe("unsupported");
+    expect(scan([offer], [item], null, { ...scope, writable: false })).toMatchObject({
+      approved: [],
+      screen: { needsAccess: true, untouched: 1 },
+    });
+    expect(match([offer], []).screen.rows[0]?.status).toBe("unmatched");
+  });
+
+  it("keeps variations distinct and asks once for competing inventory, in either direction", () => {
+    const two = match([offer, { ...other, product: "998" }], [item, { ...second, product: "998" }]);
+    expect(two.screen.linked).toBe(2);
+    expect(two.scan.assigned.map((link) => link.externalOfferId)).toEqual(["900", "901"]);
+    const review = match([offer, other], [item, second]);
+    expect(review.screen.needsReview).toBe(2);
+    expect(review.scan.assigned).toHaveLength(0);
+    const keys = review.screen.rows.map((row, i) => row.choices[i]!.key);
+    const saved = match([offer, other], [item, second], keys);
+    expect(saved.screen.linked).toBe(2);
+    expect(scan([offer, other], [item, second], saved.scan).approved).toEqual([]);
+    expect(() =>
+      match(
+        [offer, other],
+        [item, second],
+        review.screen.rows.map((row) => row.choices[0]!.key),
+      ),
+    ).toThrow("invalid-selection");
+    expect(() =>
+      match(
+        [offer, other],
+        [item, second],
+        review.screen.rows[0]!.choices.map((choice) => choice.key),
+      ),
+    ).toThrow("invalid-selection");
+    const one = match([offer, other], [item]);
+    expect(one.screen.needsReview).toBe(2);
+    expect(match([offer, other], [item], [one.screen.rows[1]!.choices[0]!.key]).screen).toMatchObject({
+      linked: 1,
+      needsReview: 1,
+    });
+    const partial = match([offer, other], [item, second], [keys[0]!]);
+    expect(partial.screen.needsReview).toBe(1);
+    expect(partial.scan.heldItems).toContain("item-2");
+    expect(partial.scan.dismissed).toEqual([]);
+  });
+
+  it("refuses replay under another binding, grant, setup, revision or offer and rejects hand-written authorities", () => {
+    const key = match([offer], [item, second]).screen.rows[0]!.choices[0]!.key;
+    for (const changed of [
+      { bindingId: "other" },
+      { connectionId: "other" },
+      { generation: 2 },
+      { setupGeneration: 3 },
+    ]) {
+      const initial = match([offer], [item, second]);
+      expect(() =>
+        matchEbayListings({ ...scope, ...changed }, [offer], [item, second], initial.scan, {
+          intent: "review",
+          proof: initial.scan.proof,
+          choices: [key],
+        }),
+      ).toThrow("generation-conflict");
+    }
+    expect(() => match([offer], [{ ...item, revision: "3" }, second], [key])).toThrow("generation-conflict");
+    expect(() => match([other], [item, second], [key])).toThrow("generation-conflict");
+    for (const body of [null, [], { choices: [key, key] }, { choices: ["listing"] }, { choices: [], offerId: "123" }])
+      expect(() => parseMatchCommand(body)).toThrow("invalid-selection");
+    expect(parseMatchCommand({ intent: "review", proof: key, choices: [key] })).toMatchObject({ choices: [key] });
+  });
+
+  it("never chooses between two listings for the same certificate or repeated variation", () => {
+    const slab = { ...item, certificate: "123456", graded: true };
+    const graded = { ...offer, certificate: slab.certificate };
+    expect(match([graded], [slab]).screen.linked).toBe(1);
+    for (const repeated of [
+      [graded, { ...graded, listingId: "456", offerId: "901", supported: false }],
+      [offer, { ...offer, offerId: "901" }],
+    ]) {
+      expect(match(repeated, [item, slab])).toMatchObject({
+        approved: [],
+        screen: { rows: [{ status: "duplicate" }, { status: "duplicate" }] },
+      });
+    }
+  });
+
+  it("scopes unresolved matches to the competing items and releases stock once matched", () => {
+    const review = match([offer], [item, second]);
+    expect(review.scan).toMatchObject({
+      connectionId: scope.connectionId,
+      heldItems: ["item", "item-2"],
+      assigned: [],
+    });
+    expect(match([offer], [item, second], [review.screen.rows[0]!.choices[1]!.key]).scan).toMatchObject({
+      heldItems: [],
+      heldProducts: [],
+      assigned: [{ inventoryItemId: "item-2", listingId: "listing-2", managed: false }],
+    });
+    expect(match([offer], []).scan.heldProducts).toEqual(["567"]);
+    expect(match([], [item]).scan).toMatchObject({ heldItems: [], heldProducts: [], assigned: [] });
+  });
+  it("blocks only outstanding scans and competing matches, without delisting linked stock", () => {
+    const input = listingInput();
+    const connection = { ...input.connection, providerKey: "ebay", publicationScopeState: { kind: "stale" as const } };
+    for (const link of [
+      input.link,
+      { kind: "existing", state: publishedLink({ externalOfferId: null }) } as const,
+      { kind: "existing", state: publishedLink() } as const,
+    ])
+      expect(composeChannelListingPublication({ ...input, connection, link })).toEqual({
+        kind: "blocked",
+        reasons: ["provider-scope-not-current"],
+      });
+    expect(
+      composeChannelListingPublication({
+        ...input,
+        connection: { ...connection, publicationScopeState: { kind: "current" } },
+        link: { kind: "none" },
+      }),
+    ).toMatchObject({ kind: "publishable", intent: "publish" });
+    expect(
+      composeChannelListingPublication({
+        ...input,
+        connection: { ...connection, publicationScopeState: { kind: "current" } },
+        link: { kind: "existing", state: publishedLink() },
+      }),
+    ).toMatchObject({ kind: "publishable", intent: "update" });
+    expect(
+      composeChannelListingPublication({
+        ...input,
+        connection: { ...connection, connectionId: "elsewhere", publicationScopeState: { kind: "not-applicable" } },
+      }),
+    ).toMatchObject({ kind: "publishable", intent: "publish" });
+    expect(composeChannelListingPublication(input)).toMatchObject({ kind: "publishable", intent: "publish" });
+  });
+});
+
+const inventory = { sku: "a /+#", product: { epid: "567", title: "Dragonite" }, condition: "LIKE_NEW" };
+const published = {
+  sku: inventory.sku,
+  offerId: "900",
+  listing: { listingId: "123", listingStatus: "ACTIVE" },
+  status: "PUBLISHED",
+  availableQuantity: 1,
+  pricingSummary: { price: { currency: "USD", value: "15.00" } },
+  format: "FIXED_PRICE",
+  marketplaceId: "EBAY_US",
+  merchantLocationKey: "store",
+};
+const discover = (first: unknown, second: unknown) =>
+  discoverEbayOffers(
+    async (url) => (url.includes("inventory_item") ? first : second),
+    "fake",
+    AbortSignal.timeout(2000),
+  );
+const items = { total: 1, inventoryItems: [inventory] },
+  offers = { total: 1, offers: [published] };
+
+describe("Sandbox inventory and offer observations", () => {
+  it("uses fixed-origin read addresses, encodes seller SKUs, and never returns a token or raw SKU", async () => {
+    const read = vi.fn(async (url: string) => (url.includes("inventory_item") ? items : offers));
+    const result = await discoverEbayOffers(read, "synthetic-token", AbortSignal.timeout(1000));
+    expect(read.mock.calls.map((call) => call[0])).toEqual([
+      "https://api.sandbox.ebay.com/sell/inventory/v1/inventory_item?limit=100&offset=0",
+      "https://api.sandbox.ebay.com/sell/inventory/v1/offer?sku=a+%2F%2B%23&limit=100&offset=0",
+    ]);
+    expect(result).toEqual([{ ...offer, variation: expect.stringMatching(/^[a-f0-9]{64}$/u) }]);
+    expect(JSON.stringify(result)).not.toContain(inventory.sku);
+    expect(JSON.stringify(result)).not.toContain("synthetic-token");
+  });
+  it("pages beyond 100 seller SKUs with fixed-origin offsets, without following next URLs", async () => {
+    const read = vi.fn(async (url: string) => {
+      if (url.includes("inventory_item")) {
+        const offset = Number(new URL(url).searchParams.get("offset"));
+        return {
+          offset,
+          total: 101,
+          next: offset ? undefined : "https://invalid.example/",
+          inventoryItems: Array.from({ length: offset ? 1 : 100 }, (_, index) => ({ sku: String(offset + index) })),
+        };
+      }
+      return { total: 0 };
+    });
+    expect(await discoverEbayOffers(read, "fake", AbortSignal.timeout(3000))).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(103);
+    expect(read.mock.calls[1]![0]).toMatch(/inventory_item\?limit=100&offset=100$/);
+    expect(read.mock.calls.every(([url]) => url.startsWith("https://api.sandbox.ebay.com/"))).toBe(true);
+  });
+  it("refuses incomplete or mixed pages and does not follow provider links", async () => {
+    for (const [first, second] of [
+      [{ ...items, total: 2 }, offers],
+      [items, { ...offers, next: "https://example.invalid/" }],
+      [{ total: 2, inventoryItems: [inventory, inventory] }, offers],
+      [items, { total: 2, offers: [published, published] }],
+      [items, { total: 1, offers: [{ ...published, sku: "foreign" }] }],
+      [items, { ...offers, size: 0 }],
+      [items, {}],
+    ])
+      await expect(discover(first, second)).rejects.toThrow("incomplete");
+    expect(await discover({ total: 0 }, {})).toEqual([]);
+  });
+  it("retains unsupported formats for display and refuses incomplete or multi-copy slabs", async () => {
+    for (const change of [
+      { format: "AUCTION" },
+      { marketplaceId: "EBAY_CA" },
+      { listing: { ...published.listing, listingOnHold: true } },
+      { lotSize: 2 },
+    ])
+      expect((await discover(items, { total: 1, offers: [{ ...published, ...change }] }))[0]?.supported).toBe(false);
+    const graded = {
+      ...inventory,
+      conditionDescriptors: [
+        { name: "27501", values: ["275010"] },
+        { name: "27502", values: ["275020"] },
+        { name: "27503", additionalInfo: "#001234" },
+      ],
+    };
+    expect((await discover({ ...items, inventoryItems: [graded] }, offers))[0]).toMatchObject({
+      certificate: "001234",
+      supported: true,
+    });
+    expect(
+      (
+        await discover(
+          { ...items, inventoryItems: [graded] },
+          { total: 1, offers: [{ ...published, availableQuantity: 2 }] },
+        )
+      )[0]?.supported,
+    ).toBe(false);
+    expect(
+      (
+        await discover(
+          { ...items, inventoryItems: [{ ...graded, conditionDescriptors: graded.conditionDescriptors.slice(0, 2) }] },
+          offers,
+        )
+      )[0]?.supported,
+    ).toBe(false);
+  });
+});
