@@ -193,19 +193,21 @@ async function seller(width, theme, js) {
   const first = page.locator('input[value="lst_active"]');
   // A live patch can replace the row between finding the input and reading its box.
   await expect(first).toBeInViewport({ ratio: 1 });
-  const firstBox = await first.evaluate((input) => input.getBoundingClientRect().toJSON());
-  assert(firstBox.height > 0 && firstBox.width > 0, "the first checkbox is rendered");
-  const bottom =
-    width < 768 ? await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox() : null;
-  console.log(
-    "First listing checkbox:",
-    width,
-    theme,
-    firstBox.y,
-    "available height:",
-    bottom?.y ?? page.viewportSize().height,
-  );
-  assert(firstBox.y >= 0 && firstBox.y + firstBox.height <= (bottom?.y ?? page.viewportSize().height));
+  const dockTop =
+    width < 768
+      ? (await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox()).y
+      : page.viewportSize().height;
+  await expect
+    .poll(
+      () =>
+        first.evaluateAll((inputs, limit) => {
+          if (inputs.length !== 1) return false;
+          const box = inputs[0].getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= limit;
+        }, dockTop),
+      { message: "one visible first checkbox above the bottom bar" },
+    )
+    .toBe(true);
   if (width < 600) {
     const clippedOptions = await page.locator("[data-listings-search] select").evaluate((select) => {
       const style = getComputedStyle(select);

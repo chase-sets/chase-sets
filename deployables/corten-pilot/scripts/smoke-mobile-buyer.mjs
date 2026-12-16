@@ -715,7 +715,8 @@ async function reviewMatches(js, theme) {
   await visit(page, "/search/cart?q=refused");
   await submit.click();
   await expect(sheet.getByRole("alert")).toContainText("Buy Cart is closed for changes.");
-  await expect(sheet.getByText("Ready to add")).toBeVisible();
+  await expect(sheet.getByRole("heading", { name: "Ready to add", exact: true })).toBeVisible();
+  await expect(sheet.getByText("Ready to add: 2. Products needing options: 1.", { exact: true })).toBeVisible();
   await expect(sheet.getByText("Card 3", { exact: true })).toBeVisible();
   await expect(submit).toBeEnabled();
   await visit(page, "/search/cart?q=lost");
