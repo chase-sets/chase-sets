@@ -388,7 +388,7 @@ const feedRowWriter = {
     "examples/feed_row_projection_runner_parity.rs": "22f0e0893737461d49596ed9464272d8bcf05a8a1191d539d656b9a92573fb0d",
     "src/envelope.rs": "53b80a5bd20940f4cbbccb4108c2d73c4f8fc66486e9dcf624bf8125262200da",
     "src/lib.rs": "5fb2bf43df3a9f3974a428dca09bb4064f2d2477c97c3b7a1fc7fcbd4a2fb5bc",
-    "src/postgres.rs": "9c6a04cedc2e77a726734ad8c1ee69d2378e72fe47ccf30c05c0dd8a10309a9e",
+    "src/postgres.rs": "a319443154bb3bfab8b2f8527d618ae0801e64a26f01af96927c1b185b46207d",
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },
 };
@@ -469,16 +469,44 @@ const affectedLineWriter = {
   manifest: "94b8bf9107591434868d41d33df516ada434c73ba56a15e6af532f9e2ff97abf",
   statements: {},
   consumers: {
-    "examples/affected_line_amount_runner_parity.rs": "6aec2f94eee131d7f3d62b8a18cb5be607ae80e0a06091036e400493143dd3f2",
+    "examples/affected_line_amount_runner_parity.rs":
+      "6aec2f94eee131d7f3d62b8a18cb5be607ae80e0a06091036e400493143dd3f2",
     "src/lib.rs": "5b75077338abfdf75a680a65cfd5330b33382d280ca105a36e818a6b744856c1",
     "src/postgres.rs": "16ce19c35dceef7c3837eee5323917f193394cff9f1d67aee15c89cd73a10e84",
     "src/tests.rs": "465bba803580b4ad383a552f75dbc247ec9953232d3dd105b78f73ea9dc02a84",
   },
 };
+// Binds the Discovery market group's six subscriptions to the shared group
+// runner; its listings refresh feed rows through the bound feed row writer.
+const marketWriter = {
+  dir: "bounded-contexts/discovery/support/market-support/market-projection-runner",
+  manifest: "64f0100f700a07bc456ae0880373e519d724f08416dea7eb48f5cb055a7cf12c",
+  statements: {
+    "src/postgres/marketplace/sql.rs": "0320a3132766bc4bed3af9b7e9f0a91a4fc9302f6c7710146707699a7d8fb76d",
+    "../../runtime-support/slug-backend/Cargo.toml": "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
+    "../../runtime-support/slug-backend/src/lib.rs": "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
+  },
+  consumers: {
+    "examples/market_projection_runner_parity.rs": "ae78162fba3e59519edbf9ffa5b05df26579393e9b0916828c4515a6b46f036d",
+    "src/lib.rs": "3c667dc40bc8b1ca59cb66558057dfa112de0a9b5d622b50fc5fb3a5ccd994c7",
+    "src/measures.rs": "a5d715901d11b987e68ed739696685bdb8b75732d41bdebab1d2b093ce9a5b74",
+    "src/scoring.rs": "3d6a5c03e7ebd6868dd786a3810418e5f42418e97325e5c631e2caa6d6f6e584",
+    "src/tests.rs": "2b52308fce9ea349a5db845730517550a95dbb637d406b72748c528773d1bcb0",
+    "src/postgres.rs": "3e49f606340f0dd48048a15bcd3fd49b763c6651c5bdd393675a0a47406de159",
+    "src/postgres/bind.rs": "77eb10f14fb8002398fbd1583e10230097f992ab8811113f88ce5cfba44285a4",
+    "src/postgres/catalog.rs": "3d863ad18a3647358b8061535a425963eb85c0cb5f5e9d9020586a806d00b16c",
+    "src/postgres/checkout.rs": "0b81546c9091d65e3dcecf9643eaafec589a0c4f1192993e0a8378d49a415826",
+    "src/postgres/identity.rs": "6857cd17d0b787bad794186f0111904ab8507cc747c04d940e54660dfb25822f",
+    "src/postgres/inventory.rs": "84551c20fe60e54bd5992130b9dabb6172be864e6df5063a795c4014cd6a30fb",
+    "src/postgres/market.rs": "127ab1a53fea623af400ed10d8e2a56e14828909ce3d82bfc5c4411679013d4b",
+    "src/postgres/marketplace.rs": "8164b36af0559f8a35fa215299a2025c9794d2fe635872b166975df7c02ffd94",
+    "src/postgres/ordering.rs": "4aa0c5e7d3c1fc927b45fb7c18a53db346b997312f2a2f9d96bc1185f02f29be",
+  },
+};
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_item_detail_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_support_affected_line_amount_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_item_detail_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
 const cargoDriver =
-  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-item-detail-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
+  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-item-detail-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
 function rustDigest(file) {
   return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
@@ -534,6 +562,20 @@ function markRustBindings(files) {
       writers.push(pickerWriter);
     if (boundWriter(feedRowWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(feedRowWriter);
+    // The market writer calls the feed row writer, so it binds only when that one is bound.
+    if (
+      writers.includes(feedRowWriter) &&
+      boundWriter(
+        marketWriter,
+        [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
+        [/^chase-sets-discovery-feed-row-runner = \{ path = "([^"]+)"/mu, feedRowWriter.dir],
+        [
+          /^chase-sets-discovery-projection-slugs = \{ path = "([^"]+)"/mu,
+          path.posix.join(marketWriter.dir, "../../runtime-support/slug-backend"),
+        ],
+      )
+    )
+      writers.push(marketWriter);
     if (boundWriter(policyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(policyWriter);
     if (boundWriter(standingWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
