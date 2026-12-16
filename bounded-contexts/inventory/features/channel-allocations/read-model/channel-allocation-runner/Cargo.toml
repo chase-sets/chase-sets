@@ -1,0 +1,15 @@
+[package]
+name = "chase-sets-inventory-channel-allocation-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio-postgres", "dep:bytes"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-inventory-channel-allocation-projection = { path = "../channel-allocation-projection" }
+serde_json = "1"
+bytes = { version = "1", optional = true }
+tokio-postgres = { version = "0.7", optional = true }

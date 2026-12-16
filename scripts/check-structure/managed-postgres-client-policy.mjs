@@ -338,6 +338,18 @@ const searchWriter = {
     "src/postgres/statements.rs": "bf4cf4d9d8f85d4a129203bdf6c22a230b44541dd19621473548dff351be0b19",
   },
 };
+const allocationWriter = {
+  dir: "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
+  manifest: "f7864277dacd825693f6c844312046f74a0c65121e328cc46e06780a8175b001",
+  statements: {
+    "../channel-allocation-projection/Cargo.toml": "93eb96a42463396153155183fbc833559f5b92a099084b4ffe27fbd8974bd698",
+    "../channel-allocation-projection/src/lib.rs": "16f5d37087be166b298ee08ecd9e4cdb3f1c2259623cc4551ae4a7f9ab45c486",
+  },
+  consumers: {
+    "src/lib.rs": "a318bcf6d13de13a9d872c4e035ce194118445f81b1b771eb940f30d61b5796b",
+    "src/postgres.rs": "63b61fa2db06e8b5ec84b041e3f70832fdc99f7fd7289ea5b1ddce1bfcc5a250",
+  },
+};
 const rustDriver =
   /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
 const cargoDriver =
@@ -391,6 +403,8 @@ function markRustBindings(files) {
       projectionRunner.dir,
     ]);
     if (searchBound) writers.push(searchWriter);
+    if (boundWriter(allocationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(allocationWriter);
     // The host runs both writers, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&
