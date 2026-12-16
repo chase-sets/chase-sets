@@ -6,7 +6,11 @@ import { describe, expect, it } from "vitest";
 import { publicPolicyRegistry, type PublicPolicyRegistryEntry } from "../domain/policy-registry";
 import { renderPublicPolicyPublicationContracts } from "./compile-policy-publications.mjs";
 import { computePrivacyCitedSourceDigest } from "./privacy-product-truth-inventory.mjs";
-import { privacyPilotEvidencedFacts, privacyProductTruthBindings } from "../domain/privacy-policy-product-truth";
+import {
+  colorModeWriters,
+  privacyPilotEvidencedFacts,
+  privacyProductTruthBindings,
+} from "../domain/privacy-policy-product-truth";
 import { planPrivacyEvidenceRepin } from "./repin-privacy-evidence";
 
 const integrationsDirectory = dirname(fileURLToPath(import.meta.url));
@@ -188,7 +192,7 @@ function withPublishedSellerArtifact(
 
 describe("pilot privacy evidence repair", () => {
   const app = "deployables/corten-pilot/marketplace/src/app.rs";
-  const evidence = privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence);
+  const evidence = [...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters];
   const truth = readFileSync(resolve(integrationsDirectory, "../domain/privacy-policy-product-truth.ts"), "utf8");
   const control = readFileSync(resolve(integrationsDirectory, "../domain/privacy-policy.test.ts"), "utf8");
   const read = (path: string) => readFileSync(resolve(repoRoot, path), "utf8");
@@ -202,14 +206,56 @@ describe("pilot privacy evidence repair", () => {
         .split("-")
         .map((n) => Number(n) + 6)
         .join("-");
-    expect(plan.truth).toBe(truth.replace(/app\.rs:(\d+(?:-\d+)?)(?=`)/g, (_, lines) => "app.rs:" + shifted(lines)));
+    // Only the marketplace's app.rs moved; the admin's app.rs evidence stays put.
+    expect(plan.truth).toBe(
+      truth.replace(
+        /(\$\{pilotMarketplace\}\/app\.rs:)(\d+(?:-\d+)?)(?=`)/g,
+        (_, prefix, lines) => prefix + shifted(lines),
+      ),
+    );
     expect(plan.control).toBe(control.replace(/app\\\.rs:(\d+)/, (_, line) => "app\\.rs:" + shifted(line)));
     expect(plan.control).not.toBe(control);
     expect(plan.changes).toHaveLength(new Set(evidence.filter(({ ref }) => ref.startsWith(app))).size + 1);
   });
 
+  it("moves the Corten admin's evidence under its own template", () => {
+    const site = "deployables/corten-pilot/admin/src/site.rs";
+    const plan = planPrivacyEvidenceRepin(evidence, truth, control, (path) =>
+      path === site ? "\n\n" + read(path) : read(path),
+    );
+    const moved = evidence.filter(({ ref }) => ref.startsWith(site + ":"));
+    expect(moved.length).toBeGreaterThan(0);
+    expect(plan.changes).toHaveLength(moved.length);
+    expect(plan.truth).toBe(
+      truth.replace(
+        /(\$\{pilotAdmin\}\/site\.rs:)(\d+)(?:-(\d+))?(?=`)/g,
+        (_, prefix, first, last) =>
+          prefix +
+          [first, last]
+            .filter(Boolean)
+            .map((n) => Number(n) + 2)
+            .join("-"),
+      ),
+    );
+    expect(plan.control).toBe(control);
+  });
+
   it("leaves current sources untouched", () => {
     expect(planPrivacyEvidenceRepin(evidence, truth, control, read)).toEqual({ truth, control, changes: [] });
+  });
+
+  it("repins the Corten cookie writers without moving the derived Identity references", () => {
+    const sources = new Set(colorModeWriters.map(({ ref }) => ref.split(":")[0]));
+    const plan = planPrivacyEvidenceRepin(evidence, truth, control, (path) =>
+      sources.has(path) ? "\n" + read(path) : read(path),
+    );
+    expect(plan.changes).toHaveLength(colorModeWriters.length);
+    for (const { ref } of colorModeWriters) {
+      const [file, line] = ref.split(":");
+      expect(plan.truth).toContain(file + ":" + (Number(line) + 1));
+    }
+    expect(plan.truth).toContain("bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:64");
+    expect(plan.control).toBe(control);
   });
 
   it("reports every missing and ambiguous token, including two occurrences on the same line", () => {

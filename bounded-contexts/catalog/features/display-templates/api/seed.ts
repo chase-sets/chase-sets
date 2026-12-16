@@ -12,6 +12,8 @@ import {
   type DisplayTemplateState,
 } from "../domain/domain";
 
+// Pokemon card rarity is optional display copy: some sources (TCGdex ja) publish no rarity, and
+// display identity never guesses one. Set, number, name and variant still identify the printing.
 const displayTemplateSeedDefinitions = [
   {
     displayTemplateId: catalogSeedIds.displayTemplates.pokemonSingleCardDefault,
@@ -20,7 +22,7 @@ const displayTemplateSeedDefinitions = [
     target: { kind: "blueprint" as const, id: catalogSeedIds.blueprints.pokemonCardSingle },
     priority: 10,
     titleTemplate: "{field.card-name} {field.card-number}[/{reference.expansion.attributes.printed-card-count}]",
-    subtitleTemplate: "{reference.expansion.name} [{field.card-variant} ]{field.rarity}",
+    subtitleTemplate: "{reference.expansion.name} [{field.card-variant} ][{field.rarity}]",
   },
   {
     displayTemplateId: catalogSeedIds.displayTemplates.pokemonPromoCard,
@@ -32,7 +34,7 @@ const displayTemplateSeedDefinitions = [
     },
     priority: 100,
     titleTemplate: "{field.card-name} {field.card-number}",
-    subtitleTemplate: "{reference.expansion.name} [{field.card-variant} ]{field.rarity}",
+    subtitleTemplate: "{reference.expansion.name} [{field.card-variant} ][{field.rarity}]",
   },
   {
     displayTemplateId: catalogSeedIds.displayTemplates.pokemonSealedProduct,

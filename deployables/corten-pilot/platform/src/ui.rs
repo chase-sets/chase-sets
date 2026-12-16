@@ -9,6 +9,7 @@ use corten::Component;
 
 pub mod accordion;
 pub mod alert;
+pub mod appearance;
 pub mod avatar;
 pub mod badge;
 pub mod breadcrumb;
@@ -24,6 +25,7 @@ pub mod icon;
 pub mod input;
 pub mod input_group;
 pub mod meter;
+pub mod motion;
 pub mod nav_bar;
 pub mod pagination;
 pub mod popover;
@@ -66,6 +68,8 @@ pub const COMPONENTS: &[Component] = &[
     input::Input,
     input_group::InputGroup,
     meter::Meter,
+    motion::Motion,
+    motion::gesture::COMPONENT,
     nav_bar::NavBar,
     pagination::Pagination,
     popover::Popover,

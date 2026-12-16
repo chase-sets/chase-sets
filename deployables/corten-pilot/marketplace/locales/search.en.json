@@ -34,7 +34,7 @@
   "page.bulk.need.options": "Need options",
   "page.bulk.over.limit.description": "Refine this search to {limit} or fewer matching products before adding them to your buy cart.",
   "page.bulk.over.limit.title": "Too many matches",
-  "page.bulk.preview.description": "{eligible} ready, {skipped} need product options.",
+  "page.bulk.preview.description": "Ready to add: {eligible}. Products needing options: {skipped}.",
   "page.bulk.preview.title": "Add matching products to Buy Cart",
   "page.bulk.ready": "Ready",
   "page.bulk.skipped.title": "Some products need options first",

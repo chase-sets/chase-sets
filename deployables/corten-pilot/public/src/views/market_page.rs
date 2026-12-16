@@ -10,7 +10,9 @@ use corten::{
 };
 use platform::{
     chart::{Chart, Point, TimeSeries},
+    ink_foil::{ActionRow, Density, FoilAction, FoilPanel},
     numeric_value::MoneyDisplay,
+    ui::button::ButtonVariant,
     ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
 };
 
@@ -22,7 +24,7 @@ use crate::{
 /// What the page draws: Pricing's page data, public-web's home and the item's page on
 /// marketplace (every Buy or sell link).
 pub struct Screen {
-    pub page: Page,
+    pub page: std::sync::Arc<Page>,
     pub home: String,
     pub item: String,
 }
@@ -143,68 +145,83 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                 </ol>
             </nav>
             <header class={Head}>
-                <h1 class={Title}>{&page.title}</h1>
-                if let Some(subtitle) = page.subtitle.as_deref().filter(|s| !s.is_empty()) {
-                    <p class={Subtitle}>{subtitle}</p>
-                }
+                <div class={Identity}>
+                    <h1 class={Title}>{&page.title}</h1>
+                    if let Some(subtitle) = page.subtitle.as_deref().filter(|s| !s.is_empty()) {
+                        <p class={Subtitle}>{subtitle}</p>
+                    }
+                </div>
+                <div class={(Offer, ActionRow {})}>
+                    <div class={Ask}>
+                        <LowestAsks t={t} asks={&asks} unpriced={page.unpriced_buyable_listing_count > 0} />
+                    </div>
+                    <a class={FoilAction { variant: ButtonVariant::Primary }} href={&screen.item}>
+                        {t.page_view_active_listings()}
+                    </a>
+                </div>
             </header>
-            for (index, group) in groups.iter().enumerate() {
-                <section class={Section} aria-labelledby={format!("{}-heading", group.summary_id)}>
-                    <h2 class={SectionTitle} id={format!("{}-heading", group.summary_id)}>{&group.history}</h2>
-                    match &group.chart {
-                        Chart::Plot(plot) => {
-                            <TimeSeries plot={plot} label={&label} summary={&group.summary} summary_id={&group.summary_id} />
+            for group in &groups {
+                <div class={Analytics}>
+                    <section
+                        class={(Section, FoilPanel { density: Density::Browse })}
+                        aria-labelledby={format!("{}-heading", group.summary_id)}
+                    >
+                        <h2 class={SectionTitle} id={format!("{}-heading", group.summary_id)}>{&group.history}</h2>
+                        match &group.chart {
+                            Chart::Plot(plot) => {
+                                <TimeSeries plot={plot} label={&label} summary={&group.summary} summary_id={&group.summary_id} />
+                            }
+                            Chart::Empty => { <Empty title={p.chart_empty_title()} text={p.chart_empty_description()} /> }
+                            Chart::Insufficient => {
+                                <Empty title={p.chart_insufficient_title()} text={p.chart_insufficient_description()} />
+                            }
                         }
-                        Chart::Empty => { <Empty title={p.chart_empty_title()} text={p.chart_empty_description()} /> }
-                        Chart::Insufficient => {
-                            <Empty title={p.chart_insufficient_title()} text={p.chart_insufficient_description()} />
+                    </section>
+                    <section
+                        class={(Section, FoilPanel { density: Density::Browse })}
+                        aria-labelledby={format!("{}-stats", group.summary_id)}
+                        data-currency={group.currency.as_deref()}
+                    >
+                        <h2 class={SectionTitle} id={format!("{}-stats", group.summary_id)}>{&group.stats}</h2>
+                        <dl class={(KitStats { surface: StatsSurface::Plain }, StatsGrid)}>
+                            <Stat
+                                label={t.page_last_sold()}
+                                value={&group.last_sold}
+                                note={group.last_sold_on.as_deref()}
+                                tone={StatTone::Neutral}
+                            />
+                            <Stat
+                                label={t.page_median_30_day()}
+                                value={&group.median30}
+                                note={group.trades30.as_str()}
+                                tone={StatTone::Neutral}
+                            />
+                            <Stat
+                                label={t.page_median_90_day()}
+                                value={&group.median90}
+                                note={group.trades90.as_str()}
+                                tone={StatTone::Neutral}
+                            />
+                            <Stat
+                                label={t.page_active_listings()}
+                                value={listings.to_string()}
+                                note={None::<&str>}
+                                tone={StatTone::Neutral}
+                            />
+                        </dl>
+                        if let Some(rate) = &group.sell_through {
+                            <p class={Badge}>{rate}</p>
                         }
-                    }
-                </section>
-                <section
-                    class={Section}
-                    aria-labelledby={format!("{}-stats", group.summary_id)}
-                    data-currency={group.currency.as_deref()}
-                >
-                    <h2 class={SectionTitle} id={format!("{}-stats", group.summary_id)}>{&group.stats}</h2>
-                    <dl class={(KitStats { surface: StatsSurface::Plain }, StatsGrid)}>
-                        <Stat
-                            label={t.page_last_sold()}
-                            value={&group.last_sold}
-                            note={group.last_sold_on.as_deref()}
-                            tone={StatTone::Neutral}
-                        />
-                        <Stat
-                            label={t.page_median_30_day()}
-                            value={&group.median30}
-                            note={group.trades30.as_str()}
-                            tone={StatTone::Neutral}
-                        />
-                        <Stat
-                            label={t.page_median_90_day()}
-                            value={&group.median90}
-                            note={group.trades90.as_str()}
-                            tone={StatTone::Neutral}
-                        />
-                        // The lowest asks are the market's, not a currency's: shown once.
-                        <Stat
-                            label={t.page_active_listings()}
-                            value={listings.to_string()}
-                            note={(index == 0).then(|| lowest_asks(t, &asks, page.unpriced_buyable_listing_count > 0))}
-                            tone={StatTone::Neutral}
-                        />
-                    </dl>
-                    if let Some(rate) = &group.sell_through {
-                        <p class={Badge}>{rate}</p>
-                    }
-                </section>
+                    </section>
+                </div>
             }
             <section class={Section} aria-labelledby="buy-or-sell">
                 <h2 class={SectionTitle} id="buy-or-sell">{t.page_buy_or_sell()}</h2>
-                <div class={Actions}>
-                    <a class={Primary} href={&screen.item}>{t.page_view_active_listings()}</a>
-                    <a class={Secondary} href={&screen.item}>{t.page_create_a_price_alert()}</a>
-                    <a class={Secondary} href={&screen.item}>{t.page_sell_yours()}</a>
+                <div class={(Actions, ActionRow {})}>
+                    <a class={FoilAction { variant: ButtonVariant::Outline }} href={&screen.item}>
+                        {t.page_create_a_price_alert()}
+                    </a>
+                    <a class={FoilAction { variant: ButtonVariant::Outline }} href={&screen.item}>{t.page_sell_yours()}</a>
                 </div>
             </section>
         </div>
@@ -233,12 +250,7 @@ fn Empty<'a>(title: &'a str, text: &'a str) -> impl Render {
     }
 }
 
-/// The market's lowest asks, the note under the first currency's active listings: one per
-/// currency as a list, or why there are none.
-fn lowest_asks<'a>(t: MarketMsg, asks: &'a [String], unpriced: bool) -> impl Render + 'a {
-    html! { <LowestAsks t={t} asks={asks} unpriced={unpriced} /> }
-}
-
+/// The market's lowest asks, once beside the action rather than repeated per chart.
 #[component(css = MarketPage)]
 fn LowestAsks<'a>(t: MarketMsg, asks: &'a [String], unpriced: bool) -> impl Render {
     html! {

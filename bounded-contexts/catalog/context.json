@@ -171,7 +171,6 @@
     ".",
     "./client",
     "./context",
-    "./routes/*",
     "./server",
     "./test-support",
     "./web"
@@ -949,7 +948,6 @@
         {
           "routeId": "blueprints",
           "routePath": "blueprints",
-          "fileExport": "./routes/admin/blueprints",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -957,7 +955,6 @@
         {
           "routeId": "blueprints-detail",
           "routePath": "blueprints/:id",
-          "fileExport": "./routes/admin/blueprints-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -965,7 +962,6 @@
         {
           "routeId": "catalog-items",
           "routePath": "catalog-items",
-          "fileExport": "./routes/admin/catalog-items",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -973,7 +969,6 @@
         {
           "routeId": "catalog-items-detail",
           "routePath": "catalog-items/:id",
-          "fileExport": "./routes/admin/catalog-items-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -981,7 +976,6 @@
         {
           "routeId": "categories",
           "routePath": "categories",
-          "fileExport": "./routes/admin/categories",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -989,7 +983,6 @@
         {
           "routeId": "categories-detail",
           "routePath": "categories/:id",
-          "fileExport": "./routes/admin/categories-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -997,7 +990,6 @@
         {
           "routeId": "components",
           "routePath": "components",
-          "fileExport": "./routes/admin/components",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1005,7 +997,6 @@
         {
           "routeId": "components-detail",
           "routePath": "components/:id",
-          "fileExport": "./routes/admin/components-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1013,7 +1004,6 @@
         {
           "routeId": "dimensions",
           "routePath": "dimensions",
-          "fileExport": "./routes/admin/dimensions",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1021,7 +1011,6 @@
         {
           "routeId": "dimensions-detail",
           "routePath": "dimensions/:id",
-          "fileExport": "./routes/admin/dimensions-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1029,7 +1018,6 @@
         {
           "routeId": "display-templates",
           "routePath": "display-templates",
-          "fileExport": "./routes/admin/display-templates",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1037,7 +1025,6 @@
         {
           "routeId": "display-templates-detail",
           "routePath": "display-templates/:id",
-          "fileExport": "./routes/admin/display-templates-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1045,7 +1032,6 @@
         {
           "routeId": "fields",
           "routePath": "fields",
-          "fileExport": "./routes/admin/fields",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1053,7 +1039,6 @@
         {
           "routeId": "fields-detail",
           "routePath": "fields/:id",
-          "fileExport": "./routes/admin/fields-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1061,7 +1046,6 @@
         {
           "routeId": "reference-types",
           "routePath": "reference-types",
-          "fileExport": "./routes/admin/reference-types",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1069,7 +1053,6 @@
         {
           "routeId": "reference-types-detail",
           "routePath": "reference-types/:id",
-          "fileExport": "./routes/admin/reference-types-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1077,7 +1060,6 @@
         {
           "routeId": "reference-records",
           "routePath": "reference-records",
-          "fileExport": "./routes/admin/reference-records",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1085,7 +1067,6 @@
         {
           "routeId": "reference-records-detail",
           "routePath": "reference-records/:id",
-          "fileExport": "./routes/admin/reference-records-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1093,7 +1074,6 @@
         {
           "routeId": "integrations",
           "routePath": "integrations",
-          "fileExport": "./routes/admin/integrations",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1101,7 +1081,6 @@
         {
           "routeId": "provider-detail",
           "routePath": "providers/:providerKey",
-          "fileExport": "./routes/admin/catalog-provider-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1109,7 +1088,6 @@
         {
           "routeId": "integrations-governance",
           "routePath": "integrations/governance",
-          "fileExport": "./routes/admin/integrations-governance",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1117,7 +1095,6 @@
         {
           "routeId": "integrations-settings",
           "routePath": "integrations/settings",
-          "fileExport": "./routes/admin/integrations-settings",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1125,7 +1102,6 @@
         {
           "routeId": "integrations-health",
           "routePath": "integrations/health",
-          "fileExport": "./routes/admin/integrations-health",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1133,7 +1109,6 @@
         {
           "routeId": "integrations-observation-evidence",
           "routePath": "integrations/observation-evidence/:id",
-          "fileExport": "./routes/admin/integrations-observation-evidence",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1141,7 +1116,6 @@
         {
           "routeId": "source-observations-detail",
           "routePath": "source-observations/:id",
-          "fileExport": "./routes/admin/source-observations-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1149,7 +1123,6 @@
         {
           "routeId": "scope-coverage",
           "routePath": "scope-coverage",
-          "fileExport": "./routes/admin/scope-coverage",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1157,7 +1130,6 @@
         {
           "routeId": "scope-coverage-detail",
           "routePath": "scope-coverage/:id",
-          "fileExport": "./routes/admin/scope-coverage-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1165,7 +1137,6 @@
         {
           "routeId": "scope-landing",
           "routePath": "scopes",
-          "fileExport": "./routes/admin/scope-landing",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1173,7 +1144,6 @@
         {
           "routeId": "scope-sync-batches",
           "routePath": "scopes/sync-batches",
-          "fileExport": "./routes/admin/scope-sync-batches",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1181,7 +1151,6 @@
         {
           "routeId": "scope-detail",
           "routePath": "scopes/:id",
-          "fileExport": "./routes/admin/scope-detail",
           "routeType": "route",
           "sourceContext": "catalog",
           "section": "catalog"
@@ -1611,18 +1580,9 @@
       "classification": "support",
       "purpose": "Provide reusable request parsing and context-local API client assets shared by catalog-owned features and composition seams.",
       "expectedConsumers": [
-        "blueprints",
-        "catalog-items",
-        "categories",
-        "components",
         "dimensions",
-        "display-templates",
-        "fields",
         "product-contents",
-        "provider-scope-mapping",
-        "reference-data",
-        "scope-sync-batches",
-        "source-observations"
+        "scope-sync-batches"
       ],
       "crossCuttingRuntimeComposition": true
     },
@@ -1936,8 +1896,7 @@
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/cancel",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/resume",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/units/:scopeRecordId/retry",
-        "api-client:bounded-contexts/catalog/features/scope-sync-batches/ui/client.ts:POST H4cc2b36d8742#1",
-        "route-action:bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.ts"
+        "api-client:bounded-contexts/catalog/features/scope-sync-batches/ui/client.ts:POST H4cc2b36d8742#1"
       ],
       "visibleDestination": {
         "routeId": "scope-sync-batches",
@@ -1953,9 +1912,7 @@
           "bounded-contexts/catalog/features/scope-sync-batches/api/count-capture-lifecycle.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/api/count-capture-lifecycle.db.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/api/worker.test.ts",
-          "bounded-contexts/catalog/features/scope-sync-batches/api/held-set-resolution.db.test.ts",
-          "bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.test.ts",
-          "bounded-contexts/catalog/features/scope-sync-batches/ui/scope-sync-batch-page.test.tsx"
+          "bounded-contexts/catalog/features/scope-sync-batches/api/held-set-resolution.db.test.ts"
         ]
       }
     },
@@ -2099,8 +2056,7 @@
       "proof": {
         "authoritativeResponse": "The issue-owned routes respond from the command handler's evolved aggregate state, the bulk lifecycle preview result, or the authoring job enqueue result. Tests prove stale projection detail reads are not consulted after a command snapshot and that lifecycle and bulk preview/confirm responses carry the committed or durable snapshot needed for the operator UI.",
         "tests": [
-          "bounded-contexts/catalog/tests/catalog-admin-model-mutation-consistency.test.ts",
-          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
+          "bounded-contexts/catalog/tests/catalog-admin-model-mutation-consistency.test.ts"
         ]
       }
     },
@@ -2145,8 +2101,7 @@
       "proof": {
         "authoritativeResponse": "Catalog Item command routes respond from the command handler's evolved aggregate state via commandSnapshotResponse. Bulk preview routes respond from the computed preview result, and bulk confirm routes respond from the authoring job enqueue snapshot. Tests prove stale item detail reads are not consulted after command snapshots and preview/confirm responses carry the snapshot needed for operator UI.",
         "tests": [
-          "bounded-contexts/catalog/tests/catalog-item-mutation-consistency.test.ts",
-          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
+          "bounded-contexts/catalog/tests/catalog-item-mutation-consistency.test.ts"
         ]
       }
     },
@@ -2169,8 +2124,7 @@
         "authoritativeResponse": "The Product Contents authoring snapshot binds matching lines to the terminal stream version; replace and remove require that expectedVersion and return the resolved fact plus committed version in the same request. The Catalog Item detail UI refreshes Product Contents rows after the guarded command response, while the projection catches up for forward and reverse lookup rows.",
         "tests": [
           "bounded-contexts/catalog/features/product-contents/api/route.test.ts",
-          "bounded-contexts/catalog/features/product-contents/api/runtime.test.ts",
-          "bounded-contexts/catalog/features/catalog-items/ui/catalog-item-detail-page.test.tsx"
+          "bounded-contexts/catalog/features/product-contents/api/runtime.test.ts"
         ]
       }
     },
@@ -2233,8 +2187,7 @@
           "bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.test.ts",
           "bounded-contexts/catalog/features/source-observations/api/route-modules/route-integration-jobs.test.ts",
           "bounded-contexts/catalog/features/source-observations/api/route-modules/route-provider-profile-admin.test.ts",
-          "bounded-contexts/catalog/features/source-observations/api/route-modules/route-review-controls.test.ts",
-          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
+          "bounded-contexts/catalog/features/source-observations/api/route-modules/route-review-controls.test.ts"
         ]
       }
     },
@@ -2289,29 +2242,7 @@
       "proof": {
         "fallback": "The client parses initial command-owned job/profile/review/preview snapshots, reconnects durable job streams with last-event-id, retries transient 429/503 stream overloads, and treats sync.required.snapshot as the authoritative durable job snapshot when a stream cannot replay all events. Non-stream workbench commands return the same scoped API snapshot directly.",
         "tests": [
-          "bounded-contexts/catalog/support/shell-support/api/client.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
-          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "catalog.integrations-route-action-command-snapshots",
-      "owner": "catalog",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/integrations-action.ts"
-      ],
-      "visibleDestination": {
-        "routeId": "integrations",
-        "description": "The admin integrations route action returns same-page command results for daily workbench actions and redirects queued Promote and Catalog sync jobs back to its own fixed path with the command-owned feedback context instead of depending on an immediate stale projection read."
-      },
-      "proof": {
-        "authoritativeResponse": "integrationsAction dispatches CatalogIntegrationsCommandResult snapshots from command handlers; promotion execution re-previews live context to suppress stale preview submissions, durable job commands return job ids/status, and actions clear stale preview/job context when a new command snapshot supersedes it.",
-        "tests": [
-          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
-          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
+          "bounded-contexts/catalog/support/shell-support/api/client.test.ts"
         ]
       }
     },
@@ -2331,8 +2262,7 @@
       "proof": {
         "authoritativeResponse": "The alias-review POST /commands route dispatches the #1905 AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands keyed by alias hash with the operator as actor, and responds from the command handler's evolved aggregate state (reviewStatus + version per applied alias hash). It reads every named candidate before any write and refuses the whole request if one is missing; an accept with eligibleOnly then applies only the candidates the review read model marks auto-accept eligible and lists the rest under skipped as not-eligible. The client dispatchCatalogAliasReviewCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the alias-review read model.",
         "tests": [
-          "bounded-contexts/catalog/features/alias-equivalence/api/route.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx"
+          "bounded-contexts/catalog/features/alias-equivalence/api/route.test.ts"
         ]
       }
     },
@@ -2352,8 +2282,7 @@
       "proof": {
         "authoritativeResponse": "The attention-queue POST /commands route dispatches the DismissAttentionItem/DeferAttentionItem/RestoreAttentionItem aggregate commands keyed by the item key with the operator as actor, and responds from the command handler's evolved aggregate state (disposition + version). The client dispatchCatalogAttentionQueueCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the attention-queue read model.",
         "tests": [
-          "bounded-contexts/catalog/features/attention-queue/api/route.test.ts",
-          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts"
+          "bounded-contexts/catalog/features/attention-queue/api/route.test.ts"
         ]
       }
     },
@@ -2376,50 +2305,6 @@
         "authoritativeResponse": "POST /commands dispatches AcceptProviderScopeMapping/RejectProviderScopeMapping/RevokeProviderScopeMapping keyed by mapping id with the operator as actor and responds from the command handler's evolved aggregate state; POST /propose dispatches ProposeProviderScopeMapping and optionally an immediate AcceptProviderScopeMapping, returning the final committed snapshot. Both client wrappers (dispatchProviderScopeMappingReviewCommand, proposeProviderScopeMapping) return that snapshot directly, and the inbox/coverage-detail pages call refresh() afterward to re-read the read model.",
         "tests": [
           "bounded-contexts/catalog/features/provider-scope-mapping/api/route.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "catalog.scope-detail-language-edition-command-snapshots",
-      "owner": "catalog",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.ts"
-      ],
-      "visibleDestination": {
-        "routeId": "scope-detail",
-        "description": "The Scope Detail language-editions section's accept/reject/defer/revoke actions stay on the scope-detail page and return the committed Catalog Alias aggregate command result (status, intent, outcome); the next loader re-reads the alias-review read model scoped to this scope's reference record, so the operator never sees a stale candidate after a review write."
-      },
-      "proof": {
-        "authoritativeResponse": "The scope-detail route action dispatches the AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands through the same alias-equivalence command endpoint the generic alias-review table uses, and returns the command outcome directly; defer is acknowledged without an aggregate write. The route stays on the scope-detail page after every command, so a full navigation re-runs the loader against the same scope.",
-        "tests": [
-          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.test.ts",
-          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-loader.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "catalog.scope-landing-review-command-snapshots",
-      "owner": "catalog",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "route-action:bounded-contexts/catalog/features/source-observations/ui/routes/scope-landing.tsx"
-      ],
-      "visibleDestination": {
-        "routeId": "scope-landing",
-        "description": "Scope-home attention and general alias actions return the shared command result directly and the next loader re-reads the queue and alias read models, while scope pagination remains intact when either supplementary read is unavailable."
-      },
-      "proof": {
-        "authoritativeResponse": "The scope-home action delegates to the existing permission-guarded Catalog dispatcher; dismiss/defer/restore and alias accept/reject/revoke return committed command outcomes, and the route revalidates against the same Catalog read endpoints after submission.",
-        "tests": [
-          "bounded-contexts/catalog/tests/admin-scope-landing-route-action.test.tsx",
-          "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/scope-landing/scope-landing-page.test.tsx",
-          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-landing/scope-landing-loader.test.ts",
-          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx",
-          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx"
         ]
       }
     }

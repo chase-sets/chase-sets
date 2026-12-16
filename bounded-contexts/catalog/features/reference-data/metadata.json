@@ -19,7 +19,6 @@
       "route": {
         "routeId": "reference-types",
         "routePath": "reference-types",
-        "fileExport": "./routes/admin/reference-types",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -32,7 +31,6 @@
       "route": {
         "routeId": "reference-types-detail",
         "routePath": "reference-types/:id",
-        "fileExport": "./routes/admin/reference-types-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -45,7 +43,6 @@
       "route": {
         "routeId": "reference-records",
         "routePath": "reference-records",
-        "fileExport": "./routes/admin/reference-records",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -58,7 +55,6 @@
       "route": {
         "routeId": "reference-records-detail",
         "routePath": "reference-records/:id",
-        "fileExport": "./routes/admin/reference-records-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"

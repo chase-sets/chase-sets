@@ -19,11 +19,11 @@
     }
   ],
   "summary": {
-    "governedFileCount": 323,
-    "budgetedFileCount": 1,
+    "governedFileCount": 338,
+    "budgetedFileCount": 0,
     "allowListEntryCount": 1,
     "totalRawClassNameCount": 0,
-    "totalRawElementCount": 1
+    "totalRawElementCount": 0
   },
-  "budgets": { "deployables/admin-web/app/root.tsx": { "rawClassNameCount": 0, "rawElementCount": 1 } }
+  "budgets": {}
 }

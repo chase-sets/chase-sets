@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 450">
+<defs>
+<linearGradient id="ink"><stop stop-color="#181825"/><stop offset=".22" stop-color="#484658"/><stop offset=".29" stop-color="#242333"/><stop offset=".55" stop-color="#3e3d4e"/><stop offset=".8" stop-color="#212032"/><stop offset="1" stop-color="#454355"/></linearGradient>
+<linearGradient id="rib" x2=".25" y2="1"><stop stop-color="#5c576f"/><stop offset="1" stop-color="#21202e"/></linearGradient>
+<linearGradient id="print" x2=".28" y2="1"><stop stop-color="#e4e5ff"/><stop offset=".6" stop-color="#b59af5"/><stop offset="1" stop-color="#e289c9"/></linearGradient>
+<filter id="nap"><feTurbulence type="fractalNoise" baseFrequency=".6" numOctaves="3" result="n"/><feColorMatrix in="n" type="saturate" values="0" result="gray"/><feComponentTransfer in="gray" result="thread"><feFuncA type="linear" slope=".24"/></feComponentTransfer><feComposite in="thread" in2="SourceGraphic" operator="in" result="f"/><feBlend mode="soft-light" in="SourceGraphic" in2="f"/></filter>
+</defs><g filter="url(#nap)">
+<path d="M155 89Q125 48 175 20Q222-4 288 23Q333 46 306 89L372 117Q393 137 408 197L454 374L390 402L345 253L352 422Q242 446 107 422L114 253L70 400L5 374L50 187Q70 121 91 115Z" fill="url(#ink)"/>
+<path fill="#171622" d="M157 78Q154 27 229 31T304 80L232 129Z"/>
+<path fill="url(#rib)" d="M150 54Q153 87 230 104Q305 87 310 54Q330 114 231 142Q127 100 150 54M107 393Q230 415 351 393L352 422Q230 445 107 422ZM14 345L79 369L70 400L5 374ZM446 345L381 369L390 402L455 374Z"/>
+<path d="M116 253L98 139L126 203L130 372ZM344 253L365 134L333 204L330 386ZM144 369L193 388L115 373L131 355M339 345L310 380L271 386Z" fill="#131321" opacity=".55"/>
+<path d="M176 298L285 298Q293 339 321 345V382Q230 392 139 382V345Q166 339 176 298" fill="url(#ink)" stroke="#151620" stroke-width="2"/>
+<g stroke="#1a1823" stroke-width="5" fill="none"><path d="M212 125L197 197M249 125L264 197"/></g>
+<g fill="#e5d6ad"><circle cx="212" cy="125" r="4"/><circle cx="249" cy="125" r="4"/></g>
+<g fill="url(#print)"><path d="M242 157A42 42 0 1 0 269 218Q216 229 242 157"/><path d="M268 163Q269 182 286 182Q269 184 268 202Q266 184 250 182Q266 181 268 163M177 161L181 173L194 176L181 179L177 191L174 179L162 176L174 173Z"/><text x="230" y="268" text-anchor="middle" font-family="Georgia,serif" font-size="27" letter-spacing="4" font-weight="bold">ORBIT</text></g>
+<ellipse cx="227" cy="202" rx="77" ry="15" transform="rotate(-24 227 202)" stroke="#ffd4a3" stroke-width="2.5" fill="none"/>
+</g></svg>

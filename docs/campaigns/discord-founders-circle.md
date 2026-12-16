@@ -39,7 +39,7 @@ No role is granted or revoked automatically. Founder role grants are a recurring
 
 - What this server is (warm-holding community for Chase Sets beta signups) and what it is not (no Discord-based support ticketing, no automated account linkage).
 - Standard code-of-conduct expectations (no harassment, no spam, no unsolicited DMs soliciting trades off-platform).
-- The scam-report path, stated by exact destination: **report suspected scams in `#scam-reports`; a moderator escalates confirmed reports to the Chase Sets reported-content admin queue** (`bounded-contexts/platform-operations/routes/admin/reported-content-detail.tsx`, feature home `bounded-contexts/platform-operations/features/reported-content/`) **per the fraud-operations runbook** (`docs/runbooks/fraud-operations.md`). Discord moderation action (timeout, kick, ban) is independent of and does not substitute for the in-app moderation/fraud pipeline.
+- The scam-report path, stated by exact destination: **report suspected scams in `#scam-reports`; a moderator escalates confirmed reports to the Chase Sets reported-content admin queue** (`deployables/corten-pilot/admin/src/reported/views/reported_page.rs`, feature home `bounded-contexts/platform-operations/features/reported-content/`) **per the fraud-operations runbook** (`docs/runbooks/fraud-operations.md`). Discord moderation action (timeout, kick, ban) is independent of and does not substitute for the in-app moderation/fraud pipeline.
 - The manual Founder-flair procedure (see below), so members know why "Founder #N" appears next to some names and not others.
 
 ## Moderation baseline
@@ -88,7 +88,7 @@ Scheduling and facilitation are TODD-owned per the calendar; this blueprint only
 
 ## Measurement
 
-- **Funnel proxy**: Discord CTA click-through is the join proxy (not confirmed guild membership), instrumented per #4071 — `infrastructure/observability/stack/grafana/dashboards/public-presence-waitlist.json:62` and `:100-107`, admin pointer `bounded-contexts/public-presence/routes/admin/campaign-analytics.tsx:7-10`.
+- **Funnel proxy**: Discord CTA click-through is the join proxy (not confirmed guild membership), instrumented per #4071 — `infrastructure/observability/stack/grafana/dashboards/public-presence-waitlist.json:62` and `:100-107`, admin pointer `deployables/corten-pilot/admin/src/growth/campaign.rs`.
 - **Weekly invite-uses check** (recurring, not session-blocking): an operator checks the Discord invite's use count weekly during the 30-day window to sanity-check the CTA proxy against actual joins. This is manual server-owner inspection, not a new analytics event.
 
 ## Recurring operations (not session-blocking)

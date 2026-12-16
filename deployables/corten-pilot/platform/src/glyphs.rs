@@ -22,8 +22,12 @@ pub const CLOCK: Glyph = Glyph::new(r##"<circle cx="12" cy="12" r="10"></circle>
 pub const CREDIT_CARD: Glyph = Glyph::new(r##"<rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line>"##);
 /// `dollar`.
 pub const DOLLAR: Glyph = Glyph::new(r##"<line x1="12" x2="12" y1="2" y2="22"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>"##);
+/// `filter`.
+pub const FILTER: Glyph = Glyph::new(r##"<path d="M10 5H3"></path><path d="M12 19H3"></path><path d="M14 3v4"></path><path d="M16 17v4"></path><path d="M21 12h-9"></path><path d="M21 19h-5"></path><path d="M21 5h-7"></path><path d="M8 10v4"></path><path d="M8 12H3"></path>"##);
 /// `grid`.
 pub const GRID: Glyph = Glyph::new(r##"<path d="M12 3v18"></path><path d="M3 12h18"></path><rect x="3" y="3" width="18" height="18" rx="2"></rect>"##);
+/// `heart`.
+pub const HEART: Glyph = Glyph::new(r##"<path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"></path>"##);
 /// `image`.
 pub const IMAGE: Glyph = Glyph::new(r##"<rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path>"##);
 /// `info`.
@@ -72,7 +76,9 @@ pub fn named(name: &str) -> Option<Glyph> {
         "clock" => Some(CLOCK),
         "creditCard" => Some(CREDIT_CARD),
         "dollar" => Some(DOLLAR),
+        "filter" => Some(FILTER),
         "grid" => Some(GRID),
+        "heart" => Some(HEART),
         "image" => Some(IMAGE),
         "info" => Some(INFO),
         "menu" => Some(MENU),

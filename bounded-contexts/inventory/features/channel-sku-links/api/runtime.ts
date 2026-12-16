@@ -21,8 +21,11 @@ import {
 import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
 import {
   claimDueChannelSkuLinks,
+  claimDueChannelSkuLinksForOneProduct,
   countChannelSkuLinks,
   deferChannelSkuLink,
+  hasChannelSkuLinks,
+  hasMatchingChannelSkuLinks,
   holdsGradedChannelSkuUnit,
   listChannelSkuLinks,
   openChannelSkuLinks,
@@ -31,6 +34,7 @@ import {
   seesEveryHeldChannelSku,
   readChannelSkuLink,
   readMatchedChannelSkuLinks,
+  readTcgplayerProductIdsForSkus,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
   writeChannelSkuResolution,
@@ -62,12 +66,17 @@ export type ChannelSkuEnrichmentResult = Readonly<{
   claim: number;
   outcome: ChannelSkuEnrichmentOutcome;
 }>;
+/**
+ * `productId` is the TCGplayer product the Catalog mirror says the SKU belongs to, or null when the
+ * mirror cannot name exactly one; the connector reads that product's detail to observe the SKU.
+ */
 export type ChannelSkuEnrichmentWork = Readonly<{
   skuId: string;
   evidenceDigest: string;
   claim: number;
   productLine: string;
   setName: string;
+  productId: string | null;
 }>;
 
 export type ChannelSkuReviewAction =
@@ -120,6 +129,7 @@ const formAssertions = new Set<string>(["all-raw", "some-graded", "raw-except-ma
 
 const SKU_ID = /^[1-9]\d{0,15}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
+const EXPORT_SEQUENCE = /^[1-9]\d{0,18}$/;
 const MAX_LISTED = 100_000;
 const OPEN_CHUNK = 5_000;
 const MAX_CLAIM = 500;
@@ -368,10 +378,14 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         accountId: string;
         connectionId: string;
         listings: readonly Readonly<{ skuId: string; listing: ChannelSkuListing }>[];
+        /** The channel's admission order of the export; rows from an export older than one already noted open nothing. */
+        exportSequence?: string;
       }>,
-    ): Promise<Readonly<{ opened: number }>> {
+    ): Promise<Readonly<{ opened: number; superseded?: true }>> {
       if (!input.accountId || !input.connectionId) invalid("Channel SKU listing scope is required.");
       if (input.listings.length > MAX_LISTED) invalid("Too many channel SKUs in one listing.");
+      if (input.exportSequence !== undefined && !EXPORT_SEQUENCE.test(input.exportSequence))
+        invalid("Channel export sequence is invalid.");
       const bySku = new Map<string, { skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>();
       for (const entry of input.listings) {
         if (!SKU_ID.test(entry.skuId)) invalid("Channel SKU id is invalid.");
@@ -388,12 +402,16 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       const at = now();
       let opened = 0;
       for (let index = 0; index < skus.length; index += OPEN_CHUNK) {
-        opened += await openChannelSkuLinks(deps.db, {
+        const chunk = await openChannelSkuLinks(deps.db, {
           accountId: input.accountId,
           connectionId: input.connectionId,
           skus: skus.slice(index, index + OPEN_CHUNK),
+          ...(input.exportSequence !== undefined ? { exportSequence: input.exportSequence } : {}),
           now: at,
         });
+        // A newer export was noted meanwhile: it lists every SKU again, so stop here.
+        if (chunk === null) return { opened, superseded: true };
+        opened += chunk;
       }
       return { opened };
     },
@@ -413,13 +431,60 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         leaseUntil: new Date(Date.parse(at) + input.leaseSeconds * 1000).toISOString(),
         now: at,
       });
+      const products = await readTcgplayerProductIdsForSkus(
+        deps.db,
+        rows.map((row) => row.skuId),
+      );
       return rows.map((row) => ({
         skuId: row.skuId,
         evidenceDigest: row.evidenceDigest,
         claim: row.claimGeneration,
         productLine: row.listing.productLine,
         setName: row.listing.setName,
+        productId: products.get(row.skuId) ?? null,
       }));
+    },
+
+    /**
+     * Due work for one TCGplayer product: the connector makes one product-detail read per claim,
+     * so a claim never asks it for more provider requests than that.
+     */
+    async claimProductReadWork(
+      input: Readonly<{ accountId: string; limit: number; leaseSeconds: number }>,
+    ): Promise<readonly ChannelSkuEnrichmentWork[]> {
+      if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > MAX_CLAIM)
+        invalid("Channel SKU work limit is invalid.");
+      if (!Number.isSafeInteger(input.leaseSeconds) || input.leaseSeconds < 1 || input.leaseSeconds > 86_400)
+        invalid("Channel SKU work lease is invalid.");
+      const at = now();
+      const rows = await claimDueChannelSkuLinksForOneProduct(deps.db, {
+        accountId: input.accountId,
+        limit: input.limit,
+        leaseUntil: new Date(Date.parse(at) + input.leaseSeconds * 1000).toISOString(),
+        now: at,
+      });
+      const products = await readTcgplayerProductIdsForSkus(
+        deps.db,
+        rows.map((row) => row.skuId),
+      );
+      return rows.map((row) => ({
+        skuId: row.skuId,
+        evidenceDigest: row.evidenceDigest,
+        claim: row.claimGeneration,
+        productLine: row.listing.productLine,
+        setName: row.listing.setName,
+        productId: products.get(row.skuId) ?? null,
+      }));
+    },
+
+    /** Whether the account has SKUs still to be read, so its connector should be asked for read access. */
+    async hasEnrichmentWork(input: Readonly<{ accountId: string }>): Promise<boolean> {
+      return hasMatchingChannelSkuLinks(deps.db, input.accountId);
+    },
+
+    /** Whether the account has any channel SKU link yet. */
+    async hasLinks(input: Readonly<{ accountId: string }>): Promise<boolean> {
+      return hasChannelSkuLinks(deps.db, input.accountId);
     },
 
     /**

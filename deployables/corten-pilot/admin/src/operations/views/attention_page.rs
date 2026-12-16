@@ -8,7 +8,14 @@ use corten::{
     prelude::*,
 };
 
-use platform::ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface};
+use platform::{
+    glyphs,
+    ui::{
+        icon::Icon,
+        motion::{Effect, Motion},
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+    },
+};
 
 use super::ids;
 use crate::{
@@ -17,7 +24,7 @@ use crate::{
         open_href, url,
     },
     text::{Ops, snake_case},
-    views::{LiveStatus, LiveWords, PageHeader},
+    views::{LiveStatus, LiveWords},
 };
 
 /// The queue's words for its stream's status (admin-web's `ConnectionStatusIndicator` labels).
@@ -40,10 +47,18 @@ pub fn AttentionPage<'a>(t: Ops, queue: &'a Queue) -> impl Render {
     let live = url::AttentionLive.href();
     let page = url::Attention.href();
     html! {
-        <PageHeader eyebrow={t.attention_eyebrow()} title={t.attention_title()} description={t.attention_description()} />
+        <header class={Mast}>
+            <p class={Eyebrow}>
+                <Icon glyph={glyphs::SHIELD} />
+                {t.attention_eyebrow()}
+            </p>
+            <h1>{t.attention_title()}</h1>
+            <div class={StackArt} aria-hidden="true"><Icon glyph={glyphs::BELL} /></div>
+        </header>
         <LiveStatus words={&words} id={ids::LIVE} src={&live} reload={&page} kept={&[]}>
             {queue_body(t, queue)}
         </LiveStatus>
+        <p class={Intro}>{t.attention_description()}</p>
     }
 }
 
@@ -92,10 +107,10 @@ fn summary(t: Ops, item: &Item) -> String {
 fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
     let counts = &queue.rollup;
     let stats = [
-        (t.attention_stat_total(), counts.total),
-        (t.attention_stat_critical(), counts.by_severity.critical),
-        (t.attention_stat_warning(), counts.by_severity.warning),
-        (t.attention_stat_info(), counts.by_severity.info),
+        (t.attention_stat_total(), counts.total, StatTone::Neutral),
+        (t.attention_stat_critical(), counts.by_severity.critical, StatTone::Destructive),
+        (t.attention_stat_warning(), counts.by_severity.warning, StatTone::Warning),
+        (t.attention_stat_info(), counts.by_severity.info, StatTone::Info),
     ];
     let unavailable: Vec<&SourceHealth> = queue.sources.iter().filter(|s| s.unavailable()).collect();
     let head = [
@@ -107,15 +122,19 @@ fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
         t.attention_column_action(),
     ];
     html! {
-        <dl class={(KitStats { surface: StatsSurface::Cards }, Counts)}>
-            for (label, value) in &stats {
-                <Stat label={label} value={*value} note="" tone={StatTone::Neutral} />
+        <dl class={(KitStats { surface: StatsSurface::Plain }, Counts)}>
+            for (label, value, tone) in &stats {
+                <Stat label={label} value={*value} note="" tone={if *value == 0 { StatTone::Neutral } else { *tone }} />
             }
         </dl>
-        if !unavailable.is_empty() {
+        let incomplete = queue.degraded || !unavailable.is_empty();
+        if incomplete {
             <section class={Part} aria-labelledby="attention-degraded-title">
-                <h2 class={Heading} id="attention-degraded-title">{t.attention_degraded_title()}</h2>
                 <div class={Degraded} role="status">
+                    <h2 class={Heading} id="attention-degraded-title">
+                        <Icon glyph={glyphs::WARNING} />
+                        {t.attention_degraded_title()}
+                    </h2>
                     <p class={Muted}>{t.attention_degraded_description()}</p>
                     for health in &unavailable {
                         <p class={Unavailable}>
@@ -125,37 +144,39 @@ fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
                 </div>
             </section>
         }
-        <section class={Part} aria-labelledby="attention-queue-title">
-            <h2 class={Heading} id="attention-queue-title">{t.attention_queue_title()}</h2>
-            if queue.items.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.attention_empty_title()}</p>
-                    <p class={Muted}>{t.attention_empty_description()}</p>
-                </div>
-            } else {
-                <div class={Scroll}>
-                    <table class={Table}>
-                        <thead>
-                            <tr>
-                                for heading in &head {
-                                    <th scope="col">{*heading}</th>
+        if !queue.items.is_empty() || !incomplete {
+            <section class={(Part, Motion { effect: Effect::Controls })} aria-labelledby="attention-queue-title">
+                <h2 class={Heading} id="attention-queue-title">{t.attention_queue_title()}</h2>
+                if queue.items.is_empty() {
+                    <div class={Empty}>
+                        <p class={EmptyTitle}>{t.attention_empty_title()}</p>
+                        <p class={Muted}>{t.attention_empty_description()}</p>
+                    </div>
+                } else {
+                    <div class={Scroll}>
+                        <table class={Table}>
+                            <thead>
+                                <tr>
+                                    for heading in &head {
+                                        <th scope="col">{*heading}</th>
+                                    }
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for (index, item) in queue.items.iter().enumerate() {
+                                    <Row t={t} item={item} head={&head} index={index} />
                                 }
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for item in &queue.items {
-                                <Row t={t} item={item} head={&head} />
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            }
-        </section>
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+        }
     }
 }
 
 #[component(css = AttentionPage)]
-fn Row<'a>(t: Ops, item: &'a Item, head: &'a [&'static str; 6]) -> impl Render {
+fn Row<'a>(t: Ops, item: &'a Item, head: &'a [&'static str; 6], index: usize) -> impl Render {
     // admin-web's `severityTone`: critical is danger, warning a warning, info neutral.
     let (label, tone) = match item.severity {
         Severity::Critical => (t.attention_severity_critical(), Danger),
@@ -164,16 +185,17 @@ fn Row<'a>(t: Ops, item: &'a Item, head: &'a [&'static str; 6]) -> impl Render {
     };
     let due = item.due_at.as_deref().map_or_else(|| t.attention_not_set().to_owned(), |at| when(t, at));
     let open = open_href(&item.deep_link);
+    let description = format!("attention-item-{index}");
     html! {
-        <tr>
+        <tr class={Entry}>
             <td data-label={head[0]}><span class={(Pill, tone)}>{label}</span></td>
-            <td data-label={head[1]} class={Words}>{summary(t, item)}</td>
+            <td data-label={head[1]} id={&description} class={Words}>{summary(t, item)}</td>
             <td data-label={head[2]}>{source(t, &item.source)}</td>
             <td data-label={head[3]}>{when(t, &item.observed_at)}</td>
             <td data-label={head[4]}>{due}</td>
             <td data-label={head[5]}>
                 if let Some(href) = &open {
-                    <a class={Open} href={href}>{t.attention_open()}</a>
+                    <a class={Open} aria-describedby={&description} href={href}>{t.attention_open()}</a>
                 }
             </td>
         </tr>

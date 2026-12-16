@@ -348,20 +348,14 @@ describe("ordering postage policy MCP handlers", () => {
         .map((tool: { name: string }) => tool.name)
         .sort(),
     ).toEqual(names);
-    const source = readFileSync(new URL("../ui/routes/postage-policies.tsx", import.meta.url), "utf8");
-    const calls = [...source.matchAll(/\.(\w+PostagePolic\w*)\(/g)].map((match) => match[1]).sort();
-    expect(calls).toEqual(
-      [
-        "activatePostagePolicy",
-        "clonePostagePolicy",
-        "createPostagePolicy",
-        "getPostagePolicy",
-        "listPostagePolicies",
-        "previewPostagePolicy",
-        "retirePostagePolicy",
-        "revisePostagePolicy",
-      ].sort(),
+    // The Corten admin's postage policy pages call the Ordering API through these eight methods, one per tool.
+    const source = readFileSync(
+      new URL("../../../../../deployables/corten-pilot/admin/src/api.rs", import.meta.url),
+      "utf8",
     );
+    const policies = /pub trait Policies \{([\s\S]*?)\n\}/.exec(source)?.[1] ?? "";
+    const calls = [...policies.matchAll(/async fn (\w+)\(/g)].map((match) => match[1]).sort();
+    expect(calls).toEqual(["activate", "clone_policy", "create", "get", "list", "preview", "retire", "revise"]);
     await handlers.toolHandlers["ordering.list-postage-policies"]?.(request({ limit: 10, offset: 0 }));
     await handlers.toolHandlers["ordering.get-postage-policy"]?.(request({ id: policyId }));
     await handlers.toolHandlers["ordering.preview-postage-policy"]?.(

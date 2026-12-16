@@ -6,19 +6,21 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/sales/shipments/postage/documents?batch=..&format=..` | the documents, or 404 for a batch the seller cannot see |
+//! | `GET /account/sales/shipments/postage/labels?batch=..&size=..` | the batch's bought labels of that size as one PDF, or a page saying why not |
 use corten::{
-    http::{HeaderMap, StatusCode},
+    PageOr, Relay,
+    http::{Body, HeaderMap, HeaderValue, StatusCode, header},
     prelude::*,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    api::ApiError,
+    api::{ApiError, Method},
     app::{Shared, read_failed, url},
     auth::{Shipper, Viewer},
     packing_slips::Format,
-    postage::{attempt_id, call, unreadable},
+    postage::{ROOT, WAIT, attempt_id, call, unreadable},
     text::Pilot,
     views::{self, BatchDocumentsPage, Layout},
 };
@@ -76,6 +78,14 @@ pub struct Slip {
     pub test_label: bool,
 }
 
+/// One label size's sheet: its bought labels, test labels included, as one PDF.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sheet {
+    pub size: String,
+    pub count: u64,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Documents {
@@ -87,6 +97,8 @@ pub struct Documents {
     pub labels_ready: bool,
     pub omitted_count: u64,
     pub packages: Vec<Slip>,
+    #[serde(default)]
+    pub sheets: Vec<Sheet>,
 }
 
 pub(crate) async fn page(
@@ -119,6 +131,69 @@ pub(crate) async fn page(
         }
         Err(()) => refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
     }
+}
+
+/// The label sizes a sheet can be.
+const SIZES: [&str; 2] = ["4x6", "7x3"];
+
+/// The batch's bought labels of one size as one PDF, passed on as the API composed it. Printing
+/// reads the labels again and never buys; a sheet that cannot be made says why on a page.
+pub(crate) async fn labels(
+    req: Req,
+    Caller(Shipper(viewer)): Caller<Shipper>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::PostageLabels<'_>>,
+) -> corten::Result<PageOr<Relay>> {
+    let t: Pilot = req.t();
+    let attempt = route.batch.filter(|attempt| attempt_id(attempt));
+    let size = route.size.and_then(|size| SIZES.into_iter().find(|known| *known == size));
+    let (Some(attempt), Some(size)) = (attempt, size) else {
+        return Ok(refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing())?.into());
+    };
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let sent = caller
+        .request(Method::POST, &format!("{ROOT}/labels"), "fulfillment")
+        .timeout(WAIT)
+        .json(&json!({ "attempt": attempt, "size": size }))
+        .send()
+        .await;
+    let Ok(response) = sent else {
+        return Ok(refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable())?.into());
+    };
+    let status = response.status();
+    let pdf = response.headers().get(header::CONTENT_TYPE).is_some_and(|value| value.as_bytes() == b"application/pdf");
+    if status.is_success() && pdf {
+        let bytes = response.bytes().await.map_err(|error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY))?;
+        let mut kept = HeaderMap::new();
+        kept.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
+        let disposition = format!("inline; filename=\"labels-{size}.pdf\"");
+        kept.insert(header::CONTENT_DISPOSITION, HeaderValue::from_str(&disposition).expect("ASCII"));
+        kept.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        return Ok(Relay::new(StatusCode::OK, kept, Body::from(bytes)).into());
+    }
+    // The API says why in the seller's words: no labels of that size, or the sheet could not be made.
+    let said = response.json::<serde_json::Value>().await.ok();
+    let message = said.as_ref().and_then(|value| {
+        let error = &value["error"];
+        Some(
+            t.postage_recovery(crate::text::pilot::PostageRecovery {
+                reason: error["message"].as_str()?,
+                action: error["nextAction"].as_str()?,
+            })
+            .to_string(),
+        )
+    });
+    let page = match status.as_u16() {
+        404 if message.is_none() => refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing()),
+        404 => refused(&req, &viewer, StatusCode::NOT_FOUND, message.as_deref().unwrap_or_default()),
+        409 | 503 => {
+            refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, message.as_deref().unwrap_or(t.postage_unavailable()))
+        }
+        _ if status.is_success() => read_failed(&req, Some(&viewer), unreadable(), None),
+        _ => read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None),
+    };
+    Ok(page?.into())
 }
 
 fn refused(req: &Req, viewer: &Viewer, status: StatusCode, message: &str) -> HtmlResult {

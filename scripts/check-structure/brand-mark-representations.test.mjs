@@ -70,10 +70,10 @@ export const combinedCandidatePaths = [
   "deployables/corten-pilot/marketplace/static/icons/chase-sets-512.png",
   "deployables/corten-pilot/marketplace/static/icons/chase-sets-maskable-192.png",
   "deployables/corten-pilot/marketplace/static/icons/chase-sets-maskable-512.png",
-  "deployables/admin-web/public/icons/chase-sets-admin-192.png",
-  "deployables/admin-web/public/icons/chase-sets-admin-512.png",
-  "deployables/admin-web/public/icons/chase-sets-admin-maskable-192.png",
-  "deployables/admin-web/public/icons/chase-sets-admin-maskable-512.png",
+  "deployables/corten-pilot/admin/static/icons/chase-sets-admin-192.png",
+  "deployables/corten-pilot/admin/static/icons/chase-sets-admin-512.png",
+  "deployables/corten-pilot/admin/static/icons/chase-sets-admin-maskable-192.png",
+  "deployables/corten-pilot/admin/static/icons/chase-sets-admin-maskable-512.png",
   "package.json",
   "scripts/check-structure/brand-mark-representations.test.mjs",
   "scripts/check-heavy-slot-coverage.test.mjs",
@@ -130,10 +130,10 @@ export const repositorySourceOutputs = [
   "deployables/corten-pilot/marketplace/static/icons/chase-sets-512.png",
   "deployables/corten-pilot/marketplace/static/icons/chase-sets-maskable-192.png",
   "deployables/corten-pilot/marketplace/static/icons/chase-sets-maskable-512.png",
-  "deployables/admin-web/public/icons/chase-sets-admin-192.png",
-  "deployables/admin-web/public/icons/chase-sets-admin-512.png",
-  "deployables/admin-web/public/icons/chase-sets-admin-maskable-192.png",
-  "deployables/admin-web/public/icons/chase-sets-admin-maskable-512.png",
+  "deployables/corten-pilot/admin/static/icons/chase-sets-admin-192.png",
+  "deployables/corten-pilot/admin/static/icons/chase-sets-admin-512.png",
+  "deployables/corten-pilot/admin/static/icons/chase-sets-admin-maskable-192.png",
+  "deployables/corten-pilot/admin/static/icons/chase-sets-admin-maskable-512.png",
 ];
 // repository-source-outputs:end
 
@@ -276,10 +276,6 @@ export function compareCallerSets(derived, committed) {
 // committed-callers:begin
 export const committedCallers = [
   "bounded-contexts/public-presence/features/waitlist/ui/assets/generate-og-images.mjs",
-  "deployables/admin-web/app/pwa/service-worker-source.ts",
-  "deployables/admin-web/app/routes/favicon.ts",
-  "deployables/admin-web/app/routes/manifest.ts",
-  "deployables/admin-web/app/routes/pwa-endpoints.test.ts",
   "deployables/corten-pilot/admin/src/site.rs",
   "deployables/corten-pilot/marketplace/src/site.rs",
   "deployables/corten-pilot/public/src/site.rs",
@@ -301,6 +297,7 @@ export const committedCallers = [
   "packages/design-system/COMPONENT_INDEX.md",
   "packages/design-system/src/__tests__/design-system-components.test.tsx",
   "packages/design-system/src/brand/chase-sets-logo.tsx",
+  "scripts/check-design-system-dead-exports.mjs",
   "scripts/check-design-system-export-coverage.mjs",
   "scripts/check-structure/brand-foil-sites.mjs",
   "scripts/check-structure/brand-mark-representations.test.mjs",
@@ -391,7 +388,7 @@ function sha256(buffer) {
 // Cases
 // ---------------------------------------------------------------------------
 
-const combinedCandidatePathDigest = "8632e2c5d75f830ff660a23e8e6787d0d17e311ffa78e32995316b146fe8533e";
+const combinedCandidatePathDigest = "007ce47740d2e9db9426fa4556bea61e791b27d99529cf6c9669f7e93e8085e8";
 
 function pathSetDigest(paths) {
   return createHash("sha256")
@@ -556,7 +553,7 @@ describe("repository source-output inventory", () => {
         const adminStem =
           role === "maskable" ? `chase-sets-admin-maskable-${size}.png` : `chase-sets-admin-${size}.png`;
         derivedIcons.push(`deployables/corten-pilot/marketplace/static/icons/${stem}`);
-        derivedIcons.push(`deployables/admin-web/public/icons/${adminStem}`);
+        derivedIcons.push(`deployables/corten-pilot/admin/static/icons/${adminStem}`);
       }
     }
     expect([...derivedCards].sort()).toEqual([...cardPaths].sort());
@@ -631,10 +628,10 @@ describe("icon framing and digest structure", () => {
     expect(new Set(digests.values()).size).toBe(4);
     for (const size of ["192", "512"]) {
       expect(digests.get(`deployables/corten-pilot/marketplace/static/icons/chase-sets-${size}.png`)).toBe(
-        digests.get(`deployables/admin-web/public/icons/chase-sets-admin-${size}.png`),
+        digests.get(`deployables/corten-pilot/admin/static/icons/chase-sets-admin-${size}.png`),
       );
       expect(digests.get(`deployables/corten-pilot/marketplace/static/icons/chase-sets-maskable-${size}.png`)).toBe(
-        digests.get(`deployables/admin-web/public/icons/chase-sets-admin-maskable-${size}.png`),
+        digests.get(`deployables/corten-pilot/admin/static/icons/chase-sets-admin-maskable-${size}.png`),
       );
     }
     console.log(`icon digests:\n${JSON.stringify(Object.fromEntries(digests), null, 2)}`);

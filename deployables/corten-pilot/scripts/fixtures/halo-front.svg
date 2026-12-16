@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 680" width="480" height="680">
+  <defs>
+    <linearGradient id="foil" x2=".84" y2="1">
+      <stop stop-color="#cef5ff"/><stop offset=".22" stop-color="#7ab1c9"/><stop offset=".38" stop-color="#ffc1ac"/>
+      <stop offset=".5" stop-color="#fff4cb"/><stop offset=".68" stop-color="#86dfd7"/><stop offset="1" stop-color="#bda6ff"/>
+    </linearGradient>
+    <linearGradient id="sky" x2=".25" y2="1">
+      <stop stop-color="#0f1834"/><stop offset=".47" stop-color="#423c92"/><stop offset=".65" stop-color="#ba74b4"/>
+      <stop offset=".79" stop-color="#ffb679"/><stop offset="1" stop-color="#fdde91"/>
+    </linearGradient>
+    <radialGradient id="sun"><stop stop-color="#fff6ce"/><stop offset="1" stop-color="#ffb967"/></radialGradient>
+    <pattern id="marks" width="13" height="30" patternUnits="userSpaceOnUse">
+      <path d="M2 0v30m5 0V0" stroke="#182537" stroke-width="3"/>
+    </pattern>
+  </defs>
+  <rect x="47" y="13" width="386" height="654" rx="25" fill="#7c98ac" stroke="#91aec1" stroke-width="3"/>
+  <rect x="50" y="15" width="380" height="648" rx="23" fill="url(#foil)"/>
+  <rect x="58" y="23" width="364" height="632" rx="17" fill="#223049"/>
+  <rect x="67" y="32" width="346" height="89" rx="10" fill="#f6f4ea"/>
+  <g fill="#182537" font-family="sans-serif" font-weight="bold">
+    <text x="80" y="56" font-size="17">HALO SIGNAL</text>
+    <text x="80" y="74" font-size="12" letter-spacing="1.4">ORBITAL ARCHIVE · 042</text>
+    <text x="374" y="82" text-anchor="middle" font-size="48">8</text>
+    <text x="392" y="105" font-size="14" text-anchor="end">IF-80214</text>
+  </g>
+  <rect x="80" y="84" width="155" height="23" fill="url(#marks)"/>
+  <rect x="69" y="135" width="342" height="505" rx="15" fill="url(#foil)"/>
+  <rect x="75" y="141" width="330" height="493" rx="11" fill="#141b34"/>
+  <path fill="url(#sky)" d="M84 155h312v398H84z"/>
+  <circle cx="239" cy="367" r="100" fill="url(#sun)"/>
+  <g fill="none" stroke="url(#foil)">
+    <ellipse cx="239" cy="367" rx="64" ry="201" transform="rotate(35 239 367)" stroke-width="5"/>
+    <ellipse cx="239" cy="367" rx="75" ry="183" transform="rotate(35 239 367)"/>
+    <circle cx="239" cy="367" r="122"/>
+    <path d="M239 185v75m-38-38h76m-45-7 14 14m0-14-14 14" stroke-width="2"/>
+  </g>
+  <path fill="#fffcda" d="m238 191 5 26 19 5-19 5-5 26-5-26-19-5 19-5z"/>
+  <path d="m84 459 60-49 51 26 83-54 48 51 70-37v157H84z" fill="#7e589a"/>
+  <path d="m84 446 64 32 50-26 69 40 63-52 66 19v94H84z" fill="#382e66"/>
+  <path d="m84 471 65 38 61-14 45 21 84-29 57 17v54H84z" fill="#141b34"/>
+  <path d="m184 546 56-143 58 143-58-43z" fill="url(#foil)"/>
+  <path d="m240 403 58 143-58-43z" fill="#716aba"/>
+  <path d="M98 172h284M98 607h284" stroke="url(#foil)" stroke-width="2"/>
+  <g text-anchor="middle" fill="url(#foil)" font-family="serif">
+    <text x="240" y="587" font-size="34" letter-spacing="2">Halo Signal</text>
+  </g>
+</svg>

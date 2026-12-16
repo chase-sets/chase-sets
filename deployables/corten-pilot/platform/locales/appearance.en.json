@@ -1,0 +1,16 @@
+{
+  "title": "Appearance",
+  "theme": "Color theme",
+  "dark": "Dark",
+  "light": "Light",
+  "system": "System",
+  "motion": "Motion",
+  "device": "Follow device",
+  "reduce": "Reduce motion",
+  "full": "Full motion",
+  "save": "Save appearance",
+  "close": "Close",
+  "saved": "Appearance saved.",
+  "failed": "We couldn’t confirm your changes. Try again.",
+  "conflict": "Your preferences changed. Reload before trying again."
+}

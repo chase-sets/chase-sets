@@ -4,12 +4,12 @@ use std::sync::LazyLock;
 
 use corten::{
     Caller, Identify, Refused, Route,
-    http::{HeaderMap, Uri, request::Parts},
+    http::{Uri, request::Parts},
 };
 pub use platform::{
     api::Actor,
     nav::{self, NavItem},
-    session::ColorMode,
+    session::Presentation,
 };
 use platform::{receipt::Receipt, session};
 
@@ -56,7 +56,7 @@ pub(crate) enum Found {
 
 impl Identify<Shared> for Found {
     async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
-        Ok(look_up(&parts.headers, &parts.uri, config).await)
+        Ok(look_up(parts, config).await)
     }
 }
 
@@ -68,16 +68,16 @@ pub(crate) async fn find(parts: &Parts, config: &Shared) -> Found {
 
 /// Whose the request is: its session, else its guest checkout (a guest has only the guest
 /// checkout's cookie, and the API answers with the guest's actor, as marketplace resolves it).
-async fn look_up(headers: &HeaderMap, uri: &Uri, config: &Shared) -> Found {
+async fn look_up(parts: &Parts, config: &Shared) -> Found {
+    let headers = &parts.headers;
     let cookies = [session::SESSION_COOKIE, crate::sign_in::GUEST_CHECKOUT_COOKIE];
     let Some(forward) = session::forwarded_for(headers, &cookies) else { return Found::SignedOut };
-    let color_mode = ColorMode::from_headers(headers);
     // A session the write just started is read after that write, as marketplace's
     // `resolveActorFromAuthContext` reads it with the address's receipt: an invitation's
     // acceptance or a registration signs in and lands on a page carrying its receipt. When that
     // read fails, it is read again as it stands (`shouldRetryWithoutFreshWrite`).
     let as_it_stands = config.platform.caller(&forward, config.proto, None);
-    let found = match after_write(uri) {
+    let found = match after_write(&parts.uri) {
         Some(receipt) => match config.platform.caller(&forward, config.proto, Some(&receipt)).identify().await {
             Identity::Unknown => as_it_stands.identify().await,
             found => found,
@@ -85,7 +85,13 @@ async fn look_up(headers: &HeaderMap, uri: &Uri, config: &Shared) -> Found {
         None => as_it_stands.identify().await,
     };
     match found {
-        Identity::Actor(actor) => Found::Account(Viewer { actor, color_mode }),
+        Identity::Actor(actor) => {
+            let mut viewer = Viewer { actor, presentation: Presentation::fallback(parts) };
+            if !viewer.guest() {
+                viewer.presentation = as_it_stands.presentation(parts, &viewer.actor).await;
+            }
+            Found::Account(viewer)
+        }
         Identity::SignedOut => Found::SignedOut,
         Identity::Unknown => Found::Unknown,
     }
@@ -693,10 +699,18 @@ impl Identify<Shared> for OfferBuyer {
     }
 }
 
-#[derive(Clone, Debug, Hash)]
+#[derive(Clone, Debug)]
 pub struct Viewer {
     pub actor: Actor,
-    pub color_mode: ColorMode,
+    pub presentation: Presentation,
+}
+
+// Corten hashes the caller to decide whether a navigation can keep the shell.
+// Display cache availability must never change that identity.
+impl std::hash::Hash for Viewer {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.actor.hash(state);
+    }
 }
 
 impl Viewer {

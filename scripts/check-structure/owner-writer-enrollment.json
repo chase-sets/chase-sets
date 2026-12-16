@@ -1039,6 +1039,17 @@
       "reason": "Sync-run composition and settlement append separate run streams, not Connection lifecycle events."
     },
     {
+      "file": "bounded-contexts/channels/features/tcgplayer-csv/api/runtime.ts",
+      "symbol": "createTcgplayerCsvRuntime > bindConnectorReadbackRun",
+      "sink": "dependencies.transactionalEventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/tcgplayer-csv/api/runtime.ts::createTcgplayerCsvRuntime > bindConnectorReadbackRun",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "A connector-readback run binding appends its own run stream, not Connection lifecycle events."
+    },
+    {
       "file": "bounded-contexts/channels/features/tcgplayer-csv/integrations/outbound-sync-settlement.ts",
       "symbol": "createTcgplayerClaimedReservationRunSettlementPort > settleBoundRun",
       "sink": "eventStore.appendToStreamInTransaction",

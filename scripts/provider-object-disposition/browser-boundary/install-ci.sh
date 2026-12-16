@@ -126,6 +126,7 @@ cp -aL --no-preserve=ownership -- /etc/fonts/. "$target/root/etc/fonts/"
 # dependencies at their original absolute paths inside the private root.
 mark resolve-dependencies
 timing resolve-dependencies
+binaries=()
 while IFS= read -r -d '' binary; do
   # Avoid a readelf process for each browser asset. Keep ELF, regular and
   # thin archive candidates, and fall back to readelf on a short/failed read.
@@ -136,16 +137,21 @@ while IFS= read -r -d '' binary; do
     esac
   fi
   if /usr/bin/readelf -h "$binary" >/dev/null 2>&1; then
-    dependencies="$(/usr/bin/python3 /usr/bin/lddtree -l "$binary")"
-    while IFS= read -r dependency; do
-      case "$dependency" in
-        "$target"/*) continue ;;
-        /*) install -D -o root -g root -m 0755 "$(realpath -e "$dependency")" "$target/root$dependency" ;;
-        *) refuse dependency-unresolved ;;
-      esac
-    done <<< "$dependencies"
+    binaries+=("$binary")
   fi
 done < <(find "$target/root/browser" -type f -print0)
+# Resolve every input in one Python process per fresh installation. Check the
+# exit status before consuming any output: lddtree can print a partial list.
+if (( ${#binaries[@]} )); then
+  dependencies="$(/usr/bin/python3 /usr/bin/lddtree -l "${binaries[@]}")"
+  while IFS= read -r dependency; do
+    case "$dependency" in
+      "$target"/*) continue ;;
+      /*) install -D -o root -g root -m 0755 "$(realpath -e "$dependency")" "$target/root$dependency" ;;
+      *) refuse dependency-unresolved ;;
+    esac
+  done <<< "$dependencies"
+fi
 
 mark private-root-files
 printf 'provider-window:x:%s:%s::/tmp:/nonexistent\n' "$uid" "$gid" > "$target/root/etc/passwd"

@@ -15,13 +15,15 @@
   "selectorCases": [
     {
       "file": "bounded-contexts/ordering/features/postage-policies/ui/routes/postage-policies.tsx",
-      "suites": ["admin_commerce"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     },
     {
       "file": "bounded-contexts/ordering/features/postage-policies/ui/routes/postage-policies-detail.tsx",
-      "suites": ["admin_commerce"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     }
   ]
 }

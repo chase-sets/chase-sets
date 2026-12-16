@@ -46,6 +46,7 @@ function reviewApi() {
   let assertion: string | null = null;
   let revision = 4;
   let matched = 412;
+  let needsPrinting = true;
   let waiting = [
     { skuId: "7002001", name: "Charizard ex", number: "199/165" },
     { skuId: "7002002", name: "Mew ex", number: "151/165" },
@@ -81,7 +82,13 @@ function reviewApi() {
       return json({
         review: {
           status: "needs-you",
-          counts: { matched, needsYou: 1 + slabs.length, awaitingForm: waiting.length, excluded: 1, matching: 0 },
+          counts: {
+            matched,
+            needsYou: Number(needsPrinting) + slabs.length,
+            awaitingForm: waiting.length,
+            excluded: 1,
+            matching: 0,
+          },
           form: {
             assertion,
             assertedAt: assertion ? "2026-12-15T10:00:00.000Z" : null,
@@ -89,18 +96,20 @@ function reviewApi() {
             awaiting: waiting.length,
           },
           needsYou: {
-            items: [
-              {
-                skuId: "7001001",
-                revision: 3,
-                reason: "choose-printing",
-                action: choose("Printing", [
-                  ["opt_holo", "Holofoil"],
-                  ["opt_reverse", "Reverse Holofoil"],
-                ]),
-                listing: listing("Umbreon ex", "161/131"),
-              },
-            ],
+            items: needsPrinting
+              ? [
+                  {
+                    skuId: "7001001",
+                    revision: 3,
+                    reason: "choose-printing",
+                    action: choose("Printing", [
+                      ["opt_holo", "Holofoil"],
+                      ["opt_reverse", "Reverse Holofoil"],
+                    ]),
+                    listing: listing("Umbreon ex", "161/131"),
+                  },
+                ]
+              : [],
             nextCursor: null,
           },
         },
@@ -147,6 +156,11 @@ function reviewApi() {
       return json({ kind: "saved" });
     }
     const answered = /^\/api\/inventory\/channel-skus\/tcgplayer\/(\d+)\/answer$/.exec(url.pathname);
+    if (answered?.[1] === "7001001" && body.optionId === "opt_reverse" && body.revision === 3 && needsPrinting) {
+      needsPrinting = false;
+      matched++;
+      return json({ kind: "answered", state: "matched", revision: 4 });
+    }
     if (answered && body.optionId === "opt_graded" && waiting.some((sku) => sku.skuId === answered[1])) {
       // A slab leaves the waiting list for its own question.
       slabs.push(answered[1]!);
@@ -268,6 +282,30 @@ async function markSlabsThenConfirmTheRest(page: Page) {
 }
 
 export function registerSellerSkuReviewTests() {
+  test.describe("SKU review without JavaScript", () => {
+    test.use({ javaScriptEnabled: false });
+    test("Back after saving a printing does not repeat the answer @marketplace-seller @browser-e2e-seed", async ({
+      page,
+    }) => {
+      test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+      await withReviewSeller(page, async (origin, writes) => {
+        await page.goto(origin + reviewPath);
+        await page.getByRole("button", { name: "Reverse Holofoil" }).click();
+        await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+        await expect(page.getByText("Umbreon ex")).toHaveCount(0);
+        await page.getByRole("link", { name: "Show listings we can't link yet (1)" }).click();
+        await expect(page.getByText("This printing isn't in the Chase Sets catalog for this item yet.")).toBeVisible();
+        await page.goBack();
+        await expect(page).toHaveURL(origin + reviewPath);
+        await expect(page.getByRole("heading", { name: "TCGplayer listings", level: 1 })).toBeVisible();
+        await page.reload();
+        await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
+        expect(writes).toEqual([
+          { path: root + "/tcgplayer/7001001/answer", body: { optionId: "opt_reverse", revision: 3 } },
+        ]);
+      });
+    });
+  });
   test("seller opens the TCGplayer listings review from inventory @marketplace-seller @browser-e2e-seed @mobile", async ({
     page,
   }) => {

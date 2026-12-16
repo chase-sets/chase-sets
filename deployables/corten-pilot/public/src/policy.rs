@@ -5,10 +5,8 @@
 //! the header with Print, the counsel-review banner while the document is not yet published, the
 //! version, the contents and the sections.
 //!
-//! Each page is the same for everyone (`Public`). Only the promo bar in the shell is read, so a
-//! cache in front keeps a page as long as the home page's (four minutes, a minute stale) while
-//! that read succeeds, and the browser only otherwise.
-use std::{sync::LazyLock, time::Duration};
+//! Only the promo data is shared; the document includes the visitor's appearance choice.
+use std::sync::LazyLock;
 
 use corten::prelude::*;
 use serde::Deserialize;
@@ -18,10 +16,6 @@ use crate::{
     text::{HomeMsg, Pilot, PolicyMsg},
     views::{self, HomeLayout},
 };
-
-const FRESH: Duration = Duration::from_secs(60);
-const SHARED: Duration = Duration::from_secs(240);
-const STALE: Duration = Duration::from_secs(60);
 
 /// A document as its page draws it.
 #[derive(Debug, Deserialize)]
@@ -140,48 +134,40 @@ pub fn serves(path: &str) -> bool {
     Doc::ALL.iter().any(|doc| doc.policy().href == path)
 }
 
-pub(crate) async fn terms(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn terms(req: Req, State(config): State<Shared>) -> HtmlResult {
     page(req, config, Doc::Terms).await
 }
 
-pub(crate) async fn privacy(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn privacy(req: Req, State(config): State<Shared>) -> HtmlResult {
     page(req, config, Doc::Privacy).await
 }
 
-pub(crate) async fn founders(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn founders(req: Req, State(config): State<Shared>) -> HtmlResult {
     page(req, config, Doc::Founders).await
 }
 
-pub(crate) async fn seller_agreement(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn seller_agreement(req: Req, State(config): State<Shared>) -> HtmlResult {
     page(req, config, Doc::SellerAgreement).await
 }
 
-pub(crate) async fn payments_terms(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn payments_terms(req: Req, State(config): State<Shared>) -> HtmlResult {
     page(req, config, Doc::PaymentsTerms).await
 }
 
-pub(crate) async fn agent_terms(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn agent_terms(req: Req, State(config): State<Shared>) -> HtmlResult {
     page(req, config, Doc::AgentTerms).await
 }
 
-pub(crate) async fn authenticity_terms(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn authenticity_terms(req: Req, State(config): State<Shared>) -> HtmlResult {
     page(req, config, Doc::AuthenticityTerms).await
 }
 
-async fn page(req: Req, config: Shared, doc: Doc) -> Public<HtmlResult> {
+async fn page(req: Req, config: Shared, doc: Doc) -> HtmlResult {
     let promos = crate::home::promos(&config).await;
-    let read = promos.is_ok();
-    let page = render(&req, &config, doc, &promos.unwrap_or_default());
-    let public = Public::new(FRESH, page).stale_while_revalidate(STALE);
-    if read { public.shared(SHARED) } else { public }
+    render(&req, &config, doc, &promos.unwrap_or_default())
 }
 
-fn render(
-    req: &Req,
-    config: &Shared,
-    doc: Doc,
-    promos: &[crate::presence::Promo],
-) -> corten::Result<corten::HtmlResponse<corten::ForAll>> {
+fn render(req: &Req, config: &Shared, doc: Doc, promos: &[crate::presence::Promo]) -> HtmlResult {
     let t: PolicyMsg = req.t();
     let home: HomeMsg = req.t();
     let p: Pilot = req.t();

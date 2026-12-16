@@ -15,7 +15,6 @@
       "route": {
         "routeId": "dimensions",
         "routePath": "dimensions",
-        "fileExport": "./routes/admin/dimensions",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -28,7 +27,6 @@
       "route": {
         "routeId": "dimensions-detail",
         "routePath": "dimensions/:id",
-        "fileExport": "./routes/admin/dimensions-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"

@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use corten::{Local, NavLink, NavTo, prelude::*};
 use corten_ui::MenuButton;
 use platform::ui::{
+    appearance::{AppearanceMsg, AppearanceSheet, AppearanceSheetId},
+    motion::{Effect, Motion},
     nav_bar::{NavActions, NavBar, NavBrand, NavSections},
     sheet::{Sheet, SheetHeader, SheetWidth, Side as SheetSide},
     visually_hidden::VisuallyHidden,
@@ -64,6 +66,7 @@ struct AccountMenuId;
 pub fn AdminNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render {
     let sections = auth::sections(viewer);
     let m: SignInMsg = req.t();
+    let appearance: AppearanceMsg = req.t();
     // Each bar is one group: its entries the pilot serves, each current on the pages under it.
     let top_entries: Vec<(Local, &str)> =
         sections.iter().filter_map(|section| Some((own(req, &format!("/{section}"))?, *section))).collect();
@@ -99,6 +102,15 @@ pub fn AdminNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render {
                         <a role="menuitem" class={Item} href={link_to(req, "/access/sessions").unwrap_or_default()}>
                             {m.menu_sessions()}
                         </a>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            class={(Item, Plain)}
+                            command="show-modal"
+                            commandfor={AppearanceSheetId}
+                        >
+                            {appearance.title()}
+                        </button>
                         <form method="post" action={sign_in::sign_out::SignOut}>
                             <button type="submit" role="menuitem" class={(Item, Plain)}>{m.menu_sign_out()}</button>
                         </form>
@@ -106,6 +118,14 @@ pub fn AdminNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render {
                 </div>
             </div>
         </header>
+        <AppearanceSheet
+            t={appearance}
+            req={req}
+            action={sign_in::appearance::Appearance}
+            home={crate::site::files::Home}
+            owner={&viewer.user_id}
+            current={viewer.presentation}
+        />
     }
 }
 
@@ -234,7 +254,7 @@ pub fn SectionNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render
                 </nav>
             </dialog>
             if !shown.is_empty() {
-                <nav class={Bottom} aria-label={&label} data-admin-bottom-nav="true">
+                <nav class={(Bottom, Motion { effect: Effect::Controls })} aria-label={&label} data-admin-bottom-nav="true">
                     <ul>
                         for item in &shown {
                             <li><PageLink req={req} here={here} item={item} side={&side} /></li>
@@ -242,7 +262,12 @@ pub fn SectionNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render
                         if !more.is_empty() {
                             <li>
                                 <button type="button" class={Item} popovertarget={AdminMoreId}>{p.shell_more()}</button>
-                                <ul class={More} id={AdminMoreId} popover on:click={js::picked(event, target)}>
+                                <ul
+                                    class={(More, Motion { effect: Effect::Pop })}
+                                    id={AdminMoreId}
+                                    popover
+                                    on:click={js::picked(event, target)}
+                                >
                                     for item in &more {
                                         <li><PageLink req={req} here={here} item={item} side={&side} /></li>
                                     }
