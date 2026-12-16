@@ -152,9 +152,8 @@ for `not-ready`: `checkedRules` must list each of the eleven
 - Any other failure, an `unknown` status or rule, malformed or incomplete
   output, or a missing or duplicate rule ID returns the brief to drafting.
 
-This prospective proof grants neither dispatch authority nor a semantic pass:
-the fresh pressure test and a current trusted-default-branch readiness receipt
-(Enforcement below) still decide dispatch.
+This prospective check evaluates structure, not meaning. Direct delivery
+requires independent review, not an issue-readiness receipt.
 
 A `chase-sets/chase-sets-controller` brief keeps the same body standard, lint
 and pressure test, but follows that repository's readiness and release
@@ -341,26 +340,6 @@ Terminate in exactly one disposition:
 a genuinely new gap is a new fixed-scope issue. Never mark a replacement
 runnable before it passes the definition-of-ready checklist — filing an unready
 replacement moves the failure rather than fixing it.
-
-## Enforcement — definition of ready
-
-The milestone orchestrator runs the trusted-default-branch
-`.github/workflows/issue-readiness.yml` only for the issue being considered and
-consumes that run's exact `issue-readiness/v1` artifact through
-`consumeIssueReadinessReceipt()` in `scripts/issue-readiness.mjs`. Missing,
-malformed, stale, and `unknown` receipts are rejected; `not-ready` routes to a
-planning-repair pass. The stable issue comment is operator-facing history, not
-dispatch authority. Invoke the workflow at the repository default-branch ref;
-the workflow rejects every other ref before loading the checker.
-
-The machine receipt proves only the structural rules in
-`references/issue-standard.md`. The independent semantic pressure test remains
-separate and can reject a structurally `ready` issue; the consumer represents
-that result as planning repair without rewriting the receipt.
-
-Retrofit policy: apply to new planning and to issues at dispatch time. Do not
-mass-rewrite the existing corpus (anti-ratchet); it converges lazily,
-highest-traffic first.
 
 ## Routing
 

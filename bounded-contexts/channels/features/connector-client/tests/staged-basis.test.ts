@@ -329,11 +329,15 @@ describe("automatic Staged reservation preparation", () => {
     ["absent", records.slice(0, 1), "couldn't match a listing"],
     ["pending", [records[0]!, "102,Near Mint,b,1,-1,1.00"], "pending quantity changes"],
     ["nonmember pending", [...records, "103,Near Mint,c,1,1,1.00"], "pending quantity changes"],
-    ["oversize", [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"], "larger than Chase Sets"],
+    [
+      "oversize",
+      [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"],
+      "limit of 512 listings or a 1 MB",
+    ],
     [
       "too many rows",
       Array.from({ length: 513 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
-      "larger than Chase Sets",
+      "limit of 512 listings or a 1 MB",
     ],
     ["incomplete", records, "couldn't verify all"],
     ["schema", records, "couldn't verify all"],
