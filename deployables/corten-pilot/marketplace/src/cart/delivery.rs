@@ -22,14 +22,19 @@ pub struct Comparison {
 pub enum Delivery {
     Plain,
     Deferred,
+    CompareAgain,
     Failed,
     Quoted(Box<DeliveredQuote>),
+}
+
+pub(super) fn eligible(buyer: &Buyer) -> bool {
+    matches!(buyer, Buyer::Account(viewer) if !viewer.guest())
 }
 
 impl QuoteFigure {
     pub fn amount(&self) -> Option<&str> {
         match self {
-            Self::Exact(s) | Self::Estimated(s) => Some(s),
+            Self::Exact(s) | Self::Estimated(s) => platform::money::decimal(s).map(|_| s.as_str()),
             Self::Unavailable => None,
         }
     }
@@ -37,9 +42,7 @@ impl QuoteFigure {
 
 impl Allocation {
     pub fn complete(&self) -> bool {
-        [&self.items, &self.shipping, &self.tax, &self.fees, &self.delivered_total]
-            .iter()
-            .all(|row| row.amount().and_then(platform::money::decimal).is_some())
+        [&self.items, &self.shipping, &self.tax, &self.fees, &self.delivered_total].iter().all(|row| row.amount().is_some())
     }
 }
 
@@ -67,7 +70,7 @@ impl DeliveredQuote {
                     && self.destination == "first-saved"
                     && self.current.complete()
                     && alt.complete()
-                    && self.savings.amount().and_then(platform::money::decimal).is_some()
+                    && self.savings.amount().is_some()
                     && !alt.snapshot_id.is_empty()
                     && alt.snapshot_id == accepted.snapshot_id
                     && self.source_revision == accepted.source_revision
@@ -75,8 +78,8 @@ impl DeliveredQuote {
                     && offer.available
                     && offer.decision == "declined"
                     && switch.decision == "accepted"
-                    && offer.proposed_line_id.is_some()
-                    && offer.proposed_listing_id.is_some()
+                    && offer.proposed_line_id.as_ref().is_some_and(|id| !id.trim().is_empty())
+                    && offer.proposed_listing_id.as_ref().is_some_and(|id| !id.trim().is_empty())
                     && switch.proposed_line_id == offer.proposed_line_id
                     && switch.proposed_listing_id == offer.proposed_listing_id
             }
@@ -87,14 +90,14 @@ impl DeliveredQuote {
 
 fn quoted(answer: QuotedCart) -> CartScreen {
     let mut screen = CartScreen::of(answer.cart);
-    if screen.ready() && screen.readiness.as_ref().is_some_and(|r| answer.delivered_quote.matches(r)) {
+    if screen.ready()
+        && screen.readiness.as_ref().is_some_and(|r| answer.delivered_quote.matches(r))
+        && (!screen.offer() || screen.offered_line().is_some())
+    {
         screen.delivery = Delivery::Quoted(Box::new(answer.delivered_quote));
     } else {
         // Never treat quote savings as item savings, or submit a decision from a malformed pair.
         screen.delivery = Delivery::Failed;
-        if screen.offer() {
-            screen.readiness = None;
-        }
     }
     screen
 }
@@ -106,7 +109,7 @@ pub(crate) async fn delivered(
     headers: HeaderMap,
     Params(route): Params<url::DeliveredCart>,
 ) -> HtmlResult<Patches> {
-    if !matches!(buyer, Buyer::Account(_)) {
+    if !eligible(&buyer) {
         return Err(corten::Error::status(StatusCode::FORBIDDEN));
     }
     let caller = config.platform.caller(&headers, config.proto, None);

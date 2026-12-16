@@ -411,6 +411,7 @@ async function deliveredCart(page, js, theme) {
   await expect(totals).toHaveText(["$463.99Estimated", "$457.87Estimated"]);
   await expect(costs.getByRole("row", { name: /Shipping/ })).toContainText("$8.37");
   await expect(summary).toContainText("Save an estimated $6.12 delivered");
+  await expect(summary).toContainText("Charizard · Card Vault");
   await expect(summary).not.toContainText("$10.99");
   await expect(summary.locator('form:has(input[value="accepted"]) input[name="snapshot"]')).toHaveValue("cr_accepted");
   await expect(summary.locator('form:has(input[value="declined"]) input[name="snapshot"]')).toHaveValue("cr_declined");

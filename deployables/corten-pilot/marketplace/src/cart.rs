@@ -306,10 +306,15 @@ impl CartScreen {
         self.ready() && self.readiness.as_ref().is_some_and(|r| r.declined.optimization.available)
     }
 
+    pub fn offered_line(&self) -> Option<&Line> {
+        let proposed = self.readiness.as_ref()?.declined.optimization.proposed_line_id.as_ref()?;
+        self.lines.iter().find(|l| l.line_ids.contains(proposed))
+    }
+
     /// The listing the offer switches to, for its seller's name and reputation.
     pub fn offered(&self) -> Option<&SellerOption> {
         let optimization = &self.readiness.as_ref()?.declined.optimization;
-        let line = self.lines.iter().find(|l| Some(&l.line.line_id) == optimization.proposed_line_id.as_ref())?;
+        let line = self.offered_line()?;
         option(&line.line, optimization.proposed_listing_id.as_deref())
     }
 }
@@ -649,8 +654,12 @@ async fn render(
                 .map(|page| page.give::<CartCount>(None));
         }
     };
-    if matches!(buyer, Buyer::Account(_)) && handoff.is_some() && screen.ready() && !screen.pending && !screen.offer() {
-        screen.delivery = Delivery::Deferred;
+    if delivery::eligible(buyer) && screen.ready() && !screen.pending && !screen.offer() {
+        if handoff.is_some() {
+            screen.delivery = Delivery::Deferred;
+        } else if matches!(notice, Some(Notice::Checkout(_))) {
+            screen.delivery = Delivery::CompareAgain;
+        }
     }
     document(req, buyer, &screen, notice.as_ref())
 }
@@ -772,6 +781,10 @@ pub(crate) async fn checkout(
     uri: Uri,
     Form(input): Form<CheckoutInput>,
 ) -> HtmlResult {
+    // A quote belongs to the signed-in cart. Never transfer its decision to a guest checkout.
+    if input.snapshot.is_some() && !delivery::eligible(&buyer) {
+        return sign_in_to_cart(&req);
+    }
     let decisions = input.decisions();
     if let Buyer::Guest(_) = buyer {
         let session = buyer.session();

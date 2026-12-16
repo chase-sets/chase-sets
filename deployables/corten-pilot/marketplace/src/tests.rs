@@ -306,7 +306,7 @@ fn snapshot(id: &str, status: &str, lines: &[Presented], decision: &str, offer: 
 fn cart(session: &str) -> Value {
     let charizard = [("lst_chase_charizard", "Chase Sets", "399.99"), ("lst_vault_charizard", "Card Vault", "389.00")];
     match session {
-        "delivered" | "quote_down" => {
+        "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => {
             let mut ordinary = cart("buyer");
             let r = &mut ordinary["readiness"];
             r["loaded"]["optimization"] = json!({"available":false, "decision":"none"});
@@ -523,6 +523,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return Json(json!({ "actor": { "userId": "usr_guest", "accountId": "acc_guest", "roleKey": "guest-buyer", "permissions": permissions } }))
             .into_response();
     }
+    if uri.path() == "/api/auth/session" && session == "guest_role" {
+        return Json(
+            json!({ "actor": { "userId": "usr_guest", "accountId": "acc_guest", "roleKey": "guest-buyer", "permissions": [] } }),
+        )
+        .into_response();
+    }
     if uri.path() == "/api/auth/session" && session == "payment_staff" {
         // Platform staff who may see a payment's provider details.
         let permissions = ["orders.view", "support.manage"];
@@ -582,7 +588,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "reader" => actor(&["inventory.view"]),
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
-            "other" | "buyer" | "collector" | "delivered" | "quote_down" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            "other" | "buyer" | "collector" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => actor(&[]),
             "guest" => actor(&["guest-checkout.manage"]),
             // An account that sees items as a seller and may take offers.
             "trader" => actor(&["offers.view", "listings.view", "offers.manage"]),
@@ -4477,6 +4484,12 @@ fn quoted_cart(session: &str) -> Value {
         "alternative":{"snapshotId":"cr_accepted","items":exact("410.50"), "shipping":estimated("8.37"),
             "tax":estimated("29.00"),"fees":estimated("10.00"),"deliveredTotal":estimated("457.87")}
     });
+    match session {
+        "mismatched" => answer["deliveredQuote"]["alternative"]["snapshotId"] = json!("wrong-cart"),
+        "wrong_revision" => answer["deliveredQuote"]["sourceRevision"] = json!("old"),
+        "missing_switch" => answer["deliveredQuote"]["alternative"] = Value::Null,
+        _ => {}
+    }
     if session == "collector" {
         let mut mixed = cart("collector");
         mixed["readiness"]["declined"] = mixed["readiness"]["loaded"].clone();
@@ -4553,12 +4566,63 @@ async fn delivered_cart_never_patches_another_revision_or_starts_a_stale_choice(
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Your cart changed"));
     assert_eq!(checkout_calls(&pilot).len(), 1);
+    assert!(html.contains("Compare delivered costs") && html.contains(r#"href="/account/cart/delivered""#));
+    for session in ["mismatched", "wrong_revision", "missing_switch"] {
+        let (status, _, html) = pilot.send(get(DELIVERED, Some(session))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!html.contains("$457.87") && !html.contains("$6.12") && html.contains("Update totals"));
+        let forms = checkout_forms(&html);
+        assert_eq!(forms.len(), 1);
+        assert!(forms[0].contains(r#"name="offer" value="""#) && !forms[0].contains(r#"name="snapshot""#));
+    }
+}
+
+#[tokio::test]
+async fn a_changed_cart_after_merge_can_check_out_again_without_the_stale_quote() {
+    let pilot = Pilot::new().await;
+    let cookie = "chase_sets_session=delivered; chase_sets_anonymous_cart=anon_lines";
+    let (status, _, html) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), &format!("{DECLINED}&snapshot=before_merge"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Your cart changed"));
+    assert!(html.contains("Compare delivered costs") && !html.contains("data-corten-read-again"));
+    let forms = checkout_forms(&html);
+    assert_eq!(forms.len(), 1);
+    assert!(!forms[0].contains(r#"name="snapshot""#) && forms[0].contains(r#"name="offer" value="""#));
+    assert_eq!(checkout_calls(&pilot).len(), 2);
+    let (status, _, _) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), "offer=&line=&listing=")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let calls = checkout_calls(&pilot);
+    let sessions: Vec<_> = calls.iter().filter(|c| c.path.ends_with("/checkout-sessions")).collect();
+    assert_eq!(sessions.len(), 1);
+    let started: Value = serde_json::from_str(&sessions[0].body).unwrap();
+    assert_eq!(started["source"]["readinessSnapshotId"], "cr_fresh");
+}
+
+#[tokio::test]
+async fn delivered_cart_never_carries_an_account_choice_into_guest_checkout() {
+    let pilot = Pilot::new().await;
+    for cookie in [
+        GUEST_LINES,
+        "chase_sets_guest_checkout=gst_1; chase_sets_anonymous_cart=anon_lines",
+        "chase_sets_session=guest_role; chase_sets_anonymous_cart=anon_lines",
+    ] {
+        for body in [
+            "offer=&line=&listing=&snapshot=cr_loaded",
+            "offer=accepted&line=cli_charizard&listing=lst_vault_charizard&snapshot=cr_accepted",
+            "offer=declined&line=cli_charizard&listing=lst_vault_charizard&snapshot=cr_declined",
+        ] {
+            let (status, headers, _) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), body)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            assert_eq!(headers[header::LOCATION], "/sign-in?returnTo=%2Faccount%2Fcart");
+        }
+    }
+    assert!(pilot.stand.calls.lock().unwrap().iter().all(|c| c.method == Method::GET && c.path != QUOTE));
 }
 
 #[tokio::test]
 async fn delivered_cart_refuses_guests_and_distinguishes_unknown_from_free() {
     let pilot = Pilot::new().await;
-    for session in [None, Some("guest")] {
+    for session in [None, Some("guest"), Some("guest_role")] {
         let (status, _, _) = pilot.send(get(DELIVERED, session)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }

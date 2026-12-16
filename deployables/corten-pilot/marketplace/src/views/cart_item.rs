@@ -154,6 +154,8 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen) -> impl Patch {
                 {ReadAgain::now(url::DeliveredCart { comparison: CartComparison {
                     snapshot: Some(r.loaded.snapshot_id.clone()), revision: Some(r.loaded.source_revision.clone()),
                 } })}
+            } else if matches!(screen.delivery, Delivery::CompareAgain) {
+                <a class={Button} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_compare()}</a>
             } else if matches!(screen.delivery, Delivery::Failed) {
                 <p class={Muted} role="status">{t.page_delivery_unknown()}</p>
                 <a class={Button} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_update()}</a>
@@ -165,7 +167,10 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen) -> impl Patch {
                 review={readiness.is_some() && !screen.ready()}
                 primary={html! {
                     if let Some(snapshot) = checkout {
-                        <CheckoutForm snapshot={snapshot} label={t.page_check_out()} primary quoted={quote.is_some()} />
+                        <CheckoutForm
+                            snapshot={(!matches!(screen.delivery, Delivery::Failed)).then_some(snapshot)}
+                            label={t.page_check_out()} primary quoted={quote.is_some()}
+                        />
                     } else {
                         <CheckoutLink href={&url::CheckoutStart.href()} label={t.page_resolve_fulfillment()} primary />
                     }
@@ -218,10 +223,15 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
             if let (Some(snapshot), Some(savings)) = (switch, quote.savings.amount()) {
                 <div class={Switch}>
                     <strong>{t.page_delivery_lower(money(t, savings, &quote.currency).text())}</strong>
-                    if let Some(seller) = screen.offered().and_then(|s| s.seller_display_name.as_deref()) {
-                        <span>{seller}</span>
+                    if let Some(line) = screen.offered_line() {
+                        <span>
+                            {&line.line.item_title}
+                            if let Some(seller) = screen.offered().and_then(|s| s.seller_display_name.as_deref()) {
+                                " · " {seller}
+                            }
+                        </span>
                     }
-                    <CheckoutForm snapshot={snapshot} label={t.page_delivery_switch()} primary={false} quoted />
+                    <CheckoutForm snapshot={Some(snapshot)} label={t.page_delivery_switch()} primary={false} quoted />
                 </div>
             }
             <a class={RefreshQuote} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_update()}</a>
@@ -499,7 +509,7 @@ pub fn SavingsOffer<'a>(
             }
             <p class={Muted}>{description}</p>
             if let Some(snapshot) = snapshot {
-                <CheckoutForm snapshot={snapshot} label={t.page_use_lower_fulfillment()} primary={false} quoted={false} />
+                <CheckoutForm snapshot={Some(snapshot)} label={t.page_use_lower_fulfillment()} primary={false} quoted={false} />
             }
         </div>
     }
@@ -592,12 +602,12 @@ pub fn CheckoutLink<'a>(href: &'a str, label: &'a str, primary: bool) -> impl Re
 /// redirect to marketplace's checkout, which the app's policy allows (`form_action`). A plain
 /// form, so the browser leaves the page whether or not the script runs.
 #[component(css = CartItem)]
-pub fn CheckoutForm<'a>(snapshot: &'a Snapshot, label: &'a str, primary: bool, quoted: bool) -> impl Render {
-    let input = CheckoutInput::of(snapshot);
+pub fn CheckoutForm<'a>(snapshot: Option<&'a Snapshot>, label: &'a str, primary: bool, quoted: bool) -> impl Render {
+    let input = snapshot.map(CheckoutInput::of).unwrap_or_default();
     let f = CheckoutInput::FIELDS;
     html! {
         <form class={Post} method="post" action={url::CartCheckout}>
-            if quoted {
+            if let (true, Some(snapshot)) = (quoted, snapshot) {
                 <input type="hidden" name={f.snapshot} value={&snapshot.snapshot_id}>
             }
             <input type="hidden" name={f.offer} value={&input.offer}>

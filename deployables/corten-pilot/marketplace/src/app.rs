@@ -15,7 +15,7 @@
 //! | `GET /account/inventory/restock-decisions?<check>` | the pending restock decisions, and what the last write did |
 //! | `POST /account/inventory/restock-decisions/{id}/restock` | restock a decision's items |
 //! | `POST /account/inventory/restock-decisions/{id}/write-off` | write them off, with a damage note |
-//! | `GET /account/cart?after_write=..` | the account's cart, or a guest's, its readiness and total |
+//! | `GET /account/cart?after_write=..`, `GET /account/cart/delivered` | buyer cart; signed-in delivered comparison |
 //! | `POST /account/cart/quantity` | a line's quantity, one step down or up |
 //! | `POST /account/cart/remove` | remove a line |
 //! | `POST /account/cart/lock` | lock a line to its preferred listing |
