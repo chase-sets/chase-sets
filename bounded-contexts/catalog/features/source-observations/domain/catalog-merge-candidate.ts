@@ -227,6 +227,13 @@ export type MarkCatalogMergeCandidateStaleCommand = Readonly<{
   triggeredByObservationIds: readonly string[];
 }>;
 
+/** A repeat import re-keyed every member of an unreviewed candidate into other candidates. */
+export type SupersedeCatalogMergeCandidateCommand = Readonly<{
+  type: "SupersedeCatalogMergeCandidate";
+  successorCandidateIds: readonly string[];
+  supersededAt: string;
+}>;
+
 export type AddObservationToCatalogMergeCandidateCommand = Readonly<{
   type: "AddObservationToCatalogMergeCandidate";
   member: CatalogMergeCandidateObservationMember;
@@ -300,6 +307,7 @@ export type CatalogMergeCandidateCommand =
   | CreateCatalogMergeCandidateCommand
   | RefreshCatalogMergeCandidateCommand
   | MarkCatalogMergeCandidateStaleCommand
+  | SupersedeCatalogMergeCandidateCommand
   | AddObservationToCatalogMergeCandidateCommand
   | RemoveObservationFromCatalogMergeCandidateCommand
   | PromoteCatalogMergeCandidateCommand
@@ -332,6 +340,15 @@ type CatalogMergeCandidateMarkedStaleEventData = JsonObject &
     reason: string;
     staleAt: string;
     triggeredByObservationIds: readonly string[];
+  }>;
+
+type CatalogMergeCandidateSupersededEventData = JsonObject &
+  Readonly<{
+    candidateId: string;
+    successorCandidateIds: readonly string[];
+    releasedObservationIds: readonly string[];
+    reason: string;
+    supersededAt: string;
   }>;
 
 type CatalogMergeCandidateObservationAddedEventData = JsonObject &
@@ -419,6 +436,11 @@ export type CatalogMergeCandidateMarkedStaleEvent = DomainEvent<
   CatalogMergeCandidateMarkedStaleEventData
 >;
 
+export type CatalogMergeCandidateSupersededEvent = DomainEvent<
+  "catalog.merge-candidate.superseded",
+  CatalogMergeCandidateSupersededEventData
+>;
+
 export type CatalogMergeCandidateObservationAddedEvent = DomainEvent<
   "catalog.merge-candidate.observation-added",
   CatalogMergeCandidateObservationAddedEventData
@@ -468,6 +490,7 @@ export type CatalogMergeCandidateEvent =
   | CatalogMergeCandidateCreatedEvent
   | CatalogMergeCandidateRefreshedEvent
   | CatalogMergeCandidateMarkedStaleEvent
+  | CatalogMergeCandidateSupersededEvent
   | CatalogMergeCandidateObservationAddedEvent
   | CatalogMergeCandidateObservationRemovedEvent
   | CatalogMergeCandidatePromotedEvent
@@ -538,6 +561,31 @@ export const decideCatalogMergeCandidate: AggregateDecider<
             reason,
             staleAt: command.staleAt,
             triggeredByObservationIds,
+          },
+        },
+      ];
+    }
+    case "SupersedeCatalogMergeCandidate": {
+      requireRefreshable(state);
+      const releasedObservationIds = normalizeObservationIds(
+        state.snapshot.membership.map((member) => member.observationId),
+      );
+      assert(releasedObservationIds.length > 0, "Catalog Merge Candidate has no Source Observations to release.");
+      const successorCandidateIds = [
+        ...new Set(command.successorCandidateIds.map((id) => requireText(id, "Successor Catalog Merge Candidate ID"))),
+      ].sort();
+      assert(successorCandidateIds.length > 0, "A superseded Catalog Merge Candidate needs at least one successor.");
+      assert(!successorCandidateIds.includes(state.id), "A Catalog Merge Candidate cannot supersede itself.");
+
+      return [
+        {
+          type: "catalog.merge-candidate.superseded",
+          data: {
+            candidateId: state.id,
+            successorCandidateIds,
+            releasedObservationIds,
+            reason: `Superseded after a repeat import re-keyed its Source Observations into ${successorCandidateIds.join(", ")}.`,
+            supersededAt: command.supersededAt,
           },
         },
       ];
@@ -805,6 +853,16 @@ export const evolveCatalogMergeCandidate: AggregateEvolver<CatalogMergeCandidate
         statusReason: event.data.reason,
         updatedAt: event.data.staleAt,
         staleAt: event.data.staleAt,
+      };
+    case "catalog.merge-candidate.superseded":
+      // Non-terminal: a later import that regenerates this identity refreshes it again.
+      return {
+        ...state,
+        status: "stale",
+        statusReason: event.data.reason,
+        snapshot: { ...requireSnapshot(state), membership: [] },
+        updatedAt: event.data.supersededAt,
+        staleAt: event.data.supersededAt,
       };
     case "catalog.merge-candidate.observation-added":
       return {

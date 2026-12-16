@@ -1,0 +1,59 @@
+
+Source hunks only, zero context against the checksum-pinned v1.7.12 release.
+
+the MIT License
+
+Copyright (c) 2021 rhysd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
+THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+diff --git a/ast.go b/ast.go
+index c4ebe2a..e5f6e3d 100644
+--- a/ast.go
++++ b/ast.go
+@@ -402,0 +403,2 @@ type Concurrency struct {
++	// Queue is the queue strategy for pending workflow runs. Valid values are "single" (default) and "max".
++	Queue *String
+diff --git a/parse.go b/parse.go
+index 2b0ed57..fa2311b 100644
+--- a/parse.go
++++ b/parse.go
+@@ -822,0 +823,10 @@ func (p *parser) parseConcurrency(pos *Pos, n *yaml.Node) *Concurrency {
++		case "queue":
++			ret.Queue = p.parseString(e.val, false)
++			if ret.Queue != nil && !ret.Queue.ContainsExpression() {
++				switch ret.Queue.Value {
++				case "max", "single":
++					// ok
++				default:
++					p.errorf(e.val, "invalid value %q for \"queue\" in \"concurrency\" section. valid values are \"max\" and \"single\"", ret.Queue.Value)
++				}
++			}
+@@ -824 +834 @@ func (p *parser) parseConcurrency(pos *Pos, n *yaml.Node) *Concurrency {
+-			p.unexpectedKey(e.key, "concurrency", []string{"group", "cancel-in-progress"})
++			p.unexpectedKey(e.key, "concurrency", []string{"cancel-in-progress", "group", "queue"})
+@@ -829,0 +840,3 @@ func (p *parser) parseConcurrency(pos *Pos, n *yaml.Node) *Concurrency {
++	if ret.Queue != nil && ret.CancelInProgress != nil && !ret.Queue.ContainsExpression() && ret.Queue.Value == "max" && ret.CancelInProgress.Expression == nil && ret.CancelInProgress.Value {
++		p.errorfAt(ret.Queue.Pos, "\"queue: max\" cannot be combined with \"cancel-in-progress: true\" in \"concurrency\" section")
++	}
+diff --git a/rule_expression.go b/rule_expression.go
+index ca0c53c..9d15fcb 100644
+--- a/rule_expression.go
++++ b/rule_expression.go
+@@ -511,0 +512 @@ func (rule *RuleExpression) checkConcurrency(c *Concurrency, workflowKey string)
++	rule.checkString(c.Queue, workflowKey)

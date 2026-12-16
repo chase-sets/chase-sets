@@ -152,6 +152,55 @@ describe("Catalog Merge Candidate domain", () => {
     });
   });
 
+  it("supersedes an unreviewed candidate by releasing its members to named successors, and refuses misuse", () => {
+    const created = decideCatalogMergeCandidate(initialCatalogMergeCandidateState, {
+      type: "CreateCatalogMergeCandidate",
+      candidateId: "cand_pokemon_en_base1_043_standard",
+      snapshot: candidateSnapshot(),
+      createdAt: "2026-06-24T10:00:00.000Z",
+    })[0];
+    const state = evolveCatalogMergeCandidate(initialCatalogMergeCandidateState, created);
+    const supersede = (successorCandidateIds: readonly string[]) => ({
+      type: "SupersedeCatalogMergeCandidate" as const,
+      successorCandidateIds,
+      supersededAt: "2026-12-16T10:00:00.000Z",
+    });
+
+    const superseded = decideCatalogMergeCandidate(state, supersede(["cand_b", "cand_a", "cand_b"]))[0]!;
+    expect(superseded).toEqual({
+      type: "catalog.merge-candidate.superseded",
+      data: {
+        candidateId: "cand_pokemon_en_base1_043_standard",
+        successorCandidateIds: ["cand_a", "cand_b"],
+        releasedObservationIds: ["obs_tcgdex_base1_43", "obs_tcgplayer_base1_43"],
+        reason: "Superseded after a repeat import re-keyed its Source Observations into cand_a, cand_b.",
+        supersededAt: "2026-12-16T10:00:00.000Z",
+      },
+    });
+    const supersededState = evolveCatalogMergeCandidate(state, superseded);
+    expect(supersededState).toMatchObject({
+      status: "stale",
+      statusReason: superseded.data.reason,
+      staleAt: "2026-12-16T10:00:00.000Z",
+      snapshot: { identity: state.snapshot!.identity, membership: [] },
+    });
+
+    expect(() => decideCatalogMergeCandidate(supersededState, supersede(["cand_a"]))).toThrow(
+      "Catalog Merge Candidate has no Source Observations to release.",
+    );
+    expect(() => decideCatalogMergeCandidate(state, supersede([]))).toThrow("at least one successor");
+    expect(() => decideCatalogMergeCandidate(state, supersede([state.id!]))).toThrow("cannot supersede itself");
+    const ignored = decideCatalogMergeCandidate(state, {
+      type: "IgnoreCatalogMergeCandidate",
+      reason: "Not one card.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      ignoredAt: "2026-12-16T09:00:00.000Z",
+    })[0]!;
+    expect(() =>
+      decideCatalogMergeCandidate(evolveCatalogMergeCandidate(state, ignored), supersede(["cand_a"])),
+    ).toThrow("Terminal Catalog Merge Candidates cannot be changed.");
+  });
+
   it("removes one observation from candidate membership without deleting the observation", () => {
     const created = decideCatalogMergeCandidate(initialCatalogMergeCandidateState, {
       type: "CreateCatalogMergeCandidate",
