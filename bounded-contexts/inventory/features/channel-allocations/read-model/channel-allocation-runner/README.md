@@ -27,6 +27,19 @@ refers to this crate.
   would bind as a PostgreSQL array literal, also stalls the group until an
   operator hands it back to the incumbent.
 
+## Parity tests
+
+- `../projection.native-parity.test.ts` compares the plan with the incumbent
+  handler's statement and binds; it runs when
+  `INVENTORY_CHANNEL_ALLOCATION_PROJECTION_PARITY_BINARY` names the
+  `projection_parity` example.
+- `../channel-allocation-native-runner-parity.db.test.ts` replays stored facts
+  through this runner and the incumbent against one disposable PostgreSQL
+  database and compares rows, ledger, quarantine and lease handback. It runs
+  when `INVENTORY_ALLOCATION_RUNNER_URL`, `_MARKER` and `_BINARY` (the
+  `channel_allocation_runner_parity` example) are set; `_PG_MAJOR` selects 16
+  or 18.
+
 ## Not covered
 
 - Recovery. The incumbent group resets by truncating
