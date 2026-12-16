@@ -206,10 +206,38 @@ describe("pilot privacy evidence repair", () => {
         .split("-")
         .map((n) => Number(n) + 6)
         .join("-");
-    expect(plan.truth).toBe(truth.replace(/app\.rs:(\d+(?:-\d+)?)(?=`)/g, (_, lines) => "app.rs:" + shifted(lines)));
+    // Only the marketplace's app.rs moved; the admin's app.rs evidence stays put.
+    expect(plan.truth).toBe(
+      truth.replace(
+        /(\$\{pilotMarketplace\}\/app\.rs:)(\d+(?:-\d+)?)(?=`)/g,
+        (_, prefix, lines) => prefix + shifted(lines),
+      ),
+    );
     expect(plan.control).toBe(control.replace(/app\\\.rs:(\d+)/, (_, line) => "app\\.rs:" + shifted(line)));
     expect(plan.control).not.toBe(control);
     expect(plan.changes).toHaveLength(new Set(evidence.filter(({ ref }) => ref.startsWith(app))).size + 1);
+  });
+
+  it("moves the Corten admin's evidence under its own template", () => {
+    const site = "deployables/corten-pilot/admin/src/site.rs";
+    const plan = planPrivacyEvidenceRepin(evidence, truth, control, (path) =>
+      path === site ? "\n\n" + read(path) : read(path),
+    );
+    const moved = evidence.filter(({ ref }) => ref.startsWith(site + ":"));
+    expect(moved.length).toBeGreaterThan(0);
+    expect(plan.changes).toHaveLength(moved.length);
+    expect(plan.truth).toBe(
+      truth.replace(
+        /(\$\{pilotAdmin\}\/site\.rs:)(\d+)(?:-(\d+))?(?=`)/g,
+        (_, prefix, first, last) =>
+          prefix +
+          [first, last]
+            .filter(Boolean)
+            .map((n) => Number(n) + 2)
+            .join("-"),
+      ),
+    );
+    expect(plan.control).toBe(control);
   });
 
   it("leaves current sources untouched", () => {

@@ -14,7 +14,6 @@ import type { AuthApiEnv } from "../api-support/support";
 import type { AuthServices } from "../runtime-support/services";
 import { defineAuthHost } from "./auth-host";
 import { adminAuthHostConfig, marketplaceAuthHostConfig } from "./host-config";
-import { createMagicLinkLandingLoader } from "./magic-link-landing";
 
 const { getCredential, startInteractiveAuth } = vi.hoisted(() => ({
   getCredential: vi.fn(),
@@ -163,15 +162,5 @@ describe.each(hosts)("$hostLabel forwarded Auth transport", (config) => {
       await action(actionArgs(hostRequest(config.signInPath, "198.51.100.12", row.fields)));
       expect(calls.at(-1)).toEqual({ path: row.path, address: "198.51.100.12" });
     }
-    const landing = createMagicLinkLandingLoader({ authHost: defineAuthHost(config), signInPath: config.signInPath });
-    const result = await landing(
-      actionArgs(
-        new Request(`https://host.chasesets.test${config.signInPath}/magic?token=synthetic-token`, {
-          headers: { "x-forwarded-for": "203.0.113.250, 198.51.100.12, 10.0.0.2" },
-        }),
-      ),
-    );
-    expect(result).toBeInstanceOf(Response);
-    expect(calls.at(-1)).toEqual({ path: "/api/auth/magic-link/consume", address: "198.51.100.12" });
   });
 });

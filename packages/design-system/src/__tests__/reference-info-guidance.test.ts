@@ -63,10 +63,6 @@ const docsIndex = readRepoFile("docs/README.md");
 
 const standardizedReferenceInfoSurfaces = [
   {
-    name: "Catalog admin reference data",
-    scope: "bounded-contexts/catalog/features/catalog-items/ui",
-  },
-  {
     name: "Checkout Sell List terms",
     scope: "bounded-contexts/checkout/features/sell-list/ui",
   },
@@ -101,7 +97,8 @@ describe("Reference Info guidance", () => {
     expect(docsIndex).toContain("[Reference Info Popup](../packages/design-system/REFERENCE_INFO.md)");
   });
 
-  it("keeps current admin and marketplace reference details on the shared primitive", () => {
+  // The Catalog admin's reference data left with admin-web; the Corten admin draws its own reference details.
+  it("keeps current marketplace reference details on the shared primitive", () => {
     for (const surface of standardizedReferenceInfoSurfaces) {
       const symbolFiles = discoverDesignSystemSymbolImports(surface.scope, [
         "ReferenceInfoDialog",

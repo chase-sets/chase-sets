@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import ts from "@chase-sets/typescript-compiler-api";
 import { listContextManifests, repoRoot } from "../lib/repo.mjs";
 
 // Guard: every route family a bounded context contributes to a web deployable
@@ -9,48 +8,25 @@ import { listContextManifests, repoRoot } from "../lib/repo.mjs";
 // admin-web console/desk section it lives under, must be declared in
 // scripts/check-structure/ia-registry.json before the guard passes. A
 // "family" is the top-level path segment of a contributed routePath (before
-// the admin-web section prefix that resolveWebHostRouteRecords applies at
-// build time) — e.g. routePath "sessions/:id" belongs to family "sessions".
+// the admin-web section prefix that resolveWebHostRouteRecords applies) — e.g. routePath "sessions/:id" belongs to family "sessions".
 //
-// Why: routes are already contributed declaratively (context.json -> each web
-// deployable's app/context-registry.ts, held to admitted manifests by
-// context-registry-guard.mjs), but nothing previously stopped a context from contributing a
-// brand-new top-level route family. Once a family is registered, any context
+// Why: routes are already contributed declaratively (context.json
+// deployableContributions), but nothing previously stopped a context from
+// contributing a brand-new top-level route family. Once a family is registered, any context
 // may attach a nested panel/tab/drawer under it (a routePath whose top-level
 // segment matches the family) with no new entry — grafts stay cheap; a new
 // top-level surface needs one, which is a reviewed, deliberate act.
 //
-// This guard has two independent checks:
-//
-// 1. Registry membership: every route a context.json contributes must
-//    resolve to a family present in ia-registry.json (data, not code, per
-//    check-structure convention), and every registered family must still
-//    have at least one contributed route (a ratchet against stale entries).
-// 2. Composition-root literals: deployables/*/app/routes.ts wires context-
-//    contributed routes exclusively through generated helper calls
-//    (resolveXxxRouteConfigRecords()); the only route() calls with a literal
-//    string path are a short, fixed set of non-context infrastructure routes
-//    (health checks, manifest, service worker, section home pages, ...).
-//    Each composition root is parsed with ts.createSourceFile and walked
-//    with ts.forEachChild to find every route() call regardless of nesting
-//    inside layout() children arrays or .flatMap() calls — a raw text scan
-//    would need to re-derive that nesting itself and risks missing a call
-//    wrapped across lines or hidden behind a computed argument. A literal
-//    path outside the declared infrastructureRoutes allowlist means someone
-//    hand-added a route directly in the composition root instead of
-//    contributing it through a context's context.json — the exact
-//    "improvised, not declared" shape this guard exists to catch.
+// Every route a context.json contributes must resolve to a family present in
+// ia-registry.json (data, not code, per check-structure convention), and every
+// registered family must still have at least one contributed route (a ratchet
+// against stale entries). The Corten apps serve every web host, so no React
+// Router composition root is left to inspect for hand-added literal routes.
 
 export const iaRegistryPath = "scripts/check-structure/ia-registry.json";
 
 export const knownWebDeployables = new Set(["admin-web", "marketplace-web", "public-web"]);
 export const adminWebSections = new Set(["access", "catalog", "commerce", "growth", "support", "platform"]);
-
-// The deployable composition roots that wire context-contributed routes.
-// Kept here (not derived from context.json) because these are fixed
-// per-deployable entry points, not context-owned data. The Corten apps serve
-// the marketplace and public hosts, so admin-web is the only React root left.
-export const iaRouteConfigFiles = [{ deployable: "admin-web", relativeFile: "deployables/admin-web/app/routes.ts" }];
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -58,10 +34,6 @@ function isPlainObject(value) {
 
 function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
-}
-
-function lineFor(content, position) {
-  return content.slice(0, position).split(/\r?\n/).length;
 }
 
 export function routeFamilySegment(routePath) {
@@ -140,17 +112,6 @@ export function validateIaRegistryShape(registry, { contextNames, registryPath =
     });
   }
 
-  if (!isPlainObject(registry.infrastructureRoutes)) {
-    violations.push(`${registryPath}: infrastructureRoutes must be an object`);
-  } else {
-    for (const deployable of knownWebDeployables) {
-      const list = registry.infrastructureRoutes[deployable];
-      if (!Array.isArray(list) || !list.every((value) => typeof value === "string")) {
-        violations.push(`${registryPath}: infrastructureRoutes.${deployable} must be an array of strings`);
-      }
-    }
-  }
-
   return violations;
 }
 
@@ -179,42 +140,6 @@ export function computeContributedRouteFamilies({ contextManifests }) {
   }
 
   return families;
-}
-
-// Parses a deployable's route-config composition root and returns every
-// literal string path passed as the first argument to a top-level `route(`
-// call, wherever it appears in the module (react-router/dev's `layout` takes
-// a component file as its first argument, not a URL path, so only `route`
-// calls are in scope here).
-export function collectRouteConfigLiteralPaths({ repoRoot: rootDir, relativeFile }) {
-  const absolutePath = path.join(rootDir, relativeFile);
-  if (!existsSync(absolutePath)) {
-    return [];
-  }
-
-  const content = readFileSync(absolutePath, "utf8");
-  const sourceFile = ts.createSourceFile(absolutePath, content, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
-  const literals = [];
-
-  function visit(node) {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "route" &&
-      node.arguments.length > 0 &&
-      ts.isStringLiteral(node.arguments[0])
-    ) {
-      literals.push({
-        path: node.arguments[0].text,
-        line: lineFor(content, node.getStart(sourceFile)),
-      });
-    }
-
-    ts.forEachChild(node, visit);
-  }
-
-  visit(sourceFile);
-  return literals;
 }
 
 function defaultContextManifests(rootDir) {
@@ -276,24 +201,6 @@ export function findIaRegistryViolations(options = {}) {
       violations.push(
         `${registryPath}: family entry ${JSON.stringify(entry)} has no contributed route left; remove the stale ` +
           "entry in the same change that removed its last route (ratchet — the registry tracks live surfaces only).",
-      );
-    }
-  }
-
-  const infrastructureRoutes = isPlainObject(registry.infrastructureRoutes) ? registry.infrastructureRoutes : {};
-  const routeConfigFiles = options.routeConfigFiles ?? iaRouteConfigFiles;
-
-  for (const { deployable, relativeFile } of routeConfigFiles) {
-    const allowlist = new Set(infrastructureRoutes[deployable] ?? []);
-
-    for (const literal of collectRouteConfigLiteralPaths({ repoRoot: rootDir, relativeFile })) {
-      if (allowlist.has(literal.path)) continue;
-
-      violations.push(
-        `${relativeFile}:${literal.line}: route(${JSON.stringify(literal.path)}, ...) is a literal route not ` +
-          `declared in ${registryPath} infrastructureRoutes.${deployable}. Route families must be contributed ` +
-          "through a context's context.json deployableContributions (and registered there), not hand-added to the " +
-          "deployable's composition root.",
       );
     }
   }

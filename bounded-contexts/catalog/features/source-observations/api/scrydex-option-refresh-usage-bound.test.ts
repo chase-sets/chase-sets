@@ -1,11 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import type { LoaderFunctionArgs } from "react-router";
-import { loader } from "../../../routes/admin/scope-sync-batches";
-import {
-  scrydexCacheCaptureLandingPath,
-  scrydexCacheCaptureUnits,
-} from "../../scope-sync-batches/domain/scrydex-cache-capture";
+import { scrydexCacheCaptureUnits } from "../../scope-sync-batches/domain/scrydex-cache-capture";
 import { providerPagesUpperBound } from "../../scope-sync-batches/domain/scrydex-option-refresh";
 import { buildCatalogPrimaryWorkbenchSourceOptionRequests } from "../ui/primary-workbench-source-options";
 import type { CatalogProviderProfileVersionReview as WorkbenchProfileReview } from "../ui/contracts";
@@ -75,29 +70,9 @@ it("bounds the whole refresh journey with separate cold adapters: landing, overv
     return new ProviderAdapterRegistry([adapter]);
   }
 
-  cold("landing");
-  const landingRequest = new Request(`https://admin.staging.chasesets.com${scrydexCacheCaptureLandingPath}`);
-  expect(
-    await loader({
-      request: landingRequest,
-      params: {},
-      context: {},
-      url: new URL(landingRequest.url),
-      pattern: scrydexCacheCaptureLandingPath,
-    } satisfies LoaderFunctionArgs),
-  ).toEqual({ batch: null, countQuote: null });
-  expect(calls).toEqual([]);
   const root = new URL("../../../../../", import.meta.url);
   const runner = await readFile(new URL("scripts/catalog-staging-scrydex-option-refresh.mjs", root), "utf8");
   expect(runner).toContain("scrydexCacheCaptureLandingPath");
-  // The root loader is origin-only; the section shell reads identity, never Catalog.
-  const rootSource = await readFile(new URL("deployables/admin-web/app/root.tsx", root), "utf8");
-  expect(
-    rootSource.slice(rootSource.indexOf("export async function loader"), rootSource.indexOf("export function Layout")),
-  ).toMatch(/return\s*\{\s*origin: new URL\(request.url\).origin,?\s*\};/);
-  const shell = await readFile(new URL("deployables/admin-web/app/admin-section-loader.server.ts", root), "utf8");
-  expect(shell).toContain("resolveIdentityShellViewer(createIdentityRequestApiClient");
-  expect(shell).not.toMatch(/source-observations|createCatalogRequestApiClient|fetch\(/);
 
   const overviewRegistry = cold("overview");
   const overview = await loadCatalogIntegrationControlPlaneOverview(
@@ -155,7 +130,7 @@ it("bounds the whole refresh journey with separate cold adapters: landing, overv
     expect(calls.filter(({ entry }) => entry === unitKey)).toHaveLength(10);
     expect(calls.filter(({ entry, path }) => entry === unitKey && path === "/account/v1/usage")).toEqual([]);
   }
-  expect(adapters.size).toBe(8);
+  expect(adapters.size).toBe(7);
   expect(calls.filter(({ path }) => path === "/account/v1/usage")).toHaveLength(1);
   expect(calls).toHaveLength(51);
   expect(1 + scrydexCacheCaptureUnits.length * providerPagesUpperBound(1000)!).toBe(56);

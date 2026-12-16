@@ -411,16 +411,11 @@ export const VERIFY_STATIC_GUARD_TEST_SURFACES = {
     include: [{ kind: "any" }],
   },
   "scripts/check-structure/deployed-browser-e2e-profile.test.mjs": {
-    rule: "deployed browser config, two web E2E roots, and the guard source",
+    rule: "deployed browser config, the Corten pilot E2E root, and the guard source",
     evidence: ["scripts/check-structure/deployed-browser-e2e-profile.test.mjs:1-9,64-73"],
     include: [
       ...exact("playwright.config.ts", "pnpm-lock.yaml"),
-      ...prefix(
-        "deployables/corten-pilot/e2e",
-        "deployables/admin-web/e2e",
-        "scripts",
-        "packages/typescript-compiler-api",
-      ),
+      ...prefix("deployables/corten-pilot/e2e", "scripts", "packages/typescript-compiler-api"),
     ],
   },
   "scripts/ci-gate-plan.test.mjs": {
@@ -714,7 +709,7 @@ export const VERIFY_STATIC_SURFACES = {
   "check:localization": {
     classification: MAY_NARROW,
     rule: "English locale sources or any path admitted by the localization source predicate",
-    evidence: ["scripts/check-localization.mjs:5-16,117-139"],
+    evidence: ["scripts/check-localization.mjs:5-16,117-138"],
     include: [
       ...regex(
         "^contracts/localization/locales/en(?:\\.ts|/)",
@@ -722,7 +717,6 @@ export const VERIFY_STATIC_SURFACES = {
         "/routes/",
         "/support/(?:api-support|request-support|shell-support)/",
       ),
-      ...prefix("deployables/admin-web/app"),
     ],
   },
   "check:buyer-seller-jargon": {

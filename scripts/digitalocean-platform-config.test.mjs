@@ -2673,7 +2673,6 @@ const platformRepresentativeWorkflow = readFileSync(
   resolve(".github/workflows/platform-staging-representative-commerce-state.yml"),
   "utf8",
 );
-const adminWebViteConfig = readFileSync(resolve("deployables/admin-web/vite.config.ts"), "utf8");
 
 function occurrenceCount(source, needle) {
   return source.split(needle).length - 1;
@@ -3212,13 +3211,6 @@ function terraformStringMap(source, localName) {
   const match = new RegExp(`${localName} = \\{([\\s\\S]*?)\\n  \\}`).exec(source);
   expect(match).not.toBeNull();
   return Object.fromEntries([...match[1].matchAll(/"([^"]+)"\s+=\s+"([^"]+)"/g)].map((entry) => [entry[1], entry[2]]));
-}
-
-function viteProxyPrefixes() {
-  return [...adminWebViteConfig.matchAll(/"([^"]+)"\s*:\s*\{/g)]
-    .map((entry) => entry[1])
-    .filter((prefix) => prefix.startsWith("/api/"))
-    .sort();
 }
 
 function pathCoveredByPrefix(path, prefix) {
@@ -4831,9 +4823,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(uploadStep).not.toContain("if-no-files-found: ignore");
   });
 
-  it("keeps admin-web API dependency inventory aligned with local proxy coverage", () => {
-    const localProxyPrefixes = viteProxyPrefixes();
-
+  it("keeps the admin API dependency inventory tied to its callers and API prefixes", () => {
     expect(ADMIN_WEB_API_DEPENDENCIES.map((dependency) => dependency.callerType)).toEqual(
       expect.arrayContaining(["server-loader/action", "direct-download", "event-source", "durable-job-event-source"]),
     );
@@ -4870,11 +4860,6 @@ describe("DigitalOcean platform configuration", () => {
       (dependency) => `${dependency.surface}: ${dependency.apiPath} is not covered by ${dependency.localProxyPrefix}`,
     );
     expect(missingProxy).toEqual([]);
-
-    const missingConfiguredProxy = ADMIN_WEB_API_DEPENDENCIES.filter(
-      (dependency) => !localProxyPrefixes.includes(dependency.localProxyPrefix),
-    ).map((dependency) => `${dependency.surface}: ${dependency.localProxyPrefix}`);
-    expect(missingConfiguredProxy).toEqual([]);
 
     expect(ADMIN_WEB_API_DEPENDENCIES.filter((dependency) => dependency.proofAdminIngressPrefix)).toEqual([]);
   });
@@ -7726,9 +7711,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(playwrightConfig).toContain('testMatch: "deployables/corten-pilot/e2e/*.spec.ts"');
     expect(playwrightConfig).toContain("baseURL: marketplaceBaseUrl");
     expect(playwrightConfig).toContain('name: "admin-web-chromium"');
-    expect(playwrightConfig).toContain(
-      'testMatch: ["deployables/corten-pilot/e2e/admin/**/*.spec.ts", "deployables/admin-web/e2e/**/*.spec.ts"]',
-    );
+    expect(playwrightConfig).toContain('testMatch: "deployables/corten-pilot/e2e/admin/**/*.spec.ts"');
     expect(playwrightConfig).toContain("baseURL: adminWebBaseUrl");
     expect(playwrightConfig).toContain('name: "public-web-chromium"');
     expect(playwrightConfig).toContain('testMatch: "deployables/corten-pilot/e2e/public/**/*.spec.ts"');
@@ -7748,7 +7731,7 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(projectTestMatches).toEqual([
       "deployables/corten-pilot/e2e/*.spec.ts",
-      ["deployables/corten-pilot/e2e/admin/**/*.spec.ts", "deployables/admin-web/e2e/**/*.spec.ts"],
+      "deployables/corten-pilot/e2e/admin/**/*.spec.ts",
       "deployables/corten-pilot/e2e/public/**/*.spec.ts",
     ]);
     expect(playwrightConfig).not.toContain("deployables/*/e2e");
