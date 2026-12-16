@@ -226,6 +226,7 @@ describe("account policy controls", () => {
     const path = policy + "/shipping-terms";
     const terms = { ruleIndex: 0, threshold: "5.00", enabled: true };
     const levels = Array.from({ length: 40 }, (_, index) => ({
+      orderId: `ord_${index}`,
       subtotal: index < 20 ? 499 : 500,
       netCents: index < 20 ? -13 : 74,
       allocations: [{ sku: "not-in-response", netCents: 0 }],
@@ -240,10 +241,33 @@ describe("account policy controls", () => {
       return () => ({ eligibleOrders: 45, observations: levels, samples });
     });
     expect((await app("acc_other").request(policy)).status).toBe(404);
+    // With no threshold yet, a step the seller's own orders show is suggested, with the averages
+    // the saved rule would apply. The levels above are too few to find and confirm one.
+    const unsure = await (await api.request(policy)).json();
+    expect(unsure.shippingTerms[0]).not.toHaveProperty("suggestedThreshold");
+    const many = Array.from({ length: 400 }, (_, index) => {
+      const subtotal = 150 + Math.round((index * 1_350) / 399);
+      return { orderId: `ord_many_${index}`, subtotal, netCents: subtotal < 500 ? -13 : 74, allocations: [] };
+    });
+    spy.mockImplementationOnce(async () => () => ({ eligibleOrders: 410, observations: many, samples }));
     const blank = await (await api.request(policy)).json();
     expect(blank.shippingTerms[0]).not.toHaveProperty("costSource");
-    expect(spy).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(blank.shippingTerms[0]).toMatchObject({
+      threshold: "",
+      suggestedThreshold: "5.00",
+      suggestedBelow: "-0.13",
+      suggestedAbove: "0.74",
+    });
+    expect(blank.shippingTerms[0]).not.toHaveProperty("eligibleOrders");
+    spy.mockRejectedValueOnce(new Error("private DB failure"));
+    const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const unsuggested = await api.request(policy);
+    quiet.mockRestore();
+    expect(unsuggested.status).toBe(200);
+    expect((await unsuggested.json()).shippingTerms[0]).not.toHaveProperty("suggestedThreshold");
     expect((await api.request(path, post({ ...terms, revision: 1 }, "orders-first"))).status).toBe(200);
+    expect((await (await api.request(policy)).json()).shippingTerms[0]).not.toHaveProperty("suggestedThreshold");
     spy.mockRejectedValueOnce(new Error("private DB failure"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const failed = await api.request(policy);
