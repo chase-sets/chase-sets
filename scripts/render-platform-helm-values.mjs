@@ -155,6 +155,20 @@ export const doksStagingWorkerEnvOverrides = {
   WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true",
 };
 
+// Staging emits event-store wake notifications from every write-side component
+// (platform-api, platform-worker, platform-bootstrap). The base chart keeps them
+// off for previews, so without this overlay no staging commit sends a
+// `pg_notify` wake: the relay, which only catches up on startup, reconnect or an
+// incoming notification, never hears about new commits, and read-after-write
+// routes such as signed-in Buy Now wait on the projection loop's polling
+// rotation instead of a hot-lane wake. The relay's direct LISTEN connections
+// are already open and budgeted, so emission adds no connections. The source
+// registry still decides which contexts emit, and
+// PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS stays "*" in staging.
+export const doksStagingGlobalEnvOverrides = {
+  PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
+};
+
 export const platformWorkerWakeDepthQuery =
   "SELECT COUNT(*)::integer FROM platform_projection_wake_intents WHERE state IN ('queued', 'failed') AND next_eligible_at <= now() AND expires_at > now()";
 
@@ -527,6 +541,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
   });
   return {
     generatedBy,
+    global: { envOverrides: doksStagingGlobalEnvOverrides },
     doksIngress: buildDoksIngressValues({ env: options.env }),
     components: {
       ...readPlatformRuntimeValues(path.resolve(options.repoRoot ?? repoRoot)).stagingComponents,

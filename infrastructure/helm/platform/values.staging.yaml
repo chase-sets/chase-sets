@@ -1,4 +1,7 @@
 generatedBy: "node ./scripts/render-platform-helm-values.mjs"
+global:
+  envOverrides:
+    PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true"
 doksIngress:
   enabled: false
   className: "nginx"
