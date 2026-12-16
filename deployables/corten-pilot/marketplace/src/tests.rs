@@ -551,6 +551,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
             "pick_support" => actor(&["fulfillment.view", "support.view","support.manage"]),
             "pick_support_view" => actor(&["fulfillment.view", "support.view"]),
+            "label_support" => actor(&["fulfillment.view", "fulfillment.manage", "support.view", "support.manage"]),
             // A seller who may see the shipments but not pack them.
             "tracker" => actor(&["fulfillment.view"]),
             // An account that may change its shipping addresses (`watcher` may only read them).
@@ -737,6 +738,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if let Some(answer) = public_accounts(&method, uri.path(), session, &body) {
         return answer;
+    }
+    if let Some(action) = uri.path().strip_prefix("/api/marketplace/account/sales/channel-postage/")
+        && method == Method::POST
+    {
+        return postage_api(action, &body);
     }
     if let Some(answer) = notification_center(session, &method, uri.path(), &headers, &body) {
         return answer;
@@ -23448,6 +23454,36 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
 /// generation the connection holds activates it; any other is a `generation-conflict`.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
+    if rest == "connections/conn_active/listing-matches" {
+        if body.contains("stale") {
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
+        }
+        if body.contains("incomplete") || body.contains("read-only") {
+            let code = if body.contains("read-only") { "read-only" } else { "incomplete" };
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":code}}))).into_response());
+        }
+        let managed = body.contains("manage");
+        let chosen = body.contains("choice-b") || managed;
+        let options = if chosen {
+            json!([])
+        } else {
+            json!([
+                {"key":"choice-a","title":"Pikachu · Base Set","subtitle":"Near mint · Binder","priceUsd":"12.00","quantity":1},
+                {"key":"choice-b","title":"Pikachu · Base Set","subtitle":"Near mint · Display case","priceUsd":"14.00","quantity":1}
+            ])
+        };
+        return Some(Json(json!({
+            "found":4, "needsAccess":false, "linked":if chosen {2} else {1}, "pending":if managed {0} else if chosen {2} else {1},
+            "proof":"snapshot","quantityChanges":0,"priceChanges":1,"unknown":if chosen {0} else {1},"held":!chosen,
+            "canReview":!chosen,"needsReview":if chosen {0} else {1}, "untouched":2,
+            "rows":[
+                {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options,"leaveKey":if chosen {None} else {Some("skip-pikachu")}},
+                {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
+                {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]},
+                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"choices":[]}
+            ]
+        })).into_response());
+    }
     let refused = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "stale-authorization" } }))).into_response();
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/setup")) {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
@@ -24048,6 +24084,56 @@ async fn ebays_return_commits_consent_or_says_it_was_declined_or_failed() {
         let (_, headers, _) = pilot.send(get(&format!("/channels/ebay/declined?{refused}"), Some("channeler"))).await;
         assert_eq!(headers[header::LOCATION], failed, "{refused}");
     }
+}
+
+#[tokio::test]
+async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scripts() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/listings";
+    let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
+    assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert!(
+        html.contains(r#"<option value="">Decide later</option>"#)
+            && html.contains(r#"<option value="skip-pikachu">Leave unmatched</option>"#),
+        "{html}"
+    );
+    assert!(!html.contains(r#"value="yes" checked"#));
+    assert!(
+        html.contains("Manage 1 matched listing with Chase Sets")
+            && html.contains("Price changes: 1")
+            && html.contains("Quantity changes: 0"),
+        "{html}"
+    );
+    assert!(html.contains("Couldn’t identify") && html.contains("These aren’t in Chase Sets"), "{html}");
+    assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
+    let (status, headers, saved) = pilot
+        .send(post(path, "channeler", "intent=review&proof=snapshot&choices=choice-b&choices=&confirm_unknown=yes", true))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(headers.contains_key("corten-patch") && !saved.contains("Confirm matches"), "{saved}");
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.body.contains(r#""choices":["choice-b"]"#)
+        && c.body.contains(r#""intent":"review""#)
+        && c.body.contains(r#""confirmUnknown":true"#)));
+    assert!(saved.contains("Manage 2 matched listings with Chase Sets"), "{saved}");
+    let (status, _, managed) = pilot.send(post(path, "channeler", "intent=manage&proof=snapshot", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!managed.contains("Ready to manage"));
+    for (proof, message) in [("incomplete", "couldn’t check every eBay listing"), ("read-only", "connection is read-only")] {
+        let (status, _, html) = pilot.send(post(path, "channeler", &format!("intent=review&proof={proof}"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(html.contains(message), "{html}");
+    }
+    let (status, _, refused) = pilot.send(post(path, "channeler", "intent=review&proof=stale", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused.contains("connection changed")
+            && refused.contains("Check listings again")
+            && !refused.contains("Confirm matches")
+    );
+    let (status, _, _) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -25917,4 +26003,233 @@ async fn a_write_without_sec_fetch_site_is_held_to_the_requested_authority() {
     let (status, _, html) = pilot.send(other_line).await;
     assert_ne!(status, StatusCode::FORBIDDEN, "the target's authority is the page's: {html}");
     assert_eq!(puts(&pilot), 3);
+}
+
+/// Fulfillment's channel postage, as the stand-in plays it. Orders are named by their hex digit:
+/// `a` a letter, `b` a parcel, `e` one that cannot get a label, `d` while rates are down. The
+/// digest names the batch's outcome: `f` half bought and still going, `c` done with one label
+/// being checked and one not bought, `0` rates changed since review, `9` no answer.
+fn postage_api(action: &str, body: &str) -> Response {
+    let sent: Value = serde_json::from_str(body).unwrap();
+    let id = |digit: char| format!("cfr_{}", digit.to_string().repeat(64));
+    let package = |record: &str| {
+        let letter = record == id('a');
+        json!({
+            "recordId":record,"externalOrderReference":if letter { "SHOP-51" } else { "SHOP-52" },
+            "mailpiece":if letter { "letter" } else { "parcel" },"service":if letter { "First" } else { "GroundAdvantage" },
+            "amountCents":if letter { 73 } else { 499 },"currency":"USD",
+            "notes":if letter { json!([]) } else { json!(["Order SHOP-52 ships as a parcel because of its value."]) }
+        })
+    };
+    let preview = |records: &[String], total: i64| {
+        let packages: Vec<Value> = records.iter().filter(|r| **r != id('e')).map(|r| package(r)).collect();
+        let excluded: Vec<Value> = records
+            .iter()
+            .filter(|r| **r == id('e'))
+            .map(|r| json!({"recordId":r,"externalOrderReference":"SHOP-59","code":"ship-from","reason":"Order SHOP-59 has no single ship-from address.","nextAction":"Check its storage locations in Inventory."}))
+            .collect();
+        json!({
+            "attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
+            "packages":packages,"excluded":excluded,"packageCount":packages.len(),"totalCents":total,"currency":"USD",
+            "byService":[{"service":"First","count":1,"totalCents":73},{"service":"GroundAdvantage","count":1,"totalCents":total-73}],
+            "funding":{"kind":"test"},"canBuy":true
+        })
+    };
+    let batch = |states: &[&str], done: bool, notices: Value| {
+        let records = [id('a'), id('b')];
+        let packages: Vec<Value> = records
+            .iter()
+            .zip(states)
+            .map(|(record, state)| {
+                let mut p = package(record);
+                p["state"] = json!(state);
+                match *state {
+                    "bought" => {
+                        p["trackingIdentifier"] = json!("9400111");
+                        p["labelUrl"] = json!(format!("https://labels.test/{record}.pdf"));
+                    }
+                    "checking" => {
+                        p["message"] = json!("We're confirming whether order SHOP-51's label was bought.");
+                        p["nextAction"] = json!("Check the label.");
+                    }
+                    "not-bought" => {
+                        p["reason"] = json!("rate-changed");
+                        p["message"] = json!("The rate for order SHOP-52 changed, so its label was not bought.");
+                        p["nextAction"] = json!("Review the new total.");
+                    }
+                    _ => {}
+                }
+                p
+            })
+            .collect();
+        let bought = states.iter().filter(|s| **s == "bought").count();
+        Json(json!({
+            "batch":"cpb_1","attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
+            "packageCount":2,"totalCents":572,"currency":"USD","boughtCount":bought,"paidCents":if bought == 2 { 572 } else { 73 },
+            "done":done,"packages":packages,"notices":notices
+        }))
+        .into_response()
+    };
+    let records: Vec<String> =
+        sent["recordIds"].as_array().map(|ids| ids.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
+    match action {
+        "ready" => {
+            let later = sent["cursor"].is_string();
+            let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference,"quantity":1});
+            Json(json!({
+                "blockedCount":0,"orderCount":3,"quantity":3,"blocked":[],
+                "items":if later { json!([order('c', "SHOP-62")]) } else { json!([order('a', "SHOP-51"), order('b', "SHOP-52")]) },
+                "nextCursor":if later { Value::Null } else { json!("0".repeat(128)) },
+                "unfinished":if later { json!([]) } else { json!([{
+                    "attempt":"123e4567-e89b-42d3-a456-426614174000","packageCount":5,"boughtCount":3,"checkingCount":1,
+                    "orders":["SHOP-41","SHOP-42","SHOP-43","SHOP-44","SHOP-45"]
+                }]) }
+            }))
+            .into_response()
+        }
+        "preview" if records.contains(&id('d')) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":{"code":"rates_unavailable","message":"We couldn’t get USPS rates right now.","nextAction":"Try again in a moment."}})),
+        )
+            .into_response(),
+        "preview" => Json(preview(&records, 572)).into_response(),
+        "buy" => match sent["digest"].as_str().unwrap_or_default().chars().next() {
+            Some('0') => (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error":{"code":"rates_changed","message":"Rates or orders changed since you reviewed. Nothing was bought.","nextAction":"Review the new total, then buy."},
+                    "preview":preview(&records, 577)
+                })),
+            )
+                .into_response(),
+            Some('9') => StatusCode::BAD_GATEWAY.into_response(),
+            Some('c') => batch(
+                &["checking", "not-bought"],
+                true,
+                json!([
+                    {"code":"rate-changed","message":"The rate changed for 1 package, so it was not bought.","nextAction":"Review the new total."},
+                    {"code":"checking","message":"1 label purchase could not be confirmed. You have not been charged twice."}
+                ]),
+            ),
+            _ => batch(&["bought", "waiting"], false, json!([])),
+        },
+        "check" | "batch" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" => {
+            batch(&["bought", "bought"], true, json!([]))
+        }
+        _ => refusal(StatusCode::NOT_FOUND, "not_found", "No such batch."),
+    }
+}
+
+#[tokio::test]
+async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, b, e) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)), format!("cfr_{}", "e".repeat(64)));
+    let (status, _, choose) = pilot.send(get(uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{choose}");
+    assert!(choose.contains("SHOP-51") && choose.contains("Review labels") && choose.contains(r#"value="review""#), "{choose}");
+    let shown = text(&choose);
+    assert!(shown.contains("1 unfinished batch") && shown.contains("Orders SHOP-41, SHOP-42 and 3 more"), "{shown}");
+    assert!(shown.contains("3 of 5 bought") && shown.contains("1 label being checked") && shown.contains("Open batch"));
+    assert!(choose.contains("batch=123e4567-e89b-42d3-a456-426614174000") && shown.contains("Show more orders"));
+    let (_, _, viewer) = pilot.send(get(uri, Some("tracker"))).await;
+    assert!(viewer.contains("Ask the account owner to buy labels.") && !viewer.contains("Review labels"), "{viewer}");
+    assert!(!viewer.contains("Show more orders"), "{viewer}");
+    let more = format!("step=more&order={a}&order={b}&cursor={}", "0".repeat(128));
+    let (status, _, next) = pilot.send(post(uri, "shipper", &more, false)).await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert!(text(&next).contains("2 orders chosen on earlier pages.") && next.contains("SHOP-62"), "{next}");
+    assert!(next.contains(&format!(r#"type="hidden" name="order" value="{a}""#)) && !next.contains("Show more orders"));
+    let (_, _, bad_page) = pilot.send(post(uri, "shipper", "step=more&cursor=next", false)).await;
+    assert!(text(&bad_page).contains("We couldn’t reach shipping right now."), "{bad_page}");
+    let (status, _, _) = pilot.send(post(uri, "tracker", &format!("step=review&order={a}"), false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "buying labels needs fulfillment.manage");
+
+    let selected = format!("step=review&order={a}&order={b}&order={e}");
+    let (status, _, review) = pilot.send(post(uri, "shipper", &selected, false)).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    let shown = text(&review);
+    assert!(shown.contains("2 packages. $5.72 total.") && shown.contains("Test labels. No money is charged."), "{shown}");
+    assert!(shown.contains("First-Class letter: 1 for $0.73") && shown.contains("Ground Advantage parcel: 1 for $4.99"));
+    assert!(shown.contains("Buy 2 labels for $5.72") && shown.contains("1 order can’t get a label here"), "{shown}");
+    assert!(shown.contains("Order SHOP-59 has no single ship-from address. Check its storage locations in Inventory."));
+    assert!(review.contains("<details") && shown.contains("Order SHOP-52: Ground Advantage parcel, $4.99"));
+    let reason = review.find("Order SHOP-52 ships as a parcel because of its value.").expect("the parcel's reason is shown");
+    assert!(reason < review.find("Show each package").unwrap(), "a parcel's reason is never folded away: {review}");
+    assert!(review.contains(r#"name="digest" value="ffff"#) && review.contains(r#"name="step" value="buy""#));
+    assert_eq!(review.matches(r#"name="order""#).count(), 3, "the confirmation names exactly the reviewed orders");
+    let (_, _, patch) = pilot.send(post(uri, "shipper", &selected, true)).await;
+    assert!(text(&patch).contains("Buy 2 labels for $5.72"), "{patch}");
+
+    let confirm = |digest: char| {
+        format!(
+            "step=buy&order={a}&order={b}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}",
+            digest.to_string().repeat(64)
+        )
+    };
+    let (status, _, going) = pilot.send(post(uri, "shipper", &confirm('f'), true)).await;
+    assert_eq!(status, StatusCode::OK, "{going}");
+    let shown = text(&going);
+    assert!(shown.contains("1 of 2 bought") && shown.contains("Paid: $0.73") && shown.contains("Continue"), "{shown}");
+    assert!(going.contains(r#"name="step" value="buy""#) && going.contains("https://labels.test/"), "{going}");
+    assert!(going.contains("Link to this batch") && going.contains("batch=123e4567-e89b-42d3-a456-426614174000"));
+}
+
+#[tokio::test]
+async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_purchase() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, b) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)));
+    let confirm = |digest: char| {
+        format!(
+            "step=buy&order={a}&order={b}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}",
+            digest.to_string().repeat(64)
+        )
+    };
+    let (_, _, problems) = pilot.send(post(uri, "shipper", &confirm('c'), false)).await;
+    let shown = text(&problems);
+    assert!(shown.contains("0 of 2 bought") && shown.contains("Checking") && shown.contains("Check label"), "{shown}");
+    assert!(shown.contains("1 label purchase could not be confirmed. You have not been charged twice."), "{shown}");
+    assert!(shown.contains("The rate changed for 1 package, so it was not bought. Review the new total."), "{shown}");
+    assert!(problems.contains(r#"name="step" value="check""#) && problems.contains(&format!(r#"name="record" value="{a}""#)));
+    assert!(shown.contains("Review 1 more label") && !shown.contains("Keep this page open"), "a finished batch stops");
+    // Checking never ends by itself, so a seller who may contact support can always ask about it.
+    assert!(!problems.contains("mailto:"), "no support draft without support access: {problems}");
+    let (_, _, helped) = pilot.send(post(uri, "label_support", &confirm('c'), false)).await;
+    let draft = "mailto:support@chasesets.com?subject=Label%20purchase%20not%20confirmed%20for%20order%20SHOP-51";
+    assert!(helped.contains(draft), "{helped}");
+    assert!(text(&helped).contains("Still not confirmed? Email support about order SHOP-51"), "{helped}");
+    assert_eq!(helped.matches("mailto:").count(), 1, "only the package being checked: {helped}");
+
+    let check = format!("{}&record={a}", confirm('c').replace("step=buy", "step=check"));
+    let (_, _, checked) = pilot.send(post(uri, "shipper", &check, true)).await;
+    assert!(text(&checked).contains("All 2 labels are bought."), "{checked}");
+
+    let (status, _, changed) = pilot.send(post(uri, "shipper", &confirm('0'), false)).await;
+    assert_eq!(status, StatusCode::OK);
+    let shown = text(&changed);
+    assert!(shown.contains("Nothing was bought.") && shown.contains("Buy 2 labels for $5.77"), "{shown}");
+
+    let (_, _, unknown) = pilot.send(post(uri, "shipper", &confirm('9'), false)).await;
+    let shown = text(&unknown);
+    assert!(
+        shown.contains("We couldn’t confirm what was bought.") && shown.contains("You will not be charged twice."),
+        "{shown}"
+    );
+    assert!(unknown.contains(r#"name="batch" value="123e4567-e89b-42d3-a456-426614174000""#) && shown.contains("Continue"));
+
+    let (_, _, down) = pilot.send(post(uri, "shipper", &format!("step=review&order=cfr_{}", "d".repeat(64)), false)).await;
+    assert!(text(&down).contains("We couldn’t get USPS rates right now. Try again in a moment."), "{down}");
+    let (_, _, limit) =
+        pilot.send(post(uri, "shipper", &format!("step=review{}", format!("&order={a}").repeat(101)), false)).await;
+    assert!(text(&limit).contains("Choose up to 100 orders."), "{limit}");
+    let (_, _, bad) = pilot.send(post(uri, "shipper", "step=review&order=first", false)).await;
+    assert!(text(&bad).contains("Select at least one ready order."), "{bad}");
+
+    let (status, _, resumed) =
+        pilot.send(get(&format!("{uri}?batch=123e4567-e89b-42d3-a456-426614174000"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&resumed).contains("All 2 labels are bought.") && resumed.contains("Open label"), "{resumed}");
+    let (_, _, missing) = pilot.send(get(&format!("{uri}?batch=nope"), Some("shipper"))).await;
+    assert!(text(&missing).contains("We couldn’t find that batch."), "{missing}");
 }

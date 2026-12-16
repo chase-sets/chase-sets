@@ -69,10 +69,16 @@ async fn probe(data: Value) -> Option<&'static str> {
         Error::Drain => "drain unconfirmed",
         _ => "pass refused",
     };
-    // One leased step of the group's native reset and replay, by its step name.
+    // One leased step of the group's native reset and replay, by its step name;
+    // `rebuild` asks for an operator's rebuild instead.
     if data.get("recover").and_then(Value::as_bool) == Some(true) {
+        let request = if data.get("rebuild").and_then(Value::as_bool) == Some(true) {
+            RecoveryRequest::Rebuild
+        } else {
+            RecoveryRequest::Recover
+        };
         return Some(
-            match recover_fenced(ep, "native-search-recovery", aliases).await {
+            match recover_fenced(ep, "native-search-recovery", aliases, request).await {
                 Ok(None) => "contended",
                 Ok(Some(Recovered { step, .. })) => match step {
                     Recovery::Current => "current",

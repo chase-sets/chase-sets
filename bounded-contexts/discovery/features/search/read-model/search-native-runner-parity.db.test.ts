@@ -596,6 +596,22 @@ it.skipIf(!config)(
             retained: true,
           },
         ]);
+        // An operator's rebuild resets even this current group, and later steps
+        // replay it into a fresh index.
+        const healthy = await index();
+        expect(await recover(true)).toBe("reset");
+        expect(await recoverAll()).toEqual(["completed"]);
+        expect(await index()).not.toBe(healthy);
+        await parity(head);
+        expect(await generation()).toEqual([
+          {
+            active_generation: "4",
+            previous_generation: "3",
+            rebuilding_generation: null,
+            state: "active",
+            retained: true,
+          },
+        ]);
         const next = Number(
           (await append("catalog.item-jade", "catalog-item.metadata-revised", { description: "Reprint" }))
             .globalPosition,

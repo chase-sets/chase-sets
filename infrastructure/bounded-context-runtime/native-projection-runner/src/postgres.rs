@@ -32,7 +32,7 @@ mod recovery;
 pub(crate) mod source;
 pub(crate) mod target;
 pub use lease::{run_fenced, run_once};
-pub use recovery::{Recovered, Recovery, recover_fenced};
+pub use recovery::{Recovered, Recovery, Request, recover_fenced};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
