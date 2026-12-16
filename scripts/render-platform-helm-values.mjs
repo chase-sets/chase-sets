@@ -204,8 +204,8 @@ export const doksWorkerCategoryHostEnv = [
 
 // Both environments also hand the Discovery search-item projection to the native
 // host. Its passes run in the category host process under the same admission, so they
-// open no sessions beyond the category host's three. The worker refuses search
-// rebuilds while the host serves search.
+// open no sessions beyond the category host's three. Operator rebuilds and blocked
+// stream retries of search also run on the host.
 export const doksWorkerSearchHostEnv = [{ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" }];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
