@@ -9,7 +9,7 @@ import {
   stylesheetStructure,
 } from "./token-contract";
 
-const structureDigest = "f2c6d57af3de488bf4630453d4cc5b1003d24128aa13c5bc830e164bdad6711b";
+const structureDigest = "59eef466428c380f2d050c077555edf6379cff97a52b5a585412329c9df8fd83";
 
 function assertDeclarationInventory(css: string) {
   const blocks = declarations(css).filter((block) => block.entries.length > 0);
@@ -21,7 +21,7 @@ function assertDeclarationInventory(css: string) {
     actual,
     `declaration inventory by block: ${JSON.stringify(blocks.map((block) => ({ selector: block.selector, names: block.entries.map(([name]) => name) })))}`,
   ).toEqual([
-    { count: 128, sha256: "85ab25638b8301f117ea8f41e6e3efc86ac5b5d8e26f4764c4ea87041ea75377" },
+    { count: 131, sha256: "59c516194c2a5ad71fe9d5709b34ea0dd91029a3ea6937f0658fab519fbb5558" },
     { count: 70, sha256: "a8f0283fdc4c8679ab7c3ff4f2f262a94ae3533759aa48f6b0db685f9ed9d755" },
     { count: 70, sha256: "eb87795ec6e9d37bf5f6dc1fcf39f49fdee471f0fc3fafa58b372a8b4b133885" },
     { count: 70, sha256: "eb87795ec6e9d37bf5f6dc1fcf39f49fdee471f0fc3fafa58b372a8b4b133885" },
@@ -61,6 +61,7 @@ describe("Ink & Foil token values", () => {
   it.each([
     ["added declaration in light block", "--primary: #4845c6;", "--primary: #4845c6;\n    --unregistered: #4845c6;"],
     ["equal-valued alias rebound", "--accent: var(--primary);", "--accent: var(--color-primary);"],
+    ["press timing drift", "--motion-press: 85ms;", "--motion-press: 850ms;"],
     ["font import", '@import "@fontsource/space-grotesk/latin-400.css";', ""],
   ])("rejects %s independently of candidate value equality", (_label, before, after) => {
     const mutant = stylesheet.replace(before!, after!);

@@ -77,7 +77,7 @@ export function shell(header, signal) {
     state = next(state, type, {
       belowMd: innerWidth < MD,
       scrollY: scrollY,
-      focused: !!active && header.contains(active),
+      focused: !!active && (header.contains(active) || !!active.closest("[data-catalog-mast]")),
       route: location.pathname,
     });
     // Only a change is written: an observer counts every write as a change.
@@ -176,8 +176,8 @@ function suggestedIn(body) {
  * its list, typing shows "Search for" and the suggestions, Up and Down move through them, Enter
  * takes the one marked or sends the words, and Escape closes the list. A suggestion goes to its
  * item's page; "Search for" and a recent search send the form, as Enter in the box does. The form
- * is a GET of /search with only `q`, which Corten navigates to.
- * @param {HTMLFormElement} form
+ * is either the shell's GET of /search or the catalog's full filter form.
+ * @param {HTMLFormElement | HTMLInputElement} owner
  * @param {AbortSignal} signal
  * @param {string} source the suggestions' address
  * @param {string} searchFor "Search for '{query}'"
@@ -186,8 +186,11 @@ function suggestedIn(body) {
  * @param {string} noMatches the list's words when nothing matches
  * @param {string} noRecent the list's words when there is no recent search
  */
-export function combobox(form, signal, source, searchFor, recentLabel, clearLabel, noMatches, noRecent) {
-  const input = form.querySelector("input[role='combobox']");
+export function combobox(owner, signal, source, searchFor, recentLabel, clearLabel, noMatches, noRecent) {
+  const catalog = owner instanceof HTMLInputElement;
+  const input = catalog ? owner : owner.querySelector("input[role='combobox']");
+  const form = catalog ? owner.form : owner;
+  if (!form) return;
   const list = input && document.getElementById(input.getAttribute("aria-controls") ?? "");
   if (!(input instanceof HTMLInputElement) || !(list instanceof HTMLUListElement)) return;
   let recent = readRecent();
@@ -201,7 +204,9 @@ export function combobox(form, signal, source, searchFor, recentLabel, clearLabe
   /** @type {AbortController | undefined} */
   let asking;
 
-  const words = () => bounded(input.value).trim();
+  // The suggestion service and compact header are bounded, not the catalog query.
+  const query = (/** @type {string} */ value) => (catalog ? value : bounded(value)).trim();
+  const words = () => query(input.value);
   const isOpen = () => !list.hidden;
   /** @param {number} index */
   const optionId = (index) => `${list.id}-${index}`;
@@ -274,11 +279,13 @@ export function combobox(form, signal, source, searchFor, recentLabel, clearLabe
 
   /** @param {string} value */
   const send = (value) => {
-    const now = bounded(value).trim();
+    const now = query(value);
     if (!now) return;
     input.value = now;
     close();
-    form.requestSubmit();
+    // A search from the home shelf opens /search; the separate filter action stays on home.
+    const submit = catalog ? input.closest("search")?.querySelector("button[type=submit]") : null;
+    form.requestSubmit(submit instanceof HTMLButtonElement ? submit : undefined);
   };
 
   /** @param {Choice} choice */
@@ -302,14 +309,12 @@ export function combobox(form, signal, source, searchFor, recentLabel, clearLabe
     clearTimeout(timer);
     asking?.abort();
     const now = words();
-    if (!now) {
-      suggested = [];
-      return;
-    }
+    suggested = [];
+    if (!now) return;
     timer = setTimeout(() => {
       const controller = (asking = new AbortController());
       const url = new URL(source, location.href);
-      url.searchParams.set("q", now);
+      url.searchParams.set("q", bounded(now));
       fetch(url, { signal: controller.signal, credentials: "same-origin", headers: { Accept: "application/json" } })
         .then((response) => (response.ok ? response.json() : { items: [] }))
         .then((body) => {
@@ -328,10 +333,11 @@ export function combobox(form, signal, source, searchFor, recentLabel, clearLabe
   input.addEventListener(
     "input",
     () => {
-      const cut = bounded(input.value);
-      if (cut !== input.value) input.value = cut;
+      if (!catalog) {
+        const cut = bounded(input.value);
+        if (cut !== input.value) input.value = cut;
+      }
       active = -1;
-      if (!words()) suggested = [];
       ask();
       open();
     },
@@ -374,13 +380,13 @@ export function combobox(form, signal, source, searchFor, recentLabel, clearLabe
     },
     { signal },
   );
-  form.addEventListener(
+  input.addEventListener(
     "focusout",
     (event) => {
       if (
         !(
           event.relatedTarget instanceof Node &&
-          (form.contains(event.relatedTarget) || list.contains(event.relatedTarget))
+          (owner.contains(event.relatedTarget) || list.contains(event.relatedTarget))
         )
       )
         close();
@@ -392,12 +398,16 @@ export function combobox(form, signal, source, searchFor, recentLabel, clearLabe
     (event) => {
       const now = words();
       if (!now) {
-        event.preventDefault();
+        // A filter-only search is valid, including clearing the previous words.
+        if (!catalog) event.preventDefault();
+        close();
         return;
       }
-      input.value = now;
-      recent = withRecent(recent, now);
-      writeRecent(recent);
+      if (!catalog) input.value = now;
+      if (bounded(now) === now) {
+        recent = withRecent(recent, now);
+        writeRecent(recent);
+      }
       close();
     },
     { signal },

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 340">
+<defs>
+ <linearGradient id="outer" x2=".15" y2="1"><stop stop-color="#aa9eff"/><stop offset="1" stop-color="#6453b2"/></linearGradient>
+ <linearGradient id="front" x2="1" y2=".3"><stop stop-color="#f4f0ff"/><stop offset=".6" stop-color="#c5c2ff"/><stop offset="1" stop-color="#afa7ef"/></linearGradient>
+ <linearGradient id="sea" x2=".4" y2=".9"><stop stop-color="#bcffeb"/><stop offset="1" stop-color="#4cc1ca"/></linearGradient>
+ <linearGradient id="violet" x2=".25" y2="1"><stop stop-color="#ffe5ff"/><stop offset=".7" stop-color="#b892fc"/></linearGradient>
+ <linearGradient id="foil" x2=".7" y2=".4"><stop stop-color="#ffe4a5"/><stop offset=".33" stop-color="#ff9ac3"/><stop offset=".72" stop-color="#b69bff"/><stop offset="1" stop-color="#71dfe1"/></linearGradient>
+ <pattern id="bars" width="17" height="26" patternUnits="userSpaceOnUse"><path d="M1 0V26M9 0V26" stroke="#353357" stroke-width="2"/><path d="M5 0V26M16 0V26" stroke="#353357"/><path d="M13 0V26" stroke="#353357" stroke-width="3"/></pattern>
+ <path id="sheet" d="M0 13Q-1 6 6 4L119-43Q125-46 126-38L133 85L6 135Z" stroke="#504879" stroke-width="1.15"/>
+ <g id="deck">
+ <g transform="translate(0 0)"><use href="#sheet" x="0" y="0" fill="#b4adee"/><use href="#sheet" x="3" y="1.5" fill="#f6f2ff"/><use href="#sheet" x="6" y="3" fill="#dfd9ff"/><use href="#sheet" x="9" y="4.5" fill="#8b80d6"/><use href="#sheet" x="12" y="6" fill="#b4adee"/><use href="#sheet" x="15" y="7.5" fill="#f6f2ff"/><use href="#sheet" x="18" y="9" fill="#dfd9ff"/><use href="#sheet" x="21" y="10.5" fill="#e5daff"/></g>
+ <use href="#sheet" x="24" y="12" fill="url(#foil)"/>
+ <g transform="translate(27 14)"><use href="#sheet" x="0" y="0" fill="#b4adee"/><use href="#sheet" x="3" y="1.5" fill="#f6f2ff"/><use href="#sheet" x="6" y="3" fill="#dfd9ff"/><use href="#sheet" x="9" y="4.5" fill="#8b80d6"/><use href="#sheet" x="12" y="6" fill="#b4adee"/><use href="#sheet" x="15" y="7.5" fill="#f6f2ff"/><use href="#sheet" x="18" y="9" fill="#dfd9ff"/><use href="#sheet" x="21" y="10.5" fill="#8b80d6"/><use href="#sheet" x="24" y="12" fill="#b4adee"/><use href="#sheet" x="27" y="13.5" fill="#f6f2ff"/><use href="#sheet" x="30" y="15" fill="#a299eb"/></g>
+ <path d="M56 34L54 10Q54 4 60 2L124-24Q129-26 132-20L137-15L172-29Q180-32 181-24L188 96L65 140Z" fill="url(#sea)" stroke="#4e4c8e" stroke-width="1.4"/>
+ <g transform="matrix(1 -.4 .04 1 67 9)" fill="#1d3d55"><text y="8" font-family="Arial,sans-serif" font-weight="bold" font-size="13">A-04</text><path d="M39 1h12m-12 4h8" stroke="#1d3d55" stroke-width="2"/></g>
+ <g transform="translate(61 31)"><use href="#sheet" x="0" y="0" fill="#b4adee"/><use href="#sheet" x="3" y="1.5" fill="#f6f2ff"/><use href="#sheet" x="6" y="3" fill="#dfd9ff"/><use href="#sheet" x="9" y="4.5" fill="#8b80d6"/><use href="#sheet" x="12" y="6" fill="#b4adee"/><use href="#sheet" x="15" y="7.5" fill="#f6f2ff"/><use href="#sheet" x="18" y="9" fill="#dfd9ff"/><use href="#sheet" x="21" y="10.5" fill="#8b80d6"/><use href="#sheet" x="24" y="12" fill="#b4adee"/><use href="#sheet" x="27" y="13.5" fill="#f6f2ff"/><use href="#sheet" x="30" y="15" fill="#b699fd"/></g>
+ <g transform="translate(95 48)"><use href="#sheet" x="0" y="0" fill="#b4adee"/><use href="#sheet" x="3" y="1.5" fill="#f6f2ff"/><use href="#sheet" x="6" y="3" fill="#dfd9ff"/><use href="#sheet" x="9" y="4.5" fill="#8b80d6"/><use href="#sheet" x="12" y="6" fill="#b4adee"/><use href="#sheet" x="15" y="7.5" fill="#f6f2ff"/><use href="#sheet" x="18" y="9" fill="#dfd9ff"/><use href="#sheet" x="21" y="10.5" fill="#8b80d6"/><use href="#sheet" x="24" y="12" fill="#b4adee"/><use href="#sheet" x="27" y="13.5" fill="#f6f2ff"/><use href="#sheet" x="30" y="15" fill="#8275db"/></g>
+ <path d="M127 72L126 46Q126 39 132 37L193 12Q200 9 203 15L208 21L243 6Q251 4 252 10L260 132L133 185Z" fill="url(#violet)" stroke="#645299" stroke-width="1.4"/>
+ <g transform="matrix(1 -.4 .04 1 140 45)" fill="#44215c"><text y="8" font-family="Arial,sans-serif" font-weight="bold" font-size="13">B-12</text><path d="M39 1h12m-12 4h8" stroke="#44215c" stroke-width="2"/></g>
+ <g transform="translate(135 68)"><use href="#sheet" x="0" y="0" fill="#b4adee"/><use href="#sheet" x="3" y="1.5" fill="#f6f2ff"/><use href="#sheet" x="6" y="3" fill="#dfd9ff"/><use href="#sheet" x="9" y="4.5" fill="#8b80d6"/><use href="#sheet" x="12" y="6" fill="#b4adee"/><use href="#sheet" x="15" y="7.5" fill="#f6f2ff"/><use href="#sheet" x="18" y="9" fill="#dfd9ff"/><use href="#sheet" x="21" y="10.5" fill="#8b80d6"/><use href="#sheet" x="24" y="12" fill="#ffe4ba"/></g>
+ <g transform="translate(163 82)"><use href="#sheet" x="0" y="0" fill="#b4adee"/><use href="#sheet" x="3" y="1.5" fill="#f6f2ff"/><use href="#sheet" x="6" y="3" fill="#dfd9ff"/><use href="#sheet" x="9" y="4.5" fill="#8b80d6"/><use href="#sheet" x="12" y="6" fill="#b4adee"/><use href="#sheet" x="15" y="7.5" fill="#f6f2ff"/><use href="#sheet" x="18" y="9" fill="#dfd9ff"/><use href="#sheet" x="21" y="10.5" fill="#8b80d6"/><use href="#sheet" x="24" y="12" fill="#b4adee"/><use href="#sheet" x="27" y="13.5" fill="#f6f2ff"/><use href="#sheet" x="30" y="15" fill="#887fd9"/></g>
+ </g>
+ <filter id="blur"><feGaussianBlur stdDeviation="11"/></filter>
+</defs>
+<g transform="translate(0 5)">
+<path d="M51 209L238 131L494 229L288 323Z" fill="#140a57" opacity=".58" filter="url(#blur)"/>
+<path d="M57 105L220 39L462 164L288 230Z" fill="#534096" stroke="#c2b0fa" stroke-width="7" stroke-linejoin="round"/>
+<path d="M57 105L220 39V144L57 209Z" fill="#7765be"/>
+<g transform="matrix(1 0 0 1 78 84)"><use href="#deck"/></g>
+<path d="M55 101L290 219V320L55 202Z" fill="url(#outer)"/>
+<path d="M290 219L462 149V252L290 320Z" fill="url(#front)"/>
+<path d="M57 102L290 219L461 149" fill="none" stroke="#ebe5ff" stroke-width="6" stroke-linejoin="round"/>
+<path d="M56 105L288 222V316" fill="none" stroke="#c7baff" stroke-width="2"/>
+<g transform="matrix(1 -.4 0 1 317 225)"><rect width="115" height="64" rx="6" fill="#fffdf7"/><rect x="11" y="29" width="91" height="24" fill="url(#bars)"/><text x="11" y="21" font-family="monospace" font-size="14" font-weight="bold" fill="#292444">JUNIPER / 04</text></g>
+<g transform="matrix(1 .5 0 1 84 134)"><path d="M0 2L25-9L49 3L39 9L24 2L11 8L23 13L12 19L0 13ZM50 30L25 42L1 30L12 24L26 31L39 24L27 19L38 13L50 19Z" fill="#efeaff"/><path d="M142 32H181" stroke="#4e438c" stroke-width="12" stroke-linecap="round"/><path d="M141 28H180" stroke="#2d255e" stroke-width="6" stroke-linecap="round"/></g></g></svg>
