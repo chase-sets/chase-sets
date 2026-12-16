@@ -19,6 +19,15 @@ import {
 } from "../domain/sku-reads";
 import { assertConnectorClaim } from "../domain/transport";
 
+// Market evidence claiming is its own read model (and DB-tested there); here only whether the
+// transport asks for it matters.
+const marketWork = { request: { requestId: "market_test" }, seller: null };
+const claimMarket = vi.hoisted(() => vi.fn());
+vi.mock("../read-model/seller-market-evidence", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../read-model/seller-market-evidence")>()),
+  claimSellerMarketEvidence: claimMarket,
+}));
+
 const digest = "d".repeat(64);
 const facts = { skuId: "7001", productId: "610001", condition: "Near Mint", printing: "Holofoil", language: "English" };
 const work = { skuId: "7001", productId: "610001", evidenceDigest: digest, claim: 3 };
@@ -34,6 +43,7 @@ type HarnessOptions = Readonly<{
   exported?: boolean;
   windowClosed?: boolean;
   duplicate?: boolean;
+  market?: boolean;
 }>;
 type Issued = {
   pairingId: string;
@@ -181,6 +191,7 @@ function harness(options: HarnessOptions = {}) {
       resolvedAt: "2026-10-07T12:00:00Z",
     }),
     skuReads: port,
+    ...(options.market ? { eventStore: createPostgresEventStore({ pool: db }) } : {}),
     now: () => new Date("2026-10-07T12:00:00Z"),
   });
   return {
@@ -321,6 +332,31 @@ describe("connector SKU reads", () => {
       code: "authorization-refused",
     });
     expect(h.port.record).not.toHaveBeenCalled();
+  });
+
+  it("keeps one TCGplayer read per claim: market evidence waits while SKU reads are issued", async () => {
+    claimMarket.mockImplementation(async (_db: unknown, _scope: unknown, access: string) =>
+      access === "granted" ? marketWork : "permission",
+    );
+    const both = { ...granted, marketEvidence: "granted" };
+    const h = harness({ granted: true, market: true });
+    h.port.claim.mockResolvedValueOnce([{ ...work }]);
+    const issuedSkus = await h.services.claim(h.input, both, h.identify, true);
+    expect(issuedSkus).toMatchObject({ skuReads: { expiresAt, items: [work] } });
+    expect(issuedSkus).not.toHaveProperty("marketEvidence");
+    expect(claimMarket).not.toHaveBeenCalled();
+    // Nothing to read: the market request goes out.
+    expect(await h.services.claim(h.input, both, h.identify, true)).toMatchObject({ marketEvidence: marketWork });
+    // Only asking for SKU access is not a read, so the market request still goes out with it.
+    const asking = harness({ market: true });
+    const answer = await asking.services.claim(
+      asking.input,
+      { ...claim, marketEvidence: "granted" },
+      asking.identify,
+      true,
+    );
+    expect(answer).toMatchObject({ skuReads: "permission", marketEvidence: marketWork });
+    claimMarket.mockReset();
   });
 
   it("claims nothing while the connection's provider window is closed", async () => {

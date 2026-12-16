@@ -1336,10 +1336,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           // claim was sent: a reply that took long to arrive is only as fresh as its request.
           if (workHeader || marketHeader || response.headers.get("X-Channel-Connection-State") === "active")
             serverAuthority.confirmed(input.connectionId, claimStarted.monotonic ?? claimStarted.wall);
-          // Each provider read confirms with the server again before it asks for a budget slot once
-          // the confirmation is getting old, so heartbeat time is never charged to provider spacing.
-          // In the slot only local checks run, then the read. A refusal stops every remaining read
-          // and the answer.
+          // Each history and market read confirms with the server again before it asks for a budget
+          // slot once the confirmation is getting old, so heartbeat time is never charged to provider
+          // spacing. In the slot only local checks run, then the read. A refusal stops every remaining
+          // history and market read and the answer. SKU reads are not fenced yet: they check only local
+          // access and their claim's deadline (issue 12693).
           let serverRefused = false;
           const authorized = <T>(slot: (fresh: () => Promise<void>) => Promise<T>) => {
             const read = serverAuthority.run(input.connectionId, () => serverActive(input), slot);
