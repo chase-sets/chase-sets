@@ -358,7 +358,7 @@ const pickerWriter = {
 // One shared handler set, registered as the same group by each adopting context.
 const policyWriter = {
   dir: "infrastructure/platform-policy/native-projection-runner",
-  manifest: "8f1c2f65496fcf00fc7579c628f5a90ef4b26964cdeeeaee137376e7709fec0b",
+  manifest: "e1781f9f359d9c06eb355d8e841d308dc8ca6abb28cc06b06edc14b757108be4",
   // The plan holds the statements and reads the shared Fact, so it is a consumer too.
   statements: {},
   consumers: {
@@ -366,7 +366,7 @@ const policyWriter = {
     "examples/policy_projection_runner_parity.rs": "3ef999e76b01b99c534997a8d2be6efcb65249ea091fdc915ab08bef7daf136e",
     "src/lib.rs": "29d61fd36061546f2f7a2bca38558729e415a630d1b58f20207559fb19709ebd",
     "src/postgres.rs": "843e9860ca1dea2ee842522fdc6d85857652aedea983b8d69ebda8406bf823d8",
-    "src/tests.rs": "44f98ede9d4f33b7a8e82b156982ee706dd8b77f0e5ff6c2b9565ff59b7fc63e",
+    "src/tests.rs": "306d900832128ce1075a20abfb465c6518661b0d5059f6b01239c317e5a8d11b",
   },
 };
 const rustDriver =

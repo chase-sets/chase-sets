@@ -398,7 +398,15 @@ it.skipIf(!config)(
           "doc_a",
           "created",
           created("doc_a", {
-            value: { nested: { list: [1, "two", null, true] }, big: 12345678901234567890, frac: 0.1, s: 'q"\u00e9\n' },
+            value: {
+              nested: { list: [1, "two", null, true] },
+              big: 12345678901234567890,
+              frac: 0.1,
+              // Doubles a parser can read one bit off, and the largest finite one.
+              precise: [0.9259338926496359, 0.30000000000000004, 5e-324],
+              max: Number.MAX_VALUE,
+              s: 'q"\u00e9\n',
+            },
             effectiveFrom: "2026-01-01T00:00:00.123456+05:30",
             effectiveUntil: "2027-01-01 00:00:00",
           }),
@@ -453,27 +461,28 @@ it.skipIf(!config)(
         await parity();
         console.info("c: lost marker reset and replay restores deleted rows");
 
-        // A non-string status and a missing actor: the incumbent applies both
+        // A non-string status and a missing actor: the incumbent applies each
         // (node-postgres sends a number's text; the actor falls back to the
         // audit user), the native runner stalls the group without writing.
-        await append("doc_d", "created", created("doc_d", { status: 5 }));
-        await append("doc_d", "revised", revised("doc_d", { actorUserId: null }));
-        const stalledAt = await checkpoint(native);
-        const stalledLedger = await ledger(native);
-        note("d-native", await probe({}));
-        expect(await checkpoint(native)).toMatchObject({ pos: stalledAt.pos });
-        // The stall records the refused fact as transient and applies nothing.
-        const stalled = await ledger(native);
-        expect(stalled.slice(0, stalledLedger.length)).toEqual(stalledLedger);
-        expect(stalled.slice(stalledLedger.length)).toMatchObject([
-          { stream_id: "platform-policy.document-doc_d", stream_version: "1", status: "transient" },
-        ]);
-        expect((await documents(native)).map((r) => r.document_id)).not.toContain("doc_d");
-        expect((await quarantineDetail(native)).blocked).toEqual([]);
-        note("d-incumbent", String((await ts(native, control, "policy-incumbent")).processed));
-        note("d-resume", await probe({}));
-        await ts();
-        await parity();
+        // Each stalls and hands back on its own.
+        async function stallAndHandBack(label: string, write: () => Promise<number>) {
+          const before = await ledger(native);
+          const at = await write();
+          note(label + "-native", await probe({}));
+          expect((await checkpoint(native)).pos).toBe(String(at - 1));
+          // The stall records the refused fact as transient and applies nothing.
+          const stalled = await ledger(native);
+          expect(stalled.slice(0, before.length)).toEqual(before);
+          expect(stalled.slice(before.length)).toMatchObject([{ global_position: String(at), status: "transient" }]);
+          expect((await quarantineDetail(native)).blocked).toEqual([]);
+          note(label + "-incumbent", String((await ts(native, control, "policy-incumbent")).processed));
+          note(label + "-resume", await probe({}));
+          await ts();
+          await parity();
+        }
+        await stallAndHandBack("d", () => append("doc_d", "created", created("doc_d", { status: 5 })));
+        expect((await documents(native)).map((r) => r.document_id)).toContain("doc_d");
+        await stallAndHandBack("d-actor", () => append("doc_d", "revised", revised("doc_d", { actorUserId: null })));
         expect(
           (await history(native))
             .filter((r) => r.document_id === "doc_d")
@@ -525,8 +534,11 @@ it.skipIf(!config)(
         "c-after=applied 9 0",
         // A stalled fact fails the pass; nothing past it commits.
         "d-native=page refused",
-        "d-incumbent=2",
-        "d-resume=applied 11 0",
+        "d-incumbent=1",
+        "d-resume=applied 10 0",
+        "d-actor-native=page refused",
+        "d-actor-incumbent=1",
+        "d-actor-resume=applied 11 0",
         "e=applied 15 4",
         'e-blocked=[["platform-policy.document-doc_e",1],["platform-policy.document-doc_f",0]]',
         "e-retry=still blocked",

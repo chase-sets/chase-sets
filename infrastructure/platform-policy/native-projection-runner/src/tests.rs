@@ -49,6 +49,54 @@ fn subscription(contract: &Value) -> Vec<&Value> {
     out
 }
 
+/// Every context whose worker graph runs this projection is either ported
+/// here or excluded for a stated reason, so a new adopter is not missed.
+#[test]
+fn every_adopting_context_is_ported_or_excluded() {
+    let contexts =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bounded-contexts");
+    let mut adopters = Vec::new();
+    for entry in std::fs::read_dir(&contexts).unwrap() {
+        let dir = entry.unwrap().path();
+        let Ok(text) = std::fs::read_to_string(dir.join("tests/worker-graph.contract.json")) else {
+            continue;
+        };
+        let contract: Value = serde_json::from_str(&text).unwrap();
+        if !subscription(&contract).is_empty() {
+            adopters.push(dir.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    adopters.sort();
+    let mut expected: Vec<String> = CONTEXTS.iter().map(|(name, _)| name.to_string()).collect();
+    // Commercial Terms: its group also applies agreement and schedule facts.
+    // Pricing: no declared group, so no declared reset to port.
+    expected.extend(["commercial-terms".into(), "pricing".into()]);
+    expected.sort();
+    assert_eq!(adopters, expected);
+}
+
+/// The native reset is replay alone, as each context declares it.
+#[test]
+fn each_context_declares_a_replay_only_group() {
+    let contexts =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bounded-contexts");
+    for (name, _) in CONTEXTS {
+        let text = std::fs::read_to_string(contexts.join(name).join("context.json")).unwrap();
+        let manifest: Value = serde_json::from_str(&text).unwrap();
+        let groups: Vec<&Value> = manifest["projectionGroups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["projectionName"] == json!(PROJECTION))
+            .collect();
+        assert_eq!(groups.len(), 1, "{name}");
+        assert_eq!(groups[0]["resetStrategy"], json!("replay-only"), "{name}");
+        assert_eq!(groups[0]["sourceContextNames"], json!([name]), "{name}");
+        let revision = &groups[0]["projectionRevision"];
+        assert!(revision.is_null() || *revision == json!(1), "{name}");
+    }
+}
+
 #[test]
 fn each_context_replays_its_incumbent_subscription() {
     assert_eq!(CONTEXTS.len(), CONTRACTS.len());
@@ -244,8 +292,20 @@ fn stringify_matches_json_stringify_of_the_parsed_value() {
         ("12345678901234567890", "12345678901234567000"),
         ("[1.5,true,null,\"\\u00e9\"]", "[1.5,true,null,\"é\"]"),
         ("{\"a\":{\"b\":[]}}", "{\"a\":{\"b\":[]}}"),
+        // The default parser reads these one bit off; JSON.parse does not.
+        ("0.9259338926496359", "0.9259338926496359"),
+        (
+            "[0.1,0.2,0.30000000000000004]",
+            "[0.1,0.2,0.30000000000000004]",
+        ),
+        ("5e-324", "5e-324"),
     ] {
         let value: Value = serde_json::from_str(input).unwrap();
         assert_eq!(stringify(&value), expected, "{input}");
     }
+    // Number.MAX_VALUE as jsonb renders it: 309 digits.
+    let max = format!("17976931348623157{}", "0".repeat(292));
+    assert_eq!(max.len(), 309);
+    let value: Value = serde_json::from_str(&max).unwrap();
+    assert_eq!(stringify(&value), "1.7976931348623157e+308");
 }
