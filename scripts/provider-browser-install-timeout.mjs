@@ -220,6 +220,7 @@ export function runInstaller({
   installerArgs = ["scripts/provider-object-disposition/browser-boundary/ci-setup.sh"],
   installerEnv = {},
   requireComplete = true,
+  trackPlaywrightProgress = false,
   cancelSignal,
   now = () => new Date(),
   spawnImpl = spawn,
@@ -258,6 +259,7 @@ export function runInstaller({
     ...installerEnv,
   });
   let phase = "runner-identity";
+  let playwrightPhase = "unobserved";
   let cache = "not-applicable";
   let source = "provider-download";
   let failure;
@@ -291,8 +293,14 @@ export function runInstaller({
         terminalOutcome: failure ?? "success",
       };
       if (nativeRefused) write(`provider-browser-install-native-refusal:${nativeRefusal}`);
+      if (trackPlaywrightProgress && failure === "refused") write(`playwright-e2e-refused phase=${playwrightPhase}`);
       write(timingRecordLine(record));
-      resolve({ status: failure ? 1 : status, record, ...(startRefused ? { startRefused } : {}) });
+      resolve({
+        status: failure ? 1 : status,
+        record,
+        ...(startRefused ? { startRefused } : {}),
+        ...(trackPlaywrightProgress ? { playwrightPhase } : {}),
+      });
     };
     const stop = (outcome) => {
       if (stopping || settled) return;
@@ -347,10 +355,11 @@ export function runInstaller({
       }
     };
     const consume = (stream, readNativeRefusal = false) => {
+      const observePlaywright = trackPlaywrightProgress && stream === child.stdout;
       let pending = "";
       stream.on("data", (chunk) => {
-        // The supervisor's failure IPC can arrive before the shell's stderr.
-        if (settled || (stopping && !(readNativeRefusal && failure === "refused"))) return;
+        // Failure IPC can precede the final output. Only collect fixed diagnostics during cleanup.
+        if (settled || (stopping && !(failure === "refused" && (readNativeRefusal || observePlaywright)))) return;
         // Only fixed classifications survive; raw provider output is neither
         // relayed nor accumulated without a bound.
         const text = pending + String(chunk);
@@ -360,6 +369,15 @@ export function runInstaller({
           for (const line of lines) {
             if (line === "provider-boundary-setup-refused:native-index-update") nativeRefusal ??= "index-update";
             if (line === "provider-boundary-setup-refused:native-package-install") nativeRefusal ??= "package-install";
+          }
+        }
+        if (observePlaywright) {
+          // Markers show entry, not completion or the cause of a stall.
+          for (const line of lines) {
+            if (line === "Installing dependencies..." && playwrightPhase === "unobserved")
+              playwrightPhase = "native-dependencies";
+            if (/^Downloading .{1,100} \(playwright (?:chromium|chromium-headless-shell|ffmpeg) v\d+\)/.test(line))
+              playwrightPhase = "browser-download";
           }
         }
         if (stopping) return;
