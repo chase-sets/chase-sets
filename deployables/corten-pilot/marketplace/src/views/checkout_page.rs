@@ -22,7 +22,7 @@ use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
 use super::{cart_item::options, on_marketplace, order_page::display_reference};
 use crate::{
-    api::{FulfillmentPreview, SessionLine},
+    api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,
     checkout::{
         CheckoutForm, ConfirmationScreen, ContactProblem, DeferredCard, Edit, MANUAL, Notice, Place, Recovery, SHIPPING, Screen,
@@ -135,9 +135,7 @@ fn steps(t: CheckoutMsg, screen: &Screen) -> Vec<(&'static str, &'static str, &'
     // A purchase intent has no payment step (`buildCheckoutStepperItems`).
     let payment = if screen.offer { "complete" } else { status(s.payment, s.show_payment, shipping == "complete") };
     let all = [contact, delivery, shipping, payment].iter().all(|s| *s == "complete");
-    let review = if screen.session.payment_id.is_some() {
-        "complete"
-    } else if !screen.can_confirm {
+    let review = if !screen.can_confirm {
         "blocked"
     } else if all {
         "current"
@@ -196,21 +194,24 @@ pub fn CheckoutRecovery<'a>(t: CheckoutMsg, kind: Recovery, sign_in: &'a str) ->
 #[component(css, js)]
 pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let empty = screen.session.lines.is_empty();
+    let copy = payment_copy(t, p, screen.recorded_payment.as_ref());
     html! {
         <div class={Checkout} data-checkout>
             <header class={Header}>
                 <div class={HeaderText}>
                     <p class={Eyebrow}>{t.page_secure_checkout()}</p>
                     <h1 class={Title}>{t.page_checkout()}</h1>
-                    <p class={Muted}>
-                        {if screen.offer {
-                            t.page_confirm_shipping_place_purchase_intent()
-                        } else if screen.guest {
-                            t.page_simple_checkout_description()
-                        } else {
-                            t.page_signed_in_checkout_description()
-                        }}
-                    </p>
+                    if screen.session.payment_id.is_none() {
+                        <p class={Muted}>
+                            {if screen.offer {
+                                t.page_confirm_shipping_place_purchase_intent()
+                            } else if screen.guest {
+                                t.page_simple_checkout_description()
+                            } else {
+                                t.page_signed_in_checkout_description()
+                            }}
+                        </p>
+                    }
                 </div>
                 <a class={(Button, Secondary)} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
             </header>
@@ -234,7 +235,9 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 </details>
                 <div class={Flow}>
                     <div class={Main}>
-                        <Stepper t={t} p={p} screen={screen} />
+                        if screen.session.payment_id.is_none() {
+                            <Stepper t={t} p={p} screen={screen} />
+                        }
                         if let Some(error) = &screen.error {
                             <div class={Banner} data-tone="danger" role="alert" data-checkout-error>
                                 <p class={Strong}>{t.page_checkout_issue()}</p>
@@ -268,7 +271,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         <PageNotice t={t} screen={screen} />
                         if !screen.expired {
                             if let Some(payment) = &screen.session.payment_id {
-                                <Confirmation t={t} screen={screen} payment={payment} />
+                                <Confirmation t={t} screen={screen} payment={payment} copy={copy} />
                             } else {
                                 <CheckoutFormPart t={t} pm={pm} screen={screen} />
                             }
@@ -278,7 +281,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         <Summary t={t} screen={screen} in_disclosure={false} />
                     </aside>
                 </div>
-                if !screen.expired {
+                if !screen.expired && screen.session.payment_id.is_none() {
                     <StickyBar t={t} screen={screen} />
                 }
             }
@@ -293,7 +296,19 @@ fn item_count(t: CheckoutMsg, screen: &Screen) -> String {
 }
 
 fn total(t: CheckoutMsg, screen: &Screen) -> MoneyDisplay {
-    money_or_pending(t, screen.total())
+    if screen.session.payment_id.is_some() {
+        recorded_total(t, screen.recorded_payment.as_ref())
+    } else {
+        money_or_pending(t, screen.quoted_total())
+    }
+}
+
+fn recorded_total(t: CheckoutMsg, payment: Option<&PaymentSummary>) -> MoneyDisplay {
+    let value = payment.and_then(|p| Some((platform::money::decimal(&p.amount)?, Currency::parse(p.currency_code.trim())?)));
+    match value {
+        Some((amount, currency)) => MoneyDisplay::Formatted(t.money(amount, currency).to_string()),
+        None => MoneyDisplay::Fallback(t.confirmation_payment_total_pending().to_owned()),
+    }
 }
 
 /// The total the summary and the bar show: No payment today for a purchase intent.
@@ -303,7 +318,13 @@ fn shown_total(t: CheckoutMsg, screen: &Screen) -> MoneyDisplay {
 
 /// The total's label (`totalsTotalLabel`).
 fn total_label(t: CheckoutMsg, screen: &Screen) -> &'static str {
-    if screen.offer { t.page_total() } else { t.page_payable_total() }
+    if screen.offer {
+        t.page_total()
+    } else if screen.session.payment_id.is_some() {
+        t.confirmation_payment_total()
+    } else {
+        t.page_payable_total()
+    }
 }
 
 /// The steps (`PageStepper`), as the kit's `Steps`: a step is done, current, blocked (Review
@@ -1008,28 +1029,20 @@ fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
 /// The bar a phone keeps at the bottom: the total and Pay now (`CheckoutStickyAction`).
 #[component(css = CheckoutPage)]
 fn StickyBar<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
-    let paid = screen.session.payment_id.is_some();
     html! {
         <section class={Bar} aria-label={t.page_checkout_summary()}>
             <div class={BarTotal}>
                 <p class={Label}>{total_label(t, screen)}</p>
-                <p class={Amount}>
-                    if paid { {t.page_payment_ready()} } else { {shown_total(t, screen)} }
-                </p>
+                <p class={Amount}>{shown_total(t, screen)}</p>
                 <p class={StepDescription}>
-                    {if screen.offer { t.page_shipping_saved_for_seller_acceptance() } else { t.page_secure_checkout_context() }}
+                    {if screen.offer {
+                        t.page_shipping_saved_for_seller_acceptance()
+                    } else {
+                        t.page_secure_checkout_context()
+                    }}
                 </p>
             </div>
-            if screen.session.payment_id.is_some() && screen.contact_unavailable() {
-                // A guest's payment is handed off only once Auth's contact can be read again.
-                <button type="button" class={(Button, Wide)} disabled>{t.page_continue_to_payment()}</button>
-            } else if let Some(payment) = &screen.session.payment_id {
-                <a class={(Button, Wide)} href={crate::checkout::payment_href(screen.guest, payment, None)}>
-                    {t.page_continue_to_payment()}
-                </a>
-            } else {
-                <Commit t={t} screen={screen} in_form={false} />
-            }
+            <Commit t={t} screen={screen} in_form={false} />
         </section>
     }
 }
@@ -1037,7 +1050,7 @@ fn StickyBar<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
 /// Once Pay now started the payment (`CheckoutConfirmationSection`): the references, the total
 /// and the next steps, and Continue to payment: the payment's page, an account's or a guest's.
 #[component(css = CheckoutPage)]
-fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str) -> impl Render {
+fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str, copy: PaymentCopy) -> impl Render {
     let s = &screen.session;
     let orders = if s.order_ids.is_empty() {
         t.page_pending().to_owned()
@@ -1045,15 +1058,12 @@ fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str) -> imp
         s.order_ids.iter().map(|id| display_reference(id)).collect::<Vec<_>>().join(", ")
     };
     let support = support_reference(s).unwrap_or_else(|| t.page_pending().to_owned());
-    let steps = [
-        (t.page_payment_handoff_title(), t.page_payment_handoff_description()),
-        (t.page_account_fulfillment_pending_title(), t.page_account_fulfillment_pending_description()),
-        (t.page_support_reference_ready_title(), t.page_support_reference_ready_description()),
-    ];
     html! {
         <section class={(Panel, Confirmed)} aria-labelledby="checkout-confirmed" data-payment={payment}>
-            <h2 class={PartTitle} id="checkout-confirmed">{t.page_payment_ready_2()}</h2>
-            <p class={Muted}>{t.page_purchases_have_been_created_and_payment()}</p>
+            <h2 class={PartTitle} id="checkout-confirmed">{copy.status}</h2>
+            if copy.ready {
+                <p class={Muted}>{t.page_purchases_have_been_created_and_payment()}</p>
+            }
             <dl class={Facts}>
                 <div>
                     <dt>{t.page_order_reference()}</dt>
@@ -1064,18 +1074,10 @@ fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str) -> imp
                     <dd>{support}</dd>
                 </div>
                 <div>
-                    <dt>{t.page_payable_total()}</dt>
+                    <dt>{t.confirmation_payment_total()}</dt>
                     <dd>{total(t, screen)}</dd>
                 </div>
             </dl>
-            <ul class={NextSteps}>
-                for (title, description) in steps {
-                    <li>
-                        <p class={Strong}>{title}</p>
-                        <p class={Muted}>{description}</p>
-                    </li>
-                }
-            </ul>
             if screen.contact_unavailable() {
                 // As marketplace's page withholds the handoff (`paymentHandoffAvailable`): the payment
                 // stays where it is until the guest's contact can be read again.
@@ -1085,23 +1087,59 @@ fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str) -> imp
                 </div>
             } else {
                 <p>
-                    <a class={Button} href={crate::checkout::payment_href(screen.guest, payment, None)}>
-                        {t.page_continue_to_payment()}
+                    <a class={(Button, Wide)} href={crate::checkout::payment_href(screen.guest, payment, None)}>
+                        {copy.action}
                     </a>
                 </p>
+                if copy.ready {
+                    <PaymentSteps t={t} />
+                }
             }
         </section>
     }
 }
 
-/// A payment's status in Checkout received's words (`paymentStatusLabel`).
-fn payment_status(t: CheckoutMsg, status: &str) -> &'static str {
-    match status {
-        "pending-confirmation" => t.confirmation_payment_status_ready(),
-        "captured" => t.confirmation_payment_status_paid(),
-        "failed" => t.confirmation_payment_status_failed(),
-        "cancelled" => t.confirmation_payment_status_cancelled(),
+#[derive(Clone, Copy)]
+struct PaymentCopy {
+    status: &'static str,
+    action: &'static str,
+    ready: bool,
+}
+
+fn payment_copy(t: CheckoutMsg, p: Pilot, payment: Option<&PaymentSummary>) -> PaymentCopy {
+    let state = payment.map(|payment| payment.status.as_str());
+    let status = match state {
+        None => t.confirmation_payment_status_preparing(),
+        Some("pending-confirmation") => t.confirmation_payment_status_ready(),
+        Some("captured") => t.confirmation_payment_status_paid(),
+        Some("failed") => t.confirmation_payment_status_failed(),
+        Some("cancelled") => t.confirmation_payment_status_cancelled(),
+        Some("refunded") => p.recorded_payment_refunded(),
+        Some("partially-refunded") => p.recorded_payment_partial_refund(),
+        Some("disputed") => p.recorded_payment_disputed(),
         _ => t.confirmation_payment_status_pending(),
+    };
+    let ready = state == Some("pending-confirmation");
+    let action = if ready { t.page_continue_to_payment() } else { p.recorded_payment_view() };
+    PaymentCopy { status, action, ready }
+}
+
+#[component(css = CheckoutPage)]
+fn PaymentSteps(t: CheckoutMsg) -> impl Render {
+    let steps = [
+        (t.page_payment_handoff_title(), t.page_payment_handoff_description()),
+        (t.page_account_fulfillment_pending_title(), t.page_account_fulfillment_pending_description()),
+        (t.page_support_reference_ready_title(), t.page_support_reference_ready_description()),
+    ];
+    html! {
+        <ul class={NextSteps}>
+            for (title, description) in steps {
+                <li>
+                    <p class={Strong}>{title}</p>
+                    <p class={Muted}>{description}</p>
+                </li>
+            }
+        </ul>
     }
 }
 
@@ -1109,7 +1147,7 @@ fn payment_status(t: CheckoutMsg, status: &str) -> &'static str {
 /// reference, the support reference, its total, the next steps and Continue to payment), the
 /// order's status, the protections, and Secure payment. One column.
 #[component(css = CheckoutPage)]
-pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, screen: &'a ConfirmationScreen) -> impl Render {
+pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a ConfirmationScreen) -> impl Render {
     let orders = if screen.order_ids.is_empty() {
         t.page_pending().to_owned()
     } else {
@@ -1121,34 +1159,29 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, screen: &'a ConfirmationScreen) -
         _ => screen.payment_id.clone(),
     };
     let support = screen.support_reference.clone().unwrap_or_else(|| t.page_pending().to_owned());
-    let total = screen.payment.as_ref().map_or_else(
-        || MoneyDisplay::Fallback(t.confirmation_payment_total_pending().to_owned()),
-        |p| match (platform::money::decimal(&p.amount), Currency::parse(p.currency_code.trim())) {
-            (Some(amount), Some(currency)) => MoneyDisplay::Formatted(t.money(amount, currency).to_string()),
-            _ => MoneyDisplay::Fallback(format!("{} {}", p.amount, p.currency_code.to_ascii_uppercase())),
-        },
-    );
-    let status = screen.payment.as_ref().map_or(t.confirmation_payment_status_preparing(), |p| payment_status(t, &p.status));
-    let order_status =
-        if screen.order_ids.is_empty() { t.confirmation_order_status_pending() } else { t.confirmation_order_status_created() };
-    let steps = [
-        (t.page_payment_handoff_title(), t.page_payment_handoff_description()),
-        (t.page_account_fulfillment_pending_title(), t.page_account_fulfillment_pending_description()),
-        (t.page_support_reference_ready_title(), t.page_support_reference_ready_description()),
-    ];
+    let total = recorded_total(t, screen.payment.as_ref());
+    let copy = payment_copy(t, p, screen.payment.as_ref());
+    let order_status = if screen.order_ids.is_empty() {
+        t.confirmation_order_status_pending()
+    } else if copy.ready {
+        t.confirmation_order_status_created()
+    } else {
+        p.recorded_payment_order_created()
+    };
     html! {
         <div class={Checkout} data-confirmation={&screen.session_id}>
             <header class={Header}>
                 <div class={HeaderText}>
                     <p class={Eyebrow}>{t.confirmation_eyebrow()}</p>
                     <h1 class={Title}>{t.confirmation_title()}</h1>
-                    <p class={Muted}>{t.confirmation_description()}</p>
+                    if copy.ready {
+                        <p class={Muted}>{t.confirmation_description()}</p>
+                    }
                 </div>
             </header>
             <h2 class={PartTitle}>{t.confirmation_summary()}</h2>
             <section class={(Panel, Confirmed)} aria-labelledby="checkout-received" data-payment={&screen.payment_id}>
-                <h3 class={PartTitle} id="checkout-received">{t.page_payment_ready_2()}</h3>
-                <p class={Muted}>{t.page_purchases_have_been_created_and_payment()}</p>
+                <h3 class={PartTitle} id="checkout-received">{copy.status}</h3>
                 <dl class={Facts}>
                     <div>
                         <dt>{t.confirmation_payment_reference()}</dt>
@@ -1163,15 +1196,10 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, screen: &'a ConfirmationScreen) -
                         <dd>{&total}</dd>
                     </div>
                 </dl>
-                <ul class={NextSteps}>
-                    for (title, description) in steps {
-                        <li>
-                            <p class={Strong}>{title}</p>
-                            <p class={Muted}>{description}</p>
-                        </li>
-                    }
-                </ul>
-                <p><a class={(Button, Wide)} href={&screen.payment_href}>{t.page_continue_to_payment()}</a></p>
+                <p><a class={(Button, Wide)} href={&screen.payment_href}>{copy.action}</a></p>
+                if copy.ready {
+                    <PaymentSteps t={t} />
+                }
             </section>
             <section class={Panel} aria-labelledby="checkout-order-status">
                 <h3 class={PartTitle} id="checkout-order-status">{t.confirmation_order_status()}</h3>
@@ -1186,7 +1214,7 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, screen: &'a ConfirmationScreen) -
                     </div>
                     <div>
                         <dt>{t.confirmation_payment_status()}</dt>
-                        <dd>{status}</dd>
+                        <dd>{copy.status}</dd>
                     </div>
                 </dl>
                 <ul class={Protections}>
@@ -1196,10 +1224,6 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, screen: &'a ConfirmationScreen) -
                             {t.page_order_protection_terms_summary()} " "
                             <a href={on_marketplace("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
                         </p>
-                    </li>
-                    <li>
-                        <p class={Strong}>{t.page_payment_ready()}</p>
-                        <p class={Muted}>{t.page_purchases_have_been_created_and_payment()}</p>
                     </li>
                 </ul>
                 <p class={(Muted, Small)}>{t.confirmation_payment_handoff()}</p>
@@ -1217,7 +1241,8 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
     let payment = screen.payment.as_ref();
     let (_, authenticity) = screen.authenticity();
     let offer = preview.and_then(|p| p.authenticity_check_offer.as_ref());
-    let pending = !screen.offer && screen.total().is_none();
+    let started = screen.session.payment_id.is_some();
+    let pending = !screen.offer && screen.quoted_total().is_none() && screen.recorded_payment.is_none();
     let intent = screen.offer;
     html! {
         <section class={(Panel, SummaryPanel)} aria-label={t.page_order_summary()}>
@@ -1275,7 +1300,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                         }
                     </dd>
                 </div>
-                if !intent {
+                if !intent && !started {
                     <div class={(payment.is_none()).then_some(Quiet)}>
                         <dt>{t.page_marketplace_checkout_fee()}</dt>
                         <dd data-fee>
@@ -1309,9 +1334,17 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                     <dd class={(pending.then_some(Quiet), (!pending).then_some(Amount))} data-total>{shown_total(t, screen)}</dd>
                 </div>
             </dl>
-            <p class={StepDescription}>
-                {if intent { t.page_sellers_can_accept_purchase_intent_before_order() } else { t.page_secure_payment_confirmed_caption() }}
-            </p>
+            if !started {
+                <p class={StepDescription}>
+                    {if intent {
+                        t.page_sellers_can_accept_purchase_intent_before_order()
+                    } else if screen.needs_quote {
+                        t.page_payment_quote_required_description()
+                    } else {
+                        t.page_secure_payment_confirmed_caption()
+                    }}
+                </p>
+            }
             <ul class={Protections}>
                 <li>
                     <p class={Strong}>{t.page_buyer_protection()}</p>

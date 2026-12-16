@@ -1,4 +1,11 @@
 {
+  "recorded_payment": {
+    "view": "View payment",
+    "refunded": "Refunded",
+    "partial_refund": "Partially refunded",
+    "disputed": "Payment disputed",
+    "order_created": "Order created"
+  },
   "match_review": {
     "title": "Ready to add",
     "quantity": "Qty {count}",

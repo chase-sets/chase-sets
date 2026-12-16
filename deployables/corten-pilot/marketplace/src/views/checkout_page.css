@@ -6,10 +6,12 @@
   display: grid;
   gap: var(--space-4);
   min-width: 0;
+}
+.checkout:has(> .bar) {
   padding-block-end: 10rem;
 }
 @media (--md) {
-  .checkout {
+  .checkout:has(> .bar) {
     padding-block-end: 0;
   }
 }

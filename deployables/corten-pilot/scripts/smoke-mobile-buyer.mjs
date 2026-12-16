@@ -730,7 +730,61 @@ async function reviewMatches(js, theme) {
   await page.context().close();
 }
 
+async function checkoutAwaitingQuote(js, theme) {
+  const page = await open(js, "reduce", theme);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "wallet_unread", url: origin }]);
+  await visit(page, "/checkout/buy/session/chk_1");
+  const bar = page.locator(".checkout-page__bar");
+  const summary = page.locator(".checkout-page__mobile-summary");
+  await expect(page.locator('[data-commit="pay"]')).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Update totals" })).toBeVisible();
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("Pending");
+  await expect(summary.locator("summary")).toContainText("Pending");
+  await summary.locator("summary").tap();
+  await expect(summary.locator("[data-total]")).toHaveText("Pending");
+  await expect(summary.locator("[data-fee]")).toHaveText("Calculated before payment");
+  await expect(summary.locator("dl.foil-panel__amounts")).toContainText("$620.00");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator("aside [data-total]")).toHaveText("Pending");
+  await page.context().close();
+}
+
+async function checkoutRecordedPayment(js, theme) {
+  const page = await open(js, "reduce", theme);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
+  // A different payment method in the URL must not reprice an existing payment.
+  await visit(page, "/checkout/buy/session/chk_paid?paymentMethodCategory=bank-account");
+  const summary = page.locator(".checkout-page__mobile-summary");
+  await expect(summary.locator("summary")).toContainText("$638.83");
+  await summary.locator("summary").tap();
+  await expect(summary.locator("[data-total]")).toHaveText("$638.83");
+  await expect(summary.locator("[data-fee]")).toHaveCount(0);
+  await expect(page.locator("[data-commit]")).toHaveCount(0);
+  await expect(page.locator('[data-payment="pay_1"]')).toContainText("$638.83");
+  await expect(page.locator('[data-payment="pay_1"]').getByRole("link", { name: "Continue to payment" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Continue to payment" })).toHaveCount(1);
+  await visit(page, "/checkout/buy/session/chk_payment_captured");
+  const recorded = page.locator('[data-payment="pay_captured"]');
+  await expect(recorded.getByRole("heading", { name: "Paid", exact: true })).toBeVisible();
+  await expect(recorded.getByRole("link", { name: "View payment" })).toHaveAttribute(
+    "href",
+    "/account/payments/pay_captured",
+  );
+  await expect(page.getByText("Continue to payment", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "View payment" })).toHaveCount(1);
+  await expect(page.locator(".checkout-page__bar")).toHaveCount(0);
+  await capture(page, "checkout-recorded", theme);
+  await visit(page, "/checkout/buy/session/chk_paydown");
+  await expect(summary.locator("summary")).toContainText("Pending");
+  await expect(page.locator("[data-commit]")).toHaveCount(0);
+  await page.context().close();
+}
+
 try {
+  await checkoutRecordedPayment(true, "dark");
+  await checkoutRecordedPayment(false, "light");
+  await checkoutAwaitingQuote(true, "dark");
+  await checkoutAwaitingQuote(false, "light");
   await reviewMatches(false, "dark");
   await reviewMatches(true, "dark");
   await reviewMatches(true, "light");

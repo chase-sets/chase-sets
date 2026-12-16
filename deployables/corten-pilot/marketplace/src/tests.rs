@@ -1284,6 +1284,12 @@ fn checkout_session(id: &str) -> Value {
         }
         "chk_paid" => session["payment_id"] = json!("pay_1"),
         "chk_paydown" => session["payment_id"] = json!("pay_down"),
+        "chk_paymismatch" => session["payment_id"] = json!("pay_mismatch"),
+        "chk_payunknown" => session["payment_id"] = json!("pay_unknown"),
+        id if id.starts_with("chk_payment_") => {
+            session["payment_id"] = json!(id.replacen("chk_payment_", "pay_", 1));
+            session["order_ids"] = json!(["ord_1"]);
+        }
         "chk_cancelled" => session["cancelled_at"] = json!("2026-10-28T00:00:00.000Z"),
         // Its one line can no longer be bought, so it cannot be confirmed.
         "chk_blocked" => {
@@ -1336,11 +1342,21 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
     }
     if let Some(payment) = path.strip_prefix("/api/marketplace/account/checkout-payment-summaries/") {
         return Some(match payment {
-            "pay_1" => Json(json!({
+            "pay_1" | "pay_mismatch" => Json(json!({
                 "payment_id": "pay_1", "amount": "638.83", "currency_code": "usd", "status": "pending-confirmation",
             }))
             .into_response(),
             "pay_down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            "pay_captured" | "pay_cancelled" | "pay_failed" | "pay_refunded" | "pay_partially-refunded" | "pay_disputed" => {
+                Json(json!({
+                    "payment_id": payment, "amount": "638.83", "currency_code": "usd", "status": payment.trim_start_matches("pay_"),
+                }))
+                .into_response()
+            }
+            "pay_unknown" => Json(json!({
+                "payment_id": "pay_unknown", "amount": "638.83", "currency_code": "usd", "status": "not-recognized",
+            }))
+            .into_response(),
             _ => refusal(StatusCode::NOT_FOUND, "not_found", "Payment summary not found."),
         });
     }
@@ -17486,6 +17502,99 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
     let calls: Vec<String> = pilot.stand.calls.lock().unwrap()[before..].iter().map(|c| c.path.clone()).collect();
     assert!(!calls.iter().any(|p| p == "/api/settlement/wallet" || p.ends_with("/ship-from-addresses")), "{calls:?}");
     assert!(calls.iter().any(|p| p.contains("requestedBalanceCreditAmount=0.00")), "{calls:?}");
+}
+
+#[tokio::test]
+async fn a_fulfillment_preview_without_a_payment_quote_never_becomes_the_payable_total() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some("wallet_unread"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let page = text(&html);
+    assert!(page.contains("Subtotal $620.00 Shipping $0.00 Estimated tax $0.00 Checkout service fee Calculated before payment"));
+    assert!(page.contains("Payable total Pending") && !page.contains("Payable total $620.00"));
+    assert!(html.contains(r#"data-commit="refresh""#) && !html.contains(r#"data-commit="pay""#));
+    assert!(!html.contains("card-entry-part"));
+
+    // Even a stale Pay now submission without a quote only refreshes the review.
+    let unquoted = checkout_body("intent=confirm-checkout&marketplaceCheckoutFeeQuoteFingerprint=");
+    let (status, headers, _) = pilot.send(post(CHECKOUT_SCREEN, "wallet_unread", &unquoted, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().contains("quote=required"));
+    assert!(!checkout_writes(&pilot).iter().any(|(path, _)| path == "confirm"));
+
+    // Once quoted, the card uses Payments' processor amount. Confirmation carries its
+    // fingerprint, never an amount supplied by the browser or the fulfillment preview.
+    let (_, _, quoted) = pilot.send(get(CHECKOUT_SCREEN, Some("payer"))).await;
+    assert!(text(&quoted).contains("Payable total $638.83"));
+    assert!(quoted.contains("63883") && quoted.contains("chk_1:fq_card"));
+    let body = checkout_body(&format!("intent=confirm-checkout&{CARD_TOKEN}"));
+    let (status, _, _) = pilot.send(post(CHECKOUT_SCREEN, "payer", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let writes = checkout_writes(&pilot);
+    let confirmed: Vec<_> = writes.iter().filter(|(path, _)| path == "confirm").collect();
+    assert_eq!(confirmed.len(), 1);
+    let sent = &confirmed[0].1;
+    assert_eq!(sent["marketplaceCheckoutFeeQuoteFingerprint"], "fq_card");
+    assert!(sent.get("amount").is_none() && sent.get("totalAmount").is_none());
+}
+
+#[tokio::test]
+async fn a_started_checkout_uses_only_its_recorded_payment_even_if_the_method_or_wallet_changes() {
+    let pilot = Pilot::new().await;
+    for actor in ["payer", "wallet_unread"] {
+        let url = "/checkout/buy/session/chk_paid?paymentMethodCategory=bank-account";
+        let (status, headers, html) = pilot.send(get(url, Some(actor))).await;
+        assert_eq!(status, StatusCode::OK);
+        let cache = headers[header::CACHE_CONTROL].to_str().unwrap();
+        assert!(cache.contains("private") || cache.contains("no-store"));
+        let page = text(&html);
+        assert!(page.contains("Payment total $638.83") && !page.contains("$623.12"));
+        assert!(page.contains("Continue to payment"));
+        assert!(!html.contains("data-fee") && !html.contains("data-commit="));
+    }
+    for id in ["chk_paydown", "chk_paymismatch", "chk_payunknown"] {
+        for suffix in ["", "/confirmation"] {
+            let url = format!("/checkout/buy/session/{id}{suffix}");
+            let (status, _, html) = pilot.send(get(&url, Some("payer"))).await;
+            assert_eq!(status, StatusCode::OK);
+            let page = text(&html);
+            assert!(page.contains("Payment total Pending") && !page.contains("$638.83"), "{url}");
+            assert!(page.contains("View payment") && !page.contains("Continue to payment"), "{url}");
+        }
+    }
+    for (state, label) in [
+        ("captured", "Paid"),
+        ("failed", "Payment needs attention"),
+        ("cancelled", "Payment cancelled"),
+        ("refunded", "Refunded"),
+        ("partially-refunded", "Partially refunded"),
+        ("disputed", "Payment disputed"),
+    ] {
+        for suffix in ["", "/confirmation"] {
+            let url = format!("/checkout/buy/session/chk_payment_{state}{suffix}");
+            let (status, _, html) = pilot.send(get(&url, Some("payer"))).await;
+            assert_eq!(status, StatusCode::OK);
+            let page = text(&html);
+            assert!(page.contains(label) && page.contains("Payment total $638.83"), "{url}: {page}");
+            assert!(page.contains("View payment") && html.contains(&format!(r#"href="/account/payments/pay_{state}""#)));
+            if !suffix.is_empty() {
+                assert!(page.contains("Order status Order created"), "{url}: {page}");
+            }
+            for instruction in [
+                "Continue to payment",
+                "Continue to secure payment",
+                "Ready for payment",
+                "ready for payment",
+                "after payment is complete",
+                "Confirm and pay",
+            ] {
+                assert!(!page.contains(instruction), "{url}: {instruction}");
+            }
+        }
+    }
+    let calls = pilot.stand.calls.lock().unwrap();
+    assert!(!calls.iter().any(|c| c.path.contains("/checkout/preview-status") || c.path == "/api/settlement/wallet"));
+    assert!(calls.iter().all(|c| c.method == Method::GET));
 }
 
 #[tokio::test]
