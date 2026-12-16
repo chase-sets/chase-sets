@@ -296,6 +296,14 @@ export function createSourceObservationMergeCandidateRuntime({
     for (const candidateId of rekeyed.preservedIds) {
       preservedIds.add(candidateId);
     }
+    await refuseTransfersIntoReviewedCandidates({
+      batch: completeGenerated,
+      loaded,
+      preservedIds,
+      readHistory: (candidateId) =>
+        readCompleteStream(deps.eventStore, { streamId: catalogMergeCandidateStreamId(candidateId) }),
+      signal,
+    });
     const completeIds = new Set(completeGenerated.candidates.map((candidate) => candidate.candidateId));
     for (const { state } of existing) {
       if (
@@ -798,6 +806,7 @@ export type CatalogMergeCandidateRekeyRefusalCode =
   | "reviewed-candidate-rekeyed"
   | "rekeyed-identity-collision"
   | "rekeyed-into-terminal-candidate"
+  | "rekeyed-into-reviewed-candidate"
   | "stale-after-rekeying"
   | "observation-in-multiple-candidates";
 
@@ -1076,6 +1085,53 @@ function reviewedCandidateRekeyed(
     status,
     `Catalog Merge Candidate ${candidateId} (${status}) carries review state, and this import re-keys its Source Observations into ${receivers.join(", ")}, which would leave it stale after re-keying. A supported review transition is needed before this import can continue; import failed closed.`,
   );
+}
+
+/**
+ * A candidate that would gain Source Observations another candidate holds (from a split, a
+ * supersede or a shrinking candidate) must not carry review work: a refresh would silently replace
+ * a deferral or a reviewer's edit. Review state is read from the stream history, so a later
+ * refresh that cleared the status reason cannot hide it. Refuses, naming the receiver, before any write.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12660
+ */
+async function refuseTransfersIntoReviewedCandidates(
+  input: Readonly<{
+    batch: CatalogMergeCandidateMatchBatch;
+    loaded: LoadedCandidateStates;
+    preservedIds: ReadonlySet<string>;
+    readHistory: (candidateId: string) => Promise<readonly StoredEvent[]>;
+    signal?: AbortSignal | undefined;
+  }>,
+): Promise<void> {
+  const holderByMember = new Map<string, string>();
+  for (const { state } of input.loaded.values()) {
+    for (const member of state.id === null ? [] : (state.snapshot?.membership ?? [])) {
+      holderByMember.set(member.observationId, state.id!);
+    }
+  }
+  for (const candidate of input.batch.candidates) {
+    input.signal?.throwIfAborted();
+    const receiver = input.loaded.get(candidate.candidateId)?.state;
+    if (!receiver?.id || receiver.snapshot === null || input.preservedIds.has(receiver.id)) {
+      continue;
+    }
+    const held = new Set(receiver.snapshot.membership.map((member) => member.observationId));
+    const received = candidate.snapshot.membership.filter((member) => {
+      const holder = holderByMember.get(member.observationId);
+      return !held.has(member.observationId) && holder !== undefined && holder !== receiver.id;
+    });
+    if (received.length === 0 || !(await carriesReviewState({ ...receiver, id: receiver.id }, input.readHistory))) {
+      continue;
+    }
+    const observationIds = received.map((member) => member.observationId).sort();
+    const sources = [...new Set(observationIds.map((id) => holderByMember.get(id)!))].sort();
+    throw new CatalogMergeCandidateRekeyRefusal(
+      "rekeyed-into-reviewed-candidate",
+      receiver.id,
+      receiver.status,
+      `Catalog Merge Candidate ${receiver.id} (${receiver.status}) carries review state, and this import would move Source Observations ${observationIds.join(", ")} into it from ${sources.join(", ")}. A supported review transition is needed before this import can continue; import failed closed.`,
+    );
+  }
 }
 
 /**

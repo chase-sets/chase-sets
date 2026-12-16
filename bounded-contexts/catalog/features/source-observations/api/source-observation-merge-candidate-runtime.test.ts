@@ -1435,6 +1435,94 @@ describe("source observation merge candidate supersession after a per-print re-k
     expect(streamSnapshot(harness)).toEqual(afterConflict);
   });
 
+  // An independent observation that already forms the candidate perPrint[0] re-keys into.
+  const receiver = {
+    ...observationRow("obs_glorious_receiver", "card:glorious-receiver"),
+    normalized: perPrint[0]!.normalized,
+  };
+
+  async function existingReceiver(decision: "defer" | "edit" | null) {
+    const harness = createPersistenceHarness([...cards, receiver]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([...cards, receiver], context);
+    expect(created.candidates).toHaveLength(2);
+    const receiverId = oracleCandidates([receiver])[0]!.candidateId;
+    expect(oracleCandidates([perPrint[0]!, receiver]).map((candidate) => candidate.candidateId)).toEqual([receiverId]);
+    const predecessorId = created.candidates.find((candidate) => candidate.candidateId !== receiverId)!.candidateId;
+    const receiverStream = catalogMergeCandidateStreamId(receiverId);
+    const actor = { userId: "usr_reviewer", accountId: "acc_catalog" };
+    if (decision === "defer") {
+      await appendCandidateDecision(harness, receiverStream, {
+        type: "DeferCatalogMergeCandidate",
+        reason: "Waiting for the printed rarity.",
+        actor,
+        deferredAt: "2026-12-16T00:00:00.000Z",
+      });
+    } else if (decision === "edit") {
+      const snapshot = harness.states().find((state) => state.id === receiverId)!.snapshot!;
+      await appendCandidateDecision(harness, receiverStream, {
+        type: "UpdateCatalogMergeCandidate",
+        snapshot: {
+          ...snapshot,
+          proposedCatalogItemFacts: { ...snapshot.proposedCatalogItemFacts, name: "Operator correction" },
+        },
+        reason: "Reviewer edit.",
+        actor,
+        updatedAt: "2026-12-16T00:00:00.000Z",
+      });
+    }
+    harness.project();
+    harness.rows.splice(0, harness.rows.length, ...perPrint, receiver);
+    return { harness, runtime, receiverId, predecessorId };
+  }
+
+  it.each(["defer", "edit"] as const)(
+    "refuses, naming it, to move a split member into an existing receiver after a %s review decision",
+    async (decision) => {
+      const { harness, runtime, receiverId } = await existingReceiver(decision);
+      const reviewed = harness.states().find((state) => state.id === receiverId)!;
+      const before = streamSnapshot(harness);
+
+      const refusal = await runtime
+        .persistCatalogMergeCandidatesFromObservations([...perPrint, receiver], context)
+        .catch((error: unknown) => error);
+
+      expect(refusal).toBeInstanceOf(CatalogMergeCandidateRekeyRefusal);
+      expect(refusal).toMatchObject({
+        code: "rekeyed-into-reviewed-candidate",
+        candidateId: receiverId,
+        candidateStatus: reviewed.status,
+      });
+      expect((refusal as Error).message).toContain(`${receiverId} (${reviewed.status})`);
+      expect((refusal as Error).message).toContain(perPrint[0]!.observation_id);
+      expect(streamSnapshot(harness)).toEqual(before);
+      const after = harness.states().find((state) => state.id === receiverId)!;
+      expect(after.snapshot!.membership).toHaveLength(1);
+      if (decision === "defer") expect(after.status).toBe("deferred");
+      else expect(after.snapshot!.proposedCatalogItemFacts).toMatchObject({ name: "Operator correction" });
+    },
+  );
+
+  it("moves a split member into an existing unreviewed receiver", async () => {
+    const { harness, runtime, receiverId, predecessorId } = await existingReceiver(null);
+
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([...perPrint, receiver], context);
+
+    expect(result.candidates.map((candidate) => candidate.candidateId)).toContain(receiverId);
+    const grown = harness.states().find((state) => state.id === receiverId)!;
+    expect(grown.snapshot!.membership.map((member) => member.observationId).sort()).toEqual(
+      [perPrint[0]!.observation_id, receiver.observation_id].sort(),
+    );
+    expect(harness.states().find((state) => state.id === predecessorId)).toMatchObject({
+      status: "stale",
+      snapshot: { membership: [] },
+    });
+    expectNoDuplicateMembers(harness);
+  });
+
   it("refuses, naming it, when a reviewed candidate keeps its key but loses members to new candidates", async () => {
     const harness = createPersistenceHarness(cards);
     const runtime = createSourceObservationMergeCandidateRuntime({
