@@ -304,6 +304,8 @@ const deploymentScriptPatterns = [
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
 ];
 const workflowLintScriptPatterns = [
+  /^scripts\/actionlint-queue\.patch$/,
+  /^scripts\/build-ci-actionlint-queue\.sh$/,
   /^scripts\/platform-ingress-wait\.mjs$/,
   /^scripts\/platform-kubernetes-secret\.mjs$/,
 ];

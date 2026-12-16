@@ -25,7 +25,10 @@ cp -a "${GOMODCACHE}/github.com/rhysd/actionlint@v1.7.12" source
 # Remove this bridge when the mirror includes queue support. Pin both inputs
 # because the source-only patch uses line numbers against this exact release.
 cp "${here}/actionlint-queue.patch" queue.patch
-echo '6359efba831c769fcd8887260ad1469e10b723c8d86c4067e4b5e8d9298395f0  queue.patch' | sha256sum --check --status
+if ! echo '6359efba831c769fcd8887260ad1469e10b723c8d86c4067e4b5e8d9298395f0  queue.patch' | sha256sum --check --status; then
+  echo "Actionlint queue patch digest mismatch." >&2
+  exit 1
+fi
 cd source
 git apply --unidiff-zero ../queue.patch
 go mod download
