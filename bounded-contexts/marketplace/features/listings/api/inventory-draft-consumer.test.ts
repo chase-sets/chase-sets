@@ -57,8 +57,13 @@ function fixture(answer: typeof recordedCard | null | Error) {
   });
   const client = { query, release: vi.fn() } as PgPoolClient;
   const pool = { query, connect: async () => client } as PgTransactionalPool;
+  const historyClients: (PgPoolClient | undefined)[] = [];
   const eventStore: PostgresEventStore = {
     ...memory.eventStore,
+    readAll: (input, transaction) => {
+      historyClients.push(transaction);
+      return memory.eventStore.readAll(input);
+    },
     readStreamInTransaction: (_client, input) => memory.eventStore.readStream(input),
     appendToStreamInTransaction: (_client, input) => memory.eventStore.appendToStream(input),
     appendToStreamsInTransaction: (_client, inputs) => memory.eventStore.appendToStreams!(inputs),
@@ -93,7 +98,7 @@ function fixture(answer: typeof recordedCard | null | Error) {
         } as never,
       }),
   });
-  return { consumer, message, resolve, query, allEvents: memory.allEvents };
+  return { consumer, message, resolve, query, allEvents: memory.allEvents, client, historyClients };
 }
 
 function acceptedDraft(f: ReturnType<typeof fixture>) {
@@ -101,6 +106,13 @@ function acceptedDraft(f: ReturnType<typeof fixture>) {
 }
 
 describe("Inventory import draft grading", () => {
+  it("discovers historical listings on the receipt transaction", async () => {
+    const f = fixture(null);
+    await f.consumer.accept(f.message, draftContext);
+    expect(f.historyClients).toHaveLength(1);
+    expect(f.historyClients[0]).toBe(f.client);
+  });
+
   it("accepts a graded draft with the recorded company and grade, no number, and the message selection", async () => {
     const f = fixture(recordedCard);
     await expect(f.consumer.accept(f.message, draftContext)).resolves.toMatchObject({

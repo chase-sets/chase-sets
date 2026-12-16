@@ -190,6 +190,7 @@ class ImportBatchDb implements PgQueryable {
   public readonly locations = new Map<string, StoredLocation>();
   public readonly items = new Map<string, StoredInventoryItem>();
   public accountSkuMappings: StoredAccountSkuMapping[] = [];
+  public channelSkuLinks: Array<Record<string, unknown> & { account_id: string; sku_id: string }> = [];
   private resolveWrites = 0;
 
   public async query<Row = Record<string, unknown>>(
@@ -197,6 +198,18 @@ class ImportBatchDb implements PgQueryable {
     values: readonly unknown[] = [],
   ): Promise<PgQueryResult<Row>> {
     this.queries.push({ sql, values });
+
+    if (sql.includes("inventory_channel_sku_fences")) {
+      return this.result([]);
+    }
+
+    if (sql.includes("FROM inventory_channel_sku_links")) {
+      const skuIds = values[1] as readonly string[];
+      const rows = this.channelSkuLinks.filter(
+        (link) => link.account_id === String(values[0]) && skuIds.includes(link.sku_id),
+      );
+      return this.result(rows as Row[]);
+    }
 
     if (sql.includes("FROM inventory_import_account_sku_mappings")) {
       const accountId = String(values[0]);
@@ -2299,6 +2312,197 @@ describe("inventory import batch runtime", () => {
       listing_price_amount: null,
       listing_quantity_cap: null,
     });
+  });
+
+  it("stocks Live SKUs through the seller's own link and holds unresolved ones out with a plain reason", async () => {
+    const db = dbWithLocations();
+    const link = (accountId: string, skuId: string, fields: Record<string, unknown>) => ({
+      account_id: accountId,
+      provider_key: "tcgplayer",
+      sku_id: skuId,
+      connection_id: "conn_1",
+      evidence_digest: "0".repeat(64),
+      listing: {},
+      reason: null,
+      facts: null,
+      catalog_item_id: null,
+      dimension_id: null,
+      selected_options: [],
+      product_id: null,
+      seller_selection: [],
+      ignored: false,
+      attempts: 1,
+      revision: 2,
+      ...fields,
+    });
+    const linked = { state: "matched", catalog_item_id: "cat_linked", product_id: "cat_linked::condition:near_mint" };
+    db.channelSkuLinks = [
+      link("acc_1", "12345", { ...linked, selected_options: [{ dimensionId: "condition", optionId: "near_mint" }] }),
+      link("acc_1", "54321", { state: "needs-you", reason: "choose-printing", catalog_item_id: "cat_sku" }),
+      link("acc_1", "77777", { ...linked, ignored: true }),
+      link("acc_other", "88888", linked),
+      link("acc_1", "66666", { state: "matching" }),
+    ];
+    const catalog = catalogServices();
+    const services = runtime(db, [], [], [], {
+      ...catalog,
+      // A global SKU reference exists for every row; the account's own link still decides.
+      getExternalProductReference: async (providerKey, key) => ({
+        provider_key: providerKey,
+        external_key: key,
+        catalog_item_id: "cat_sku",
+        selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
+        updated_at: now,
+      }),
+    });
+    const header =
+      "TCGplayer Id,Product Line,Set Name,Product Name,Title,Number,Rarity,Condition,TCG Market Price,TCG Direct Low,TCG Low Price With Shipping,TCG Low Price,Total Quantity,Add to Quantity,TCG Marketplace Price,Photo URL";
+    const batch = await services.createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        sourceKey: "tcgplayer-csv",
+        defaultStorageLocationId: "loc_active",
+        csvText: [
+          header,
+          ...["12345", "54321", "77777", "88888", "66666"].map(
+            (sku) => `${sku},Game,Set,Card,,1,Rare,Near Mint,1.00,,,1.00,2,0,1.00,`,
+          ),
+        ].join("\n"),
+      },
+      context,
+    );
+
+    expect(batch.rows.map((row) => [row.status, row.product_id])).toEqual([
+      ["accepted", "cat_linked::condition:near_mint"],
+      ["rejected", null],
+      ["rejected", null],
+      // Another account's link is not this seller's evidence; the row keeps today's resolution.
+      ["accepted", "cat_sku::condition:near_mint"],
+      // A link still matching holds the row instead of falling through to the global reference.
+      ["rejected", null],
+    ]);
+    // The plain reason leads; the import's generic unresolved-row message follows it.
+    expect(batch.rows[1]?.validation_errors?.[0]).toBe(
+      "Confirm which printing this is in your TCGplayer listing review to stock it.",
+    );
+    expect(batch.rows[2]?.validation_errors?.[0]).toBe("You chose to ignore this item, so it isn't stocked.");
+    expect(batch.rows[4]?.validation_errors?.[0]).toBe(
+      "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
+    );
+    expect(batch.rows[1]).toMatchObject({ resolution_status: "unresolved", catalog_item_id: null });
+    for (const row of batch.rows) {
+      expect(row.validation_errors?.join(" ") ?? "").not.toMatch(/choose-|matching'|needs-you|not-in-catalog|cat_/);
+    }
+  });
+
+  it("gates manual fixes and commits on the seller's SKU link and refuses once the link no longer admits the row", async () => {
+    const db = dbWithLocations();
+    const link = (skuId: string, fields: Record<string, unknown>) => ({
+      account_id: "acc_1",
+      provider_key: "tcgplayer",
+      sku_id: skuId,
+      connection_id: "conn_1",
+      evidence_digest: "0".repeat(64),
+      listing: {},
+      reason: null,
+      facts: null,
+      catalog_item_id: null,
+      dimension_id: null,
+      selected_options: [],
+      product_id: null,
+      seller_selection: [],
+      ignored: false,
+      attempts: 1,
+      claim_generation: 1,
+      revision: 2,
+      ...fields,
+    });
+    const matched = {
+      state: "matched",
+      catalog_item_id: "cat_active",
+      product_id: "cat_active::condition:near_mint",
+      selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
+    };
+    db.channelSkuLinks = [link("12345", matched), link("54321", { state: "excluded", reason: "not-in-catalog" })];
+    // Each gated row commits inside one transaction; record what ran inside it.
+    const transactions: Array<Readonly<{ sql: readonly string[]; created: number }>> = [];
+    const creations: Array<Parameters<InventoryItemServices["createItem"]>[0]> = [];
+    const services = runtime(db, [], [], creations, catalogServices(), undefined, {
+      runInTransaction: async <T>(_context: EventStoreContext, work: () => Promise<T>) => {
+        const start = db.queries.length;
+        const created = creations.length;
+        try {
+          return await work();
+        } finally {
+          transactions.push({
+            sql: db.queries.slice(start).map((query) => query.sql),
+            created: creations.length - created,
+          });
+        }
+      },
+    });
+    const header = "TCGplayer Id,Product Line,Set Name,Product Name,Title,Number,Rarity,Condition,Total Quantity";
+    const batch = await services.createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        sourceKey: "tcgplayer-csv",
+        defaultStorageLocationId: "loc_active",
+        csvText: [header, "12345,Game,Set,Card,,1,Rare,Near Mint,2", "54321,Game,Set,Card,,1,Rare,Near Mint,2"].join(
+          "\n",
+        ),
+      },
+      context,
+    );
+    expect(batch.rows.map((row) => row.status)).toEqual(["accepted", "rejected"]);
+
+    // A manual fix cannot pick a product for a SKU the seller's link holds out.
+    const heldRowId = batch.rows[1]!.row_id;
+    await expect(
+      services.resolveRow(
+        {
+          accountId: "acc_1" as AccountId,
+          batchId: batch.batch_id,
+          rowId: heldRowId,
+          catalogItemId: "cat_active",
+          storageLocationId: "loc_active",
+          selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+          ...rowFacts(batch, heldRowId),
+        },
+        context,
+      ),
+    ).rejects.toThrow("This item isn't in the Chase Sets catalog yet, so it isn't stocked.");
+
+    // The link reopens after validation: the accepted row must not stock the old Product.
+    db.channelSkuLinks = [link("12345", { state: "matching" })];
+    await expect(
+      services.commitBatch({ accountId: "acc_1" as AccountId, batchId: batch.batch_id }, context),
+    ).rejects.toThrow("We're still matching this TCGplayer listing to the catalog.");
+    expect(db.items.size).toBe(0);
+
+    // Matched to a different Product since validation: still refused.
+    db.channelSkuLinks = [link("12345", { ...matched, product_id: "cat_active::condition:lightly_played" })];
+    await expect(
+      services.commitBatch({ accountId: "acc_1" as AccountId, batchId: batch.batch_id }, context),
+    ).rejects.toThrow("This TCGplayer listing is matched to a different product.");
+    expect(db.items.size).toBe(0);
+
+    db.channelSkuLinks = [link("12345", matched)];
+    const committed = await services.commitBatch({ accountId: "acc_1" as AccountId, batchId: batch.batch_id }, context);
+    expect(committed.rows[0]).toMatchObject({ status: "committed" });
+
+    // Every commit attempt locked the SKU's fence and link first, in the transaction that writes its stock.
+    expect(transactions.map((transaction) => transaction.created)).toEqual([0, 0, 1]);
+    for (const transaction of transactions) {
+      const fence = transaction.sql.findIndex(
+        (sql) => sql.includes("FROM inventory_channel_sku_fences") && sql.includes("FOR UPDATE"),
+      );
+      const link = transaction.sql.findIndex(
+        (sql) => sql.includes("FROM inventory_channel_sku_links") && sql.includes("FOR UPDATE"),
+      );
+      expect(fence).toBeGreaterThanOrEqual(0);
+      expect(link).toBeGreaterThan(fence);
+    }
+    expect(transactions[2]!.sql.at(-1)).toContain("SET status = 'committed'");
   });
 
   it("does not apply a Live balance or its pending delta as an additive import", () => {

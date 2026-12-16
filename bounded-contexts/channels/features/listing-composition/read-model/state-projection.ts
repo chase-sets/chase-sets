@@ -104,6 +104,40 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
         ],
       );
     },
+    "channels.channel-listing.existing-ended": async (event) => {
+      const data = record(event.data);
+      await db.query(
+        `UPDATE channels_channel_listing_links SET external_listing_id=NULL,external_offer_id=NULL,provider_revision=NULL,
+           last_desired_state_hash=NULL,last_desired_intent=NULL,last_pushed_listing_revision=NULL,
+           last_pushed_price_amount_minor=NULL,last_pushed_price_currency=NULL,last_pushed_quantity=NULL,
+           publish_state='blocked',blocking_reason_codes='["provider-scope-not-current"]'::jsonb,updated_at=$3,last_stream_version=$4
+         WHERE connection_id=$1 AND listing_id=$2 AND last_stream_version<$4`,
+        [data.connectionId, data.listingId, event.timing.recordedAt, event.streamVersion],
+      );
+    },
+    "channels.channel-listing.existing-managed": async (event) => {
+      const data = record(event.data);
+      await db.query(
+        `INSERT INTO channels_channel_listing_links
+          (connection_id,listing_id,channel_listing_id,external_listing_id,external_offer_id,
+           publish_state,blocking_reason_codes,updated_at,last_stream_version)
+         VALUES ($1,$2,$3,$4,$5,'blocked','["provider-scope-not-current"]'::jsonb,$6,$7)
+         ON CONFLICT (connection_id,listing_id) DO UPDATE SET
+           external_listing_id=EXCLUDED.external_listing_id,external_offer_id=EXCLUDED.external_offer_id,
+           publish_state='blocked',blocking_reason_codes=EXCLUDED.blocking_reason_codes,
+           updated_at=EXCLUDED.updated_at,last_stream_version=EXCLUDED.last_stream_version
+         WHERE channels_channel_listing_links.last_stream_version < EXCLUDED.last_stream_version`,
+        [
+          data.connectionId,
+          data.listingId,
+          data.channelListingId,
+          data.externalListingId,
+          data.externalOfferId,
+          event.timing.recordedAt,
+          event.streamVersion,
+        ],
+      );
+    },
     "channels.channel-listing.publication-blocked": async (event) => {
       const data = record(event.data);
       await db.query(

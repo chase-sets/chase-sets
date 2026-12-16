@@ -140,6 +140,8 @@ export function createInventoryMutationRuntime(
     context: EventStoreContext;
     root: string;
     executing: Set<string>;
+    /** Opened by `transaction`: no attempt owns it, so nested work records no receipts. */
+    receiptless?: true;
   }>;
   const transactions = new AsyncLocalStorage<Transaction>();
   let sequence = 0;
@@ -337,6 +339,18 @@ export function createInventoryMutationRuntime(
       completedAt: new Date(receipt.completed_at).toISOString(),
     };
   }
+  /**
+   * Runs work in one Inventory transaction without a mutation receipt: its reads and writes through
+   * this runtime's db and event store commit or roll back together on one client, and row locks it
+   * takes hold until then. Work already inside an Inventory transaction joins it. A receipted
+   * mutation cannot start inside a receiptless transaction; it needs its own owner transaction.
+   */
+  async function transaction<T>(context: EventStoreContext, work: () => Promise<T>): Promise<T> {
+    if (transactions.getStore()) return work();
+    return stockReservations.transaction((client) =>
+      transactions.run({ client, context, root: "", executing: new Set(), receiptless: true }, work),
+    );
+  }
   async function child<T>(
     name: string,
     family: InventoryMutationFamily,
@@ -345,9 +359,10 @@ export function createInventoryMutationRuntime(
     context: EventStoreContext,
     work: (context: EventStoreContext) => Promise<T>,
   ): Promise<T> {
-    if (!transactions.getStore()) return work(context);
+    const active = transactions.getStore();
+    if (!active || active.receiptless) return work(context);
     const childContext = withInventoryMutationChildAttempt(context, name);
     return execute(family, targetId, params.accountId, params, childContext, () => work(childContext));
   }
-  return { db, eventStore, execute, read, child };
+  return { db, eventStore, execute, read, child, transaction };
 }

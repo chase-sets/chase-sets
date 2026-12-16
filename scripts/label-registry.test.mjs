@@ -412,7 +412,6 @@ describe("registry-bound repository vocabulary surfaces", () => {
     expect(releaseQualificationScopeRegistry.workflows).toMatchObject({
       "backlog-roadmap-status.yml": "ci",
       "issue-form-labels.yml": "ci",
-      "issue-readiness.yml": "ci",
       "project-status-sync.yml": "ci",
     });
   });

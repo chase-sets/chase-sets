@@ -1,0 +1,320 @@
+import { createHash } from "node:crypto";
+import type {
+  ChannelFulfillmentRecordSnapshot,
+  ChannelOrderFulfillmentAcceptedPayload,
+} from "@chase-sets/event-core/public-event-payloads";
+import type { PostageAddress, PostagePackage, QuoteUspsLabelRequest } from "@chase-sets/postage-labels";
+import type { PackagePlanPackage } from "@chase-sets/product-measures";
+import type { PostageOperationAuthority } from "../../shipments/read-model/postage-operation-authority";
+
+/** The USPS service a package's committed plan asks for, by the provider's service name. */
+export type ChannelPostageService = "First" | "GroundAdvantage" | "Priority";
+
+export function postageService(pkg: PackagePlanPackage): ChannelPostageService {
+  switch (pkg.serviceLevel) {
+    case "letter":
+      return "First";
+    case "standard-parcel":
+      return "GroundAdvantage";
+    case "expedited-parcel":
+    case "priority-parcel":
+      return "Priority";
+  }
+}
+
+function address(
+  snapshot: Readonly<{
+    name: string;
+    line1: string;
+    line2?: string | null;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: string;
+    phone?: string | null;
+  }>,
+): PostageAddress {
+  return {
+    name: snapshot.name,
+    street1: snapshot.line1,
+    street2: snapshot.line2 ?? null,
+    city: snapshot.city,
+    state: snapshot.state,
+    postalCode: snapshot.postalCode,
+    country: snapshot.country,
+    phone: snapshot.phone ?? null,
+  };
+}
+
+/** A TCGplayer order ships untracked only below this verified product value, in US cents. */
+const letterValueLimitCents = 5000;
+
+/**
+ * The order's product value in whole US cents, or null when it cannot be verified: another or no
+ * currency, or an amount that is not a plain decimal of at most two places. No rate is guessed.
+ */
+export function verifiedUsdCents(record: Pick<ChannelFulfillmentRecordSnapshot, "productAmount" | "currencyCode">) {
+  if (record.currencyCode !== "USD" || typeof record.productAmount !== "string") return null;
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(record.productAmount);
+  if (!match) return null;
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
+export type ChannelLabelPlan = Readonly<{
+  service: ChannelPostageService;
+  mailpiece: "letter" | "parcel";
+  request: QuoteUspsLabelRequest;
+  /** Codes for why the package is not a letter, and what it requires. */
+  parcelReasons: readonly string[];
+  signature: boolean;
+}>;
+
+/**
+ * The one label a record's committed plan calls for, or why it cannot be bought here. A package
+ * ships from exactly one location, keeps the plan's signature and insurance requirements, and is
+ * never bought as a letter when the plan says parcel. An untracked letter also needs a verified
+ * product value strictly below USD 50.00; anything else ships tracked.
+ */
+export function channelLabelPlan(
+  record: ChannelFulfillmentRecordSnapshot,
+): ChannelLabelPlan | Readonly<{ excluded: "package" | "ship-from" | "insurance" }> {
+  const plan = record.packagePlan;
+  const pkg = plan.packages[0];
+  if (record.exceptions.length || plan.packageCount !== 1 || plan.packages.length !== 1 || !pkg)
+    return { excluded: "package" };
+  const locations = new Set(record.lines.map((line) => line.storageLocationId));
+  const origins = record.origins.filter((origin) => locations.has(origin.storageLocationId));
+  const from = origins[0]?.shipFrom;
+  if (
+    !from ||
+    origins.length !== locations.size ||
+    origins.some((origin) => !origin.shipFrom || JSON.stringify(origin.shipFrom) !== JSON.stringify(from))
+  )
+    return { excluded: "ship-from" };
+  const policy = plan.postagePolicySnapshot;
+  if (policy?.insuranceRequired && !policy.insuredValueAmount) return { excluded: "insurance" };
+  const value = verifiedUsdCents(record);
+  const valueReason =
+    value === null ? "value-unverified" : value >= letterValueLimitCents ? "declared-value-requires-parcel" : null;
+  const letter = pkg.mailpieceClass === "letter" && !policy?.parcelRequired && !valueReason;
+  const labelPackage: PostagePackage = letter
+    ? {
+        mailpieceClass: "letter",
+        lengthInches: 9.5,
+        widthInches: 4.125,
+        heightInches: 0.25,
+        weightOunces: pkg.weightOunces,
+      }
+    : {
+        mailpieceClass: "parcel",
+        lengthInches: pkg.lengthInches,
+        widthInches: pkg.widthInches,
+        heightInches: pkg.heightInches,
+        weightOunces: pkg.weightOunces,
+      };
+  const service = letter ? "First" : pkg.mailpieceClass === "letter" ? "GroundAdvantage" : postageService(pkg);
+  const signature = policy?.signatureRequired ?? false;
+  return {
+    service,
+    mailpiece: letter ? "letter" : "parcel",
+    parcelReasons: letter
+      ? []
+      : [...new Set([...(policy?.parcelReasons ?? []), ...(valueReason ? [valueReason] : [])])],
+    signature,
+    request: {
+      subjectKind: "channel-fulfillment-record",
+      subjectId: record.channelFulfillmentRecordId,
+      serviceLevel: service,
+      deliveryConfirmation: signature ? "signature" : null,
+      insuranceAmount: policy?.insuranceRequired ? policy.insuredValueAmount : null,
+      labelSize: letter ? "7x3" : null,
+      sender: address(from),
+      recipient: address(record.shipTo),
+      package: labelPackage,
+    },
+  };
+}
+
+/** Ship-to as a label prints it: case, spacing and Unicode form never make two addresses differ. */
+function normalized(value: string | null | undefined) {
+  return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+/**
+ * Orders with the same key may share one package: one seller's channel orders on the same
+ * connection, in the same tenant, with the same shipping choice, shipping from the same address to
+ * the identical recipient and address, suite or unit included. Nothing else ever combines.
+ */
+export function combineKey(
+  entry: Readonly<{ record: ChannelFulfillmentRecordSnapshot; tenantId: string }>,
+  plan: ChannelLabelPlan,
+) {
+  const { record } = entry;
+  const to = record.shipTo;
+  return JSON.stringify([
+    entry.tenantId,
+    record.sellerAccountId,
+    record.connectionId,
+    record.providerKey,
+    record.shippingOption,
+    [to.name, to.line1, to.line2, to.city, to.state, to.postalCode, to.country].map(normalized),
+    plan.request.sender,
+  ]);
+}
+
+/**
+ * One order holding every line of the orders it combines, named by the first, to plan their shared
+ * package the way each order's own package was planned. Null unless every order's value is verified
+ * in US dollars: a package's letter, signature and insurance rules follow its total value, which is
+ * never guessed.
+ */
+export function combinedOrder(
+  records: readonly ChannelFulfillmentRecordSnapshot[],
+): ChannelOrderFulfillmentAcceptedPayload | null {
+  const lead = records[0];
+  if (!lead || records.length < 2) return null;
+  let cents = 0;
+  for (const record of records) {
+    const value = verifiedUsdCents(record);
+    if (value === null) return null;
+    cents += value;
+  }
+  if (!Number.isSafeInteger(cents)) return null;
+  return {
+    accountId: lead.sellerAccountId,
+    connectionId: lead.connectionId,
+    providerKey: lead.providerKey,
+    externalOrderReference: lead.externalOrderReference,
+    status: lead.status,
+    orderedAt: lead.orderedAt,
+    acceptedAt: lead.acceptedAt,
+    shippingOption: lead.shippingOption,
+    shipTo: lead.shipTo,
+    lines: records.flatMap((record) => record.lines),
+    productAmount: `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`,
+    shippingAmount: lead.shippingAmount,
+    currencyCode: "USD",
+  };
+}
+
+/**
+ * One value for everything a package's label is bought with: from and to addresses, the parcel,
+ * the service and its options. The batch keeps this value, never the addresses themselves, so a
+ * purchase can prove it still buys exactly what the seller reviewed.
+ */
+export function shipmentInputs(request: QuoteUspsLabelRequest) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        request.sender,
+        request.recipient,
+        request.package,
+        request.serviceLevel,
+        request.deliveryConfirmation ?? null,
+        request.insuranceAmount ?? null,
+        request.labelSize ?? null,
+      ]),
+    )
+    .digest("hex");
+}
+
+export type FrozenPackage = Readonly<{
+  recordId: string;
+  version: number;
+  service: ChannelPostageService;
+  amountCents: number;
+  currency: string;
+  /** Every order the package holds, the first being `recordId`, at the version reviewed. */
+  orders?: readonly Readonly<{ recordId: string; version: number }>[];
+  /** The reviewed shipment inputs, as `shipmentInputs` gives them. */
+  inputs?: string;
+}>;
+
+/**
+ * One value for exactly what the seller reviewed: which orders, at which version, which orders
+ * share a package, what each package's label is bought with, and for how much.
+ */
+export function postageDigest(packages: readonly FrozenPackage[], funding: string) {
+  const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        funding,
+        sorted.map((p) => [
+          p.recordId,
+          p.version,
+          p.service,
+          p.amountCents,
+          p.currency,
+          (p.orders ?? []).map((order) => [order.recordId, order.version]),
+          p.inputs ?? null,
+        ]),
+      ]),
+    )
+    .digest("hex");
+}
+
+export function postageBatchId(sellerAccountId: string, attempt: string) {
+  return "cpb_" + createHash("sha256").update(`channel-postage-batch/v1\n${sellerAccountId}\n${attempt}`).digest("hex");
+}
+
+/**
+ * The label target one package's purchase holds. Test labels hold their own target, so a test
+ * label never blocks or stands in for a real one.
+ */
+export function purchaseTarget(recordId: string, mode: string) {
+  return mode === "production" ? `purchase:${recordId}:initial` : `purchase:${recordId}:test`;
+}
+
+/** The command key of one package's purchase within one confirmed batch. */
+export function packageKeyDigest(batch: string, recordId: string) {
+  return createHash("sha256").update(`channel-postage-package/v1\n${batch}\n${recordId}`).digest("hex");
+}
+
+export type PackageState = "waiting" | "buying" | "bought" | "checking" | "not-bought";
+export type NotBoughtReason =
+  | "rate-changed"
+  | "funding-insufficient"
+  | "funding-unavailable"
+  | "service-unavailable"
+  | "elsewhere"
+  | "not-purchased"
+  | "unavailable"
+  | "changed"
+  | "test-only";
+
+/** What a seller can rely on for one package, read from its purchase's durable state. */
+export function packageState(
+  operation: PostageOperationAuthority | undefined,
+  now = new Date(),
+): Readonly<{ state: PackageState; reason?: NotBoughtReason }> {
+  if (!operation) return { state: "waiting" };
+  switch (operation.status) {
+    case "effect-applied":
+      return { state: "bought" };
+    case "reserved":
+    case "provider-succeeded":
+      return { state: "buying" };
+    case "invoking":
+      return operation.claim_expires_at && new Date(operation.claim_expires_at).getTime() > now.getTime()
+        ? { state: "buying" }
+        : { state: "checking" };
+    case "ambiguous":
+      return { state: "checking" };
+    case "failed-safe": {
+      const reasons: Record<string, NotBoughtReason> = {
+        "rate-changed": "rate-changed",
+        "funding-insufficient": "funding-insufficient",
+        "funding-unavailable": "funding-unavailable",
+        "service-unavailable": "service-unavailable",
+        "active-target-conflict": "elsewhere",
+        "provider-not-purchased": "not-purchased",
+        "order-unavailable": "unavailable",
+        "order-changed": "changed",
+        "test-only": "test-only",
+      };
+      return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };
+    }
+  }
+}

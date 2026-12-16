@@ -75,6 +75,42 @@ const evaluate = (
   );
 
 describe("seller shipping thresholds", () => {
+  it("uses current matched order costs, not stale values, and holds when a refund takes a band below 20 orders", () => {
+    const observations = Array.from({ length: 40 }, (_, i) => ({
+      subtotal: i < 20 ? 599 : 600,
+      netCents: i < 20 ? 0 : 100,
+    }));
+    const shippingBaskets = { ...baskets(), observations, observedSamples: baskets().samples };
+    const automatic = { ...settings, costSource: "orders", netCostCents: [] } as const;
+    const run = () => evaluate("6.10", { shippingBaskets }, { guardrails: [automatic] });
+    expect(
+      evaluate(
+        "6.10",
+        { shippingBaskets: { ...shippingBaskets, observedSamples: baskets(19).samples } },
+        { guardrails: [automatic] },
+      ).targetPriceAmount,
+    ).toBe("6.10");
+    expect(run()).toMatchObject({
+      targetPriceAmount: "5.99",
+      shippingThresholdSnap: { policy: { expectedCost: 1 }, candidate: { expectedCost: 0 } },
+    });
+    expect(
+      evaluate("6.10", { shippingBaskets }, { guardrails: [{ ...settings, netCostCents: [0, 0] }] }).targetPriceAmount,
+    ).toBe("6.10");
+    observations.pop();
+    expect(run()).toMatchObject({
+      targetPriceAmount: "6.10",
+      shippingThresholdSnap: { reason: "insufficient-samples" },
+    });
+    expect(evaluate("6.10", {}, { guardrails: [automatic] }).targetPriceAmount).toBe("6.10");
+    const validate = (guard: typeof automatic | (typeof settings & { costSource: "orders" })) =>
+      validateRepricingDryRunBody(
+        { ...dryRunBody, rules: [{ conditions: [], directive: directive({ guardrails: [guard] }) }] },
+        "acc_goal",
+      );
+    expect(validate(automatic).rules[0]!.directive.guardrails).toEqual([automatic]);
+    expect(() => validate({ ...settings, costSource: "orders" })).toThrow();
+  });
   it("never drops an $11.50 policy price to $5.99 on new $6 terms even if it would sell much faster", () => {
     const { rules } = reviseShippingTerms(
       { ...initialRepricingPolicyState, ...dryRunBody, name: "Standard" },

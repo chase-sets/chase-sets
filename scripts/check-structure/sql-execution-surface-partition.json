@@ -135,6 +135,7 @@
     "bounded-contexts/channels/features/ebay-connection/api/runtime.ts",
     "bounded-contexts/channels/features/ebay-connection/api/setup-runtime.ts",
     "bounded-contexts/channels/features/ebay-connection/read-model/binding.ts",
+    "bounded-contexts/channels/features/ebay-connection/read-model/listing-matches.ts",
     "bounded-contexts/channels/features/ebay-connection/read-model/refresh-schedule.ts",
     "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-connection.ts",
     "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-projection.ts",
@@ -325,6 +326,7 @@
     "bounded-contexts/inventory/features/channel-allocations/read-model/projection.ts",
     "bounded-contexts/inventory/features/channel-allocations/read-model/queries.ts",
     "bounded-contexts/inventory/features/channel-sales/api/runtime.ts",
+    "bounded-contexts/inventory/features/channel-sku-links/read-model/store.ts",
     "bounded-contexts/inventory/features/hold-collisions/api/runtime.ts",
     "bounded-contexts/inventory/features/hold-collisions/read-model/projection.ts",
     "bounded-contexts/inventory/features/holds/api/cleanup-authority.ts",
@@ -489,9 +491,11 @@
     "bounded-contexts/pricing/features/market-rollups/read-model/stat-hygiene-policy-revision.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/integrity/integrity-projection.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/payout-review-lock.ts",
+    "bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence.ts",
     "bounded-contexts/pricing/features/market-trades/integrations/source/source-projection.ts",
     "bounded-contexts/pricing/features/market-trades/read-model/queries.ts",
     "bounded-contexts/pricing/features/market-trades/read-model/rollup-rederive-queue.ts",
+    "bounded-contexts/pricing/features/market-trades/read-model/shipping-evidence.ts",
     "bounded-contexts/pricing/features/offer-targets/read-model/queries.ts",
     "bounded-contexts/pricing/features/own-sale-observations/integrations/inventory/projection.ts",
     "bounded-contexts/pricing/features/own-sale-observations/read-model/queries.ts",
@@ -597,6 +601,7 @@
     "infrastructure/platform-runtime/evidence-window-registration.ts",
     "infrastructure/platform-runtime/mcp-audit-log.ts",
     "infrastructure/platform-runtime/post-write-token-store.ts",
+    "infrastructure/platform-runtime/projection-wake-relay.ts",
     "infrastructure/platform-runtime/realtime-outbox-store.ts",
     "infrastructure/platform-runtime/retention-sweep.ts",
     "infrastructure/platform-runtime/ucp-profile-resolver.ts",
@@ -608,12 +613,9 @@
     "infrastructure/web-notifications/index.ts",
     "scripts/catalog-provider-send-window.ts"
   ],
-  "unprovableForm": [
-    "infrastructure/platform-runtime/projection-wake-relay.ts",
-    "infrastructure/platform-runtime/realtime-stream-limiter.ts"
-  ],
+  "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
-    "count": 293,
+    "count": 296,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -673,6 +675,7 @@
       "bounded-contexts/identity/features/memberships/api/route.ts": 1,
       "bounded-contexts/identity/features/shipping-addresses/api/route.ts": 1,
       "bounded-contexts/identity/features/users/api/route.ts": 1,
+      "bounded-contexts/inventory/features/channel-sku-links/api/route.ts": 3,
       "bounded-contexts/inventory/features/import-batches/api/ledger-route.ts": 3,
       "bounded-contexts/inventory/features/import-batches/api/route.ts": 4,
       "bounded-contexts/inventory/features/inventory-items/api/route.ts": 2,

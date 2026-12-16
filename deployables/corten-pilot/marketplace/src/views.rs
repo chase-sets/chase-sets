@@ -27,6 +27,7 @@ mod account_home_page;
 mod account_page;
 mod address_page;
 mod agents_page;
+mod batch_documents_page;
 mod bulk_cart_sheet;
 mod bulk_reprice_page;
 mod cart_item;
@@ -62,6 +63,7 @@ mod payment_page;
 mod payment_start_page;
 mod payout_setup_page;
 mod pick_page;
+mod postage_page;
 mod pricing_health_page;
 mod recommendations_page;
 mod recovery;
@@ -89,6 +91,7 @@ pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
+pub use batch_documents_page::BatchDocumentsPage;
 pub use bulk_cart_sheet::BulkCartSheet;
 pub use bulk_reprice_page::{BulkRepricePage, bulk_reprice_part};
 pub use cart_item::{
@@ -96,7 +99,8 @@ pub use cart_item::{
     CheckoutLink, EmptyCart, Reputation,
 };
 pub use channels_page::{
-    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayPage,
+    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayMatchesPage,
+    EbayPage,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
@@ -134,6 +138,7 @@ pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch}
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use pick_page::{PickNotice, PickPage};
+pub use postage_page::PostagePage;
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
 pub use recovery::{Notice, Recovery, WriteForm, handlers};
@@ -387,6 +392,8 @@ pub const SHIPMENTS: &[Component] = &[ShipmentPage];
 pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
     PickPage,
+    PostagePage,
+    BatchDocumentsPage,
     platform::ui::button::Button,
     platform::ui::table::Table,
     ShipmentPage,

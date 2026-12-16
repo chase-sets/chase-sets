@@ -36,11 +36,12 @@ export function composeConnectorBackground({
     clock,
     scheduleDeadline: (when) => alarms.create("connector-retention-deadline", { when }),
   });
-  const executors = register({ retentionStore, request, clock });
+  const executors = register({ retentionStore, clock });
   const coordinator = createConnectorOperationCoordinator({
     ...database,
     executors,
     platformOrigin,
+    storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
     request,
     clock,
     historyAccess: orders.access,

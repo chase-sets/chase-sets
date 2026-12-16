@@ -124,6 +124,9 @@ describe("connector-order-pull discriminating controls", () => {
         member = { ...member, handoff } as typeof member;
       },
       fence: async () => true,
+      provider: async () => {
+        throw new Error("unexpected provider read in post-only control");
+      },
       recoverRead: async () => {
         throw new Error("unexpected provider read in post-only control");
       },

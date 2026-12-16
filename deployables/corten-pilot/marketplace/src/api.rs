@@ -7680,6 +7680,20 @@ pub struct ShippingTerms {
     pub threshold: Option<String>,
     pub cost_below: Option<String>,
     pub cost_above: Option<String>,
+    pub cost_source: Option<String>,
+    pub evidence_unavailable: Option<bool>,
+    pub nearby_sales_needed: Option<u64>,
+    pub nearby_minimum: Option<String>,
+    pub nearby_maximum: Option<String>,
+    pub eligible_orders: Option<u64>,
+    pub observed_orders: Option<u64>,
+    pub observed_below: Option<String>,
+    pub observed_above: Option<String>,
+    /// With no threshold yet: a threshold where the seller's own orders' shipping cost steps up,
+    /// and the average net cost below and at or above it that the saved rule would use.
+    pub suggested_threshold: Option<String>,
+    pub suggested_below: Option<String>,
+    pub suggested_above: Option<String>,
 }
 
 /// A rule: the conditions a listing must meet, and how it is priced (`RepricingRule`). The first

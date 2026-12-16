@@ -16,6 +16,8 @@ import { module as pricingModule } from "../../../index";
 import { createEconomicsServices, type EconomicsServices } from "../../economics/api/services";
 import { toEconomicsForPricingGoal, type EconomicsResolution } from "../../economics/domain/resolution";
 import { listDemandCurvesAsOf } from "../../market-estimates/read-model/demand-curve-queries";
+import { shippingEvidenceHandlers } from "../../market-trades/integrations/source/shipping-evidence";
+import { sha256 } from "../../repricing-policies/domain/portfolio/portfolio";
 import { resolvePricingGoal, type RepricingRule } from "../../repricing-policies/domain/domain";
 import { listRepricingActivity } from "../api/activity";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
@@ -354,7 +356,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     ]);
   });
 
-  async function seedShippingRule() {
+  async function seedShippingRule(fromOrders = false) {
     await seed();
     const shippingRules: RepricingRule[] = [
       {
@@ -365,7 +367,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
             {
               kind: "shipping-threshold-snap",
               thresholdsCents: [900],
-              netCostCents: [0, 100],
+              ...(fromOrders ? { costSource: "orders" as const, netCostCents: [] } : { netCostCents: [0, 100] }),
               minimumSamples: 20,
               rangeBps: 1000,
             },
@@ -379,6 +381,91 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     ]);
     return shippingRules;
   }
+
+  it("snaps from native delivered orders and versions both the observed costs and their nearby units", async () => {
+    await seedShippingRule(true);
+    // One extra trade has no postage, so the unfiltered sample cannot pass as the observed one.
+    await pool.query(
+      `INSERT INTO pricing_market_trades(order_id,line_id,inventory_item_id,seller_account_id,buyer_account_id,
+        catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,shipment_id,
+        sold_at,settled_at,updated_at)
+        SELECT 'o'||n,'line','sku',$1,'buyer','other','product',CASE WHEN n<30 THEN 8.99 ELSE 9.00 END,
+          'USD',1,'listing','s'||n,now()-interval '1 day',now()-interval '1 hour',now()-interval '1 hour'
+        FROM generate_series(10,50) AS n`,
+      [seller],
+    );
+    const handlers = shippingEvidenceHandlers(pool);
+    const recordedAt = new Date(Date.now() - 3_600_000).toISOString();
+    const project = (id: string, type: string, data: object, streamVersion = 1) =>
+      handlers[type]!({ id, type, data, streamVersion, timing: { recordedAt } } as never);
+    const observations = [];
+    for (let n = 10; n < 50; n++) {
+      const orderId = "o" + n;
+      const shipmentId = "s" + n;
+      const shipping = n < 30 ? "1.00" : "0.00";
+      observations.push({ subtotal: n < 30 ? 899 : 900, netCents: n < 30 ? 0 : 100 });
+      await project("order" + n, "ordering.order.created", {
+        orderId,
+        sellerAccountId: seller,
+        lines: [{ lineId: "line" }],
+        itemSubtotalAmount: n < 30 ? "8.99" : "9.00",
+        shippingChargeAmount: shipping,
+      });
+      await project("payout" + n, "payments.payment-captured", {
+        orderIds: [orderId],
+        processorName: "stripe",
+        currencyCode: "USD",
+        sellerPayouts: [{ orderId, sellerAccountId: seller, sellerShippingPayoutAmount: shipping }],
+      });
+      await project("pack" + n, "fulfillment.shipment.created", {
+        orderId,
+        shipmentId,
+        sellerAccountId: seller,
+        lines: [{ orderLineId: "line", quantity: 1 }],
+        shippingPlanSnapshot: { packageCount: 1, packages: [{ packageId: "p" + n }] },
+      });
+      await project(
+        "label" + n,
+        "fulfillment.shipment.label-attached",
+        {
+          shipmentId,
+          postageProviderMode: "production",
+          postageProviderLabelId: "l" + n,
+          postageCurrency: "USD",
+          postageAmountCents: 100,
+        },
+        2,
+      );
+    }
+    const { services } = harness();
+    const preview = async () =>
+      (await services.previewProductRound({ ...product, now: new Date().toISOString() })).find(
+        (trace) => trace.listingId === listings.percentile,
+      )!;
+    const samples = [
+      { unitCents: 899, remainingCents: 0, units: 20 },
+      { unitCents: 900, remainingCents: 0, units: 21 },
+    ];
+    const observedSamples = observations.map(({ subtotal }) => ({ unitCents: subtotal, remainingCents: 0, units: 1 }));
+    const basketVersion = sha256([seller, "USD", samples, observations, observedSamples]);
+    expect(await preview()).toMatchObject({
+      targetPriceAmount: "8.99",
+      shippingThresholdSnap: {
+        outcome: "snapped",
+        sampleCount: 40,
+        basketVersion,
+        policy: { expectedCost: 1 },
+        candidate: { expectedCost: 0 },
+      },
+    });
+    await project("void", "fulfillment.shipment.label-voided", { shipmentId: "s30" }, 3);
+    const held = await preview();
+    expect(held).toMatchObject({
+      targetPriceAmount: "9.00",
+      shippingThresholdSnap: { sampleCount: 39, reason: "insufficient-samples" },
+    });
+    expect(held.shippingThresholdSnap!.basketVersion).not.toBe(basketVersion);
+  });
 
   it("learns the same seller baskets in preview, dry run and live and keeps applied sales through a no-op", async () => {
     const shippingRules = await seedShippingRule();

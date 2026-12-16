@@ -78,6 +78,11 @@ export function validationRejectedResult(
   };
 }
 
+export const stagedOrigin = "http://127.0.0.1:9";
+// The qualified Staged read path, so the dispatch guard admits the hop as the planned read.
+export const hop = () =>
+  new Request(`${stagedOrigin}/Admin/Pricing/DownloadStagedInventoryExportCSV`, { redirect: "error" });
+
 export async function floorFixture(
   durations = [1000, 1000, 1000],
   kinds: readonly RequestKind[] = durations.map((_, index) => (index === 0 ? "read" : "mutation")),
@@ -114,7 +119,7 @@ export async function floorFixture(
         },
       });
     }
-    if (url.origin === "https://synthetic-provider.invalid") {
+    if (url.origin === stagedOrigin) {
       starts.push(monotonic);
       advance(durations[starts.length - 1] ?? 1000);
       completions.push(monotonic);
@@ -153,22 +158,20 @@ export async function floorFixture(
   };
   const dispatch = vi.fn<ConnectorExecutor["dispatchOnce"]>(async (unit, _signal, _pull, stagedImport) => {
     if (!stagedImport) throw new Error("missing-guarded-port");
-    for (let i = 0; i < durations.length; i++)
-      await stagedImport.send(
-        `synthetic-hop-${i}`,
-        new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
-      );
+    for (let i = 0; i < durations.length; i++) await stagedImport.send(`synthetic-hop-${i}`, hop());
     return f.result(unit);
   });
   const executor: ConnectorExecutor = {
     ...f.executor,
     providerRequests: "tcgplayer-staged-import",
+    providerOrigin: stagedOrigin,
     dispatchDeadlineMs: 600000,
     prepare,
     dispatchOnce: dispatch,
   };
   const ports = {
     ...f.ports,
+    storeStandIn: stagedOrigin,
     executors: [executor],
     request: (value: Request) => request(value),
     clock: { now: f.now, monotonic: () => monotonic },

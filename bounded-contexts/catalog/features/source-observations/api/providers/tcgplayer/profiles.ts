@@ -1,4 +1,13 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import {
+  tcgplayerConditionSynonyms,
+  tcgplayerLanguageSynonyms,
+  tcgplayerLorcanaPrintingSynonyms,
+  tcgplayerMagicPrintingSynonyms,
+  tcgplayerOnePiecePrintingSynonyms,
+  tcgplayerPrintingSynonyms,
+  tcgplayerYugiohPrintingSynonyms,
+} from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type { CatalogProviderIntegrationProfile } from "../profile-types";
 import { tcgdexPokemonTcgProviderProfile } from "../tcgdex/profiles";
 
@@ -203,33 +212,21 @@ export const tcgplayerAutomationClientProviderProfile = {
         providerValue: { source: "record", path: "condition" },
         required: true,
         unknownPolicy: "review-evidence",
-        valueSynonyms: [
-          { optionKey: "pristine", providerValues: ["Pristine"] },
-          { optionKey: "mint", providerValues: ["Mint"] },
-          { optionKey: "near-mint", providerValues: ["Near Mint", "Near-Mint", "NM"] },
-          { optionKey: "excellent", providerValues: ["Excellent", "Lightly Played", "LP"] },
-          { optionKey: "good", providerValues: ["Good", "Moderately Played", "MP"] },
-          { optionKey: "poor", providerValues: ["Poor", "Heavily Played", "HP"] },
-          { optionKey: "damaged", providerValues: ["Damaged", "DMG"] },
-        ],
+        valueSynonyms: tcgplayerConditionSynonyms,
       },
       {
         dimensionKey: "printing",
         providerValue: { source: "record", path: "variant" },
         required: false,
         unknownPolicy: "review-evidence",
-        valueSynonyms: [
-          { optionKey: "normal", providerValues: ["Normal", "Standard"] },
-          { optionKey: "holofoil", providerValues: ["Holofoil", "Holo", "Foil"] },
-          { optionKey: "reverse-holofoil", providerValues: ["Reverse Holofoil", "Reverse Holo", "Reverse"] },
-        ],
+        valueSynonyms: tcgplayerPrintingSynonyms,
       },
       {
         dimensionKey: "language",
         providerValue: { source: "record", path: "language" },
         required: false,
         unknownPolicy: "review-evidence",
-        valueSynonyms: [{ optionKey: "english", providerValues: ["English", "EN"] }],
+        valueSynonyms: tcgplayerLanguageSynonyms,
       },
       {
         dimensionKey: "product-form",
@@ -380,7 +377,7 @@ export const tcgplayerPokemonSealedProductProviderProfile = {
         providerValue: { source: "record", path: "language" },
         required: false,
         unknownPolicy: "review-evidence",
-        valueSynonyms: [{ optionKey: "english", providerValues: ["English", "EN"] }],
+        valueSynonyms: tcgplayerLanguageSynonyms,
       },
     ],
   },
@@ -499,10 +496,7 @@ export const tcgplayerMtgSingleCardProviderProfile = {
       dimension.dimensionKey === "printing"
         ? {
             ...dimension,
-            valueSynonyms: [
-              { optionKey: "normal", providerValues: ["Normal", "Standard", "Nonfoil", "Non-Foil"] },
-              { optionKey: "foil", providerValues: ["Foil", "Holofoil"] },
-            ],
+            valueSynonyms: tcgplayerMagicPrintingSynonyms,
           }
         : dimension,
     ),
@@ -563,7 +557,7 @@ export const tcgplayerMtgSealedProductProviderProfile = {
         providerValue: { source: "record", path: "language" },
         required: false,
         unknownPolicy: "review-evidence",
-        valueSynonyms: [{ optionKey: "english", providerValues: ["English", "EN"] }],
+        valueSynonyms: tcgplayerLanguageSynonyms,
       },
     ],
   },
@@ -684,12 +678,7 @@ export const tcgplayerYugiohSingleCardProviderProfile = {
       dimension.dimensionKey === "printing"
         ? {
             ...dimension,
-            valueSynonyms: [
-              { optionKey: "unlimited", providerValues: ["Unlimited", "Unlimited Edition"] },
-              { optionKey: "first-edition", providerValues: ["1st Edition", "First Edition", "1st"] },
-              { optionKey: "limited", providerValues: ["Limited", "Limited Edition"] },
-              { optionKey: "duel-terminal", providerValues: ["Duel Terminal"] },
-            ],
+            valueSynonyms: tcgplayerYugiohPrintingSynonyms,
           }
         : dimension,
     ),
@@ -799,11 +788,7 @@ export const tcgplayerOnePieceSingleCardProviderProfile = {
       dimension.dimensionKey === "printing"
         ? {
             ...dimension,
-            valueSynonyms: [
-              { optionKey: "normal", providerValues: ["Normal", "Standard"] },
-              { optionKey: "foil", providerValues: ["Foil", "Holofoil"] },
-              { optionKey: "parallel", providerValues: ["Parallel", "Parallel Foil"] },
-            ],
+            valueSynonyms: tcgplayerOnePiecePrintingSynonyms,
           }
         : dimension,
     ),
@@ -862,7 +847,7 @@ export const tcgplayerOnePieceSealedProductProviderProfile = {
         providerValue: { source: "record", path: "language" },
         required: false,
         unknownPolicy: "review-evidence",
-        valueSynonyms: [{ optionKey: "english", providerValues: ["English", "EN"] }],
+        valueSynonyms: tcgplayerLanguageSynonyms,
       },
     ],
   },
@@ -971,11 +956,7 @@ export const tcgplayerLorcanaSingleCardProviderProfile = {
       dimension.dimensionKey === "printing"
         ? {
             ...dimension,
-            valueSynonyms: [
-              { optionKey: "normal", providerValues: ["Normal", "Standard"] },
-              { optionKey: "foil", providerValues: ["Foil", "Cold Foil", "Holofoil"] },
-              { optionKey: "enchanted", providerValues: ["Enchanted", "Alternate Art", "Alt Art"] },
-            ],
+            valueSynonyms: tcgplayerLorcanaPrintingSynonyms,
           }
         : dimension,
     ),
@@ -1035,7 +1016,7 @@ export const tcgplayerLorcanaSealedProductPriorProviderProfile = {
         providerValue: { source: "record", path: "language" },
         required: false,
         unknownPolicy: "review-evidence",
-        valueSynonyms: [{ optionKey: "english", providerValues: ["English", "EN"] }],
+        valueSynonyms: tcgplayerLanguageSynonyms,
       },
     ],
   },
