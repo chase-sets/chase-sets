@@ -2,6 +2,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { previewPostgresDemand } from "./lib/browser-e2e-postgres-demand.mjs";
+import {
+  buildPlatformHelmPreviewValues,
+  doksWorkerCategoryHostEnv,
+  doksWorkerSearchHostEnv,
+} from "./render-platform-helm-values.mjs";
 import { repoRoot } from "./lib/repo.mjs";
 
 const runtimeValuesPath = "infrastructure/helm/platform/runtime-values.json";
@@ -84,6 +89,28 @@ describe("preview Postgres connection demand (#10022)", () => {
       runtime: sum(inventory.filter((row) => row.phase === "runtime")),
     });
     expect(demand).toBe(phaseDemand.runtime);
+  });
+
+  it("counts the native Discovery host's direct sessions beside the worker's pools", () => {
+    const { inventory } = previewPostgresDemand();
+    const host = inventory.filter((row) => row.reason === "native Discovery host sessions");
+    expect(host.map(({ process, phase, max, pool }) => ({ process, phase, max, pool }))).toEqual([
+      { process: "platform-worker", phase: "runtime", max: 2, pool: "cs_preview_catalog@chase_sets_preview_catalog" },
+      {
+        process: "platform-worker",
+        phase: "runtime",
+        max: 2,
+        pool: "cs_preview_discovery@chase_sets_preview_discovery",
+      },
+      { process: "platform-worker", phase: "runtime", max: 2, pool: "cs_preview_control@chase_sets_preview_control" },
+    ]);
+    expect(sum(host)).toBe(6);
+    // The demand renders the worker as values.preview.yaml does: the base env plus the host's entries.
+    const base = JSON.parse(readSource(runtimeValuesPath)).components["platform-worker"].env;
+    const hostEnv = [...doksWorkerCategoryHostEnv, ...doksWorkerSearchHostEnv];
+    expect([...base.filter((entry) => !hostEnv.some((item) => item.name === entry.name)), ...hostEnv]).toEqual(
+      buildPlatformHelmPreviewValues().components["platform-worker"].env,
+    );
   });
 
   it("raises demand for a distinct pool or a larger rendered maximum, not for an alias", () => {
