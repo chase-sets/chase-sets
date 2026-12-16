@@ -1,0 +1,125 @@
+/* Keep the touch target still in layout. Do not treat a press as confirmation. */
+.controls :is(a[href], button, summary) {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.controls :is(a[href], button, summary):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
+  filter: brightness(0.9);
+}
+.sheet:modal {
+  overscroll-behavior: contain;
+}
+.grip {
+  display: none;
+}
+@media (width < 48rem) {
+  .sheet .grip:not([hidden]) {
+    display: grid;
+    place-items: center;
+    align-self: center;
+    width: min(100%, 9rem);
+    height: var(--control-height);
+    margin: 0 auto;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+  }
+  .grip::before {
+    content: "";
+    width: 2.75rem;
+    height: var(--space-1);
+    border-radius: var(--radius-full);
+    background: var(--color-text-muted);
+  }
+  .grip:active {
+    cursor: grabbing;
+  }
+}
+.gallery > img {
+  touch-action: pan-y pinch-zoom;
+}
+@media (prefers-reduced-motion: reduce) {
+  .controls:not([data-reduced-motion="false"] *) :is(a[href], button, summary),
+  .sheet:not([data-reduced-motion="false"] *),
+  .sheet:not([data-reduced-motion="false"] *)::backdrop,
+  .gallery:not([data-reduced-motion="false"] *) > img,
+  .pop:not([data-reduced-motion="false"] *) {
+    animation: none !important;
+    transition: none !important;
+    scale: none !important;
+  }
+}
+.controls:is([data-reduced-motion="true"] *) :is(a[href], button, summary) {
+  scale: none !important;
+}
+.controls :is(a[href], button, summary) {
+  transition:
+    scale var(--motion-base) var(--motion-ease),
+    filter var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-base) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+.controls :is(a[href], button, summary):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
+  scale: 0.975;
+  transition-duration: var(--motion-press);
+}
+.pop {
+  animation: pop-in var(--motion-base) var(--motion-ease);
+}
+.gallery > img {
+  animation: change-photo var(--motion-slow) var(--motion-ease);
+}
+.sheet:modal {
+  animation: pop-in var(--motion-slow) var(--motion-ease);
+}
+.sheet:modal::backdrop {
+  animation: scrim-in var(--motion-base) ease-out;
+}
+/* Let native close restore focus immediately. A browser without discrete
+   transitions simply removes the dialog and backdrop in the same frame. */
+@media (width < 48rem) {
+  @supports (transition-behavior: allow-discrete) {
+    .sheet:not([open]),
+    .sheet:not([open])::backdrop {
+      transition:
+        opacity var(--motion-fast) var(--motion-exit),
+        display var(--motion-fast) allow-discrete,
+        overlay var(--motion-fast) allow-discrete;
+    }
+    .sheet:not([open]) {
+      pointer-events: none;
+      opacity: 0;
+    }
+    .sheet:not([open])::backdrop {
+      opacity: 0;
+    }
+  }
+}
+@media (width < 48rem) {
+  .sheet:modal {
+    animation: sheet-in var(--motion-settle) var(--motion-ease);
+  }
+}
+@keyframes sheet-in {
+  from {
+    translate: 0 100%;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--space-2);
+    scale: 0.985;
+  }
+}
+@keyframes change-photo {
+  from {
+    opacity: 0.45;
+    scale: 0.98;
+  }
+}
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}

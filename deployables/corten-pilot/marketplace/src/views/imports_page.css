@@ -1,17 +1,21 @@
-/* Inventory import (Inventory's import-batch-page.tsx). One column on a phone, where each row and
-   each batch is a card with every fact labelled by its column; a table from 64rem. The summary's
-   figures are two across on a phone, three from 40rem and six from 64rem. Every control is at
-   least 2.75rem tall, and long ids and fingerprints wrap instead of widening the page. */
+/* The active batch and the upload are different tasks. */
 .page {
   display: grid;
-  gap: var(--space-6);
+  gap: var(--space-4);
+  font-variant-numeric: tabular-nums;
   min-width: 0;
+}
+.intake {
+  display: grid;
+  align-items: start;
+  min-width: 0;
+  gap: var(--space-5);
 }
 .header {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
-  align-items: end;
+  align-items: center;
   justify-content: space-between;
 }
 .heading {
@@ -20,7 +24,77 @@
   min-width: 0;
   max-width: 44rem;
 }
+.heading:has(.sorter) {
+  flex: 1 0 100%;
+  max-width: none;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  padding: var(--space-5);
+  padding-right: clamp(7.75rem, 31%, 18rem);
+  box-shadow:
+    inset 0 1px 0 #ffffff38,
+    var(--shadow-sm);
+  background:
+    repeating-radial-gradient(ellipse at 108% 180%, transparent 0 8%, #ffffff0d 8.1% 8.3%),
+    linear-gradient(115deg, #251e54, #4a378f 60%, #8164d2);
+  color: white;
+}
+.heading:has(.sorter) .eyebrow,
+.heading:has(.sorter) .muted {
+  color: #eeeaff;
+}
+.sorter {
+  width: clamp(8rem, 34%, 16rem);
+  height: auto;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  translate: 0 -50%;
+  filter: drop-shadow(0 0.75rem 0.5rem #19103977);
+  pointer-events: none;
+}
+@media (width < 32rem) {
+  .heading:has(.sorter) {
+    padding: var(--space-4);
+    padding-right: 7rem;
+  }
+  .heading:has(.sorter) .title {
+    font-size: 1.5rem;
+  }
+  .heading:has(.sorter) .muted {
+    font-size: 0.8125rem;
+  }
+  .sorter {
+    right: -0.875rem;
+  }
+}
+@media (min-width: 48rem) {
+  .heading:has(.sorter) {
+    padding-block: var(--space-7);
+  }
+  .sorter {
+    right: var(--space-4);
+  }
+}
+.header .actions {
+  gap: 0;
+}
+.header .actions a {
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: 0;
+  padding-inline: var(--space-2);
+}
+.header .actions a:hover {
+  color: var(--color-primary);
+  background: var(--color-surface-2);
+}
 .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   color: var(--color-primary);
   font-size: 0.75rem;
@@ -28,7 +102,11 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+.eyebrow svg {
+  width: 1rem;
+}
 .title {
+  letter-spacing: -0.04em;
   margin: 0;
   font: 600 1.875rem/1.2 var(--font-display);
 }
@@ -111,6 +189,10 @@
   background: transparent;
   color: var(--color-primary);
 }
+.button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 .button.small {
   display: inline-flex;
   margin-top: var(--space-1);
@@ -154,7 +236,30 @@
   background: var(--color-surface);
   min-width: 0;
 }
-.commit {
+.attention {
+  background: color-mix(in srgb, var(--color-warning-soft) 55%, var(--color-surface));
+}
+.fold {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  padding-inline: var(--space-4);
+  background: var(--color-surface);
+  min-width: 0;
+}
+.fold > summary {
+  padding-block: var(--space-3);
+  color: var(--color-text);
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 2.75rem;
+}
+.fold > summary::marker {
+  color: var(--color-primary);
+}
+.fold[open] {
+  padding-bottom: var(--space-4);
+}
+.commit form {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
@@ -169,6 +274,29 @@
   display: grid;
   gap: var(--space-1);
   min-width: 0;
+}
+.field select,
+.field input,
+.field textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.field input[type="file"] {
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  padding: var(--space-3);
+}
+.field input::file-selector-button {
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  background: var(--color-surface);
+  min-height: 2.75rem;
+  padding-inline: var(--space-3);
+  font: inherit;
+  cursor: pointer;
 }
 .field textarea {
   width: 100%;
@@ -192,29 +320,86 @@
   text-align: center;
 }
 
+.overview {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background:
+    radial-gradient(ellipse at 90% 0%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 64%),
+    var(--color-surface-elevated);
+  box-shadow: var(--shadow-sm);
+}
+.batch-head,
+.provenance,
+.original {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+.batch-head {
+  justify-content: space-between;
+}
+.provenance div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  font-size: 0.8125rem;
+}
+.provenance dt,
+.original dt {
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+}
+.provenance dd,
+.original dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.original {
+  justify-content: space-between;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+.original div {
+  min-width: 0;
+}
 .figures {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
   margin: 0;
+  padding-block: var(--space-3);
+  border-block: 1px solid var(--color-border);
 }
 .figure {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
   min-width: 0;
+  align-content: start;
 }
-.figure dd {
-  margin: 0;
+.figure .label {
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+}
+.figure:nth-child(2) .value {
+  color: var(--color-primary);
+}
+.figure:nth-child(3) .value {
+  color: var(--color-warning);
 }
 .value {
-  font: 600 1.375rem/1.2 var(--font-display);
+  margin: 0;
+  font: 600 clamp(1.375rem, 3vw, 2rem)/1.1 var(--font-display);
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-
 .badge {
   display: inline-block;
   padding: 0.125rem var(--space-2);
@@ -253,7 +438,9 @@
 }
 .line td {
   display: grid;
-  grid-template-columns: 7.5rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.4fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: var(--space-2);
   align-items: start;
   padding: 0;
@@ -266,23 +453,125 @@
 }
 .line td > * {
   grid-column: 2;
+  min-width: 0;
+}
+.line[data-review] {
+  box-shadow: inset 3px 0 var(--color-warning);
+}
+.line[data-review] td:last-child .button {
+  margin-bottom: var(--space-1);
+}
+.line:focus-within {
+  background: var(--color-surface-2);
+}
+.history .line {
+  gap: var(--space-1);
+}
+@media (width < 64rem) {
+  .line {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 24rem;
+  }
+  .history .line {
+    contain-intrinsic-size: auto 13rem;
+  }
+  .line td:last-child {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--color-border);
+  }
+  .line td:first-child {
+    align-items: baseline;
+    font-weight: 600;
+  }
 }
 .end {
   text-align: left;
 }
 
-@media (min-width: 40rem) {
-  .figures {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@media (width < 34rem) {
+  .page {
+    gap: var(--space-3);
   }
+  .header,
+  .overview {
+    gap: var(--space-2);
+  }
+  .header .actions a {
+    padding-inline: var(--space-1);
+    font-size: 0.8125rem;
+  }
+  .figures {
+    gap: var(--space-2) var(--space-3);
+  }
+  .figure {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .attention {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--space-2);
+    padding-inline: var(--space-3);
+  }
+  .attention p:last-child {
+    grid-area: 1 / 2;
+  }
+  .attention .muted {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 34rem) {
+  .figures {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .attention {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .attention p:last-child {
+    grid-area: 1 / 2 / 3;
+  }
+}
+@media (min-width: 40rem) {
   .pair {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (min-width: 64rem) {
-  .figures {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+  .intake:has(.history) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr);
+  }
+  .overview {
+    padding: var(--space-5);
+  }
+  .table:not(.history) {
+    table-layout: fixed;
+  }
+  .table:not(.history) th:first-child {
+    width: 6%;
+  }
+  .table:not(.history) th:nth-child(5) {
+    width: 10%;
+  }
+  .table:not(.history) th:last-child {
+    width: 20%;
+  }
+  .history th,
+  .history td {
+    padding-inline: var(--space-2);
+  }
+  .history .line td {
+    padding-inline: var(--space-2);
+  }
+  .table th,
+  .line td {
+    overflow-wrap: anywhere;
+  }
+  .line:hover {
+    background: var(--color-surface-2);
   }
   .table {
     display: table;
@@ -330,6 +619,8 @@
    itself on a short screen. The picker inside is the inventory page's, styled there. */
 .dialog {
   width: min(36rem, calc(100vw - 2 * var(--space-4)));
+  box-shadow: var(--shadow-lg);
+  overscroll-behavior: contain;
   max-height: calc(100dvh - 2 * var(--space-4));
   box-sizing: border-box;
   overflow-y: auto;
@@ -345,6 +636,40 @@
 }
 .dialog::backdrop {
   background: var(--color-overlay);
+}
+.dialog[open]:not(:modal) {
+  position: static;
+  margin: 0 auto;
+  max-height: none;
+  width: 100%;
+  max-width: 36rem;
+  padding: var(--space-3);
+}
+@media (width < 48rem) {
+  .page :is(a, summary, button, input, select, textarea) {
+    scroll-margin-block: 5rem calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+  }
+  .dialog:modal {
+    position: fixed;
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 92dvh;
+    padding: var(--space-4);
+    padding-bottom: max(env(safe-area-inset-bottom), var(--space-4));
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+  .dialog:modal .dialog-head {
+    position: sticky;
+    top: calc(-1 * var(--space-4));
+    z-index: 1;
+    background: var(--color-surface);
+    padding-block: var(--space-2);
+  }
+  .fix :is(input, select, button, a) {
+    scroll-margin-top: 6rem;
+  }
 }
 .dialog-head {
   display: flex;

@@ -1906,6 +1906,12 @@ pub mod url {
         pub struct SignOut;
     }
 
+    #[corten::routes(state = crate::app::Shared, area = Appearance, caller = crate::auth::Session)]
+    pub mod appearance {
+        #[route("/account/appearance", post = crate::sign_in::appearance)]
+        pub struct Appearance;
+    }
+
     /// The buyer's cart: the cart is the area's route, and every handler takes a `Buyer` (the
     /// account's cart, or the guest cart the browser carries).
     #[corten::routes(state = crate::app::Shared, area = Cart, caller = crate::auth::Buyer)]
@@ -2169,13 +2175,14 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .area(|area| url::invite::area(area, shared.clone()).components(views::REGISTER))
         .area(|area| url::account_select::area(area, shared.clone()).components(views::SIGN_IN))
         .area(|area| url::sign_out::area(area, shared.clone()))
+        .area(|area| url::appearance::area(area, shared.clone()))
         .area(|area| url::offline::area(area, shared.clone()).components(views::OFFLINE))
         .error_page(views::error_page, shared)
 }
 
-pub fn app(config: Config) -> App<(platform::telemetry::Traced, crate::notifications::RetiredSheet)> {
+pub fn app(config: Config) -> App<impl corten::middleware::Middleware> {
     // After naming the span, send links to the retired notification sheet to the notification center.
-    app_with_middleware(config, (platform::telemetry::Traced, crate::notifications::RetiredSheet))
+    app_with_middleware(config, (platform::telemetry::Traced, platform::session::Appearance, crate::notifications::RetiredSheet))
 }
 
 /// Marketplace's sign-in, for a session the API says has ended (the callers' `identify` sends the rest

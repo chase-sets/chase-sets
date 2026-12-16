@@ -8,7 +8,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext, ExpectedStreamVersion, StoredEvent } from "@chase-sets/event-core/storage";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
-import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
+import type { ClaimedOperationClaimant, OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import type { ChannelCompositionProfileRegistry } from "../../listing-composition/domain/contracts";
 import type { ChannelListingCompositionServices } from "../../listing-composition/api/runtime";
 import { readComposeChannelListingProviderProductReferences } from "../../listing-composition/read-model/queries";
@@ -45,6 +45,14 @@ import {
   assertTimezoneInstant,
 } from "../domain/validation";
 import {
+  bindConnectorReadbackRun as composeConnectorReadbackRun,
+  connectorReadbackRunDigest,
+  connectorReadbackRunId,
+  decodeConnectorReadbackRunBinding,
+} from "../domain/connector-readback-run";
+import {
+  lockConnectorReadbackRunOperations,
+  readChannelSyncRunByReservation,
   readLatestSnapshotRows,
   readRun,
   readSnapshotRowsById,
@@ -78,6 +86,21 @@ export interface TcgplayerCsvServices {
     input: ComposeTcgplayerSyncRunInput,
     context: EventStoreContext,
   ): Promise<Readonly<{ run: ChannelSyncRun; composition: ComposedTcgplayerReservation }> | null>;
+  /**
+   * Binds a connector-composed Staged run on the caller's connector authority transaction, before the
+   * extension's first write. A replay of the same binding returns the same run.
+   */
+  bindConnectorReadbackRun(
+    db: PgQueryable,
+    input: Readonly<{
+      connectionId: string;
+      reservationId: string;
+      claimant: ClaimedOperationClaimant;
+      binding: unknown;
+      boundAt: string;
+    }>,
+    context: EventStoreContext,
+  ): Promise<ChannelSyncRun>;
   claimRun(input: RunFenceInput, context: EventStoreContext): Promise<ChannelSyncRun>;
   releaseRun(input: RunFenceInput, context: EventStoreContext): Promise<ChannelSyncRun>;
   recordUploadAttempt(
@@ -256,13 +279,16 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         leaseExpiresAt: reservation.leaseExpiresAt,
         manualClaimLeasePolicySnapshot: input.manualClaimLeasePolicySnapshot,
         state: "composed",
+        basisKind: "snapshot",
         basisSnapshotId: basis.snapshot.snapshotId,
         basisSnapshotGeneration: basis.snapshot.snapshotGeneration,
+        basisDigest: null,
         verificationSnapshotId: null,
         verificationSnapshotGeneration: null,
         uploadAttemptedAt: null,
         uploadFileName: null,
         importSummary: null,
+        stagedReadback: null,
         createdAt: input.composedAt,
         updatedAt: input.composedAt,
         membershipCompleteness: { kind: "complete", total: composition.members.length },
@@ -337,6 +363,7 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         uploadAttemptedAt: options.uploadAttemptedAt ?? null,
         uploadFileName: options.uploadFileName ?? null,
         importSummary: options.importSummary ?? null,
+        stagedReadback: null,
       },
     };
     if (isChannelSyncRunTerminalState(nextState)) {
@@ -363,9 +390,74 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
     return run;
   };
 
+  const bindConnectorReadbackRun: TcgplayerCsvServices["bindConnectorReadbackRun"] = async (db, input, context) => {
+    const binding = decodeConnectorReadbackRunBinding(input.binding);
+    if (input.claimant.claimantKind !== "connector") throw new ChannelSyncRunError("stale-fence");
+    assertTimezoneInstant(input.boundAt, "boundAt");
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`tcgplayer-run:${input.connectionId}`]);
+    const existing = await readChannelSyncRunByReservation(db, input.reservationId, true);
+    if (existing) {
+      // Only an identical replay of a run still awaiting its settlement is answered; anything else
+      // already bound or settled this reservation. The replayed binding must digest to the bound run,
+      // not merely name its digest.
+      if (
+        existing.state === "awaiting-verification" &&
+        existing.runId === connectorReadbackRunId(binding.batchDigest) &&
+        existing.basisKind === "connector-readback" &&
+        existing.basisDigest === binding.batchDigest &&
+        existing.connectionId === input.connectionId &&
+        existing.claimant.claimantId === input.claimant.claimantId &&
+        (await connectorReadbackRunDigest({
+          connectionId: input.connectionId,
+          reservationId: input.reservationId,
+          pairingId: input.claimant.claimantId,
+          binding,
+        })) === existing.basisDigest
+      )
+        return existing;
+      throw new ChannelSyncRunError("stale-fence");
+    }
+    const outstanding = await db.query(
+      "SELECT 1 FROM channel_sync_runs WHERE connection_id=$1 AND state IN ('composed','claimed','awaiting-verification') LIMIT 1",
+      [input.connectionId],
+    );
+    if (outstanding.rows.length > 0) throw new ChannelSyncRunError("run-outstanding");
+    const operations = await lockConnectorReadbackRunOperations(db, {
+      reservationId: input.reservationId,
+      connectionId: input.connectionId,
+      pairingId: input.claimant.claimantId,
+      at: input.boundAt,
+    });
+    if (!operations) throw new ChannelSyncRunError("stale-fence");
+    const bound = await composeConnectorReadbackRun({
+      connectionId: input.connectionId,
+      reservationId: input.reservationId,
+      claimant: input.claimant,
+      binding,
+      operations,
+      sequence: await readNextRunSequence(db, input.connectionId),
+      boundAt: input.boundAt,
+    });
+    const event: ChannelSyncRunEvent = { type: "channels.tcgplayer-sync-run.connector-bound", data: bound };
+    const stored = await dependencies.transactionalEventStore.appendToStreamInTransaction(db, {
+      streamId: `channels.tcgplayer-sync-run-${bound.run.runId}`,
+      wakeSourceContextName: "channels",
+      expectedVersion: "no_stream",
+      context,
+      events: [channelSyncRunEventCodec.encode(event)],
+    });
+    const committed = stored[0];
+    if (!committed || stored.length !== 1) throw new Error("Channel Sync Run event append returned no receipt.");
+    await projectChannelSyncRunComposed(db, bound, committed.streamVersion);
+    const run = await readRun(db, bound.run.runId);
+    if (!run) throw new Error("Projected Channel Sync Run was not readable.");
+    return run;
+  };
+
   return {
     ingestTcgplayerExportSnapshot,
     composeTcgplayerSyncRun,
+    bindConnectorReadbackRun,
     claimRun: (input, context) => {
       assertClosedRecord(input, ["runId", "expectedRevision"], "claim run input");
       return transition(input, "claim", context);

@@ -7,6 +7,7 @@ import * as composition from "../../tcgplayer-csv/domain/composition";
 import * as csv from "../../tcgplayer-csv/domain/csv";
 import * as contracts from "../../tcgplayer-csv/domain/contracts";
 import * as codec from "../../tcgplayer-csv/domain/codec";
+import * as connectorReadbackRun from "../../tcgplayer-csv/domain/connector-readback-run";
 import * as derivedSnapshot from "../../tcgplayer-csv/domain/derived-snapshot";
 import * as lifecycle from "../../tcgplayer-csv/domain/lifecycle";
 import * as validation from "../../tcgplayer-csv/domain/validation";
@@ -46,6 +47,7 @@ export function persistMutant(anchor: string, replacement: string): typeof persi
       "../domain/csv": csv,
       "../domain/contracts": contracts,
       "../domain/codec": codec,
+      "../domain/connector-readback-run": connectorReadbackRun,
       "../domain/lifecycle": lifecycle,
       "../domain/validation": validation,
       "../read-model/queries": snapshotQueries,

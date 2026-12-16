@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+<defs>
+<radialGradient id="fur" cx=".38" cy=".21" r=".82"><stop stop-color="#a5a0fa"/><stop offset=".48" stop-color="#7166cf"/><stop offset=".88" stop-color="#483b96"/><stop offset="1" stop-color="#302575"/></radialGradient>
+<radialGradient id="ear" cx=".42" cy=".7" r=".7"><stop stop-color="#ffc5ce"/><stop offset=".78" stop-color="#df88bb"/><stop offset="1" stop-color="#8a56a5"/></radialGradient>
+<radialGradient id="cream" cx=".43" cy=".35" r=".7"><stop stop-color="#fff7ee"/><stop offset=".65" stop-color="#ffe0cf"/><stop offset="1" stop-color="#d6a39c"/></radialGradient>
+<linearGradient id="gold" x2=".3" y2="1"><stop stop-color="#fff9b8"/><stop offset=".55" stop-color="#ffd85c"/><stop offset="1" stop-color="#ed9149"/></linearGradient>
+<filter id="nap"><feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3" seed="11" result="n"/><feColorMatrix in="n" type="saturate" values="0" result="gray"/><feComponentTransfer in="gray" result="thread"><feFuncA type="linear" slope=".24"/></feComponentTransfer><feComposite in="thread" in2="SourceGraphic" operator="in" result="f"/><feBlend mode="soft-light" in="SourceGraphic" in2="f"/></filter>
+<path id="star" d="M0-29Q4-29 11-11L30-7Q34-4 18 10L20 28Q17 32 0 21Q-19 32-20 27L-16 9Q-33-4-29-7L-10-11Q-4-29 0-29Z"/>
+<g id="pair"><path d="M66 147Q20-5 83 22Q137 46 159 84" fill="url(#fur)"/><path d="M76 127Q52 27 81 46Q114 67 132 91" fill="url(#ear)"/></g>
+<g id="eye"><ellipse rx="20" ry="26" fill="#241936"/><ellipse cy="8" rx="13" ry="13" fill="#4d305d"/><circle cx="-6" cy="-9" r="7" fill="#fff"/><circle cx="7" cy="6" r="3" fill="#ffe2aa"/></g>
+<g id="foot"><ellipse rx="44" ry="50" fill="url(#fur)"/><ellipse rx="32" ry="36" fill="url(#cream)"/><path d="M-15 11Q-16 4-7 0Q1-12 10 1Q25 12 11 17Q4 14-3 16Q-13 21-15 11" fill="#e4939b"/><g fill="#ee9ca5"><circle cx="-16" cy="-8" r="5"/><circle cy="-16" r="6"/><circle cx="16" cy="-8" r="5"/></g></g>
+</defs>
+<g filter="url(#nap)">
+<path d="M264 310Q345 341 348 272T374 239Q417 362 282 364" fill="url(#fur)"/>
+<use href="#pair"/><use href="#pair" transform="translate(400) scale(-1 1)"/>
+<ellipse cx="200" cy="295" rx="106" ry="93" fill="url(#fur)"/><ellipse cx="199" cy="312" rx="68" ry="65" fill="url(#cream)"/>
+<g fill="url(#fur)"><ellipse cx="100" cy="286" rx="34" ry="54" transform="rotate(26 100 286)"/><ellipse cx="300" cy="286" rx="34" ry="54" transform="rotate(-26 300 286)"/></g>
+<use href="#foot" transform="translate(126 340) rotate(-26)"/><use href="#foot" transform="translate(274 340) rotate(26)"/>
+<path d="M112 229Q182 250 285 228Q295 270 207 276Q112 270 112 229" fill="#332768"/>
+<path d="M161 236Q96 198 76 238Q81 272 166 266" fill="#ef8d66"/>
+<path d="M110 240Q112 286 65 281L45 267Q65 247 110 240" fill="#ffc778"/>
+<path d="M42 179Q38 63 200 60Q361 59 358 179C357 321 40 307 42 179" fill="url(#fur)"/>
+<path d="M196 65Q210 111 200 153M51 150Q110 103 160 83M349 150Q290 103 240 83" stroke="#48358e" opacity=".4" fill="none" stroke-dasharray="3 4"/>
+<path d="M178 191Q200 163 222 191Q313 178 315 221C313 295 76 293 85 221Q94 181 178 191" fill="url(#cream)"/>
+<use href="#eye" x="130" y="165"/><use href="#eye" x="270" y="165"/>
+<g fill="url(#ear)"><ellipse cx="86" cy="197" rx="22" ry="11"/><ellipse cx="314" cy="197" rx="22" ry="11"/></g>
+<path d="M189 191Q200 187 211 191Q212 197 200 202Q188 197 189 191" fill="#503152"/>
+<path d="M200 201Q187 221 174 206M200 201Q212 221 226 206" stroke="#503152" stroke-width="5" fill="none" stroke-linecap="round"/>
+<g fill="url(#gold)"><path d="M215 85A26 26 0 1 0 225 125Q189 124 215 85"/><use href="#star" transform="translate(200 282) scale(.75)"/><use href="#star" transform="translate(316 104) rotate(20) scale(.55)"/></g>
+<path d="M172 281Q176 320 200 328Q224 320 228 281" stroke="#bd8176" stroke-dasharray="3 4" fill="none" opacity=".48"/>
+</g></svg>

@@ -9,4 +9,14 @@ export const discoveryRetentionSweeps: readonly BcRetentionSweep[] = [
     intervalMs: 24 * 60 * 60 * 1_000,
     batchLimit: 500,
   },
+  {
+    // A decision only has to outlive the listing photo notification window (five minutes): a
+    // replay of an older fact is dropped by its age before the ledger is read.
+    name: "expired-listing-photo-notification-decisions",
+    tableName: "discovery_listing_photo_notification_decisions",
+    predicateSql: "candidate.recorded_at < now() - interval '1 day'",
+    orderBySql: "candidate.recorded_at ASC",
+    intervalMs: 60 * 60 * 1_000,
+    batchLimit: 500,
+  },
 ];

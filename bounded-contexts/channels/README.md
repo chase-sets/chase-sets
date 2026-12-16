@@ -75,7 +75,13 @@ receive one coordinator-owned send port. Its connection-wide journal admission,
 fresh policy reads, capture-plan fit and monotonic request-start floor gate every
 hop. Ambiguous intents never replay, and a new worker receives no timing credit.
 No capture-derived product plan or provider executor is supplied: #8196 and #7334
-still own qualification and enablement. Standalone Export From Live is unchanged.
+still own qualification and enablement. A staged-import send handle refuses every
+provider write until the composed run is bound on the server as a
+Connector-Readback Run (posted to the report route as
+`{ reservationId, stagedRun }` after the prior read). A bind that no longer fits
+the dispatch deadline, or that the server refuses as invalid input, writes
+nothing and holds the batch; any other bind failure stops outcome-unknown
+([#12623 Bind connector-composed Staged runs and settle staged-import bracket decisions once](https://github.com/chase-sets/chase-sets/issues/12623)). Standalone Export From Live is unchanged.
 `createConnectorRetentionStore` owns
 the raw-export sweep: AES-GCM ciphertext in versioned IndexedDB, one key per
 export in trusted session storage, revision-predicated cleanup and read refusal

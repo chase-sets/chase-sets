@@ -408,6 +408,17 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
       });
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
+      if (onCortenPublic) {
+        // The first screen offers shopping and seller access alongside a direct jump to the form.
+        const access = page.locator('nav [data-cta="nav"]');
+        await expect(access).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole("link", { name: "Search the marketplace" })).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole("link", { name: "Seller access" })).toBeInViewport({ ratio: 1 });
+        await page.screenshot({ path: testInfo.outputPath("first-screen.png") });
+        await access.click();
+        await expect(page).toHaveURL(/#waitlist-form$/);
+        await expect(panel.locator('input[name="email"]')).toBeInViewport({ ratio: 1 });
+      }
       const email = panel.locator('input[name="email"]');
       const submit = panel.locator('button[type="submit"]');
       await expect(email).toHaveCount(1);
@@ -421,7 +432,7 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
       const innerHeight = await page.evaluate(() => window.innerHeight);
       const navBottom = await page.locator("nav").evaluate((nav) => nav.getBoundingClientRect().bottom);
       testInfo.annotations.push({
-        type: "first-screen",
+        type: onCortenPublic ? "waitlist-jump" : "first-screen",
         description: JSON.stringify({
           innerHeight,
           navBottom,
@@ -430,14 +441,12 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
           submitBottom: submitBox!.y + submitBox!.height,
         }),
       });
-      await page.screenshot({ path: testInfo.outputPath("first-screen.png") });
+      await page.screenshot({ path: testInfo.outputPath(onCortenPublic ? "waitlist-jump.png" : "first-screen.png") });
 
       expect(emailBox!.y).toBeGreaterThanOrEqual(0);
-      expect(emailBox!.y + emailBox!.height, "email input bottom within the first screen").toBeLessThanOrEqual(
-        innerHeight,
-      );
+      expect(emailBox!.y + emailBox!.height, "email input bottom within the viewport").toBeLessThanOrEqual(innerHeight);
       if (viewport.submitInFirstScreen) {
-        expect(submitBox!.y + submitBox!.height, "submit button bottom within the first screen").toBeLessThanOrEqual(
+        expect(submitBox!.y + submitBox!.height, "submit button bottom within the viewport").toBeLessThanOrEqual(
           innerHeight,
         );
       }

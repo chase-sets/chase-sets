@@ -1,6 +1,5 @@
 //! A read kept for a while across requests, in this process: the home page's policy values, promo
-//! bar and counter, which change rarely and would otherwise be read again for every visitor that
-//! carries a cookie (a cache in front keeps only the ones without). public-web keeps its policy
+//! bar and counter. Themed documents are always private. public-web keeps its policy
 //! read five minutes the same way (`loadLandingFeePresentation`). Corten leaves such a cache to the
 //! app (todd-skelton/corten#121, closed as not planned), so this is the pilot's own.
 use std::{
