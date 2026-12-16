@@ -28,6 +28,7 @@ mod command_center;
 mod consents;
 mod desk;
 mod ebay;
+mod ebay_matches;
 mod email_verification;
 mod form;
 mod guest_claim;

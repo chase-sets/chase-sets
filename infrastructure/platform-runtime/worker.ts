@@ -37,6 +37,7 @@ import {
   raceAbort,
   type ProjectionDispatch,
 } from "./projection-dispatch";
+import type { RecoveryRequest } from "./projection-socket";
 export {
   createProjectionDispatch,
   IDLE_HOST_PASS_INTERVAL_MS,
@@ -55,6 +56,7 @@ export {
   type HostSetting,
   type ProjectionPort,
   type ProjectionReply,
+  type RecoveryRequest,
 } from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
@@ -555,11 +557,21 @@ export function createNativeProjectionDispatchRecovery(
   const { group } = dispatch;
   const store = options.workSignalStore;
   const record = store ? createCheckpointReadinessRecorder(store) : undefined;
-  return async (signal: AbortSignal): Promise<boolean> => {
+  // `rebuild` is an operator's rebuild: its first step resets a serving group or
+  // continues one already rebuilding. `progress` records, for the caller, that
+  // the rebuild has started, so a later call continues it as a recovery.
+  return async (
+    signal: AbortSignal,
+    request: RecoveryRequest = "recover",
+    progress: RecoveryProgress = { started: false },
+  ): Promise<boolean> => {
     try {
-      return await dispatch.exclusive(() => recover(signal));
+      return await dispatch.exclusive(() => recover(signal, request, progress));
     } catch (error) {
       if (error instanceof ProjectionDispatchBusyError || !options.fallback || signal.aborted) throw error;
+      // A recovery would leave a current group as it is, so it can finish only a
+      // rebuild the host already started.
+      if (request === "rebuild" && !progress.started) throw error;
       options.onFallback?.(error);
       // Tracked, so stop() cannot report a clean drain while this delete can still
       // land after a handback; refused once the dispatcher is stopping.
@@ -576,16 +588,22 @@ export function createNativeProjectionDispatchRecovery(
       // Best-effort, as for the TypeScript runner: the readiness TTL reaps it.
     }
   }
-  async function recover(signal: AbortSignal): Promise<boolean> {
+  async function recover(signal: AbortSignal, request: RecoveryRequest, progress: RecoveryProgress) {
     let resets = 0;
     let cleared = false;
+    let next = request;
     for (;;) {
       if (signal.aborted) throw new Error("Native projection group recovery stopped.");
-      const reply = await dispatch.recoverStep(signal);
+      const reply = await dispatch.recoverStep(signal, next);
       if (reply.kind !== "recovery") {
         if (reply.kind === "contended") return false;
         throw new Error("Native projection group recovery step failed; handback required.");
       }
+      if (next === "rebuild" && reply.step === "current")
+        throw new Error("Native projection group rebuild did not reset the group; handback required.");
+      // Later steps replay the rebuild that the first one started or continued.
+      if (next === "rebuild") progress.started = true;
+      next = "recover";
       if (reply.step === "reset" && ++resets > 1)
         throw new Error("Native projection group recovery reset twice; handback required.");
       if (reply.step !== "current" && !cleared) {
@@ -715,6 +733,7 @@ export function collectProjectionOperationRunners(
   runtime: WorkerHostRuntime,
   options: Readonly<{
     dispatches?: readonly ProjectionDispatch[];
+    rebuildDispatch?: NativeProjectionRebuild;
     controlPlane: PlatformControlPlane;
     runnerCount?: number;
     claimTtlMs?: number;
@@ -742,6 +761,7 @@ export function collectProjectionOperationRunners(
   assertDispatchesBound(options.dispatches, runtime.projectionGroups);
   const runnerOptions: ProjectionOperationRunnerOptions = {
     ...(options.dispatches?.length ? { dispatches: options.dispatches } : {}),
+    ...(options.rebuildDispatch ? { rebuildDispatch: options.rebuildDispatch } : {}),
     controlPlane: options.controlPlane,
     claimTtlMs: options.claimTtlMs ?? DEFAULT_PROJECTION_OPERATION_CLAIM_TTL_MS,
     leaseTtlMs: options.leaseTtlMs ?? DEFAULT_PROJECTION_OPERATION_LEASE_TTL_MS,
@@ -1886,8 +1906,24 @@ export function createProjectionGroupWorkerRunner(
   };
 }
 
+/** Set once an operator's rebuild has started (or continued) on the host. */
+export type RecoveryProgress = { started: boolean };
+
+/**
+ * One native recovery call for a dispatched group (see
+ * createNativeProjectionDispatchRecovery), as main.ts wires it with its fallback.
+ */
+export type NativeProjectionRebuild = (
+  dispatch: ProjectionDispatch,
+  signal: AbortSignal,
+  request: RecoveryRequest,
+  progress: RecoveryProgress,
+) => Promise<boolean>;
+
 type ProjectionOperationRunnerOptions = Readonly<{
   dispatches?: readonly ProjectionDispatch[];
+  /** Rebuilds a dispatched group on its host; without it, operations on one refuse. */
+  rebuildDispatch?: NativeProjectionRebuild;
   controlPlane: PlatformControlPlane;
   claimTtlMs: number;
   leaseTtlMs: number;
@@ -1951,14 +1987,20 @@ function createProjectionOperationWorkerRunner(
                   requireProjectionOperationField(operation, "projectionKey"),
                 )
               : undefined;
-          const touchesSelected = options.dispatches.some((selected) =>
+          const touched = options.dispatches.filter((selected) =>
             operation.operationKind === "retry-blocked-stream"
               ? retried === selected.group
               : operation.contextName === selected.binding.targetContextName &&
                 (operation.operationKind === "rebuild-context" ||
                   operation.projectionName === selected.binding.projectionName),
           );
-          if (touchesSelected) throw new Error("Native projection selected: handback required.");
+          // A rebuild runs on the host when it recovers the group itself. A
+          // blocked-stream retry has no native counterpart yet.
+          const native =
+            operation.operationKind !== "retry-blocked-stream" &&
+            options.rebuildDispatch !== undefined &&
+            touched.every((selected) => selected.recoversNatively);
+          if (touched.length > 0 && !native) throw new Error("Native projection selected: handback required.");
         }
         const runningProgress = {
           ...operation.progress,
@@ -2204,6 +2246,15 @@ async function runProjectionOperation(
 
   if (operation.operationKind === "rebuild-projection-group") {
     const projectionName = requireProjectionOperationField(operation, "projectionName");
+    const selected = options.dispatches?.find(
+      (dispatch) =>
+        dispatch.binding.targetContextName === operation.contextName &&
+        dispatch.binding.projectionName === projectionName,
+    );
+    if (selected) {
+      await rebuildDispatchedGroup(selected, operation.operationId, options, runnerContext);
+      return;
+    }
     await runWithRenewedLease(
       options.controlPlane,
       {
@@ -2242,6 +2293,11 @@ async function runProjectionOperation(
 
     for (const group of groups) {
       runnerContext?.throwIfLeaseLost?.();
+      const selected = dispatchFor(options.dispatches, group);
+      if (selected) {
+        await rebuildDispatchedGroup(selected, operation.operationId, options, runnerContext);
+        continue;
+      }
       await runWithRenewedLease(
         options.controlPlane,
         {
@@ -2308,6 +2364,68 @@ async function runProjectionOperation(
   }
 
   throw new Error(`Projection operation kind '${operation.operationKind}' is not implemented.`);
+}
+
+/**
+ * An operator's rebuild of a group the native host serves: the host resets it
+ * under the group lease and replays it, inside the dispatcher's exclusive().
+ * Until the rebuild starts, contention (another holder's lease, or this worker's
+ * own pass or recovery) retries until the lease-acquire timeout and then requeues
+ * the operation like the TypeScript path. Once it has started, later calls
+ * continue it as a recovery and never reset it again; other workers may finish it
+ * meanwhile, so contention then just waits, bounded by the operation's timeout.
+ * The host never resets a group already rebuilding, so a reclaimed operation
+ * continues an unfinished rebuild; one that finished before the reclaim is
+ * rebuilt again, as the TypeScript path would. A cancel takes effect between
+ * calls; a rebuild already started still completes, through the recovering pumps.
+ */
+async function rebuildDispatchedGroup(
+  dispatch: ProjectionDispatch,
+  operationId: string,
+  options: ProjectionOperationRunnerOptions,
+  runnerContext?: ProjectionRunContext,
+): Promise<void> {
+  const rebuild = options.rebuildDispatch;
+  if (!rebuild || !dispatch.recoversNatively) throw new Error("Native projection selected: handback required.");
+  const signal = runnerContext?.signal ?? new AbortController().signal;
+  const deadline = Date.now() + options.leaseAcquireTimeoutMs;
+  const progress: RecoveryProgress = { started: false };
+  // Polled at the TypeScript path's cadence; a failed read counts as not cancelled.
+  let cancelCheckedAt = -Infinity;
+  for (;;) {
+    runnerContext?.throwIfLeaseLost?.();
+    if (Date.now() - cancelCheckedAt >= options.cancelPollIntervalMs) {
+      cancelCheckedAt = Date.now();
+      const cancelled = await isProjectionOperationCancelRequested(options.controlPlane, operationId).catch(
+        () => false,
+      );
+      if (cancelled) throw new Error(`Projection operation '${operationId}' was cancelled.`);
+    }
+    let done = false;
+    try {
+      done = await rebuild(dispatch, signal, progress.started ? "recover" : "rebuild", progress);
+    } catch (error) {
+      if (!(error instanceof ProjectionDispatchBusyError)) throw error;
+    }
+    if (done) return;
+    if (!progress.started && Date.now() >= deadline)
+      throw new ProjectionRunnerLeaseUnavailableError(
+        createProjectionGroupRunnerLeaseName({
+          targetContextName: dispatch.binding.targetContextName,
+          projectionName: dispatch.binding.projectionName,
+        }),
+      );
+    await new Promise<void>((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, options.leaseAcquireRetryIntervalMs);
+      signal.addEventListener("abort", wake, { once: true });
+    });
+    if (signal.aborted) throw new Error("Native projection group rebuild stopped.");
+  }
 }
 
 async function clearGroupCheckpointReadiness(

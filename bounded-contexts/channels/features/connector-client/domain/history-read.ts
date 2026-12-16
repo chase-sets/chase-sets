@@ -10,7 +10,6 @@ import {
 
 type Ports = {
   request(request: Request): Promise<Response>;
-  wait(ms: number, signal: AbortSignal): Promise<void>;
   permitted(): Promise<boolean>;
   now(): number;
 };
@@ -74,7 +73,9 @@ export async function readHistory(
         redirect: "error",
         credentials: "include",
         cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
+        // Includes waiting for the connection slot. The coordinator starts
+        // the ten-second network timeout only when the request is sent.
+        signal: AbortSignal.timeout(25_000),
         ...(body
           ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
           : {}),
@@ -115,7 +116,6 @@ export async function readHistory(
       const seller = await digest([connectionId, sellerKey]);
       if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
       cache.current = { connectionId, scanId: work.scanId, seller, sellerKey };
-      await ports.wait(10_000, AbortSignal.timeout(20_000));
     }
     const { seller, sellerKey } = cache.current;
     if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
