@@ -104,7 +104,7 @@ describe("extension-deterministic-build-and-thin-root", () => {
       source: string;
     };
     expect(page.source.split("\n", 1)[0]).toBe(
-      'const orderOrigins=["https://sp-api.tcgplayer.com/*","https://order-management-api.tcgplayer.com/*","https://mp-search-api.tcgplayer.com/*"];',
+      'const orderOrigins=["https://sp-api.tcgplayer.com/*","https://order-management-api.tcgplayer.com/*","https://mp-search-api.tcgplayer.com/*","https://mpapi.tcgplayer.com/*"];',
     );
   });
 });

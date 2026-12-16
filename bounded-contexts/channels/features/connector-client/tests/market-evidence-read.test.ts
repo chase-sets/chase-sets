@@ -654,7 +654,10 @@ describe("paired market evidence reads", () => {
     const control = await grantedMarketFixture(healthy, heartbeatInSlot().createConnectorOperationCoordinator, options);
     await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
     expect(control.reads).toHaveLength(3);
-    expect(Math.min(...gaps(control.sentAt))).toBeLessThan(10_000);
+    // The budget spaces reads from their actual sends, so a check made inside the slot can no longer
+    // shorten spacing; it only holds the read back for the check's duration.
+    expect(Math.min(...gaps(control.sentAt))).toBeGreaterThanOrEqual(10_000);
+    expect(gaps(control.sentAt)[0]).toBeGreaterThan(gaps(m.sentAt)[0]!);
   });
 
   it("rechecks pairing after the server check and reads nothing once the connector paused during it", async () => {
@@ -688,7 +691,7 @@ describe("paired market evidence reads", () => {
     const atReceipt = mutatedStagedImport({
       coordinator: [
         [
-          "serverAuthority.confirmed(input.connectionId, claimStarted)",
+          "serverAuthority.confirmed(input.connectionId, claimStarted.monotonic ?? claimStarted.wall)",
           "serverAuthority.confirmed(input.connectionId)",
         ],
       ],

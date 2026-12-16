@@ -364,11 +364,17 @@ describe("connector SKU reads", () => {
       reservation: null,
       pollWindowSeconds: 60,
       skuReads: { expiresAt, items: [work] },
+      connectionState: "active",
     });
     const response = await post();
     expect(JSON.parse(response.headers.get("X-Channel-Sku-Reads")!)).toEqual({ expiresAt, items: [work] });
     expect(await response.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
-    services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, skuReads: "permission" });
+    services.claim.mockResolvedValueOnce({
+      reservation: null,
+      pollWindowSeconds: 60,
+      skuReads: "permission",
+      connectionState: "active",
+    });
     const asked = await post();
     expect(asked.headers.get("X-Channel-Sku-Reads-Access")).toBe("required");
     expect(asked.headers.has("X-Channel-Sku-Reads")).toBe(false);
