@@ -65,3 +65,11 @@ jobs:
             --field dispatch_run_id="${{ github.run_id }}" \
             --field dispatch_attempt="${{ github.run_attempt }}"
           echo "Dispatched automatic release candidate ${RELEASE_COMMIT}." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Request cleanup of the merged preview
+        if: github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.run_attempt == '1'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/request-merged-preview-cleanup.mjs

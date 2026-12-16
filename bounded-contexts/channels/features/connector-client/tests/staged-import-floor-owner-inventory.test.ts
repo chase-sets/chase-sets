@@ -38,7 +38,7 @@ describe("staged-import-floor-owner-inventory", () => {
     expect(compose).toContain("register({ retentionStore, clock })");
     expect(compose).not.toMatch(/register\([^)]*request/);
     expect(compose.replace(/\s+/g, " ")).toContain(
-      "createConnectorOperationCoordinator({ ...database, executors, platformOrigin, request, clock, historyAccess: orders.access, marketEvidenceAccess: readAccess.access, })",
+      'createConnectorOperationCoordinator({ ...database, executors, platformOrigin, storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin, request, clock, historyAccess: orders.access, marketEvidenceAccess: readAccess.access, })',
     );
   });
   it("enrolls the exact DB producer test and excludes it from local non-DB unit tests", () => {

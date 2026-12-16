@@ -6,6 +6,7 @@ import {
   type TcgplayerSealedProductObservationPost,
 } from "./contract";
 import { sealedProductLines, validSealedSelection, type SealedSelection } from "./collector";
+import { describeSealedShape, type SealedShapeIssue } from "./response-shape";
 
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -43,10 +44,13 @@ const providerDetail = z.object({
     .min(1)
     .max(limits.maxSkus),
 });
+// Exported so tests can bind the shape path allowlist to this schema.
+export { providerDetail as sealedDetailResponse };
 export function reduceSealedProducts(
   details: unknown[],
   selection: SealedSelection,
   observedAt: string,
+  onShape?: (shape: SealedShapeIssue[]) => void,
 ): TcgplayerSealedProductObservationPost[] | null {
   if (!validSealedSelection(selection)) return null;
   const products: TcgplayerSealedProductDetail[] = [];
@@ -55,7 +59,10 @@ export function reduceSealedProducts(
     if (Object.hasOwn(entry.body, "errors") && (!Array.isArray(entry.body.errors) || entry.body.errors.length !== 0))
       return null;
     const decoded = providerDetail.safeParse(entry.body);
-    if (!decoded.success) return null;
+    if (!decoded.success) {
+      onShape?.(describeSealedShape("detail", entry.body, decoded.error));
+      return null;
+    }
     const body = decoded.data;
     if (
       body.productId !== entry.productId ||
