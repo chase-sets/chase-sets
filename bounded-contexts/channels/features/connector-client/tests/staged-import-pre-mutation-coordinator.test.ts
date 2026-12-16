@@ -8,7 +8,10 @@ import { floorFixture, validationRejectedResult } from "./staged-import-floor-te
 const refuseCall = "await stagedImport.refuseBeforeMutation();";
 const finishInsteadOfRefuse = [refuseCall, "await stagedImport.finish();"] as const;
 const trustResult = [refuseCall, ";"] as const;
-const hop = () => new Request("https://synthetic-provider.invalid/hop", { redirect: "error" });
+const hop = () =>
+  new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+    redirect: "error",
+  });
 
 /** Two members (one composed, one already satisfied) whose executor returns the run law's validation refusal. */
 async function refusal(sends: number, beforeReturn?: () => void) {

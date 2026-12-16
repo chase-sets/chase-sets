@@ -40,14 +40,26 @@ These are the audited mechanisms, not a blanket assertion of pool safety. Custom
 
 `pg_notify` emission is a transaction-pool-safe wake hint; durable event rows remain authoritative.
 
+**LISTEN never runs on a transaction pool ([#12534 Route production DOKS query traffic through the existing PgBouncer pools](https://github.com/chase-sets/chase-sets/issues/12534))**
+
+- `createPgPool` (`infrastructure/event-core-postgres/pool.ts`) marks every pool built from a transaction-pool URL (port 25061) with a non-enumerable, non-secret marker that reads through the projection-aware facade. `isTransactionPooledPgPool` is the check; nothing infers pooling from a waiter fallback.
+- `createPostgresWorkSignalWaiter` never connects or issues `LISTEN` on a marked pool. Each wait sleeps its bounded timeout and returns `listener-unavailable`, which every caller already treats as "re-read durable state"; the observer hears about it once.
+- The projection wake relay refuses a marked listener pool without dialing or retrying; the projections it would wake keep their bounded polling.
+- Realtime wake: Platform Operations opts into realtime wake and maintenance but has no `DATABASE_URL_PLATFORM_OPERATIONS_WAITER`, so its waiter falls back to the pooled query pool. Platform API omits the wake listener for any context whose waiter pool is marked (logged once as `realtime.wake_signal.polling`); its SSE streams keep their 1 s poll, and replay and partition maintenance stay on the query pool.
+- Durable job stores without a direct waiter pool (Catalog bulk authoring, Discovery Google Shopping sync, Pricing bulk reprice, repricing dry runs and recommendations, Settlement payout reconciliation) create no listener on a marked pool; their SSE event waits poll on the stream's bounded timeout.
+- The read-after-write readiness waiter is not created on a marked work-signal pool; freshness waits fall back to their delay.
+- The platform control plane takes a separate `notificationWaiterPool` for projection-operation event `LISTEN`. Platform API and worker pass `pools.workSignal` (`PLATFORM_WORK_SIGNAL_DATABASE_URL`, direct); if that URL is ever unset and the control URL is pooled, the waiter polls instead.
+- `scripts/check-structure/work-signal-primitives.test.mjs` fails if a file issues `LISTEN` without checking the marker first, if `createPgPool` stops marking pooled URLs, or if either control plane loses the direct waiter pool.
+- Other session-scoped state found in the same sweep is already covered above: session advisory locks only on the direct Auth lock pool and schema bootstrap, the single-statement realtime prune lock, `SET lock_timeout` only in schema-bootstrap migration statements, and the `idle_in_transaction_session_timeout` session default. The native durable-job waiter (`infrastructure/platform-runtime/native`) issues no `LISTEN` itself; its host must supply a dedicated session.
+
 ## Current Traffic Classes
 
 | Class | Current path | Pooling posture |
 | --- | --- | --- |
 | Bounded-context API and worker query traffic | `DATABASE_URL_<CONTEXT>` and `PLATFORM_CONTROL_DATABASE_URL` | Staging pooled; production follows the deployed exporter's query mode. |
 | Event-store `pg_notify` emission | Caller transaction queryable | Transaction-pool-safe as an emission hint; durable event rows remain authoritative. |
-| Platform control-plane work-signal store and projection-operation waiters | `PLATFORM_WORK_SIGNAL_DATABASE_URL` | Direct/session-compatible; falls back to `PLATFORM_CONTROL_DATABASE_URL` until a separate URL is configured. |
-| Context-owned durable/realtime waiters | `DATABASE_URL_<CONTEXT>_WAITER` for `catalog`, `discovery`, `inventory`, and `marketplace` | Direct/session-compatible; falls back to the context query pool only when no waiter URL is configured. |
+| Platform control-plane work-signal store and projection-operation waiters | `PLATFORM_WORK_SIGNAL_DATABASE_URL` (API and worker pass it as the control plane's `notificationWaiterPool`) | Direct/session-compatible; falls back to `PLATFORM_CONTROL_DATABASE_URL` until a separate URL is configured, and a pooled fallback polls instead of listening. |
+| Context-owned durable/realtime waiters | `DATABASE_URL_<CONTEXT>_WAITER` for `catalog`, `discovery`, `inventory`, and `marketplace` | Direct/session-compatible. Other contexts (such as Platform Operations realtime and the durable job stores listed above) fall back to the context query pool; on a pooled query pool they hold no listener and poll. |
 | Projection wake relay source listeners | `WORKER_LISTENER_DATABASE_URL_<CONTEXT>` | Direct-only and least-privilege; never transaction-pooled. |
 | Schema bootstrap, migrations, grants, and production maintenance | DOKS-exported `BOOTSTRAP_*` direct cluster URLs or Terraform/admin direct URLs | Direct-only for the DOKS session advisory lock. |
 | Auth Pending Registration magic-link row locks and Invitation Acceptance attempt locks | Platform API's separate lock pool on `BOOTSTRAP_DATABASE_URL_AUTH` (Auth runtime user and TLS, port 25060), capped at 2 per API process | Direct-only: the consume holds `FOR UPDATE` through finalization and the attempt holds its session lock through the journey. Under the direct query mode this is the same URL as the runtime Auth URL, still in its own capped pool. A pooled or other-port URL leaves the pool absent and refuses only Pending Registration consumes and Invitation Acceptance attempts. |
@@ -70,7 +82,7 @@ Approved direct/session behavior found in the repo:
 
 Production query routing must preserve these invariants:
 
-1. Platform work-signal waiters stay on `PLATFORM_WORK_SIGNAL_DATABASE_URL`.
+1. Platform work-signal waiters, including projection-operation waits, stay on `PLATFORM_WORK_SIGNAL_DATABASE_URL`, and no code path issues `LISTEN` on a transaction-pooled pool.
 2. Context-owned durable/realtime waiters stay on `DATABASE_URL_<CONTEXT>_WAITER`.
 3. Projection wake relay listeners stay on `WORKER_LISTENER_DATABASE_URL_<CONTEXT>`.
 4. Session-scoped schema bootstrap stays on direct/session URLs.

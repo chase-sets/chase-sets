@@ -1,4 +1,6 @@
+import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import { closedRecord, connectorValue, utcInstant } from "./extension-records";
+import { stagedImportQualifiedReadPath } from "./staged-import-dispatch";
 import {
   decodeTcgplayerStagedImportFieldClassification,
   tcgplayerStagedImportCandidateClassification,
@@ -83,11 +85,30 @@ export const tcgplayerStagedImportAdmittedFieldMapping: Readonly<
 /** Fixed worker-origin authority paths; a different path needs a new grammar version. */
 export const tcgplayerStagedImportAuthority = Object.freeze({
   host: "store.tcgplayer.com",
-  readPath: "/Admin/Pricing/DownloadStagedInventoryExportCSV",
+  readPath: stagedImportQualifiedReadPath,
   initializePath: "/admin/pricing/initializeexportcsv",
   uploadPath: "/admin/pricing/uploadexportcsv",
   finalizePath: "/admin/pricing/finalizeexportcsv",
 } as const);
+
+const stagedImportLiveOrigin = `https://${tcgplayerStagedImportAuthority.host}`;
+
+/**
+ * The only provider origins a staged-import executor may address: the qualified host over https on its
+ * default port, or a loopback harness. Anything else refuses before an executor exists.
+ */
+export function stagedImportProviderOrigin(origin: string = stagedImportLiveOrigin): string {
+  const url = new URL(origin);
+  if (
+    url.origin !== origin ||
+    !(
+      (url.protocol === "https:" && url.host === tcgplayerStagedImportAuthority.host) ||
+      (url.protocol === "http:" && url.hostname === "127.0.0.1")
+    )
+  )
+    throw new StagedImportDispatchError("staged-import-authority-refused");
+  return url.origin;
+}
 
 /**
  * No founder session has been recorded. While this is null no seller extension can build

@@ -855,6 +855,53 @@ describe("managed Postgres Rust client recognition", () => {
     for (const path of ["Cargo.toml", "src/postgres.rs", "examples/feed_row_projection_runner_parity.rs"])
       expectUnrecognizedRust(bad, feedRowWriterDir + "/" + path);
   });
+
+  const policyWriterDir = "infrastructure/platform-policy/native-projection-runner";
+  function policyWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/policy_projection_runner_parity.rs",
+      "src/lib.rs",
+      "src/plan.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(policyWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete policy document writer but not a sibling consumer of its session", () => {
+    const files = policyWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, policyWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/lib.rs", "examples/policy_projection_runner_parity.rs"])
+      expect(member(report, policyWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = policyWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_platform_policy_projection_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/plan.rs", "WHERE document_id = $1", "WHERE document_id <> $1"],
+    ["src/lib.rs", "version: 1,", "version: 2,"],
+    ["src/postgres.rs", "(Bind::Version(v), &Type::INT8)", "(Bind::Version(v), _)"],
+    ["../../bounded-context-runtime/native-projection-runner/src/postgres/source.rs", "*name == context", "true"],
+  ])("refuses the unchanged policy document writer manifest after changing %s: %s", (target, before, after) => {
+    const files = policyWriterFiles();
+    const path = posix.join(policyWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/policy_projection_runner_parity.rs"])
+      expectUnrecognizedRust(bad, policyWriterDir + "/" + path);
+  });
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;

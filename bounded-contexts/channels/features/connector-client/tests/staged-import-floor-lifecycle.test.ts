@@ -125,7 +125,7 @@ describe("synthetic staged-import floor lifecycle", () => {
     const request = f.ports.request;
     f.ports.request = async (req) => {
       const response = await request(req);
-      if (req.url.includes("synthetic-provider")) f.advance(1);
+      if (req.url.startsWith("http://127.0.0.1:9/")) f.advance(1);
       return response;
     };
     await createConnectorOperationCoordinator(f.ports).coordinate(f.input);
