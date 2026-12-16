@@ -28,13 +28,13 @@ pub(crate) async fn pass<P: Projection>(
         fencing_token: token,
     };
     replay(
-        config,
+        (config, P::STREAM_PREFIXES),
         t,
         lease,
         active,
         async |target, sql, key| target.recovery(sql, key).await,
         async |sql, k, table| s.head(sql, k, table).await,
-        async |stmt| s.page(stmt, &config).await,
+        async |stmt| s.page(stmt, &config, P::STREAM_PREFIXES).await,
     )
     .await
 }
@@ -57,8 +57,9 @@ pub(crate) fn classify(config: &Replay, err: &Error) -> SubscriptionHandlerFailu
     }
 }
 
+/// stream_prefixes narrows the page as the incumbent's streamPrefixes do.
 async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
-    config: Replay,
+    (config, stream_prefixes): (Replay, &'static [&'static str]),
     t: &mut T,
     lease: SubscriptionCheckpointLease<'_>,
     active: &(impl Fn() -> bool + ?Sized),
@@ -83,7 +84,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
         .read_page(
             SubscriptionPageSelection {
                 event_types: config.event_types,
-                stream_prefixes: &[],
+                stream_prefixes,
                 limit: 100,
             },
             active,
