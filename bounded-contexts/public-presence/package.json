@@ -22,7 +22,6 @@
   "exports": {
     ".": "./index.ts",
     "./context": "./context.json",
-    "./routes/*": "./routes/*.tsx",
     "./server": "./server.ts"
   },
   "types": "./index.ts",

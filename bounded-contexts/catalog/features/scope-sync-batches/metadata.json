@@ -22,7 +22,6 @@
       "route": {
         "routeId": "scope-sync-batches",
         "routePath": "scopes/sync-batches",
-        "fileExport": "./routes/admin/scope-sync-batches",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -55,8 +54,7 @@
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/cancel",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/resume",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/units/:scopeRecordId/retry",
-        "api-client:bounded-contexts/catalog/features/scope-sync-batches/ui/client.ts:POST H4cc2b36d8742#1",
-        "route-action:bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.ts"
+        "api-client:bounded-contexts/catalog/features/scope-sync-batches/ui/client.ts:POST H4cc2b36d8742#1"
       ],
       "visibleDestination": {
         "routeId": "scope-sync-batches",
@@ -72,9 +70,7 @@
           "bounded-contexts/catalog/features/scope-sync-batches/api/count-capture-lifecycle.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/api/count-capture-lifecycle.db.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/api/worker.test.ts",
-          "bounded-contexts/catalog/features/scope-sync-batches/api/held-set-resolution.db.test.ts",
-          "bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.test.ts",
-          "bounded-contexts/catalog/features/scope-sync-batches/ui/scope-sync-batch-page.test.tsx"
+          "bounded-contexts/catalog/features/scope-sync-batches/api/held-set-resolution.db.test.ts"
         ]
       }
     },

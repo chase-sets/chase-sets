@@ -183,8 +183,9 @@ describe("Privacy Policy candidate", () => {
     );
   });
 
-  it("lists exactly the consumer facts the Corten marketplace now evidences", () => {
+  it("lists exactly the facts the Corten marketplace and admin now evidence", () => {
     expect(privacyPilotEvidencedFacts.map((fact) => fact.factId).sort()).toEqual([
+      "cache-storage-admin-pwa",
       "cache-storage-marketplace-pwa",
       "provider-loader-connect-js-notification-banner",
       "provider-loader-connect-js-payout-setup-page",
@@ -393,7 +394,9 @@ describe(
           expect.stringContaining(
             "operator-only subject 'catalog.primaryWorkbench.observationSelection.*' is not counsel-visible",
           ),
-          expect.stringContaining("operator-only subject 'chase-sets-admin-pwa-v1' is not counsel-visible"),
+          expect.stringContaining(
+            "operator-only subject 'corten-pwa@deployables/corten-pilot/admin' is not counsel-visible",
+          ),
         ]),
       );
     });

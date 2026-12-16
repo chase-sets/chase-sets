@@ -6,72 +6,13 @@ import { isDesignSystemNavigationRiskPath } from "./lib/risk-policy-v1.mjs";
 // the same changes keep running browser coverage of the served marketplace.
 export const cortenMarketplaceBrowserSelection = "corten-marketplace-browser";
 const marketplaceBrowser = cortenMarketplaceBrowserSelection;
+// Admin has no suite either: production serves the Corten pilot's admin, whose kept browser specs run in the
+// Corten Admin Browser Tests job. The ownership maps name that job with this selection wherever a change would
+// have picked an admin suite when admin-web served admin.
+export const cortenAdminBrowserSelection = "corten-admin-browser";
+const adminBrowser = cortenAdminBrowserSelection;
 
 export const e2eSuites = Object.freeze([
-  {
-    id: "catalog_admin_integrations",
-    label: "Catalog Admin Integrations",
-    deployable: "admin-web",
-    journeys: ["provider profile management", "catalog integrations"],
-    grep: "@catalog-admin-integrations",
-    estimatedDurationSeconds: 720,
-  },
-  {
-    id: "catalog_admin_modeling",
-    label: "Catalog Admin Modeling",
-    deployable: "admin-web",
-    journeys: ["dimensions", "catalog model authoring"],
-    grep: "@catalog-admin-modeling",
-    estimatedDurationSeconds: 660,
-  },
-  {
-    id: "admin_growth",
-    label: "Admin Growth",
-    deployable: "admin-web",
-    journeys: ["Google Shopping operations", "waitlist review", "promo bar management"],
-    grep: "@admin-growth",
-    estimatedDurationSeconds: 360,
-  },
-  {
-    id: "admin_commerce",
-    label: "Admin Commerce",
-    deployable: "admin-web",
-    journeys: ["commercial terms management", "postage policy management", "facility return intake"],
-    grep: "@admin-commerce",
-    estimatedDurationSeconds: 420,
-  },
-  {
-    id: "admin_support",
-    label: "Admin Support",
-    deployable: "admin-web",
-    journeys: ["support request operations", "platform feedback triage"],
-    grep: "@admin-support",
-    estimatedDurationSeconds: 240,
-  },
-  {
-    id: "admin_platform",
-    label: "Admin Platform",
-    deployable: "admin-web",
-    journeys: ["projection operations", "Listing Evidence Policy", "API topology"],
-    grep: "@admin-platform",
-    estimatedDurationSeconds: 240,
-  },
-  {
-    id: "admin_auth",
-    label: "Admin Auth",
-    deployable: "admin-web",
-    journeys: ["admin sign-in", "shell session", "RBAC entry"],
-    grep: "@admin-auth",
-    estimatedDurationSeconds: 180,
-  },
-  {
-    id: "admin_access",
-    label: "Admin Access",
-    deployable: "admin-web",
-    journeys: ["invitation lifecycle", "api key lifecycle"],
-    grep: "@admin-access",
-    estimatedDurationSeconds: 300,
-  },
   {
     id: "platform_mcp_sdk",
     label: "Platform MCP SDK",
@@ -123,14 +64,6 @@ export const e2eSuites = Object.freeze([
     requiresDisplay: true,
     estimatedDurationSeconds: 60,
   },
-  {
-    id: "rendered_copy",
-    label: "Rendered Copy Sweep",
-    deployable: "admin-web",
-    journeys: ["seeded rendered-copy observations"],
-    grep: "@rendered-copy",
-    estimatedDurationSeconds: 900,
-  },
 ]);
 
 const suiteOrder = new Map(e2eSuites.map((suite, index) => [suite.id, index]));
@@ -146,10 +79,7 @@ for (const suite of e2eSuites) {
   projectBatches.set(suite.id, batches);
 }
 const allMarketplaceSuiteIds = Object.freeze([marketplaceBrowser]);
-const allAdminWebSuiteIds = e2eSuites
-  .filter((suite) => suite.deployable === "admin-web" && suite.id !== "rendered_copy")
-  .map((suite) => suite.id);
-const allBrowserSuiteIds = Object.freeze([...allAdminWebSuiteIds, marketplaceBrowser]);
+const allBrowserSuiteIds = Object.freeze([adminBrowser, marketplaceBrowser]);
 const defaultSuiteBatchSize = 2;
 const fallbackEstimatedSuiteDurationSeconds = 300;
 
@@ -165,7 +95,7 @@ const browserRuntimePatterns = [
   /^react-router\.config\.[cm]?[tj]s$/,
   /^playwright\.config\.ts$/,
   /^scripts\/e2e-suites\.mjs$/,
-  /^infrastructure\/playwright-evidence\/(?:index\.ts|package\.json|responsive-evidence-manifest\.json|rendered-copy\.ts)$/,
+  /^infrastructure\/playwright-evidence\/(?:index\.ts|package\.json|responsive-evidence-manifest\.json)$/,
   /^scripts\/validate-responsive-evidence-artifacts\.mjs$/,
   /^scripts\/run-e2e-suite\.mjs$/,
   /^docker-compose\.dev\.yml$/,
@@ -174,22 +104,22 @@ const browserRuntimePatterns = [
 ];
 
 const contextSuiteOwnership = new Map([
-  ["auth", [marketplaceBrowser, "admin_auth"]],
-  ["catalog", [marketplaceBrowser, "catalog_admin_integrations"]],
+  ["auth", [marketplaceBrowser, adminBrowser]],
+  ["catalog", [marketplaceBrowser, adminBrowser]],
   ["channels", [marketplaceBrowser]],
   ["checkout", [marketplaceBrowser]],
   ["commercial-terms", [marketplaceBrowser]],
   ["discovery", [marketplaceBrowser]],
   ["fulfillment", [marketplaceBrowser]],
-  ["identity", [marketplaceBrowser, "admin_access"]],
+  ["identity", [marketplaceBrowser, adminBrowser]],
   ["inventory", [marketplaceBrowser]],
   ["marketplace", [marketplaceBrowser]],
   ["notifications", [marketplaceBrowser]],
-  ["ordering", [marketplaceBrowser, "admin_commerce"]],
+  ["ordering", [marketplaceBrowser, adminBrowser]],
   ["payments", [marketplaceBrowser]],
-  ["platform-operations", [marketplaceBrowser, "admin_support", "admin_platform"]],
+  ["platform-operations", [marketplaceBrowser, adminBrowser]],
   ["pricing", [marketplaceBrowser]],
-  ["public-presence", [marketplaceBrowser, "admin_growth"]],
+  ["public-presence", [marketplaceBrowser, adminBrowser]],
   ["settlement", [marketplaceBrowser]],
 ]);
 
@@ -209,18 +139,18 @@ const marketplaceContextRouteSuiteOwnership = new Map([
 ]);
 
 const adminContextRouteSuiteOwnership = new Map([
-  ["auth", ["admin_auth", "admin_access"]],
-  ["catalog", ["catalog_admin_modeling"]],
-  ["channels", ["admin_support"]],
-  ["commercial-terms", ["admin_commerce"]],
-  ["discovery", ["admin_growth"]],
-  ["identity", ["admin_access"]],
-  ["fulfillment", ["admin_commerce"]],
-  ["inventory", ["admin_commerce"]],
-  ["ordering", ["admin_commerce"]],
-  ["platform-operations", ["admin_support", "admin_platform"]],
-  ["public-presence", ["admin_growth"]],
-  ["settlement", ["admin_commerce"]],
+  ["auth", [adminBrowser]],
+  ["catalog", [adminBrowser]],
+  ["channels", [adminBrowser]],
+  ["commercial-terms", [adminBrowser]],
+  ["discovery", [adminBrowser]],
+  ["identity", [adminBrowser]],
+  ["fulfillment", [adminBrowser]],
+  ["inventory", [adminBrowser]],
+  ["ordering", [adminBrowser]],
+  ["platform-operations", [adminBrowser]],
+  ["public-presence", [adminBrowser]],
+  ["settlement", [adminBrowser]],
 ]);
 
 const e2eSpecSuiteOwnership = [
@@ -233,52 +163,41 @@ const e2eSpecSuiteOwnership = [
     pattern: /^deployables\/corten-pilot\/e2e\/responsive-evidence-contract\.spec\.ts$/,
     suites: [marketplaceBrowser],
   },
-  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/access-/, suites: ["admin_access"] },
+  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/access-/, suites: [adminBrowser] },
   {
     pattern: /^deployables\/corten-pilot\/e2e\/admin\/admin-tablet-navigation\.spec\.ts$/,
-    suites: ["catalog_admin_integrations", "admin_support"],
+    suites: [adminBrowser],
   },
-  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/auth-shell-rbac\.spec\.ts$/, suites: ["admin_auth"] },
+  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/auth-shell-rbac\.spec\.ts$/, suites: [adminBrowser] },
   {
     pattern: /^deployables\/corten-pilot\/e2e\/admin\/catalog-integrations\.spec\.ts$/,
-    suites: ["catalog_admin_integrations"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^deployables\/corten-pilot\/e2e\/admin\/catalog-scopes\.spec\.ts$/,
-    suites: ["catalog_admin_integrations"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^deployables\/corten-pilot\/e2e\/admin\/catalog-modeling\.spec\.ts$/,
-    suites: ["catalog_admin_modeling"],
+    suites: [adminBrowser],
   },
-  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/commerce-/, suites: ["admin_commerce"] },
-  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/growth-/, suites: ["admin_growth"] },
-  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/support-/, suites: ["admin_support"] },
+  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/commerce-/, suites: [adminBrowser] },
+  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/growth-/, suites: [adminBrowser] },
+  { pattern: /^deployables\/corten-pilot\/e2e\/admin\/support-/, suites: [adminBrowser] },
   {
     pattern:
       /^deployables\/corten-pilot\/e2e\/admin\/(?:admin-cross-cutting-topology|platform-projection-operations)\.spec\.ts$/,
-    suites: ["admin_platform"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^deployables\/corten-pilot\/e2e\/marketplace-shell-header\.spec\.ts$/,
     suites: [marketplaceBrowser],
   },
-  {
-    pattern: /^deployables\/admin-web\/e2e\/rendered-copy-sweep\.spec\.ts$/,
-    suites: [
-      "catalog_admin_integrations",
-      "catalog_admin_modeling",
-      "admin_growth",
-      "admin_commerce",
-      "admin_support",
-      "admin_access",
-    ],
-  },
 ];
 
 export const e2eNoSuiteExclusions = Object.freeze([
   {
-    pattern: /^deployables\/admin-web\/e2e\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
+    pattern: /^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
     reason:
       "Manual staging UAT spec; it is outside the CI grep suite catalog, and its synthetic tests run in the Catalog UAT Synthetic Tests gate instead.",
   },
@@ -301,44 +220,44 @@ const boundedContextRouteSuiteOwnership = [
   {
     pattern:
       /^bounded-contexts\/fulfillment\/(?:routes\/admin\/return-intake|features\/return-shipments\/(?:api|ui)\/)/,
-    suites: ["admin_commerce"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/marketplace\/routes\/admin\/listing-evidence-policy\./,
-    suites: ["admin_platform"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/marketplace\/features\/listing-evidence-policy\/(?:api|ui)\//,
-    suites: ["admin_platform"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/identity\/routes\/admin\/accounts/,
-    suites: ["admin_access"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/identity\/routes\/admin\/invitations/,
-    suites: ["admin_access"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/identity\/routes\/admin\/api-keys/,
-    suites: ["admin_access"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/identity\/features\/accounts\/(?:api|ui)\//,
-    suites: ["admin_access"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/identity\/features\/invitations\/(?:api|ui)\//,
-    suites: ["admin_access"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/identity\/features\/api-keys\/(?:api|ui)\//,
-    suites: ["admin_access"],
+    suites: [adminBrowser],
   },
   {
     pattern:
       /^bounded-contexts\/commercial-terms\/(?:routes\/admin|features\/(?:agreements|home|schedules)\/ui\/routes)\//,
-    suites: ["admin_commerce"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/commercial-terms\/(?:routes\/public|features\/marketplace-sales-fee\/ui\/routes)\//,
@@ -346,79 +265,79 @@ const boundedContextRouteSuiteOwnership = [
   },
   {
     pattern: /^bounded-contexts\/commercial-terms\/features\/(?:schedules|agreements|resolutions)\/(?:api|ui)\//,
-    suites: ["admin_commerce"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/ordering\/routes\/admin\/postage-policies/,
-    suites: ["admin_commerce"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/ordering\/features\/postage-policies\/(?:api|ui)\//,
-    suites: ["admin_commerce"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/inventory\/features\/recovered-items\/(?:api|ui)\//,
-    suites: ["admin_commerce"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/discovery\/routes\/admin\/google-shopping\./,
-    suites: ["admin_growth"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/discovery\/features\/google-shopping-operations\/(?:api|ui)\//,
-    suites: ["admin_growth"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/public-presence\/routes\/admin\/waitlist\./,
-    suites: ["admin_growth"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/public-presence\/features\/waitlist\/(?:api|ui)\//,
-    suites: ["admin_growth"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/public-presence\/routes\/admin\/promo-bar\./,
-    suites: ["admin_growth"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/platform-operations\/routes\/admin\/request(?:s|-detail)/,
-    suites: ["admin_support"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/platform-operations\/features\/support-requests\/(?:api|ui)\//,
-    suites: ["admin_support"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/platform-operations\/routes\/admin\/platform-feedback/,
-    suites: ["admin_support"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/platform-operations\/routes\/admin\/projection-operations/,
-    suites: ["admin_platform"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/customer-feedback\/(?:routes\/admin\/|features\/attention\/(?:api|ui)\/)/,
-    suites: ["admin_support"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/catalog\/routes\/admin\/integrations\./,
-    suites: ["catalog_admin_integrations"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/catalog\/routes\/admin\/integrations-/,
-    suites: ["catalog_admin_integrations"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/catalog\/routes\/admin\/dimensions(?:-detail)?\./,
-    suites: ["catalog_admin_modeling"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/catalog\/features\/dimensions\/(?:api|ui)\//,
-    suites: ["catalog_admin_modeling"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/catalog\/routes\/admin\//,
-    suites: ["catalog_admin_modeling"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/identity\/routes\/marketplace\//,
@@ -438,7 +357,7 @@ const boundedContextRouteSuiteOwnership = [
   },
   {
     pattern: /^bounded-contexts\/auth\/routes\/(?:access-admin|catalog-admin)\//,
-    suites: ["admin_auth", "admin_access"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/checkout\/routes\//,
@@ -450,7 +369,7 @@ const boundedContextRouteSuiteOwnership = [
   },
   {
     pattern: /^bounded-contexts\/identity\/routes\/admin\//,
-    suites: ["admin_access"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/marketplace\/routes\/account-(?:desk|listing|listings|offer)/,
@@ -517,30 +436,30 @@ const boundedContextRouteSuiteOwnership = [
   {
     pattern:
       /^bounded-contexts\/catalog\/features\/(?:catalog-items\/ui\/routes\/catalog-items|reference-data\/ui\/routes\/reference-(?:types|records)|provider-scope-mapping\/ui\/routes\/scope-coverage)(?:-detail)?\.tsx$/,
-    suites: ["catalog_admin_modeling"],
+    suites: [adminBrowser],
   },
   {
     pattern:
       /^bounded-contexts\/catalog\/features\/source-observations\/ui\/routes\/integrations(?:-governance|-settings|-health|-observation-evidence)?\.tsx$/,
-    suites: ["catalog_admin_integrations"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/catalog\/features\/blueprints\/ui\/routes\/blueprints(?:-detail)?\.tsx$/,
-    suites: ["catalog_admin_modeling"],
+    suites: [adminBrowser],
   },
   {
     pattern:
       /^bounded-contexts\/catalog\/features\/(categories|components|display-templates|fields)\/ui\/routes\/\1(?:-detail)?\.tsx$/,
-    suites: ["catalog_admin_modeling"],
+    suites: [adminBrowser],
   },
   {
     pattern:
       /^bounded-contexts\/catalog\/features\/(?:source-observations\/ui\/routes\/(?:catalog-provider-detail|source-observations-detail|scope-landing|scope-detail)|scope-sync-batches\/ui\/routes\/scope-sync-batches)\.tsx$/,
-    suites: ["catalog_admin_modeling"],
+    suites: [adminBrowser],
   },
   {
     pattern: /^bounded-contexts\/settlement\/features\/payouts\/ui\/routes\/money-health\.tsx$/,
-    suites: ["admin_commerce"],
+    suites: [adminBrowser],
   },
 ];
 
@@ -603,21 +522,9 @@ export function e2eSuiteById(suiteId) {
   return suitesById.get(suiteId);
 }
 
-export const renderedCopyOwningSuiteIds = Object.freeze([
-  "catalog_admin_integrations",
-  "catalog_admin_modeling",
-  "admin_growth",
-  "admin_commerce",
-  "admin_support",
-  "admin_access",
-]);
-
-// Only browser dispatch expands unpaired projects and isolates rendered copy.
+// Only browser dispatch expands an unpaired suite into one batch per Playwright project.
 export function batchBrowserE2eSuiteIds(suiteIds) {
-  const dedicated =
-    suiteIds.includes("rendered_copy") || suiteIds.some((id) => renderedCopyOwningSuiteIds.includes(id));
-  const batches = batchE2eSuiteIds(suiteIds.filter((id) => id !== "rendered_copy"));
-  return [...batches.flatMap((batch) => projectBatches.get(batch) ?? [batch]), ...(dedicated ? ["rendered_copy"] : [])];
+  return batchE2eSuiteIds(suiteIds).flatMap((batch) => projectBatches.get(batch) ?? [batch]);
 }
 
 export function estimatedE2eSuiteDurationSeconds(suiteId) {
@@ -625,7 +532,7 @@ export function estimatedE2eSuiteDurationSeconds(suiteId) {
 }
 
 export function isE2eSpecFile(filePath) {
-  return /^deployables\/(?:admin-web|public-web|corten-pilot)\/e2e\/.*\.spec\.ts$/.test(normalizeFilePath(filePath));
+  return /^deployables\/corten-pilot\/e2e\/.*\.spec\.ts$/.test(normalizeFilePath(filePath));
 }
 
 export function isRouteFile(filePath) {
@@ -634,10 +541,7 @@ export function isRouteFile(filePath) {
     return false;
   }
 
-  return (
-    /^deployables\/admin-web\/app\/routes\/.*\.(?:ts|tsx|js|jsx)$/.test(normalized) ||
-    /^bounded-contexts\/[^/]+\/routes\/.*\.(?:ts|tsx|js|jsx)$/.test(normalized)
-  );
+  return /^bounded-contexts\/[^/]+\/routes\/.*\.(?:ts|tsx|js|jsx)$/.test(normalized);
 }
 
 export function e2eNoSuiteExclusionForChangedFile(filePath) {
@@ -694,9 +598,9 @@ function boundedContextSuiteIdsForChangedFile(filePath, contextName) {
 function ordinaryE2eSuiteIdsForChangedFile(filePath) {
   const normalized = normalizeFilePath(filePath);
 
-  // Any platform-pr.yml edit intentionally runs admin_auth; no hunk parsing.
+  // Any platform-pr.yml or Chromium install edit intentionally runs the shortest Chromium suite; no hunk parsing.
   if (normalized === ".github/workflows/platform-pr.yml" || normalized === "scripts/playwright-chromium-install.mjs") {
-    return ["admin_auth"];
+    return ["agent_apps"];
   }
 
   if (normalized === "deployables/platform-api/__tests__/mcp-sdk-agent-journey.e2e.test.ts") {
@@ -726,10 +630,6 @@ function ordinaryE2eSuiteIdsForChangedFile(filePath) {
 
   if (isBrowserRuntimeFile(normalized)) {
     return allBrowserSuiteIds;
-  }
-
-  if (normalized.startsWith("deployables/admin-web/")) {
-    return isTestOnlyOrDocumentationFile(normalized) ? [] : allAdminWebSuiteIds;
   }
 
   if (normalized.startsWith("deployables/platform-api/")) {
@@ -774,29 +674,34 @@ function selectionsForChangedFile(filePath) {
     /^infrastructure\/platform-runtime\/(?:mcp-widget-resources|public-product-urls|ucp-contracts)\.ts$/.test(
       normalized,
     );
+  // The Corten admin's kept browser specs run against the seeded catalog, wallets and accounts, so a change to any
+  // context's runtime or authoring seed, or to any top-level seed-support module beside it, selects the admin
+  // browser job.
   const seedFamily =
-    /^bounded-contexts\/(?:auth|catalog|checkout|commercial-terms|fulfillment|identity|inventory|marketplace|ordering|payments|platform-operations|pricing|settlement)\/support\/(?:runtime-support|authoring-support)\/seed\.ts$/.test(
+    /^bounded-contexts\/(?:auth|catalog|checkout|commercial-terms|fulfillment|identity|inventory|marketplace|ordering|payments|platform-operations|pricing|settlement)\/support\/(?:(?:runtime-support|authoring-support)\/seed|seed-support\/(?![^/]*\.test\.ts$)[^/]+)\.ts$/.test(
       normalized,
     );
   return [
     ...suites,
     ...(agentApps ? ["agent_apps"] : []),
-    ...(seedFamily && !suites.some((id) => renderedCopyOwningSuiteIds.includes(id)) ? ["rendered_copy"] : []),
+    ...(seedFamily && !suites.includes(adminBrowser) ? [adminBrowser] : []),
   ];
 }
 
 export function e2eSuiteIdsForChangedFile(filePath) {
-  return orderE2eSuiteIds(selectionsForChangedFile(filePath).filter((id) => id !== marketplaceBrowser));
+  return orderE2eSuiteIds(
+    selectionsForChangedFile(filePath).filter((id) => id !== marketplaceBrowser && id !== adminBrowser),
+  );
 }
 
-// The ownership entries that select the Corten Marketplace Browser Tests job, for the test that pins them.
-// Beyond these, every non-test change to the platform API, the design system or a browser runtime file
-// selects it, as each did every marketplace suite.
-export function cortenMarketplaceBrowserOwnership() {
-  const selecting = (suites) => suites.includes(marketplaceBrowser);
+function cortenBrowserOwnership(selection) {
+  const selecting = (suites) => suites.includes(selection);
   return {
     contexts: [...contextSuiteOwnership].filter(([, suites]) => selecting(suites)).map(([name]) => name),
     marketplaceRouteContexts: [...marketplaceContextRouteSuiteOwnership]
+      .filter(([, suites]) => selecting(suites))
+      .map(([name]) => name),
+    adminRouteContexts: [...adminContextRouteSuiteOwnership]
       .filter(([, suites]) => selecting(suites))
       .map(([name]) => name),
     routePatterns: boundedContextRouteSuiteOwnership
@@ -806,10 +711,30 @@ export function cortenMarketplaceBrowserOwnership() {
   };
 }
 
+// The ownership entries that select the Corten Marketplace Browser Tests job, for the test that pins them.
+// Beyond these, every non-test change to the platform API, the design system or a browser runtime file
+// selects it, as each did every marketplace suite.
+export function cortenMarketplaceBrowserOwnership() {
+  return cortenBrowserOwnership(marketplaceBrowser);
+}
+
+// The ownership entries that select the Corten Admin Browser Tests job, for the test that pins them. Beyond
+// these, every non-test change to the platform API or a browser runtime file, and every design-system
+// navigation change, selects it, as each did every admin suite.
+export function cortenAdminBrowserOwnership() {
+  return cortenBrowserOwnership(adminBrowser);
+}
+
 // Whether a change selects the Corten Marketplace Browser Tests job through the same context, route and spec
 // ownership that selected a marketplace suite while marketplace-web served the marketplace.
 export function cortenMarketplaceBrowserSelectedByChangedFile(filePath) {
   return selectionsForChangedFile(filePath).includes(marketplaceBrowser);
+}
+
+// Whether a change selects the Corten Admin Browser Tests job through the same context, route and spec
+// ownership that selected an admin suite while admin-web served admin.
+export function cortenAdminBrowserSelectedByChangedFile(filePath) {
+  return selectionsForChangedFile(filePath).includes(adminBrowser);
 }
 
 export function chromiumProbeCallerViolations(workspaces, suites = e2eSuites) {

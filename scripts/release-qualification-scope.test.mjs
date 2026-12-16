@@ -1050,10 +1050,12 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // The Corten marketplace's browser specs carry their own copy of the e2e seed contract, which the
       // reviewed deployables/*/e2e/ ruling covers. marketplace-web's copy and its channel connection
       // browser seed left with that deployable. The worker's channels-reconciliation-runners.ts sale recorder
-      // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names.
-      discovered: 176,
-      persistentCount: 171,
-      ruledCount: 5,
+      // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names. The
+      // fifteen Catalog import-to-promotion React UI modules, fourteen persistent and one ruled, left with
+      // admin-web.
+      discovered: 161,
+      persistentCount: 157,
+      ruledCount: 4,
     });
   });
 

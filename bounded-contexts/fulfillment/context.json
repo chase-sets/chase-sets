@@ -105,7 +105,6 @@
   "publicExports": [
     ".",
     "./context",
-    "./routes/*",
     "./seed-support/*",
     "./server",
     "./integration/link-intents"
@@ -872,12 +871,7 @@
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /:returnShipmentId/corrections",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /evidence",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /unidentified",
-        "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /unidentified/:unidentifiedPackageId/reconcile",
-        "post-form:bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx:H1abed2c1c746#1",
-        "post-form:bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx:H1abed2c1c746#2",
-        "post-form:bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx:H1abed2c1c746#3",
-        "post-form:bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx:H1abed2c1c746#4",
-        "route-action:bounded-contexts/fulfillment/features/return-shipments/ui/routes/return-intake.tsx"
+        "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /unidentified/:unidentifiedPackageId/reconcile"
       ],
       "visibleDestination": {
         "description": "Facility intake writes return authoritative attachment, aggregate-version, duplicate, custody, correction, or reconciliation results. The workstation derives its success state from that command response and treats projection-backed queues as refreshable operational context."
@@ -885,8 +879,7 @@
       "proof": {
         "authoritativeResponse": "The intake API builds mutation responses from private object-storage writes or aggregate command results. The admin action redirects only after those responses succeed, carries the authoritative outcome as its result state, and renders stale conflicts without claiming completion.",
         "tests": [
-          "bounded-contexts/fulfillment/features/return-shipments/api/route.test.ts",
-          "bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.test.tsx"
+          "bounded-contexts/fulfillment/features/return-shipments/api/route.test.ts"
         ]
       }
     },
@@ -1106,7 +1099,6 @@
         {
           "routeId": "return-intake",
           "routePath": "return-intake",
-          "fileExport": "./routes/admin/return-intake",
           "routeType": "route",
           "sourceContext": "fulfillment",
           "section": "commerce"

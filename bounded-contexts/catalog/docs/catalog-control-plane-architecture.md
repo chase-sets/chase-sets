@@ -91,22 +91,21 @@ Each supporting workflow exists for a specific operator job and must link back t
 
 ## Route map
 
-This deprecated `?section=`-carrying IA is being retired workspace-by-workspace as the m90 v2 blueprint's implementation slices land (see `catalog-control-plane-blueprint-v2.md` and `information-architecture-v2.ts`). #3832 retired the **providers** surface: profile authoring, validation readiness, and the profile lifecycle (rollback/deprecate/retire, formerly on governance) are now one v2 page, `/catalog/providers/:providerKey` (`features/source-observations/ui/admin-control-plane/provider-detail/`), reached by path param rather than `?section=` and carrying no `returnPath`. The remaining three real nested routes under `/admin/integrations` are still built from the shared workbench shell described below; there is still no `?section=` mini-app on them.
+This deprecated `?section=`-carrying IA is being retired workspace-by-workspace as the m90 v2 blueprint's implementation slices land (see `catalog-control-plane-blueprint-v2.md` and `information-architecture-v2.ts`). #3832 retired the **providers** surface: profile authoring, validation readiness, and the profile lifecycle (rollback/deprecate/retire, formerly on governance) are now one v2 page, `/catalog/providers/:providerKey` (`features/source-observations/ui/admin-control-plane/provider-detail/`), reached by path param rather than `?section=` and carrying no `returnPath`. The remaining real routes under `/catalog/integrations` render the Catalog API's composed workbench surfaces; there is still no `?section=` mini-app on them.
 
-| Route | Surface | Workspaces (in render order) | Loader entry point |
+| Route | Surface | Workspaces (in render order) | Corten admin handler |
 | --- | --- | --- | --- |
-| `/admin/integrations` | daily | import-to-promotion | `features/source-observations/ui/route-support/admin-integrations/integrations-loader.ts` |
-| `/admin/integrations/governance` | governance | conflict-resolution, governance-controls | `features/source-observations/ui/route-support/admin-integrations/governance-loader.ts` |
-| `/admin/integrations/health` | health | audit-evidence, health-triage | `features/source-observations/ui/route-support/admin-integrations/health-loader.ts` |
-| `/catalog/providers/:providerKey` | — (v2 page, not a workspace-router surface) | profile authoring + validation readiness + profile lifecycle + credential/transport health, all inline | `features/source-observations/ui/route-support/admin-integrations/provider-detail-loader.ts` |
+| `/catalog/integrations` | daily | import-to-promotion | `deployables/corten-pilot/admin/src/catalog/daily.rs` |
+| `/catalog/integrations/settings` (and the retained `/catalog/integrations/governance` alias) | governance | conflict-resolution, governance-controls | `deployables/corten-pilot/admin/src/catalog/integrations.rs` |
+| `/catalog/integrations/health` | health | audit-evidence, health-triage | `deployables/corten-pilot/admin/src/catalog/integrations.rs` |
+| `/catalog/providers/:providerKey` | — (v2 page, not a workspace-router surface) | profile authoring + validation readiness + profile lifecycle + credential/transport health, all inline | `deployables/corten-pilot/admin/src/catalog/provider.rs` |
 
 The daily route is the default and renders only the primary import-to-promotion job. Governance and health render their grouped supporting workspaces stacked. The health surface is the **Integration Health** route: it answers "is import, review, or promotion safe right now?" through health triage, and traces who changed what through the audit timeline.
 
 ### Source of truth
 
 - The surfaces, their path segments, and their workspaces are declared in `features/source-observations/ui/admin-control-plane/information-architecture.ts` as `CATALOG_CONTROL_PLANE_ROUTE_SURFACES`. Each workspace also carries a `routeSurface` field, and the IA↔render parity test (`information-architecture.test.ts`) asserts that every workspace belongs to exactly one surface and that every surface workspace is renderable.
-- The routes are registered as thin composition roots in the catalog deployable contribution (`context.json`, `deployableContributions[].routes`) with route IDs `integrations`, `integrations-governance`, `integrations-health`, and `provider-detail` (the v2 page, `providers/:providerKey`). The admin-web deployable resolves them through the established `resolveWebHostRouteConfigRecords` → `toRouteConfigEntry` framework (React Router v7), the same path each sibling catalog admin route uses.
-- The route files (`routes/admin/integrations*.tsx`) are thin roots: they re-export the loader/action and render `CatalogIntegrationsSurfaceRouteView` with their surface key. The shared shell lives in `features/source-observations/ui/workbench-shell.tsx`; the surface body composition lives in `integrations-surface-page.tsx`; the render registry lives in `workbench-workspace-renderers.tsx`.
+- The Corten admin serves these surfaces through the handlers in the table; the governance surfaces read the Catalog API's composed workbench surfaces (`GET /api/catalog/source-observations/workbench-surfaces/{surface}`) and `views/integrations_page.rs` renders them. admin-web, its thin route roots and the React route-support loaders were deleted.
 
 ### Section state vs route path
 

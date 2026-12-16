@@ -107,7 +107,7 @@ Run `pnpm --filter @chase-sets/identity run test:watch` for the sub-second watch
 ## Feature vs Composition
 
 - **Feature code stays in slices.** Domain behavior, queries, and projections belong in Identity-owned feature slices under `bounded-contexts/identity/features/`, not in composition folders.
-- **`routes/` is adapter-only.** Files under `bounded-contexts/identity/routes/` should stay thin route adapters that wire deployable contracts to slice-owned feature modules.
+- **No React route adapters.** The Corten admin (`deployables/corten-pilot/admin`) serves Identity's admin pages, so this context keeps no `routes/` folder; its slices own the contracts, API and read models those pages call.
 - **`support/` is composition-only.** Keep shell layout, request helpers, and host-facing composition modules in `bounded-contexts/identity/support/*-support/`; do not place feature domain/query/projection logic there.
 - **Deployables remain thin roots.** Deployables should resolve Identity route and shell contributions through `@chase-sets/platform-runtime`, which then mounts Identity-owned route modules.
 

@@ -47,7 +47,7 @@
     "ucp-support",
     "ui-support"
   ],
-  "publicExports": [".", "./context", "./host-config", "./routes/*", "./seed-support/*", "./server", "./web", "./test-support"],
+  "publicExports": [".", "./context", "./host-config", "./seed-support/*", "./server", "./web", "./test-support"],
   "allowedContextDependencies": [
     "@chase-sets/identity"
   ],
@@ -394,7 +394,6 @@
         {
           "routeId": "account-select",
           "routePath": "account-select",
-          "fileExport": "./routes/access-admin/account-select",
           "routeType": "route",
           "sourceContext": "auth",
           "placement": "root",
@@ -403,7 +402,6 @@
         {
           "routeId": "sign-in",
           "routePath": "sign-in",
-          "fileExport": "./routes/access-admin/sign-in",
           "routeType": "route",
           "sourceContext": "auth",
           "placement": "root",
@@ -412,7 +410,6 @@
         {
           "routeId": "sign-in-magic",
           "routePath": "sign-in/magic",
-          "fileExport": "./routes/access-admin/sign-in-magic",
           "routeType": "route",
           "sourceContext": "auth",
           "placement": "root",
@@ -421,7 +418,6 @@
         {
           "routeId": "catalog-sign-in",
           "routePath": "sign-in",
-          "fileExport": "./routes/catalog-admin/sign-in",
           "routeType": "route",
           "sourceContext": "auth",
           "placement": "root",
@@ -430,7 +426,6 @@
         {
           "routeId": "sign-out",
           "routePath": "sign-out",
-          "fileExport": "./routes/access-admin/sign-out",
           "routeType": "route",
           "sourceContext": "auth",
           "placement": "root",
@@ -439,7 +434,6 @@
         {
           "routeId": "sessions",
           "routePath": "sessions",
-          "fileExport": "./routes/access-admin/sessions",
           "routeType": "route",
           "sourceContext": "auth",
           "section": "access"
@@ -447,7 +441,6 @@
         {
           "routeId": "sessions-detail",
           "routePath": "sessions/:id",
-          "fileExport": "./routes/access-admin/sessions-detail",
           "routeType": "route",
           "sourceContext": "auth",
           "section": "access"
@@ -908,7 +901,7 @@
     "route-support": {
       "classification": "support",
       "purpose": "Provide reusable route-support assets shared by auth-owned features and composition seams.",
-      "expectedConsumers": ["invitation-acceptance", "registration", "sign-in"]
+      "expectedConsumers": ["invitation-acceptance", "registration"]
     },
     "runtime-support": {
       "classification": "support",
@@ -934,7 +927,7 @@
     "ui-support": {
       "classification": "support",
       "purpose": "Provide reusable ui-support assets shared by auth-owned features and composition seams.",
-      "expectedConsumers": ["agent-grants", "invitation-acceptance", "registration", "sessions", "sign-in"]
+      "expectedConsumers": ["agent-grants", "invitation-acceptance", "registration"]
     },
     "routes": {
       "classification": "routes",
@@ -1116,25 +1109,6 @@
       }
     },
     {
-      "id": "auth.deployable-shell-sign-out-forms",
-      "owner": "auth",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "post-form:deployables/admin-web/app/admin-account-menu.tsx:Heda552c623b5#1"
-      ],
-      "visibleDestination": {
-        "description": "Deployable shell POST forms submit to Auth-owned sign-out and guest-checkout-exit route actions. The action response is the authoritative visible result: Auth revokes the applicable session or guest-checkout token, clears browser session cookies, and redirects to the host signed-out destination without waiting on a projection-backed read model."
-      },
-      "proof": {
-        "authoritativeResponse": "bounded-contexts/auth/support/route-support/auth-host.test.ts proves sign-out revokes guest checkout and session state, clears both cookies, and returns the signed-out redirect; deployables/admin-web/app/admin-layouts.test.tsx proves the composition-root forms point at the Auth-owned POST routes.",
-        "tests": [
-          "pnpm --filter @chase-sets/auth run test -- support/route-support/auth-host.test.ts",
-          "pnpm --filter @chase-sets/app-admin-web run test -- app/admin-layouts.test.tsx"
-        ]
-      }
-    },
-    {
       "id": "auth.admin-registration-disabled-host-guard",
       "owner": "auth",
       "risk": "important",
@@ -1151,55 +1125,14 @@
       }
     },
     {
-      "id": "auth.session-detail-fresh-read",
-      "owner": "auth",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/auth/features/sessions/ui/session-detail-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/auth/features/sessions/ui/session-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/auth/features/sessions/ui/session-detail-page.tsx:H5572ea7ef0df#1",
-        "post-form:bounded-contexts/auth/features/sessions/ui/session-detail-page.tsx:H5572ea7ef0df#2",
-        "route-action:bounded-contexts/auth/routes/access-admin/sessions-detail.tsx"
-      ],
-      "visibleDestination": {
-        "routeIds": ["sessions-detail", "account-sessions-detail"],
-        "apiContextName": "auth",
-        "apiRoutePath": "/sessions/:id",
-        "readModelTables": ["identity_sessions"],
-        "transientRecovery": {
-          "kinds": ["action-required", "refreshable-catching-up"],
-          "behavior": "Session detail reloads carry the Auth command receipt to the Auth API so the read-consistency gate waits for identity_sessions before showing switched or revoked state; valid fresh-write lag stays bounded by the shared API freshness timeout instead of asking the account to repeat the session action."
-        }
-      }
-    },
-    {
       "id": "auth.browser-auth-route-snapshots",
       "owner": "auth",
       "risk": "critical",
       "strategy": "snapshot-return",
       "surfaces": [
-        "post-form:bounded-contexts/auth/features/account-selection/ui/account-selection-page.tsx:H7a156fe57c56#1",
-        "post-form:bounded-contexts/auth/features/account-selection/ui/account-selection-page.tsx:Hc06be86223c9#1",
         "post-form:bounded-contexts/auth/features/invitation-acceptance/ui/invitation-acceptance-page.tsx:H5c166225bc84#1",
         "post-form:bounded-contexts/auth/features/invitation-acceptance/ui/invitation-acceptance-page.tsx:Ha0e18eba9568#2",
-        "post-form:bounded-contexts/auth/features/registration/ui/register-page.tsx:H7e42342e53be#1",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:H527159536557#1",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:H527159536557#2",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:H527159536557#3",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:H527159536557#4",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:H527159536557#5",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:H40557e616e62#1",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:Hc6650289f31b#1",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:Hc6650289f31b#2",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:Hc6650289f31b#3",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:Hc6650289f31b#4",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:Hc6650289f31b#5",
-        "post-form:bounded-contexts/auth/features/sign-in/ui/sign-in-page.tsx:H53b1a2e3458b#1",
-        "route-action:bounded-contexts/auth/routes/access-admin/account-select.tsx",
-        "route-action:bounded-contexts/auth/routes/access-admin/sign-in.tsx",
-        "route-action:bounded-contexts/auth/routes/access-admin/sign-out.tsx",
-        "route-action:bounded-contexts/auth/routes/catalog-admin/sign-in.tsx"
+        "post-form:bounded-contexts/auth/features/registration/ui/register-page.tsx:H7e42342e53be#1"
       ],
       "visibleDestination": {
         "description": "Browser Auth route actions use command-local InteractiveAuthResult, challenge notice, selected account, or sign-out snapshots to set and clear cookies, render challenge feedback, and redirect to the safe return path without waiting on an Auth projection."
@@ -1208,8 +1141,7 @@
         "authoritativeResponse": "defineAuthHost route actions consume API-returned authResult, account-selection, challenge, and sign-out snapshots in the same request that performs the write; guest checkout exit clears guest cookies from the returned command result before continuing.",
         "tests": [
           "bounded-contexts/auth/support/route-support/auth-host.test.ts",
-          "bounded-contexts/auth/support/request-support/api-client.test.ts",
-          "bounded-contexts/auth/routes/access-admin/sessions-detail.test.ts"
+          "bounded-contexts/auth/support/request-support/api-client.test.ts"
         ]
       }
     },
@@ -1276,8 +1208,7 @@
       "proof": {
         "authoritativeResponse": "The switch-account and revoke handlers return the command handler result version and state.status from the same aggregate write before any projected session detail is read.",
         "tests": [
-          "bounded-contexts/auth/features/sessions/domain/domain.test.ts",
-          "bounded-contexts/auth/routes/access-admin/sessions-detail.test.ts"
+          "bounded-contexts/auth/features/sessions/domain/domain.test.ts"
         ]
       }
     },

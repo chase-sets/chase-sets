@@ -25,7 +25,6 @@
       "route": {
         "routeId": "fields",
         "routePath": "fields",
-        "fileExport": "./routes/admin/fields",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -38,7 +37,6 @@
       "route": {
         "routeId": "fields-detail",
         "routePath": "fields/:id",
-        "fileExport": "./routes/admin/fields-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"

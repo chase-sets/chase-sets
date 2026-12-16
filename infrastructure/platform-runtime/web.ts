@@ -13,12 +13,16 @@ import { assertMarketplaceRouteContract } from "./portable-route-contract";
 export type WebHostName = "admin-web" | "marketplace-web" | "public-web";
 
 /**
- * Hosts whose route contributions are metadata only. The Corten marketplace
- * and public apps serve marketplace-web's and public-web's routes, so their
- * records name no route module; they still publish the canonical links
- * Notifications, agents and the sitemap build.
+ * Hosts whose route contributions are metadata only. The Corten admin,
+ * marketplace and public apps serve these hosts' routes, so their records name
+ * no route module; they still publish the canonical links Notifications,
+ * agents and the sitemap build.
  */
-export const metadataOnlyWebHosts: readonly WebHostName[] = Object.freeze(["marketplace-web", "public-web"]);
+export const metadataOnlyWebHosts: readonly WebHostName[] = Object.freeze([
+  "admin-web",
+  "marketplace-web",
+  "public-web",
+]);
 export type WebHostSection = "access" | "catalog" | "commerce" | "growth" | "support" | "platform";
 
 export type WebContextManifest = Readonly<{
@@ -260,19 +264,10 @@ function toNavigationItem(
   };
 }
 
-/** The route module a contribution names; every host outside metadataOnlyWebHosts requires one. */
-export function requireRouteModule(contextName: string, hostName: WebHostName, route: BcContributedRoute): string {
-  if (route.fileExport === undefined) {
-    throw new Error(`Route '${contextName}/${route.routeId}' contributed to ${hostName} must name its route module.`);
-  }
-  return route.fileExport;
-}
-
 export function resolveWebHostRouteRecords(
   registry: WebContextRegistry,
   hostName: WebHostName,
 ): readonly WebHostRouteRecord[] {
-  const metadataOnly = metadataOnlyWebHosts.includes(hostName);
   return registry.flatMap((entry) => {
     const manifest = entry.manifest as WebContextManifest;
     const contributions = manifest.deployableContributions ?? [];
@@ -284,7 +279,6 @@ export function resolveWebHostRouteRecords(
           if (hostName === "marketplace-web") {
             assertMarketplaceRouteContract(entry.contextName, route);
           }
-          if (!metadataOnly) requireRouteModule(entry.contextName, hostName, route);
           const { section: explicitSection, ...routeRecord } = route;
 
           if (hostName !== "admin-web") {
@@ -294,11 +288,7 @@ export function resolveWebHostRouteRecords(
             } satisfies WebHostRouteRecord;
           }
 
-          const section = resolveAdminWebSection(
-            entry.contextName,
-            requireRouteModule(entry.contextName, hostName, route),
-            explicitSection,
-          );
+          const section = resolveAdminWebSection(entry.contextName, route.routeId, explicitSection);
           const prefix = `/${section}`;
 
           return {
