@@ -6389,6 +6389,14 @@ describe("DigitalOcean platform configuration", () => {
     ).toBe(true);
   });
 
+  it("checks rollback image availability without starting a builder", () => {
+    const { steps } = parse(platformRollbackReadinessWorkflow).jobs.readiness;
+    expect(steps.some((step) => step.uses?.startsWith("docker/setup-buildx-action@"))).toBe(false);
+    const check = steps.findIndex((step) => step.run?.includes("docker buildx imagetools inspect --help"));
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(steps.findIndex((step) => step.id === "evidence"));
+  });
+
   it("records the DOKS release and namespace in emergency and rollback-readiness evidence", () => {
     for (const workflow of [platformEmergencyRecoveryWorkflow, platformRollbackReadinessWorkflow]) {
       expect(workflow).toContain("CHASE_SETS_HELM_RELEASE: chase-sets-platform");
