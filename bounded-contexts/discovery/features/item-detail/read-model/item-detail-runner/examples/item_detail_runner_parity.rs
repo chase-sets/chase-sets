@@ -63,15 +63,17 @@ async fn probe(data: Value) -> Option<String> {
     let owner = "detail-native";
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
         let receipt = match retry_fenced(endpoints()?, owner, stream).await {
-            Ok(None) => "contended",
+            Ok(None) => "contended".into(),
             Ok(Some(Retried { retry, .. })) => match retry.state {
-                BlockedStreamRetryState::Resolved => "resolved",
-                BlockedStreamRetryState::AlreadyResolved => "already resolved",
-                BlockedStreamRetryState::StillBlocked(_) => "still blocked",
+                BlockedStreamRetryState::Resolved => {
+                    format!("resolved {} {}", retry.inspected, retry.applied)
+                }
+                BlockedStreamRetryState::AlreadyResolved => "already resolved".into(),
+                BlockedStreamRetryState::StillBlocked(_) => "still blocked".into(),
             },
-            Err(_) => "retry refused",
+            Err(_) => "retry refused".into(),
         };
-        return Some(receipt.into());
+        return Some(receipt);
     }
     let request = match data.get("step").and_then(Value::as_str) {
         Some("recover") => Some(Request::Recover),

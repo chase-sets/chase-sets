@@ -782,7 +782,9 @@ it.skipIf(!config)(
         await ts();
         await parity();
         for (const db of [native, inc])
-          await db.query("DROP TRIGGER reject_category ON discovery_item_detail_catalog_categories");
+          await db.query(
+            "DROP TRIGGER reject_category ON discovery_item_detail_catalog_categories; DROP FUNCTION reject_category()",
+          );
         note("e-fix-retry", await probe({ retry: "catalog.category-cat_fix" }));
         const fixed = await leased(otherControl, "detail-incumbent", (ctx) =>
           incumbent(inc, source).runner.retryBlockedStream("catalog.category-cat_fix", ctx),
@@ -869,7 +871,7 @@ it.skipIf(!config)(
         "e-retry-unhandled-incumbent=still-blocked",
         // The rejected create blocks its stream; the retry applies it and the deferred revision, not the lifecycle fact.
         "e-fix=applied 81 3",
-        "e-fix-retry=resolved",
+        "e-fix-retry=resolved 3 2",
         "e-fix-retry-incumbent=resolved 3 2",
         // One 500-item budget per pass; the checkpoint stays before the cascade.
         "g-native=applied 81 500",
