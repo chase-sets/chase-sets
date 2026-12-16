@@ -13,22 +13,51 @@ and quarantine. Each fact applies the incumbent's statements exactly as its
 handlers build them: the market activity upsert or status update, the alert
 candidate read, the match insert and the notification outbox enqueue. Every
 statement is prepared and refused unless PostgreSQL infers the parameter types
-the incumbent binds. Listing and offer updates read the previous activity row
-first and return before decoding any field when the activity was never
-created, as the incumbent does. The notify rules, `parseMoneyCents`,
+the incumbent binds. Listing and offer updates decode the stream's listing or offer
+id, read the previous activity row and return before decoding any other field
+when the activity was never created, as the incumbent does. The notify rules, `parseMoneyCents`,
 `formatMoney`, `encodeURIComponent`, the item link, the message and channel
 JSON (in the incumbent's key order) and the delivery id are ported and
 compared byte for byte by the parity test.
 
 ## Differences from the incumbent
 
-- A field the incumbent converts with `String()` or `Number()` from a
-  non-string value stalls the group without writing. The ledger records the
-  fact as transient; the incumbent applies it on handback, and the native
-  runner resumes after it.
-- `formatMoney` renders only USD (`$`, en-US grouping), and only an
-  already uppercase code. Any other currency, or a code the incumbent would
-  uppercase, stalls the group the same way when a match must be rendered.
+- A field the incumbent converts with `String()` from a non-string value, or
+  binds raw (the Away account id), stalls the group without writing. So does
+  a quantity (`quantityCap`, `quantityRequested`) that is not a JSON
+  integer within int4: a string such as `"3"` or `""` or a boolean, which
+  the incumbent's `Number()` would write, and a fraction or out-of-range
+  value, which it would quarantine. The ledger records the fact as transient;
+  the incumbent applies it on handback, and the native runner resumes after
+  it.
+- `formatMoney` renders only USD (`# Discovery product-alert notification projection runner
+
+The opt-in `native-postgres` feature runs one leased pass of
+`discovery-product-alert-notification-projection` (source Marketplace, target
+Discovery, subscription version 2, revision 1, checkpoint
+`discovery-product-alert-notification-projection:marketplace:v2`) and its
+leased reset-and-replay recovery. Its settings are checked against the
+Discovery worker-graph contract and the group in `context.json`. This crate has
+no worker selection, grant, readiness, wake, delivery or serving change.
+
+The shared runner owns the sessions, lease, transaction, application ledger
+and quarantine. Each fact applies the incumbent's statements exactly as its
+handlers build them: the market activity upsert or status update, the alert
+candidate read, the match insert and the notification outbox enqueue. Every
+statement is prepared and refused unless PostgreSQL infers the parameter types
+the incumbent binds. Listing and offer updates decode the stream's listing or offer
+id, read the previous activity row and return before decoding any other field
+when the activity was never created, as the incumbent does. The notify rules, `parseMoneyCents`,
+`formatMoney`, `encodeURIComponent`, the item link, the message and channel
+JSON (in the incumbent's key order) and the delivery id are ported and
+compared byte for byte by the parity test.
+
+## Differences from the incumbent
+
+, en-US grouping). Any other
+  three-letter currency stalls the group the same way when a match must be
+  rendered. A code that is not three uppercase letters never notifies on
+  either side.
 - A catalog item id the incumbent's link builder refuses quarantines the
   stream on both sides.
 - The outbox row's `created_at`, `updated_at` and `next_attempt_at` are the
@@ -67,9 +96,11 @@ managed authority, outbox delivery or live cutover.
 
 ## Before cutover
 
-- Census stored Marketplace listing and offer facts for non-string fields and
-  for currencies other than USD, including lowercase codes; each would stall
-  the native group when it must be rendered.
+- Census stored Marketplace listing and offer facts for non-string text
+  fields and Away account ids, for quantities that are not JSON integers
+  within int4 (including numeric strings and booleans), and for currencies
+  other than USD on facts that can match an alert; each would stall the
+  native group.
 - Confirm the incumbent worker's default `Intl` locale renders USD as
   en-US (`$1,234.50`).
 - A timestamp without an offset is read in the session time zone on both
