@@ -82,8 +82,10 @@ function bindRefusedAsInvalid(text: string): boolean {
     return (
       typeof value === "object" &&
       value !== null &&
-      (value as { code?: unknown }).code === "report-refused" &&
-      (value as { reason?: unknown }).reason === "invalid-input"
+      "code" in value &&
+      "reason" in value &&
+      value.code === "report-refused" &&
+      value.reason === "invalid-input"
     );
   } catch {
     return false;
@@ -573,9 +575,10 @@ export async function prepareStagedImportDispatch(
         throw new StagedImportDispatchError("staged-import-authority-refused");
       busy = true;
       try {
-        // The bind is one more platform round trip ahead of every remaining hop.
+        // The bind is one more platform round trip ahead of every remaining hop; it takes no credit for
+        // the platform read that follows the completed read.
         try {
-          fit(plan.platformReadMs, true);
+          fit(plan.platformReadMs);
         } catch {
           throw new StagedImportDispatchError("staged-import-bind-unfit");
         }
@@ -603,7 +606,8 @@ export async function prepareStagedImportDispatch(
           stopped = true;
           throw new StagedImportDispatchError("staged-import-outcome-unknown");
         }
-        if (response.ok && !signal.aborted) {
+        // The report scope acknowledges a bind with exactly `{}`; any other success body may be a different contract.
+        if (response.ok && text === "{}" && !signal.aborted) {
           bound = true;
           return;
         }

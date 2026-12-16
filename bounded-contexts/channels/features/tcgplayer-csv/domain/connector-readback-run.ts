@@ -107,6 +107,26 @@ export function decodeConnectorReadbackRunBinding(value: unknown): ConnectorRead
  * partition from the declared Staged basis; the extension only contributes that basis, which the
  * batch digest binds. Any mismatch refuses the binding, and nothing has been written yet.
  */
+/** The server's own digest of a binding: the extension's composed basis run, recomputed rather than trusted. */
+export function connectorReadbackRunDigest(
+  input: Readonly<{
+    connectionId: string;
+    reservationId: string;
+    pairingId: string;
+    binding: ConnectorReadbackRunBinding;
+  }>,
+): Promise<string> {
+  return sha256(
+    canonicalJson({
+      connectionId: input.connectionId,
+      reservationId: input.reservationId,
+      pairingId: input.pairingId,
+      members: input.binding.members,
+      composedRows: input.binding.members.flatMap((member) => (member.csvRow ? [member.csvRow] : [])),
+    }),
+  );
+}
+
 export async function bindConnectorReadbackRun(
   input: Readonly<{
     connectionId: string;
@@ -127,15 +147,12 @@ export async function bindConnectorReadbackRun(
     new Set(binding.members.map((member) => member.operationId)).size !== binding.members.length
   )
     stale();
-  const digest = await sha256(
-    canonicalJson({
-      connectionId: input.connectionId,
-      reservationId: input.reservationId,
-      pairingId: claimant.claimantId,
-      members: binding.members,
-      composedRows: binding.members.flatMap((member) => (member.csvRow ? [member.csvRow] : [])),
-    }),
-  );
+  const digest = await connectorReadbackRunDigest({
+    connectionId: input.connectionId,
+    reservationId: input.reservationId,
+    pairingId: claimant.claimantId,
+    binding,
+  });
   if (digest !== binding.batchDigest) invalid();
   const members = binding.members.map((member, ordinal): ChannelSyncRunMember => {
     const operation = byOperation.get(member.operationId);

@@ -46,6 +46,7 @@ import {
 } from "../domain/validation";
 import {
   bindConnectorReadbackRun as composeConnectorReadbackRun,
+  connectorReadbackRunDigest,
   connectorReadbackRunId,
   decodeConnectorReadbackRunBinding,
 } from "../domain/connector-readback-run";
@@ -396,13 +397,20 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`tcgplayer-run:${input.connectionId}`]);
     const existing = await readChannelSyncRunByReservation(db, input.reservationId, true);
     if (existing) {
-      // Only an identical replay is answered; anything else already bound this reservation.
+      // Only an identical replay is answered; anything else already bound this reservation. The
+      // replayed binding must digest to the bound run, not merely name its digest.
       if (
         existing.runId === connectorReadbackRunId(binding.batchDigest) &&
         existing.basisKind === "connector-readback" &&
         existing.basisDigest === binding.batchDigest &&
         existing.connectionId === input.connectionId &&
-        existing.claimant.claimantId === input.claimant.claimantId
+        existing.claimant.claimantId === input.claimant.claimantId &&
+        (await connectorReadbackRunDigest({
+          connectionId: input.connectionId,
+          reservationId: input.reservationId,
+          pairingId: input.claimant.claimantId,
+          binding,
+        })) === existing.basisDigest
       )
         return existing;
       throw new ChannelSyncRunError("stale-fence");

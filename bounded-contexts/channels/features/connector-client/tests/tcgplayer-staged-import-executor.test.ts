@@ -10,9 +10,13 @@ import {
 import { stagedImportSendOrigin } from "../domain/staged-import-dispatch";
 import { assertConnectorRunSettlement } from "../../connector-feed/domain/run-settlement";
 import {
+  bindConnectorReadbackRun,
   decodeConnectorReadbackRunBinding,
   type ConnectorReadbackRunBinding,
 } from "../../tcgplayer-csv/domain/connector-readback-run";
+import { channelSyncRunEventCodec } from "../../tcgplayer-csv/domain/codec";
+import { assertChannelSyncRunSettlement, deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifecycle";
+import type { ClaimedReservationRunSettlement } from "../../outbound-sync/domain/contracts";
 import {
   decodeTcgplayerStagedImportQualification,
   recordedTcgplayerStagedImportQualification,
@@ -369,6 +373,64 @@ describe("bracketed staged import through the real coordinator", () => {
       { kind: "outcome-unknown" },
       { kind: "outcome-unknown" },
     ]);
+  });
+
+  it("settles a fully staged bracket through the server's bind, settlement law and event codec", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settle.mockImplementation((unit, run, decision) => {
+      f.decisions.push(decision);
+      return tcgplayerStagedImportRunSettlement(unit, run, decision);
+    });
+    const claimed = (f.claims[0] as typeof f.claim).operations;
+    expect((await f.run()).outcome).toBe("ok");
+    expect(f.decisions.map((decision) => [decision.kind, decision.readback.kind])).toEqual([["staged", "applied"]]);
+    const bind = f.binds[0] as { reservationId: string; stagedRun: ConnectorReadbackRunBinding };
+    const binding = decodeConnectorReadbackRunBinding(bind.stagedRun);
+    const { run } = await bindConnectorReadbackRun({
+      connectionId: f.input.connectionId,
+      reservationId: bind.reservationId,
+      claimant: { claimantKind: "connector", claimantId: f.settings.pairingId },
+      binding,
+      operations: claimed.map((operation) => ({
+        ...operation,
+        externalListingId: binding.members.find((member) => member.operationId === operation.operationId)!
+          .externalListingId,
+        claimedUntil: "2099-01-01T00:00:00.000Z",
+      })),
+      sequence: 1,
+      boundAt: "2026-12-16T00:00:00.000Z",
+    });
+    const [report] = f.reports.filter((body) => body.includes("runSettlement")).map((body) => JSON.parse(body));
+    const settlement = { ...report.runSettlement, context: null } as ClaimedReservationRunSettlement;
+    // The Staged-applied verdict is recorded evidence; the run target stays unknown.
+    expect(settlement.stagedReadback).toMatchObject({ kind: "applied" });
+    expect(() => assertChannelSyncRunSettlement(run, settlement)).not.toThrow();
+    const settled = { ...run, state: settlement.toState, stagedReadback: settlement.stagedReadback };
+    expect(deriveClaimedOperationOutcomes(settled)).toEqual(report.outcomes);
+    const event = {
+      type: "channels.tcgplayer-sync-run.transitioned" as const,
+      data: {
+        runId: settlement.runId,
+        reservationId: bind.reservationId,
+        expectedRevision: settlement.expectedRunRevision,
+        fromState: settlement.fromState,
+        toState: settlement.toState,
+        verificationSnapshotId: settlement.verificationSnapshotId,
+        verificationSnapshotGeneration: settlement.verificationSnapshotGeneration,
+        uploadAttemptedAt: settlement.uploadAttemptedAt,
+        uploadFileName: settlement.uploadFileName,
+        importSummary: settlement.importSummary,
+        stagedReadback: settlement.stagedReadback,
+      },
+    };
+    const stored = channelSyncRunEventCodec.encode(event);
+    expect(
+      channelSyncRunEventCodec.decode(
+        JSON.parse(JSON.stringify({ eventType: stored.eventType, payload: stored.payload })),
+      ),
+    ).toEqual(event);
+    // The same verdict can never settle the run as applied.
+    expect(() => assertChannelSyncRunSettlement(run, { ...settlement, toState: "applied" })).toThrow();
   });
 
   it("holds a batch whose bind the platform refuses as invalid input, with nothing written", async () => {

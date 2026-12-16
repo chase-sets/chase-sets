@@ -556,6 +556,7 @@
       "checkpointKey": "tcgplayer-csv-projection:channels:v1",
       "handlers": {
         "channels.tcgplayer-sync-run.composed": "<function>",
+        "channels.tcgplayer-sync-run.connector-bound": "<function>",
         "channels.tcgplayer-sync-run.transitioned": "<function>"
       },
       "inlineApply": false,
@@ -564,7 +565,11 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["channels.tcgplayer-sync-run.composed", "channels.tcgplayer-sync-run.transitioned"],
+      "eventTypes": [
+        "channels.tcgplayer-sync-run.composed",
+        "channels.tcgplayer-sync-run.connector-bound",
+        "channels.tcgplayer-sync-run.transitioned"
+      ],
       "streamPrefixes": ["channels.tcgplayer-sync-run-"],
       "order": 50
     }
@@ -928,6 +933,7 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.tcgplayer-sync-run.composed": "<function>",
+        "channels.tcgplayer-sync-run.connector-bound": "<function>",
         "channels.tcgplayer-sync-run.transitioned": "<function>"
       },
       "eventTypes": "<undefined>",

@@ -168,14 +168,28 @@ const memberProofChecksSql = `SELECT check_constraint.conname AS constraint_name
       AND pg_get_constraintdef(check_constraint.oid) LIKE '%refusal_reason%'
       AND pg_get_constraintdef(check_constraint.oid) LIKE '%basis_snapshot_id%'`;
 
-const connectorReadbackRunStatements = [
+const connectorReadbackRunChecks = [
+  "channel_sync_runs_basis_check",
+  "channel_sync_runs_staged_readback_check",
+  "channel_sync_run_rows_member_proof_check",
+] as const;
+
+// Each migration statement commits on its own. The column changes are metadata-only (a constant
+// default) under the schema bootstrap session's lock timeout. The checks are added NOT VALID under
+// their own lock timeout, then validated in a later transaction under SHARE UPDATE EXCLUSIVE, so
+// existing rows are scanned without blocking writes. Boot SQL runs as one implicit transaction ahead
+// of the migrations, so it never validates.
+const connectorReadbackRunColumnStatements = [
   "ALTER TABLE channel_sync_runs ADD COLUMN IF NOT EXISTS basis_kind text NOT NULL DEFAULT 'snapshot'",
   "ALTER TABLE channel_sync_runs ADD COLUMN IF NOT EXISTS basis_digest text NULL",
   "ALTER TABLE channel_sync_runs ADD COLUMN IF NOT EXISTS staged_readback jsonb NULL",
   "ALTER TABLE channel_sync_runs ALTER COLUMN basis_snapshot_id DROP NOT NULL, ALTER COLUMN basis_snapshot_generation DROP NOT NULL",
-  `DO $migration$
+] as const;
+
+const addConnectorReadbackRunChecksSql = `DO $migration$
 DECLARE target record;
 BEGIN
+  SET LOCAL lock_timeout = '5s';
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_runs_basis_check'
       AND conrelid = 'channel_sync_runs'::regclass) THEN
     ALTER TABLE channel_sync_runs ADD CONSTRAINT channel_sync_runs_basis_check CHECK (
@@ -216,15 +230,18 @@ BEGIN
       (member_kind = 'refused' AND csv_row_json IS NULL AND refusal_reason IS NOT NULL AND provider_action IS NULL)
     ) NOT VALID;
   END IF;
+END $migration$`;
+
+const validateConnectorReadbackRunChecksSql = `DO $migration$
+DECLARE target record;
+BEGIN
   FOR target IN SELECT check_constraint.conrelid::regclass::text AS table_name, check_constraint.conname AS constraint_name
       FROM pg_constraint AS check_constraint
-      WHERE check_constraint.conname IN ('channel_sync_runs_basis_check', 'channel_sync_runs_staged_readback_check',
-          'channel_sync_run_rows_member_proof_check')
+      WHERE check_constraint.conname IN (${connectorReadbackRunChecks.map((name) => `'${name}'`).join(", ")})
         AND NOT check_constraint.convalidated LOOP
     EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', target.table_name, target.constraint_name);
   END LOOP;
-END $migration$`,
-] as const;
+END $migration$`;
 
 const reconciliationIndexes = [
   "CREATE INDEX IF NOT EXISTS channel_sync_runs_applied_idx ON channel_sync_runs (connection_id,sequence DESC,run_id) WHERE state='applied'",
@@ -237,7 +254,8 @@ ${createChannelInventorySnapshotsSql};
 ${createChannelInventorySnapshotRowsSql};
 ${createChannelSyncRunsSql};
 ${createChannelSyncRunRowsSql};
-${connectorReadbackRunStatements.join(";\n")};
+${connectorReadbackRunColumnStatements.join(";\n")};
+${addConnectorReadbackRunChecksSql};
 ${reconciliationIndexes.join(";\n")};
 
 CREATE INDEX IF NOT EXISTS channel_inventory_snapshot_rows_latest_idx
@@ -276,6 +294,10 @@ export const tcgplayerCsvSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261215_channels_connector_readback_runs",
     description:
       "Admit connector-readback Channel Sync Runs bound before their first write, and persist their Staged readback verdict.",
-    statements: ["SET LOCAL lock_timeout = '5s'", ...connectorReadbackRunStatements],
+    statements: [
+      ...connectorReadbackRunColumnStatements,
+      addConnectorReadbackRunChecksSql,
+      validateConnectorReadbackRunChecksSql,
+    ],
   },
 ];

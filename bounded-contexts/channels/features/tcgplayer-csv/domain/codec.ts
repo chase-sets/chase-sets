@@ -108,7 +108,10 @@ function decodeChannelSyncRunEvent(stored: Pick<StoredEvent, "eventType" | "payl
         trigger !== "verify" ||
         stored.payload.verificationSnapshotId !== null ||
         stored.payload.uploadAttemptedAt !== null ||
-        (stagedReadback.kind === "applied") !== (stored.payload.toState === "applied") ||
+        // An applied verdict may settle application-unknown (a connector-readback run, whose Staged
+        // evidence never derives a Live target); the codec has no run context, so only a non-applied
+        // verdict with an applied target is refused here. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+        (stagedReadback.kind !== "applied" && stored.payload.toState === "applied") ||
         stagedReadback.kind === "basis-diverged"
       )
         throw new Error("Run transition Staged readback verdict is invalid.");

@@ -216,7 +216,10 @@ export function assertChannelSyncRunSettlement(
       if (verdict.kind === "basis-diverged") refuseSettlement();
       const composedCount = run.members.filter((member) => member.memberKind === "composed").length;
       if (verdict.counts.members !== composedCount) refuseSettlement();
-      const toState = verdict.kind === "applied" ? "applied" : "application-unknown";
+      // A connector-readback verdict, applied included, is recorded Staged evidence; its run target
+      // stays unknown and is never derived as applied. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+      const toState =
+        verdict.kind === "applied" && run.basisKind !== "connector-readback" ? "applied" : "application-unknown";
       if (settlement.toState !== toState) refuseSettlement();
       return;
     }

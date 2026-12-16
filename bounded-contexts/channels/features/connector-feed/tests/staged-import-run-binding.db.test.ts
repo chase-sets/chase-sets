@@ -77,6 +77,7 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     work: ClaimedOperationReservation,
     runId: string,
     toState: "application-unknown" | "applied",
+    verdict: "applied" | "outcome-unknown" = toState === "applied" ? "applied" : "outcome-unknown",
   ): Record<string, unknown> {
     return {
       reservationId: work.reservationId,
@@ -98,7 +99,7 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
         uploadFileName: null,
         importSummary: null,
         stagedReadback:
-          toState === "applied"
+          verdict === "applied"
             ? { kind: "applied", counts: { preRows: 1, postRows: 1, members: 1 } }
             : { kind: "outcome-unknown", reason: "non-member-drift", counts: { preRows: 1, postRows: 1, members: 1 } },
       },
@@ -157,6 +158,9 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     // A lost bind response is retried against the same run; a different basis for the same reservation is stale.
     expect((await h.request("report", bound)).status).toBe(200);
     expect((await h.request("report", binding(work, 2))).status).toBe(409);
+    // A replay naming the bound digest over different members is not identical: the server recomputes it.
+    const forgedReplay = { ...bound, stagedRun: { ...bound.stagedRun, members: binding(work, 2).stagedRun.members } };
+    expect((await h.request("report", forgedReplay)).status).toBe(409);
     expect(await runs()).toHaveLength(1);
   });
 
@@ -189,6 +193,21 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
         )
       ).rows,
     ).toEqual([{ applied: 0 }]);
+  });
+
+  it("settles a fully staged bracket as unknown, keeping its applied Staged verdict as evidence", async () => {
+    const work = await claim();
+    const bound = binding(work, 0);
+    expect((await h.request("report", bound)).status).toBe(200);
+    const runId = `tcgplayer-staged-${bound.stagedRun.batchDigest}`;
+    // https://github.com/chase-sets/chase-sets/issues/12623: the target stays unknown, never derived as applied.
+    expect((await h.request("report", settlement(work, runId, "application-unknown", "applied"))).status).toBe(200);
+    expect((await runs())[0]).toMatchObject({
+      run_id: runId,
+      revision: "1",
+      state: "application-unknown",
+      staged_readback: { kind: "applied", counts: { preRows: 1, postRows: 1, members: 1 } },
+    });
   });
 
   it("re-runs the connector-readback migration idempotently and leaves its checks validated", async () => {

@@ -17,6 +17,19 @@ const stoppedBypass: Edit = ["!stopped &&", ""];
 const intentBypass: Edit = ['timing.state !== "intent" &&', ""];
 const fenceBypass: Edit = ["!readsOnly || !(await ports.fence())", "!readsOnly"];
 const boundBypass: Edit = ["!bound &&", ""];
+const bindCatchLatchBypass: Edit = [
+  'stopped = true;\n          throw new StagedImportDispatchError("staged-import-outcome-unknown");\n        }\n        // The report scope',
+  'throw new StagedImportDispatchError("staged-import-outcome-unknown");\n        }\n        // The report scope',
+];
+const bindStatusLatchBypass: Edit = [
+  'throw new StagedImportDispatchError("staged-import-bind-invalid");\n        stopped = true;',
+  'throw new StagedImportDispatchError("staged-import-bind-invalid");',
+];
+const bindFitCredit: Edit = ["fit(plan.platformReadMs);", "fit(plan.platformReadMs, true);"];
+const bindAbortBypass: Edit = ['text === "{}" && !signal.aborted', 'text === "{}"'];
+const bindBodyBypass: Edit = ['response.ok && text === "{}"', "response.ok"];
+const bindStatusBypass: Edit = ["response.status === 400 && bindRefusedAsInvalid(text)", "bindRefusedAsInvalid(text)"];
+const invalidInput = () => Response.json({ code: "report-refused", reason: "invalid-input" }, { status: 400 });
 
 /** The real handle over a prepared journal unit; every save is checked against the existing transition law. */
 async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], providerOrigin = "http://127.0.0.1:9") {
@@ -31,7 +44,14 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
   const prepared = await f.executor.prepare(unit);
   if (!prepared.ready) throw new Error("synthetic-prepare-refused");
   const saves: StagedImportTiming[] = [];
-  const hooks: { wait?(): void; provider?(): void; slot?(): Promise<void>; failPolicy?: boolean } = {};
+  const hooks: {
+    wait?(): void;
+    provider?(): void;
+    slot?(): Promise<void>;
+    failPolicy?: boolean;
+    /** The platform's answer to the run bind; the default forwards to the fixture, which binds. */
+    bind?(request: Request): Promise<Response>;
+  } = {};
   let fence = true;
   const factory = edits.length
     ? mutatedStagedImport({ dispatch: edits }).prepareStagedImportDispatch
@@ -67,6 +87,7 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
     },
     request: async (request) => {
       if (request.url.includes("dispatch-policy") && hooks.failPolicy) return new Response(null, { status: 500 });
+      if (hooks.bind && new URL(request.url).pathname.endsWith("/report")) return hooks.bind(request);
       return f.request(request);
     },
   });
@@ -79,8 +100,8 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
       signal,
     );
   const released = () => saves.filter((timing) => timing.state === "released");
-  const bind = () =>
-    guard.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, new AbortController().signal);
+  const bind = (signal = new AbortController().signal) =>
+    guard.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, signal);
   return {
     f,
     guard,
@@ -295,5 +316,92 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
     if (bypass) await refusal;
     else await expect(refusal).rejects.toThrow("staged-import-outcome-unknown");
     expect(h.released()).toHaveLength(bypass ? 1 : 0);
+  });
+
+  it.each([
+    ["a lost bind", () => Promise.reject(new TypeError("network")), [bindCatchLatchBypass]],
+    ["an oversize bind answer", async () => new Response("x".repeat(9000)), [bindCatchLatchBypass]],
+    ["a server error", async () => new Response(null, { status: 500 }), [bindStatusLatchBypass]],
+    ["a stale-fence refusal", async () => new Response(null, { status: 409 }), [bindStatusLatchBypass]],
+    ["a success with another body", async () => Response.json({ bound: true }), [bindStatusLatchBypass]],
+  ] as const)("after %s the bind may have happened: it stops unknown and latches", async (_name, answer, latch) => {
+    for (const bypass of [false, true]) {
+      const h = await handle(["read", "mutation"], bypass ? latch : []);
+      await h.send(0);
+      h.hooks.bind = answer;
+      await expect(h.bind()).rejects.toThrow("staged-import-outcome-unknown");
+      expect(h.guard.boundRunId()).toBeNull();
+      // A second bind that the server would accept must not be posted once the first is ambiguous.
+      h.hooks.bind = async () => Response.json({});
+      const again = h.bind();
+      if (bypass) await again;
+      else await expect(again).rejects.toThrow("staged-import-authority-refused");
+      expect(h.guard.boundRunId()).toBe(bypass ? `tcgplayer-staged-${"d".repeat(64)}` : null);
+      if (bypass) continue;
+      await expect(h.send(1)).rejects.toThrow("staged-import-authority-refused");
+      await expect(h.guard.refuseBeforeMutation()).rejects.toThrow("staged-import-outcome-unknown");
+      expect(h.released()).toEqual([]);
+    }
+  });
+
+  it("accepts only an exact empty acknowledgement as bound", async () => {
+    for (const bypass of [false, true]) {
+      const h = await handle(["read", "mutation"], bypass ? [bindBodyBypass] : []);
+      await h.send(0);
+      h.hooks.bind = async () => Response.json({ code: "report-refused", reason: "invalid-input" });
+      const bound = h.bind();
+      if (bypass) await bound;
+      else await expect(bound).rejects.toThrow("staged-import-outcome-unknown");
+      expect(h.guard.boundRunId()).toBe(bypass ? `tcgplayer-staged-${"d".repeat(64)}` : null);
+    }
+  });
+
+  it("treats an acknowledgement that arrives after its caller aborted as unknown, not bound", async () => {
+    for (const bypass of [false, true]) {
+      const h = await handle(["read", "mutation"], bypass ? [bindAbortBypass] : []);
+      await h.send(0);
+      const abort = new AbortController();
+      h.hooks.bind = async () => {
+        abort.abort();
+        return Response.json({});
+      };
+      const bound = h.bind(abort.signal);
+      if (bypass) await bound;
+      else await expect(bound).rejects.toThrow("staged-import-outcome-unknown");
+      expect(h.guard.boundRunId()).toBe(bypass ? `tcgplayer-staged-${"d".repeat(64)}` : null);
+    }
+  });
+
+  it("decides a bind refusal before binding only for the transport's own 400 invalid-input answer", async () => {
+    const refused = await handle(["read", "mutation"]);
+    await refused.send(0);
+    refused.hooks.bind = async () => invalidInput();
+    await expect(refused.bind()).rejects.toThrow("staged-import-bind-invalid");
+    await refused.guard.refuseBeforeMutation();
+    expect(refused.released()).toHaveLength(1);
+    for (const bypass of [false, true]) {
+      const h = await handle(["read", "mutation"], bypass ? [bindStatusBypass] : []);
+      await h.send(0);
+      h.hooks.bind = async () => Response.json({ code: "report-refused", reason: "invalid-input" }, { status: 409 });
+      await expect(h.bind()).rejects.toThrow(bypass ? "staged-import-bind-invalid" : "staged-import-outcome-unknown");
+    }
+  });
+
+  it("counts the bind as its own platform round trip ahead of every remaining hop", async () => {
+    // After the read, the fixture has 600 s - 61 s of deadline left; the remaining mutation costs 1000 ms
+    // plus one platform read per remaining hop, parsing and report (1 ms each), plus the bind itself (1 ms).
+    const left = 600_000 - 61_000;
+    for (const [bypass, slack, fits] of [
+      [false, 1004, true],
+      [false, 1003, false],
+      [true, 1003, true],
+    ] as const) {
+      const h = await handle(["read", "mutation"], bypass ? [bindFitCredit] : []);
+      await h.send(0);
+      h.f.advance(left - slack);
+      const bound = h.bind();
+      if (fits) await bound;
+      else await expect(bound).rejects.toThrow("staged-import-bind-unfit");
+    }
   });
 });

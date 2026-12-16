@@ -66,14 +66,13 @@ export function isTcgplayerStagedImportReadbackVerdict(value: unknown): value is
     Object.getPrototypeOf(record) === Object.prototype &&
     Object.keys(record).length === keys.length &&
     keys.every((key) => Object.hasOwn(record, key));
-  if (typeof value !== "object" || value === null) return false;
-  const kind = (value as { kind?: unknown }).kind;
-  if (kind === "outcome-unknown") {
-    if (!closed(value, ["kind", "reason", "counts"])) return false;
+  if (typeof value !== "object" || value === null || !("kind" in value) || !("counts" in value)) return false;
+  if (value.kind === "outcome-unknown") {
+    if (!closed(value, ["kind", "reason", "counts"]) || !("reason" in value)) return false;
     if (typeof value.reason !== "string" || !outcomeUnknownReasons.includes(value.reason)) return false;
-  } else if (kind !== "applied" && kind !== "basis-diverged") return false;
+  } else if (value.kind !== "applied" && value.kind !== "basis-diverged") return false;
   else if (!closed(value, ["kind", "counts"])) return false;
-  const counts = (value as { counts?: unknown }).counts;
+  const counts = value.counts;
   if (!closed(counts, ["preRows", "postRows", "members"])) return false;
   return (["preRows", "postRows", "members"] as const).every((key) => {
     const count = counts[key];

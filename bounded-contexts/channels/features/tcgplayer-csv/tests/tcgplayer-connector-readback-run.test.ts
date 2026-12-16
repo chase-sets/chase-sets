@@ -151,6 +151,19 @@ describe("tcgplayer-connector-readback-run (synthetic, no provider authority)", 
       },
     ],
     [
+      "a well-formed digest over a different batch",
+      "invalid-input",
+      () => ({ binding: { ...digested(members()), batchDigest: "a".repeat(64) } }),
+    ],
+    [
+      "a digest the extension computed for another pairing",
+      "invalid-input",
+      () => ({
+        binding: digested(members()),
+        patch: { claimant: { claimantKind: "connector", claimantId: "pairing-other" } },
+      }),
+    ],
+    [
       "a target that differs from the claimed payload",
       "stale-fence",
       () => ({
