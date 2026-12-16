@@ -178,6 +178,44 @@ function splitSource(count = 1) {
   return data;
 }
 
+describe("unexpanded DB matrix", () => {
+  // GitHub returns the literal display name and no steps when the job-level if is false.
+  function skipped(job, name = "DB Profile Tests (${{ matrix.db-workspace-group }})") {
+    return { ...job, name, conclusion: "skipped", steps: [] };
+  }
+
+  it.each(["DB Profile Tests (${{ matrix.db-workspace-group }})", "DB Profile Tests (${{ matrix.cell }})"])(
+    "excludes only the skipped attempt without reading logs for %s",
+    async (name) => {
+      const data = source();
+      data.runs[0].run_attempt = 2;
+      data.jobs.push({ ...skipped(data.jobs[0], name), id: 2, run_attempt: 2 });
+      const fetchImpl = github(data);
+      const result = await collectDbDurationJobs({ ...options, fetchImpl });
+      expect(result.status).toBe("complete");
+      expect(result.jobs.map((job) => job.jobId)).toEqual([1]);
+      expect(result.excluded).toEqual([{ runId: 101, jobId: 2, reason: "job-skipped" }]);
+      expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["unrecognised name", (job) => [{ ...job, name: "DB Profile Tests (${{ matrix.unknown }})" }]],
+    ["missing steps", (job) => [{ ...job, steps: undefined }]],
+    ["executed steps", (job) => [{ ...job, steps: source().jobs[0].steps }]],
+    ["mismatched head", (job) => [{ ...job, head_sha: "f".repeat(40) }]],
+    ["non-terminal", (job) => [{ ...job, status: "queued" }]],
+    ["not skipped", (job) => [{ ...job, conclusion: "failure" }]],
+    ["duplicate", (job) => [job, { ...job, id: 2 }]],
+    ["mixed with a complete pair", (job) => [...splitSource().jobs, { ...job, id: 3 }]],
+  ])("refuses an ambiguous or malformed placeholder: %s", async (_name, change) => {
+    const data = source();
+    data.jobs = change(skipped(data.jobs[0]));
+    const result = await collectDbDurationJobs({ ...options, fetchImpl: github(data) });
+    expect(result.status).toBe("unknown");
+  });
+});
+
 describe("sharded DB observation", () => {
   const api = "@chase-sets/app-platform-api";
   const extra = "@chase-sets/another-db";

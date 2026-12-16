@@ -35,6 +35,10 @@ const jobNames = new Map([
   [SPLIT_TOPOLOGY, [apiJobName, "DB Profile Tests (other)"]],
   [SHARDED_TOPOLOGY, [apiJobName, "DB Profile Tests (other-1)", "DB Profile Tests (other-2)"]],
 ]);
+function isUnexpandedMatrix(name) {
+  return name === "DB Profile Tests (${{ matrix.db-workspace-group }})" || name === "DB Profile Tests (${{ matrix.cell }})";
+}
+
 const dbJobNames = new Set([...jobNames.values()].flat());
 
 function jobTopology(jobs) {
@@ -463,7 +467,9 @@ export async function collectDbDurationJobs(options) {
       if (anchor.id !== id) throw new Error("Baseline anchor identity mismatch.");
       const { payload: run } = await request(`actions/runs/${anchor.run_id}`);
       const inventory = await collectPages(request, `actions/runs/${run.id}/jobs?filter=all`, "jobs");
-      const members = inventory.filter((job) => job.run_attempt === anchor.run_attempt && dbJobNames.has(job.name));
+      const members = inventory.filter(
+        (job) => job.run_attempt === anchor.run_attempt && (dbJobNames.has(job.name) || isUnexpandedMatrix(job.name)),
+      );
       const sourceTopology = jobTopology(members);
       if (!members.some((job) => job.id === id) || anchor.name !== jobNames.get(sourceTopology)[0])
         throw new Error("Baseline anchor has no complete owning observation.");
@@ -528,7 +534,7 @@ export async function collectDbDurationJobs(options) {
           throw new Error(`Run identity mismatch: ${run.id}`);
         }
         const inventory = await collectPages(request, `actions/runs/${run.id}/jobs?filter=all`, "jobs");
-        const candidates = inventory.filter((job) => dbJobNames.has(job.name));
+        const candidates = inventory.filter((job) => dbJobNames.has(job.name) || isUnexpandedMatrix(job.name));
         if (!candidates.length) throw new Error(`Missing or duplicate DB job: ${run.id}`);
         for (const job of candidates) {
           if (jobIds.has(job.id)) throw new Error(`Job identity mismatch: ${job.id}`);
@@ -537,6 +543,20 @@ export async function collectDbDurationJobs(options) {
         }
         for (const attempt of new Set(candidates.map((job) => job.run_attempt))) {
           const members = candidates.filter((job) => job.run_attempt === attempt);
+          // A job-level skip happens before matrix expansion. This is not an
+          // observation, and must never explain away a partial or mixed group.
+          const [only] = members;
+          if (
+            members.length === 1 &&
+            isUnexpandedMatrix(only.name) &&
+            only.status === "completed" &&
+            only.conclusion === "skipped" &&
+            Array.isArray(only.steps) &&
+            only.steps.length === 0
+          ) {
+            excluded.push({ runId: run.id, jobId: only.id, reason: "job-skipped" });
+            continue;
+          }
           if (jobTopology(members) !== topology) {
             excluded.push({ runId: run.id, runAttempt: attempt, reason: "different-topology" });
             continue;
