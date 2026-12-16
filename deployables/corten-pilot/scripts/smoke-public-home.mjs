@@ -3,8 +3,7 @@
 // - Signed out: the title, description, canonical and social tags, the h1 shown, the sections in
 //   public-web's order, every word public-web shows in main (the live fee terms, the promo bar's
 //   message and the waitlist counter among them).
-// - What caches may keep: a browser a minute, a shared cache four minutes while the terms are
-//   live, either stale a minute; private with a cookie.
+// - The themed document is private for new visitors and for explicit choices.
 // - Join from the hero with no script: a synthetic email is signed up and the answer is 303 to
 //   public-web's /welcome with the receipt, the role and the variant. A refused email is the page
 //   again (422) with the API's words in the form it came from. (Writes one waitlist signup.)
@@ -117,16 +116,23 @@ check(
 check(ours.errors.length === 0, `no console errors (${ours.errors.join(" | ")})`);
 console.log(`note public-web (dev) console errors: ${theirs.errors.length}`);
 
-// What caches may keep.
-const anonymous = await fetch(base + "/");
-check(
-  /^public, max-age=60(, s-maxage=240)?, stale-while-revalidate=60$/.test(anonymous.headers.get("cache-control") ?? ""),
-  `signed out: ${anonymous.headers.get("cache-control")}`,
-);
-check(
-  (anonymous.headers.get("cache-control") ?? "").includes("s-maxage=240"),
-  "a shared cache keeps it (the terms were read live)",
-);
+// Themed HTML must be private even before a cookie is set.
+for (const choice of ["dark", "light", "system", "dark"]) {
+  const options = choice === "dark" ? {} : { headers: { cookie: "chase_sets_color_mode=" + choice } };
+  const response = await fetch(base + "/", options);
+  const html = await response.text();
+  const root = html.match(/<html\b[^>]*>/)?.[0] ?? "";
+  check(
+    response.status === 200 && response.headers.get("cache-control") === "private, no-cache",
+    choice + ": private document",
+  );
+  check((response.headers.get("vary") ?? "").includes("cookie"), "varies by cookie");
+  check(root.includes('data-color-mode="' + choice + '"'), choice + ": selected on first paint");
+  check(
+    choice === "system" ? !root.includes("data-theme=") : root.includes('data-theme="' + choice + '"'),
+    choice + ": theme",
+  );
+}
 const withCookie = await fetch(base + "/", { headers: { cookie: "chase_sets_session=smoke" } });
 check(
   withCookie.headers.get("cache-control") === "private, no-cache",

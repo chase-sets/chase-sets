@@ -225,7 +225,7 @@ test.describe("marketplace buyer purchase journey", () => {
     await expect(page.getByRole("heading", { name: /^Your cart$/i }).first()).toBeVisible();
 
     // The seeded buyer's cart is genuinely non-vacuous: exactly the seeded line count,
-    // the redesigned "Estimated total" label, and the single deferral caption. These are
+    // the item-only subtotal label, and the single deferral caption. These are
     // hard contracts backed by real seed data (checkout_cart_line_pages for the collector
     // account), so they stay hard.
     const cartLines = page.locator("[data-marketplace-cart-line]");
@@ -233,7 +233,8 @@ test.describe("marketplace buyer purchase journey", () => {
       cartLines,
       `browser-e2e seed contract requires ${marketplaceBrowserE2eSeedContract.cart.lineCount} cart lines for ${marketplaceBrowserE2eSeedContract.buyer.email}`,
     ).toHaveCount(marketplaceBrowserE2eSeedContract.cart.lineCount);
-    await expect(page.getByText("Estimated total").first()).toBeVisible();
+    await expect(page.getByText("Estimated item subtotal", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Estimated total", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Final total confirmed at checkout")).toHaveCount(1);
 
     // Clicking "Check out" creates a REAL checkout session from the seeded cart and

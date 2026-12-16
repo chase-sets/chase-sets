@@ -10,6 +10,9 @@ use crate::{app::url, text::MarketMsg};
 #[derive(Id)]
 pub struct MainContentId;
 
+#[derive(Id)]
+struct HomeNavId;
+
 mod compare_page;
 mod help_page;
 mod home_page;
@@ -19,7 +22,7 @@ mod welcome_page;
 
 pub use compare_page::{ComparePage, ContactPage, FeeCalculator, FeeCalculatorId};
 pub use help_page::{DeveloperArticle, DeveloperPortal, HelpArticlePage, HelpCategoryPage, HelpHub};
-pub use home_page::HomePage;
+pub use home_page::{AppearancePicker, HomePage};
 pub use market_page::{MarketPage, Screen};
 pub use policy_page::PolicyPage;
 pub use welcome_page::{WaveStatus, WelcomePage};
@@ -38,6 +41,7 @@ pub const COMPONENTS: &[Component] = &[
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,
     platform::ui::icon::Icon,
+    platform::ui::motion::Motion,
     platform::ui::visually_hidden::VisuallyHidden,
     platform::ui::progress::Progress,
     platform::ui::segmented::Segmented,
@@ -63,6 +67,21 @@ pub const COMPARE: &[Component] = &[ComparePage];
 /// The market pages' components (`/market`): the page, its chart and the kit's Stats.
 pub const MARKET: &[Component] = &[MarketPage, TimeSeries, platform::ui::stats::Stats];
 
+/// Browser chrome accepts concrete colors, not CSS variables. Media queries keep System live.
+#[component]
+fn BrowserColors(mode: platform::session::ColorMode) -> impl Render {
+    use platform::session::ColorMode;
+    let (dark, light) = match mode {
+        ColorMode::Dark => ("all", "not all"),
+        ColorMode::Light => ("not all", "all"),
+        ColorMode::System => ("(prefers-color-scheme: dark)", "(prefers-color-scheme: light)"),
+    };
+    html! {
+        <meta name="theme-color" data-scheme="dark" media={dark} content={crate::site::DARK_BACKGROUND}>
+        <meta name="theme-color" data-scheme="light" media={light} content={crate::site::LIGHT_BACKGROUND}>
+    }
+}
+
 /// The document around every page (public-web's root `Layout`): the theme color, the manifest and
 /// the favicon, `title`, the
 /// page's own `head` tags (description, social, canonical, robots, JSON-LD) and the page. No
@@ -72,13 +91,14 @@ pub const MARKET: &[Component] = &[MarketPage, TimeSeries, platform::ui::stats::
 #[component]
 pub fn Layout<'a, T: Render, H: Render, C: Render>(req: &'a Req, title: T, head: H, children: C) -> impl Document + 'a {
     let p: crate::text::Pilot = req.t();
+    let mode = platform::session::ColorMode::current();
     html! {
         <!DOCTYPE html>
-        <html lang={req.lang()}>
+        <html lang={req.lang()} data-theme={mode.theme()} data-color-mode={mode.as_str()}>
             <head>
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
-                <meta name="theme-color" content="#0e0c15">
+                <BrowserColors mode={mode} />
                 <link rel="manifest" href={url::files::WebManifest}>
                 <link rel="icon" href={url::files::FaviconSvg} type="image/svg+xml">
                 <link rel="alternate icon" href={url::files::FaviconIco} sizes="any">
@@ -126,13 +146,14 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
     head: H,
     children: C,
 ) -> impl Document + 'a {
+    let mode = platform::session::ColorMode::current();
     html! {
         <!DOCTYPE html>
-        <html lang={req.lang()}>
+        <html lang={req.lang()} data-theme={mode.theme()} data-color-mode={mode.as_str()}>
             <head>
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
-                <meta name="theme-color" content="#0e0c15">
+                <BrowserColors mode={mode} />
                 <link rel="manifest" href={url::files::WebManifest}>
                 <link rel="icon" href={url::files::FaviconSvg} type="image/svg+xml">
                 <link rel="alternate icon" href={url::files::FaviconIco} sizes="any">
@@ -156,7 +177,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
                     if !promos.is_empty() {
                         <home_page::PromoBar p={p} promos={promos} web={web} />
                     }
-                    <home_page::HomeNav t={t} />
+                    <div page id={HomeNavId}><home_page::HomeNav t={t} /></div>
                     <main class={Main} id={MainContentId}>{children}</main>
                     <home_page::HomeFooter t={t} web={web} />
                 </div>
@@ -176,7 +197,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
 /// The page for a failed request (`App::error_page`, public-web's `ErrorBoundary` and its
 /// not-found route): what happened, that nothing was changed, and Home. Corten sends it with
 /// `X-Robots-Tag: noindex` and never to a shared cache.
-pub async fn error_page(failure: Failure, req: Req) -> HtmlResult {
+pub async fn error_page(failure: Failure, req: Req, headers: corten::http::HeaderMap) -> HtmlResult {
     let t: MarketMsg = req.t();
     let p: crate::text::Pilot = req.t();
     // Each case is named, so a case Corten adds stops this compiling.
@@ -195,10 +216,12 @@ pub async fn error_page(failure: Failure, req: Req) -> HtmlResult {
     };
     let head_title = format!("{title} | {}", p.shell_site());
     let detail = failure.detail().map(str::to_owned);
-    req.page(html! {
-        <Layout req={&req} title={head_title} head="">
-            <NotFound t={t} title={title} text={text} detail={detail.as_deref()} />
-        </Layout>
+    platform::session::Appearance::error_page(&headers, || {
+        req.page(html! {
+            <Layout req={&req} title={head_title} head="">
+                <NotFound t={t} title={title} text={text} detail={detail.as_deref()} />
+            </Layout>
+        })
     })
 }
 

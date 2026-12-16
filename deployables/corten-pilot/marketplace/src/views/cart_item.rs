@@ -6,6 +6,7 @@ use corten_ui::{Number, NumberField};
 use platform::{
     numeric_value::MoneyDisplay,
     theme::gap_4,
+    ui::motion::{Effect, Motion},
     ui::{
         stack::{Gap, Stack as KitStack},
         stepper::Stepper,
@@ -82,21 +83,34 @@ fn reason(t: CartMsg, reason: Reason) -> &'static str {
     }
 }
 
-/// The items' heading and what to do with them (`PageSection`'s title and description).
+/// A filled cart has a direct path back to shopping alongside the title.
 #[component(css = CartItem)]
-pub fn CartHeading<'a>(title: &'a str, description: &'a str) -> impl Render {
+pub fn CartHeading<'a>(t: CartMsg, search: &'a str) -> impl Render {
     html! {
-        <div class={Section}>
-            <h2 class={SectionTitle}>{title}</h2>
-            <p class={Muted}>{description}</p>
-        </div>
+        <header class={(Section, Motion { effect: Effect::Controls })}>
+            <h1 class={SectionTitle}>{t.page_your_cart()}</h1>
+            <a href={search}>
+                {t.page_keep_shopping()}
+                <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
+            </a>
+        </header>
     }
 }
 
-/// The notice, the lines, the totals and the bar, spaced as one stack.
+/// One reading order, with space for a separate checkout column on wide screens.
 #[component(css = CartItem)]
 pub fn CartStack<C: Render>(children: C) -> impl Render {
-    html! { <div class={(KitStack { gap: Gap::App }, gap_4(), Stack)}>{children}</div> }
+    html! { <div class={Stack}>{children}</div> }
+}
+
+#[component(css = CartItem)]
+pub fn CartReview<C: Render>(children: C) -> impl Render {
+    html! { <div class={(KitStack { gap: Gap::App }, gap_4(), Review)}>{children}</div> }
+}
+
+#[component(css = CartItem)]
+pub fn OrderSummary<C: Render>(children: C) -> impl Render {
+    html! { <div class={Summary}>{children}</div> }
 }
 
 /// The cart's lines, one card each.
@@ -138,22 +152,38 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
     let preferred = if locked.is_none() { l.seller_preference_id.as_deref() } else { None };
     let seller = line.seller();
     html! {
-        <li class={CartItem} data-cart-line={&l.line_id}>
-            <div class={Thumb}>
-                <img
-                    src={image}
-                    srcset={srcset.as_deref()}
-                    sizes="6rem"
-                    alt={t.page_product_image_alt(&l.item_title)}
-                    loading="lazy"
-                    decoding="async"
-                >
+        <li class={(CartItem, Motion { effect: Effect::Controls })} data-cart-line={&l.line_id}>
+            <div class={Media}>
+                <div class={Thumb}>
+                    <img
+                        src={image}
+                        srcset={srcset.as_deref()}
+                        sizes="6rem"
+                        alt={t.page_product_image_alt(&l.item_title)}
+                        loading="lazy"
+                        decoding="async"
+                    >
+                </div>
+                <LineForm action={url::CartRemove} line={line} paused={paused}>
+                    <button type="submit" class={Button} data-write="remove">{t.page_remove()}</button>
+                </LineForm>
             </div>
             <div class={Body}>
-                <div class={Heading}>
-                    <p class={Title}>{&l.item_title}</p>
-                    if let Some(subtitle) = &l.item_subtitle {
-                        <p class={Subtitle}>{subtitle}</p>
+                <div class={Identity}>
+                    <div class={Heading}>
+                        <p class={Title}>{&l.item_title}</p>
+                        if let Some(subtitle) = &l.item_subtitle {
+                            <p class={Subtitle}>{subtitle}</p>
+                        }
+                    </div>
+                    match &line.price {
+                        Price::Exact { amount, currency } => { <p class={Price} data-price>{money(t, amount, currency)}</p> }
+                        Price::From { amount, currency } => {
+                            <p class={Price} data-price>
+                                <span class={From}>{t.page_from()}</span> " " {money(t, amount, currency)}
+                            </p>
+                        }
+                        Price::Deferred => { <p class={Muted} data-price>{t.page_priced_at_checkout()}</p> }
                     }
                 </div>
                 <div class={Badges}>
@@ -163,16 +193,14 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                     <span class={(Pill, ready.then_some(Success), (!ready).then_some(Warning))} data-reason>
                         {reason(t, line.reason)}
                     </span>
-                </div>
-                if options.is_empty() {
-                    <p class={Badges}><span class={(Pill, Neutral)}>{t.page_standard()}</span></p>
-                } else {
-                    <ul class={Chips}>
+                    if options.is_empty() {
+                        <span class={(Pill, Neutral)}>{t.page_standard()}</span>
+                    } else {
                         for option in &options {
-                            <li class={Chip}>{*option}</li>
+                            <span class={Chip}>{*option}</span>
                         }
-                    </ul>
-                }
+                    }
+                </div>
                 if let Some(id) = locked {
                     <p class={Muted}>{t.page_locked_listing_summary(line.listing_label(id, t.page_selected_listing()))}</p>
                 } else if let Some(id) = preferred {
@@ -181,13 +209,6 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                 }
                 if let Some(seller) = &seller {
                     <Reputation t={t} seller={seller} />
-                }
-                match &line.price {
-                    Price::Exact { amount, currency } => { <p class={Price} data-price>{money(t, amount, currency)}</p> }
-                    Price::From { amount, currency } => {
-                        <p class={Price} data-price><span class={From}>{t.page_from()}</span> " " {money(t, amount, currency)}</p>
-                    }
-                    Price::Deferred => { <p class={Muted} data-price>{t.page_priced_at_checkout()}</p> }
                 }
             </div>
             <div class={Foot}>
@@ -209,20 +230,19 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                         <button type="submit" class={(Button, Update)}>{p.cart_update()}</button>
                     </fieldset>
                 </form>
-                <div class={Actions}>
-                    <LineForm action={url::CartRemove} line={line} paused={paused}>
-                        <button type="submit" class={Button} data-write="remove">{t.page_remove()}</button>
-                    </LineForm>
-                    if let Some(preference) = preferred {
-                        <LineForm action={url::CartLock} line={line} paused={paused}>
-                            <input type="hidden" name={LineInput::FIELDS.preference} value={preference}>
-                            <button type="submit" class={Button} data-write="lock">{t.page_lock_this_listing()}</button>
-                        </LineForm>
-                    }
-                    if !fulfillable {
-                        <a class={Button} href={alternatives}>{t.page_find_alternatives()}</a>
-                    }
-                </div>
+                if preferred.is_some() || !fulfillable {
+                    <div class={Actions}>
+                        if let Some(preference) = preferred {
+                            <LineForm action={url::CartLock} line={line} paused={paused}>
+                                <input type="hidden" name={LineInput::FIELDS.preference} value={preference}>
+                                <button type="submit" class={Button} data-write="lock">{t.page_lock_this_listing()}</button>
+                            </LineForm>
+                        }
+                        if !fulfillable {
+                            <a class={Button} href={alternatives}>{t.page_find_alternatives()}</a>
+                        }
+                    </div>
+                }
             </div>
         </li>
     }
@@ -319,7 +339,25 @@ pub fn Reputation<'a>(t: CartMsg, seller: &'a Seller<'a>) -> impl Render {
     }
 }
 
-/// The page's one notice (`CheckoutNoticeStack`): what needs attention, or the lower-price offer.
+/// An alternative, not a receipt: the API's accepted snapshot travels with this offer.
+#[component(css = CartItem)]
+pub fn SavingsOffer<'a, C: Render>(title: &'a str, description: &'a str, children: C) -> impl Render {
+    html! {
+        <details class={(Savings, Motion { effect: Effect::Controls })}>
+            <summary class={SavingsTitle}>
+                <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
+                <span>{title}</span>
+                <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
+            </summary>
+            <div class={Comparison}>
+                <p class={Muted}>{description}</p>
+                {children}
+            </div>
+        </details>
+    }
+}
+
+/// What needs attention before the cart can proceed.
 #[component(css = CartItem)]
 pub fn CartNotice<'a, C: Render>(title: &'a str, warning: bool, children: C) -> impl Render {
     html! {
@@ -341,7 +379,7 @@ pub fn CartIssue<'a>(title: &'a str, text: &'a str) -> impl Render {
     }
 }
 
-/// The items, shipping and the estimated total (`CheckoutTotals`).
+/// The API's item subtotal is not a delivered quote.
 #[component(css = CartItem)]
 pub fn CartTotals<'a>(t: CartMsg, items: u64, total: &'a MoneyDisplay, known: bool) -> impl Render {
     html! {
@@ -357,33 +395,26 @@ pub fn CartTotals<'a>(t: CartMsg, items: u64, total: &'a MoneyDisplay, known: bo
             <div class={Total}>
                 <dt>{t.page_estimated_total()}</dt>
                 <dd class={(known.then_some(Amount), (!known).then_some(Quiet))} data-total>{total}</dd>
-                <p class={Caption}>{t.page_final_total_confirmed()}</p>
+                <dd class={Caption}>{t.page_final_total_confirmed()}</dd>
             </div>
         </dl>
+        <p class={Secure}>{t.page_no_payment_until_checkout()}</p>
     }
 }
 
 /// The checkout bar (`StickyCtaBar`): the total, what checkout will add, and the actions.
 #[component(css = CartItem)]
-pub fn CheckoutBar<'a, A: Render, B: Render>(
-    t: CartMsg,
-    total: &'a MoneyDisplay,
-    context: &'a str,
-    primary: A,
-    secondary: B,
-) -> impl Render {
+pub fn CheckoutBar<'a, A: Render>(t: CartMsg, total: &'a MoneyDisplay, review: bool, primary: A) -> impl Render {
     html! {
-        <section class={Bar} aria-label={t.page_check_out()}>
-            <div class={BarTotal}>
+        <section class={(Bar, Motion { effect: Effect::Controls })} aria-label={t.page_check_out()}>
+            <div class={BarTotal} data-review={review}>
                 <p class={Label}>{t.page_estimated_total()}</p>
                 <p class={BarAmount}>{total}</p>
-                <p class={Muted}>{context}</p>
-                <p class={Secure}>{t.page_no_payment_until_checkout()}</p>
+                <p class={Muted}>
+                    {if review { t.page_resolve_before_payment() } else { t.page_taxes_and_shipping_calculated() }}
+                </p>
             </div>
-            <div class={BarActions}>
-                <div class={BarSecondary}>{secondary}</div>
-                {primary}
-            </div>
+            <div class={BarActions}>{primary}</div>
         </section>
     }
 }

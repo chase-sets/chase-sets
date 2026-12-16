@@ -186,7 +186,6 @@ pub struct ListingSellerId;
 /// What the page's parts show of a listing, worked out once for each.
 struct Shown<'a> {
     can: bool,
-    active: bool,
     seller: &'a str,
     price: MoneyDisplay,
     unbuyable: Option<(String, String)>,
@@ -210,7 +209,6 @@ impl<'a> Shown<'a> {
             if can { availability.clone() } else { unbuyable.as_ref().map_or(availability.clone(), |(_, d)| d.clone()) };
         Shown {
             can,
-            active,
             seller: l.seller_display_name.as_deref().unwrap_or(t.page_seller()),
             price: price_display(t, listing),
             unbuyable,
@@ -233,14 +231,14 @@ pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, noti
     let live = url::PublicListingLive { slug: &listing.listing_slug, id: &listing.listing.listing_id }.href();
     html! {
         <div class={Page}>
-            <Head t={t} listing={listing} />
             if let Some(ListingNotice::BuyRefused(message)) = notice {
                 <div class={Banner} data-tone="danger" role="alert"><p>{message}</p></div>
             }
             <div class={Columns}>
-                <Buy t={t} p={p} listing={listing} />
+                <Head t={t} p={p} listing={listing} />
                 <div class={Column}>
-                    <Seller t={t} p={p} listing={listing} />
+                    <Buy t={t} p={p} listing={listing} />
+                    <Seller t={t} listing={listing} />
                     <ReportForm t={t} action={&report} notice={notice} />
                 </div>
             </div>
@@ -249,19 +247,19 @@ pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, noti
     }
 }
 
-/// The parts of the page `<corten-live>` draws again on a change to the listing: the header, the
-/// purchase column and the seller's card, each by its id.
-pub fn listing_live_parts<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render + 'a {
-    html! {
-        <Head t={t} listing={listing} />
+/// Keep the inspected header independent of the purchase form's fresh submit key.
+pub fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> (String, String) {
+    let gallery = html! { <Head t={t} p={p} listing={listing} /> }.to_html();
+    let controls = html! {
         <Buy t={t} p={p} listing={listing} />
-        <Seller t={t} p={p} listing={listing} />
+        <Seller t={t} listing={listing} />
     }
+    .to_html();
+    (gallery, controls)
 }
 
 /// What `<corten-live>` draws when the listing is gone (marketplace's patch removes it and its page
-/// says it is not found): the header says so and the purchase column is hidden, so the seller's card
-/// takes the row.
+/// says it is not found): the header replaces the gallery and the purchase panel is hidden.
 #[component(css = ListingPage)]
 pub fn ListingGone(t: ListingMsg) -> impl Render {
     html! {
@@ -276,24 +274,31 @@ pub fn ListingGone(t: ListingMsg) -> impl Render {
 /// The header: the status, the item and its options, the price and seller, and why it cannot be
 /// bought.
 #[component(css = ListingPage)]
-fn Head<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
+fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
     let l = &listing.listing;
     let s = Shown::of(t, listing);
     let title = listing.item_title.as_deref().unwrap_or(t.page_marketplace_listing());
     let subtitle = listing.item_subtitle.as_deref().unwrap_or(t.page_marketplace_listing());
     html! {
         <header id={ListingHeadId} class={Head}>
-            <span class={Badge} data-tone={s.tone}>{if s.can { l.status.as_str() } else { t.page_unavailable() }}</span>
-            <h1 class={Title}>{title}</h1>
+            <div class={Identity}>
+                <h1 class={Title}>{title}</h1>
+                <span class={Badge} data-tone={s.tone}>{if s.can { l.status.as_str() } else { t.page_unavailable() }}</span>
+            </div>
             <p class={Subtitle}>{subtitle}</p>
             <Options t={t} chips={&s.chips} />
-            <p class={Muted}>{&s.price}" from "{s.seller}</p>
+            <p class={Attribution}>{&s.price}" from "{s.seller}</p>
             if let Some((heading, description)) = &s.unbuyable {
                 <div class={Banner} data-tone="warning">
                     <p class={BannerTitle}>{heading}</p>
                     <p>{description}</p>
                 </div>
             }
+            <super::listing_evidence::ListingEvidence
+                p={p}
+                listing={l}
+                refresh={&url::PublicListing { slug: &listing.listing_slug, reported: Default::default() }.href()}
+            />
         </header>
     }
 }
@@ -304,7 +309,6 @@ fn Head<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
 fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
     let l = &listing.listing;
     let s = Shown::of(t, listing);
-    let verified = if s.active { t.page_verified_seller() } else { t.page_seller_details_visible() };
     let item_slug = listing.catalog_item_slug.as_deref().filter(|s| !s.is_empty()).unwrap_or(&l.catalog_catalog_item_id);
     let market = url::Item { slug: item_slug, state: Address::default(), after: Default::default() }.href();
     let buy = url::PublicListingBuy { slug: &listing.listing_slug }.href();
@@ -327,7 +331,6 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
                                 rating={l.seller_average_rating.as_deref()}
                                 reviews={l.seller_review_count}
                             />
-                            <span class={Badge} data-tone={s.tone}>{verified}</span>
                         </dd>
                     </div>
                     <div>
@@ -367,7 +370,7 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
 /// The seller (`AccountTrustCard`): their name and rating, View seller, where the listing ships from,
 /// and its availability, shipping credit and product.
 #[component(css = ListingPage)]
-fn Seller<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
+fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
     let l = &listing.listing;
     let s = Shown::of(t, listing);
     let policy = match (&s.limit, s.can) {
@@ -384,9 +387,6 @@ fn Seller<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Rende
             <div class={SellerHead}>
                 <div class={SellerName}>
                     <h2 id="listing-seller-heading" class={CardTitle}>{s.seller}</h2>
-                    if s.active {
-                        <span class={Badge} data-tone="success">{t.page_verified_seller()}</span>
-                    }
                     <Rating
                         name=""
                         href={None}
@@ -398,14 +398,11 @@ fn Seller<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Rende
                     <a class={Secondary} href={account}>{t.page_view_seller()}</a>
                 }
             </div>
-            <ul class={Tiles}>
-                <li>
-                    <span class={Muted}>{p.listing_completed()}</span>
-                    <span class={Strong}>{t.page_active_listing()}</span>
-                </li>
-                <li><span class={Muted}>{t.page_ships_from()}</span><span class={Strong}>{&s.fulfillment}</span></li>
-            </ul>
             <dl class={Facts}>
+                <div>
+                    <dt>{t.page_fulfillment()}</dt>
+                    <dd>{&s.fulfillment}</dd>
+                </div>
                 <div>
                     <dt>{t.page_availability()}</dt>
                     <dd>{&policy}</dd>

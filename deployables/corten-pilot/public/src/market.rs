@@ -1,12 +1,5 @@
-//! The market page and the crawler files. Each is the same for everyone (`Public`): the handler
-//! reads no session, cookie or header, and calls the API with none.
-//!
-//! The page is `public, max-age=60, s-maxage={ttl}, stale-while-revalidate=3600`: a browser keeps
-//! it a minute, a shared cache (a CDN) for the `s-maxage` Pricing's own answer carries (its display
-//! policy's `publicPageCacheTtlSeconds`, a day by default), and either may serve it stale for up to
-//! an hour while it fetches a new one. public-web writes the default day as a literal, so a revised
-//! policy reaches its JSON API but not its page; here it reaches both.
-use std::time::Duration;
+//! Price data and crawler files are public. The HTML also reflects a browser preference.
+use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
 use corten::{http::StatusCode, prelude::*, seo};
 use serde_json::{Value, json};
@@ -18,13 +11,27 @@ use crate::{
     views::{self, Layout, Screen},
 };
 
-/// How long the browser keeps a market page.
-const FRESH: Duration = Duration::from_secs(60);
-/// How long a shared cache keeps one when Pricing's answer sets no `s-maxage` (a not-found page,
-/// a read that failed): the display policy's default, as public-web writes it.
-const SHARED: Duration = Duration::from_secs(86_400);
-/// How long after that a shared cache may serve it while it fetches a new one.
-const STALE: Duration = Duration::from_secs(3600);
+/// Keep only successful anonymous Pricing reads, bounded even for a long catalog crawl.
+/// Honor Pricing's display policy; absent a lifetime its public-page default is one day.
+#[derive(Default)]
+pub struct Prices(Mutex<VecDeque<(String, crate::kept::Kept<MarketPage>)>>);
+
+impl Prices {
+    fn get(&self, slug: &str) -> Option<MarketPage> {
+        let entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        entries.iter().find(|(key, _)| key == slug)?.1.get()
+    }
+
+    fn put(&self, slug: &str, page: &MarketPage) {
+        let entry = crate::kept::Kept::new(page.shared.unwrap_or(Duration::from_secs(86_400)));
+        entry.put(page.clone());
+        let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|(key, _)| key != slug);
+        entries.push_front((slug.to_owned(), entry));
+        entries.truncate(64);
+    }
+}
+
 /// The host Chase Sets' production public site answers on: only its pages get structured data.
 const PRODUCTION_HOST: &str = "chasesets.com";
 
@@ -34,16 +41,9 @@ pub(crate) async fn page(
     req: Req,
     State(config): State<Shared>,
     Params(route): Params<crate::app::url::market::MarketPage<'_>>,
-) -> Public<HtmlResult> {
-    let slug = route.slug;
-    let (page, shared) = match read(&config, slug.trim()).await {
-        Ok(page) => {
-            let shared = page.shared.unwrap_or(SHARED);
-            (render(req, &config, page), shared)
-        }
-        Err(error) => (Err(error), SHARED),
-    };
-    Public::new(FRESH, page).shared(shared).stale_while_revalidate(STALE)
+) -> HtmlResult {
+    let page = read(&config, route.slug.trim()).await?;
+    render(req, &config, page)
 }
 
 /// Pricing's page for `slug`: not found when it has none, 502 when the read failed.
@@ -51,15 +51,20 @@ async fn read(config: &Shared, slug: &str) -> Result<MarketPage, corten::Error> 
     if slug.is_empty() {
         return Err(corten::Error::status(StatusCode::NOT_FOUND));
     }
+    if let Some(page) = config.prices.get(slug) {
+        return Ok(page);
+    }
     match config.api().market_page(slug).await {
-        Ok(Some(page)) => Ok(page),
+        Ok(Some(page)) => {
+            config.prices.put(slug, &page);
+            Ok(page)
+        }
         Ok(None) => Err(corten::Error::status(StatusCode::NOT_FOUND)),
         Err(error) => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     }
 }
 
-/// The page, made for everyone (the handler's `Public`).
-fn render(req: Req, config: &Shared, page: MarketPage) -> corten::Result<corten::HtmlResponse<corten::ForAll>> {
+fn render(req: Req, config: &Shared, page: MarketPage) -> HtmlResult {
     let t: MarketMsg = req.t();
     let p: Pilot = req.t();
     let canonical = format!("{}{}", config.origin, url::MarketPage { slug: &page.slug }.href());

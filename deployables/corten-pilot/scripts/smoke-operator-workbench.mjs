@@ -1,0 +1,289 @@
+// Run via tests::operator_workbench against the real admin router and its loopback API.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { chromium, expect } from "@playwright/test";
+
+const origin = process.argv[2];
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
+const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
+const browser = await chromium.launch();
+const operations = "/platform/operations-attention";
+const scopes = "/catalog/scopes?status=active";
+const imports = "/catalog/integrations?providerKey=tcgplayer&unitKey=pokemon";
+const errors = [];
+const audits = [];
+
+async function operator(width, theme, js) {
+  const phone = width < 600;
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: phone ? 844 : 940 },
+    hasTouch: phone,
+    isMobile: phone,
+    // Set the opposite OS preference to check the saved choice actually wins.
+    colorScheme: theme === "dark" ? "light" : "dark",
+    reducedMotion: theme === "light" ? "reduce" : "no-preference",
+    serviceWorkers: "block",
+    javaScriptEnabled: js,
+  });
+  await context.route("**/*", (route) => {
+    const request = route.request();
+    if (new URL(request.url()).origin !== origin || request.method() !== "GET") {
+      errors.push(request.method() + " off-fixture or write request");
+      return route.abort();
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8500);
+  page.on("pageerror", (error) => errors.push(error.message));
+  async function visit(path, session = "staff") {
+    await context.addCookies([
+      { name: "chase_sets_session", value: session, url: origin },
+      { name: "chase_sets_color_mode", value: theme, url: origin },
+    ]);
+    const result = await page.goto(path, { waitUntil: "domcontentloaded" });
+    assert.equal(result.status(), 200, path);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.evaluate(() => document.fonts.ready);
+  }
+  async function inspect(surface, selector) {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.ok(overflow <= 1, surface + " overflows at " + width + " by " + overflow);
+    if (!js) return;
+    const url = new URL(`../../../artifacts/corten-pilot/operator-${surface}-${theme}-${width}.png`, import.meta.url);
+    await page.screenshot({ path: fileURLToPath(url), animations: "disabled" });
+    if (width !== 390 && width !== 1280) return;
+    if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
+    const findings = await page.evaluate(async (scope) => {
+      const result = await window.axe.run(scope, {
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+      });
+      return {
+        passes: result.passes.length,
+        incomplete: result.incomplete.map((v) => v.id),
+        violations: result.violations.map((v) => [v.id, v.nodes.slice(0, 3).map((n) => [n.target, n.failureSummary])]),
+      };
+    }, selector);
+    audits.push({ surface, width, theme, ...findings });
+    if (findings.violations.length) console.log("Axe:", surface, width, theme, JSON.stringify(findings.violations));
+  }
+  await visit(operations, "ops");
+  await expect(page.getByRole("heading", { name: "What needs you" })).toBeVisible();
+  const queue = page.locator("#attention-queue");
+  await expect(queue).toContainText("wake status unavailable");
+  const rows = queue.locator("tbody tr");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first()).toContainText("OrderPlaced");
+  await expect(rows.nth(1)).toContainText("SR-1042");
+  const open = rows.first().getByRole("link", { name: "Open" });
+  await expect(open).toHaveAccessibleDescription(/OrderPlaced/);
+  if (phone) assert.ok((await open.boundingBox()).height >= 44);
+  await inspect("queue", "main");
+  await open.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/platform\/projections\?tab=blocked/);
+  await expect(page.locator("#attention-queue")).toHaveCount(0);
+  await page.goBack();
+  await expect(queue).toBeVisible();
+  await visit(operations, "ops-empty-partial");
+  await expect(queue).toContainText("Some sources are unavailable");
+  await expect(queue).not.toContainText("Nothing needs you");
+  await visit(operations, "ops-empty");
+  await expect(queue).toContainText("Nothing needs you");
+
+  await visit(scopes);
+  const attention = page.locator("[data-attention-queue]");
+  await expect(attention).toContainText("Blocked by credential");
+  await attention.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+  await inspect("catalog", "[data-attention-queue]");
+  const alias = attention.locator("tr").filter({ hasText: "Charizard ex" });
+  await expect(alias.getByRole("button", { name: "Accept", exact: true })).toHaveCount(1);
+  await expect(alias.getByRole("button", { name: "Accept", exact: true })).toBeEnabled();
+  await expect(
+    attention.locator("tr").filter({ hasText: "Glurak" }).getByRole("button", { name: "Accept" }),
+  ).toBeDisabled();
+  const review = alias.getByRole("button", { name: "Evidence" });
+  if (phone) await review.tap();
+  else await review.click();
+  const sheet = page.locator("#attention-sheet");
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("cat_charizard");
+  await expect(sheet.getByRole("button", { name: "Defer 24h" })).toBeVisible();
+  if (js) {
+    await expect(page.locator("#attention-sheet:modal")).toBeVisible();
+    await inspect("evidence", "#attention-sheet");
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+  } else {
+    await page.goBack();
+    await expect(attention).toBeVisible();
+  }
+  await visit(scopes, "catalog-reader");
+  await expect(attention.locator('form[action*="alias/accept"] button').first()).toBeDisabled();
+  await visit(scopes, "queue-many");
+  await expect(attention).toContainText("At least 1");
+  await expect(attention).toContainText("2,335");
+  await visit(scopes, "queue-unknown");
+  await expect(attention.locator("[data-attention-incomplete]").first()).toBeVisible();
+
+  await visit(imports);
+  const stage = page.locator('[data-catalog-import-workflow-stage="review-changes"]');
+  await expect(stage).toHaveAttribute("open", "");
+  await expect(page.locator("[data-catalog-daily-health-status=degraded]")).toBeVisible();
+  const overview = page.locator("[data-catalog-work-links]");
+  await expect(overview).toContainText("Current scope");
+  await expect(overview).not.toContainText("Review changes");
+  const reason = overview.getByText("Transport (2)", { exact: true });
+  await expect(reason).toBeInViewport({ ratio: 1 });
+  if (phone) {
+    const nav = page.locator("[data-admin-bottom-nav]");
+    await expect(nav).toBeVisible();
+    const tabs = await nav.locator(":scope > ul > li > :is(a,button)").evaluateAll((items) =>
+      items.map((item) => {
+        const range = document.createRange();
+        range.selectNodeContents(item);
+        const box = item.getBoundingClientRect();
+        return {
+          label: item.textContent.trim(),
+          width: box.width,
+          height: box.height,
+          lines: range.getClientRects().length,
+        };
+      }),
+    );
+    assert.equal(tabs.length, 4);
+    for (const tab of tabs) {
+      assert.ok(tab.width >= 44 && tab.height >= 44, "Small touch target: " + tab.label);
+      assert.equal(tab.lines, 1, "Wrapped navigation label: " + tab.label);
+    }
+    const bounds = await reason.boundingBox();
+    assert.ok(bounds.y + bounds.height <= (await nav.boundingBox()).y, "Failure reason behind the navigation");
+  }
+  await inspect("daily", "[data-catalog-primary-workbench]");
+  const jobsLink = page.getByRole("link", { name: /Provider import operations/ });
+  await jobsLink.focus();
+  await page.keyboard.press("Enter");
+  const activity = page.locator(await jobsLink.getAttribute("href"));
+  await expect(activity).toBeFocused();
+  const job = page.locator('[data-catalog-import-job-id="job_1"]');
+  await expect(job).toBeVisible();
+  await expect(job).toContainText("Pull stopped at page 3.");
+  await expect(job).toContainText("Transport (2)");
+  await expect(job.getByRole("progressbar")).toHaveAttribute("value", "30");
+  await expect(job.getByRole("link", { name: "Audit evidence" })).toBeVisible();
+  await expect(stage).toHaveAttribute("open", "");
+  await job.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await inspect("activity", "[data-catalog-import-job-id]");
+  await visit(imports + "&jobId=run_1");
+  await expect(page.locator("[data-catalog-sync-run=partial]")).toBeVisible();
+  await expect(page.locator('[data-catalog-sync-run-child="lorcast:pokemon:card"]')).toContainText(
+    "Child enqueue failed",
+  );
+  await expect(page.locator('[data-catalog-scope-sync-state-retry-unit="lorcast:pokemon:card"]')).toBeVisible();
+  await visit(imports, "catalog-reader");
+  await expect(job.getByRole("link", { name: "Audit evidence" })).toBeVisible();
+  await expect(job.locator("form")).toHaveCount(0);
+  const preview =
+    "/catalog/integrations?providerKey=tcgplayer&section=promotion-preview&selectedObservationIds=obs_1&promotionPreviewId=";
+  const decision = page.getByRole("group", { name: "Confirm previewed impact" });
+  const confirm = decision.locator("input[name=confirm]");
+  const execute = decision.locator("button[value=execute]");
+  await visit(preview + "tok_1");
+  await expect(decision).toBeVisible();
+  await expect(confirm).not.toBeChecked();
+  await expect(decision).toContainText("Scarlet & Violet");
+  await expect(execute).toBeEnabled();
+  await decision.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await inspect("decision", "[data-catalog-promotion-preview]");
+  await confirm.check();
+  await confirm.uncheck();
+  for (const token of ["tok_stale", "tok_blocked"]) {
+    await visit(preview + token);
+    await expect(decision).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    await expect(execute).toBeDisabled();
+  }
+  await visit(preview + "tok_1", "catalog-reader");
+  await expect(decision).toHaveCount(0);
+  await context.close();
+  console.log("Operator workbench:", width, theme, js ? "scripted" : "no script");
+}
+
+async function appearance() {
+  for (const javaScriptEnabled of [true, false]) {
+    const context = await browser.newContext({
+      baseURL: origin,
+      javaScriptEnabled,
+      colorScheme: "dark",
+      reducedMotion: "no-preference",
+      serviceWorkers: "block",
+    });
+    await context.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      const method = route.request().method();
+      const allowed = method === "GET" || (method === "POST" && url.pathname === "/access/appearance");
+      return url.origin === origin && allowed ? route.continue() : route.abort();
+    });
+    await context.addCookies([
+      {
+        name: "chase_sets_session",
+        value: javaScriptEnabled ? "appearance-admin" : "appearance-admin-plain",
+        url: origin,
+      },
+      { name: "chase_sets_color_mode", value: "dark", url: origin },
+    ]);
+    const page = await context.newPage();
+    page.on("pageerror", (error) => errors.push(error.message));
+    const result = await page.goto("/commerce/postage-policies");
+    assert.equal(result.status(), 200);
+    const firstPaint = await result.text();
+    assert.match(firstPaint, /<html [^>]*data-theme="light"/);
+    assert.match(firstPaint, /<body [^>]*data-reduced-motion="true"/);
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Appearance" }).click();
+    const sheet = page.getByRole("dialog", { name: "Appearance" });
+    await expect(sheet.getByLabel("Light", { exact: true })).toBeChecked();
+    if (javaScriptEnabled) {
+      const file = new URL("../../../artifacts/corten-pilot/appearance-admin-light.png", import.meta.url);
+      await page.screenshot({ path: fileURLToPath(file), animations: "disabled" });
+    }
+    await sheet.getByLabel("System", { exact: true }).check();
+    await sheet.getByRole("button", { name: "Save appearance" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-color-mode", "system");
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+    await expect(page.locator("body")).toHaveAttribute("data-reduced-motion", "true");
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-color-mode", "system");
+    console.log("Admin appearance saved:", javaScriptEnabled ? "scripted" : "no script");
+    await context.close();
+  }
+}
+
+async function review() {
+  await operator(390, "dark", false);
+  for (const width of [390, 1280, 320, 768]) {
+    for (const theme of ["dark", "light"]) await operator(width, theme, true);
+  }
+  assert.deepEqual(errors, []);
+  assert.equal(audits.length, 24);
+  console.log("Operator audits:", audits.length, "incomplete rules:", [
+    ...new Set(audits.flatMap((r) => r.incomplete)),
+  ]);
+  assert.deepEqual(
+    audits.filter((audit) => audit.violations.length),
+    [],
+  );
+}
+
+try {
+  if (process.argv[3] === "appearance") await appearance();
+  else await review();
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

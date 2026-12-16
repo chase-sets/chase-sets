@@ -1,5 +1,4 @@
-/* A listing's public page (discovery's routes/public-listing.tsx): the header, then the purchase
-   panel and the seller beside it from 64rem, and Report Listing. */
+/* Identity and seller evidence beside the buying and seller controls from 64rem. */
 .page {
   display: grid;
   gap: var(--space-6);
@@ -10,6 +9,24 @@
   gap: var(--space-3);
   justify-items: start;
   min-width: 0;
+}
+.identity {
+  display: flex;
+  align-items: center;
+  justify-self: stretch;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.attribution {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+}
+.attribution > span {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--color-text);
 }
 .title {
   margin: 0;
@@ -202,21 +219,6 @@
   align-items: center;
   min-width: 0;
 }
-.tiles {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.tiles li {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-2);
-}
 
 .report {
   display: grid;
@@ -284,22 +286,19 @@
   background: var(--color-surface-2);
 }
 
-@media (--md) {
-  .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .actions form {
-    justify-items: start;
+@media not (--md) {
+  .head {
+    gap: var(--space-2);
   }
 }
 
 @media (min-width: 64rem) {
-  .columns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
+  .actions:has(form) {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
-  /* A listing gone while the page was open (ListingGone) hides its purchase column. */
-  .columns:has(> [hidden]) {
-    grid-template-columns: minmax(0, 1fr);
+  .columns {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: var(--space-6);
+    align-items: start;
   }
 }

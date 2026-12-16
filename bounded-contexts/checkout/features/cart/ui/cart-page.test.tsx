@@ -605,7 +605,8 @@ describe("checkout cart page", () => {
     expect(markup).toContain(">from</p>");
     expect(markup).toContain("$778.00");
     // Exactly one deferred total, stated once.
-    expect(markup).toContain("Estimated total");
+    expect(markup).toContain("Estimated item subtotal");
+    expect(markup).not.toContain("Estimated total");
     expect(markup).toContain("Final total confirmed at checkout");
     expect(markup).toContain("Shipping and tax");
     expect(markup).toContain("Calculated at checkout");
@@ -863,7 +864,7 @@ describe("checkout cart page", () => {
     await user.click(screen.getByRole("button", { name: "Remove" }));
 
     await waitFor(() => expect(screen.getByText("Your buy cart is empty")).toBeTruthy());
-    expect(screen.queryByText("Estimated total")).toBeNull();
+    expect(screen.queryByText("Estimated item subtotal")).toBeNull();
     expect(mockFetcherSubmit).toHaveBeenCalledTimes(1);
 
     const formData = submittedFormData();
@@ -1265,10 +1266,8 @@ describe("checkout cart page", () => {
     const markup = renderToString(<TestCheckoutCartPage cartLines={[expensiveLine]} />);
 
     // The proposed lower-cost option (Card Vault) is named in the savings title.
-    expect(markup).toContain("Save $12.00 by switching to Card Vault");
-    expect(markup).toContain(
-      "You can keep your current fulfillment or use the lower-cost option before checkout begins.",
-    );
+    expect(markup).toContain("Save $12.00 on items with Card Vault");
+    expect(markup).toContain("Switching sellers can change shipping. Check the final price before you pay.");
     expect(markup).toContain("Use lower price");
     expect(markup).toContain("&quot;decision&quot;:&quot;accepted&quot;");
     expect(markup).toContain("&quot;decision&quot;:&quot;declined&quot;");
@@ -1405,7 +1404,7 @@ describe("checkout cart page", () => {
     const markup = renderToString(<TestCheckoutCartPage cartLines={[expensiveLine]} />);
 
     // The savings notice names the proposed seller in its title.
-    expect(markup).toContain("Save $12.00 by switching to Card Vault");
+    expect(markup).toContain("Save $12.00 on items with Card Vault");
     // And renders the proposed seller's reputation alongside it (SSR splits the
     // count into its own text node, so assert the parts).
     expect(markup).toContain("4.9");
@@ -1427,7 +1426,7 @@ describe("checkout cart page", () => {
     expect(container.querySelector("section div.m-0.mx-auto.max-w-xl")?.className).toContain(
       "m-0 mx-auto max-w-xl text-sm leading-6 text-secondary",
     );
-    expect(markup).not.toContain("Estimated total");
+    expect(markup).not.toContain("Estimated item subtotal");
     expect(markup).not.toContain("Check out");
   });
 

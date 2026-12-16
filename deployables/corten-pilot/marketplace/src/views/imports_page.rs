@@ -1,19 +1,15 @@
 //! Inventory import, after Inventory's `import-batch-page.tsx`: the header with Inventory, Listings
 //! and Pricing; what the last import said (its refusal, a batch still updating, a running or failed
 //! job) and which of the page's reads it is without (the storage locations, the recent imports),
-//! each with Check again; Resume an import, and Import expired for an expired batch; a batch's
-//! summary; Upload CSV (the source, the quantity mode, the default location, a file or pasted
-//! rows); then a batch's review (the rows that need the seller, Commit accepted rows, the rows and
-//! their pages) or the recent imports, unless they could not be read or the batch is catching up.
+//! each with Check again. An open batch starts with its counts and review, not another upload.
+//! The entry page pairs the upload with recent work.
 //!
 //! The writes' buttons are disabled while they wait (`ImportsScreen::writes_wait`). The row
 //! resolution drawer stays modal: marketplace made its `SideSheet` non-modal so the shared
 //! submission recovery outside it stays reachable, and here a submit the drawer gets no answer for
 //! is said inside it (`corten_ui::dialog::failed`).
 //!
-//! One column on a phone, where each row and each batch is a card with its facts labelled; from
-//! 64rem a table. The summary's figures are two across on a phone, three from 40rem and six from
-//! 64rem. Every control is at least 2.75rem tall.
+//! Labelled cards become table rows on wider screens.
 use corten::{
     i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
@@ -28,6 +24,13 @@ use crate::{
         unresolved,
     },
     text::{ImportsMsg, InventoryMsg, Pilot},
+};
+use platform::{
+    glyphs,
+    ui::{
+        icon::Icon,
+        motion::{Effect, Motion},
+    },
 };
 
 /// A source's name (`localizedImportSourceLabel`).
@@ -70,16 +73,22 @@ fn money(t: ImportsMsg, amount: Option<&str>, currency: Option<&str>) -> String 
 
 /// The page.
 #[component(css)]
-pub fn ImportsPage<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a ImportsScreen) -> impl Render {
+pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a ImportsScreen) -> impl Render {
     let detail = screen.detail.as_ref();
     let expired = detail.is_some_and(|d| d.batch.status == "expired");
     html! {
-        <div class={Page}>
+        <div class={(Page, Motion { effect: Effect::Controls })}>
             <header class={Header}>
                 <div class={Heading}>
-                    <p class={Eyebrow}>{t.page_seller()}</p>
+                    <p class={Eyebrow}>
+                        <Icon glyph={glyphs::STORE} />
+                        {t.page_seller()}
+                    </p>
                     <h1 class={Title}>{t.page_inventory_import()}</h1>
-                    <p class={Muted}>{t.page_upload_review_and_commit_csv()}</p>
+                    if detail.is_none() {
+                        <p class={Muted}>{t.page_upload_review_and_commit_csv()}</p>
+                        <img class={Sorter} src={req.asset(crate::app::Static::SORTER_SVG)} width="520" height="340" alt="">
+                    }
                 </div>
                 <nav class={Actions} aria-label={t.page_inventory_import()}>
                     <a class={(Button, Secondary)} href={url::Ledger::default()}>{p.ledger_title()}</a>
@@ -138,34 +147,38 @@ pub fn ImportsPage<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a Imp
                     </div>
                 }
             </div>
-            if !screen.upload.ebay_conflict {
-                <div class={Notice} data-tone="info">
-                    <p class={Strong}>{t.import_resume_title()}</p>
-                    <p class={Muted}>{t.import_resume_description()}</p>
-                </div>
-            }
             if expired {
                 <div class={Notice} data-tone="warning">
                     <p class={Strong}>{t.import_expired_title()}</p>
                     <p class={Muted}>{t.import_expired_description()}</p>
                 </div>
             }
-            if let Some(detail) = detail {
-                <Summary t={t} batch={&detail.batch} />
-            }
-            <UploadForm t={t} p={p} screen={screen} />
             match detail {
                 Some(detail) => {
-                    <Review t={t} p={p} screen={screen} detail={detail} />
                     if let Some(fixing) = &screen.fixing {
                         <FixDialog t={t} p={p} m={m} screen={screen} batch={&detail.batch.batch_id} fixing={fixing} />
                     }
+                    <Summary t={t} batch={&detail.batch} />
+                    <Review t={t} p={p} screen={screen} detail={detail} />
+                    <details class={Fold} open={expired || screen.upload.error.is_some()}>
+                        <summary>{t.page_upload_csv()}</summary>
+                        <UploadForm t={t} p={p} screen={screen} />
+                    </details>
                 }
                 None => {
-                    if !screen.pending && !screen.batches_unavailable {
-                        <Recent t={t} batches={&screen.batches} />
-                    }
+                    <div class={Intake}>
+                        <UploadForm t={t} p={p} screen={screen} />
+                        if !screen.pending && !screen.batches_unavailable {
+                            <Recent t={t} batches={&screen.batches} />
+                        }
+                    </div>
                 }
+            }
+            if !screen.upload.ebay_conflict {
+                <details class={Fold}>
+                    <summary>{t.import_resume_title()}</summary>
+                    <p class={Muted}>{t.import_resume_description()}</p>
+                </details>
             }
         </div>
     }
@@ -175,27 +188,41 @@ pub fn ImportsPage<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a Imp
 #[component(css = ImportsPage)]
 fn Summary<'a>(t: ImportsMsg, batch: &'a ImportBatch) -> impl Render {
     let location = batch.default_storage_location_id.as_deref().unwrap_or(t.page_no_default_location());
-    let figures: [(&str, String, String); 6] = [
-        (t.page_total_rows(), batch.total_count.to_string(), t.page_csv_rows().to_owned()),
-        (t.page_accepted(), batch.accepted_count.to_string(), t.page_ready_to_commit().to_owned()),
-        (t.page_rejected(), batch.rejected_count.to_string(), t.page_needs_row_fixes().to_owned()),
-        (t.page_committed(), batch.committed_count.to_string(), t.page_items_created().to_owned()),
-        (t.page_source(), source(t, &batch.source_key).to_owned(), t.page_adapter_version(batch.adapter_version).to_string()),
-        (t.page_mode(), mode(t, &batch.quantity_mode).to_owned(), location.to_owned()),
+    let figures = [
+        (t.page_total_rows(), batch.total_count),
+        (t.page_accepted(), batch.accepted_count),
+        (t.page_rejected(), batch.rejected_count),
+        (t.page_committed(), batch.committed_count),
     ];
     html! {
-        <section class={Section} aria-labelledby="import-summary-title">
-            <h2 id="import-summary-title" class={PartTitle}>{t.page_batch_summary()}</h2>
-            <p class={Muted}>{t.page_review_row_outcomes_before_creating()}</p>
+        <section class={Overview} aria-labelledby="import-summary-title">
+            <div class={BatchHead}>
+                <h2 id="import-summary-title" class={PartTitle}>{t.page_batch_summary()}</h2>
+                <span class={Small}>{&batch.batch_id}</span>
+            </div>
             <dl class={Figures}>
-                for (label, value, detail) in &figures {
+                for (label, value) in figures {
                     <div class={Figure}>
-                        <dt class={Label}>{*label}</dt>
+                        <dt class={Label}>{label}</dt>
                         <dd class={Value}>{value}</dd>
-                        <dd class={Muted}>{detail}</dd>
                     </div>
                 }
             </dl>
+            <dl class={Provenance}>
+                <div>
+                    <dt>{t.page_source()}</dt>
+                    <dd>{source(t, &batch.source_key)} " · " {t.page_adapter_version(batch.adapter_version)}</dd>
+                </div>
+                <div>
+                    <dt>{t.page_mode()}</dt>
+                    <dd>{mode(t, &batch.quantity_mode)}</dd>
+                </div>
+                <div>
+                    <dt>{t.page_default_storage_location()}</dt>
+                    <dd>{location}</dd>
+                </div>
+            </dl>
+            <p class={Muted}>{t.page_review_row_outcomes_before_creating()}</p>
         </section>
     }
 }
@@ -268,7 +295,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                         {t.page_validate_import()}
                     </button>
                     if let Some(latest) = screen.latest() {
-                        <a class={(Button, Ghost)} href={batch_href(latest, 0)}>{t.page_latest_batch()}</a>
+                        <a class={(Button, Ghost)} href={batch_href(latest, 0)} data-reload>{t.page_latest_batch()}</a>
                     }
                     <a class={(Button, Ghost)} href={url::ImportTemplate} download>{t.page_download_native_template()}</a>
                     <a class={(Button, Ghost)} href={url::ImportExport} download>{t.page_export_current_inventory()}</a>
@@ -292,8 +319,10 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
         <section class={Section} aria-labelledby="import-review-title">
             <h2 id="import-review-title" class={PartTitle}>{t.page_review_batch()}</h2>
             if let Some(first) = open.first() {
-                <div class={Notice} data-tone="warning">
-                    <p class={Strong}>{t.page_rows_need_you(open.len())}</p>
+                <div class={(Notice, Attention)} data-tone="warning">
+                    <p class={Strong}>
+                        if open.len() == 1 { {p.imports_row_needs_you()} } else { {t.page_rows_need_you(open.len())} }
+                    </p>
                     <p class={Muted}>{t.page_resolve_rows_in_place()}</p>
                     <p>
                         <a class={Button} href={resolve_href(&batch.batch_id, screen.offset, Some(&first.row_id))}>
@@ -303,11 +332,18 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
                 </div>
             }
             if let Some(count) = ready {
-                <form class={(Card, Commit)} method="post" action={url::ImportCommit { batch: &batch.batch_id }}>
-                    {SubmitKey::field(CommitFields::FIELDS.attempt)}
-                    <p class={Strong}>{t.page_accepted_rows_ready(count)}</p>
-                    <button type="submit" class={Button} disabled={screen.writes_wait()}>{t.page_commit_accepted_rows()}</button>
-                </form>
+                <details class={(Fold, Commit)}>
+                    <summary>
+                        if count == 1 { {p.imports_accepted_row_ready()} } else { {t.page_accepted_rows_ready(count)} }
+                    </summary>
+                    <form method="post" action={url::ImportCommit { batch: &batch.batch_id }}>
+                        {SubmitKey::field(CommitFields::FIELDS.attempt)}
+                        <button type="submit" class={Button} disabled={screen.writes_wait()}>
+                            {t.page_commit_accepted_rows()}
+                        </button>
+                        <span class={Muted}>{&batch.batch_id} " · " {mode(t, &batch.quantity_mode)}</span>
+                    </form>
+                </details>
             }
             if detail.rows.is_empty() {
                 <div class={Empty}>
@@ -354,9 +390,8 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
     }
 }
 
-/// A row: a table row from 64rem, a card on a phone, each cell labelled there.
-#[component(css = ImportsPage)]
-fn Row<'a>(t: ImportsMsg, row: &'a ImportRow, batch: &'a str, offset: u64, resolve: bool) -> impl Render {
+/// Keep the exact source identity and quantity with the row while the seller chooses a match.
+fn source_row(t: ImportsMsg, row: &ImportRow) -> (&str, String, String) {
     let reference = row.external_reference.as_ref();
     let name = reference.and_then(|r| r.display_name.as_deref().or(Some(r.external_key.as_str()))).unwrap_or(t.page_native_row());
     let detail = match reference {
@@ -373,13 +408,19 @@ fn Row<'a>(t: ImportsMsg, row: &'a ImportRow, batch: &'a str, offset: u64, resol
         .or(row.quantity_delta)
         .or(row.total_quantity)
         .map_or_else(|| t.page_not_set().to_owned(), |q| q.to_string());
+    (name, detail, quantity)
+}
+
+#[component(css = ImportsPage)]
+fn Row<'a>(t: ImportsMsg, row: &'a ImportRow, batch: &'a str, offset: u64, resolve: bool) -> impl Render {
+    let (name, detail, quantity) = source_row(t, row);
     let cap = match row.listing_quantity_cap {
         Some(cap) => t.page_cap_quantity(cap).to_string(),
         None => t.page_no_draft().to_owned(),
     };
     let listing = row.committed_inventory_item_id.as_deref().filter(|_| row.committed_listing_id.is_none());
     html! {
-        <tr class={Line}>
+        <tr class={Line} data-review={resolve.then_some("")}>
             <td data-label={t.page_row()}>{row.row_number}</td>
             <td data-label={t.page_status()}>
                 <span class={Badge} data-tone={tone(&row.status)}>{&row.status}</span>
@@ -395,7 +436,7 @@ fn Row<'a>(t: ImportsMsg, row: &'a ImportRow, batch: &'a str, offset: u64, resol
             </td>
             <td data-label={t.page_quantity()} class={End}>
                 <span>{quantity}</span>
-                <span class={Small}>{&row.quantity_mode}</span>
+                <span class={Small}>{mode(t, &row.quantity_mode)}</span>
             </td>
             <td data-label={t.page_listing_draft()}>
                 <span>{money(t, row.listing_price_amount.as_deref(), row.listing_price_currency_code.as_deref())}</span>
@@ -444,7 +485,7 @@ fn Recent<'a>(t: ImportsMsg, batches: &'a [ImportBatch]) -> impl Render {
                     <p class={Muted}>{t.page_upload_csv_to_start()}</p>
                 </div>
             } else {
-                <table class={Table}>
+                <table class={(Table, History)}>
                     <thead>
                         <tr>
                             <th scope="col">{t.page_batch()}</th>
@@ -472,7 +513,8 @@ fn Recent<'a>(t: ImportsMsg, batches: &'a [ImportBatch]) -> impl Render {
                                 <td data-label={t.page_accepted()} class={End}>{batch.accepted_count}</td>
                                 <td data-label={t.page_rejected()} class={End}>{batch.rejected_count}</td>
                                 <td data-label={t.page_actions()}>
-                                    <a class={(Button, Secondary, Small)} href={batch_href(&batch.batch_id, 0)}>
+                                    // A batch starts a new review at its summary, not at the upload page's scroll offset.
+                                    <a class={(Button, Secondary, Small)} href={batch_href(&batch.batch_id, 0)} data-reload>
                                         {t.page_open()}
                                     </a>
                                 </td>
@@ -507,6 +549,7 @@ fn FixDialog<'a>(
 ) -> impl Render {
     let f = FixFields::FIELDS;
     let row = &fixing.row;
+    let (name, reference, quantity) = source_row(t, row);
     let close = resolve_href(batch, screen.offset, None);
     let here = resolve_href(batch, screen.offset, Some(&row.row_id));
     let (back, said) = refs();
@@ -517,7 +560,7 @@ fn FixDialog<'a>(
     html! {
         <dialog
             id={FixDialogId}
-            class={Dialog}
+            class={(Dialog, Motion {effect: Effect::Sheet})}
             aria-labelledby="import-fix-title"
             aria-describedby="import-fix-progress"
             open
@@ -541,6 +584,16 @@ fn FixDialog<'a>(
             if let Some(error) = &fixing.error {
                 <p class={ErrorText} role="alert">{error}</p>
             }
+            <dl class={Original}>
+                <div>
+                    <dt>{t.page_source()}</dt>
+                    <dd>{name}<span class={Small}>{&reference}</span></dd>
+                </div>
+                <div>
+                    <dt>{t.page_quantity()}</dt>
+                    <dd>{quantity}<span class={Small}>{mode(t, &row.quantity_mode)}</span></dd>
+                </div>
+            </dl>
             <div role="alert">
                 <p class={ErrorText} ref={said} hidden>{p.shell_not_sent()}</p>
             </div>

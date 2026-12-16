@@ -3,6 +3,7 @@
 //! page draws it empty, and the preview's answer replaces it (`bulk_cart`); without JavaScript the
 //! search page is drawn with it open.
 use corten::prelude::*;
+use platform::ui::motion::{Effect, Motion};
 
 use crate::{
     app::url,
@@ -56,7 +57,7 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
             None => <dialog id={BulkCartId} class={Dialog}></dialog>,
             Some(sheet) => {
                 <dialog
-                    class={Dialog}
+                    class={(Dialog, Motion { effect: Effect::Sheet })}
                     id={BulkCartId}
                     aria-labelledby={TITLE}
                     open

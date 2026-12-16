@@ -13,7 +13,14 @@ use corten::{
     prelude::*,
     view::Id,
 };
-use platform::surface::{Elevation, Surface};
+use platform::{
+    glyphs,
+    surface::{Elevation, Surface},
+    ui::{
+        icon::Icon,
+        motion::{Effect, Motion},
+    },
+};
 
 use super::{
     WriteForm,
@@ -156,9 +163,12 @@ pub fn InventoryItemPage<'a>(
     let title = item.item_title.as_deref().unwrap_or(&item.catalog_catalog_item_id);
     let sale = drafts.sale();
     html! {
-        <header class={Header}>
+        <header class={(Header, Motion {effect: Effect::Controls})}>
             <div class={Heading}>
-                <p class={Eyebrow}>{t.item_seller()}</p>
+                <p class={Eyebrow}>
+                    <Icon glyph={glyphs::STORE} />
+                    {t.item_seller()}
+                </p>
                 <h1 class={Title}>{title}</h1>
                 <p class={Muted}>{item.item_subtitle.as_deref().unwrap_or(t.item_inventory_item_detail())}</p>
                 if let Some(code) = &item.language_code {
@@ -179,43 +189,73 @@ pub fn InventoryItemPage<'a>(
         if let Some(outcome) = &screen.outcome {
             <SaleOutcome t={t} outcome={outcome} verified={screen.verified} />
         }
-        <div class={Layout}>
+        <div class={(Layout, Motion {effect: Effect::Controls})}>
+            <section class={(Section, Position)} aria-labelledby="item-summary-title">
+                <h2 id="item-summary-title" class={PartTitle}>{t.item_inventory_item_summary()}</h2>
+                <dl class={(Panel, Facts, Surface { elevation: Elevation::Elevated })} data-elevation-role="entity">
+                    <div>
+                        <dt>{t.item_catalog_item()}</dt>
+                        <dd>{&item.catalog_catalog_item_id}</dd>
+                    </div>
+                    if item.product_summary.is_some() {
+                        <div>
+                            <dt>{t.item_product()}</dt>
+                            <dd class={Chips}>
+                                for option in options(item.product_summary.as_deref()) {
+                                    <span class={Chip}>{option}</span>
+                                }
+                            </dd>
+                        </div>
+                    }
+                    <div>
+                        <dt>{t.item_location()}</dt>
+                        <dd>{format!("{} ({})", item.storage_location_name, screen.item.ship_from_code)}</dd>
+                    </div>
+                    <StockPosition t={t} screen={screen} />
+                </dl>
+            </section>
+            if screen.can_manage {
+                <div class={Aside}>
+                    <details id={ItemSaleId} class={Tool} open={drafts.sale.is_some()}>
+                        <summary>
+                            <Icon glyph={glyphs::DOLLAR} />
+                            {t.sale_title()}
+                            <Icon glyph={glyphs::CHEVRON_DOWN} />
+                        </summary>
+                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
+                            <SaleForm
+                                t={t}
+                                p={p}
+                                action={url::StockSale { id }}
+                                draft={sale}
+                                can_honor={screen.can_honor}
+                                autofocus={false}
+                            />
+                        </div>
+                    </details>
+                    <details class={Tool} open={drafts.adjust.is_some()}>
+                        <summary>
+                            <Icon glyph={glyphs::PLUS} />
+                            {t.item_adjust_quantity()}
+                            <Icon glyph={glyphs::CHEVRON_DOWN} />
+                        </summary>
+                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
+                            <AdjustForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+                        </div>
+                    </details>
+                    <details class={Tool} open={drafts.hold.is_some()}>
+                        <summary>
+                            <Icon glyph={glyphs::SHIELD} />
+                            {t.item_create_hold()}
+                            <Icon glyph={glyphs::CHEVRON_DOWN} />
+                        </summary>
+                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
+                            <HoldForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+                        </div>
+                    </details>
+                </div>
+            }
             <div class={Main}>
-                <section class={Section} aria-labelledby="item-summary-title">
-                    <h2 id="item-summary-title" class={PartTitle}>{t.item_inventory_item_summary()}</h2>
-                    <dl class={(Panel, Facts, Surface { elevation: Elevation::Elevated })} data-elevation-role="entity">
-                        <div>
-                            <dt>{t.item_catalog_item()}</dt>
-                            <dd>{&item.catalog_catalog_item_id}</dd>
-                        </div>
-                        if item.product_summary.is_some() {
-                            <div>
-                                <dt>{t.item_product()}</dt>
-                                <dd class={Chips}>
-                                    for option in options(item.product_summary.as_deref()) {
-                                        <span class={Chip}>{option}</span>
-                                    }
-                                </dd>
-                            </div>
-                        }
-                        <div>
-                            <dt>{t.item_location()}</dt>
-                            <dd>{format!("{} ({})", item.storage_location_name, screen.item.ship_from_code)}</dd>
-                        </div>
-                        <div>
-                            <dt>{t.item_total_quantity()}</dt>
-                            <dd class={Number}>{item.total_quantity}</dd>
-                        </div>
-                        <div>
-                            <dt>{t.item_held_quantity()}</dt>
-                            <dd class={Number}>{item.held_quantity}</dd>
-                        </div>
-                        <div>
-                            <dt>{t.item_available_quantity()}</dt>
-                            <dd class={Number}>{item.available_quantity}</dd>
-                        </div>
-                    </dl>
-                </section>
                 <section class={Section} aria-labelledby="item-holds-title">
                     <h2 id="item-holds-title" class={PartTitle}>{t.item_hold_history()}</h2>
                     if screen.item.holds.is_empty() {
@@ -232,35 +272,26 @@ pub fn InventoryItemPage<'a>(
                 </section>
                 <Ledger t={t} screen={screen} />
             </div>
-            if screen.can_manage {
-                <div class={Aside}>
-                    <section id={ItemSaleId} class={Section} aria-labelledby="item-sale-title">
-                        <h2 id="item-sale-title" class={PartTitle}>{t.sale_title()}</h2>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <SaleForm
-                                t={t}
-                                p={p}
-                                action={url::StockSale { id }}
-                                draft={sale}
-                                can_honor={screen.can_honor}
-                                autofocus={false}
-                            />
-                        </div>
-                    </section>
-                    <section class={Section} aria-labelledby="item-adjust-title">
-                        <h2 id="item-adjust-title" class={PartTitle}>{t.item_adjust_quantity()}</h2>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <AdjustForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
-                        </div>
-                    </section>
-                    <section class={Section} aria-labelledby="item-hold-title">
-                        <h2 id="item-hold-title" class={PartTitle}>{t.item_create_hold()}</h2>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <HoldForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
-                        </div>
-                    </section>
-                </div>
-            }
+        </div>
+    }
+}
+
+/// All three quantities are the inventory projection's, never inferred from visible holds.
+#[component(css = InventoryItemPage)]
+fn StockPosition<'a>(t: InventoryMsg, screen: &'a ItemScreen) -> impl Render {
+    let item = &screen.item.item;
+    html! {
+        <div class={Quantity}>
+            <dt>{t.item_total_quantity()}</dt>
+            <dd class={Number}>{item.total_quantity}</dd>
+        </div>
+        <div class={Quantity}>
+            <dt>{t.item_held_quantity()}</dt>
+            <dd class={Number}>{item.held_quantity}</dd>
+        </div>
+        <div class={Quantity}>
+            <dt>{t.item_available_quantity()}</dt>
+            <dd class={Number}>{item.available_quantity}</dd>
         </div>
     }
 }
@@ -399,7 +430,11 @@ fn HoldCard<'a>(
     let order = source_order(hold.source_ref.as_ref());
     let left = if active { hold.expires_at.as_deref().and_then(|at| countdown(t, at)) } else { None };
     html! {
-        <li class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
+        <li
+            data-active={active.then_some("")}
+            class={(Panel, Surface { elevation: Elevation::Tinted })}
+            data-elevation-role="furniture"
+        >
             <p class={Strong}>{format!("{} ({})", hold.reason, hold.quantity)}</p>
             <p class={Row}>
                 <span class={Badge} data-tone={if hold.purpose == "manual" { "neutral" } else { "info" }}>

@@ -15,6 +15,9 @@
   min-width: 0;
 }
 .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   color: var(--color-primary);
   font-size: 0.75rem;
@@ -23,6 +26,7 @@
   text-transform: uppercase;
 }
 .title {
+  letter-spacing: -0.04em;
   margin: 0;
   font: 600 1.875rem/1.2 var(--font-display);
   overflow-wrap: anywhere;
@@ -50,9 +54,105 @@
 }
 .big {
   margin: 0;
-  font-size: 1.5rem;
-  font-weight: 600;
+  font: 600 clamp(1.5rem, 3vw, 2rem)/1.1 var(--font-display);
+  letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
+}
+.eyebrow svg,
+.controls summary svg {
+  flex: none;
+  width: 1rem;
+  color: var(--color-primary);
+}
+.controls {
+  margin-bottom: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.controls > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  min-height: var(--control-height);
+  font: 600 0.9375rem/1.4 var(--font-display);
+  cursor: pointer;
+  list-style: none;
+}
+.controls > summary::-webkit-details-marker {
+  display: none;
+}
+.controls summary svg:last-child {
+  margin-left: auto;
+}
+.controls[open] summary svg:last-child {
+  rotate: 180deg;
+}
+.controls .tinted {
+  margin: var(--space-2);
+  margin-top: 0;
+}
+.controls summary span:first-of-type {
+  flex: 1 1 13rem;
+}
+.controls summary .badge {
+  margin-left: var(--space-2);
+}
+.panel:has(.status-rail) {
+  background:
+    radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 65%),
+    var(--color-surface-elevated);
+  box-shadow: var(--shadow-sm);
+}
+.status-rail > div {
+  position: relative;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+.status-rail a {
+  display: flex;
+  min-height: 2.75rem;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: 600;
+  color: var(--color-text);
+  text-decoration: none;
+}
+.status-rail a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.status-rail svg {
+  width: 1rem;
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+.status-rail > div:is(:hover, :focus-within, :has([aria-current])) {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
+}
+.status-rail .hint {
+  font-size: 0.8125rem;
+}
+.status-rail a[aria-current] {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .controls summary svg:last-child {
+    transition: rotate var(--motion-base) var(--motion-ease);
+  }
+  .status-rail > div {
+    transition: background-color var(--motion-base) var(--motion-ease);
+  }
 }
 .section {
   display: grid;
@@ -205,6 +305,7 @@
 }
 .field input,
 .field select {
+  min-width: 0;
   width: 100%;
   min-height: var(--control-height);
 }
@@ -262,6 +363,7 @@
 }
 .listing:has(.pick :checked) {
   border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
 }
 /* The box's label is its 44 px target. */
 .pick {
@@ -313,7 +415,7 @@
 }
 .bar {
   position: sticky;
-  bottom: 0;
+  bottom: calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
   z-index: 1;
   display: grid;
   gap: var(--space-2);
@@ -329,6 +431,40 @@
 /* With the script, the bar shows once a listing is checked; without it, it is always there. */
 .bulk[data-picked="0"] .bar {
   display: none;
+}
+.bulk:has(:focus-visible:not(.bar *)) .bar {
+  position: static;
+}
+@media (width < 48rem) {
+  .bar {
+    padding: var(--space-3);
+  }
+  .bar .row {
+    gap: var(--space-1);
+  }
+  .bar .button {
+    padding-inline: var(--space-2);
+    flex: 1 1 7rem;
+    font-size: 0.8125rem;
+  }
+  .status-rail > div {
+    padding: var(--space-2);
+  }
+  .status-rail a {
+    font-size: 0.8125rem;
+  }
+  .panel:has(.status-rail) {
+    padding: var(--space-3);
+  }
+  .header .actions .button {
+    flex: 1 1 auto;
+    font-size: 0.875rem;
+  }
+}
+@media (height < 35rem) {
+  .bar {
+    position: static;
+  }
 }
 .pages {
   justify-content: space-between;
@@ -392,6 +528,20 @@
   }
 }
 @media (min-width: 64rem) {
+  .search-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+  .search-form .grid {
+    grid-template-columns: minmax(0, 1.5fr) minmax(10rem, 1fr);
+  }
+  .listing {
+    align-items: center;
+  }
+  .lines {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.5fr) minmax(0, 1fr);
+    align-items: start;
+  }
   .listing {
     grid-template-columns: auto minmax(0, 2fr) minmax(0, 3fr) auto;
     contain-intrinsic-size: auto 11rem;
@@ -401,6 +551,6 @@
     grid-column: auto;
   }
   .lines > div {
-    grid-template-columns: 5rem minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
 }

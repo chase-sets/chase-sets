@@ -13,6 +13,8 @@ use corten::{Local, NavLink, NavLinks, NavTo, prelude::*};
 use platform::{
     brand_mark::BrandMark,
     glyphs,
+    ui::appearance::{AppearanceMsg, AppearanceSheet, AppearanceSheetId},
+    ui::motion::{Effect, Motion},
     ui::{icon::Icon as KitIcon, input::Input},
 };
 
@@ -70,6 +72,8 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
     // The cart last, as `TopNav` orders its utility entries.
     ends.sort_by_key(|(item, _)| item.key == "cart");
     let menu = auth::account_menu(viewer);
+    let member = viewer.filter(|v| !v.guest());
+    let appearance: AppearanceMsg = req.t();
     let t: SearchMsg = req.t();
     html! {
         // The top bar's sections and its utility entries are one nav, as marketplace marks them.
@@ -116,7 +120,7 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                             <button type="submit" class={Item}>{p.shell_exit_guest_checkout()}</button>
                         </form>
                     }
-                    if !menu.is_empty() {
+                    if member.is_some() || !menu.is_empty() {
                         <details class={Account}>
                             <summary class={Item} aria-label={p.shell_account_menu()}>
                                 <Glyph name={Some("user")} />
@@ -132,6 +136,18 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                                             </a>
                                         </li>
                                     }
+                                }
+                                if member.is_some() {
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class={(Item, Plain)}
+                                            command="show-modal"
+                                            commandfor={AppearanceSheetId}
+                                        >
+                                            {appearance.title()}
+                                        </button>
+                                    </li>
                                 }
                                 <li>
                                     <form method="post" action={url::sign_out::SignOut}>
@@ -156,6 +172,16 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                 </div>
             </div>
         </nav>
+        if let Some(account) = member {
+            <AppearanceSheet
+                t={appearance}
+                req={req}
+                action={url::appearance::Appearance}
+                home={url::home::Home::default()}
+                owner={&account.actor.user_id}
+                current={account.presentation}
+            />
+        }
     }
 }
 
@@ -204,7 +230,7 @@ fn HeaderSearch(t: SearchMsg) -> impl Render {
                     </button>
                 </form>
             </div>
-            <ul class={Choices} id={HeaderSearchListId} role="listbox" aria-label={t.header_label()} hidden></ul>
+            <Suggestions t={t} list={HeaderSearchListId} />
         </div>
     }
 }
@@ -212,6 +238,22 @@ fn HeaderSearch(t: SearchMsg) -> impl Render {
 /// The header search's list of choices.
 #[derive(Id)]
 pub struct HeaderSearchListId;
+
+#[derive(Id)]
+pub(super) struct CatalogSearchListId;
+
+#[component(css = MarketNav)]
+pub(super) fn Suggestions<I: Id>(t: SearchMsg, list: I) -> impl Render {
+    html! {
+        <ul
+            class={(Choices, Motion { effect: Effect::Pop })}
+            id={list}
+            role="listbox"
+            aria-label={t.header_label()}
+            hidden
+        ></ul>
+    }
+}
 
 /// The phone's bottom bar of marketplace-web's shell (`BottomNav`), after `<main>`: below 48rem,
 /// up to five entries, its groups opening upward. From 48rem the top bar has every entry.
@@ -221,7 +263,7 @@ pub fn MarketPhoneNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) ->
     html! {
         let bottom_marks = marks(req, &bottom);
         let phone: HashMap<&str, NavLink<'_>> = bottom_marks.links().map(|(link, key)| (*key, link)).collect();
-        <nav class={Phone} aria-label={p.shell_navigation()}>
+        <nav class={(Phone, Motion { effect: Effect::Controls })} aria-label={p.shell_navigation()}>
             <ul class={Slots}>
                 for (item, children) in &bottom {
                     <li class={Slot} data-hide-empty={hides(viewer, item)}>
@@ -239,7 +281,7 @@ pub fn MarketPhoneNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) ->
                                     <span class={Mark}><Glyph name={item.icon.as_deref()} /></span>
                                     <span class={Label}>{&item.label}</span>
                                 </summary>
-                                <ul class={(Menu, Up)}>
+                                <ul class={(Menu, Up, Motion { effect: Effect::Pop })}>
                                     for child in children {
                                         <li>
                                             <Entry class={Item} link={phone.get(child.key.as_str())} item={child}>
