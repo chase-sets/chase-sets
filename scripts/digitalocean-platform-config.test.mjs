@@ -5015,12 +5015,15 @@ describe("DigitalOcean platform configuration", () => {
     );
   });
 
-  it("splits the full-scope unit tests into two fail-closed duration shards", () => {
+  it("runs a single workspace on one unit shard and keeps two shards for multiple workspaces or a full sweep", () => {
     const job = parse(platformPrWorkflow).jobs["unit-tests"];
-    expect(job.name).toBe("Unit Tests (${{ matrix.shard }}/2)");
+    expect(job.name).toBe("Unit Tests (${{ matrix.shard }})");
     expect(job.strategy).toEqual({
       "fail-fast": false,
-      matrix: { shard: [1, 2] },
+      matrix: {
+        shard:
+          "${{ fromJSON(needs['change-scope'].outputs.affected_workspaces != '' && !contains(needs['change-scope'].outputs.affected_workspaces, ',') && '[\"1/1\"]' || '[\"1/2\",\"2/2\"]') }}",
+      },
     });
     expect(job["timeout-minutes"]).toBe(20);
     expect(job.if).toBe(
@@ -5028,10 +5031,10 @@ describe("DigitalOcean platform configuration", () => {
     );
     const execution = job.steps.find((step) => step.name === "Run non-DB tests");
     expect(execution.run).toContain(
-      "node ./scripts/run-workspaces.mjs test --exclude-test-profile=db --concurrency=4 --workspace-list=\"${{ needs['change-scope'].outputs.affected_workspaces }}\" --shard=${{ matrix.shard }}/2",
+      "node ./scripts/run-workspaces.mjs test --exclude-test-profile=db --concurrency=4 --workspace-list=\"${{ needs['change-scope'].outputs.affected_workspaces }}\" --shard=${{ matrix.shard }}",
     );
     expect(execution.run).toContain(
-      "node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --exclusive-workspace-list=@chase-sets/catalog --workspace-list=\"${{ needs['change-scope'].outputs.affected_workspaces }}\" --shard=${{ matrix.shard }}/2",
+      "node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --exclusive-workspace-list=@chase-sets/catalog --workspace-list=\"${{ needs['change-scope'].outputs.affected_workspaces }}\" --shard=${{ matrix.shard }}",
     );
     expect(execution.run).toContain("--concurrency=4");
 
