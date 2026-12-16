@@ -20,9 +20,9 @@ export const MARKETPLACE_LISTING_PHOTO_EVENT_TYPES = [
 ] as const;
 
 /**
- * Its own side-effect-only projection, apart from `discovery-market-projection`: waiting for
- * Marketplace to apply a photo change holds only this subscription, never the market projection's
- * price, withdrawal and availability changes.
+ * Its own projection, apart from `discovery-market-projection`: waiting for Marketplace to apply a
+ * photo change holds only this subscription, never the market projection's price, withdrawal and
+ * availability changes. It owns only its decision ledger and writes no buyer-facing rows.
  */
 export const DISCOVERY_LISTING_PHOTO_PROJECTION = "discovery-listing-photo-projection";
 
@@ -49,9 +49,10 @@ export const marketplaceListingPhotosCheckpointKey = createCheckpointKey({
  * within a second or two, the API's read-after-write freshness wait gives up after 2.5 seconds,
  * and a subscription waiting on Marketplace retries on its next worker pass, at most 30 seconds
  * apart when polling and 60 seconds when backed off after a wake, so the window allows several
- * retries. It is also the cap on waiting for Marketplace. A replay, a rebuild, a recovery, a
- * blocked-stream retry or this subscription's first pass over history therefore records nothing
- * for an old fact, and never moves the realtime outbox's pruning cursor past live readers.
+ * retries. It is also the cap on waiting for Marketplace, checked again once the wait returns. A
+ * replay, a rebuild, a recovery, a blocked-stream retry or this subscription's first pass over
+ * history therefore records nothing for an old fact, and never moves the realtime outbox's pruning
+ * cursor past live readers. Inside the window, the decision ledger stops a replay.
  */
 export const LISTING_PHOTO_NOTIFICATION_WINDOW_MS = 5 * 60_000;
 
@@ -117,36 +118,76 @@ function createDiscoveryListingPhotosPatch(
   };
 }
 
+type DecisionRow = Readonly<{ event_id: string }>;
+
+const LISTING_PHOTO_DECISIONS_TABLE = "discovery_listing_photo_notification_decisions";
+
+async function hasDecided(db: PgQueryable, eventId: string): Promise<boolean> {
+  const result = await db.query<DecisionRow>(
+    `SELECT event_id FROM ${LISTING_PHOTO_DECISIONS_TABLE} WHERE event_id = $1`,
+    [eventId],
+  );
+  return result.rows.length > 0;
+}
+
+/** Claims the fact's one decision; false when a decision is already recorded. */
+async function recordDecision(
+  db: PgQueryable,
+  event: Readonly<{ id: unknown; globalPosition: unknown; timing: Readonly<{ recordedAt: string }> }>,
+  listingId: string,
+  notified: boolean,
+): Promise<boolean> {
+  const result = await db.query<DecisionRow>(
+    `INSERT INTO ${LISTING_PHOTO_DECISIONS_TABLE} (event_id, listing_id, source_global_position, notified, recorded_at)
+     VALUES ($1, $2, $3::bigint, $4, $5)
+     ON CONFLICT (event_id) DO NOTHING
+     RETURNING event_id`,
+    [String(event.id), listingId, String(event.globalPosition), notified, event.timing.recordedAt],
+  );
+  return result.rows.length > 0;
+}
+
 /**
- * Invalidation-only handlers for photo changes. A fact older than
- * `LISTING_PHOTO_NOTIFICATION_WINDOW_MS` is dropped first. Otherwise, for a Listing buyers can
- * open, the handler waits until Marketplace has applied the same fact, so a buyer who reads the
- * Listing on the notification sees the new photos, then records a patch on the Listing's
- * `listing:` topic and, when the item page shows it, its `item:` topic. Nothing is written to
- * Discovery's rows.
+ * Invalidation-only handlers for photo changes, in this order:
  *
- * The patch key `listing-photos:<listing>` is this projection's own; a replay inside the window
- * rewrites the same outbox row rather than adding one.
+ * 1. A fact older than `LISTING_PHOTO_NOTIFICATION_WINDOW_MS` is dropped.
+ * 2. A fact this projection has already decided is a replay (a rebuild, a recovery or a retry of
+ *    an applied fact) and is dropped. Decisions live in a table a reset never truncates.
+ * 3. The handler waits until Marketplace has applied the same fact, whether or not buyers can see
+ *    the Listing yet. A Listing published after this point is published with the photos already
+ *    applied, so its own notification shows them.
+ * 4. The age is checked again, since the wait itself can outlast the window.
+ * 5. Only then is the Listing's visibility read: a Listing a buyer can open gets a patch on its
+ *    `listing:` topic and, when the item page shows it, its `item:` topic. A hidden Listing
+ *    gets none. Either way the decision is recorded with the patch, in the same transaction.
+ *
+ * The patch key `listing-photos:<listing>` is this projection's own.
  */
 export function buildDiscoveryListingPhotoProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   const invalidate: ProjectorHandlerMap[string] = async (event, context) => {
-    if (!isWithinNotificationWindow(event.timing.recordedAt)) return;
+    const recordedAt = event.timing.recordedAt;
+    if (!isWithinNotificationWindow(recordedAt)) return;
 
     const projectionDb = resolveProjectionDb(context, db);
-    const listingId = extractIdFromStreamId(event.streamId, MARKETPLACE_LISTING_STREAM_PREFIX);
-    const target = await loadPublicListingPhotosTarget(projectionDb, listingId);
-    if (!target) return;
+    if (await hasDecided(projectionDb, String(event.id))) return;
 
     const hasSourceProjectionApplied = context?.hasSourceProjectionApplied;
     if (!hasSourceProjectionApplied) {
       throw new Error(`${event.type} needs its subscription's source projection check to wait for Marketplace.`);
     }
-    if (!(await hasSourceProjectionApplied(marketplaceListingPhotosCheckpointKey))) {
+    const applied = await hasSourceProjectionApplied(marketplaceListingPhotosCheckpointKey);
+    if (!isWithinNotificationWindow(recordedAt)) return;
+    if (!applied) {
       throw createProjectionDependencyWaitError(
         `${MARKETPLACE_LISTING_PROJECTION} has not applied ${event.type} ${event.id} yet.`,
         String(event.id),
       );
     }
+
+    const listingId = extractIdFromStreamId(event.streamId, MARKETPLACE_LISTING_STREAM_PREFIX);
+    const target = await loadPublicListingPhotosTarget(projectionDb, listingId);
+    if (!isWithinNotificationWindow(recordedAt)) return;
+    if (!(await recordDecision(projectionDb, event, listingId, target !== null)) || !target) return;
 
     const topics = [
       discoveryRealtimeTopics.listing(target.listing_id),
@@ -157,7 +198,7 @@ export function buildDiscoveryListingPhotoProjectionHandlers(db: PgQueryable): P
       projectionName: DISCOVERY_LISTING_PHOTO_PROJECTION,
       patchKey: `listing-photos:${target.listing_id}`,
       topics,
-      recordedAt: event.timing.recordedAt,
+      recordedAt,
       patch: createDiscoveryListingPhotosPatch(topics, target),
     });
   };

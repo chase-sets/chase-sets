@@ -115,6 +115,13 @@ describeDb("Discovery listing photo invalidation on Postgres", () => {
     return result.rows;
   }
 
+  async function decisions() {
+    const result = await pool.query<{ event_id: string; listing_id: string; notified: boolean }>(
+      `SELECT event_id, listing_id, notified FROM discovery_listing_photo_notification_decisions ORDER BY event_id`,
+    );
+    return result.rows;
+  }
+
   async function discoveryRows() {
     const result = await pool.query<{ listing_id: string; updated_at: string; listing_stream_version: number }>(
       `SELECT listing_id, updated_at::text, listing_stream_version FROM discovery_market_listings ORDER BY listing_id`,
@@ -156,6 +163,56 @@ describeDb("Discovery listing photo invalidation on Postgres", () => {
     expect(await outboxRows()).toHaveLength(2);
     expect((await read(["listing:lst_live"], first.cursor)).patches).toHaveLength(1);
     expect(await discoveryRows()).toEqual(rowsBefore);
+  });
+
+  it("inserts no row when a replay after publication meets a fact decided while the Listing was hidden", async () => {
+    const recordedAt = new Date().toISOString();
+    await photosChanged("lst_paused", "40", { recordedAt });
+    expect(await outboxRows()).toEqual([]);
+    expect(await decisions()).toEqual([
+      { event_id: "evt_marketplace.listing.photos-added_lst_paused_40", listing_id: "lst_paused", notified: false },
+    ]);
+
+    await pool.query(`UPDATE discovery_market_listings SET status = 'active' WHERE listing_id = 'lst_paused'`);
+    const hasSourceProjectionApplied = vi.fn(async () => true);
+    await photosChanged("lst_paused", "40", { recordedAt, hasSourceProjectionApplied });
+
+    expect(await outboxRows()).toEqual([]);
+    expect(hasSourceProjectionApplied).not.toHaveBeenCalled();
+  });
+
+  it("inserts nothing on a rebuild's replay of a fact it already notified", async () => {
+    const recordedAt = new Date().toISOString();
+    await photosChanged("lst_live", "40", { recordedAt });
+    const [before] = await outboxRows();
+
+    await photosChanged("lst_live", "40", { recordedAt });
+
+    expect(await outboxRows()).toEqual([before]);
+    expect(await decisions()).toEqual([
+      { event_id: "evt_marketplace.listing.photos-added_lst_live_40", listing_id: "lst_live", notified: true },
+    ]);
+  });
+
+  it("waits for Marketplace before deciding a hidden Listing, recording nothing meanwhile", async () => {
+    const waiting = photosChanged("lst_paused", "40", { hasSourceProjectionApplied: async () => false });
+
+    await expect(waiting).rejects.toSatisfy(isTransientProjectionError);
+    expect(await decisions()).toEqual([]);
+    expect(await outboxRows()).toEqual([]);
+  });
+
+  it("inserts no row when the window passes while Marketplace is being checked", async () => {
+    await photosChanged("lst_live", "40", {
+      recordedAt: new Date(Date.now() - LISTING_PHOTO_NOTIFICATION_WINDOW_MS + 100).toISOString(),
+      hasSourceProjectionApplied: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return true;
+      },
+    });
+
+    expect(await outboxRows()).toEqual([]);
+    expect(await decisions()).toEqual([]);
   });
 
   it("keeps a commercial listing patch and a photo patch recorded at the same source position", async () => {

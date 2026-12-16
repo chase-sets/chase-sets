@@ -589,8 +589,7 @@
     {
       "projectionName": "discovery-listing-photo-projection",
       "sourceContextNames": ["marketplace"],
-      "ownedTables": [],
-      "sideEffectOnly": true,
+      "ownedTables": ["discovery_listing_photo_notification_decisions"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
