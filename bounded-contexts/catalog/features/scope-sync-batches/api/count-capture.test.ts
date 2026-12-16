@@ -289,10 +289,10 @@ describe("targeted usage observation", () => {
     expect(run(f)).toMatchObject({ status: "stopped", sends: [{ phase: "bootstrap" }] });
   });
 
-  it("never forces a refresh: a warm adapter observation is persisted without a send", async () => {
+  it("never forces a refresh: a warm adapter observation, retained when it was read, is used without a send", async () => {
     const f = createCaptureLifecycleFixture({ retained: null });
     await f.usage.getUsageSnapshot();
-    f.counts.forget();
+    expect(f.counts.retainUsage).toHaveBeenCalledOnce();
     f.usage.fetch.mockClear();
     f.usage.getUsageSnapshot.mockClear();
     f.counts.retainUsage.mockClear();
@@ -300,11 +300,25 @@ describe("targeted usage observation", () => {
     await f.lifecycle.initialNotice(captureSession());
     await expect(f.lifecycle.usage(captureSession())).resolves.toMatchObject({ usage: { state: "skipped" } });
     expect(f.usage.getUsageSnapshot).toHaveBeenCalledOnce();
-    expect(f.counts.retainUsage).toHaveBeenCalledOnce();
+    // A cache hit is not new evidence, so it is not retained again.
+    expect(f.counts.retainUsage).not.toHaveBeenCalled();
     expect(f.usage.fetch).not.toHaveBeenCalled();
     expect(run(f)).toMatchObject({ status: "open", sends: [] });
     const retained = await f.store.activeRun(countCaptureSessionOwner(captureSession(), "staging"));
     expect(retained.periodLedger?.decision).toMatchObject({ plannedCredits: 10, unreflectedCredits: 0 });
+  });
+
+  it("stops rather than re-retaining a warm observation whose retention was lost", async () => {
+    const f = createCaptureLifecycleFixture({ retained: null });
+    await f.usage.getUsageSnapshot();
+    f.counts.forget();
+    f.usage.fetch.mockClear();
+    f.counts.retainUsage.mockClear();
+    await f.lifecycle.baseline(captureSession(), { scopeRecordId: captureScope, authority: captureAuthority() });
+    await f.lifecycle.initialNotice(captureSession());
+    await expect(f.lifecycle.usage(captureSession())).rejects.toThrow(CountCaptureStopped);
+    expect(f.counts.retainUsage).not.toHaveBeenCalled();
+    expect(f.usage.fetch).not.toHaveBeenCalled();
   });
 
   it.each([

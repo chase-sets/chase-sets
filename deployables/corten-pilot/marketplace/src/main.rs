@@ -13,6 +13,7 @@ mod agents;
 mod api;
 mod app;
 mod auth;
+mod batch_documents;
 mod bulk_cart;
 mod bulk_reprice;
 mod buying;
