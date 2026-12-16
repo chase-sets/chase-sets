@@ -17,6 +17,7 @@ import { candidateAssignmentSql } from "../../repricing-policies/read-model/sche
 import type { RepricingListingEconomics } from "../domain/evaluate";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
 import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
+import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
 
 /** A curve read that throws fails the round; an absent curve never does. */
 export class RepricingDemandCurveReadError extends Error {
@@ -391,9 +392,21 @@ async function readGoalInputs(
   }
   const readsBaskets = (listing: RepricingRoundListing) =>
     listing.rules.some((rule) => rule.directive.guardrails?.some(usesShippingThreshold));
+  const automatic = new Set<string>();
   const sellers = new Set(
     Array.from(rounds.values()).flatMap((round) =>
-      round.listings.filter(readsBaskets).map((listing) => listing.sellerAccountId),
+      round.listings.filter(readsBaskets).map((listing) => {
+        if (
+          listing.rules.some((rule) =>
+            rule.directive.guardrails?.some(
+              (guard) =>
+                guard.kind === "shipping-threshold-snap" && guard.enabled !== false && guard.costSource === "orders",
+            ),
+          )
+        )
+          automatic.add(listing.sellerAccountId);
+        return listing.sellerAccountId;
+      }),
     ),
   );
   // The Trades Tape describes native orders only. Never substitute that
@@ -405,6 +418,7 @@ async function readGoalInputs(
           [...sellers],
           input.capturedAt,
           input.policy.shippingBasketHistoryDays ?? REPRICING_ENGINE_LAUNCH_POLICY_VALUE.shippingBasketHistoryDays,
+          automatic,
         )
       : null;
   for (const round of rounds.values()) {
@@ -438,6 +452,7 @@ async function readShippingBaskets(
   sellers: readonly string[],
   capturedAt: string,
   historyDays: number,
+  automatic: ReadonlySet<string>,
 ) {
   const result = await db.query<{
     seller_account_id: string;
@@ -471,13 +486,28 @@ async function readShippingBaskets(
     [sellers, capturedAt, new Date(Date.parse(capturedAt) - historyDays * 86_400_000).toISOString()],
   );
   const bySeller = new Map<string, Map<string, ShippingBaskets>>();
+  const coverage = await readShippingEvidencePage(
+    db,
+    result.rows
+      .filter((row) => automatic.has(row.seller_account_id))
+      .map((row) => ({ seller: row.seller_account_id, currency: row.currency_code })),
+    historyDays,
+    capturedAt,
+  );
   for (const { seller_account_id: sellerAccountId, currency_code: currencyCode, samples } of result.rows) {
+    const matched = automatic.has(sellerAccountId) ? coverage(sellerAccountId, currencyCode) : undefined;
+    const observations = matched?.observations.map(({ subtotal, netCents }) => ({ subtotal, netCents }));
     const currencies = bySeller.get(sellerAccountId) ?? new Map<string, ShippingBaskets>();
     currencies.set(currencyCode, {
       sellerAccountId,
       currencyCode,
       samples,
-      version: sha256([sellerAccountId, currencyCode, samples]),
+      ...(matched ? { observations, observedSamples: matched.samples } : {}),
+      version: sha256(
+        observations
+          ? [sellerAccountId, currencyCode, samples, observations, matched?.samples]
+          : [sellerAccountId, currencyCode, samples],
+      ),
     });
     bySeller.set(sellerAccountId, currencies);
   }

@@ -8,6 +8,7 @@ import { listSelectedOptionApplicability } from "../../features/dimensions/read-
 import {
   resolveProduct,
   type ProductDefiningBlueprint,
+  type ProductResolutionInput,
   type SelectedOptionApplicability,
 } from "../runtime-support/versioning";
 
@@ -21,6 +22,20 @@ export type CatalogProductSelectionResolution = Readonly<{
   availability: "active" | "retired" | "missing" | "unavailable";
   product: CatalogProductSelection | null;
 }>;
+
+export type { SelectedOptionApplicability };
+
+export function resolveSelectedProduct(
+  input: Omit<ProductResolutionInput, "selectedOptions"> & Pick<CatalogProductSelection, "selectedOptions">,
+) {
+  return resolveProduct({
+    ...input,
+    selectedOptions: input.selectedOptions.map((entry) => ({
+      dimensionId: entry.dimensionId as DimensionId,
+      optionId: entry.optionId as OptionId,
+    })) satisfies readonly SelectedOptionEntry[],
+  });
+}
 
 export async function resolveCatalogProductSelection(
   db: PgQueryable,
@@ -55,14 +70,11 @@ export async function resolveCatalogProductSelection(
   if (!optionApplicability) return { availability: "unavailable", product: null };
 
   try {
-    const resolved = resolveProduct({
+    const resolved = resolveSelectedProduct({
       catalogItemId: selection.catalogItemId,
       blueprint,
       optionApplicability,
-      selectedOptions: selection.selectedOptions.map((entry) => ({
-        dimensionId: entry.dimensionId as DimensionId,
-        optionId: entry.optionId as OptionId,
-      })) satisfies readonly SelectedOptionEntry[],
+      selectedOptions: selection.selectedOptions,
     });
     return {
       availability: "active",

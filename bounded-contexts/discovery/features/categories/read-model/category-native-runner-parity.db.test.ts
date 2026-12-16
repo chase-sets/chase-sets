@@ -428,6 +428,44 @@ it.skipIf(!config?.host)(
               ownerId: owner,
             });
             expect(await generationOf()).toEqual(after);
+            // An operator's rebuild runs on the host too: its first step resets even
+            // this current group, and the recovery replays it into a new generation.
+            // The group is replay-only, so like the incumbent's rebuild it keeps the
+            // rows and replays into them: each item's assignments append once more
+            // (issue 12595); readers treat the list as a set.
+            const progress = { started: false };
+            expect(await recoverNatively(AbortSignal.timeout(60_000), "rebuild", progress)).toBe(true);
+            expect(progress.started).toBe(true);
+            expect(await data(native)).toEqual({
+              ...recovered,
+              items: recovered.items.map((row) => ({
+                ...row,
+                category_ids: [...(row.category_ids as string[]), ...(row.category_ids as string[])],
+              })),
+            });
+            await untouched(native);
+            expect(await checkpoint(native)).toMatchObject({ pos: stable!.pos, marker: stable!.pos, owner });
+            const rebuilt = await generationOf();
+            expect(rebuilt.state).toBe("active");
+            expect(BigInt(rebuilt.active_generation)).toBe(BigInt(after.active_generation) + 1n);
+            // A repeated rebuild request (a reclaimed operation) on a group already
+            // rebuilding continues that rebuild instead of resetting it again.
+            expect(
+              await dispatch.exclusive(() => dispatch.recoverStep(AbortSignal.timeout(30_000), "rebuild")),
+            ).toMatchObject({ kind: "recovery", step: "reset" });
+            const restarted = await generationOf();
+            expect(restarted).toMatchObject({ state: "rebuilding" });
+            const again = await dispatch.exclusive(() => dispatch.recoverStep(AbortSignal.timeout(30_000), "rebuild"));
+            expect(again).toMatchObject({ kind: "recovery" });
+            expect(["replayed", "completed"]).toContain((again as { step: string }).step);
+            expect(await recoverNatively(AbortSignal.timeout(60_000))).toBe(true);
+            expect(BigInt((await generationOf()).active_generation)).toBe(BigInt(after.active_generation) + 2n);
+            // A crash recovery replays into emptied tables, restoring the rows the
+            // incumbent holds for the comparisons below.
+            await crash();
+            expect(await recoverNatively(AbortSignal.timeout(60_000))).toBe(true);
+            expect(await data(native)).toEqual(recovered);
+            expect(BigInt((await generationOf()).active_generation)).toBe(BigInt(after.active_generation) + 3n);
             expect(hostCalls).toBe(hostRuns + 1);
             clock += IDLE_HOST_PASS_INTERVAL_MS;
             expect(await dispatch.pass()).toMatchObject({ kind: "applied", processed: 0 });
@@ -948,4 +986,194 @@ it.skipIf(!config || config.host)(
     }
   },
   120000,
+);
+
+it.skipIf(!config?.host)(
+  "retries a blocked category stream on the socket host as the incumbent's operator retry does",
+  async () => {
+    if (!config?.host) throw new Error("missing category host fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker, config.major);
+      const { source, native, inc, control, otherControl } = fixture;
+      const store = createPostgresEventStore({ pool: source });
+      const context = {
+        tenantId: "tnt_category_fixture",
+        audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
+      } as EventStoreContext;
+      for (const [db, lease] of [
+        [native, control],
+        [inc, otherControl],
+      ] as const)
+        await leased(lease, (ctx) => rebuildProjectionGroup(fixtureRunner(db, source).group, ctx));
+      async function append(streamId: string, eventType: string, payload: JsonObject = {}) {
+        const [fact] = await store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context,
+          events: [{ eventType: "catalog." + eventType, payload }],
+        });
+        return String(fact!.globalPosition);
+      }
+      for (const db of [native, inc]) {
+        await db.query(`CREATE TABLE fixture_mode(mode text); INSERT INTO fixture_mode VALUES ('off');
+                  CREATE FUNCTION fail_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+                  BEGIN IF NEW.catalog_item_id='fault' AND (SELECT mode FROM fixture_mode)='permanent' THEN
+                      RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='category mutation rejected'; END IF;
+                  RETURN NEW; END $$;
+                  CREATE TRIGGER fixture_failure BEFORE INSERT OR UPDATE ON discovery_category_catalog_items FOR EACH ROW EXECUTE FUNCTION fail_fixture()`);
+      }
+      await native.query("GRANT SELECT ON fixture_mode TO category_target_writer");
+      const mode = async (value: "off" | "permanent") => {
+        for (const db of [native, inc]) await db.query("UPDATE fixture_mode SET mode=$1", [value]);
+      };
+      // The operator-visible state both engines keep for blocked streams.
+      const blockedState = async (db: PgQueryable) => ({
+        streams: (
+          await db.query(
+            "SELECT stream_id,state,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,deferred_event_count FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+            [key],
+          )
+        ).rows,
+        poison: (
+          await db.query(
+            "SELECT event_id,stream_id,stream_version,global_position,state,failure_kind,retry_count,error_message,resolved_at IS NOT NULL AS resolved FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
+            [key],
+          )
+        ).rows,
+      });
+      const ts = () =>
+        leased(otherControl, (ctx) =>
+          fixtureRunner(inc, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+        );
+      async function parity() {
+        expect(await data(native)).toEqual(await data(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await blockedState(native)).toEqual(await blockedState(inc));
+        await untouched(native);
+      }
+      await withCategoryHost(config, fixture, async (run, socket) => {
+        const adapter = createCategoryProjectionSocket(socket);
+        const pass = async (position: string) => {
+          const match = /^applied native-category-[a-f0-9]{32} [1-9]\d* (\d+) \d+\n$/u.exec(await run());
+          expect(match?.[1]).toBe(position);
+          await ts();
+          await parity();
+        };
+        const stream = "catalog.item-fault";
+        async function retryBoth() {
+          const fingerprint = await adapter.attest(AbortSignal.timeout(10_000));
+          const reply = await adapter.retry!(fingerprint, AbortSignal.timeout(90_000), stream);
+          if (reply.kind !== "retry") throw new Error("expected a retry receipt, got " + reply.kind);
+          expect(reply.fencingToken).toBe(await token(control));
+          const incumbent = await leased(otherControl, (ctx) =>
+            fixtureRunner(inc, source).runner.retryBlockedStream(stream, ctx),
+          );
+          expect({ state: reply.state, inspected: reply.inspected, applied: reply.applied }).toEqual({
+            state: incumbent.state,
+            inspected: incumbent.inspectedEvents,
+            applied: incumbent.appliedEvents,
+          });
+          await parity();
+          return reply;
+        }
+        await append(category(parent), "category.created", { categoryId: parent, ...fields("parent", null) });
+        await pass(await append(stream, "catalog-item.created", { itemId: "fault" }));
+        // Nothing is blocked yet: the retry changes nothing on either side.
+        expect(await retryBoth()).toMatchObject({ state: "already-resolved", inspected: 0, applied: 0 });
+        // A rejected event quarantines the stream and defers its next event; other
+        // streams keep moving.
+        await mode("permanent");
+        const blocked = await append(stream, "catalog-item.published");
+        await append(stream, "catalog-item.category-assigned", { categoryId: parent });
+        await pass(await append("catalog.item-other", "catalog-item.created", { itemId: "other" }));
+        expect((await blockedState(native)).streams).toEqual([
+          expect.objectContaining({
+            state: "blocked",
+            first_blocked_global_position: blocked,
+            deferred_event_count: 1,
+          }),
+        ]);
+        // A retry while the handler still rejects re-quarantines the same event:
+        // the poison row counts the retry and is blocked again.
+        expect(await retryBoth()).toMatchObject({ state: "still-blocked", reason: "poison", inspected: 1, applied: 0 });
+        expect((await blockedState(native)).poison).toEqual([
+          expect.objectContaining({ global_position: blocked, state: "blocked", retry_count: 1 }),
+        ]);
+        // Once the handler accepts it, the retry reapplies the stream from its first
+        // blocked version, including an event deferred meanwhile, and resolves it.
+        await mode("off");
+        await pass(await append(stream, "catalog-item.retired"));
+        expect(await retryBoth()).toMatchObject({ state: "resolved", inspected: 3, applied: 3 });
+        expect(await blockedState(native)).toMatchObject({
+          streams: [{ state: "resolved" }],
+          poison: [{ state: "resolved", retry_count: 2, resolved: true }],
+        });
+        // The projection records a retired item as archived, as the incumbent does.
+        expect((await data(native)).items.find((row) => row.catalog_item_id === "fault")).toMatchObject({
+          status: "archived",
+          category_ids: [parent],
+        });
+        expect(await retryBoth()).toMatchObject({ state: "already-resolved", inspected: 0, applied: 0 });
+        // Later events on the resolved stream apply in order, past the retried ones.
+        await pass(await append(stream, "catalog-item.archived"));
+        // Another holder's lease: the host reports contention and changes nothing.
+        await leased(control, async () => {
+          const fingerprint = await adapter.attest(AbortSignal.timeout(10_000));
+          expect(await adapter.retry!(fingerprint, AbortSignal.timeout(30_000), stream)).toEqual({
+            kind: "contended",
+          });
+        });
+        // An operator's rebuild that replays into the rejecting handler quarantines
+        // the stream again, and the rebuild cannot settle while it is blocked. The
+        // retry applies into the rebuilding generation, and the rebuild then settles.
+        await mode("permanent");
+        const fingerprint = await adapter.attest(AbortSignal.timeout(10_000));
+        const generation = async () =>
+          (
+            await native.query<{ state: string; rebuilding: string | null }>(
+              "SELECT state, rebuilding_generation::text AS rebuilding FROM event_projection_group_generations WHERE projection_name=$1",
+              [identity],
+            )
+          ).rows[0]!;
+        expect(await adapter.recover!(fingerprint, AbortSignal.timeout(30_000), "rebuild")).toMatchObject({
+          kind: "recovery",
+          step: "reset",
+        });
+        const rebuilding = await generation();
+        expect(rebuilding.state).toBe("rebuilding");
+        async function recoverUntilStopped() {
+          for (let step = 0; step < 20; step++) {
+            const reply = await adapter.recover!(fingerprint, AbortSignal.timeout(60_000));
+            if (reply.kind !== "recovery" || reply.step === "completed" || reply.step === "current") return reply;
+          }
+          throw new Error("recovery did not stop");
+        }
+        expect(await recoverUntilStopped()).toEqual({ kind: "failed" });
+        expect(await generation()).toEqual(rebuilding);
+        expect((await blockedState(native)).streams).toEqual([
+          expect.objectContaining({ stream_id: stream, state: "blocked" }),
+        ]);
+        await mode("off");
+        const intoRebuild = await adapter.retry!(fingerprint, AbortSignal.timeout(90_000), stream);
+        expect(intoRebuild).toMatchObject({ kind: "retry", state: "resolved" });
+        if (intoRebuild.kind !== "retry") throw new Error("expected a retry receipt");
+        expect(intoRebuild.applied).toBe(intoRebuild.inspected);
+        expect(await generation()).toEqual(rebuilding);
+        expect(await recoverUntilStopped()).toMatchObject({ kind: "recovery", step: "completed" });
+        expect(await generation()).toMatchObject({ state: "active", rebuilding: null });
+        expect((await blockedState(native)).streams.every((row) => row.state === "resolved")).toBe(true);
+        // The incumbent's own rebuild, with the handler accepting, reaches the same rows.
+        await leased(otherControl, (ctx) => rebuildProjectionGroup(fixtureRunner(inc, source).group, ctx));
+        expect(await data(native)).toEqual(await data(inc));
+        await untouched(native);
+        console.info(
+          "retry: already-resolved, re-quarantined, resolved with a deferred tail, contended, into a rebuild",
+        );
+      });
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  180_000,
 );

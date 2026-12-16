@@ -152,21 +152,10 @@ checked-rule set: ready-00 through ready-09, that receipt's rule list, and its
 schema remain unchanged. Semantic truth and conformance remain pressure-test
 work.
 
-## Definition of ready (the dispatch gate)
+## Structural checks
 
-The orchestrator dispatches an issue only from a current
-`issue-readiness/v1` receipt produced by the trusted-default-branch workflow
-`.github/workflows/issue-readiness.yml`. It runs lazily for the one issue being
-considered; it never rewrites the corpus. The workflow artifact is the
-authority consumed in that dispatch cycle. Its stable issue comment is
-historical/operator-facing evidence only and is never accepted as dispatch
-authority.
-
-The consumer rejects a missing, malformed, stale, or `unknown` receipt.
-`not-ready` routes to a planning-repair lane. A current structural `ready`
-receipt still requires the independent semantic pressure test: a pressure-test
-failure routes to planning repair without changing or contradicting the
-structural receipt.
+The local checker reports structural facts, not a decision to start work.
+Direct delivery does not require a workflow artifact or bot comment.
 
 Stable rule IDs map to the checklist:
 

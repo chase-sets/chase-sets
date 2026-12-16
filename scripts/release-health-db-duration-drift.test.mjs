@@ -790,14 +790,13 @@ describe("DB duration collection", () => {
     expect(upload.with["if-no-files-found"]).toBe("error");
     expect(workflow.jobs.reporter).toMatchObject({
       needs: "digest",
-      if: "${{ always() }}",
+      if: "${{ always() && needs.digest.result == 'failure' }}",
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 5,
       permissions: { contents: "read", issues: "write" },
       steps: [
         { uses: "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10" },
         {
-          if: "${{ contains(needs.*.result, 'failure') }}",
           uses: "./.github/actions/report-scheduled-workflow-alert",
           with: {
             "github-token": "${{ github.token }}",

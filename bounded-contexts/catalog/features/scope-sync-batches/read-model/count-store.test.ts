@@ -4,6 +4,7 @@ import { z } from "zod";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import * as acquisition from "../domain/count-acquisition";
 import { scrydexBillingPeriodSchema } from "../domain/scrydex-billing-period";
+import * as usageAuthority from "../domain/scrydex-usage-authority";
 import { guardDisabledMutant } from "../tests/count-capture-mutants";
 import { periodAt, syntheticPeriod } from "../tests/scrydex-period-fixture";
 import { createCountStore } from "./count-store";
@@ -15,16 +16,22 @@ describe("count billing-period ledger query", () => {
       .mockResolvedValueOnce({
         rows: [
           {
-            payload: {
-              remainingCredits: 100_000,
-              totalCredits: 100_000,
-              observedAt: periodAt,
-              attemptState: "checked",
-              billingPeriod: syntheticPeriod,
-            },
+            payload: usageAuthority.foldScrydexUsage(
+              usageAuthority.emptyScrydexUsageAuthority,
+              {
+                remainingCredits: 100_000,
+                totalCredits: 100_000,
+                observedAt: periodAt,
+                attemptState: "checked",
+                billingPeriod: syntheticPeriod,
+              },
+              periodAt,
+            ),
+            folded_through: "1",
           },
         ],
       })
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ debits: "0", reserved: "0" }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ credits: "2", uncertain: "0" }] });
@@ -35,11 +42,18 @@ describe("count billing-period ledger query", () => {
             "../read-model/count-store.ts",
             ["s->>'status' IS NULL AND (s->>'debitedAt')::timestamptz >= $4::timestamptz", "s->>'status' IS NULL"],
             "createCountStore",
-            { randomUUID, z, withPgTransaction, ...acquisition, scrydexBillingPeriodSchema },
+            {
+              randomUUID,
+              z,
+              withPgTransaction,
+              ...acquisition,
+              scrydexBillingPeriodSchema,
+              ...usageAuthority,
+            },
           )
         : createCountStore;
     const ledger = await createStore(pool, "synthetic-slot", () => periodAt).periodLedger("synthetic-current-run");
-    const [sql, values] = query.mock.calls[3]!;
+    const [sql, values] = query.mock.calls[4]!;
     expect(sql.replace(/\s+/g, " ")).toContain(
       "((s->>'debitedAt')::timestamptz > $2::timestamptz OR (s->>'status' IS NULL AND (s->>'debitedAt')::timestamptz >= $4::timestamptz))",
     );
@@ -50,6 +64,6 @@ describe("count billing-period ledger query", () => {
       syntheticPeriod.startsAt,
     ]);
     expect(ledger.durableCredits).toBe(2);
-    expect(query).toHaveBeenCalledTimes(4);
+    expect(query).toHaveBeenCalledTimes(5);
   });
 });

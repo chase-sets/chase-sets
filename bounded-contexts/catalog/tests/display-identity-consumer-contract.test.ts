@@ -21,10 +21,11 @@ describe("display identity consumer subscription contract", () => {
       ]),
     );
 
-    expect(catalogEventTypes("../../inventory/context.json", "inventory-catalog-item-projection", 4)).toEqual(
+    // Version 5 adds the Card Variant field fact channel SKU printing reads from.
+    expect(catalogEventTypes("../../inventory/context.json", "inventory-catalog-item-projection", 5)).toEqual(
       expect.arrayContaining(["catalog.catalog-item.display-identity-resolved"]),
     );
-    expect(catalogEventTypes("../../inventory/context.json", "inventory-catalog-item-projection", 4)).not.toContain(
+    expect(catalogEventTypes("../../inventory/context.json", "inventory-catalog-item-projection", 5)).not.toContain(
       "catalog.catalog-item.metadata-revised",
     );
 

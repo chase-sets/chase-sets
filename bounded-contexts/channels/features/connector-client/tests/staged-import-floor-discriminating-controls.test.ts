@@ -10,6 +10,15 @@ import * as codec from "../domain/operation-codec";
 import { evaluate } from "./coordinator-mutation-support";
 import { floorFixture } from "./staged-import-floor-test-support";
 
+const provider =
+  (
+    request: (req: Request) => Promise<Response>,
+  ): Parameters<typeof dispatch.prepareStagedImportDispatch>[0]["provider"] =>
+  async (_signal, prepare, send) => {
+    await prepare();
+    return send(request);
+  };
+
 function mutant(before: string, after: string): typeof dispatch.prepareStagedImportDispatch {
   const source = readFileSync(new URL("../domain/staged-import-dispatch.ts", import.meta.url), "utf8");
   if (source.split(before).length !== 2) throw new Error("floor-mutant-anchor-moved");
@@ -42,6 +51,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
       dispatchDeadlineMs: 600000,
       epoch: "synthetic-epoch",
       platformOrigin: f.ports.platformOrigin,
+      providerOrigin: "http://127.0.0.1:9",
       accessToken: "SYNTHETIC",
       monotonic: f.ports.clock.monotonic,
       wait: f.ports.wait,
@@ -51,11 +61,14 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         current = { ...current, reservations: [{ ...unit.reservation, stagedImport: timing }] };
       },
       request: f.request,
+      provider: provider(f.request),
     });
     for (const index of [0, 1, 2])
       await guard.send(
         `synthetic-hop-${index}`,
-        new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+        new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+          redirect: "error",
+        }),
         new AbortController().signal,
       );
     expect(f.starts).toEqual(bypass ? [0, 1000, 2000] : [60000, 120000, 180000]);
@@ -97,6 +110,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         : "synthetic-new-epoch",
       freshBasis,
       platformOrigin: f.ports.platformOrigin,
+      providerOrigin: "http://127.0.0.1:9",
       accessToken: "SYNTHETIC",
       monotonic: f.ports.clock.monotonic,
       wait: f.ports.wait,
@@ -111,10 +125,13 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         };
       },
       request: f.request,
+      provider: provider(f.request),
     });
     await guard.send(
       "synthetic-hop-0",
-      new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+      new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+        redirect: "error",
+      }),
       new AbortController().signal,
     );
     expect(f.starts).toEqual(bypass ? [60000, 120000] : [60000, 121000]);
@@ -140,6 +157,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
           dispatchDeadlineMs: 600000,
           epoch: "synthetic-epoch",
           platformOrigin: f.ports.platformOrigin,
+          providerOrigin: "http://127.0.0.1:9",
           accessToken: "SYNTHETIC",
           monotonic: f.ports.clock.monotonic,
           wait: f.ports.wait,
@@ -148,6 +166,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
           save: async (timing) => {
             current = { ...current, reservations: [{ ...unit.reservation, stagedImport: timing }] };
           },
+          provider: provider(f.request),
           request: async (req) => {
             const response = await f.request(req);
             if (!req.url.includes("dispatch-policy")) return response;
@@ -157,7 +176,9 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         });
         await guard.send(
           "synthetic-hop-0",
-          new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
+          new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
+            redirect: "error",
+          }),
           new AbortController().signal,
         );
       } catch (failure) {

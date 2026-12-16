@@ -668,12 +668,29 @@ async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
     for (projection, other) in [("category", "search"), ("search", "category")] {
         let run = format!("{projection}.run");
         let verb = format!("{projection}.recover");
-        let recover: Option<&'static str> = Some(Box::leak(verb.clone().into_boxed_str()));
+        let rebuild = format!("{projection}.rebuild");
+        let recover = Some(Verbs {
+            recover: Box::leak(verb.clone().into_boxed_str()),
+            rebuild: Box::leak(rebuild.clone().into_boxed_str()),
+            retry: Box::leak(format!("{projection}.retry").into_boxed_str()),
+        });
         let frames = [
             (
                 format!("{verb} fingerprint fixture\n"),
                 recover,
                 Some(Kind::Recover),
+            ),
+            (
+                format!("{rebuild} fingerprint fixture\n"),
+                recover,
+                Some(Kind::Rebuild),
+            ),
+            (format!("{rebuild} fingerprint fixture\n"), None, None),
+            (format!("{rebuild} fingerprint other\n"), recover, None),
+            (
+                format!("{other}.rebuild fingerprint fixture\n"),
+                recover,
+                None,
             ),
             (
                 format!("{run} fingerprint fixture\n"),
@@ -691,6 +708,57 @@ async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
                 None,
             ),
             (format!("{other}.run fingerprint fixture\n"), recover, None),
+            (
+                format!("{projection}.retry 636174616c6f672e6974656d2d37 fingerprint fixture\n"),
+                recover,
+                Some(Kind::Retry("catalog.item-7".into())),
+            ),
+            (
+                format!("{projection}.retry 636174616c6f672e6974656d2d37 fingerprint fixture\n"),
+                None,
+                None,
+            ),
+            (
+                format!("{projection}.retry 636174616c6f672e6974656d2d37 fingerprint other\n"),
+                recover,
+                None,
+            ),
+            (
+                format!("{other}.retry 636174616c6f672e6974656d2d37 fingerprint fixture\n"),
+                recover,
+                None,
+            ),
+            // Uppercase, odd-length, empty, NUL and non-UTF-8 ids are refused.
+            (
+                format!("{projection}.retry 636174616C6F67 fingerprint fixture\n"),
+                recover,
+                None,
+            ),
+            (
+                format!("{projection}.retry 636 fingerprint fixture\n"),
+                recover,
+                None,
+            ),
+            (
+                format!("{projection}.retry  fingerprint fixture\n"),
+                recover,
+                None,
+            ),
+            (
+                format!("{projection}.retry 6100 fingerprint fixture\n"),
+                recover,
+                None,
+            ),
+            (
+                format!("{projection}.retry ff fingerprint fixture\n"),
+                recover,
+                None,
+            ),
+            (
+                format!("{projection}.retry fingerprint fixture\n"),
+                recover,
+                None,
+            ),
         ];
         let run: &'static str = Box::leak(run.into_boxed_str());
         for (frame, offered, expected) in frames {
@@ -768,15 +836,19 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
             applied("test", pass)
         }
     };
-    let recover = || {
+    let recover = |step: Step| {
         let token = order.borrow().len() as i64 + 1;
-        order.borrow_mut().push("recover");
+        order.borrow_mut().push(match step {
+            Step::Recover => "recover",
+            Step::Rebuild => "rebuild",
+            Step::Retry(_) => "retry",
+        });
         async move {
-            Ok(Some(Recovered {
+            Ok(Some(Stepped::Recovered(Recovered {
                 owner_id: "test".into(),
                 fencing_token: token,
                 step: Recovery::Reset,
-            }))
+            })))
         }
     };
     let server = serve(
@@ -784,7 +856,14 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         "category.run",
         Arc::from("fingerprint fixture\n"),
         run,
-        Some(("category.recover", recover)),
+        Some((
+            Verbs {
+                recover: "category.recover",
+                rebuild: "category.rebuild",
+                retry: "category.retry",
+            },
+            recover,
+        )),
         stop.notified(),
         || {},
         &admitted,
@@ -803,12 +882,15 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         admitted.notified().await;
         let also = tokio::spawn(connect("category.recover fingerprint fixture\n"));
         admitted.notified().await;
+        let rebuilding = tokio::spawn(connect("category.rebuild fingerprint fixture\n"));
+        admitted.notified().await;
         release.notify_one();
         let replies = [
             first.await.unwrap(),
             recovering.await.unwrap(),
             later.await.unwrap(),
             also.await.unwrap(),
+            rebuilding.await.unwrap(),
         ];
         stop.notify_one();
         replies
@@ -821,7 +903,8 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
     let (done, replies) = result.unwrap();
     assert_eq!(done, Ok(()));
     // Both recovery requests arrived during the first pass and share one step,
-    // which runs before the pass requested after the first of them.
+    // which runs before the pass requested after the first of them. The rebuild
+    // never shares the recovery's step: it gets its own, last, as it arrived.
     assert_eq!(
         replies,
         [
@@ -829,7 +912,73 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
             "recovery test 2 reset\n",
             "applied test 3 30 1\n",
             "recovery test 2 reset\n",
+            "recovery test 4 reset\n",
         ]
     );
-    assert_eq!(*order.borrow(), ["run", "recover", "run"]);
+    assert_eq!(*order.borrow(), ["run", "recover", "run", "rebuild"]);
+}
+
+#[test]
+fn a_retry_frame_names_a_bounded_stream_id() {
+    let fingerprint = "fingerprint fixture\n";
+    let frame = |hex: &str| format!("category.retry {hex} {fingerprint}");
+    // Bytes that are not UTF-8 are refused.
+    let invalid = "ab".repeat(STREAM_ID_LIMIT);
+    assert_eq!(
+        retry_stream(frame(&invalid).as_bytes(), "category.retry", fingerprint),
+        None
+    );
+    let too_long = "61".repeat(STREAM_ID_LIMIT + 1);
+    assert_eq!(
+        retry_stream(frame(&too_long).as_bytes(), "category.retry", fingerprint),
+        None
+    );
+    let at_limit = "61".repeat(STREAM_ID_LIMIT);
+    assert_eq!(
+        retry_stream(frame(&at_limit).as_bytes(), "category.retry", fingerprint),
+        Some("a".repeat(STREAM_ID_LIMIT))
+    );
+    // Multibyte UTF-8 is accepted as the event store's text ids are.
+    assert_eq!(
+        retry_stream(frame("c3a9").as_bytes(), "category.retry", fingerprint),
+        Some("\u{e9}".into())
+    );
+}
+
+#[test]
+fn retry_replies_name_the_owner_fence_counts_and_state() {
+    use chase_sets_discovery_category_runner::postgres::BlockedStreamRetried;
+    let reply = |state| {
+        step_reply(Ok(Some(Stepped::Retried(Retried {
+            owner_id: "native-category-test".into(),
+            fencing_token: 7,
+            retry: BlockedStreamRetried {
+                state,
+                inspected: 3,
+                applied: 2,
+            },
+        }))))
+    };
+    assert_eq!(
+        reply(BlockedStreamRetryState::Resolved),
+        "retry native-category-test 7 3 2 resolved\n"
+    );
+    assert_eq!(
+        reply(BlockedStreamRetryState::AlreadyResolved),
+        "retry native-category-test 7 3 2 already-resolved\n"
+    );
+    for (reason, word) in [
+        (StillBlocked::Transient, "transient"),
+        (StillBlocked::Poison, "poison"),
+        (StillBlocked::Deferred, "deferred"),
+        (StillBlocked::CascadeIncomplete, "cascade"),
+        (StillBlocked::Deadline, "deadline"),
+    ] {
+        assert_eq!(
+            reply(BlockedStreamRetryState::StillBlocked(reason)),
+            format!("retry native-category-test 7 3 2 {word}\n")
+        );
+    }
+    assert_eq!(step_reply(Ok(None)), "contended\n");
+    assert_eq!(step_reply(Err(Error::Lease)), "failed\n");
 }

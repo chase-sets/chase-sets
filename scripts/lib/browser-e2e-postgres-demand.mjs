@@ -308,6 +308,16 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const require = createRequire(import.meta.url);
   const pgPoolSource = readFileSync(createRequire(require.resolve("pg")).resolve("pg-pool"), "utf8");
   const defaultMaximum = positiveInteger(Number(/this\.options\.max\s*=.*?\|\|\s*(\d+)/.exec(pgPoolSource)?.[1]));
+  // The native Discovery host a worker may run: one session per binding (Catalog, Discovery,
+  // control) for each of its two services' single pass in flight.
+  add(
+    "platform-worker",
+    "runtime/test/teardown",
+    "native Discovery host sessions",
+    6,
+    1,
+    "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs",
+  );
   add("dev-system", "provisioning", "admin pool", defaultMaximum, 1, "scripts/dev-system.mjs");
   add("dev-system", "provisioning", "owned SHOW psql client", 1, 1, "scripts/dev-system-config.mjs");
   add("dev-system", "priming", "control + sequential context clients", 1, 2, "scripts/browser-e2e-readiness.mjs");
