@@ -33,6 +33,8 @@ async function fixture(
     providerWallMs = 0,
     permissionMs = 0,
     serverBehindMs = 0,
+    history = false,
+    firstWaitMs,
     create = createConnectorOperationCoordinator,
   }: {
     answeringMs?: number;
@@ -42,6 +44,10 @@ async function fixture(
     permissionMs?: number | readonly number[];
     /** How far the platform's clock is behind the browser's. */
     serverBehindMs?: number;
+    /** Also issue order history work on each claim, with history access granted. */
+    history?: boolean;
+    /** How far the first budget wait moves the clocks, standing in for one long wait for a slot. */
+    firstWaitMs?: number;
     create?: typeof createConnectorOperationCoordinator;
   } = {},
 ) {
@@ -51,17 +57,28 @@ async function fixture(
   let leaseMs = 120_000;
   let permissionChecks = 0;
   let monotonic = 0;
+  let waits = 0;
   // A wait passes time on both clocks.
   const wait = vi.fn(async (ms: number) => {
-    f.setNow(f.now() + ms);
-    monotonic += ms;
+    const passed = waits++ === 0 ? (firstWaitMs ?? ms) : ms;
+    f.setNow(f.now() + passed);
+    monotonic += passed;
   });
+  // When the server was asked for a heartbeat (a claim without the dispatch protocol), and its
+  // answers in order; active once they run out.
+  const heartbeats: number[] = [];
+  let heartbeatAnswers: (() => Response)[] = [];
   const coordinator = create({
     ...f.ports,
     clock: { now: f.now, monotonic: () => monotonic },
     skuAccess: async () => access,
+    ...(history ? { historyAccess: async () => "granted" as const } : {}),
     wait,
     request: async (request, options) => {
+      if (request.url.endsWith("/claim") && request.headers.get("X-Channel-Dispatch-Protocol") !== "1") {
+        heartbeats.push(f.now());
+        return (heartbeatAnswers.shift() ?? active)();
+      }
       requests.push(request);
       if (request.url.endsWith("/claim")) {
         monotonic += answeringMs;
@@ -76,6 +93,9 @@ async function fixture(
               "X-Channel-Server-Time": new Date(serverAt).toISOString(),
               "X-Channel-Sku-Reads-Access": "required",
               "X-Channel-Sku-Reads": JSON.stringify({ expiresAt: serverAt + leaseMs, items: work }),
+              ...(history
+                ? { "X-Channel-History": JSON.stringify({ ...historyWork, expiresAt: serverAt + 90_000 }) }
+                : {}),
             },
           },
         );
@@ -96,8 +116,21 @@ async function fixture(
   const lease = (ms: number) => {
     leaseMs = ms;
   };
-  return { f, coordinator, requests, wait, sentAt, lease };
+  const answerHeartbeats = (...answers: (() => Response)[]) => {
+    heartbeatAnswers = answers;
+  };
+  return { f, coordinator, requests, wait, sentAt, lease, heartbeats, answerHeartbeats };
 }
+const historyWork = {
+  scanId: "e1061977-7603-4a34-b802-76e4b52cc822",
+  offset: 0,
+  seller: null,
+  orderNumber: null,
+  lease: "5ee47683-07ef-4c59-8c36-1bab01ca197a",
+};
+const active = () =>
+  Response.json({ reservation: null, pollWindowSeconds: 60 }, { headers: { "X-Channel-Connection-State": "active" } });
+const refused = () => Response.json({ code: "invalid-credential" }, { status: 401 });
 const providerReads = (requests: Request[]) =>
   requests.filter((request) => request.url.startsWith("https://mp-search-api.tcgplayer.com/"));
 const lastClaim = async (requests: Request[]) =>
@@ -241,6 +274,77 @@ describe("paired SKU reads", () => {
       { kind: "incomplete" },
       { kind: "incomplete" },
     ]);
+  });
+
+  it("takes issued SKU work as the server's confirmation, so a prompt reply is read without another check", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      const h = await fixture("granted", () => Response.json(detail), 0, { create });
+      await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+      return h;
+    };
+    const prompt = await run();
+    expect(prompt.heartbeats).toEqual([]);
+    expect(prompt.sentAt).toHaveLength(1);
+    const unconfirmed = mutatedStagedImport({
+      coordinator: [["            skuHeader ||\n", ""]],
+    }).createConnectorOperationCoordinator;
+    expect((await run(unconfirmed)).heartbeats).toHaveLength(1);
+  });
+
+  it("checks with the server before reading a claim whose reply took long, and reads nothing when it refuses", async () => {
+    // Answered at once, delivered 25 s later: in time for its 120 s lease, but the confirmation is old.
+    const late = await fixture("granted", () => Response.json(detail), 25_000);
+    late.answerHeartbeats(refused);
+    await late.coordinator.coordinate({ ...late.f.input, reason: "work" });
+    expect(late.heartbeats).toHaveLength(1);
+    expect(providerReads(late.requests)).toEqual([]);
+    // A refusal stops the answer too: the unread SKUs are claimed again after their lease.
+    expect(late.requests.filter((request) => request.url.endsWith("/ingest"))).toEqual([]);
+    const confirmed = await fixture("granted", () => Response.json(detail), 25_000);
+    await confirmed.coordinator.coordinate({ ...confirmed.f.input, reason: "work" });
+    expect(confirmed.heartbeats).toHaveLength(1);
+    expect(confirmed.sentAt).toHaveLength(1);
+    expect(confirmed.heartbeats[0]!).toBeLessThanOrEqual(confirmed.sentAt[0]!);
+  });
+
+  it("stops the SKU read after a refusal earlier in the same claim, even if the server then answers active", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      // The reply took 25 s, so the history read checks first and is refused; a second check would pass.
+      const h = await fixture("granted", () => Response.json(detail), 25_000, { history: true, create });
+      h.answerHeartbeats(refused, active);
+      await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+      return h;
+    };
+    const stopped = await run();
+    expect(stopped.heartbeats).toHaveLength(1);
+    expect(stopped.sentAt).toEqual([]);
+    const unstopped = mutatedStagedImport({
+      coordinator: [
+        ["                  !serverRefused &&\n                  trusted &&\n", "                  trusted &&\n"],
+      ],
+    }).createConnectorOperationCoordinator;
+    expect(providerReads((await run(unstopped)).requests)).toHaveLength(1);
+  });
+
+  it("confirms again when the confirmation went stale while the read waited for its slot", async () => {
+    const run = async (create = createConnectorOperationCoordinator) => {
+      // The second read's slot opens 35 s after its claim: past the 30 s a confirmation is trusted.
+      const h = await fixture("granted", () => Response.json(detail), 0, { firstWaitMs: 35_000, create });
+      await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+      h.answerHeartbeats(refused);
+      await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+      return h;
+    };
+    const fenced = await run();
+    expect(fenced.heartbeats).toHaveLength(1);
+    expect(fenced.sentAt).toHaveLength(1);
+    // Checked only before the slot, the stale confirmation would still be read.
+    const unchecked = mutatedStagedImport({
+      coordinator: [["\n                        await fresh();\n", "\n"]],
+    }).createConnectorOperationCoordinator;
+    const stale = await run(unchecked);
+    expect(stale.heartbeats).toEqual([]);
+    expect(stale.sentAt).toHaveLength(2);
   });
 
   it("never reads a claim that outlives the lease the server grants", async () => {

@@ -1,6 +1,6 @@
-// Local connector state says only what the connector last knew. Before each history or market
-// read the fence requires the server to have confirmed this connection active within a short
-// bound. SKU reads do not use it yet (issue 12693). The network check (a heartbeat) runs before the read asks for its request budget
+// Local connector state says only what the connector last knew. Before each TCGplayer read
+// the fence requires the server to have confirmed this connection active within a short
+// bound. The network check (a heartbeat) runs before the read asks for its request budget
 // slot, so the budget never charges its time to provider spacing. Inside the slot, directly
 // before the send, only a local freshness check runs: a confirmation that went stale while
 // the read waited for its slot sends nothing, confirms again and asks for a new slot.
