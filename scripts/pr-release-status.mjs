@@ -45,7 +45,6 @@ export function buildPrReleaseStatus(input) {
     input.prRequiredResult === "success"
       ? "Merge queue readiness: PR Required passed; GitHub merge queue remains the admission gate."
       : `Merge queue readiness: PR Required is ${input.prRequiredResult}; do not queue until required checks are green.`;
-  const previewLine = input.previewResult === "skipped" ? "Preview: not required." : `Preview: ${input.previewResult}.`;
 
   return [
     "## Release Status",
@@ -54,7 +53,7 @@ export function buildPrReleaseStatus(input) {
     "",
     `- ${queueLine}`,
     `- ${deployLine}`,
-    `- ${previewLine}`,
+    `- Preview: ${input.previewResult}.`,
     `- ${exposureLine}`,
     "- After merge, Platform Production records release-health evidence before advancing the production marker.",
     "",

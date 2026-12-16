@@ -40,7 +40,7 @@ describe("PR release status", () => {
 
     expect(markdown).toContain("PR Required is failure");
     expect(markdown).toContain("Non-deployable change: production promotion is not expected");
-    expect(markdown).toContain("Preview: not required.");
+    expect(markdown).toContain("Preview: skipped.");
   });
 
   it("writes the release summary to the requested file", async () => {
