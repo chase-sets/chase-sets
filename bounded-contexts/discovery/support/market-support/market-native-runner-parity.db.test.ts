@@ -844,6 +844,24 @@ it.skipIf(!config)(
         expect(active.find((r) => r.listing_id === "lst_3")?.product_measure_snapshot).toBe(
           '{"z":1,"ab":[true],"productId":"prd_3","catalogItemId":"cat_a","unitWeightOunces":0.1}',
         );
+        // Parity above would also hold if both sides only removed; pin that
+        // b2 reaches the buyable and structurally real upserts and the search
+        // signals with a live listing.
+        const ops: { op?: unknown; entity?: unknown; id?: unknown }[] = [];
+        const collect = (value: unknown): void => {
+          if (Array.isArray(value)) value.forEach(collect);
+          else if (value && typeof value === "object") {
+            if ("op" in value && "entity" in value) ops.push(value as (typeof ops)[number]);
+            Object.values(value).forEach(collect);
+          }
+        };
+        for (const row of await outbox(native)) collect(row.payload);
+        for (const entity of ["discovery.marketListing", "discovery.publicListingDetail"])
+          expect(ops.some((o) => o.op === "upsert" && o.entity === entity && o.id === "lst_1"), entity).toBe(true);
+        const signal = market.discovery_search_items.find(
+          (r) => (r as { catalog_item_id: string }).catalog_item_id === "cat_a",
+        ) as { visible_quantity: unknown };
+        expect(Number(signal.visible_quantity)).toBeGreaterThan(0);
         console.info("b2: every remaining handled type; active listings and a payload snapshot");
 
         // Hand the group's leased checkpoints to the incumbent on the native

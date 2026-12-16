@@ -56,6 +56,11 @@ are for Product to decide on, not for this port to change:
 - A payload snapshot's text keeps the key order of the stored fact, which is
   `jsonb` order (shorter keys first), not the order the producer wrote. The
   port depends on `serde_json`'s `preserve_order` to keep that order.
+- Because that snapshot is a `jsonb` string rather than an object, a newly
+  created listing is never structurally real or buyable in its realtime
+  patches (they remove it), although it counts in the market summary and
+  search signals. It becomes real once a Catalog replacement rewrites the
+  snapshot as an object.
 - A `null` graded card on that fact is stored as `jsonb` `'null'`, not SQL
   NULL.
 
