@@ -279,6 +279,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "collections-anonymous-owner-redaction.yml": "release",
     "collections-cutover-authority-capture.yml": "ci",
     "corten-pilot.yml": "ci",
+    "native-discovery-host-cache.yml": "ci",
     "ci-image-mirrors.yml": "release",
     "discovery-category-decode-census.yml": "ci",
     "discovery-picker-decode-census.yml": "ci",
