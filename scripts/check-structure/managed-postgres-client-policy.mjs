@@ -471,7 +471,7 @@ const itemDetailWriter = {
     "src/page.rs": "ebdc37b7709cf38ca0c48c4ddcf53c755634f8d229e4f43813ff0328da649dfe",
     "src/plan.rs": "8059ad6ae9881801fc0caabc89ac7b7549235de055ca34ec8e2e7db9ac663042",
     "src/postgres.rs": "b0c40a0ec3b6404bd392a0c0be6c0bb874b1205c2c7dd12e4e36f5dffcd25b8f",
-    "src/tests.rs": "ff06c8c44775b823f159c87a9d04a30cfba5af38880d179a83dc9ca6b2a50ce7",
+    "src/tests.rs": "df9286859e2eb3488206a452e24d6356b6891349a35fb005b77b87558f9165e1",
   },
 };
 const rustDriver =
