@@ -72,11 +72,12 @@ it("links the locked workflow parser only for workflow comparisons on a clean ru
   const action = parse(readFileSync(setupPnpmAction, "utf8"));
   const step = action.runs.steps.find((entry) => entry.name === "Prepare workflow comparison");
   expect(step.if).toBe("github.job == 'change-scope' && inputs.install != 'true'");
+  expect(step.env.QUEUE_BASE).toBe("${{ github.event.merge_group.base_sha }}");
   const bash =
     process.platform === "win32"
       ? path.resolve(execGit("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
       : "bash";
-  const run = (diffStatus, parserStatus = 0) =>
+  const run = (diffStatus, parserStatus = 0, queueBase = "") =>
     spawnSync(
       bash,
       [
@@ -88,15 +89,40 @@ it("links the locked workflow parser only for workflow comparisons on a clean ru
       ${step.run}
     `,
       ],
-      { encoding: "utf8" },
+      { encoding: "utf8", env: { ...process.env, QUEUE_BASE: queueBase } },
     );
-  const diff = `diff --quiet --no-renames HEAD^1 HEAD -- ${platformPrWorkflow}\n`;
+  const diff = `diff --quiet --no-renames HEAD^1...HEAD -- ${platformPrWorkflow}\n`;
   expect(run(0)).toMatchObject({ status: 0, stdout: diff });
+  expect(run(0, 0, "queue-base")).toMatchObject({ status: 0, stdout: diff.replace("HEAD^1", "queue-base") });
   expect(run(1)).toMatchObject({
     status: 0,
     stdout: diff + "--filter chase-sets install --frozen-lockfile --ignore-scripts\n",
   });
   expect(run(1, 1).status).toBe(1);
+  expect(run(128, 1).status).toBe(1);
+});
+
+it("warns and keeps the full selection if the workflow parser cannot load", () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import { registerHooks } from "node:module";
+    import { platformPrChangeDoesNotAffectDb } from "./scripts/lib/platform-pr-db-scope.mjs";
+    registerHooks({ resolve(id, context, next) {
+      if (id === "yaml") throw new Error("uninstalled");
+      return next(id, context);
+    } });
+    console.log(platformPrChangeDoesNotAffectDb(${JSON.stringify(workflow)}, ${JSON.stringify(lintOnly)}));
+  `,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stdout.trim()).toBe("false");
+  expect(result.stderr).toContain("Workflow YAML parser unavailable");
 });
 
 describe("Platform PR DB-scope proof", () => {
