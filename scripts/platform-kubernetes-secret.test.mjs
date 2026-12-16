@@ -601,6 +601,35 @@ describe("platform Kubernetes secret", () => {
     }
   });
 
+  it("refuses pooled query URLs when a context has no pool, so the landing profile must export direct", () => {
+    // The production landing profile provisions pools only for its active contexts while the Secret still
+    // requests every context's query key (#12534). Pooled export must fail closed; direct export must succeed.
+    const terraformState = managedPostgresTerraformState();
+    const pools = terraformState.resources.find(
+      (resource) => resource.type === "digitalocean_database_connection_pool" && resource.name === "contexts",
+    );
+    pools.instances = pools.instances.filter((instance) => instance.index_key !== "control");
+    const secretKeys = ["DATABASE_URL_CATALOG", "PLATFORM_CONTROL_DATABASE_URL"];
+
+    expect(() =>
+      buildManagedPostgresDatabaseEnv({
+        terraformState,
+        environment: "production",
+        queryConnectionMode: "pooled",
+        secretKeys,
+      }),
+    ).toThrow("Production Terraform state is missing a transaction pool for 'control'.");
+
+    const databaseEnv = buildManagedPostgresDatabaseEnv({
+      terraformState,
+      environment: "production",
+      queryConnectionMode: "direct",
+      secretKeys,
+    });
+    expect(new URL(databaseEnv.DATABASE_URL_CATALOG).port).toBe("25060");
+    expect(new URL(databaseEnv.PLATFORM_CONTROL_DATABASE_URL).port).toBe("25060");
+  });
+
   it("applies the secret manifest through kubectl stdin", async () => {
     const writes = [];
     const child = new EventEmitter();

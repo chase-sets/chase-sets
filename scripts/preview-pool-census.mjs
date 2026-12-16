@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { promisify } from "node:util";
@@ -551,6 +551,36 @@ export async function runCensus({
   return record;
 }
 
+export function formatCensusSummary(record) {
+  if (record.result !== "success") return "Preview census incomplete. Free capacity is unknown.\n";
+  const nodes = record.nodes.filter((node) => node.pool === PREVIEW_POOL_VALUE);
+  const sizes = new Set(nodes.map((node) => node.instanceType).filter((size) => /^[a-z0-9-]+$/.test(size ?? "")));
+  const ready = nodes.filter((node) => node.ready).length;
+  const free = record.sizing?.N.live ?? "unknown";
+  // The autoscaler reports cluster-wide groups, not a guaranteed mapping to the preview pool.
+  let backoff = "unknown";
+  try {
+    const groups = parseYaml(record.autoscalerStatus ?? "")?.nodeGroups;
+    if (Array.isArray(groups) && groups.length && groups.every((group) => group?.scaleUp?.status)) {
+      const blocked = groups.filter((group) => group.scaleUp.status === "Backoff");
+      const shortage = blocked.some((group) =>
+        /region has insufficient capacity/i.test(group.scaleUp.backoffInfo?.errorMessage ?? ""),
+      );
+      backoff = shortage ? "insufficient regional capacity" : blocked.length ? "reported" : "none reported";
+    }
+  } catch {
+    // A changed status format must not hide the census or echo raw provider messages.
+  }
+  return [
+    `### Preview pool at ${record.finishedAt}`,
+    "",
+    `- Ready: ${ready}; free: ${free}; namespaces: ${record.namespaces.length}.`,
+    `- Observed node sizes: ${[...sizes].sort().join(", ") || "unknown"}.`,
+    `- Last reported cluster scale-up backoff: ${backoff}.`,
+    "",
+  ].join("\n");
+}
+
 async function readValues(valuesPath) {
   if (!valuesPath) return null;
   return parseYaml(await readFile(valuesPath, "utf8"));
@@ -581,6 +611,7 @@ async function main() {
   if (values) computeSizing(values, [], maxNodesFromTerraform());
   const record = await runCensus({ mode, durationMinutes, intervalSeconds, values, maxNodes: maxNodesFromTerraform() });
   await writeJsonRecord(out, record);
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, formatCensusSummary(record));
   if (record.result !== "success") process.exitCode = 1;
 }
 

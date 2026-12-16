@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { createHash } from "node:crypto";
+import { X509Certificate, createHash, createPrivateKey } from "node:crypto";
 import { readFileSync, readdirSync, cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -7448,6 +7448,13 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
         `reserved_connections=${settings.reserved_connections}`,
         "-c",
         `superuser_reserved_connections=${settings.superuser_reserved_connections}`,
+        // TLS for the native Discovery host, beside the plaintext sessions every other client keeps.
+        "-c",
+        "ssl=on",
+        "-c",
+        "ssl_cert_file=/var/run/postgres-tls/tls.crt",
+        "-c",
+        "ssl_key_file=/var/run/postgres-tls/tls.key",
       ]);
     }
   });
@@ -7548,6 +7555,81 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     for (const environment of ["staging", "production"]) {
       expect(helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")))).not.toContain(
         "CHASE_SETS_PREVIEW_POSTGRES_HOST",
+      );
+    }
+  });
+
+  it("gives each preview release's native Discovery host its own verified Postgres TLS", () => {
+    for (const release of ["chase-sets-pr-123", "chase-sets-gate-1-1"]) {
+      const rendered = documents(helmTemplate(templateArgs(deployArgs("preview", release))));
+      const host = platformHelmPreviewPostgresName({ releaseName: release });
+      const secret = rendered.find((item) => item.kind === "Secret");
+      expect(secret.metadata.name).toBe(`${host}-tls`);
+      expect(secret.metadata.annotations["helm.sh/hook-weight"]).toBe("-45");
+      const ca = new X509Certificate(Buffer.from(secret.data["ca.crt"], "base64"));
+      const server = new X509Certificate(Buffer.from(secret.data["tls.crt"], "base64"));
+      expect(server.verify(ca.publicKey)).toBe(true);
+      expect(server.checkHost(host)).toBe(host);
+      expect(server.checkHost(platformHelmPreviewPostgresName({ releaseName: "chase-sets-pr-999" }))).toBeUndefined();
+      expect(createPrivateKey(Buffer.from(secret.data["tls.key"], "base64")).asymmetricKeyType).toBe("rsa");
+
+      const postgres = rendered.find(
+        (item) =>
+          item.kind === "Deployment" && item.metadata.labels["app.kubernetes.io/component"] === "preview-postgres",
+      );
+      expect(postgres.spec.template.spec.securityContext).toEqual({ fsGroup: 999 });
+      expect(postgres.spec.template.spec.volumes).toContainEqual({
+        name: "postgres-tls",
+        secret: {
+          secretName: secret.metadata.name,
+          defaultMode: 0o640,
+          items: [
+            { key: "tls.crt", path: "tls.crt" },
+            { key: "tls.key", path: "tls.key" },
+          ],
+        },
+      });
+
+      const workloads = rendered.filter((item) => item.spec?.template && item.kind !== "Secret");
+      const mounting = workloads.filter((item) =>
+        JSON.stringify(item.spec.template.spec.volumes ?? []).includes(secret.metadata.name),
+      );
+      // Only the worker (for its native host) and the server read this material; the worker reads only the CA.
+      expect(mounting.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort()).toEqual([
+        "platform-worker",
+        "preview-postgres",
+      ]);
+      const worker = mounting.find((item) => item.metadata.labels["app.kubernetes.io/component"] === "platform-worker");
+      expect(worker.spec.template.spec.volumes).toEqual([
+        {
+          name: "preview-postgres-ca",
+          secret: { secretName: secret.metadata.name, items: [{ key: "ca.crt", path: "ca.crt" }] },
+        },
+      ]);
+      const container = worker.spec.template.spec.containers[0];
+      expect(container.volumeMounts).toEqual([
+        { name: "preview-postgres-ca", mountPath: "/var/run/secrets/chase-sets/preview-postgres", readOnly: true },
+      ]);
+      const env = Object.fromEntries(container.env.filter((entry) => "value" in entry).map((e) => [e.name, e.value]));
+      expect(env).toMatchObject({
+        WORKER_DISCOVERY_CATEGORY_HOST: "native",
+        WORKER_DISCOVERY_SEARCH_HOST: "native",
+        CHASE_SETS_PREVIEW_POSTGRES_HOST: host,
+      });
+      expect(
+        container.env
+          .filter((entry) => entry.name.startsWith("BOOTSTRAP_") && entry.name !== "BOOTSTRAP_DATABASE_URL_SETTLEMENT")
+          .map((entry) => entry.valueFrom.secretKeyRef.key)
+          .sort(),
+      ).toEqual([
+        "BOOTSTRAP_DATABASE_URL_CATALOG",
+        "BOOTSTRAP_DATABASE_URL_DISCOVERY",
+        "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+      ]);
+    }
+    for (const environment of ["staging", "production"]) {
+      expect(helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")))).not.toContain(
+        "preview-postgres-tls",
       );
     }
   });

@@ -49,7 +49,8 @@ describe("Corten admin staging deployment", () => {
       // Then for retiring admin-web: no PRODUCTION_ADMIN_APP, and admin-corten is always readied and smoked.
       // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
-      "deploy-production": "1edfc4fc6c4648f4f24635d9e550923e3943537aaad6b680cfe3275f04b234c4",
+      // Then for pooled production query URLs outside the landing profile (#12534).
+      "deploy-production": "4dbc6f6b9269b959d6118131c16b06dbc6a9e9f28f62f2e41b3d6727bf2f1d29",
       "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };

@@ -108,7 +108,7 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 // sends, separately from the files that open and drive the connection.
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
-  owner: "2b387f9b88e9116984fcbe57e4f0f419224de9f08bc76f8bd01a2bfa117f9052",
+  owner: "b8acd949138babd21f3acb941807566fe885dc4794e2abf0f29cc7f93e4f07a7",
   readers: [
     {
       manifest: "98f1caba62aaaf7f4c1b6ae7f3039aafaf1e9828fea19c5dcb22939d2a4162ec",
@@ -355,6 +355,24 @@ const pickerWriter = {
     "src/postgres.rs": "4d02dd1e573735814489b4ec264062c919a15dcf5557c863d5ffc08015a2e113",
   },
 };
+const feedRowWriter = {
+  dir: "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner",
+  manifest: "844687272e81e553561bd03e662228f8168ee2694bc8d5555c3717634e1cabd2",
+  statements: {
+    "../feed-row-projection-backend/Cargo.toml": "5e44b834c3eb9f1ccc08f2b532d5b027eeca8baffc132c207fa5af9b5ea153c4",
+    "../feed-row-projection-backend/src/apply.rs": "098e6a0af7f6d5baf76ced89499aaa3d4244b910bcda24c0f2ef9f06fbeba8c4",
+    "../feed-row-projection-backend/src/js.rs": "d1b4de8414435596852f47bc8be0e6f4cc7d1c14cc2e28703d04b31ae20d1e95",
+    "../feed-row-projection-backend/src/lib.rs": "0d47234a908fbdefce3ed868c2fb212b54af9c7b18ddb1bc5cf5ce5bad45d132",
+    "../feed-row-projection-backend/src/row.rs": "7d64d1408ac4510bfa08716aa777957c0a3c2b225317d4c42193ad65f962b667",
+  },
+  consumers: {
+    "examples/feed_row_projection_runner_parity.rs": "22f0e0893737461d49596ed9464272d8bcf05a8a1191d539d656b9a92573fb0d",
+    "src/envelope.rs": "53b80a5bd20940f4cbbccb4108c2d73c4f8fc66486e9dcf624bf8125262200da",
+    "src/lib.rs": "5fb2bf43df3a9f3974a428dca09bb4064f2d2477c97c3b7a1fc7fcbd4a2fb5bc",
+    "src/postgres.rs": "9c6a04cedc2e77a726734ad8c1ee69d2378e72fe47ccf30c05c0dd8a10309a9e",
+    "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
+  },
+};
 // One shared handler set, registered as the same group by each adopting context.
 const policyWriter = {
   dir: "infrastructure/platform-policy/native-projection-runner",
@@ -370,9 +388,9 @@ const policyWriter = {
   },
 };
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_platform_policy_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
 const cargoDriver =
-  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
+  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
 function rustDigest(file) {
   return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
@@ -424,6 +442,8 @@ function markRustBindings(files) {
     if (searchBound) writers.push(searchWriter);
     if (boundWriter(pickerWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(pickerWriter);
+    if (boundWriter(feedRowWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(feedRowWriter);
     if (boundWriter(policyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(policyWriter);
     // The host runs both writers, so it binds only when each resolves exactly to its bound writer.
