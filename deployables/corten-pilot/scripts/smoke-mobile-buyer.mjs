@@ -411,6 +411,28 @@ async function deliveredCart(page, js, theme) {
   const costs = summary.getByRole("table");
   await expect(costs).toBeVisible();
   const totals = costs.getByRole("row", { name: /Delivered total/ }).getByRole("cell");
+  async function expectComparisonInView() {
+    await expect(costs.getByRole("columnheader", { name: "With the switch" })).toBeInViewport({ ratio: 1 });
+    await expect(totals.last()).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        costs.evaluate((table) =>
+          [table.querySelector("thead th:last-child"), table.querySelector("tbody tr:last-child td:last-child")].every(
+            (cell) => {
+              const rect = cell.getBoundingClientRect();
+              return cell.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+            },
+          ),
+        ),
+      )
+      .toBe(true);
+  }
+  if (!js) {
+    await expectComparisonInView();
+  } else {
+    await expect(costs).not.toHaveAttribute("autofocus");
+    await expect(page.getByRole("heading", { name: "Your cart", exact: true })).toBeInViewport({ ratio: 1 });
+  }
   await expect(totals).toHaveText(["$463.99Estimated", "$457.87Estimated"]);
   await expect(costs.getByRole("row", { name: /Shipping/ })).toContainText("$8.37");
   await expect(summary).toContainText("Save an estimated $6.12 delivered");
@@ -537,12 +559,28 @@ async function deliveredCart(page, js, theme) {
   }
   assert.deepEqual(reads, ["GET"]);
   assert.deepEqual(checkouts, []);
-  page.off("request", count);
   if (!js) {
     await page.goBack();
     await expect(compare).toBeVisible();
+    await compare.click();
+    await expectComparisonInView();
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  for (let i = 0; i < 2; i++) {
+    const before = reads.length;
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) => new URL(r.url()).pathname === "/account/cart/delivered" && r.request().isNavigationRequest(),
+      ),
+      update.click(),
+    ]);
+    assert.equal(response.status(), 200);
+    await expect(costs).toBeFocused();
+    await expectComparisonInView();
+    assert.deepEqual(reads.slice(before), ["GET"]);
+    assert.deepEqual(checkouts, []);
+  }
+  page.off("request", count);
 }
 
 async function mixedCart(page, js, theme) {

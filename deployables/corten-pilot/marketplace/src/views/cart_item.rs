@@ -115,18 +115,24 @@ pub fn CartReview<C: Render>(children: C) -> impl Render {
 #[derive(Id)]
 struct OrderSummaryId;
 
+// The patch root is display:contents on phones. Target the visible result, not its wrapper.
+#[derive(Id)]
+struct CartCostsId;
+
 #[component(css = CartItem)]
 pub fn ChangedSummary(t: CartMsg) -> impl Patch {
     html! {
         <div id={OrderSummaryId} class={(Summary, Motion { effect: Effect::Controls })}>
             <p class={Muted} role="status">{t.page_delivery_changed()}</p>
-            <a class={Button} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_compare()}</a>
+            <a class={Button} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
+                {t.page_delivery_compare()}
+            </a>
         </div>
     }
 }
 
 #[component(css = CartItem)]
-pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen) -> impl Patch {
+pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> impl Patch {
     let readiness = screen.readiness.as_ref();
     let subtotal = readiness.and_then(|r| r.estimated_subtotal.as_ref());
     let checkout = readiness.map(|r| &r.declined).filter(|s| s.status == "ready");
@@ -143,22 +149,32 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen) -> impl Patch {
     html! {
         <div id={OrderSummaryId} class={(Summary, Motion { effect: Effect::Controls })}>
             if let Some(q) = quote {
-                <CostComparison t={t} quote={q} screen={screen} />
+                <CostComparison t={t} quote={q} screen={screen} focus={document} />
             } else {
-                <CartTotals t={t} items={screen.item_count()} total={&total} known={subtotal.is_some()} />
+                <CartTotals
+                    t={t}
+                    items={screen.item_count()}
+                    total={&total}
+                    known={subtotal.is_some()}
+                    focus={document && matches!(screen.delivery, Delivery::Failed)}
+                />
             }
             if let (Delivery::Deferred, Some(r)) = (&screen.delivery, readiness) {
                 <p class={Finding} role="status">{t.page_delivery_finding()}</p>
                 <p class={Unavailable} role="status">{t.page_delivery_unknown()}</p>
-                <a class={(Button, Compare)} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_compare()}</a>
+                <a class={(Button, Compare)} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
+                    {t.page_delivery_compare()}
+                </a>
                 {ReadAgain::now(url::DeliveredCart { comparison: CartComparison {
                     snapshot: Some(r.loaded.snapshot_id.clone()), revision: Some(r.loaded.source_revision.clone()),
                 } })}
             } else if matches!(screen.delivery, Delivery::CompareAgain) {
-                <a class={Button} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_compare()}</a>
+                <a class={Button} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
+                    {t.page_delivery_compare()}
+                </a>
             } else if matches!(screen.delivery, Delivery::Failed) {
                 <p class={Muted} role="status">{t.page_delivery_unknown()}</p>
-                <a class={Button} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_update()}</a>
+                <a class={Button} href={url::DeliveredCart::default()} data-reload rel="nofollow">{t.page_delivery_update()}</a>
             }
             <CheckoutBar
                 t={t}
@@ -181,7 +197,7 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen) -> impl Patch {
 }
 
 #[component(css = CartItem)]
-fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScreen) -> impl Render {
+fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScreen, focus: bool) -> impl Render {
     let current = &quote.current;
     let alternative = quote.alternative.as_ref();
     let rows = [
@@ -194,7 +210,7 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
     let switch = screen.readiness.as_ref().and_then(|r| r.accepted.as_ref());
     html! {
         <section class={Quote} aria-label={t.page_delivery_compare()} aria-live="polite">
-            <table>
+            <table id={CartCostsId} tabindex="-1" autofocus={focus}>
                 <thead>
                     <tr>
                         <th scope="col">{t.page_items()} " · " <span data-items>{screen.item_count()}</span></th>
@@ -223,7 +239,10 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
                         <p class={Muted}>{t.page_delivery_unknown()}</p>
                     }
                 </div>
-                <a class={RefreshQuote} href={url::DeliveredCart::default()} rel="nofollow">{t.page_delivery_update()}</a>
+                // A same-document fragment would only scroll. Refresh needs a new GET every time.
+                <a class={RefreshQuote} href={url::DeliveredCart::default()} data-reload rel="nofollow">
+                    {t.page_delivery_update()}
+                </a>
             </div>
             if let (Some(snapshot), Some(savings)) = (switch, quote.savings.amount()) {
                 <div class={Switch}>
@@ -543,9 +562,9 @@ pub fn CartIssue<'a>(title: &'a str, text: &'a str) -> impl Render {
 
 /// The API's item subtotal is not a delivered quote.
 #[component(css = CartItem)]
-pub fn CartTotals<'a>(t: CartMsg, items: u64, total: &'a MoneyDisplay, known: bool) -> impl Render {
+pub fn CartTotals<'a>(t: CartMsg, items: u64, total: &'a MoneyDisplay, known: bool, focus: bool) -> impl Render {
     html! {
-        <dl class={(Totals, AmountList {})}>
+        <dl id={CartCostsId} tabindex="-1" autofocus={focus} class={(Totals, AmountList {})}>
             <div>
                 <dt>{t.page_items()}</dt>
                 <dd data-items>{items}</dd>
@@ -627,7 +646,7 @@ pub fn CheckoutForm<'a>(snapshot: Option<&'a Snapshot>, label: &'a str, primary:
 #[component(css = CartItem)]
 pub fn EmptyCart(t: CartMsg, missing: bool) -> impl Render {
     html! {
-        <div class={Empty}>
+        <div id={CartCostsId} class={Empty}>
             <p class={NoticeTitle}>{t.page_your_cart_is_empty()}</p>
             if missing {
                 <p class={Muted}>{t.route_cart_missing_after_fresh_write()}</p>

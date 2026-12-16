@@ -935,7 +935,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                         }
                     </CartList>
                 </cart_item::CartReview>
-                <OrderSummary t={t} screen={screen} />
+                <OrderSummary t={t} screen={screen} document />
             </CartStack>
         }
     }
