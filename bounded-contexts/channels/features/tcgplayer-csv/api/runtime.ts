@@ -397,9 +397,11 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`tcgplayer-run:${input.connectionId}`]);
     const existing = await readChannelSyncRunByReservation(db, input.reservationId, true);
     if (existing) {
-      // Only an identical replay is answered; anything else already bound this reservation. The
-      // replayed binding must digest to the bound run, not merely name its digest.
+      // Only an identical replay of a run still awaiting its settlement is answered; anything else
+      // already bound or settled this reservation. The replayed binding must digest to the bound run,
+      // not merely name its digest.
       if (
+        existing.state === "awaiting-verification" &&
         existing.runId === connectorReadbackRunId(binding.batchDigest) &&
         existing.basisKind === "connector-readback" &&
         existing.basisDigest === binding.batchDigest &&

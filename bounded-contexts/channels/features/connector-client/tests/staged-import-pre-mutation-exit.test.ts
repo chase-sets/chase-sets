@@ -28,6 +28,7 @@ const bindStatusLatchBypass: Edit = [
 const bindFitCredit: Edit = ["fit(plan.platformReadMs);", "fit(plan.platformReadMs, true);"];
 const bindAbortBypass: Edit = ['text === "{}" && !signal.aborted', 'text === "{}"'];
 const bindBodyBypass: Edit = ['response.ok && text === "{}"', "response.ok"];
+const bindPostedBypass: Edit = ["bindPosted ||", ""];
 const bindStatusBypass: Edit = ["response.status === 400 && bindRefusedAsInvalid(text)", "bindRefusedAsInvalid(text)"];
 const invalidInput = () => Response.json({ code: "report-refused", reason: "invalid-input" }, { status: 400 });
 
@@ -322,14 +323,15 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
       expect(h.guard.boundRunId()).toBeNull();
       // A second bind that the server would accept must not be posted once the first is ambiguous.
       h.hooks.bind = async () => Response.json({});
-      const again = h.bind();
-      if (bypass) await again;
-      else await expect(again).rejects.toThrow("staged-import-authority-refused");
-      expect(h.guard.boundRunId()).toBe(bypass ? `tcgplayer-staged-${"d".repeat(64)}` : null);
-      if (bypass) continue;
+      await expect(h.bind()).rejects.toThrow("staged-import-authority-refused");
+      expect(h.guard.boundRunId()).toBeNull();
       await expect(h.send(1)).rejects.toThrow("staged-import-authority-refused");
-      await expect(h.guard.refuseBeforeMutation()).rejects.toThrow("staged-import-outcome-unknown");
-      expect(h.released()).toEqual([]);
+      // The ambiguous bind may have bound a run, so the batch is never released as a run-less hold;
+      // only the stop latch keeps it unknown.
+      const refusal = h.guard.refuseBeforeMutation();
+      if (bypass) await refusal;
+      else await expect(refusal).rejects.toThrow("staged-import-outcome-unknown");
+      expect(h.released()).toHaveLength(bypass ? 1 : 0);
     }
   });
 
@@ -373,6 +375,25 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
       await h.send(0);
       h.hooks.bind = async () => Response.json({ code: "report-refused", reason: "invalid-input" }, { status: 409 });
       await expect(h.bind()).rejects.toThrow(bypass ? "staged-import-bind-invalid" : "staged-import-outcome-unknown");
+    }
+  });
+
+  it("posts no second bind after a 400 invalid-input refusal, and still releases the run-less hold", async () => {
+    for (const bypass of [false, true]) {
+      const h = await handle(["read", "mutation"], bypass ? [bindPostedBypass] : []);
+      await h.send(0);
+      let posts = 0;
+      h.hooks.bind = async () => (++posts === 1 ? invalidInput() : Response.json({}));
+      await expect(h.bind()).rejects.toThrow("staged-import-bind-invalid");
+      const again = h.bind();
+      if (bypass) await again;
+      else await expect(again).rejects.toThrow("staged-import-authority-refused");
+      expect(posts).toBe(bypass ? 2 : 1);
+      expect(h.guard.boundRunId()).toBe(bypass ? `tcgplayer-staged-${"d".repeat(64)}` : null);
+      if (bypass) continue;
+      await expect(h.send(1)).rejects.toThrow("staged-import-authority-refused");
+      await h.guard.refuseBeforeMutation();
+      expect(h.released()).toHaveLength(1);
     }
   });
 

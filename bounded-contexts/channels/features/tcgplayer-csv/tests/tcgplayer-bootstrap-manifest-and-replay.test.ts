@@ -48,6 +48,8 @@ describe("tcgplayer-bootstrap-manifest-and-replay", () => {
     expect(add).not.toContain("VALIDATE CONSTRAINT");
     expect(validate).toContain("VALIDATE CONSTRAINT");
     expect(validate).not.toMatch(/ADD (COLUMN|CONSTRAINT)/);
+    // Validation looks the checks up only on the two run tables, never by name across the database.
+    expect(validate).toContain("relation.oid IN ('channel_sync_runs'::regclass, 'channel_sync_run_rows'::regclass)");
     for (const check of [
       "channel_sync_runs_basis_check",
       "channel_sync_runs_staged_readback_check",

@@ -235,9 +235,12 @@ END $migration$`;
 const validateConnectorReadbackRunChecksSql = `DO $migration$
 DECLARE target record;
 BEGIN
-  FOR target IN SELECT check_constraint.conrelid::regclass::text AS table_name, check_constraint.conname AS constraint_name
+  FOR target IN SELECT relation.relname AS table_name, check_constraint.conname AS constraint_name
       FROM pg_constraint AS check_constraint
-      WHERE check_constraint.conname IN (${connectorReadbackRunChecks.map((name) => `'${name}'`).join(", ")})
+      JOIN pg_class AS relation ON relation.oid = check_constraint.conrelid
+      WHERE relation.oid IN ('channel_sync_runs'::regclass, 'channel_sync_run_rows'::regclass)
+        AND check_constraint.contype = 'c'
+        AND check_constraint.conname IN (${connectorReadbackRunChecks.map((name) => `'${name}'`).join(", ")})
         AND NOT check_constraint.convalidated LOOP
     EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', target.table_name, target.constraint_name);
   END LOOP;

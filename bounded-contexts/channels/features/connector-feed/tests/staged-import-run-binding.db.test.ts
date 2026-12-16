@@ -208,6 +208,9 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
       state: "application-unknown",
       staged_readback: { kind: "applied", counts: { preRows: 1, postRows: 1, members: 1 } },
     });
+    // A settled run is never re-answered as bound, so a late replay cannot reopen writes against it.
+    expect((await h.request("report", bound)).status).toBe(409);
+    expect(await runs()).toHaveLength(1);
   });
 
   it("re-runs the connector-readback migration idempotently and leaves its checks validated", async () => {

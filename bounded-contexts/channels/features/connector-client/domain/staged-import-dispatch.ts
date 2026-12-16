@@ -302,6 +302,8 @@ export async function prepareStagedImportDispatch(
   let stopped = false;
   // Set only by a 2xx bind; no provider write may be sent before it.
   let bound = false;
+  // A handle posts at most one bind: a refused, lost or accepted bind is never followed by another.
+  let bindPosted = false;
   let policyRevision: string | undefined;
   let policyStarted = started;
   let timing: StagedImportTiming;
@@ -568,6 +570,7 @@ export async function prepareStagedImportDispatch(
         busy ||
         stopped ||
         bound ||
+        bindPosted ||
         signal.aborted ||
         !plan.composedRows ||
         stagedRun.batchDigest !== plan.batchDigest
@@ -586,6 +589,7 @@ export async function prepareStagedImportDispatch(
         const timeout = AbortSignal.timeout(plan.platformReadMs);
         let response: Response;
         let text: string;
+        bindPosted = true;
         try {
           response = await ports.request(
             new Request(
