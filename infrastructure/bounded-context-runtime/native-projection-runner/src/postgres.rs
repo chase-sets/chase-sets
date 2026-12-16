@@ -29,10 +29,15 @@ pub trait Projection {
 
 mod lease;
 mod recovery;
+mod retry;
 pub(crate) mod source;
 pub(crate) mod target;
 pub use lease::{run_fenced, run_once};
 pub use recovery::{Recovered, Recovery, Request, recover_fenced};
+pub use retry::{
+    BlockedStreamRetried, BlockedStreamRetryState, Retried, STREAM_ID_LIMIT, StillBlocked,
+    retry_fenced,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

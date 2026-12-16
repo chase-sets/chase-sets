@@ -57,17 +57,130 @@ export function assertSandboxPostgresSettings(effective, composeSource) {
   }
 }
 
+// The sandbox Postgres serves TLS from these files, which its entrypoint makes in the data volume.
+const sandboxPostgresTlsSettings = Object.freeze({
+  ssl: "on",
+  ssl_cert_file: "/var/lib/postgresql/tls/server.crt",
+  ssl_key_file: "/var/lib/postgresql/tls/server.key",
+});
+export const sandboxPostgresCaPath = "/var/lib/postgresql/tls/ca.crt";
+
 export function configuredSandboxPostgresSettings(composeSource) {
   const command = parseYaml(composeSource)?.services?.postgres?.command;
   if (!Array.isArray(command) || command[0] !== "postgres") throw new Error("Missing sandbox Postgres command.");
   const settings = {};
   for (let index = 1; index < command.length; index += 2) {
-    const match = /^([a-z_]+)=(\d+)$/.exec(command[index + 1]);
+    const match = /^([a-z_]+)=(\S+)$/.exec(command[index + 1]);
     if (command[index] !== "-c" || !match || Object.hasOwn(settings, match[1]))
       throw new Error("Invalid sandbox Postgres setting.");
-    settings[match[1]] = Number(match[2]);
+    const [, name, value] = match;
+    if (Object.hasOwn(sandboxPostgresTlsSettings, name)) {
+      if (value !== sandboxPostgresTlsSettings[name]) throw new Error("Invalid sandbox Postgres setting.");
+      continue;
+    }
+    if (!/^\d+$/.test(value)) throw new Error("Invalid sandbox Postgres setting.");
+    settings[name] = Number(value);
   }
   return settings;
+}
+
+/**
+ * Reads the CA the sandbox Postgres entrypoint made, so a native client verifies this server as it
+ * verifies a managed cluster. The certificate is public; the CA key never leaves the entrypoint.
+ */
+export function readSandboxPostgresCa({ invocation, env, execute = spawnSync }) {
+  const result = execute(
+    invocation.command,
+    [...invocation.args, "exec", "-T", "postgres", "cat", sandboxPostgresCaPath],
+    {
+      env: buildMinimalProcessEnvironment(env),
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  if (result.error || result.status !== 0) {
+    throw new Error(`Unable to read the sandbox Postgres CA. Exit status: ${result.status}.`, { cause: result.error });
+  }
+  const pem = String(result.stdout).replaceAll("\r\n", "\n");
+  if (!/^-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n?$/.test(pem)) {
+    throw new Error("The sandbox Postgres CA is not a single PEM certificate. Recreate the owned Postgres container.");
+  }
+  return pem.endsWith("\n") ? pem : `${pem}\n`;
+}
+
+// The worker runs the native Discovery host (category and search projections) only when asked;
+// otherwise it keeps the TypeScript projections. The host serves Unix sockets, so it needs Linux or macOS.
+export const devDiscoveryHostModeEnv = "CHASE_SETS_DEV_DISCOVERY_HOST";
+
+export function discoveryHostBinaryPath(environment = process.env) {
+  const configured = environment.WORKER_DISCOVERY_HOST_BINARY?.trim();
+  if (configured) return path.resolve(configured);
+  const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  return path.join(
+    repositoryRoot,
+    "deployables",
+    "platform-worker",
+    "native",
+    "target",
+    "debug",
+    "discovery-projections",
+  );
+}
+
+/** The built host to run, or undefined for the TypeScript projections. */
+export function resolveDevDiscoveryHost(environment = process.env, platform = process.platform) {
+  const mode = environment[devDiscoveryHostModeEnv]?.trim() || "typescript";
+  if (mode === "typescript") return undefined;
+  if (mode !== "native") throw new Error(`${devDiscoveryHostModeEnv} must be typescript or native.`);
+  if (platform === "win32") {
+    throw new Error(
+      `${devDiscoveryHostModeEnv}=native needs Linux or macOS: the native Discovery host serves Unix sockets.`,
+    );
+  }
+  return { binary: discoveryHostBinaryPath(environment) };
+}
+
+// Explicit development environment the child filter would otherwise read as a database selector:
+// the native Discovery host's CA path. Its value must be the sandbox CA file, nothing else.
+const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
+
+/**
+ * Keeps a worker on the TypeScript projections even when the developer's shell carries host settings
+ * (for example a WORKER_DISCOVERY_HOST_BINARY kept for a native run), which it would otherwise inherit.
+ */
+export const typescriptDevDiscoveryHostWorkerEnv = Object.freeze({
+  WORKER_DISCOVERY_CATEGORY_HOST: "off",
+  WORKER_DISCOVERY_SEARCH_HOST: "off",
+  WORKER_DISCOVERY_HOST_BINARY: "",
+});
+
+/**
+ * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the
+ * Catalog, Discovery and control owners, each with its own role, as a deployed host binds them.
+ */
+export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
+  if (!path.isAbsolute(binary) || !path.isAbsolute(ca))
+    throw new Error("The Discovery host binary and CA must be absolute.");
+  const verified = (databaseUrl) => {
+    const url = new URL(databaseUrl);
+    if (url.hostname !== "localhost" || url.search !== "")
+      throw new Error("Sandbox database URLs must be plain localhost URLs.");
+    url.searchParams.set("sslmode", "verify-full");
+    url.searchParams.set("sslrootcert", ca);
+    url.searchParams.set("uselibpqcompat", "true");
+    return url.toString();
+  };
+  const { catalog, discovery } = sandbox.contextDatabaseUrls;
+  if (!catalog || !discovery) throw new Error("The sandbox has no Catalog or Discovery database.");
+  return {
+    WORKER_DISCOVERY_CATEGORY_HOST: "native",
+    WORKER_DISCOVERY_SEARCH_HOST: "native",
+    WORKER_DISCOVERY_HOST_BINARY: binary,
+    CHASE_SETS_DEV_POSTGRES_CA: ca,
+    BOOTSTRAP_DATABASE_URL_CATALOG: verified(catalog),
+    BOOTSTRAP_DATABASE_URL_DISCOVERY: verified(discovery),
+    BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL: verified(sandbox.controlDatabaseUrl),
+  };
 }
 
 // The marketplace host's base definition. It names no workspace: the marketplace is the Corten pilot's,
@@ -140,6 +253,7 @@ function isDatabaseUrlName(name) {
     name === "DATABASE_URL" ||
     name === "TEST_DATABASE_URL" ||
     name.startsWith("DATABASE_URL_") ||
+    name.startsWith("BOOTSTRAP_DATABASE_URL_") ||
     name.endsWith("_DATABASE_URL")
   );
 }
@@ -180,6 +294,8 @@ export function buildPlatformChildEnvironment(baseEnvironment, explicitEnvironme
     }
     if (isDatabaseUrlName(normalized)) {
       requireLocalExplicitDatabaseUrl(normalized, value);
+    } else if (normalized === devPostgresCaName) {
+      if (!path.isAbsolute(value) || !value.endsWith(`${path.sep}ca.crt`)) continue;
     } else if (isPotentialDatabaseSelectorName(normalized)) {
       continue;
     }

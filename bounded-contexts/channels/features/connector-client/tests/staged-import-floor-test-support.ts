@@ -78,8 +78,10 @@ export function validationRejectedResult(
   };
 }
 
-export const stagedOrigin = "http://127.0.0.1:46175";
-export const hop = () => new Request(`${stagedOrigin}/hop`, { redirect: "error" });
+export const stagedOrigin = "http://127.0.0.1:9";
+// The qualified Staged read path, so the dispatch guard admits the hop as the planned read.
+export const hop = () =>
+  new Request(`${stagedOrigin}/Admin/Pricing/DownloadStagedInventoryExportCSV`, { redirect: "error" });
 
 export async function floorFixture(
   durations = [1000, 1000, 1000],
@@ -162,6 +164,7 @@ export async function floorFixture(
   const executor: ConnectorExecutor = {
     ...f.executor,
     providerRequests: "tcgplayer-staged-import",
+    providerOrigin: stagedOrigin,
     dispatchDeadlineMs: 600000,
     prepare,
     dispatchOnce: dispatch,
