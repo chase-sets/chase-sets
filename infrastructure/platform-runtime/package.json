@@ -27,6 +27,7 @@
     "./inline-seed-db-test-support": "./inline-seed-db-test-support.ts",
     "./live-connection-status": "./live-connection-status.ts",
     "./link-intents": "./link-intents.ts",
+    "./link-intent-test-support": "./link-intent-test-support.ts",
     "./mcp": "./mcp.ts",
     "./mcp-audit-log": "./mcp-audit-log.ts",
     "./mcp-contracts": "./mcp-contracts.ts",

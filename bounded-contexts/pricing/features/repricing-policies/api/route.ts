@@ -18,7 +18,7 @@ import {
 import type { RepricingFloor, RepricingPolicyScope } from "../domain/domain";
 import { RepricingConfigurationConflict } from "./configuration";
 import { canonicalJson } from "../../repricing-engine/api/dry-run";
-import { reviseShippingTerms, shippingEdit, shippingTerms } from "./shipping-terms";
+import { reviseShippingTerms, shippingCurrencies, shippingEdit, shippingTerms } from "./shipping-terms";
 
 export function createRepricingPolicyRoutes(
   services: Omit<RepricingPolicyServices, "commandHandler"> & RepricingPolicyActivationServices,
@@ -146,10 +146,21 @@ export function createRepricingPolicyRoutes(
     if (!loaded) return c.json({ error: { code: "not_found" } }, 404);
     const configuration = await services.getPolicyConfigurationStatus(accountId, policyId);
     const policy = configuration.installedState ?? loaded.state;
+    const currencies = shippingCurrencies(policy);
+    const coverage = currencies.length
+      ? await services.shippingCoverage(accountId, currencies).catch(() => {
+          console.warn("pricing.shipping-evidence.read-failed");
+          return undefined;
+        })
+      : undefined;
     return c.json({
       ...policy,
       configuration,
-      shippingTerms: shippingTerms(policy, configuration.installedRevision),
+      shippingTerms: shippingTerms(
+        policy,
+        configuration.installedRevision,
+        coverage ? (currency) => coverage(accountId, currency) : undefined,
+      ),
     });
   });
   app.post("/:policyId/shipping-terms", async (c) => {

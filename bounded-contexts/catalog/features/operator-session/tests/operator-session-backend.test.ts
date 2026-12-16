@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { guardSamePoolReentry } from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
 import { takeSamePoolReentryViolations } from "@chase-sets/event-core-postgres/same-pool-reentry-test-support";
-import { withOperatorSessionBackend } from "../api/operation";
+import { afterOperatorSessionCommit, withOperatorSessionBackend } from "../api/operation";
 
 function failingBackend(
   options: { contended?: number; idleInTransactionSessionTimeoutMillis?: number; lostConnectionOn?: string } = {},
@@ -28,6 +28,63 @@ function failingBackend(
   };
   return { pool, release, statements };
 }
+
+it("runs after-commit work once the lock transaction commits, never inside a rolled-back savepoint", async () => {
+  const fake = failingBackend();
+  const ran: number[] = [];
+  const record = () => ran.push(fake.statements.length);
+  await withOperatorSessionBackend(fake.pool, async (bound) => {
+    expect(afterOperatorSessionCommit(bound, record)).toBe(true);
+    await withPgTransaction(bound, async () => {
+      afterOperatorSessionCommit(bound, record);
+    });
+    await expect(
+      withPgTransaction(bound, async () => {
+        afterOperatorSessionCommit(bound, () => ran.push(-1));
+        throw new Error("synthetic rollback");
+      }),
+    ).rejects.toThrow("synthetic rollback");
+    expect(ran).toEqual([]);
+  });
+  expect(fake.statements.at(-1)).toBe("COMMIT");
+  expect(ran).toEqual([fake.statements.length, fake.statements.length]);
+  expect(afterOperatorSessionCommit(fake.pool, record)).toBe(false);
+});
+
+it("hands a nested session's after-commit work to the outer session", async () => {
+  const fake = failingBackend();
+  const ran: string[] = [];
+  await withOperatorSessionBackend(fake.pool, async (outer) => {
+    await withOperatorSessionBackend(outer, async (inner) => {
+      afterOperatorSessionCommit(inner, () => ran.push("kept"));
+    });
+    // The nested session only released a savepoint of the outer one.
+    expect(ran).toEqual([]);
+    await expect(
+      withPgTransaction(outer, async () => {
+        await withOperatorSessionBackend(outer, async (inner) => {
+          afterOperatorSessionCommit(inner, () => ran.push("rolled back"));
+        });
+        throw new Error("synthetic rollback");
+      }),
+    ).rejects.toThrow("synthetic rollback");
+  });
+  expect(ran).toEqual(["kept"]);
+});
+
+it("drops a nested session's after-commit work when the outer COMMIT fails", async () => {
+  const fake = failingBackend({ lostConnectionOn: "COMMIT" });
+  const ran: string[] = [];
+  await expect(
+    withOperatorSessionBackend(fake.pool, async (outer) => {
+      await withOperatorSessionBackend(outer, async (inner) => {
+        afterOperatorSessionCommit(inner, () => ran.push("nested"));
+      });
+      afterOperatorSessionCommit(outer, () => ran.push("outer"));
+    }),
+  ).rejects.toMatchObject({ code: "custody-unavailable" });
+  expect(ran).toEqual([]);
+});
 
 it("tracks a raw-pool checkout from a transaction using the bound savepoint client", async () => {
   const { pool } = failingBackend();

@@ -25,6 +25,7 @@ import {
 } from "./features/recommendations/integrations/source/source-projection";
 import { buildPricingOwnSaleObservationProjectionHandlers } from "./features/own-sale-observations/integrations/inventory/projection";
 import { buildPricingMarketTradesProjectionHandlers } from "./features/market-trades/integrations/source/source-projection";
+import { shippingEvidenceHandlers } from "./features/market-trades/integrations/source/shipping-evidence";
 import {
   buildPricingMarketTradesAuthenticityIntegrityProjectionHandlers,
   buildPricingMarketTradesIdentityIntegrityProjectionHandlers,
@@ -67,6 +68,7 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
   projectionHandlerSets: (services) => services.projectors,
   buildSubscriptions: (services) => {
     const marketTradesHandlers = buildPricingMarketTradesProjectionHandlers(services.db);
+    const shipping = shippingEvidenceHandlers(services.db);
 
     return [
       ...buildEventSubscriptionsFromManifest({
@@ -88,6 +90,9 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
           "fulfillment.pricing-fulfillment-input-projection": () =>
             buildPricingFulfillmentInputProjectionHandlers(services.db),
           "ordering.pricing-market-trades-projection": () => marketTradesHandlers,
+          "ordering.pricing-shipping-evidence-projection": () => shipping,
+          "payments.pricing-shipping-evidence-projection": () => shipping,
+          "fulfillment.pricing-shipping-evidence-projection": () => shipping,
           "fulfillment.pricing-market-trades-projection": () => marketTradesHandlers,
           "identity.pricing-market-trades-projection": () =>
             buildPricingMarketTradesIdentityIntegrityProjectionHandlers(services.db),

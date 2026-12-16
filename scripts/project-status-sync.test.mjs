@@ -869,7 +869,11 @@ describe("planner correction and lane ownership", () => {
   it("only reconciles the board on manual dispatch and serializes refreshes", () => {
     const workflow = parse(readFileSync(path.join(repoRoot, ".github/workflows/project-status-sync.yml"), "utf8"));
     expect(workflow.on).toEqual({
-      workflow_dispatch: null,
+      workflow_dispatch: {
+        inputs: {
+          apply: { type: "boolean", default: false, required: false, description: expect.any(String) },
+        },
+      },
     });
     expect(workflow.concurrency).toEqual({ group: "project-status-sync", "cancel-in-progress": false });
     expect(workflow.permissions).toEqual({ contents: "read" });
@@ -1364,11 +1368,24 @@ describe("enforcing workflow contract", () => {
     ),
   );
 
-  it("selects exactly one real enforcement path by workflow shape", () => {
+  it("keeps credential proofs read-only unless a manual dispatch explicitly requests changes", () => {
     expect(enforcingJobs).toHaveLength(1);
     const enforcingSteps = enforcingJobs[0].steps.filter((step) => typeof step.run === "string");
     expect(enforcingSteps).toHaveLength(1);
-    expect(enforcingSteps[0].run).toBe("node ./scripts/project-status-sync.mjs");
+    const [step] = enforcingSteps;
+    const bash = process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash";
+    for (const apply of ["", "false", "true"]) {
+      const result = spawnSync(bash, ["-ec", `node() { printf '%s\\n' "$@"; return 17; }\n${step.run}`], {
+        env: { APPLY_CHANGES: apply },
+        encoding: "utf8",
+        windowsHide: true,
+      });
+      expect(result.status).toBe(17);
+      expect(result.stdout.trim().split(/\r?\n/)).toEqual(
+        apply === "true" ? ["./scripts/project-status-sync.mjs"] : ["./scripts/project-status-sync.mjs", "--dry-run"],
+      );
+    }
+    expect(step.env.APPLY_CHANGES).toBe("${{ inputs.apply }}");
   });
 
   it("skips only a wholly unconfigured repository and runs every partial configuration", () => {
