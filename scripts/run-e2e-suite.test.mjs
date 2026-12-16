@@ -130,7 +130,10 @@ describe("unpaired connector extension batching", () => {
   it("dispatches each connector project alone, once, even beside other suites", () => {
     const legs = [`${extension}_authority`, `${extension}_restart_probe`];
     expect(suiteRegistry.batchBrowserE2eSuiteIds([extension, extension])).toEqual(legs);
-    expect(suiteRegistry.batchBrowserE2eSuiteIds([extension, "platform_mcp_sdk"])).toEqual(["platform_mcp_sdk", ...legs]);
+    expect(suiteRegistry.batchBrowserE2eSuiteIds([extension, "platform_mcp_sdk"])).toEqual([
+      "platform_mcp_sdk",
+      ...legs,
+    ]);
   });
 
   it("partitions the former Chromium selection by whole spec without dropping or repeating serial groups", async () => {
