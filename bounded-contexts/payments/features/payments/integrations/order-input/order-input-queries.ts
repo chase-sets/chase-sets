@@ -5,6 +5,7 @@ import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import {
   toPublicListingEvidenceSnapshotGallery,
   type ListingEvidenceSnapshot,
+  type ListingPhotoDelivery,
   type MarketplaceListingPublicGalleryImage,
 } from "../../../../support/request-support/listing-evidence";
 
@@ -51,6 +52,8 @@ export async function listPaymentOrderInputs(
   db: PgQueryable,
   orderIds: readonly OrderId[],
   buyerAccountId: AccountId,
+  /** Where Listing photos are served from now; without it the photo galleries are empty. */
+  photoDelivery?: ListingPhotoDelivery,
 ): Promise<readonly PaymentOrderInputRow[]> {
   if (orderIds.length === 0) {
     return [];
@@ -107,7 +110,10 @@ export async function listPaymentOrderInputs(
               {
                 line_id: String(value.lineId ?? ""),
                 item_title: String(value.itemTitle ?? "Item"),
-                gallery: toPublicListingEvidenceSnapshotGallery(snapshot as ListingEvidenceSnapshot),
+                // The stored line has no Listing ID, so the key's own Listing is used; its layout is still checked.
+                gallery: toPublicListingEvidenceSnapshotGallery(snapshot as ListingEvidenceSnapshot, {
+                  delivery: photoDelivery,
+                }),
               },
             ];
           })

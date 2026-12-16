@@ -64,6 +64,7 @@ import {
 } from "./creation-recovery";
 import type { WalletFundingServices } from "../../wallet-funding/api/runtime";
 import { listPaymentOrderInputs, type PaymentOrderInputRow } from "../integrations/order-input/order-input-queries";
+import type { ListingPhotoDelivery } from "../../../support/request-support/listing-evidence";
 import {
   submitPaymentDisputeEvidence,
   type PaymentDisputeEvidenceSubmissionResult,
@@ -190,6 +191,8 @@ type PaymentRuntimeDeps = Readonly<{
   resolveCardAuthenticationPolicy?: () => Promise<CardAuthenticationPolicyValue>;
   notificationOutbox?: NotificationOutbox;
   webhookTelemetry?: ProviderWebhookTelemetry;
+  /** Where Listing photos are served from now; absent leaves order photo galleries empty. */
+  listingPhotoDelivery?: ListingPhotoDelivery;
 }>;
 
 /**
@@ -1925,7 +1928,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     async listAccountOrderInputs(params) {
       const accountId = normalizeRequiredText(params.accountId, "Account is required.") as AccountId;
       const orderIds = normalizeOrderIds(params.orderIds);
-      const orders = await listPaymentOrderInputs(deps.db, orderIds, accountId);
+      const orders = await listPaymentOrderInputs(deps.db, orderIds, accountId, deps.listingPhotoDelivery);
       const ordersById = new Map(orders.map((order) => [order.order_id, order]));
       return orderIds.map((orderId) => {
         const order = ordersById.get(orderId);
