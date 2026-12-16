@@ -83,6 +83,7 @@ mod shipments;
 mod shipping_setup;
 mod sign_in;
 mod site;
+mod sku_review;
 mod submitted_offers;
 mod support;
 mod support_list;

@@ -1,0 +1,279 @@
+//! The TCGplayer listing review (see `sku_review`): counts first, then the one account-level
+//! question while it is open, then each listing that needs the seller with its few choices. The
+//! listings Chase Sets cannot stock stay behind a link. Every answer is a form that posts to the
+//! page, so it works without JavaScript.
+use corten::prelude::*;
+use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+
+use crate::{
+    api::{ChannelSkuAction as Action, ChannelSkuItem as Item, ChannelSkuItemPage as ItemPage},
+    app::url,
+    sku_review::{Notice, Place, ReviewInput, ReviewScreen},
+    text::Pilot,
+};
+
+#[derive(Id)]
+pub struct SkuReviewId;
+
+#[component(css)]
+pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
+    let review = &screen.review;
+    let counts = &review.counts;
+    let assertion = review.form.assertion.as_deref();
+    let raw_default = matches!(assertion, Some("all-raw" | "raw-except-marked"));
+    let place = &screen.place;
+    let at = |place: Place| url::SkuReview { place };
+    let held_open = at(Place { show: Some("held".to_owned()), held: None, ..place.clone() });
+    let needs_more = screen.needs.next_cursor.clone().map(|after| at(Place { needs: Some(after), ..place.clone() }));
+    let slabs_more = screen
+        .slabs
+        .as_ref()
+        .and_then(|page| page.next_cursor.clone())
+        .map(|after| at(Place { slabs: Some(after), ..place.clone() }));
+    let slabs_start = at(Place { slabs: None, ..place.clone() });
+    let held_more = screen
+        .held
+        .as_ref()
+        .and_then(|page| page.next_cursor.clone())
+        .map(|after| at(Place { held: Some(after), ..place.clone() }));
+    html! {
+        <section id={SkuReviewId} class={Page}>
+            <div class={Tools}><a href={url::Inventory::default()}>{t.sku_review_back()}</a></div>
+            <h1 class={Title}>{t.sku_review_title()}</h1>
+            <p class={Muted}>
+                {status(t, &review.status)}
+                if review.status == "matching" {
+                    {" "}
+                    <a href={at(place.clone())}>{t.sku_review_refresh()}</a>
+                }
+            </p>
+            <dl class={Counts}>
+                <div>
+                    <dt>{t.sku_review_stocked()}</dt>
+                    <dd>{counts.matched.to_string()}</dd>
+                </div>
+                <div>
+                    <dt>{t.sku_review_waiting()}</dt>
+                    <dd>{(counts.needs_you + counts.awaiting_form).to_string()}</dd>
+                </div>
+                if counts.matching > 0 {
+                    <div>
+                        <dt>{t.sku_review_matching()}</dt>
+                        <dd>{counts.matching.to_string()}</dd>
+                    </div>
+                }
+            </dl>
+            <div role="status">
+                match screen.notice {
+                    Some(Notice::Saved) => { <p class={Saved}>{t.sku_review_saved()}</p> }
+                    Some(Notice::Changed) => { <p class={Warning}>{t.sku_review_changed()}</p> }
+                    Some(Notice::Unseen) => { <p class={Warning}>{t.sku_review_unseen()}</p> }
+                    Some(Notice::Refused) => { <p class={Warning}>{t.sku_review_refused()}</p> }
+                    None => {}
+                }
+            </div>
+            if !screen.can_manage && (counts.needs_you > 0 || review.form.awaiting > 0) {
+                <p class={Muted}>{t.sku_review_read_only()}</p>
+            }
+            if assertion.is_none() && review.form.awaiting > 0 {
+                <section class={Card} aria-labelledby="sku-review-form">
+                    <h2 id="sku-review-form" class={CardTitle}>{t.sku_review_form_question()}</h2>
+                    <p>{t.sku_review_form_hint()}</p>
+                    <p class={Muted}>{t.sku_review_form_waiting(&review.form.awaiting.to_string())}</p>
+                    if screen.can_manage {
+                        <div class={Actions}>
+                            <FormAnswer screen={screen} assertion="all-raw" primary={true} label={t.sku_review_all_raw()} />
+                            <FormAnswer
+                                screen={screen}
+                                assertion="some-graded"
+                                primary={false}
+                                label={t.sku_review_some_graded()}
+                            />
+                        </div>
+                    }
+                </section>
+            }
+            if let Some(slabs) = &screen.slabs {
+                <section class={Card} aria-labelledby="sku-review-slabs">
+                    <h2 id="sku-review-slabs" class={CardTitle}>{t.sku_review_slabs_title()}</h2>
+                    <p>{t.sku_review_slabs_hint()}</p>
+                    <Items t={t} screen={screen} page={slabs} more={slabs_more.as_ref()} />
+                    if screen.can_manage {
+                        if screen.seen_every_slab() {
+                            <div class={Actions}>
+                                <FormAnswer
+                                    screen={screen}
+                                    assertion="raw-except-marked"
+                                    primary={true}
+                                    label={t.sku_review_slabs_done()}
+                                />
+                            </div>
+                        } else {
+                            <p class={Muted}>
+                                {t.sku_review_slabs_look_first()}
+                                if screen.start_again() {
+                                    {" "}
+                                    <a href={&slabs_start}>{t.sku_review_slabs_from_start()}</a>
+                                }
+                            </p>
+                        }
+                    }
+                </section>
+            }
+            if !screen.needs.items.is_empty() {
+                <section aria-labelledby="sku-review-needs-you">
+                    <h2 id="sku-review-needs-you" class={PartTitle}>{t.sku_review_needs_you()}</h2>
+                    <Items t={t} screen={screen} page={&screen.needs} more={needs_more.as_ref()} />
+                </section>
+            }
+            if counts.excluded > 0 {
+                <section aria-labelledby="sku-review-held">
+                    if let Some(held) = &screen.held {
+                        <h2 id="sku-review-held" class={PartTitle}>{t.sku_review_held_title()}</h2>
+                        <p class={Muted}>{t.sku_review_held_hint()}</p>
+                        <Items t={t} screen={screen} page={held} more={held_more.as_ref()} />
+                    } else {
+                        <p id="sku-review-held">
+                            <a href={&held_open}>{t.sku_review_held_show(&counts.excluded.to_string())}</a>
+                        </p>
+                    }
+                </section>
+            }
+            if raw_default {
+                <details class={Answered}>
+                    <summary>
+                        if assertion == Some("all-raw") { {t.sku_review_raw_all()} } else { {t.sku_review_raw_except()} }
+                    </summary>
+                    if screen.can_manage {
+                        <FormAnswer screen={screen} assertion="" primary={false} label={t.sku_review_change()} />
+                    }
+                </details>
+            }
+        </section>
+    }
+}
+
+/// The hidden fields every form sends: the lists the seller has open stay where they were.
+#[component(css = SkuReviewPage)]
+fn Keep<'a>(place: &'a Place) -> impl Render {
+    let f = ReviewInput::FIELDS;
+    html! {
+        if let Some(show) = &place.show { <input type="hidden" name={f.show} value={show}> }
+        if let Some(needs) = &place.needs { <input type="hidden" name={f.needs} value={needs}> }
+        if let Some(slabs) = &place.slabs { <input type="hidden" name={f.slabs} value={slabs}> }
+        if let Some(held) = &place.held { <input type="hidden" name={f.held} value={held}> }
+    }
+}
+
+/// One account-level answer about the form of the seller's TCGplayer listings.
+#[component(css = SkuReviewPage)]
+fn FormAnswer<'a>(screen: &'a ReviewScreen, assertion: &'a str, primary: bool, label: &'a str) -> impl Render {
+    let f = ReviewInput::FIELDS;
+    let variant = if primary { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+    html! {
+        <form method="post" action={url::SkuReview::default()} data-patch>
+            <input type="hidden" name={f.intent} value="form">
+            <input type="hidden" name={f.assertion} value={assertion}>
+            <input type="hidden" name={f.revision} value={screen.review.form.revision.to_string()}>
+            if let Some(look) = screen.look().filter(|_| assertion == "raw-except-marked") {
+                <input type="hidden" name={f.look} value={look}>
+            }
+            <Keep place={&screen.place} />
+            <button type="submit" class={Button {variant,size:ButtonSize::Md}}>{label}</button>
+        </form>
+    }
+}
+
+/// A page of listings, each with why it is not stocked and what the seller can do, and the link to
+/// this list's next page.
+#[component(css = SkuReviewPage)]
+fn Items<'a>(t: Pilot, screen: &'a ReviewScreen, page: &'a ItemPage, more: Option<&'a url::SkuReview>) -> impl Render {
+    html! {
+        <ul class={List}>
+            for item in &page.items {
+                <li class={Listing}><Entry t={t} screen={screen} item={item} /></li>
+            }
+        </ul>
+        if let Some(more) = more { <p><a href={more}>{t.sku_review_more()}</a></p> }
+    }
+}
+
+#[component(css = SkuReviewPage)]
+fn Entry<'a>(t: Pilot, screen: &'a ReviewScreen, item: &'a Item) -> impl Render {
+    let f = ReviewInput::FIELDS;
+    let listing = &item.listing;
+    html! {
+        <div class={Name}>
+            <strong>{&listing.product_name}</strong>
+            <span class={Muted}>{&listing.set_name}</span>
+            if !listing.number.is_empty() { <span class={Muted}>{&listing.number}</span> }
+            if !listing.condition.is_empty() { <span class={Muted}>{&listing.condition}</span> }
+        </div>
+        // Listings held on the one raw cards question sit under it; the question already says why.
+        if item.reason != "confirm-raw-listings" { <p>{reason(t, &item.reason)}</p> }
+        if screen.can_manage {
+            <div class={Actions}>
+                if let Action::ChooseOption { options, .. } = &item.action {
+                    for option in options {
+                        <form method="post" action={url::SkuReview::default()} data-patch>
+                            <input type="hidden" name={f.intent} value="answer">
+                            <input type="hidden" name={f.sku} value={&item.sku_id}>
+                            <input type="hidden" name={f.option} value={&option.option_id}>
+                            <input type="hidden" name={f.revision} value={item.revision.to_string()}>
+                            <Keep place={&screen.place} />
+                            <button type="submit" class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Sm}}>
+                                {&option.label}
+                            </button>
+                        </form>
+                    }
+                }
+                <form method="post" action={url::SkuReview::default()} data-patch>
+                    <input
+                        type="hidden"
+                        name={f.intent}
+                        value={if matches!(item.action, Action::IncludeAgain) { "include" } else { "ignore" }}
+                    >
+                    <input type="hidden" name={f.sku} value={&item.sku_id}>
+                    <input type="hidden" name={f.revision} value={item.revision.to_string()}>
+                    <Keep place={&screen.place} />
+                    <button type="submit" class={Button {variant:ButtonVariant::Ghost,size:ButtonSize::Sm}}>
+                        if matches!(item.action, Action::IncludeAgain) {
+                            {t.sku_review_include()}
+                        } else {
+                            {t.sku_review_ignore()}
+                        }
+                    </button>
+                </form>
+            </div>
+        }
+    }
+}
+
+fn status(t: Pilot, status: &str) -> &'static str {
+    match status {
+        "needs-you" => t.sku_review_status_needs_you(),
+        "matching" => t.sku_review_status_matching(),
+        "all-set" => t.sku_review_status_all_set(),
+        _ => t.sku_review_status_nothing(),
+    }
+}
+
+/// The seller's words for a reason code; a code the page does not know reads as not stocked yet.
+pub fn reason(t: Pilot, code: &str) -> &'static str {
+    match code {
+        "confirm-raw-listings" => t.sku_review_reason_confirm_raw(),
+        "choose-form" => t.sku_review_reason_choose_form(),
+        "choose-condition" => t.sku_review_reason_choose_condition(),
+        "choose-printing" => t.sku_review_reason_choose_printing(),
+        "choose-language" => t.sku_review_reason_choose_language(),
+        "choose-details" => t.sku_review_reason_choose_details(),
+        "not-in-catalog" => t.sku_review_reason_not_in_catalog(),
+        "language-not-in-catalog" => t.sku_review_reason_language(),
+        "printing-not-in-catalog" => t.sku_review_reason_printing(),
+        "condition-not-in-catalog" => t.sku_review_reason_condition(),
+        "catalog-reference-conflict" => t.sku_review_reason_conflict(),
+        "not-found-on-channel" => t.sku_review_reason_gone(),
+        "ignored" => t.sku_review_reason_ignored(),
+        _ => t.sku_review_reason_unknown(),
+    }
+}
