@@ -479,18 +479,25 @@ fn spotlight_needs_an_approved_front_and_a_clean_srcset() {
     let market = "https://marketplace.chasesets.com";
     let src = "https://assets.chasesets.com/catalog/items/card/front.webp";
     let mut card: crate::api::SimilarItem = serde_json::from_value(serde_json::json!({
-        "slug":"bulbasaur","catalog_item_id":"cat_001","title":"Bulbasaur","image_urls":[src],
+        "slug":"bulbasaur","catalog_item_id":"cat_001","title":"Bulbasaur","image_urls":["/compat.webp"],
         "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
             "variants":[{"role":"search-card","publicUrl":src,"density":1,"width":160,"height":224}]}]
     }))
     .unwrap();
-    assert_eq!(spotlight(&card, market).unwrap().src, src);
+    let image = spotlight(&card, market).unwrap();
+    assert_eq!(image.src, src);
+    assert_eq!(image.srcset, Some(format!("{src} 160w")));
     let set = &mut card.product_asset_sets[0];
     let mut other = set.variants[0].clone();
     other.public_url = "https://assets.staging.chasesets.com/catalog/items/card/front.webp".into();
     set.variants.push(other);
     assert!(spotlight(&card, market).is_none());
     card.product_asset_sets[0].variants.pop();
+    for policy in [serde_json::json!(false), serde_json::json!({"approval":42}), serde_json::json!({"approval":"pending"})] {
+        card.product_asset_sets[0].source_policy = serde_json::from_value(policy).unwrap();
+        assert!(spotlight(&card, market).is_none());
+        assert_eq!(similar_image(&card).unwrap().src, src);
+    }
     card.product_asset_sets[0].source_policy = None;
     assert!(spotlight(&card, market).is_none());
     card.product_asset_sets.clear();

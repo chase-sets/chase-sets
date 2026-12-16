@@ -2,13 +2,20 @@
 //! environment; neither the request Host nor a returned URL gets to select the CDN.
 /// Only catalog-approved rehosts may be featured outside the results list.
 #[derive(Clone, Debug, serde::Deserialize)]
-pub struct SourcePolicy {
-    approval: Option<String>,
+#[serde(from = "serde_json::Value")]
+pub struct SourcePolicy(bool);
+
+impl From<serde_json::Value> for SourcePolicy {
+    fn from(policy: serde_json::Value) -> Self {
+        // Discovery forwards this optional metadata as JSON. A malformed policy
+        // disqualifies a feature, never the search result or the entire page.
+        Self(policy.get("approval").and_then(|v| v.as_str()) == Some("catalog-owned-rehost-approved"))
+    }
 }
 
 impl SourcePolicy {
     pub fn approved(&self) -> bool {
-        self.approval.as_deref() == Some("catalog-owned-rehost-approved")
+        self.0
     }
 }
 
