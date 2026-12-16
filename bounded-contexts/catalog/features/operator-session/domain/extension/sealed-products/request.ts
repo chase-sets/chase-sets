@@ -3,6 +3,7 @@ import { collectSealedProducts, type SealedFetch } from "./collector";
 import { sealedAnswerLimits, type SealedAnswer } from "./answer-contract";
 import { reduceSealedProducts } from "./reducer";
 import { sealedRequestFailure } from "./request-result";
+import type { SealedShapeIssue } from "./response-shape";
 
 export type SealedAnswerUpload = (body: string, partIndex?: number) => Promise<boolean>;
 
@@ -21,14 +22,25 @@ export function createSealedObservationDispatcher(fetchSealed: SealedFetch) {
       request: (input) =>
         current() && Date.now() < stopAt ? fetchSealed(input) : Promise.resolve(sealedRequestFailure("timeout")),
     });
+    let detailShape: SealedShapeIssue[] | undefined;
     const posts =
       receipt.verdict === "complete" && Date.now() < stopAt
-        ? reduceSealedProducts(details, selection, new Date().toISOString())
+        ? reduceSealedProducts(details, selection, new Date().toISOString(), (shape) => {
+            detailShape = shape;
+          })
         : null;
+    const responseShape = receipt.shape ?? detailShape;
     const endpointCode = receipt.requests.at(-1)?.code ?? null;
     const incomplete = !current() || Date.now() >= stopAt || receipt.verdict === "incomplete";
     const uploadFailure = (code: Extract<SealedAnswer, { kind: "failure" }>["code"]) =>
-      upload(JSON.stringify({ kind: "failure", code, endpointCode }));
+      upload(
+        JSON.stringify({
+          kind: "failure",
+          code,
+          endpointCode,
+          ...(code === "provider-response-unqualified" && responseShape?.length ? { responseShape } : {}),
+        }),
+      );
     if (!posts) {
       await uploadFailure(
         incomplete

@@ -15696,6 +15696,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("GET", "/budget") => Json(json!({ "day": "2026-10-29", "changesUsed": 3 })).into_response(),
         ("GET", "/pol_1") => Json(repricing_policy_stand()).into_response(),
         ("GET", "/pol_4") => Json(repricing_preset_stand()).into_response(),
+        ("GET", "/pol_5") => Json(repricing_suggested_stand()).into_response(),
         ("GET", "/pol_2") if waits_for(headers).as_deref() == Some("43") => refusal(StatusCode::NOT_FOUND, "not_found", "Not yet."),
         ("GET", "/pol_1/activity") => {
             let query = uri.query().unwrap_or_default();
@@ -15830,6 +15831,16 @@ fn repricing_preset_stand() -> Value {
         policy[key] = value.clone();
     }
     policy["policyId"] = json!("pol_4");
+    policy
+}
+
+/// `pol_5`: `pol_1` before its seller set a shipping threshold, with the one their own orders
+/// suggest.
+fn repricing_suggested_stand() -> Value {
+    let mut policy = repricing_policy_stand();
+    policy["policyId"] = json!("pol_5");
+    policy["shippingTerms"] = json!([{"revision":1,"ruleIndex":0,"enabled":true,"multiple":false,"currencyCode":"USD",
+        "threshold":"","costBelow":"","costAbove":"","suggestedThreshold":"5.00","suggestedBelow":"0.12","suggestedAbove":"0.99"}]);
     policy
 }
 
@@ -16466,6 +16477,35 @@ async fn shipping_costs_show_the_sellers_coverage_and_do_not_post_estimates_as_o
         serde_json::from_str::<Value>(&body).unwrap(),
         json!({"ruleIndex":0,"revision":1,"enabled":true,"threshold":"5.00"})
     );
+}
+
+#[tokio::test]
+async fn shipping_terms_without_a_threshold_offer_the_one_the_sellers_orders_suggest() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/desk/repricing/pol_5", Some("pricer"))).await;
+    let shown = text(&html);
+    // Folded, the summary says it is off and what the seller's orders suggest.
+    assert!(shown.contains("Pricing near a shipping threshold · Off, your orders suggest $5.00"), "{shown}");
+    assert!(!shown.contains("Add a shipping threshold"), "{shown}");
+    let details =
+        html.split("<details").find(|part| part.contains("Save shipping terms")).unwrap().split("</details>").next().unwrap();
+    assert!(!details.split('>').next().unwrap().contains("open"), "{details}");
+    assert!(
+        text(details).contains(
+            "Your recent orders average $0.12 in net shipping cost below $5.00 and $0.99 at or above it. Turn this on to price one cent below it when that earns more."
+        ),
+        "{details}"
+    );
+    // One Save turns it on at the suggested threshold, with the costs learned from orders.
+    assert!(details.contains(r#"name="threshold""#) && details.contains(r#"value="5.00""#), "{details}");
+    assert!(details.contains(r#"name="shippingEnabled" value="yes" checked"#), "{details}");
+    // The averages are what orders show, not overrides: the cost fields stay blank.
+    for amount in ["0.12", "0.99"] {
+        assert!(!details.contains(&format!(r#"value="{amount}""#)), "{details}");
+    }
+    // With a threshold set, the suggestion is gone.
+    let (_, _, set) = pilot.send(get("/account/desk/repricing/pol_1", Some("pricer"))).await;
+    assert!(!text(&set).contains("your orders suggest"), "{set}");
 }
 
 #[tokio::test]

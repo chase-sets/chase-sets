@@ -1,7 +1,11 @@
 import { EventEmitter } from "node:events";
 
 import { describe, expect, it, vi } from "vitest";
-import type { PgPoolClient, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  markTransactionPooledPgPool,
+  type PgPoolClient,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import {
   createPostgresWorkSignalWaiter,
   createWorkSignalEnvelope,
@@ -210,6 +214,41 @@ describe("work signal composite", () => {
     expect(unavailable[0]).toMatchObject({ channel: "platform_projection_operation_events" });
     expect(client.isReleased()).toBe(true);
     expect(client.releaseErrors()[0]).toBeInstanceOf(Error);
+  });
+
+  it("never connects or LISTENs on a transaction-pooled pool and polls on the bounded timeout (#12534)", async () => {
+    const connect = vi.fn(async () => {
+      throw new Error("a transaction-pooled waiter must not check out a client");
+    });
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const pool = markTransactionPooledPgPool({ connect, query }) as unknown as PgTransactionalPool;
+    const unavailable: unknown[] = [];
+    const ended: unknown[] = [];
+    const waiter = createPostgresWorkSignalWaiter(pool, {
+      channel: "durable_job_events",
+      observer: {
+        listenerUnavailable: (event) => unavailable.push(event),
+        waitEnded: (event) => ended.push(event.result),
+      },
+    });
+
+    const startedAt = Date.now();
+    await expect(waiter.wait({ timeoutMs: 100, matches: () => true })).resolves.toBe("listener-unavailable");
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(90);
+    await expect(waiter.wait({ timeoutMs: 100, matches: () => true })).resolves.toBe("listener-unavailable");
+
+    const inFlight = waiter.wait({ timeoutMs: 60_000, matches: () => true });
+    await waiter.stop();
+    await expect(inFlight).resolves.toBe("aborted");
+
+    expect(connect).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(unavailable).toHaveLength(1);
+    expect(unavailable[0]).toMatchObject({
+      channel: "durable_job_events",
+      error: expect.objectContaining({ name: "WorkSignalTransactionPoolListenError" }),
+    });
+    expect(ended).toEqual(["listener-unavailable", "listener-unavailable", "aborted"]);
   });
 
   it("circuit-breaks listener reconnect attempts during the retry cooldown", async () => {
