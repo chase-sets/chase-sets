@@ -479,6 +479,7 @@ describe("managed Postgres Rust client recognition", () => {
     "Cargo.toml",
     "src/lib.rs",
     "src/recovery.rs",
+    "src/js.rs",
     "src/pass.rs",
     "src/postgres.rs",
     "src/postgres/source.rs",
@@ -538,8 +539,8 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, writerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
     expect(member(ok, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-    // The manifest and the two statement files precede the consumers.
-    for (const target of runnerPaths.slice(3))
+    // The manifest and the three statement files precede the consumers.
+    for (const target of runnerPaths.slice(4))
       expect(member(ok, runnerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
     for (const target of ["src/postgres.rs", "examples/category_projection_runner_parity.rs"])
       expect(member(ok, writerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
@@ -886,6 +887,11 @@ describe("managed Postgres Rust client recognition", () => {
       "../../../../../infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/realtime.rs",
       "-5927634652584768510",
       "-5927634652584768511",
+    ],
+    [
+      "../../../../../infrastructure/bounded-context-runtime/native-projection-runner/src/js.rs",
+      "'\\u{feff}'",
+      "'\\u{0085}'",
     ],
   ])("refuses the unchanged offer-standing writer manifest after changing %s: %s", (target, before, after) => {
     const files = standingWriterFiles();

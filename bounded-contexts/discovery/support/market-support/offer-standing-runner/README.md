@@ -12,9 +12,10 @@ The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each fact runs the incumbent's statements from
 [`offer-standing-native`](../offer-standing-native), verbatim and in their
 order: the standing upsert, the submitted-offer page (100 at a time) and each
-offer's row, then one realtime offer patch per changed offer. Every statement
-is prepared and refused unless PostgreSQL infers the parameter types the
-incumbent binds. Offer rows are rendered as node-postgres renders them, and
+offer's row, then one realtime offer patch per changed offer. Each of these
+statements is prepared and refused unless PostgreSQL infers the parameter
+types the incumbent binds; the realtime writer's statements rely on the
+driver's type check instead. Offer rows are rendered as node-postgres renders them, and
 patches go through the shared realtime outbox writer, which ports
 `recordRealtimeProjectionPatch`: topic normalization and policy, patch limits,
 the append lock, the outbox, topic and head rows, the 24-hour expiry and the
@@ -25,8 +26,9 @@ the append lock, the outbox, topic and head rows, the 24-hour expiry and the
 - There is no native recovery. The incumbent resets this group by truncating
   its table, and that stays the reset path.
 - Stored outbox payloads hold the same JSON value and byte length, but object
-  keys may be in a different order. Readers parse the payload, so this is not
-  visible to them. The wake hint text matches the incumbent's byte for byte,
+  keys may be in a different order. `readRealtimePatches` passes the stored
+  text through, so a client can see the different key order, though not a
+  different value. The wake hint text matches the incumbent's byte for byte,
   apart from `emittedAt`.
 - A fact or row this port does not decode (for example an availability fact
   without `accountId`) stalls the group without writing. The incumbent writes

@@ -214,12 +214,13 @@ async function standing(db: PgQueryable) {
   ).rows;
 }
 // Outbox rows by their identity, not their sequence-assigned id. The payload
-// text is compared as JSON and by its byte count: key order may differ.
+// text is compared as jsonb text (exact digits, normalized key order) and by
+// its byte count: key order may differ.
 async function outbox(db: PgQueryable) {
   return (
     await db.query(
       `SELECT o.source_global_position::text AS position,o.projection_name,o.patch_key,o.topics,
-        o.payload_json::jsonb AS payload,o.payload_kind,o.payload_context,o.payload_projection,o.payload_bytes,
+        o.payload_json::jsonb AS payload,o.payload_json::jsonb::text AS payload_text,o.payload_kind,o.payload_context,o.payload_projection,o.payload_bytes,
         octet_length(o.payload_json) AS stored_bytes,o.recorded_at::text AS recorded_at,o.expires_at::text AS expires_at,
         ARRAY(SELECT t.topic FROM realtime_projection_outbox_topics t WHERE t.outbox_id=o.outbox_id ORDER BY t.topic) AS topic_rows
         FROM realtime_projection_outbox o ORDER BY o.source_global_position,o.patch_key`,
@@ -454,8 +455,10 @@ it.skipIf(!config)(
         await append("acc_buyer", "enabled");
         note("b-native", await probe({}));
         expect(await checkpoint(native)).toMatchObject({ owner: "standing-native" });
+        const bNative = await drainWakes();
+        expect(bNative.length).toBeGreaterThan(0);
         await ts();
-        await drainWakes();
+        expect(await drainWakes()).toEqual(bNative);
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
 
@@ -467,8 +470,9 @@ it.skipIf(!config)(
         expect((await ledger(native)).at(-1)).toMatchObject({ global_position: String(at), status: "transient" });
         note("c-incumbent", String((await ts(native, control, "standing-incumbent")).processed));
         note("c-resume", await probe({}));
+        const cNative = await drainWakes();
         await ts();
-        await drainWakes();
+        expect(await drainWakes()).toEqual(cNative);
         await parity();
         expect((await standing(native)).map((r) => r.account_id)).toContain("undefined");
         console.info("c: a fact the port does not decode stalls; the incumbent applies it on handback");
@@ -479,8 +483,11 @@ it.skipIf(!config)(
         await append("acc_bad", "enabled");
         await append("acc_quiet", "enabled");
         note("d", await probe({}));
+        // The bad stream quarantines and acc_quiet has no submitted offers: no hints.
+        const dNative = await drainWakes();
+        expect(dNative).toEqual([]);
         await ts();
-        await drainWakes();
+        expect(await drainWakes()).toEqual(dNative);
         await parity();
         note(
           "d-blocked",
