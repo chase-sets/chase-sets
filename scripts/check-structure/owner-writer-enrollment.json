@@ -636,6 +636,17 @@
     },
     {
       "file": "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
+      "symbol": "createConnectorFeedRuntime > publishEvidenceWithdrawals",
+      "sink": "deps.eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": ["connection"],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/connector-feed/api/runtime.ts::createConnectorFeedRuntime > publishEvidenceWithdrawals",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "Seller market evidence withdrawal appends once to its own per-subject stream in a separate transaction after disconnect; it never changes Connection authority."
+    },
+    {
+      "file": "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
       "symbol": "createConnectorFeedRuntime > disconnect",
       "sink": "deps.eventStore.appendToStreamInTransaction",
       "ordinal": 1,
@@ -662,6 +673,17 @@
       "sourceSymbol": "bounded-contexts/channels/features/connector-feed/api/runtime.ts::createConnectorFeedRuntime > publishPairing",
       "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
       "reason": "Pairing facts have a distinct connector-pairing stream; they do not change Connection authority."
+    },
+    {
+      "file": "bounded-contexts/channels/features/connector-feed/api/transport.ts",
+      "symbol": "createConnectorTransport",
+      "sink": "eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/connector-feed/api/transport.ts::createConnectorTransport",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "Seller market evidence admissions append to their own per-request stream; they never change Connection authority."
     },
     {
       "file": "bounded-contexts/channels/features/credentials/api/runtime.ts",

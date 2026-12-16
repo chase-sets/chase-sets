@@ -3,7 +3,7 @@ import { IDBObjectStore } from "fake-indexeddb";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import type { ConnectorExecutor, OperationUnit } from "../domain/operation-protocol";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
-import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
+import { floorFixture, hop, stagedOrigin, validationRejectedResult } from "./staged-import-floor-test-support";
 
 // File-serial: every row runs the real coordinate() and journal; run this file whole, never focused.
 const rows = ["acked", "reported", "outcome-unknown", "intent", "dispatched", "prepared"] as const;
@@ -20,10 +20,6 @@ const reconcileUnrouted = [
   "return undefined;",
 ] as const;
 const reconcileUnreleasable = ["assertStagedImportTimingTransition(reservation.stagedImport, released);", ""] as const;
-const hop = () =>
-  new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
-    redirect: "error",
-  });
 
 async function fixture(durations = [1000, 1000]) {
   const f = await floorFixture(durations, (["read", "mutation"] as const).slice(0, durations.length));
@@ -37,7 +33,7 @@ async function fixture(durations = [1000, 1000]) {
       if (failures.report) return new Response(null, { status: 500 });
     }
     const response = await request(req);
-    if (failures.overrun && new URL(req.url).origin === "http://127.0.0.1:9") f.advance(1);
+    if (failures.overrun && new URL(req.url).origin === stagedOrigin) f.advance(1);
     return response;
   };
   const claim = (id: string) => ({

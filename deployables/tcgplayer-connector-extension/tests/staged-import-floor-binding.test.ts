@@ -7,7 +7,7 @@ import { syntheticClaim } from "../__tests__/harness/claim";
 import { settlement } from "../__tests__/harness/executors.harness";
 
 type Executor = ReturnType<Parameters<typeof composeConnectorBackground>[0]["executors"]>[number];
-const providerOrigin = "https://synthetic-floor.invalid";
+const providerOrigin = "http://127.0.0.1:46175";
 const stagedReadPath = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
 afterEach(() => {
   vi.restoreAllMocks();

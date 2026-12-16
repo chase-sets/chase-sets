@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBObjectStore } from "fake-indexeddb";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
-import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
+import { floorFixture, hop, validationRejectedResult } from "./staged-import-floor-test-support";
 
 // File-serial: every case runs the real coordinate() and journal; run this file whole, never focused.
 const refuseCall = "await stagedImport.refuseBeforeMutation();";
@@ -12,10 +12,6 @@ const trustBoundRun = [
   "if (boundRunId !== null && (runless || result.runSettlement?.runId !== boundRunId)) refuse();",
   ";",
 ] as const;
-const hop = () =>
-  new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
-    redirect: "error",
-  });
 
 /** Two members (one composed, one already satisfied) whose executor returns the run law's validation refusal. */
 async function refusal(sends: number, beforeReturn?: () => void) {

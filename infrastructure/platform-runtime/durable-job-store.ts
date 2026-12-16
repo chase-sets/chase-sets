@@ -320,6 +320,8 @@ export function createPostgresDurableJobStore<
   const notificationPool = options.notificationWaiterPool ?? db;
   const lifecycle =
     options.lifecycle ?? getRuntimeLifecycleRegistry(notificationPool) ?? getRuntimeLifecycleRegistry(db);
+  // On a transaction-pooled pool the composite waiter never LISTENs; it owns the bounded polling, its
+  // cleanup and stop. Issue: https://github.com/chase-sets/chase-sets/issues/12534
   const notificationWaiter = isTransactionalPool(notificationPool)
     ? createDurableJobNotificationWaiter(notificationPool, notifyChannel, {
         retryCooldownMs: options.notificationRetryCooldownMs,
@@ -1233,16 +1235,15 @@ function waitForDurableJobTimeout(ms: number, signal?: AbortSignal): Promise<voi
     return Promise.resolve();
   }
 
+  // A stream reuses one request signal across many waits, so each wait removes its abort listener when it settles.
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
+    const settle = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", settle);
+      resolve();
+    };
+    const timer = setTimeout(settle, ms);
+    signal?.addEventListener("abort", settle, { once: true });
   });
 }
 

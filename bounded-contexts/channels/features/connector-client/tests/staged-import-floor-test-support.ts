@@ -81,6 +81,11 @@ export function validationRejectedResult(
   };
 }
 
+export const stagedOrigin = "http://127.0.0.1:9";
+// The qualified Staged read path, so the dispatch guard admits the hop as the planned read.
+export const hop = () =>
+  new Request(`${stagedOrigin}/Admin/Pricing/DownloadStagedInventoryExportCSV`, { redirect: "error" });
+
 export async function floorFixture(
   durations = [1000, 1000, 1000],
   kinds: readonly RequestKind[] = durations.map((_, index) => (index === 0 ? "read" : "mutation")),
@@ -125,7 +130,7 @@ export async function floorFixture(
         return Response.json({});
       }
     }
-    if (url.origin === "http://127.0.0.1:9") {
+    if (url.origin === stagedOrigin) {
       starts.push(monotonic);
       advance(durations[starts.length - 1] ?? 1000);
       completions.push(monotonic);
@@ -168,12 +173,7 @@ export async function floorFixture(
       // The server binds the run before the first write.
       if (kinds[i] !== "read" && !kinds.slice(0, i).some((kind) => kind !== "read"))
         await stagedImport.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
-      await stagedImport.send(
-        `synthetic-hop-${i}`,
-        new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
-          redirect: "error",
-        }),
-      );
+      await stagedImport.send(`synthetic-hop-${i}`, hop());
     }
     const result = f.result(unit);
     return result.runSettlement
@@ -183,13 +183,14 @@ export async function floorFixture(
   const executor: ConnectorExecutor = {
     ...f.executor,
     providerRequests: "tcgplayer-staged-import",
-    providerOrigin: "http://127.0.0.1:9",
+    providerOrigin: stagedOrigin,
     dispatchDeadlineMs: 600000,
     prepare,
     dispatchOnce: dispatch,
   };
   const ports = {
     ...f.ports,
+    storeStandIn: stagedOrigin,
     executors: [executor],
     request: (value: Request) => request(value),
     clock: { now: f.now, monotonic: () => monotonic },

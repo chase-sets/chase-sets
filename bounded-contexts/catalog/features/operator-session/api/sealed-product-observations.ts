@@ -44,6 +44,7 @@ export type SealedAnswerReceipt =
       kind: "failure";
       code: Extract<SealedAnswer, { kind: "failure" }>["code"];
       endpointCode: string | null;
+      responseShape?: Extract<SealedAnswer, { kind: "failure" }>["responseShape"];
     }>;
 
 export type TcgplayerSealedRequestAnswer = (input: {

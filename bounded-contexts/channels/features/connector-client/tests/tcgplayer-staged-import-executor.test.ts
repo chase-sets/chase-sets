@@ -17,6 +17,7 @@ import {
 import { channelSyncRunEventCodec } from "../../tcgplayer-csv/domain/codec";
 import { assertChannelSyncRunSettlement, deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifecycle";
 import type { ClaimedReservationRunSettlement } from "../../outbound-sync/domain/contracts";
+import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import {
   decodeTcgplayerStagedImportQualification,
   recordedTcgplayerStagedImportQualification,
@@ -472,6 +473,28 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(f.reports.some((report) => report.includes("runSettlement"))).toBe(false);
   });
 
+  it("sends nothing to a loopback portal that is not the registered store stand-in", async () => {
+    for (const storeStandIn of [undefined, "http://127.0.0.1:1"]) {
+      const f = await executorFixture(origin, provider);
+      const outcome = await createConnectorOperationCoordinator({ ...f.ports, storeStandIn })
+        .coordinate(f.input)
+        .then(
+          (result) => result.outcome,
+          (error: Error) => error.message,
+        );
+      // The budget refuses the first read (the Staged basis), so the run is held, never staged or applied.
+      expect(provider.state.log, String(storeStandIn)).toEqual([]);
+      expect(f.decisions).toEqual([]);
+      const reasons = f.reports.flatMap((report) =>
+        (JSON.parse(report).outcomes ?? []).map((row: { outcome: { kind: string; reason?: string } }) => row.outcome),
+      );
+      expect(reasons).toEqual([
+        { kind: "abandoned", reason: "staged-unavailable" },
+        { kind: "abandoned", reason: "staged-unavailable" },
+      ]);
+      expect(outcome).toBe("ok");
+    }
+  });
   it("spaces every bracket hop by the 60-second floor", async () => {
     const f = await executorFixture(origin, provider);
     const clock: number[] = [];

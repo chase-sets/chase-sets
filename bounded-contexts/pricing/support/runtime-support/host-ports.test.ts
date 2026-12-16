@@ -65,4 +65,25 @@ describe("Pricing host ports", () => {
     expect(getChannelConnections).toHaveBeenCalledTimes(2);
     expect(getConnection).toHaveBeenCalledExactlyOnceWith(input);
   });
+
+  it("resolves seller market evidence subjects through Channels and never treats an unmounted Channels as erased", async () => {
+    const commercialTermsResolver = {} as CommercialTermsResolver;
+    const owner = { accountId: "acc_synthetic", connectionId: "conn_synthetic" };
+    const resolve = vi.fn().mockResolvedValue(owner);
+    const getSellerMarketEvidenceSubjects = vi.fn<() => typeof resolve | undefined>().mockReturnValue(undefined);
+    const ports = createPricingHostPorts({
+      hasPricingPool: true,
+      commercialTermsResolver,
+      getChannelConnections: vi.fn(),
+      getSellerMarketEvidenceSubjects,
+    });
+    const subjects = ports?.sellerMarketEvidenceSubjects;
+    if (!subjects) throw new Error("Expected the seller market evidence subject port.");
+    expect(getSellerMarketEvidenceSubjects).not.toHaveBeenCalled();
+    // Unavailable must retry the projection, not drop the evidence as if the seller were gone.
+    await expect(subjects.resolve("subject")).rejects.toThrow("Channels is not mounted");
+    getSellerMarketEvidenceSubjects.mockReturnValue(resolve);
+    await expect(subjects.resolve("subject")).resolves.toBe(owner);
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("subject");
+  });
 });

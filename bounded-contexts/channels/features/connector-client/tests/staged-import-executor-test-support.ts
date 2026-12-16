@@ -316,7 +316,8 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     }
     return f.request(req);
   });
-  const ports = { ...f.ports, request, executors: [executor] };
+  // The stand-in portal is registered as the store's loopback origin, as the extension composition registers it.
+  const ports = { ...f.ports, request, executors: [executor], storeStandIn: origin };
   return {
     ...f,
     provider,

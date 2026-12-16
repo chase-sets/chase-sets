@@ -8,7 +8,7 @@ import * as validation from "../../outbound-sync/domain/validation";
 import * as records from "../domain/extension-records";
 import * as codec from "../domain/operation-codec";
 import { evaluate } from "./coordinator-mutation-support";
-import { floorFixture } from "./staged-import-floor-test-support";
+import { floorFixture, hop } from "./staged-import-floor-test-support";
 
 const provider =
   (
@@ -67,13 +67,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
       // The run binds before the first planned mutation.
       if (index === 1)
         await guard.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, new AbortController().signal);
-      await guard.send(
-        `synthetic-hop-${index}`,
-        new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
-          redirect: "error",
-        }),
-        new AbortController().signal,
-      );
+      await guard.send(`synthetic-hop-${index}`, hop(), new AbortController().signal);
     }
     expect(f.starts).toEqual(bypass ? [0, 1000, 2000] : [60000, 120000, 180000]);
   });
@@ -131,13 +125,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
       request: f.request,
       provider: provider(f.request),
     });
-    await guard.send(
-      "synthetic-hop-0",
-      new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
-        redirect: "error",
-      }),
-      new AbortController().signal,
-    );
+    await guard.send("synthetic-hop-0", hop(), new AbortController().signal);
     expect(f.starts).toEqual(bypass ? [60000, 120000] : [60000, 121000]);
   });
   it.each([false, true])(
@@ -178,13 +166,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
             return Response.json({ ...value, requestNonce: "0".repeat(32) });
           },
         });
-        await guard.send(
-          "synthetic-hop-0",
-          new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
-            redirect: "error",
-          }),
-          new AbortController().signal,
-        );
+        await guard.send("synthetic-hop-0", hop(), new AbortController().signal);
       } catch (failure) {
         error = failure;
       }

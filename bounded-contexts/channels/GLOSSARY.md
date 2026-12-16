@@ -229,6 +229,30 @@ order line facts. Channels interprets it through Inventory's external sale
 recorder; it is not an Order or a stock authority. Pull membership and transport
 revisions do not change its immutable per-product-and-SKU sale identity.
 
+## Seller Market Evidence
+
+**Seller Market Evidence** is TCGplayer market prices one seller's paired
+Connector read for that seller's own pricing. Channels issues each request to
+one connection, pairing and grant, naming the products, the endpoint policy and
+the currency, and admits one answer to it under that grant before it expires.
+The Connector removes the seller's own listings before numbering the other
+sellers, so the admitted fact carries no seller identity. A token refresh keeps
+the grant, so outstanding requests stay answerable; a replaced or revoked grant
+cannot answer them. The connection's **TCGplayer Seller Binding** is shared with
+the order history import: whichever reports first binds the connection to one
+connection-salted seller digest, and either path refuses another signed-in
+seller, recording the mismatch for the seller's status view; the binding is the
+only stored copy of that digest. Channels publishes
+`channels.seller-market-evidence.admitted` under a random per-connection
+**Seller Market Evidence Subject**, never the account, connection or user, and
+Pricing resolves the subject through Channels and keeps the rows out of every
+shared estimate. Disconnect deletes the requests, subject and binding and
+queues the subject alone; a later worker pass publishes
+`channels.seller-market-evidence.withdrawn` for queued subjects in its own
+transaction. Account closure is terminal: it deletes them all and the account
+is never issued, admitted, bound or imported again. One lock row per account
+serializes issuance, binding, history settlement, disconnect and closure.
+
 ## External Order Reference
 
 An **External Order Reference** identifies a provider order within one immutable

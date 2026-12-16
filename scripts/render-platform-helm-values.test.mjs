@@ -1403,7 +1403,26 @@ spec:
       .map((component) => component.rollout?.enabled)
       .filter((enabled) => enabled != null);
 
-    expect(chartText).not.toMatch(/^kind: Secret$/m);
+    // Runtime credentials reach the cluster only through the runtime Secret helper. The one Secret the
+    // chart renders is a preview release's own Postgres TLS material, which Helm generates per release.
+    const previewPostgresTemplate = readChartFiles(["templates/preview-postgres.yaml"])[0];
+    const previewTlsSecret = previewPostgresTemplate.split(/^---$/m)[0];
+    expect(previewTlsSecret).toMatch(/^kind: Secret$/m);
+    expect(previewTlsSecret).toContain("{{- if .Values.previewPostgres.enabled }}");
+    // Its whole payload is Helm-generated material: no stringData and no values-sourced entry.
+    expect(previewTlsSecret.slice(previewTlsSecret.indexOf("\ndata:\n"))).toBe(
+      [
+        "",
+        "data:",
+        "  ca.crt: {{ $ca.Cert | b64enc | quote }}",
+        "  tls.crt: {{ $server.Cert | b64enc | quote }}",
+        "  tls.key: {{ $server.Key | b64enc | quote }}",
+        "",
+      ].join("\n"),
+    );
+    expect(previewTlsSecret).not.toContain("stringData");
+    expect(previewTlsSecret.match(/\.Values\.[\w.]+/g)).toEqual([".Values.previewPostgres.enabled"]);
+    expect(chartText.replace(previewTlsSecret, "")).not.toMatch(/^kind: Secret$/m);
     expect(readFileSync(path.join(repoRoot, chartValuesRelativePath), "utf8")).toContain("doksIngress:");
     expect(chartText).toContain(".Values.doksIngress");
     expect(chartText).toContain("kind: Certificate");
