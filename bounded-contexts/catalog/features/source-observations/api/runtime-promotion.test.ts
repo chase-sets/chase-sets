@@ -13,6 +13,8 @@ import {
   resolveYugiohSealedProductSetReference,
 } from "./runtime";
 import { tcgdexPokemonTcgProviderProfile } from "./provider-integration-profiles";
+import tcgdexNormalFixture from "./__fixtures__/tcgdex/normal.json";
+import { catalogProviderIntegrationProfileVersions } from "./providers/registry";
 import {
   context,
   createChangedObservationRefreshHarness,
@@ -661,6 +663,68 @@ describe("source observation runtime: promotion and reapply", () => {
     );
     expect(harness.itemCommands).toEqual([]);
     expect(harness.appendedSourceEvents).toEqual([]);
+  });
+
+  it("previews the same Japanese duplicate block the promotion applies", async () => {
+    const { harness, deps, duplicateOperands } = japaneseDuplicateHarness();
+    const services = createSourceObservationRuntime(deps, harness.items, harness.referenceData);
+
+    const preview = await services.previewPromoteObservations({ observationIds: ["obs_changed"] });
+
+    expect(preview.validation.diagnostics).toContainEqual(
+      expect.objectContaining({
+        observationId: "obs_changed",
+        code: "ambiguous-duplicate-candidates",
+        path: "duplicatePrevention",
+        blocking: true,
+      }),
+    );
+    expect(duplicateOperands).toHaveLength(1);
+    expect(duplicateOperands[0]).toContain(
+      JSON.stringify([{ fieldId: "fld_expansion", value: { referenceId: "ref_tcgdex_expansion_ja_sv1a" } }]),
+    );
+    expect(harness.itemCommands).toEqual([]);
+    expect(harness.appendedSourceEvents).toEqual([]);
+  });
+
+  it("previews duplicate-prevention candidates for a Japanese card payload in its resolved expansion record", async () => {
+    const { harness, deps, duplicateOperands } = japaneseDuplicateHarness();
+    const services = createSourceObservationRuntime(deps, harness.items, harness.referenceData);
+    const tcgdexCardProfileVersion = catalogProviderIntegrationProfileVersions.find(
+      (version) => version.providerKey === "tcgdex" && version.profileKey === "pokemon-tcg" && version.active,
+    )!;
+    expect(tcgdexCardProfileVersion).toBeDefined();
+
+    const preview = await services.previewDuplicatePreventionCandidates({
+      providerKey: "tcgdex",
+      profileKey: tcgdexCardProfileVersion.profileKey,
+      profileVersion: tcgdexCardProfileVersion.profileVersion,
+      payload: {
+        ...tcgdexNormalFixture,
+        observationId: "tcgdex_ja_sv1a_001_standard",
+        externalKey: "ja:sv1a-001",
+        sourceUrl: "https://api.tcgdex.net/v2/ja/cards/sv1a-001",
+        languageCode: "ja",
+        card: { ...tcgdexNormalFixture.card, name: "ニャオハ" },
+        set: { id: "sv1a", name: "トリプレットビート" },
+        seriesName: "スカーレット&バイオレット",
+        sourceImageUrls: [],
+        mergeIdentity: { ...tcgdexNormalFixture.mergeIdentity, setId: "sv1a" },
+        externalCatalogItemReferences: [],
+        catalogHashMaterial: { ...tcgdexNormalFixture.catalogHashMaterial, id: "sv1a-001", setId: "sv1a" },
+      },
+    });
+
+    expect(preview).toMatchObject({
+      status: "blocked",
+      candidateCount: 2,
+      candidateCatalogItemIds: ["cat_ja_a", "cat_ja_b"],
+    });
+    expect(duplicateOperands).toHaveLength(1);
+    expect(duplicateOperands[0]).toContain(
+      JSON.stringify([{ fieldId: "fld_expansion", value: { referenceId: "ref_tcgdex_expansion_ja_sv1a" } }]),
+    );
+    expect(harness.itemCommands).toEqual([]);
   });
 
   it("blocks promotion when external Catalog Item references match multiple Catalog Items", async () => {
@@ -2370,4 +2434,44 @@ function yugiohReferenceResolutionDeps(referenceRecordIds: readonly string[]): C
       }),
     },
   } as object as CatalogRuntimeDeps;
+}
+
+// Two active items already share a Japanese print in the expansion record TCGdex keys by provider id and
+// language; トリプレットビート normalizes to an empty name key, so only the resolved record finds them.
+function japaneseDuplicateHarness() {
+  const harness = createChangedObservationRefreshHarness({
+    status: "observed",
+    promotedCatalogItemId: null,
+    externalKey: "ja:sv1a-001:reverse-holo",
+    referenceRecordRows: [],
+    normalized: {
+      ...pokemonObservation({
+        expansionName: "トリプレットビート",
+        seriesName: "スカーレット&バイオレット",
+        name: "ニャオハ",
+      }),
+      languageCode: "ja",
+      cardNumber: "001",
+      setId: "sv1a",
+      expansionId: "sv1a",
+      seriesId: "sv",
+    },
+  });
+  const duplicateOperands: unknown[][] = [];
+  const db = harness.deps.db;
+  const deps = {
+    ...harness.deps,
+    db: {
+      query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes("FROM catalog_items AS item") && sql.includes("item.status NOT IN")) {
+          duplicateOperands.push([...values]);
+          const sameExpansion = JSON.stringify(values).includes("ref_tcgdex_expansion_ja_sv1a");
+          const ids = sameExpansion ? ["cat_ja_a", "cat_ja_b"] : [];
+          return { rowCount: ids.length, rows: ids.map((catalog_item_id) => ({ catalog_item_id })) as T[] };
+        }
+        return db.query<T>(sql, values);
+      },
+    },
+  } as typeof harness.deps;
+  return { harness, deps, duplicateOperands };
 }
