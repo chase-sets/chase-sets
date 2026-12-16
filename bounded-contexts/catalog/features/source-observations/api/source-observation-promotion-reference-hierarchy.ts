@@ -649,13 +649,20 @@ async function findReferenceRecordByProviderAttribute(
     : null;
 }
 
+/**
+ * Provider attributes that identify one record of their type, so a provider
+ * record can be reused under a seeded record's canonical key. LorcanaJSON and
+ * Lorcast set codes are on the seeded Lorcana sets for exactly this reuse.
+ */
 function isProviderReferenceAttributeKey(key: string): boolean {
   return (
     key.startsWith("tcgdex-") ||
     key.startsWith("tcgplayer-") ||
     key.startsWith("scryfall-") ||
     key.startsWith("mtgjson-") ||
-    key.startsWith("scrydex-one-piece-")
+    key.startsWith("scrydex-one-piece-") ||
+    key.startsWith("lorcanajson-") ||
+    key.startsWith("lorcast-")
   );
 }
 

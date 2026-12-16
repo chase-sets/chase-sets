@@ -367,6 +367,8 @@ describe("reference data seed", () => {
         attributes: expect.objectContaining({
           "set-code": "D23",
           "set-kind": "promo-special",
+          "lorcanajson-set-code": "D23",
+          "lorcanajson-set-name": "D23",
           "lorcast-set-code": "D23",
           "tcgplayer-set-name": "D23 Promos",
         }),
