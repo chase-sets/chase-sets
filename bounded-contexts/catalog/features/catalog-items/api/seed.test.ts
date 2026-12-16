@@ -113,6 +113,10 @@ describe("catalog item seed", () => {
         blueprintId: "bpr_one-piece-card-print",
       }),
     );
+    // Scrydex One Piece duplicate prevention matches on card type (#12713).
+    expect(itemCommands).toContainEqual(
+      expect.objectContaining({ type: "SetCatalogItemFieldValue", fieldId: "fld_card-type", value: "Leader" }),
+    );
     expect(itemCommands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

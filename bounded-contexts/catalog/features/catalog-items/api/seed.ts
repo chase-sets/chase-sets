@@ -332,6 +332,7 @@ export async function seedCatalogItems(
         ["set", setReference("romance-dawn")],
         ["rarity", "Leader"],
         ["card-variant", "Standard Art"],
+        ["card-type", "Leader"],
         ["release-year", 2022],
       ],
       categoryKeys: ["one-piece-card-game", "one-piece-card-prints"],

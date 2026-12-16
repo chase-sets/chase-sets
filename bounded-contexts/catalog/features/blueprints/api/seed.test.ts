@@ -109,6 +109,7 @@ describe("blueprint seed", () => {
             { fieldId: "fld_card-name", required: true },
             { fieldId: "fld_set", required: true },
             { fieldId: "fld_card-variant", required: false },
+            { fieldId: "fld_card-type", required: false },
           ]),
         }),
       }),
