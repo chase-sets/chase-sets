@@ -3,12 +3,11 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BRIEF_MAX_BYTES, lintBrief, main, parseSupersedesSection } from "./brief-lint.mjs";
 import {
   ISSUE_READINESS_RULES,
   PROSPECTIVE_ISSUE_READINESS_RUN_SCHEMA_VERSION,
-  consumeIssueReadinessReceipt,
   main as readinessMain,
 } from "./issue-readiness.mjs";
 
@@ -930,7 +929,7 @@ describe("product pre-registration preflight", () => {
     "fail-closed":
       "Any other failure, an `unknown` status or rule, malformed or incomplete output, or a missing or duplicate rule ID returns the brief to drafting.",
     authority:
-      "This prospective proof grants neither dispatch authority nor a semantic pass: the fresh pressure test and a current trusted-default-branch readiness receipt (Enforcement below) still decide dispatch.",
+      "This prospective check evaluates structure, not meaning. Direct delivery requires independent review, not an issue-readiness receipt.",
   };
   // A sentence that names one of the checks next to skip/omit/exempt/optional or
   // lint-only vocabulary exempts a path; the guard fails closed on it anywhere.
@@ -1085,21 +1084,22 @@ describe("product pre-registration preflight", () => {
       load: async (file) => files.get(file),
       logger: { log: (line) => lintLog.push(line), error: (line) => lintLog.push(line) },
     });
-    const requests = [];
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("preflight must be offline"));
     const stdout = [];
     const stderr = [];
-    const result = await readinessMain({
-      argv: ["--prospective-body", "brief.md", "--prospective-metadata", "metadata.json", ...checkerArgs],
-      env: {},
-      client: async (...args) => {
-        requests.push(args);
-        throw new Error("prospective preflight reached GitHub");
-      },
-      readTextFile: async (file) => files.get(file),
-      logger: { log: (line) => stdout.push(line), error: (line) => stderr.push(line) },
-      now: () => CHECKED_AT,
-    });
-    expect(requests).toEqual([]);
+    let result;
+    try {
+      result = await readinessMain({
+        argv: ["--prospective-body", "brief.md", "--prospective-metadata", "metadata.json", ...checkerArgs],
+        env: {},
+        readTextFile: async (file) => files.get(file),
+        logger: { log: (line) => stdout.push(line), error: (line) => stderr.push(line) },
+        now: () => CHECKED_AT,
+      });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
     let record = null;
     try {
       record = stdout.length === 1 ? JSON.parse(stdout[0]) : null;
@@ -1269,12 +1269,8 @@ describe("product pre-registration preflight", () => {
     for (const source of readSkills()) {
       expect(preflightViolations(source)).toEqual([]);
       const prose = normalize(source);
-      // Shared standard, controller-owned release, and trusted dispatch authority stay.
       expect(prose).toContain(
         "A `chase-sets/chase-sets-controller` issue uses the same brief standard and pressure test. Its milestone and release follow that repository's controller-orchestrator skill.",
-      );
-      expect(prose).toContain(
-        "The milestone orchestrator runs the trusted-default-branch `.github/workflows/issue-readiness.yml` only for the issue being considered",
       );
       expect(preflightViolations(mutate(source, "not this eleven-rule check.", "and this eleven-rule check."))).toEqual(
         ["controller-route"],
@@ -1542,21 +1538,10 @@ describe("product pre-registration preflight", () => {
     }
     expect(bypasses.find(([name]) => name === "exit-0-only acceptance")[2].readiness.exitCode).toBe(0);
 
-    // A prospective record is never a dispatch receipt.
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: readyRun.readiness.record,
-        currentRevision: {
-          repository: "chase-sets/chase-sets",
-          number: 1,
-          nodeId: null,
-          updatedAt: null,
-          milestone: committedOutcome,
-        },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_MALFORMED" });
+    // A prospective record is not a receipt for an existing issue.
+    expect(readyRun.readiness.record.claim).toBe("structural-only-prospective");
+    expect(readyRun.readiness.record.provenance.source).toBe("explicit-input");
+    expect(readyRun.readiness.record).not.toHaveProperty("receipt");
   });
 
   it("planning refuses incomplete prospective readiness proof", () => {

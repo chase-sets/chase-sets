@@ -1500,6 +1500,43 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                             <details class={Shipping} open={error.is_some()}>
                                 <summary>{t.detail_shipping_title(&summary)}</summary>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
+                                if !terms.multiple {
+                                    if let (Some(needed), Some(minimum), Some(maximum)) = (terms.nearby_sales_needed, &terms.nearby_minimum, &terms.nearby_maximum) {
+                                        <p class={Strong}>
+                                            {t.detail_shipping_nearby(crate::text::repricing_msg::DetailShippingNearby {
+                                                count: needed,
+                                                minimum: &money(t,minimum,Some(&terms.currency_code)),
+                                                maximum: &money(t,maximum,Some(&terms.currency_code)),
+                                            })}
+                                        </p>
+                                    } else if let Some(source) = terms.cost_source.as_deref() {
+                                        <p class={Strong}>
+                                            {match source {
+                                                "orders" => t.detail_shipping_orders(),
+                                                "waiting" => t.detail_shipping_waiting(),
+                                                _ => t.detail_shipping_manual(),
+                                            }}
+                                        </p>
+                                    }
+                                    if terms.evidence_unavailable == Some(true) {
+                                        <p class={Hint}>{t.detail_shipping_unavailable()}</p>
+                                    }
+                                    if let (Some(observed), Some(total)) = (terms.observed_orders, terms.eligible_orders) {
+                                        <p class={Hint}>
+                                            {t.detail_shipping_coverage(crate::text::repricing_msg::DetailShippingCoverage {
+                                                observed: &count(t, observed), total: &count(t, total),
+                                            })}
+                                        </p>
+                                    }
+                                    if let (Some(below), Some(above)) = (&terms.observed_below, &terms.observed_above) {
+                                        <p class={Hint}>
+                                            {t.detail_shipping_estimates(crate::text::repricing_msg::DetailShippingEstimates {
+                                                below: &money(t,below,Some(&terms.currency_code)),
+                                                above: &money(t,above,Some(&terms.currency_code)),
+                                            })}
+                                        </p>
+                                    }
+                                }
                                 if screen.manage && deletable {
                                     <form class={Tight} method="post" action={&here} data-patch>
                                         {SubmitKey::field(f.attempt)}
@@ -1539,7 +1576,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                         step="0.01"
                                                         inputmode="decimal"
                                                         value={terms.cost_below.as_deref().unwrap_or_default()}
-                                                        required
+                                                        placeholder={terms.observed_below.as_deref().unwrap_or_default()}
                                                     >
                                                 </label>
                                                 <label class={Field}>
@@ -1551,7 +1588,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                         step="0.01"
                                                         inputmode="decimal"
                                                         value={terms.cost_above.as_deref().unwrap_or_default()}
-                                                        required
+                                                        placeholder={terms.observed_above.as_deref().unwrap_or_default()}
                                                     >
                                                 </label>
                                             </div>

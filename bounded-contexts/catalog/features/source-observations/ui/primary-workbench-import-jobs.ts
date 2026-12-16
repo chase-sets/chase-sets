@@ -1,4 +1,5 @@
 import type { CatalogIntegrationUnitKey } from "../api/integration-unit";
+import { isExtensionRequestFailure } from "../domain/extension-request-failures";
 import type {
   CatalogPrimaryWorkbenchBlockerCategory,
   CatalogPrimaryWorkbenchProviderTransportCategory,
@@ -384,6 +385,11 @@ function failureGroupsFor(
       count: Math.max(job.total - job.completed, 1),
       severity: "error",
     });
+    // Operator-extension children fail with a closed-set code; show it so the
+    // operator can tell a stale request from a failure the extension reported.
+    for (const code of new Set((job.result?.redactedFailureReasons ?? []).filter(isExtensionRequestFailure))) {
+      groups.push({ key: `extension-failure-${code}`, label: code, count: 1, severity: "error" });
+    }
   }
   if (job.operatorStatus === "partial") {
     groups.push({
