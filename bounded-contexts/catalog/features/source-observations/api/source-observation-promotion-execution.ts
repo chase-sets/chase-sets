@@ -52,6 +52,7 @@ import {
   type CatalogProviderPromotionResolvedCatalogMapping,
   type CatalogProviderPromotionCommandPlanResult,
 } from "./promotion/provider-promotion-command-planner";
+import type { CatalogProviderDuplicatePreventionResolvedReference } from "./promotion/provider-duplicate-prevention-resolver";
 import type {
   CatalogProviderIntegrationProfileVersionReader,
   SourceObservationAliasPromotion,
@@ -325,6 +326,25 @@ function setReferenceIdFor(
   targetReferenceRecordId: ReferenceRecordId,
 ): ReferenceRecordId | undefined {
   return promotionReferenceFieldKey(normalized.kind) === "set" ? targetReferenceRecordId : undefined;
+}
+
+/**
+ * The hierarchy Reference Record duplicate prevention compares, resolved read-only exactly as the
+ * executing promotion resolves its target, so a name with no reference key (Japanese
+ * トリプレットビート) still finds the record existing items reference. Writes nothing.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12662
+ */
+export async function resolveDuplicatePreventionReference(input: {
+  deps: CatalogRuntimeDeps;
+  profile: CatalogProviderIntegrationProfile;
+  normalized: CatalogItemPromotableSourceObservationNormalized;
+}): Promise<CatalogProviderDuplicatePreventionResolvedReference | undefined> {
+  const typeKey = promotionReferenceFieldKey(input.normalized.kind);
+  if (!typeKey) {
+    return undefined;
+  }
+  const { targetReferenceRecordId } = await resolvePromotionReferenceHierarchyReadOnly(input);
+  return { typeKey, referenceRecordId: targetReferenceRecordId };
 }
 
 /** Which mapped Catalog field receives the resolved hierarchy Reference Record for a promotable kind. */

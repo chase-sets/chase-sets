@@ -3,11 +3,12 @@ set -euo pipefail
 
 : "${RUNNER_TEMP:?}"
 : "${GITHUB_OUTPUT:?}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(mktemp -d "${RUNNER_TEMP}/chase-sets-actionlint.XXXXXXXX")"
 
 export GOENV=off GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'
-export GOPRIVATE= GONOPROXY= GONOSUMDB= GOFLAGS=-modcacherw
+export GOPRIVATE='' GONOPROXY='' GONOSUMDB='' GOFLAGS=-modcacherw
 export GOMODCACHE="${root}/modules"
 cd "${root}"
 module="$(go mod download -json github.com/rhysd/actionlint@v1.7.12)"
@@ -21,12 +22,15 @@ if ! jq -e --arg dir "${GOMODCACHE}/github.com/rhysd/actionlint@v1.7.12" '
 fi
 cp -a "${GOMODCACHE}/github.com/rhysd/actionlint@v1.7.12" source
 
-# Remove this bridge when a released mirror source includes queue support.
-curl --disable --fail --silent --show-error --proto '=https' --max-time 30 \
-  'https://github.com/rhysd/actionlint/commit/644076a59742c2d1540ebd4686eab3c308f0e562.patch' --output queue.patch
-echo '0378db3d77631edba189ecb92159417b0f5ed607d4ca41d370b4bfe1d4eee68f  queue.patch' | sha256sum --check --status
+# Remove this bridge when the mirror includes queue support. Pin both inputs
+# because the source-only patch uses line numbers against this exact release.
+cp "${here}/actionlint-queue.patch" queue.patch
+if ! echo '6359efba831c769fcd8887260ad1469e10b723c8d86c4067e4b5e8d9298395f0  queue.patch' | sha256sum --check --status; then
+  echo "Actionlint queue patch digest mismatch." >&2
+  exit 1
+fi
 cd source
-git apply ../queue.patch
+git apply --unidiff-zero ../queue.patch
 go mod download
 go mod verify
 GOPROXY=off go build -mod=readonly -trimpath -buildvcs=false -o "${root}/actionlint" ./cmd/actionlint

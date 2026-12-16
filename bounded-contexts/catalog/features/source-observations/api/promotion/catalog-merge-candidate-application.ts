@@ -654,6 +654,7 @@ async function prepareApplicationPlan(
   if (references.some((entry) => entry.targetReferenceRecordId !== reference.targetReferenceRecordId))
     throw blocked("reference-provenance-ambiguous", "approved members resolve different hierarchy Reference Records");
   const catalog = candidateCatalogMapping(primary, reference.targetReferenceRecordId);
+  const referenceField = promotionReferenceFieldKey(primary.normalized.kind);
 
   // Projected duplicate evidence only nominates reuse candidates; discovery folds their streams.
   const reuseCandidates = new Set<string>(snapshot.matches.catalogItemId ? [snapshot.matches.catalogItemId] : []);
@@ -665,6 +666,15 @@ async function prepareApplicationPlan(
       externalKey: member.revision.externalKey,
       normalized: member.normalized,
       catalog: primary.mapping,
+      // The same record the plan writes, not one rebuilt from a display name.
+      ...(referenceField
+        ? {
+            resolvedReference: {
+              typeKey: referenceField,
+              referenceRecordId: reference.targetReferenceRecordId,
+            },
+          }
+        : {}),
     });
     if (shouldBlockDuplicatePrevention(duplicate)) {
       const candidateCatalogItemIds = "candidateCatalogItemIds" in duplicate ? duplicate.candidateCatalogItemIds : [];
