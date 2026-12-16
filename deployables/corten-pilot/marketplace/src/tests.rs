@@ -26152,7 +26152,7 @@ fn postage_api(action: &str, body: &str) -> Response {
         })
     };
     let batch = |states: &[&str], done: bool, notices: Value| {
-        let records = [id('a'), id('b')];
+        let records = &[id('a'), id('b'), id('8')][..states.len()];
         let packages: Vec<Value> = records
             .iter()
             .zip(states)
@@ -26165,10 +26165,23 @@ fn postage_api(action: &str, body: &str) -> Response {
                         p["labelUrl"] = json!(format!("https://labels.test/{record}.pdf"));
                     }
                     "checking" => {
+                        // A combined package: its display name is not an order number, its first order is.
+                        p["externalOrderReference"] = json!("SHOP-51 (with SHOP-55)");
+                        p["orders"] = json!([{"externalOrderReference":"SHOP-51"},{"externalOrderReference":"SHOP-55"}]);
                         p["message"] = json!("We're confirming whether order SHOP-51's label was bought.");
                         p["nextAction"] = json!("Check the label.");
                     }
                     "not-bought" => {
+                        // `b` shares a package with `6`; `8` would have joined them but was shipped apart.
+                        let order =
+                            |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference});
+                        if *record == id('b') {
+                            p["orders"] = json!([order('b', "SHOP-52"), order('6', "SHOP-56")]);
+                            p["combined"] = json!(true);
+                        } else {
+                            p["externalOrderReference"] = json!("SHOP-58");
+                            p["orders"] = json!([order('8', "SHOP-58")]);
+                        }
                         p["reason"] = json!("rate-changed");
                         p["message"] = json!("The rate for order SHOP-52 changed, so its label was not bought.");
                         p["nextAction"] = json!("Review the new total.");
@@ -26181,7 +26194,8 @@ fn postage_api(action: &str, body: &str) -> Response {
         let bought = states.iter().filter(|s| **s == "bought").count();
         Json(json!({
             "batch":"cpb_1","attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
-            "packageCount":2,"totalCents":572,"currency":"USD","boughtCount":bought,"paidCents":if bought == 2 { 572 } else { 73 },
+            "separate":if states.len() == 3 { json!([id('8')]) } else { json!([]) },
+            "packageCount":states.len(),"totalCents":572,"currency":"USD","boughtCount":bought,"paidCents":if bought == 2 { 572 } else { 73 },
             "done":done,"packages":packages,"notices":notices
         }))
         .into_response()
@@ -26208,7 +26222,53 @@ fn postage_api(action: &str, body: &str) -> Response {
             Json(json!({"error":{"code":"rates_unavailable","message":"We couldn’t get USPS rates right now.","nextAction":"Try again in a moment."}})),
         )
             .into_response(),
+        "preview" if records.contains(&id('5')) => {
+            // `a` and `5` go to one address on one connection: one package unless shipped apart.
+            let separate: Vec<String> =
+                sent["separate"].as_array().map(|ids| ids.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
+            let apart = separate.contains(&id('a')) || separate.contains(&id('5'));
+            let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference});
+            let mut first = package(&id('a'));
+            first["orders"] = if apart { json!([order('a', "SHOP-51")]) } else { json!([order('a', "SHOP-51"), order('5', "SHOP-55")]) };
+            first["combined"] = json!(!apart);
+            let mut packages = vec![first];
+            if apart {
+                let mut second = package(&id('a'));
+                second["recordId"] = json!(id('5'));
+                second["externalOrderReference"] = json!("SHOP-55");
+                second["orders"] = json!([order('5', "SHOP-55")]);
+                packages.push(second);
+            }
+            let count = packages.len() as i64;
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
+                "packages":packages,"excluded":[],"packageCount":count,"totalCents":73 * count,"currency":"USD",
+                "byService":[{"service":"First","count":count,"totalCents":73 * count}],
+                "funding":{"kind":"test"},"canBuy":true,
+                "combinedPackageCount":if apart { 0 } else { 1 },"combinedOrderCount":if apart { 0 } else { 2 },
+                "separate":separate
+            }))
+            .into_response()
+        }
         "preview" => Json(preview(&records, 572)).into_response(),
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" => {
+            let to = json!({"name":"Pat Buyer","line1":"1 Main St","line2":"Apt 2","city":"Chicago","state":"IL","postalCode":"60601","country":"US"});
+            let from = json!({"name":"Card Shop","line1":"2 Shop St","city":"Austin","state":"TX","postalCode":"78701","country":"US"});
+            let lines = |title: &str| json!([{"itemTitle":title,"quantity":2}]);
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174000","packageCount":2,"labelCount":0,"testLabelCount":1,"labelsReady":false,"omittedCount":0,
+                "packages":[
+                    {"number":1,"shipTo":to,"shipFrom":from,"state":"bought","labelUrl":"https://labels.test/1.pdf","testLabel":true,"orders":[
+                        {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
+                        {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
+                    ]},
+                    {"number":2,"shipTo":to,"shipFrom":null,"state":"checking","orders":[
+                        {"externalOrderReference":"SHOP-52","lines":lines("Mew")}
+                    ]}
+                ]
+            }))
+            .into_response()
+        }
         "buy" => match sent["digest"].as_str().unwrap_or_default().chars().next() {
             Some('0') => (
                 StatusCode::CONFLICT,
@@ -26220,7 +26280,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                 .into_response(),
             Some('9') => StatusCode::BAD_GATEWAY.into_response(),
             Some('c') => batch(
-                &["checking", "not-bought"],
+                &["checking", "not-bought", "not-bought"],
                 true,
                 json!([
                     {"code":"rate-changed","message":"The rate changed for 1 package, so it was not bought.","nextAction":"Review the new total."},
@@ -26304,11 +26364,20 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     };
     let (_, _, problems) = pilot.send(post(uri, "shipper", &confirm('c'), false)).await;
     let shown = text(&problems);
-    assert!(shown.contains("0 of 2 bought") && shown.contains("Checking") && shown.contains("Check label"), "{shown}");
+    assert!(shown.contains("0 of 3 bought") && shown.contains("Checking") && shown.contains("Check label"), "{shown}");
     assert!(shown.contains("1 label purchase could not be confirmed. You have not been charged twice."), "{shown}");
     assert!(shown.contains("The rate changed for 1 package, so it was not bought. Review the new total."), "{shown}");
     assert!(problems.contains(r#"name="step" value="check""#) && problems.contains(&format!(r#"name="record" value="{a}""#)));
-    assert!(shown.contains("Review 1 more label") && !shown.contains("Keep this page open"), "a finished batch stops");
+    assert!(shown.contains("Review 2 more labels") && !shown.contains("Keep this page open"), "a finished batch stops");
+    // Reviewing again takes every order of each package not bought, and keeps the ones shipped apart.
+    let again = problems.split("<form").find(|form| form.contains(r#"name="step" value="review""#)).expect("a review form");
+    let again = again.split("</form>").next().unwrap();
+    let orders: Vec<&str> =
+        again.match_indices(r#"name="order" value=""#).map(|(at, tag)| &again[at + tag.len()..][..68]).collect();
+    let eight = format!("cfr_{}", "8".repeat(64));
+    assert_eq!(orders, [b.clone(), format!("cfr_{}", "6".repeat(64)), eight.clone()], "{again}");
+    assert!(again.contains(&format!(r#"name="separate" value="{eight}""#)), "{again}");
+    assert_eq!(again.matches(r#"name="separate""#).count(), 1, "{again}");
     // Checking never ends by itself, so a seller who may contact support can always ask about it.
     assert!(!problems.contains("mailto:"), "no support draft without support access: {problems}");
     let (_, _, helped) = pilot.send(post(uri, "label_support", &confirm('c'), false)).await;
@@ -26348,4 +26417,74 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     assert!(text(&resumed).contains("All 2 labels are bought.") && resumed.contains("Open label"), "{resumed}");
     let (_, _, missing) = pilot.send(get(&format!("{uri}?batch=nope"), Some("shipper"))).await;
     assert!(text(&missing).contains("We couldn’t find that batch."), "{missing}");
+}
+
+#[tokio::test]
+async fn buying_labels_combines_orders_to_one_address_and_ships_them_separately_on_request() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, five) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "5".repeat(64)));
+    let (status, _, review) = pilot.send(post(uri, "shipper", &format!("step=review&order={a}&order={five}"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    let shown = text(&review);
+    assert!(
+        shown.contains("1 package. $0.73 total.") && shown.contains("1 package holds 2 orders going to the same address."),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Show which orders ship together") && shown.contains("Orders SHOP-51, SHOP-55 ship together."),
+        "{shown}"
+    );
+    assert!(shown.contains("Order SHOP-51 (with SHOP-55): First-Class letter, $0.73"), "{shown}");
+    assert!(review.contains(&format!(r#"name="split" value="{a}""#)) && shown.contains("Ship separately"), "{review}");
+
+    // Ship separately resends the review with that package's first order apart; the API splits it.
+    let split =
+        format!("step=buy&order={a}&order={five}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}&split={a}", "f".repeat(64));
+    let (status, _, apart) = pilot.send(post(uri, "shipper", &split, true)).await;
+    assert_eq!(status, StatusCode::OK, "{apart}");
+    let shown = text(&apart);
+    assert!(shown.contains("2 packages. $1.46 total.") && !shown.contains("ship together"), "{shown}");
+    assert!(
+        apart.contains(&format!(r#"type="hidden" name="separate" value="{a}""#)),
+        "the choice rides with the confirmation: {apart}"
+    );
+    let (_, _, bad) = pilot.send(post(uri, "shipper", &format!("step=review&order={a}&split=first"), false)).await;
+    assert!(text(&bad).contains("Select at least one ready order."), "{bad}");
+
+    let (_, _, bought) = pilot.send(get(&format!("{uri}?batch=123e4567-e89b-42d3-a456-426614174000"), Some("shipper"))).await;
+    assert!(text(&bought).contains("Print labels and packing slips"), "{bought}");
+    assert!(bought.contains("/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000"), "{bought}");
+}
+
+#[tokio::test]
+async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_package() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
+    let (status, _, page) = pilot.send(get(&format!("{uri}&format=thermal-4x6"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    assert!(shown.contains("Labels and packing slips") && shown.contains("0 of 2 labels are ready."), "{shown}");
+    // A test label is there to print but never counts as ready, beside its link and on its slip.
+    assert!(shown.contains("1 label is a test label, not valid for shipping."), "{shown}");
+    assert_eq!(shown.matches("Test label, not valid for shipping").count(), 2, "{shown}");
+    let first = shown.find("Package 1 of 2: Orders SHOP-51, SHOP-55").expect("the combined package is first");
+    let second = shown.find("Package 2 of 2: Order SHOP-52").expect("then the next package");
+    assert!(first < second && shown.contains("No label yet"), "{shown}");
+    assert!(page.contains(r#"href="https://labels.test/1.pdf""#) && shown.contains("Open label"), "{page}");
+    // One slip per package; the combined package's slip lists each order with its lines.
+    assert_eq!(page.matches("<article").count(), 2, "{page}");
+    assert!(shown.contains("Order SHOP-51") && shown.contains("Charizard ex") && shown.contains("Order SHOP-55"), "{shown}");
+    assert!(shown.contains("Pikachu") && shown.contains("Pat Buyer") && shown.contains("Apt 2") && shown.contains("Card Shop"));
+    assert!(page.contains(r#"data-format="thermal-4x6""#) && shown.contains("Print packing slips"), "{page}");
+    assert!(!shown.contains('$') && shown.contains("No prices are shown on this slip."), "slips carry no prices: {shown}");
+    let (_, _, letter) = pilot.send(get(uri, Some("shipper"))).await;
+    assert!(letter.contains(r#"data-format="letter""#), "{letter}");
+
+    let (status, _, missing) = pilot.send(get("/account/sales/shipments/postage/documents?batch=nope", Some("shipper"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(text(&missing).contains("We couldn’t find that batch."), "{missing}");
+    let other = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174999";
+    let (status, _, _) = pilot.send(get(other, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -51,6 +51,17 @@ async function plan(data: ChannelOrderFulfillmentAcceptedPayload, ports: Partial
   }
 }
 
+/**
+ * Plans an order's package exactly as an accepted order's record is planned, or null when the
+ * resolvers are missing or cannot answer. Postage uses it to plan a package that combines orders.
+ */
+export async function planChannelRecord(
+  data: ChannelOrderFulfillmentAcceptedPayload,
+  ports: Partial<ChannelPackagePlanPorts>,
+) {
+  return plan(data, ports).catch(() => null);
+}
+
 function recordState(history: readonly StoredEvent[], initialStatus: unknown): ChannelRecordState {
   if (initialStatus === "cancelled" || initialStatus === "refunded") return "cancelled";
   let state: ChannelRecordState = "awaiting-packing";

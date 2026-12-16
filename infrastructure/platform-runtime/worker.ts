@@ -37,7 +37,7 @@ import {
   raceAbort,
   type ProjectionDispatch,
 } from "./projection-dispatch";
-import type { RecoveryRequest } from "./projection-socket";
+import type { RecoveryRequest, RetryReply } from "./projection-socket";
 export {
   createProjectionDispatch,
   IDLE_HOST_PASS_INTERVAL_MS,
@@ -57,6 +57,8 @@ export {
   type ProjectionPort,
   type ProjectionReply,
   type RecoveryRequest,
+  type RetryReply,
+  type StillBlockedReason,
 } from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
@@ -640,6 +642,36 @@ export function createNativeProjectionDispatchRecovery(
   }
 }
 
+/**
+ * One step of an operator's retry of one blocked stream of a natively hosted
+ * group, on its host, serialized with this worker's passes. True once the retry
+ * is finished: the stream resolved, or is still blocked as the TypeScript retry
+ * would leave it (a failure or events deferred meanwhile). False when another
+ * holder has the lease, or when the host stopped at an unfinished cascade or its
+ * time limit; the caller calls again and the host continues where it stopped.
+ * `progress.started` records that a step ran. A failed step throws; the operation
+ * is retried like any failed one. It moves no checkpoint, so readiness is
+ * untouched.
+ */
+export function createNativeProjectionDispatchRetry(
+  dispatch: ProjectionDispatch,
+  options: Readonly<{ onRetried?: (reply: Extract<RetryReply, { kind: "retry" }>) => void }> = {},
+) {
+  if (!dispatch.recoversNatively) throw new Error("Projection host does not recover its group.");
+  return async (
+    signal: AbortSignal,
+    streamId: string,
+    progress: RecoveryProgress = { started: false },
+  ): Promise<boolean> => {
+    const reply = await dispatch.exclusive(() => dispatch.retryStep(signal, streamId));
+    if (reply.kind === "contended") return false;
+    if (reply.kind !== "retry") throw new Error("Native projection stream retry failed on its host.");
+    progress.started = true;
+    options.onRetried?.(reply);
+    return reply.reason !== "cascade" && reply.reason !== "deadline";
+  };
+}
+
 // This pump owns no lease: the socket host acquires and releases the group. A
 // group that needs recovery is handed to `recover`: the host's own leased reset
 // and replay (createNativeProjectionDispatchRecovery), or the TypeScript one under
@@ -734,6 +766,7 @@ export function collectProjectionOperationRunners(
   options: Readonly<{
     dispatches?: readonly ProjectionDispatch[];
     rebuildDispatch?: NativeProjectionRebuild;
+    retryDispatch?: NativeProjectionRetry;
     controlPlane: PlatformControlPlane;
     runnerCount?: number;
     claimTtlMs?: number;
@@ -762,6 +795,7 @@ export function collectProjectionOperationRunners(
   const runnerOptions: ProjectionOperationRunnerOptions = {
     ...(options.dispatches?.length ? { dispatches: options.dispatches } : {}),
     ...(options.rebuildDispatch ? { rebuildDispatch: options.rebuildDispatch } : {}),
+    ...(options.retryDispatch ? { retryDispatch: options.retryDispatch } : {}),
     controlPlane: options.controlPlane,
     claimTtlMs: options.claimTtlMs ?? DEFAULT_PROJECTION_OPERATION_CLAIM_TTL_MS,
     leaseTtlMs: options.leaseTtlMs ?? DEFAULT_PROJECTION_OPERATION_LEASE_TTL_MS,
@@ -1920,10 +1954,20 @@ export type NativeProjectionRebuild = (
   progress: RecoveryProgress,
 ) => Promise<boolean>;
 
+/** One native retry step of a blocked stream (see createNativeProjectionDispatchRetry). */
+export type NativeProjectionRetry = (
+  dispatch: ProjectionDispatch,
+  signal: AbortSignal,
+  streamId: string,
+  progress: RecoveryProgress,
+) => Promise<boolean>;
+
 type ProjectionOperationRunnerOptions = Readonly<{
   dispatches?: readonly ProjectionDispatch[];
   /** Rebuilds a dispatched group on its host; without it, operations on one refuse. */
   rebuildDispatch?: NativeProjectionRebuild;
+  /** Retries a blocked stream of a dispatched group on its host; without it, the retry refuses. */
+  retryDispatch?: NativeProjectionRetry;
   controlPlane: PlatformControlPlane;
   claimTtlMs: number;
   leaseTtlMs: number;
@@ -1994,12 +2038,12 @@ function createProjectionOperationWorkerRunner(
                 (operation.operationKind === "rebuild-context" ||
                   operation.projectionName === selected.binding.projectionName),
           );
-          // A rebuild runs on the host when it recovers the group itself. A
-          // blocked-stream retry has no native counterpart yet.
+          // A rebuild or a blocked-stream retry runs on the host when it
+          // recovers the group itself.
           const native =
-            operation.operationKind !== "retry-blocked-stream" &&
-            options.rebuildDispatch !== undefined &&
-            touched.every((selected) => selected.recoversNatively);
+            (operation.operationKind === "retry-blocked-stream"
+              ? options.retryDispatch !== undefined
+              : options.rebuildDispatch !== undefined) && touched.every((selected) => selected.recoversNatively);
           if (touched.length > 0 && !native) throw new Error("Native projection selected: handback required.");
         }
         const runningProgress = {
@@ -2337,6 +2381,11 @@ async function runProjectionOperation(
     const projectionKey = requireProjectionOperationField(operation, "projectionKey");
     const streamId = requireProjectionOperationField(operation, "streamId");
     const group = findProjectionGroupForProjectionKey(runtime, projectionKey);
+    const selected = dispatchFor(options.dispatches, group);
+    if (selected) {
+      await retryDispatchedStream(selected, operation.operationId, streamId, options, runnerContext);
+      return;
+    }
     await runWithRenewedLease(
       options.controlPlane,
       {
@@ -2387,10 +2436,66 @@ async function rebuildDispatchedGroup(
 ): Promise<void> {
   const rebuild = options.rebuildDispatch;
   if (!rebuild || !dispatch.recoversNatively) throw new Error("Native projection selected: handback required.");
+  const progress: RecoveryProgress = { started: false };
+  await untilHostDone(
+    dispatch,
+    operationId,
+    options,
+    runnerContext,
+    (signal) => rebuild(dispatch, signal, progress.started ? "recover" : "rebuild", progress),
+    () => !progress.started,
+    "Native projection group rebuild stopped.",
+  );
+}
+
+/**
+ * An operator's retry of one blocked stream of a group the native host serves:
+ * leased steps on the host, each inside the dispatcher's exclusive(), until one
+ * finishes the retry. Before the first step runs, contention retries until the
+ * lease-acquire timeout and then requeues the operation, as the TypeScript path's
+ * lease wait does; once a step has run, later steps continue it, bounded by the
+ * operation timeout. A cancel takes effect between steps.
+ */
+async function retryDispatchedStream(
+  dispatch: ProjectionDispatch,
+  operationId: string,
+  streamId: string,
+  options: ProjectionOperationRunnerOptions,
+  runnerContext?: ProjectionRunContext,
+): Promise<void> {
+  const retry = options.retryDispatch;
+  if (!retry || !dispatch.recoversNatively) throw new Error("Native projection selected: handback required.");
+  const progress: RecoveryProgress = { started: false };
+  await untilHostDone(
+    dispatch,
+    operationId,
+    options,
+    runnerContext,
+    (signal) => retry(dispatch, signal, streamId, progress),
+    () => !progress.started,
+    "Native projection stream retry stopped.",
+  );
+}
+
+/**
+ * Calls `attempt` on a dispatched group's host until it reports done. Contention
+ * (another holder's lease, or this worker's own pass or recovery) waits and calls
+ * again; while `acquiring()` holds, past the lease-acquire timeout it requeues the
+ * operation with the retryable lease-unavailable error. The operation's cancel is
+ * polled between calls at the TypeScript path's cadence; a failed read counts as
+ * not cancelled.
+ */
+async function untilHostDone(
+  dispatch: ProjectionDispatch,
+  operationId: string,
+  options: ProjectionOperationRunnerOptions,
+  runnerContext: ProjectionRunContext | undefined,
+  attempt: (signal: AbortSignal) => Promise<boolean>,
+  acquiring: () => boolean,
+  stopped: string,
+): Promise<void> {
   const signal = runnerContext?.signal ?? new AbortController().signal;
   const deadline = Date.now() + options.leaseAcquireTimeoutMs;
-  const progress: RecoveryProgress = { started: false };
-  // Polled at the TypeScript path's cadence; a failed read counts as not cancelled.
   let cancelCheckedAt = -Infinity;
   for (;;) {
     runnerContext?.throwIfLeaseLost?.();
@@ -2403,12 +2508,12 @@ async function rebuildDispatchedGroup(
     }
     let done = false;
     try {
-      done = await rebuild(dispatch, signal, progress.started ? "recover" : "rebuild", progress);
+      done = await attempt(signal);
     } catch (error) {
       if (!(error instanceof ProjectionDispatchBusyError)) throw error;
     }
     if (done) return;
-    if (!progress.started && Date.now() >= deadline)
+    if (acquiring() && Date.now() >= deadline)
       throw new ProjectionRunnerLeaseUnavailableError(
         createProjectionGroupRunnerLeaseName({
           targetContextName: dispatch.binding.targetContextName,
@@ -2424,7 +2529,7 @@ async function rebuildDispatchedGroup(
       const timer = setTimeout(wake, options.leaseAcquireRetryIntervalMs);
       signal.addEventListener("abort", wake, { once: true });
     });
-    if (signal.aborted) throw new Error("Native projection group rebuild stopped.");
+    if (signal.aborted) throw new Error(stopped);
   }
 }
 
