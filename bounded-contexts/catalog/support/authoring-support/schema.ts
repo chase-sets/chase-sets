@@ -43,6 +43,7 @@ import { catalogScopeSyncBatchSchemaSql } from "../../features/scope-sync-batche
 import {
   catalogCountHistorySchemaSql,
   catalogCountHistorySchemaMigrations,
+  catalogCountUsageAuthoritySchemaMigrations,
 } from "../../features/scope-sync-batches/read-model/count-schema";
 import {
   countCaptureSchemaMigrations,
@@ -92,6 +93,7 @@ export const catalogAuthoringSchemaSql = [
 
 export const catalogAuthoringSchemaMigrations = [
   ...catalogCountHistorySchemaMigrations,
+  ...catalogCountUsageAuthoritySchemaMigrations,
   ...countCaptureSchemaMigrations,
   ...durableJobSchemaMigrations({
     jobsTable: "catalog_authoring_bulk_jobs",

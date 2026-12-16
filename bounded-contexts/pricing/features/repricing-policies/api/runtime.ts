@@ -1,4 +1,6 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
+import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
+import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStore } from "@chase-sets/event-core/event-store";
@@ -57,6 +59,7 @@ import {
 } from "../read-model/controls";
 
 type RepricingPolicyRuntimeDeps = Readonly<{
+  shippingHistoryDays?: () => Promise<number | undefined>;
   eventStore: EventStore & Pick<PostgresEventStore, "readStreamInTransaction">;
   db: PgQueryable;
   /** The Adoption Gate over the registered goal versions, owned by the Forecast Ledger. */
@@ -108,6 +111,7 @@ export type RepricingPolicyServices = Readonly<{
   listConfigurationRequests: RepricingConfigurationWriter["list"];
   getBudget: (accountId: string, day: string) => ReturnType<typeof getRepricingBudget>;
   listCategories: (accountId: string) => ReturnType<typeof listRepricingCategories>;
+  shippingCoverage: (seller: string, currencies: string[]) => ReturnType<typeof readShippingEvidencePage>;
   getAuthoringPrerequisites: (accountId: string) => Promise<RepricingAuthoringPrerequisites>;
   previewScope: (input: Parameters<typeof previewRepricingScope>[1]) => ReturnType<typeof previewRepricingScope>;
   listAccountRepricingPolicies: (
@@ -282,6 +286,12 @@ export function createRepricingPolicyRuntime(deps: RepricingPolicyRuntimeDeps): 
       ),
     getBudget: (accountId, day) => getRepricingBudget(deps.db, accountId, day),
     listCategories: (accountId) => listRepricingCategories(deps.db, accountId),
+    shippingCoverage: async (seller, currencies) =>
+      readShippingEvidencePage(
+        deps.db,
+        currencies.map((currency) => ({ seller, currency })),
+        (await deps.shippingHistoryDays?.()) ?? REPRICING_ENGINE_LAUNCH_POLICY_VALUE.shippingBasketHistoryDays,
+      ),
     getAuthoringPrerequisites: async (accountId) => {
       const [facts, adoptions] = await Promise.all([
         getRepricingAuthoringFacts(deps.db, accountId),

@@ -81,6 +81,13 @@
   padding: 0 var(--space-2);
   font-size: 0.875rem;
 }
+.lines li.together {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
 .packages summary {
   cursor: pointer;
   display: list-item;

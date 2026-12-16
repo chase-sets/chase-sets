@@ -824,9 +824,7 @@ describe("canonical advisory collection", () => {
       expect(workflow.jobs.publish.steps.find((step) => step.name === "Upload delivery-health record").if).toBe(
         "always()",
       );
-      expect(workflow.jobs.reporter.steps.find((step) => step.name === "Report workflow failure").if).toContain(
-        "contains(needs.*.result, 'failure')",
-      );
+      expect(workflow.jobs.reporter.if).toBe("${{ always() && needs.publish.result == 'failure' }}");
       const fixture = qualificationTransport({ disabled: true });
       const directory = await mkdtemp(join(tmpdir(), "delivery-health-deadline-"));
       const out = join(directory, "health.json");
