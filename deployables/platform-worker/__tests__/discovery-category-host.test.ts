@@ -1447,9 +1447,10 @@ describe("Discovery category host admission", () => {
       logger,
       leases: port,
       retryMs: 10,
+      // The default deadline counts process uptime; a long test run must not expire it.
+      uptimeMs: () => 0,
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(calls.length).toBeGreaterThan(1);
+    await waitFor(() => calls.length > 1, 5_000);
     free = true;
     const startup = await admitting;
     if (startup.mode !== "native") throw new Error("expected native");
