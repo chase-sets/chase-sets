@@ -295,8 +295,8 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
-  /^Dockerfile\.corten-(?:admin|marketplace|public)(?:\.dockerignore)?$/,
-  // What the three Dockerfile.corten-* images build from: the pilot's crates, its Cargo files and the
+  /^Dockerfile\.corten-(?:app|admin|marketplace|public)(?:\.dockerignore)?$/,
+  // What the three app targets build from: the pilot's crates, its Cargo files and the
   // export they run. Markdown in the pilot (README, AGENTS.md, workarounds/) ships in no image.
   /^deployables\/corten-pilot\/(?:(?:admin|marketplace|platform|public)\/(?!.*\.md$)|Cargo\.(?:toml|lock)$|scripts\/export\.mjs$)/,
   /^\.github\/workflows\/platform-production-stale-helm-recovery\.yml$/,

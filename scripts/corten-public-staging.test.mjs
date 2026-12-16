@@ -15,7 +15,6 @@ import {
   parseArgs,
   platformKubernetesWorkloads,
 } from "./platform-kubernetes-deployment.mjs";
-import { classifyChanges } from "./change-scope.mjs";
 import { collectPlatformSecretKeys } from "./platform-kubernetes-secret.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
@@ -101,13 +100,6 @@ describe("Corten public staging, first slice", () => {
       "8a59d1c636fc97f665c2452cfb104a80fb4368e557e7b76cd7f3b518cfc45749",
     );
   });
-
-  it.each(["Dockerfile.corten-public", "Dockerfile.corten-public.dockerignore"])(
-    "selects Platform Deploy for the image's own input: %s",
-    (file) => {
-      expect(classifyChanges({ changedFiles: [file], workspaces: [] }).deployRequired).toBe(true);
-    },
-  );
 
   it("keeps the pilot out of base and preview values and preview workloads, and adds no production ingress host", () => {
     expect(buildPlatformHelmValues().components).not.toHaveProperty("public-corten");
@@ -204,26 +196,6 @@ describe("Corten public staging, first slice", () => {
     expect(both).toContain(`components.public-corten.image=${image}`);
   });
 
-  it("builds exported assets before the locked public binary from pinned existing mirrors", () => {
-    const dockerfile = read("Dockerfile.corten-public");
-    const mirrors = JSON.parse(read("scripts/ci-image-sources.json")).sources;
-    for (const reference of [...dockerfile.matchAll(/^FROM (\S+)/gm)].map((match) => match[1])) {
-      expect(mirrors.some(({ mirror, tag, digest: pinned }) => reference === `${mirror}:${tag}@${pinned}`)).toBe(true);
-    }
-    expect(dockerfile.indexOf("pnpm run deps:install")).toBeLessThan(
-      dockerfile.indexOf("node --import tsx deployables/corten-pilot/scripts/export.mjs"),
-    );
-    expect(dockerfile.indexOf("scripts/export.mjs")).toBeLessThan(
-      dockerfile.indexOf("cargo build --release --locked -p corten-pilot-public"),
-    );
-    expect(dockerfile).toContain(
-      "COPY --from=build /app/deployables/corten-pilot/target/release/corten-pilot-public /usr/local/bin/corten-pilot-public",
-    );
-    expect(dockerfile).toContain("USER node");
-    expect(read(".dockerignore")).toContain("\ndeployables/corten-pilot\n");
-    expect(read("Dockerfile.corten-public.dockerignore")).not.toContain("\ndeployables/corten-pilot\n");
-  });
-
   it("builds the image in the pilot images job with the same writer admission, and only Deploy Staging reads it", () => {
     const build = workflow.jobs["build-corten-pilot-images"];
     const gate = build.steps.find(({ id }) => id === "corten_pilot_gate");
@@ -232,7 +204,7 @@ describe("Corten public staging, first slice", () => {
     expect(gate.run).toContain("digitalocean-registry-gc-gate.mjs assert-writable");
     expect(gate.run).toContain("/chase-sets-corten-${PILOT}:");
     expect(push.if).toBe("steps.corten_pilot_gate.outcome == 'success'");
-    expect(push.run).toContain('--file "Dockerfile.corten-${PILOT}"');
+    expect(push.run).toContain('recipe=(--file Dockerfile.corten-app --target "$PILOT")');
     expect(push.run).toContain('--cache-to "type=gha,scope=corten-${PILOT}-image,mode=max"');
     expect(build.steps.find(({ id }) => id === "corten_pilot_image").run).toContain(
       'echo "corten_${PILOT}_image=${IMAGE_REF}"',

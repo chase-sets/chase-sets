@@ -1170,6 +1170,39 @@ describe("required-CI image guard", () => {
   const pinned = Object.fromEntries(sources.map((entry) => [entry.id, mirrorReference(entry)]));
   const zeroDigest = `sha256:${"0".repeat(64)}`;
 
+  it("exports before compiling each locked Corten app and ships only its own binary", () => {
+    const file = readRepoFile("Dockerfile.corten-app").replaceAll("\r\n", "\n");
+    expect(file.startsWith(`# syntax=${pinned.dockerfile}\n`)).toBe(true);
+    const stages = new Map();
+    for (const block of file.split(/^FROM /m).slice(1)) {
+      const [from, ...lines] = block.split("\n");
+      const [base, name] = from.split(" AS ");
+      expect(stages.has(base) || base === pinned.node, from).toBe(true);
+      expect(stages.has(name)).toBe(false);
+      stages.set(name, { base, body: lines.join("\n").trim() });
+    }
+    expect(stages.get("exported").body).toMatch(
+      /pnpm run deps:install[\s\S]+node --import tsx deployables\/corten-pilot\/scripts\/export\.mjs/,
+    );
+    expect(stages.get("workspace").base).toBe("toolchain");
+    expect(stages.get("workspace").body).toContain("--from=exported");
+    expect(stages.get("workspace").body).toContain("/deployables/corten-pilot/Cargo.lock");
+    expect(stages.get("runtime")).toMatchObject({ base: pinned.node, body: expect.stringContaining("USER node") });
+    for (const app of ["admin", "marketplace", "public"]) {
+      const binary = `corten-pilot-${app}`;
+      const build = stages.get(`build-${app}`);
+      expect(build.base).toBe("workspace");
+      expect(build.body).toContain(`COPY --from=exported /app/deployables/corten-pilot/${app}/ ${app}/`);
+      expect(build.body).toContain(`cargo build --release --locked -p ${binary}`);
+      expect(stages.get(app)).toEqual({
+        base: "runtime",
+        body: `COPY --from=build-${app} /app/deployables/corten-pilot/target/release/${binary} /usr/local/bin/${binary}\nCMD ["/usr/local/bin/${binary}"]`,
+      });
+    }
+    expect(readRepoFile(".dockerignore")).toContain("\ndeployables/corten-pilot\n");
+    expect(readRepoFile("Dockerfile.corten-app.dockerignore")).not.toContain("\ndeployables/corten-pilot\n");
+  });
+
   it("uses the reviewed BuildKit mirror for every release builder, including retries", () => {
     const { jobs } = YAML.parse(readRepoFile(".github/workflows/platform-production.yml"));
     const builders = Object.values(jobs)
