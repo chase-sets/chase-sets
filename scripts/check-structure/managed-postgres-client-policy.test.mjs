@@ -902,6 +902,62 @@ describe("managed Postgres Rust client recognition", () => {
     for (const path of ["Cargo.toml", "src/postgres.rs", "examples/policy_projection_runner_parity.rs"])
       expectUnrecognizedRust(bad, policyWriterDir + "/" + path);
   });
+
+  const allocationWriterDir =
+    "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner";
+  function allocationWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "../channel-allocation-projection/Cargo.toml",
+      "../channel-allocation-projection/src/lib.rs",
+      "../channel-allocation-projection/src/tests.rs",
+      "Cargo.toml",
+      "examples/channel_allocation_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+    ]) {
+      const path = posix.join(allocationWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete channel allocation writer but not a sibling consumer of its session", () => {
+    const files = allocationWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, allocationWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/lib.rs", "examples/channel_allocation_runner_parity.rs"])
+      expect(member(report, allocationWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = allocationWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_channel_allocation_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "../channel-allocation-projection/src/lib.rs",
+      "allocation_revision < EXCLUDED.allocation_revision",
+      "allocation_revision <= EXCLUDED.allocation_revision",
+    ],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', "STREAM_PREFIXES: &[&str] = &[]"],
+    ["src/postgres.rs", "map_err(|_| Error::State)", "map_err(|_| Error::Handler)"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/postgres/handler.rs", "SET cursor_id", "SET completed"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged channel allocation writer manifest after changing %s: %s", (target, before, after) => {
+    const files = allocationWriterFiles();
+    const path = posix.join(allocationWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/channel_allocation_runner_parity.rs"])
+      expectUnrecognizedRust(bad, allocationWriterDir + "/" + path);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;

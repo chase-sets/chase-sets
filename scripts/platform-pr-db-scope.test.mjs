@@ -153,6 +153,61 @@ function resolve(
   };
 }
 
+describe("browser workflow steps and image smoke", () => {
+  const baseWorkflow =
+    workflow +
+    `
+  catalog-uat-synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - run: test-catalog
+  e2e-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - run: test-browser
+`;
+  const candidate = baseWorkflow.replace("test-catalog", "new-catalog").replace("test-browser", "new-browser");
+  const files = [".dockerignore", "playwright.config.ts"];
+
+  it("boots the real image in Compose when only selected browser jobs change steps", () => {
+    const { resolved, full } = resolve(candidate, files, { baseWorkflow });
+    expect(full).toMatchObject({
+      clusterPreviewRequired: true,
+      catalogUatSyntheticRequired: true,
+      e2eTestsRequired: true,
+    });
+    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false, composeSmokeRequired: true });
+    for (const labels of [[], ["preview"]]) {
+      const { gates } = createCiGatePlan({
+        mode: "pull-request",
+        provenance: "same-repository",
+        labels,
+        scope: resolved,
+      });
+      const required = gates.filter((gate) => gate.selection === "REQUIRED").map((gate) => gate.id);
+      expect(required).toContain("catalog-uat-synthetic");
+      expect(required).toContain("e2e-tests");
+      expect(required).toContain(labels.length ? "preview-deploy-smoke" : "compose-preview-smoke");
+    }
+  });
+
+  it.each([
+    ["unselected catalog tests", candidate, [".dockerignore"]],
+    ["no image build", candidate, ["playwright.config.ts"]],
+    ["image definition", candidate, [...files, "Dockerfile"]],
+    ["chart", candidate, [...files, "infrastructure/helm/platform/values.yaml"]],
+    ["preview wiring", candidate, [...files, "scripts/preview-native-discovery-host.mjs"]],
+    ["deploy step", candidate.replace("deploy-preview", "deploy-other"), files],
+    ["job condition", candidate.replace("  e2e-tests:", "  e2e-tests:\n    if: false"), files],
+    ["permission", candidate.replace("contents: read", "contents: write"), files],
+    ["invalid workflow", "jobs: [", files],
+  ])("keeps cluster proof for %s", (_name, source, paths) => {
+    const { resolved, full } = resolve(source, paths, { baseWorkflow });
+    expect(resolved).toEqual(full);
+    expect(resolved.clusterPreviewRequired).toBe(true);
+  });
+});
+
 describe("DB selection across workflow changes", () => {
   const withoutApiDb = dbWorkspaces.map((workspace) =>
     workspace.name === "@chase-sets/app-platform-api" ? { ...workspace, packageJson: { scripts: {} } } : workspace,
