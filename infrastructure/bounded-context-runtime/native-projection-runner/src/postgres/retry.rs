@@ -47,7 +47,7 @@ pub async fn retry_fenced<P: Projection>(
         owner,
         async move |source, session, active, owner_id, token| {
             let mut target = match open(session, active, projection).await {
-                Ok(t) => t,
+                Ok(t) => t.with_source(source),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
             let started = Instant::now();
