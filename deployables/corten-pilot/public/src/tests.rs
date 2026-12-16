@@ -576,6 +576,7 @@ async fn promoted_prints_link_to_the_actual_item_and_never_inherit_an_example_id
         assert_eq!(cache(&headers), "private, no-cache");
         assert!(page.contains("data-catalog-prints") && !page.contains("data-checklist"));
         assert!(page.contains("Base Set 44/102") && !page.contains("OP01-003"));
+        assert!(!page.contains("bulbasaur-166.webp"));
         assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
         assert!(page.contains(r#"srcset="https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp 160w""#));
     }
@@ -598,8 +599,17 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
-    assert!(page.contains("Collection examples"));
-    assert!(page.contains("One Piece · Romance Dawn") && page.contains("OP01-003"));
+    assert!(page.contains("What’s coming at launch"));
+    for label in ["Trading card singles", "Graded cards", "Sealed products", "Booster boxes and collection boxes"] {
+        assert!(page.contains(label), "missing launch category: {label}");
+    }
+    assert!(!page.contains("Hoodies") && !page.contains("Plush"));
+    assert!(page.contains("Romance Dawn") && page.contains("OP01-003"));
+    assert!(page.contains("Scarlet &amp; Violet—151") && page.contains("166/165"));
+    assert!(page.contains("The First Chapter") && page.contains("137/204"));
+    for art in ["luffy-op01-003.webp", "bulbasaur-166.webp", "ariel-137.webp"] {
+        assert!(page.contains(&format!("/home/{art}")), "missing publisher artwork: {art}");
+    }
     assert!(!page.contains("data-catalog-prints"));
     assert!(!page.contains("sunwing.svg") && !page.contains("citadel.svg"));
     assert!(!page.contains(r#"href="https://marketplace.chasesets.com/search?q="#));
@@ -640,7 +650,8 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     let (_, _, page) = site.get("/?utm_campaign=collectors&game=yu-gi-oh", None).await;
     assert!(page.contains(r#"data-variant-copy="seller_first_v1" hidden"#), "{page}");
     assert!(page.contains(r#"<input type="radio" name="role" value="buy" checked>"#), "{page}");
-    assert!(page.contains("Yu-Gi-Oh! Singles | Chase Sets Early Access"), "{page}");
+    assert!(page.contains("Yu-Gi-Oh! Cards and Sealed Products | Chase Sets Early Access"), "{page}");
+    assert!(!page.contains("full curated catalog"));
     assert!(page.contains("chase-sets-og-yu-gi-oh"), "{page}");
     assert!(page.contains(r#"<input type="hidden" name="games" value="yu-gi-oh">"#), "{page}");
     assert!(page.contains(r#"href="/?utm_campaign=collectors&amp;game=pokemon#waitlist-form""#), "{page}");

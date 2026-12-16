@@ -413,12 +413,13 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
         await expect(access).toBeInViewport({ ratio: 1 });
         const checklist = page.getByRole("group", { name: "Explore three sets" });
         if (await checklist.count()) {
-          const print = checklist.getByRole("radio", { name: /OP01-003/i });
+          const print = checklist.getByRole("radio", { name: /166\/165/i });
           await expect(print).toBeInViewport({ ratio: 1 });
           await expect(print).toBeChecked();
           await print.press("ArrowRight");
-          await expect(checklist.getByRole("radio", { name: /41\/204/i })).toBeChecked();
-          await expect(checklist.getByText("Elsa - Snow Queen")).toBeVisible();
+          await expect(checklist.getByRole("radio", { name: /137\/204/i })).toBeChecked();
+          await expect(checklist.getByText("Ariel - Whoseit Collector")).toBeVisible();
+          await expect(checklist.locator("img:visible")).toHaveAttribute("src", /\/home\/ariel-137\.webp$/);
         } else {
           const link = page.locator("[data-catalog-prints] a").first();
           await expect(link).toBeInViewport();

@@ -61,7 +61,7 @@ fn foil<'a>(title: &'a str, word: &str) -> Option<(&'a str, &'a str, &'a str)> {
 
 /// The page, inside `<main>`.
 #[component(css)]
-pub fn HomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]) -> impl Render {
+pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]) -> impl Render {
     let variant = screen.variant();
     let failed = screen.sent.is_some();
     html! {
@@ -76,7 +76,7 @@ pub fn HomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [Catal
             on:focusin={handlers::focused(event, target)}
             on:submit={handlers::submitted(event, target)}
         >
-            <Hero t={t} p={p} screen={screen} prints={prints} />
+            <Hero req={req} t={t} p={p} screen={screen} prints={prints} />
             if !screen.promos.is_empty() {
                 <PromoBar p={p} promos={&screen.promos} web={&screen.web} />
             }
@@ -108,12 +108,16 @@ struct CollectionId;
 struct ShippingTitleId;
 
 #[component(css = HomePage)]
-fn Hero<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]) -> impl Render {
+fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]) -> impl Render {
     let variant = screen.variant();
     let origin = screen.marketplace.trim_end_matches('/');
     let search = format!("{origin}{}", Search.href());
     let seller = format!("{origin}{}", Sales.href());
-    let shelf = [t.home_collection_foils(), t.home_collection_boosters(), t.home_collection_plush(), t.home_collection_hoodies()];
+    let shelf = [
+        (glyphs::TAG, t.home_collection_singles(), t.home_collection_singles_detail()),
+        (glyphs::STAR, t.home_collection_graded(), t.home_collection_graded_detail()),
+        (glyphs::BAG, t.home_collection_sealed(), t.home_collection_sealed_detail()),
+    ];
     html! {
         <section class={Hero} data-section="hero">
             <div class={HeroGrid}>
@@ -125,7 +129,7 @@ fn Hero<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]
                     <HeroTitle t={t} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
                     <HeroTitle t={t} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
                 </div>
-                <Collection t={t} origin={origin} prints={prints} />
+                <Collection req={req} t={t} origin={origin} prints={prints} campaign={screen.landing.game} />
                 <div class={Access}>
                     <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
                     <div class={Destinations}>
@@ -138,8 +142,14 @@ fn Hero<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]
             <div class={Examples}>
                 <p class={Eyebrow} id="collection-examples">{t.home_collection_browse()}</p>
                 <ul class={Shelf} aria-labelledby="collection-examples">
-                    for label in shelf {
-                        <li class={Department}>{label}</li>
+                    for (glyph, label, detail) in shelf {
+                        <li class={Department}>
+                            <KitIcon glyph={glyph} />
+                            <div>
+                                <strong>{label}</strong>
+                                <span>{detail}</span>
+                            </div>
+                        </li>
                     }
                 </ul>
                 <p class={Note}>{t.home_collection_rights()}</p>
@@ -181,31 +191,46 @@ struct CatalogItem<'a> {
 /// These examples identify published prints, not stock or offers. Never substitute an
 /// unrelated image for an example: the live row carries its own title and item link.
 #[component(css = HomePage)]
-fn Collection<'a>(t: HomeMsg, origin: &'a str, prints: &'a [CatalogPrint]) -> impl Render {
-    let examples = [
-        (t.home_collection_pokemon(), "Bulbasaur", "44/102"),
-        (t.home_collection_one_piece(), "Monkey.D.Luffy", "OP01-003"),
-        (t.home_collection_lorcana(), "Elsa - Snow Queen", "41/204"),
-    ];
+fn Collection<'a>(
+    req: &'a Req,
+    t: HomeMsg,
+    origin: &'a str,
+    prints: &'a [CatalogPrint],
+    campaign: Option<Game>,
+) -> impl Render {
+    use crate::app::Static;
+
     html! {
         <div class={Collection} data-collection-art>
             if prints.is_empty() {
+                // Publisher examples only. Each panel identifies its own set, not a seller's copy.
+                let examples = [
+                    (Game::OnePiece, "One Piece", t.home_collection_one_piece(), "Monkey.D.Luffy", "OP01-003", Static::HOME_LUFFY_OP01_003_WEBP),
+                    (Game::Pokemon, "Pokémon", t.home_collection_pokemon(), "Bulbasaur", "166/165", Static::HOME_BULBASAUR_166_WEBP),
+                    (Game::Lorcana, "Lorcana", t.home_collection_lorcana(), "Ariel - Whoseit Collector", "137/204", Static::HOME_ARIEL_137_WEBP),
+                ];
+                let featured = campaign.filter(|game| examples.iter().any(|e| e.0 == *game)).unwrap_or(Game::Pokemon);
                 <fieldset class={Scene} data-checklist>
-                    <legend class={Guide}>{t.home_collection_pick()}</legend>
-                    for (set, name, number) in examples {
-                        <label class={Print}>
+                    <legend class={PickerTitle}>{t.home_collection_pick()}</legend>
+                    for (id, game, set, name, number, art) in examples {
+                        let initial = id == featured;
+                        <label class={Print} data-print={id.slug()}>
                             <input
                                 type="radio"
                                 name="print"
                                 value={number}
-                                checked={number == "OP01-003"}
-                                aria-label={&format!("{name}, {set}, {number}")}
+                                checked={initial}
+                                aria-label={&format!("{game}, {name}, {set}, {number}")}
                             >
-                            <span class={Serial}>{number}</span>
+                            <span class={Serial}>{game}</span>
                             <span class={Face}>
-                                <span>{t.home_collection_example_prints()}</span>
-                                <strong>{name}</strong>
-                                <span>{set}</span>
+                                <img src={req.asset(art)} alt="" fetchpriority={if initial { "high" } else { "low" }}>
+                                <span class={Identity}>
+                                    <span>{t.home_collection_example_prints()}</span>
+                                    <strong>{name}</strong>
+                                    <span>{set}</span>
+                                    <span>{number}</span>
+                                </span>
                             </span>
                         </label>
                     }

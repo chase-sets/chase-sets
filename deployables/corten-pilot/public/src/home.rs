@@ -820,7 +820,7 @@ fn render(
         status,
         html! {
             <HomeLayout req={req} t={t} p={p} promos={&[]} web={&screen.web} title={&title} head={head}>
-                <views::HomePage t={t} p={p} screen={screen} prints={prints} />
+                <views::HomePage req={req} t={t} p={p} screen={screen} prints={prints} />
             </HomeLayout>
         },
     )
