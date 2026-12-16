@@ -20,6 +20,7 @@ Helm is the flag authority: `infrastructure/helm/platform/runtime-values.json` s
 | Helm-pinned flag | Preview | Staging | Production | Source |
 | --- | --- | --- | --- | --- |
 | `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` | `false` | `true` | `true` | Base component env; `doksStagingGlobalEnvOverrides`; `productionEnvOverrides` |
+| `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS` | `*` | `checkout` | `public-presence` | Base component env; `doksStagingGlobalEnvOverrides`; `productionEnvOverrides` |
 | `WORKER_PROJECTION_WAKE_RELAY_ENABLED` | `false` | `true` | `true` | Base worker env; `doksStagingWorkerEnvOverrides`; `productionEnvOverrides` |
 | `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` | `false` | `false` | `false` | Base API env |
 | `READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED` | `false` | `false` | `false` | Base API env |
@@ -55,7 +56,7 @@ Issue #1229 asks for kill switches scoped by environment, phase, source context,
 
 | Scope | Status | How / gap |
 | --- | --- | --- |
-| Environment | Covered | Helm pins the environment values listed above: production and staging emission/relay on, previews both off; api-wait/readiness off everywhere. |
+| Environment | Covered | Helm pins the environment values listed above: production and staging emission/relay on, each narrowed to one source context (production `public-presence`, staging `checkout`), previews both off; api-wait/readiness off everywhere. |
 | Source context | Covered | Registry `rolloutState` + `enablement` per source context, enforced by validators. Limitation: the registry is environment-global, so a per-context change is a code deploy, not an env flip. |
 | Projection group | Covered on the worker (this change) | `WORKER_WAKE_DISABLED_PROJECTIONS` disables relay fan-out and wake-runs for the group. Limitation: platform-api does not read this env, so `api-wait` intents for a disabled group are still enqueued; the scheduler retires them as `unknown-target` retries until TTL expiry (bounded, logged, polling unaffected). |
 | Route | Partial | `READ_CONSISTENCY_ROUTE_TUNING_JSON` tunes per-route wait budgets, and `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` kills the whole `api-wait` origin, but there is no per-route wake disable. Gap accepted: route waits remain correct without wakes, so the per-deployment origin switch is the operative control. |
@@ -79,7 +80,7 @@ Issue #1229 asks for kill switches scoped by environment, phase, source context,
 3. Leave `WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED=true` so already-queued intents drain; set it `false` only if the scheduler itself is the problem (queued intents then expire via TTL and the cleanup runner). It is unset in Helm: first declare it in the platform-worker base `env` in `runtime-values.json`, using its reader-default `true` to preserve previews and an environment overlay for `false`; then re-render/check and ship through a Platform Deploy.
 4. Optionally set `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED=false` to stop `api-wait` enqueues; with the scheduler still on this is not required for correctness.
 
-Production and staging currently have emission and relay on; previews have both off. The post-deploy scenario seed Job keeps the base value and emits nothing. Re-render with `node scripts/render-platform-helm-values.mjs`, check with `node scripts/render-platform-helm-values.mjs --check`, then ship through a Platform Deploy. For normally unset worker controls, first declare the flag in the platform-worker base `env` in `runtime-values.json` when a change is needed; this also changes previews unless the declaration uses the reader-default value and the environment overlay carries the change. Then re-render/check and Platform Deploy. Leaving a flag undeclared continues to use its reader default; an overlay alone cannot change it.
+Production and staging currently have emission and relay on, narrowed by `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS` to `public-presence` and `checkout` respectively; previews have both off. The post-deploy scenario seed Job keeps the base value and emits nothing. Re-render with `node scripts/render-platform-helm-values.mjs`, check with `node scripts/render-platform-helm-values.mjs --check`, then ship through a Platform Deploy. For normally unset worker controls, first declare the flag in the platform-worker base `env` in `runtime-values.json` when a change is needed; this also changes previews unless the declaration uses the reader-default value and the environment overlay carries the change. Then re-render/check and Platform Deploy. Leaving a flag undeclared continues to use its reader default; an overlay alone cannot change it.
 
 ### Disable one priority lane
 

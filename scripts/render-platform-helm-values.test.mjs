@@ -884,14 +884,17 @@ spec:
     expect(previewAndProductionApi.resources).toEqual({});
   });
 
-  it("emits event-store wake notifications from every staging write-side component", () => {
-    // Without emission no staging commit sends a pg_notify wake, so the relay never hears of new
-    // Checkout events and signed-in Buy Now waits on projection polling instead of a hot-lane wake.
-    const name = "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED";
+  it("emits event-store wake notifications for Checkout only from every staging write-side component", () => {
+    // Without emission no staging Checkout commit sends a pg_notify wake, so the relay never hears of new
+    // Checkout events and signed-in Buy Now waits on projection polling instead of a hot-lane wake. The
+    // source filter keeps every other context's emission and relay fan-out off, as production does.
+    const emission = "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED";
+    const sources = "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS";
     const baseline = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
+    const preview = buildPlatformHelmPreviewValues({ repoRoot });
     // Mirrors _helpers.tpl precedence: component envOverrides, then global envOverrides, then the base value.
-    const effective = (values, componentName) => {
+    const effective = (values, componentName, name) => {
       const component = { ...baseline.components[componentName], ...values.components?.[componentName] };
       const declared = component.env.find((entry) => entry.name === name);
       if (!declared) return undefined;
@@ -899,19 +902,18 @@ spec:
     };
 
     for (const componentName of ["platform-api", "platform-worker", "platform-bootstrap"]) {
-      expect(componentEnvValue(baseline.components[componentName], name), componentName).toBe("false");
-      expect(effective(baseline, componentName), `preview ${componentName}`).toBe("false");
-      expect(effective(staging, componentName), `staging ${componentName}`).toBe("true");
+      expect(componentEnvValue(baseline.components[componentName], emission), componentName).toBe("false");
+      expect(componentEnvValue(baseline.components[componentName], sources), componentName).toBe("*");
+      expect(effective(preview, componentName, emission), `preview ${componentName}`).toBe("false");
+      expect(effective(staging, componentName, emission), `staging ${componentName}`).toBe("true");
+      expect(effective(staging, componentName, sources), `staging ${componentName}`).toBe("checkout");
     }
-    // The source-context filter stays open in staging, so the registry alone decides which contexts emit.
-    expect(staging.global.envOverrides).toEqual({ [name]: "true" });
-    expect(componentEnvValue(baseline.components["platform-api"], "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS")).toBe(
-      "*",
-    );
-    expect(buildPlatformHelmPreviewValues({ repoRoot }).global?.envOverrides?.[name]).toBeUndefined();
+    expect(staging.global.envOverrides).toEqual({ [emission]: "true", [sources]: "checkout" });
+    expect(preview.global?.envOverrides?.[emission]).toBeUndefined();
+    expect(preview.global?.envOverrides?.[sources]).toBeUndefined();
 
     const [stagingFile] = readChartFiles(["values.staging.yaml"]);
-    expect(parseYaml(stagingFile).global).toEqual({ envOverrides: { [name]: "true" } });
+    expect(parseYaml(stagingFile).global).toEqual({ envOverrides: { [emission]: "true", [sources]: "checkout" } });
   });
 
   it("gives the staging DOKS worker relay ownership now that the retired worker is omitted", () => {
