@@ -226,6 +226,8 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
     const target = { listingId: "lst_51" };
     const exact = await listItemListings(db, "cat_c4::", target);
     expect(exact).toMatchObject([{ listing_id: "lst_51", visible_quantity: 1 }]);
+    const listings = owner().listings;
+    expect(await listings.listItemListings("cat_c4::", target.listingId)).toEqual(exact);
     expect(exact).toEqual(await listItemListings(db, "cat_c4::", { offset: 50 }));
     expect(await listItemListings(db, "different-product", target)).toEqual([]);
     expect(await listItemListings(db, "cat_c4::", { listingId: "lst_52" })).toEqual([]);
@@ -233,6 +235,7 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
     await db.query(`INSERT INTO marketplace_supply_holds (hold_id, account_id, item_id, quantity, status)
       VALUES ('hold_last_unit', 'acc_51', 'inv_51', 1, 'active')`);
     expect(await listItemListings(db, "cat_c4::", target)).toEqual([]);
+    expect(await listings.listItemListings("cat_c4::", target.listingId)).toEqual([]);
   });
 
   it("retains synthetic non-null cost and verification through HTTP, SQL reads and Listing normalization", async () => {
