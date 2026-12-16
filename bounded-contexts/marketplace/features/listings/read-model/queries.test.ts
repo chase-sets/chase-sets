@@ -530,6 +530,25 @@ describe("marketplace listing read-model queries", () => {
     expect(selectList).toContain("listing.evidence");
   });
 
+  it("binds the exact listing before the price-ordered page limit without changing public eligibility", async () => {
+    const calls: QueryCall[] = [];
+    const db: PgQueryable = {
+      async query<Row = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) {
+        calls.push({ sql, params });
+        return { rows: [] as Row[] };
+      },
+    };
+    const productId = "cat_air_balloon::form:raw|condition:damaged";
+    await listItemListings(db, productId);
+    await listItemListings(db, productId, { listingId: "lst_beyond_first_page" });
+    const [browse, exact] = calls;
+    expect(exact?.params).toEqual([productId, MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE, 0, "lst_beyond_first_page"]);
+    expect(exact?.sql).toMatch(
+      /WHERE listing\.product_id = \$1\s+AND listing\.listing_id = \$4[\s\S]*ORDER BY[\s\S]*LIMIT \$2/,
+    );
+    expect(exact?.sql.replace("AND listing.listing_id = $4", "")).toBe(browse?.sql);
+  });
+
   it("bounds custom item listing page sizes", async () => {
     const calls: QueryCall[] = [];
     const db: PgQueryable = {
