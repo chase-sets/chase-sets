@@ -14,6 +14,7 @@ import {
 } from "./runtime";
 import { tcgdexPokemonTcgProviderProfile } from "./provider-integration-profiles";
 import tcgdexNormalFixture from "./__fixtures__/tcgdex/normal.json";
+import { catalogProviderIntegrationProfileVersions } from "./providers/registry";
 import {
   context,
   createChangedObservationRefreshHarness,
@@ -689,10 +690,15 @@ describe("source observation runtime: promotion and reapply", () => {
   it("previews duplicate-prevention candidates for a Japanese card payload in its resolved expansion record", async () => {
     const { harness, deps, duplicateOperands } = japaneseDuplicateHarness();
     const services = createSourceObservationRuntime(deps, harness.items, harness.referenceData);
+    const tcgdexCardProfileVersion = catalogProviderIntegrationProfileVersions.find(
+      (version) => version.providerKey === "tcgdex" && version.profileKey === "pokemon-tcg" && version.active,
+    )!;
+    expect(tcgdexCardProfileVersion).toBeDefined();
 
     const preview = await services.previewDuplicatePreventionCandidates({
       providerKey: "tcgdex",
-      profileVersion: tcgdexPokemonTcgProviderProfile.profileVersion,
+      profileKey: tcgdexCardProfileVersion.profileKey,
+      profileVersion: tcgdexCardProfileVersion.profileVersion,
       payload: {
         ...tcgdexNormalFixture,
         observationId: "tcgdex_ja_sv1a_001_standard",
