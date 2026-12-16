@@ -2262,6 +2262,15 @@ jobs:
             --release "$CHASE_SETS_HELM_RELEASE" \
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
+      # A worker whose native Discovery host refused at boot stays ready on the
+      # TypeScript projections; only its status shows the fallback.
+      - name: Verify the native Discovery host
+        run: |
+          set -euo pipefail
+          node ./scripts/preview-native-discovery-host.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE"
+
       - name: Capture preview Kubernetes deploy diagnostics
         if: failure()
         run: |
@@ -2375,6 +2384,21 @@ jobs:
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE" ||
             echo "::warning::Preview Postgres connection snapshot failed; this run records no held-connection count."
+
+      # Helm's atomic rollback leaves the Postgres hook behind. Release it
+      # under the same PR lock, even if it is still Pending on cancellation.
+      - name: Release failed preview install
+        if: always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled')
+        timeout-minutes: 6
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ || "$CHASE_SETS_KUBERNETES_NAMESPACE" != "chase-sets-pr-$PR_NUMBER" ]]; then
+            echo "::error::Invalid PR number or mismatched preview namespace." >&2
+            exit 1
+          fi
+          kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true --timeout=5m
 
       # Server-side evidence for a failure after a successful deploy (deploy
       # failures keep the diagnostics step above): workload state, events and

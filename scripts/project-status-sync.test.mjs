@@ -10,7 +10,6 @@ import {
   DERIVED_STATUSES,
   deriveStatus,
   deriveTargetDate,
-  isEpic,
   ITEMS_QUERY,
   LABELS_QUERY,
   main,
@@ -284,10 +283,10 @@ describe("project status derivation", () => {
     expect(deriveStatus(issue({ blockedBy: 2, milestone: null }))).toBe("Blocked");
   });
 
-  it("keeps #6169 native-type precedence as the only Epic authority", () => {
-    expect(isEpic(issue({ issueType: { name: "Epic" }, labels: [] }))).toBe(true);
-    expect(isEpic(issue({ issueType: { name: "Slice" }, labels: [{ name: "kind:epic" }] }))).toBe(false);
-    expect(isEpic(issue({ labels: [{ name: "kind:epic" }] }))).toBe(false);
+  it("derives Epic from the native type, never a stale label", () => {
+    expect(deriveStatus(issue({ issueType: { name: "Epic" }, labels: [] }))).toBe("Epic");
+    expect(deriveStatus(issue({ issueType: { name: "Slice" }, labels: [{ name: "kind:epic" }] }))).toBe("Backlog");
+    expect(deriveStatus(issue({ labels: [{ name: "kind:epic" }] }))).toBe("Backlog");
   });
 
   it("plans only real status transitions", () => {

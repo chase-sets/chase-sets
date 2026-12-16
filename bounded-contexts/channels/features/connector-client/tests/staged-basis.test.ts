@@ -127,7 +127,13 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
     }
     return f.request(req);
   });
-  const coordinator = create({ ...f.ports, request, wait, executors: [executor] });
+  const coordinator = create({
+    ...f.ports,
+    storeStandIn: new URL(url).origin,
+    request,
+    wait,
+    executors: [executor],
+  });
   return {
     ...f,
     members,

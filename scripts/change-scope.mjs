@@ -319,6 +319,7 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/platform-kubernetes-secret\.mjs$/,
   /^scripts\/platform-ingress-wait\.mjs$/,
   /^scripts\/platform-smoke(?!.*\.(?:test|spec)\.[^/]+$)/,
+  /^scripts\/preview-native-discovery-host\.mjs$/,
   /^scripts\/public-web-route-smoke(?:\.test)?\.mjs$/,
   /^scripts\/render-platform-helm-values\.mjs$/,
   /^scripts\/stripe-money-smoke-test/,
