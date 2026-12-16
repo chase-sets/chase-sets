@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
@@ -11,6 +12,24 @@ spec.loader.exec_module(module)
 
 
 class InstallerFailureFixtures(unittest.TestCase):
+    def test_dependency_scan_keeps_native_candidates_without_probing_every_asset(self):
+        source = Path(__file__).with_name('install-ci.sh').read_text()
+        # Exercise only the unprivileged candidate loop, not the installer.
+        loop = source.split('timing resolve-dependencies\n', 1)[1].split('    dependencies=', 1)[0]
+        loop = loop.replace('/usr/bin/readelf', 'probe')
+        with tempfile.TemporaryDirectory() as root:
+            samples = [b'\x7fELF', b'!<arch>\n', b'!<thin>\n', b'', b'\x7fE', b'font', b'\0' * 32, b'png\n']
+            paths = [Path(root) / f'input {i}' for i in range(len(samples))]
+            for path, data in zip(paths, samples):
+                path.write_bytes(data)
+            result = subprocess.run(
+                ['bash', '--noprofile', '--norc', '-c',
+                 'set -eu\nexec 3>&1\nprobe() { printf "%s\\0" "$2" >&3; }\n' + loop +
+                 '    :\n  fi\ndone < <(printf "%s\\0" "$@")', '--', *paths],
+                capture_output=True, check=True, timeout=5,
+            )
+            self.assertEqual(result.stdout, b''.join(bytes(path) + b'\0' for path in paths[:5]))
+
     def test_one_expected_stage_changes_not_native_command_or_inventory(self):
         source = Path(__file__).with_name('install-ci.sh').read_text()
         changed = module.synthetic_source(source)
