@@ -71,6 +71,7 @@ const skuReadClaims = `CREATE TABLE IF NOT EXISTS channel_connector_sku_read_cla
 )`;
 const sessionRecoveredReservations =
   "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS session_recovered_reservations text[] NOT NULL DEFAULT '{}'";
+const marketProductChecksColumn = `ALTER TABLE channel_seller_market_evidence_requests ADD COLUMN IF NOT EXISTS product_checks jsonb`;
 const sellerMarketEvidence = [
   `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_requests (
     request_id uuid PRIMARY KEY,
@@ -105,6 +106,7 @@ const sellerMarketEvidence = [
     subject uuid PRIMARY KEY,
     reason text NOT NULL CHECK (reason IN ('disconnected'))
   )`,
+  marketProductChecksColumn,
 ] as const;
 export const connectorFeedSchemaSql =
   [
@@ -168,6 +170,11 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
         ON channel_seller_market_evidence_requests (expires_at, request_id)`,
     ],
+  },
+  {
+    migrationId: "20261216_channels_market_product_checks",
+    description: "Retain only successful product check times with the seller's expiring evidence requests.",
+    statements: ["SET LOCAL lock_timeout = '5s'", marketProductChecksColumn],
   },
   {
     migrationId: "20261215_channels_connector_sku_reads",

@@ -574,6 +574,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "channeler" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
+            "channel_stock" => actor(&["channels.view", "inventory.view"]),
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
@@ -3476,9 +3477,11 @@ async fn tcgplayer_listing_review_lets_a_slab_seller_mark_slabs_and_confirm_the_
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Saved.") && page.contains("Charizard ex"), "{page}");
     // Another look is refused as unseen, and the page says what to do, not that something changed.
-    let stale = format!("intent=form&assertion=raw-except-marked&revision=4&look={OTHER_LOOK}");
-    let (status, _, page) = pilot.send(post(SKU_REVIEW, "slab_seller", &stale, false)).await;
+    let stale = format!("intent=form&assertion=raw-except-marked&revision=4&slabs=7002001&look={OTHER_LOOK}");
+    let (status, headers, page) = pilot.send(post(SKU_REVIEW, "slab_seller", &stale, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(!headers.contains_key(header::LOCATION) && !page.contains("Saved."));
+    assert!(page.contains("Blastoise ex"), "the refusal keeps the seller's page: {page}");
     assert!(page.contains("page through this list to its last page") && !page.contains("check the list again"), "{page}");
     let sent: Vec<Value> = pilot.writes().iter().map(|c| serde_json::from_str(&c.body).unwrap()).collect();
     assert_eq!(
@@ -3506,16 +3509,46 @@ async fn tcgplayer_listing_review_turns_needs_you_pages_and_words_a_printing_con
 }
 
 #[tokio::test]
+async fn tcgplayer_listing_review_redirects_to_the_open_lists_and_says_saved_once() {
+    let pilot = Pilot::new().await;
+    let body =
+        "intent=answer&sku=7001003&option=printing%3Aholofoil&revision=3&show=held&needs=7001002&slabs=7002001&held=7003003";
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "slab_seller", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert_eq!(to, format!("{SKU_REVIEW}?show=held&needs=7001002&slabs=7002001&held=7003003"));
+    let notice = &cookies_set(&headers)["__Host-corten-notice"];
+    let cookie = format!("chase_sets_session=slab_seller; {}", notice.split(';').next().unwrap());
+    let (status, headers, page) = pilot.send(with_cookie(to, &cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page.matches("Saved.").count(), 1);
+    assert!(cookies_set(&headers)["__Host-corten-notice"].contains("Max-Age=0"));
+    for text in ["Sylveon ex", "Blastoise ex", "Link this again"] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    for address in [to.to_owned(), format!("{to}&saved=true")] {
+        let (status, _, page) = pilot.send(get(&address, Some("slab_seller"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!page.contains("Saved."), "{address}");
+    }
+    assert_eq!(pilot.writes().len(), 1);
+}
+
+#[tokio::test]
 async fn tcgplayer_listing_answers_send_the_read_revision_and_draw_the_review_again() {
     let pilot = Pilot::new().await;
-    for script in [false, true] {
-        let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", "intent=form&assertion=all-raw&revision=4", script)).await;
-        assert_eq!(status, StatusCode::OK, "{page}");
-        assert!(page.contains("Saved."), "{page}");
-    }
-    let (status, _, page) =
-        pilot.send(post(SKU_REVIEW, "seller", "intent=answer&sku=7001001&option=opt_holo&revision=3&show=held", false)).await;
+    let form = "intent=form&assertion=all-raw&revision=4";
+    let paged = format!("{form}&show=held&needs=7001002&held=7003003");
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "seller", &paged, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], format!("{SKU_REVIEW}?show=held"));
+    let (status, headers, page) = pilot.send(post(SKU_REVIEW, "seller", form, true)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(headers.contains_key("corten-patch") && page.contains("Saved."), "{page}");
+    let (status, headers, page) =
+        pilot.send(post(SKU_REVIEW, "seller", "intent=answer&sku=7001001&option=opt_holo&revision=3&show=held", true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(headers.contains_key("corten-patch"));
     assert!(page.contains("Saved.") && page.contains("Link this again"), "the open list stays open: {page}");
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", "intent=ignore&sku=7001002&revision=99", true)).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -3540,8 +3573,9 @@ async fn tcgplayer_listing_answers_send_the_read_revision_and_draw_the_review_ag
     // A form the page never draws is refused here and sends nothing.
     for body in ["intent=form&assertion=maybe&revision=4", "intent=answer&sku=12a&option=x&revision=3", "intent=drop&revision=1"]
     {
-        let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", body, false)).await;
+        let (status, headers, page) = pilot.send(post(SKU_REVIEW, "seller", body, false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(!headers.contains_key(header::LOCATION) && !page.contains("Saved."));
         assert!(page.contains("We couldn&#39;t save that answer.") || page.contains("We couldn't save that answer."), "{page}");
     }
     assert_eq!(pilot.writes().len(), 4);
@@ -23781,7 +23815,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
-        "conn_active" => Some("active"),
+        "conn_active" | "conn_now" | "conn_hours" | "conn_day" | "conn_days" | "conn_empty" | "conn_failure" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -23832,6 +23866,19 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
+                ("GET", "market-coverage") => {
+                    let age = match id {
+                        "conn_now" => 0,
+                        "conn_hours" => 1439,
+                        "conn_day" => 1440,
+                        "conn_days" => 6 * 1440,
+                        "conn_empty" => return Some(Json(json!({ "total": 0, "fresh": 0, "notChecked": 0, "unmatched": 0, "latestMinutes": null, "windowHours": 24 })).into_response()),
+                        "conn_failure" => return Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+                        _ => 17,
+                    };
+                    let fresh = if age < 1440 { 21 } else { 0 };
+                    Json(json!({ "total": 32, "fresh": fresh, "notChecked": 32 - fresh - 4, "unmatched": 4, "latestMinutes": age, "windowHours": 24 })).into_response()
+                }
                 ("POST", "pause") => transition(status != "active", id, "paused"),
                 ("POST", "resume") => transition(status != "paused", id, "active"),
                 ("POST", "disconnect") => transition(false, id, "disconnected"),
@@ -24321,6 +24368,24 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
         "{html}"
     );
     assert!(html.contains("/account/channels/publication/conn_active") && text(&html).contains("Open on marketplace"));
+    assert!(!html.contains("Market checks:"));
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channel_stock"))).await;
+    assert!(text(&html).contains("Market checks: 21 of 32 in-stock products in the last 24 hours"), "{html}");
+    assert!(text(&html).contains("Last checked 17 min ago."), "{html}");
+    assert!(text(&html).contains("Not checked in the last 24 hours: 7."), "{html}");
+    assert!(text(&html).contains("Not matched to TCGplayer yet: 4."), "{html}");
+    for (id, expected) in [
+        ("conn_now", "Last checked just now."),
+        ("conn_hours", "Last checked 23 hr ago."),
+        ("conn_day", "Last checked 1 day ago."),
+        ("conn_days", "Last checked 6 days ago."),
+        ("conn_empty", "No in-stock products to check."),
+        ("conn_failure", "Market checks are unavailable right now."),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channel_stock"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains(expected), "{id}: {html}");
+    }
     let (_, _, html) = pilot.send(get("/account/channels/conn_pending", Some("channeler"))).await;
     assert!(
         text(&html).contains("Connection setup") && html.contains(r#"value="loc_main""#) && !html.contains("loc_old"),
