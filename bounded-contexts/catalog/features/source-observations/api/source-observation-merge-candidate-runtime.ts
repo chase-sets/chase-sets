@@ -1120,7 +1120,10 @@ async function refuseTransfersIntoReviewedCandidates(
       const holder = holderByMember.get(member.observationId);
       return !held.has(member.observationId) && holder !== undefined && holder !== receiver.id;
     });
-    if (received.length === 0 || !(await carriesReviewState({ ...receiver, id: receiver.id }, input.readHistory))) {
+    if (
+      received.length === 0 ||
+      !(await receiverCarriesReviewState({ ...receiver, id: receiver.id }, input.readHistory))
+    ) {
       continue;
     }
     const observationIds = received.map((member) => member.observationId).sort();
@@ -1176,6 +1179,28 @@ function withoutImportTimestamps(state: CatalogMergeCandidateState): unknown {
         membership: state.snapshot.membership.map(({ addedAt: _addedAt, ...member }) => member),
       },
     }),
+  );
+}
+
+/**
+ * Review state of a candidate about to receive Source Observations. An empty stale candidate whose
+ * history is only import events and ends in a supersede was released by an earlier split, not by a
+ * reviewer, so a later import that regenerates its identity may revive it. Any reviewer event in its
+ * history still counts as review state.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12660
+ */
+async function receiverCarriesReviewState(
+  state: CatalogMergeCandidateState & { id: string },
+  readHistory: (candidateId: string) => Promise<readonly StoredEvent[]>,
+): Promise<boolean> {
+  if (state.status !== "stale" || state.promotionPlan !== null || (state.snapshot?.membership.length ?? 0) > 0) {
+    return carriesReviewState(state, readHistory);
+  }
+  const history = await readHistory(state.id);
+  return !(
+    history.length > 0 &&
+    history.every((event) => IMPORT_CANDIDATE_EVENT_TYPES.has(event.eventType)) &&
+    history.at(-1)!.eventType === "catalog.merge-candidate.superseded"
   );
 }
 

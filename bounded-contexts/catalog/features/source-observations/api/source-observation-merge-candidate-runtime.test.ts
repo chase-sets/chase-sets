@@ -1523,6 +1523,83 @@ describe("source observation merge candidate supersession after a per-print re-k
     expectNoDuplicateMembers(harness);
   });
 
+  it("revives the superseded whole-set candidate when a later import regenerates it", async () => {
+    const harness = createPersistenceHarness(cards);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations(cards, context);
+    const predecessorId = created.candidates[0]!.candidateId;
+    harness.project();
+    harness.rows.splice(0, harness.rows.length, ...perPrint);
+    const split = await runtime.persistCatalogMergeCandidatesFromObservations(perPrint, context);
+    const successorIds = split.candidates.map((candidate) => candidate.candidateId);
+    harness.project();
+    expect(harness.streams.get(catalogMergeCandidateStreamId(predecessorId))!.map((event) => event.eventType)).toEqual([
+      "catalog.merge-candidate.created",
+      "catalog.merge-candidate.superseded",
+    ]);
+
+    harness.rows.splice(0, harness.rows.length, ...cards);
+    const regenerated = await runtime.persistCatalogMergeCandidatesFromObservations(cards, context);
+
+    expect(regenerated.candidates.map((candidate) => candidate.candidateId)).toEqual([predecessorId]);
+    const revived = harness.states().find((state) => state.id === predecessorId)!;
+    expect(revived.status).not.toBe("stale");
+    expect(revived.snapshot!.membership.map((member) => member.observationId).sort()).toEqual(
+      cards.map((row) => row.observation_id).sort(),
+    );
+    for (const successorId of successorIds) {
+      expect(harness.states().find((state) => state.id === successorId)!.snapshot!.membership).toEqual([]);
+    }
+    expectNoDuplicateMembers(harness);
+  });
+
+  it("refuses, naming it, to revive a superseded candidate whose history carries a reviewer event", async () => {
+    const harness = createPersistenceHarness(cards);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations(cards, context);
+    const predecessorId = created.candidates[0]!.candidateId;
+    const predecessorStream = catalogMergeCandidateStreamId(predecessorId);
+    await appendCandidateDecision(harness, predecessorStream, {
+      type: "DeferCatalogMergeCandidate",
+      reason: "Needs print codes.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      deferredAt: "2026-12-16T00:00:00.000Z",
+    });
+    await appendCandidateDecision(harness, predecessorStream, {
+      type: "SupersedeCatalogMergeCandidate",
+      successorCandidateIds: oracleCandidates(perPrint).map((candidate) => candidate.candidateId),
+      supersededAt: "2026-12-16T00:00:01.000Z",
+    });
+    harness.project();
+    harness.rows.splice(0, harness.rows.length, ...perPrint);
+    await runtime.persistCatalogMergeCandidatesFromObservations(perPrint, context);
+    harness.project();
+    const stale = harness.states().find((state) => state.id === predecessorId)!;
+    expect(stale).toMatchObject({ status: "stale", snapshot: { membership: [] } });
+    expect(harness.streams.get(predecessorStream)!.at(-1)!.eventType).toBe("catalog.merge-candidate.superseded");
+    const before = streamSnapshot(harness);
+
+    harness.rows.splice(0, harness.rows.length, ...cards);
+    const refusal = await runtime
+      .persistCatalogMergeCandidatesFromObservations(cards, context)
+      .catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(CatalogMergeCandidateRekeyRefusal);
+    expect(refusal).toMatchObject({
+      code: "rekeyed-into-reviewed-candidate",
+      candidateId: predecessorId,
+      candidateStatus: "stale",
+    });
+    expect((refusal as Error).message).toContain(`${predecessorId} (stale)`);
+    expect(streamSnapshot(harness)).toEqual(before);
+  });
+
   it("refuses, naming it, when a reviewed candidate keeps its key but loses members to new candidates", async () => {
     const harness = createPersistenceHarness(cards);
     const runtime = createSourceObservationMergeCandidateRuntime({
