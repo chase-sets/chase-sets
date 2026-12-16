@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { drainContextRuntime, drainSubscriptionRunners } from "@chase-sets/bounded-context-runtime";
-import { seedMountedContextTestRuntimeIfEmpty } from "@chase-sets/bounded-context-runtime/test-support";
+import { prepareMountedContextTestSeed } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as paymentsModule } from "@chase-sets/payments";
 import { module as fulfillmentModule } from "@chase-sets/fulfillment";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
@@ -75,14 +75,15 @@ describeWithMarketplaceSeedDatabase("payments real money feed coverage", () => {
       }
     };
 
+    const seedContexts = await prepareMountedContextTestSeed(runtime);
     for (const contextName of marketplaceSeedLifecycleContextOrder) {
       const feedSource =
         contextName === "ordering" || contextName === "payments" || contextName === "platform-operations"
           ? contextName
           : null;
       const before = feedSource ? await sourceHead(feedSource) : null;
-      await seedMountedContextTestRuntimeIfEmpty(runtime, [contextName]);
-      if (contextName === "ordering") await seedMountedContextTestRuntimeIfEmpty(runtime, [contextName]);
+      await seedContexts([contextName]);
+      if (contextName === "ordering") await seedContexts([contextName]);
       if (feedSource) await proveFeed(`seed:${contextName}`, feedSource, before!);
     }
 
