@@ -6,6 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { readOption } from "./lib/cli-options.mjs";
+import { DB_DURATION_BOUND_BATCH_SIZE, readDbDurationCompletionBounds } from "./lib/db-duration-completion-bounds.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { DB_TEST_SCRIPT_SELECTOR, validateRunWorkspacesSummary, workspaceScriptNames } from "./run-workspaces.mjs";
 import {
@@ -22,6 +23,10 @@ const PRODUCER_CREATED_AT = "2026-10-05T04:44:41Z";
 const WORKFLOW = "platform-db-duration-drift.yml";
 const PAGE_SIZE = 100;
 const MAX_ITEMS = 1000;
+const MAX_RUNS_SCANNED = 2000;
+const MAX_READS_IN_FLIGHT = 6;
+const FRONTIER_LOOKAHEAD = 3;
+const MAX_COMPLETION_BATCHES_IN_FLIGHT = 5;
 const DETECTION_SAMPLE_SIZE = 10;
 const DAY_MS = 86_400_000;
 const RERUN_HORIZON_MS = 30 * DAY_MS + DAY_MS;
@@ -36,10 +41,16 @@ const jobNames = new Map([
   [SHARDED_TOPOLOGY, [apiJobName, "DB Profile Tests (other-1)", "DB Profile Tests (other-2)"]],
 ]);
 function isUnexpandedMatrix(name) {
-  return name === "DB Profile Tests (${{ matrix.db-workspace-group }})" || name === "DB Profile Tests (${{ matrix.cell }})";
+  return (
+    name === "DB Profile Tests (${{ matrix.db-workspace-group }})" || name === "DB Profile Tests (${{ matrix.cell }})"
+  );
 }
 
 const dbJobNames = new Set([...jobNames.values()].flat());
+
+function isDbJob(job) {
+  return dbJobNames.has(job.name) || isUnexpandedMatrix(job.name);
+}
 
 function jobTopology(jobs) {
   for (const [topology, names] of jobNames) {
@@ -47,6 +58,16 @@ function jobTopology(jobs) {
   }
   throw new Error("Missing or duplicate DB job.");
 }
+
+const TRANSIENT_READ_TRANSPORT = new Set([
+  "EAI_AGAIN",
+  "ECONNRESET",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
 
 export function upperMedian(values) {
   if (!values.length || values.some((value) => !Number.isSafeInteger(value) || value <= 0)) {
@@ -110,14 +131,18 @@ export function classifyDbJob({ run, job, log, workspaceNames, exactCensus = fal
   };
 }
 
+function validateSplitWorkspaceCensus(workspaceNames) {
+  if (!workspaceNames.includes(API_WORKSPACE) || new Set(workspaceNames).size !== workspaceNames.length)
+    throw new Error("Invalid split workspace census.");
+}
+
 // All cells of a run attempt form one wall-time observation.
 export function classifyDbJobGroup({ run, members, workspaceNames }) {
   const topology = jobTopology(members.map(({ job }) => job));
   if (topology === LEGACY_TOPOLOGY || new Set(members.map(({ job }) => job.id)).size !== members.length)
     throw new Error("Missing or duplicate DB group member.");
   const ordered = jobNames.get(topology).map((name) => members.find(({ job }) => job.name === name));
-  if (!workspaceNames.includes(API_WORKSPACE) || new Set(workspaceNames).size !== workspaceNames.length)
-    throw new Error("Invalid split workspace census.");
+  validateSplitWorkspaceCensus(workspaceNames);
   const results = ordered.map(({ job, log }, index) => {
     validateDbJobAuthority(run, job);
     if (job.run_attempt !== ordered[0].job.run_attempt) throw new Error("Cross-attempt DB group.");
@@ -163,7 +188,7 @@ export function classifyDbJobGroup({ run, members, workspaceNames }) {
   };
 }
 
-function validateDbJobAuthority(run, job) {
+function validateDbJobIdentity(run, job) {
   if (
     run.event !== "merge_group" ||
     run.path !== ".github/workflows/platform-pr.yml" ||
@@ -181,22 +206,40 @@ function validateDbJobAuthority(run, job) {
     job.run_attempt > run.run_attempt
   )
     throw new Error(`Job identity mismatch: ${job.id}`);
-  if (job.status !== "completed" || job.conclusion !== "success") return;
+}
+
+function readDbJobExecution(run, job) {
+  if (job.status !== "completed" || job.conclusion !== "success") return null;
   const execution = job.steps?.filter((step) => step.name === "Run DB-profile tests");
   if (execution?.length !== 1 || execution[0].status !== "completed" || execution[0].conclusion !== "success")
     throw new Error(`DB execution step authority missing: ${job.id}`);
-  const stepStart = parseBaselineInstant(execution[0].started_at);
-  const stepEnd = parseBaselineInstant(execution[0].completed_at);
-  const started = parseBaselineInstant(job.started_at);
-  const completed = parseBaselineInstant(job.completed_at);
+  return {
+    job,
+    runCreated: parseBaselineInstant(run.created_at),
+    stepStart: parseBaselineInstant(execution[0].started_at),
+    stepEnd: parseBaselineInstant(execution[0].completed_at),
+    started: parseBaselineInstant(job.started_at),
+    completed: parseBaselineInstant(job.completed_at),
+  };
+}
+
+function validateDbJobClock({ job, runCreated, stepStart, stepEnd, started, completed }) {
   if (completed <= started || completed - started > DAY_MS) throw new Error(`Invalid job wall time: ${job.id}`);
-  if (
-    started < parseBaselineInstant(run.created_at) ||
-    stepStart < started ||
-    stepEnd > completed ||
-    stepEnd < stepStart
-  )
+  if (started < runCreated || stepStart < started || stepEnd > completed || stepEnd < stepStart)
     throw new Error(`DB execution timestamps contradict job: ${job.id}`);
+}
+
+function validateDbJobAuthority(run, job) {
+  validateDbJobIdentity(run, job);
+  const execution = readDbJobExecution(run, job);
+  if (execution) validateDbJobClock(execution);
+}
+
+function hasNoAssignedRunner(job) {
+  return (
+    (job.runner_id === null && job.runner_group_id === null) ||
+    (job.runner_id === 0 && job.runner_group_id === 0 && job.runner_name === "" && job.runner_group_name === "")
+  );
 }
 
 function latestUniqueJobs(jobs) {
@@ -365,8 +408,9 @@ function apiClient(options) {
   const deadline = AbortSignal.timeout(8 * 60_000);
   return async (suffix, { log = false, method = "GET", body } = {}) => {
     const signal = AbortSignal.any([deadline, AbortSignal.timeout(30_000)]);
-    const apiPath = suffix.startsWith("search/") ? suffix : `repos/${options.repository}/${suffix}`;
-    const response = await fetchImpl(`https://api.github.com/${apiPath}`, {
+    const apiPath =
+      suffix === "graphql" || suffix.startsWith("search/") ? suffix : `repos/${options.repository}/${suffix}`;
+    const requestOptions = {
       method,
       signal,
       headers: {
@@ -376,9 +420,27 @@ function apiClient(options) {
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    if (!response.ok) throw new Error(`GitHub ${response.status}: ${suffix}`);
-    const text = await readBoundedBody(response, log ? MAX_LOG_BYTES : MAX_JSON_BYTES, signal);
+    };
+    let response;
+    let text;
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        response = await fetchImpl(`https://api.github.com/${apiPath}`, requestOptions);
+        if (!response.ok) throw new Error(`GitHub ${response.status}: ${suffix}`);
+        text = await readBoundedBody(response, log ? MAX_LOG_BYTES : MAX_JSON_BYTES, signal);
+        break;
+      } catch (error) {
+        signal.throwIfAborted();
+        const code = error?.cause?.code ?? error?.code;
+        const transient = TRANSIENT_READ_TRANSPORT.has(code);
+        // Retry only the same idempotent read, inside its original request and collector deadlines.
+        if (method === "GET" && attempt === 0 && transient) continue;
+        if (transient || (error instanceof TypeError && ["fetch failed", "terminated"].includes(error.message)))
+          throw new Error(`GitHub ${method} transport failed${transient ? ` (${code})` : ""}: ${suffix}`);
+        throw error;
+      }
+    }
     if (options.evidenceDir && method === "GET") {
       const name = suffix.replace(/[^a-zA-Z0-9.-]/g, "_");
       await mkdir(options.evidenceDir, { recursive: true });
@@ -388,13 +450,13 @@ function apiClient(options) {
   };
 }
 
-async function* collectionPages(request, suffix, field) {
+async function* collectionPages(request, suffix, field, firstPage) {
   const ids = new Set();
   let total;
   for (let page = 1; page <= MAX_ITEMS / PAGE_SIZE; page++) {
-    const { payload, link } = await request(
-      `${suffix}${suffix.includes("?") ? "&" : "?"}per_page=${PAGE_SIZE}&page=${page}`,
-    );
+    const { payload, link } =
+      (page === 1 && firstPage) ||
+      (await request(`${suffix}${suffix.includes("?") ? "&" : "?"}per_page=${PAGE_SIZE}&page=${page}`));
     const values = field ? payload[field] : payload;
     if (!Array.isArray(values) || values.length > PAGE_SIZE) throw new Error(`Malformed ${field ?? "issues"} page.`);
     if (field) {
@@ -403,7 +465,7 @@ async function* collectionPages(request, suffix, field) {
         throw new Error("Missing pagination total.");
       if (total !== undefined && total !== payload.total_count) throw new Error("Pagination total changed.");
       total = payload.total_count;
-      if (field !== "workflow_runs" && total > MAX_ITEMS) throw new Error("Collection cap exhausted.");
+      if (total > MAX_ITEMS) throw new Error("Collection cap exhausted.");
     }
     for (const value of values) {
       if (!Number.isSafeInteger(value.id) || value.id <= 0 || ids.has(value.id))
@@ -429,9 +491,62 @@ async function collectPages(request, suffix, field) {
   return items;
 }
 
+async function* workflowRunPages(request, from, through, drain) {
+  if (await drain(through + RERUN_HORIZON_MS)) return;
+  const created = encodeURIComponent(`${new Date(from).toISOString()}..${new Date(through).toISOString()}`);
+  const suffix = `actions/workflows/platform-pr.yml/runs?event=merge_group&created=${created}`;
+  const first = await request(`${suffix}&per_page=${PAGE_SIZE}&page=1`);
+  const total = first.payload.total_count;
+  if (Number.isSafeInteger(total) && total > MAX_ITEMS) {
+    // GitHub exposes only the first 1,000 results of each created-range search.
+    // Its run creation timestamps are whole seconds; visit disjoint ranges newest first.
+    const oldestSecond = Math.ceil(from / 1000);
+    const newestSecond = Math.floor(through / 1000);
+    if (oldestSecond >= newestSecond) throw new Error("Workflow runs exceed the API cap within one second.");
+    const middle = Math.floor((oldestSecond + newestSecond) / 2) * 1000;
+    yield* workflowRunPages(request, middle + 1000, through, drain);
+    yield* workflowRunPages(request, from, middle, drain);
+    return;
+  }
+  for await (const page of collectionPages(request, suffix, "workflow_runs", first)) {
+    if (
+      page.some((run) => {
+        const createdAt = parseBaselineInstant(run.created_at);
+        return createdAt < from || createdAt > through || createdAt % 1000 !== 0;
+      })
+    )
+      throw new Error("Run creation outside its search window.");
+    yield page;
+  }
+}
+
+function completionBoundsReader(request, { repository, checkedAt }) {
+  let available = true;
+  return async (runs) => {
+    if (!available) return new Map();
+    return readDbDurationCompletionBounds({
+      runs,
+      repository,
+      checkedAt,
+      requestGraphql: async (query, variables) => {
+        try {
+          const { payload } = await request("graphql", { method: "POST", body: { query, variables } });
+          if (payload?.errors?.length) available = false;
+          return payload;
+        } catch {
+          available = false;
+          return null;
+        }
+      },
+    });
+  };
+}
+
 export async function collectDbDurationJobs(options) {
   const jobs = [];
   const excluded = [];
+  const inFlight = new Set();
+  let reservedReads = 0;
   const topology = options.topology ?? SPLIT_TOPOLOGY;
   const baselineSources = [];
   let baselineTopology = topology === LEGACY_TOPOLOGY ? LEGACY_TOPOLOGY : undefined;
@@ -447,18 +562,38 @@ export async function collectDbDurationJobs(options) {
   try {
     if (!jobNames.has(topology)) throw new Error("Unknown DB topology.");
     const request = apiClient(options);
+    const readJobLog = async (job) => {
+      const { payload: log } = await request(`actions/jobs/${job.id}/logs`, { log: true });
+      return { job, log };
+    };
     const readObservation = async (run, members) => {
-      const evidence = [];
-      for (const job of members) {
-        const { payload: log } = await request(`actions/jobs/${job.id}/logs`, { log: true });
-        evidence.push({ job, log });
-      }
+      const replies = await Promise.allSettled(members.map(readJobLog));
+      const evidence = replies.map((reply) => {
+        if (reply.status === "rejected") throw reply.reason;
+        return reply.value;
+      });
       return members.length > 1
         ? classifyDbJobGroup({ run, members: evidence, workspaceNames: options.workspaceNames })
         : {
             ...classifyDbJob({ run, ...evidence[0], workspaceNames: options.workspaceNames }),
             topology: LEGACY_TOPOLOGY,
           };
+    };
+    const readRankedObservation = async (run, members) => {
+      if (members.length !== 2) return readObservation(run, members);
+      // The inventory already validates both jobs and binds their attempt. Only an independently
+      // sufficient exclusion can avoid the second log; inclusion still requires the complete pair.
+      const [api, other] = jobNames.get(SPLIT_TOPOLOGY).map((name) => members.find((job) => job.name === name));
+      validateSplitWorkspaceCensus(options.workspaceNames);
+      const otherWorkspaces = options.workspaceNames.filter((name) => name !== API_WORKSPACE);
+      const otherEvidence = await readJobLog(other);
+      const scoped = classifyDbJob({ run, ...otherEvidence, workspaceNames: otherWorkspaces, exactCensus: true });
+      if (scoped.reason === "scoped-summary") return scoped;
+      return classifyDbJobGroup({
+        run,
+        members: [await readJobLog(api), otherEvidence],
+        workspaceNames: options.workspaceNames,
+      });
     };
     // Resolve schema-v1 anchors through their actual owning run/attempt. No new
     // baseline schema, guessed cutover timestamp, or cross-topology wall comparison.
@@ -467,9 +602,7 @@ export async function collectDbDurationJobs(options) {
       if (anchor.id !== id) throw new Error("Baseline anchor identity mismatch.");
       const { payload: run } = await request(`actions/runs/${anchor.run_id}`);
       const inventory = await collectPages(request, `actions/runs/${run.id}/jobs?filter=all`, "jobs");
-      const members = inventory.filter(
-        (job) => job.run_attempt === anchor.run_attempt && (dbJobNames.has(job.name) || isUnexpandedMatrix(job.name)),
-      );
+      const members = inventory.filter((job) => job.run_attempt === anchor.run_attempt && isDbJob(job));
       const sourceTopology = jobTopology(members);
       if (!members.some((job) => job.id === id) || anchor.name !== jobNames.get(sourceTopology)[0])
         throw new Error("Baseline anchor has no complete owning observation.");
@@ -489,93 +622,182 @@ export async function collectDbDurationJobs(options) {
       baselineTopology && baselineTopology !== topology
         ? RECOMPUTE_SAMPLE_SIZE
         : (options.required ?? RECOMPUTE_SAMPLE_SIZE);
+    if (!Number.isSafeInteger(required) || required < 1) throw new Error("Invalid DB duration sample size.");
     const createdAfter = options.createdAfter ?? PRODUCER_CREATED_AT;
     const pending = [];
+    const deferred = [];
     const jobIds = new Set();
-    // GitHub permits re-runs for 30 days after creation; jobs last at most one
-    // day. Hold metadata until the next run cannot outrank it, then fetch logs
-    // in completion/ID order. A large window total is not a scanned-run cap.
-    const drain = async (unscannedCompletionBound) => {
-      pending.sort((a, b) => b.completed - a.completed || b.job.id - a.job.id);
-      while (pending.length && pending[0].completed > unscannedCompletionBound && jobs.length < required) {
-        const { run, members } = pending.shift();
-        const result = await readObservation(run, members);
-        if (result.eligible) jobs.push(result);
-        else excluded.push(result);
+    const readInventory = (run) => collectPages(request, `actions/runs/${run.id}/jobs?filter=all`, "jobs");
+    const acceptInventory = (run, inventory, completionBound = Infinity) => {
+      const candidates = inventory.filter(isDbJob);
+      if (!candidates.length) throw new Error(`Missing or duplicate DB job: ${run.id}`);
+      for (const job of candidates) {
+        if (jobIds.has(job.id)) throw new Error(`Job identity mismatch: ${job.id}`);
+        jobIds.add(job.id);
+        validateDbJobIdentity(run, job);
       }
+      for (const attempt of new Set(candidates.map((job) => job.run_attempt))) {
+        const members = candidates.filter((job) => job.run_attempt === attempt);
+        const skippedMatrix = members.find((job) => isUnexpandedMatrix(job.name));
+        if (skippedMatrix) {
+          if (
+            members.length !== 1 ||
+            skippedMatrix.status !== "completed" ||
+            skippedMatrix.conclusion !== "skipped" ||
+            !hasNoAssignedRunner(skippedMatrix) ||
+            !Array.isArray(skippedMatrix.steps) ||
+            skippedMatrix.steps.length !== 0
+          )
+            throw new Error(`Invalid skipped DB matrix: ${run.id}/${attempt}`);
+          excluded.push({ runId: run.id, jobId: skippedMatrix.id, reason: "job-skipped" });
+          continue;
+        }
+        const observedTopology = jobTopology(members);
+        const executions = members.map((job) => readDbJobExecution(run, job)).filter(Boolean);
+        // A known, complete attempt with a reversed job clock cannot provide a positive wall time.
+        // Do not synthesize a start from step timestamps or let this attempt hide missing authority.
+        const reversed = executions.find(({ started, completed }) => completed < started);
+        if (reversed) {
+          excluded.push({
+            runId: run.id,
+            runAttempt: attempt,
+            jobId: reversed.job.id,
+            reason: "reversed-job-wall-time",
+          });
+          continue;
+        }
+        executions.forEach(validateDbJobClock);
+        if (observedTopology !== topology) {
+          excluded.push({ runId: run.id, runAttempt: attempt, reason: "different-topology" });
+          continue;
+        }
+        const job = members.find((member) => member.name === apiJobName) ?? members[0];
+        const red = members.find((member) => member.status !== "completed" || member.conclusion !== "success");
+        if (red) {
+          excluded.push({ runId: run.id, jobId: red.id, reason: `job-${red.conclusion ?? red.status}` });
+          continue;
+        }
+        const completed = Math.max(...members.map((member) => parseBaselineInstant(member.completed_at)));
+        if (completed > parseBaselineInstant(options.checkedAt)) throw new Error("Future job completion.");
+        if (completed > completionBound) throw new Error(`DB completion exceeds its bound: ${run.id}/${attempt}`);
+        if (options.completedAfter !== undefined && completed < options.completedAfter) {
+          excluded.push({ runId: run.id, jobId: job.id, reason: "outside-detection-window" });
+          continue;
+        }
+        pending.push({ run, job, members, completed });
+      }
+    };
+    // Unlisted runs can still rerun for 30 days after creation, plus a day to finish.
+    // A listed bound only defers REST. Materialize ties before applying the exact job-ID tiebreak.
+    const sortPending = () => pending.sort((a, b) => b.completed - a.completed || b.job.id - a.job.id);
+    const startRead = (entry, cost, read) => {
+      if (entry.read || reservedReads + cost > MAX_READS_IN_FLIGHT) return entry.read;
+      reservedReads += cost;
+      const task = read(entry)
+        .then(
+          (value) => (entry.reply = { status: "fulfilled", value }),
+          (reason) => (entry.reply = { status: "rejected", reason }),
+        )
+        .finally(() => {
+          reservedReads -= cost;
+          inFlight.delete(task);
+        });
+      inFlight.add(task);
+      entry.read = task;
+      return task;
+    };
+    // Each inventory pages sequentially; each observation needs one slot per log.
+    const startInventory = (entry) => startRead(entry, 1, ({ run }) => readInventory(run));
+    const startObservation = (entry) =>
+      startRead(entry, entry.members.length, ({ run, members }) => readRankedObservation(run, members));
+    const drain = async (unscannedCompletionBound) => {
+      sortPending();
+      deferred.sort((a, b) => b.bound - a.bound);
+      while (jobs.length < required) {
+        const next = pending[0]?.completed ?? -Infinity;
+        const bound = deferred[0]?.bound ?? -Infinity;
+        if (Math.max(next, bound) <= unscannedCompletionBound) break;
+        const inventoryFirst = bound >= next;
+        const entry = inventoryFirst ? deferred[0] : pending[0];
+        const head = inventoryFirst ? startInventory(entry) : startObservation(entry);
+        if (!head) {
+          // Do not fill a newly freed slot with lookahead while the head needs it.
+          await Promise.race(inFlight);
+          continue;
+        }
+        const remaining = required - jobs.length;
+        const width = Math.min(FRONTIER_LOOKAHEAD, remaining);
+        if (!entry.reply && width > 1) {
+          for (const [index, candidate] of deferred.slice(0, width).entries()) {
+            // If enough higher-ranked work is already queued, leave this inventory for the next turn.
+            const lastNeeded = pending[remaining - index - 1]?.completed ?? -Infinity;
+            if (candidate.bound >= lastNeeded && candidate.bound > unscannedCompletionBound) startInventory(candidate);
+          }
+          for (const candidate of pending.slice(0, width)) {
+            if (candidate.completed > unscannedCompletionBound) startObservation(candidate);
+          }
+        }
+        // Speculative replies do not change rank, and only a required reply can fail the collection.
+        const reply = await head;
+        if (reply.status === "rejected") throw reply.reason;
+        if (inventoryFirst) {
+          const { run } = deferred.shift();
+          acceptInventory(run, reply.value, bound);
+          sortPending();
+        } else {
+          pending.shift();
+          if (reply.value.eligible) jobs.push(reply.value);
+          else excluded.push(reply.value);
+        }
+      }
+      if (jobs.length < required) await Promise.all(inFlight);
       return jobs.length === required;
     };
+    const boundsFor = completionBoundsReader(request, options);
     let previousCreated = Infinity;
     let scanned = 0;
-    const pages = collectionPages(
+    const runIds = new Set();
+    let firstBoundsBatch = true;
+    const pages = workflowRunPages(
       request,
-      `actions/workflows/platform-pr.yml/runs?event=merge_group&created=${encodeURIComponent(`${createdAfter}..${options.checkedAt}`)}`,
-      "workflow_runs",
+      parseBaselineInstant(createdAfter),
+      parseBaselineInstant(options.checkedAt),
+      drain,
     );
     for await (const runs of pages) {
-      for (const run of runs) {
-        const created = parseBaselineInstant(run.created_at);
-        if (
-          created > previousCreated ||
-          created < parseBaselineInstant(createdAfter) ||
-          created > parseBaselineInstant(options.checkedAt)
-        )
-          throw new Error(`Run creation ordering or window mismatch: ${run.id}`);
-        previousCreated = created;
-        if (await drain(created + RERUN_HORIZON_MS)) return finish();
-        scanned++;
-        if (
-          run.event !== "merge_group" ||
-          run.path !== ".github/workflows/platform-pr.yml" ||
-          !/^[a-f0-9]{40}$/.test(run.head_sha) ||
-          !Number.isSafeInteger(run.run_attempt) ||
-          run.run_attempt < 1
-        ) {
-          throw new Error(`Run identity mismatch: ${run.id}`);
+      const batches = [];
+      for (let offset = 0; offset < runs.length; offset += DB_DURATION_BOUND_BATCH_SIZE)
+        batches.push(runs.slice(offset, offset + DB_DURATION_BOUND_BATCH_SIZE));
+      for (let index = 0; index < batches.length; ) {
+        // Try one request before overlapping reads. A denied token needs only one refusal.
+        const group = batches.slice(index, index + (firstBoundsBatch ? 1 : MAX_COMPLETION_BATCHES_IN_FLIGHT));
+        firstBoundsBatch = false;
+        index += group.length;
+        const boundsByBatch = await Promise.all(group.map(boundsFor));
+        for (const [batchIndex, batch] of group.entries()) {
+          const bounds = boundsByBatch[batchIndex];
+          for (const run of batch) {
+            const created = parseBaselineInstant(run.created_at);
+            if (created > previousCreated || runIds.has(run.id))
+              throw new Error(`Run creation ordering or window mismatch: ${run.id}`);
+            previousCreated = created;
+            runIds.add(run.id);
+            if (await drain(created + RERUN_HORIZON_MS)) return finish();
+            if (scanned === MAX_RUNS_SCANNED) throw new Error("Collection cap exhausted.");
+            scanned++;
+            if (
+              run.event !== "merge_group" ||
+              run.path !== ".github/workflows/platform-pr.yml" ||
+              !/^[a-f0-9]{40}$/.test(run.head_sha) ||
+              !Number.isSafeInteger(run.run_attempt) ||
+              run.run_attempt < 1
+            ) {
+              throw new Error(`Run identity mismatch: ${run.id}`);
+            }
+            if (bounds.has(run.id)) deferred.push({ run, bound: bounds.get(run.id) });
+            else acceptInventory(run, await readInventory(run));
+          }
         }
-        const inventory = await collectPages(request, `actions/runs/${run.id}/jobs?filter=all`, "jobs");
-        const candidates = inventory.filter((job) => dbJobNames.has(job.name) || isUnexpandedMatrix(job.name));
-        if (!candidates.length) throw new Error(`Missing or duplicate DB job: ${run.id}`);
-        for (const job of candidates) {
-          if (jobIds.has(job.id)) throw new Error(`Job identity mismatch: ${job.id}`);
-          jobIds.add(job.id);
-          validateDbJobAuthority(run, job);
-        }
-        for (const attempt of new Set(candidates.map((job) => job.run_attempt))) {
-          const members = candidates.filter((job) => job.run_attempt === attempt);
-          // A job-level skip happens before matrix expansion. This is not an
-          // observation, and must never explain away a partial or mixed group.
-          const [only] = members;
-          if (
-            members.length === 1 &&
-            isUnexpandedMatrix(only.name) &&
-            only.status === "completed" &&
-            only.conclusion === "skipped" &&
-            Array.isArray(only.steps) &&
-            only.steps.length === 0
-          ) {
-            excluded.push({ runId: run.id, jobId: only.id, reason: "job-skipped" });
-            continue;
-          }
-          if (jobTopology(members) !== topology) {
-            excluded.push({ runId: run.id, runAttempt: attempt, reason: "different-topology" });
-            continue;
-          }
-          const job = members.find((member) => member.name === apiJobName) ?? members[0];
-          const red = members.find((member) => member.status !== "completed" || member.conclusion !== "success");
-          if (red) {
-            excluded.push({ runId: run.id, jobId: red.id, reason: `job-${red.conclusion ?? red.status}` });
-            continue;
-          }
-          const completed = Math.max(...members.map((member) => parseBaselineInstant(member.completed_at)));
-          if (completed > parseBaselineInstant(options.checkedAt)) throw new Error("Future job completion.");
-          if (options.completedAfter !== undefined && completed < options.completedAfter) {
-            excluded.push({ runId: run.id, jobId: job.id, reason: "outside-detection-window" });
-            continue;
-          }
-          pending.push({ run, job, members, completed });
-        }
-        if (scanned === MAX_ITEMS && (await drain(created + RERUN_HORIZON_MS))) return finish();
       }
     }
     await drain(-Infinity);
@@ -583,6 +805,8 @@ export async function collectDbDurationJobs(options) {
     return finish();
   } catch (error) {
     return finish("unknown", [error.message]);
+  } finally {
+    await Promise.all(inFlight);
   }
 }
 
