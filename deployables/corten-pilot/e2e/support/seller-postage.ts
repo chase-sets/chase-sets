@@ -365,6 +365,14 @@ async function exerciseBatchPostage(page: Page) {
       /Package 1 of 2: Orders 1234, 1240.*Test label, not valid for shipping.*Open label/,
       /Package 2 of 2: Order 1251.*Test label, not valid for shipping.*Open label/,
     ]);
+    // Each package opens its own label, not another's.
+    const open = labels.getByRole("link", { name: "Open label" });
+    await expect(open).toHaveCount(2);
+    for (const [index, reference] of ["1234", "1251"].entries())
+      await expect(labels.getByRole("listitem").nth(index).getByRole("link", { name: "Open label" })).toHaveAttribute(
+        "href",
+        `https://sandbox.test/${reference}.pdf`,
+      );
     const slips = page.getByRole("article");
     await expect(slips).toHaveCount(2);
     await expect(slips.first().getByRole("heading", { name: "Order 1234" })).toBeVisible();
@@ -372,7 +380,18 @@ async function exerciseBatchPostage(page: Page) {
     await expect(slips.first().getByText("Test label, not valid for shipping")).toBeVisible();
     await expect(slips.nth(1).getByText("77 N Wacker Dr")).toBeVisible();
     await expect(slips.filter({ hasText: /\$/ })).toHaveCount(0);
-    // Printed, only the slips are left.
+    // Print opens the browser's print dialog, and printed, only the slips are left.
+    await page.evaluate(() => {
+      const printed = { count: 0 };
+      Object.assign(window, { printed });
+      window.print = () => {
+        printed.count += 1;
+      };
+    });
+    await page.getByRole("button", { name: "Print packing slips" }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { printed: { count: number } }).printed.count))
+      .toBe(1);
     await page.emulateMedia({ media: "print" });
     await expect(page.getByRole("heading", { name: "Labels and packing slips", level: 1 })).toBeHidden();
     await expect(slips).toHaveCount(2);
