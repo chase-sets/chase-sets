@@ -8,7 +8,7 @@ import {
   MAX_LOG_BYTES,
   buildDbDurationDigest,
   classifyDbJob,
-  classifyDbJobPair,
+  classifyDbJobGroup,
   collectDbDurationJobs,
   dbWorkspaceCensus,
   dbDurationExitCode,
@@ -178,6 +178,127 @@ function splitSource(count = 1) {
   return data;
 }
 
+describe("sharded DB observation", () => {
+  const api = "@chase-sets/app-platform-api";
+  const extra = "@chase-sets/another-db";
+  const sharded = { ...options, topology: "api-other-sharded/v1", workspaceNames: [api, workspaceName, extra] };
+  const log = (...names) => `RUN_WORKSPACES_SUMMARY ${JSON.stringify(summary(names))}`;
+
+  function shardedSource() {
+    const data = splitSource();
+    data.jobs[1].name = "DB Profile Tests (other-1)";
+    data.jobs.push({
+      ...data.jobs[1],
+      id: 3,
+      name: "DB Profile Tests (other-2)",
+      completed_at: "2026-10-05T12:01:00Z",
+    });
+    data.logs.push(log(extra));
+    return data;
+  }
+
+  it("joins both shards and API once, including baseline lookup, without pooling previous job spans", async () => {
+    const data = shardedSource();
+    data.jobs.reverse();
+    const result = await collectDbDurationJobs({ ...sharded, baselineJobIds: [1], fetchImpl: github(data) });
+    expect(result.status).toBe("complete");
+    expect(result.baselineTopology).toBe(sharded.topology);
+    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs).toEqual(result.baselineSources);
+    expect(result.jobs[0]).toMatchObject({
+      jobId: 1,
+      jobWallMs: 330000,
+      topology: sharded.topology,
+      sources: [{ jobId: 1 }, { jobId: 2 }, { jobId: 3 }],
+      workspaces: { [api]: 240000, [workspaceName]: 240000, [extra]: 240000 },
+    });
+    const old = await collectDbDurationJobs({ ...sharded, fetchImpl: github(splitSource()) });
+    expect(old.jobs).toEqual([]);
+    expect(old.excluded[0].reason).toBe("different-topology");
+  });
+
+  it.each([
+    ["missing shard", (d) => d.jobs.pop()],
+    [
+      "duplicate shard",
+      (d) => {
+        d.jobs[2].name = d.jobs[1].name;
+      },
+    ],
+    [
+      "different attempt",
+      (d) => {
+        d.runs[0].run_attempt = d.jobs[2].run_attempt = 2;
+      },
+    ],
+    [
+      "different head",
+      (d) => {
+        d.jobs[2].head_sha = "b".repeat(40);
+      },
+    ],
+    [
+      "missing execution",
+      (d) => {
+        d.jobs[2].steps = [];
+      },
+    ],
+  ])("rejects %s", async (_label, mutate) => {
+    const data = shardedSource();
+    mutate(data);
+    const result = await collectDbDurationJobs({ ...sharded, fetchImpl: github(data) });
+    expect(result.status).toBe("unknown");
+    expect(result.jobs).toEqual([]);
+  });
+
+  it.each([
+    [
+      "overlap",
+      (d) => {
+        d.logs[2] = log(workspaceName, extra);
+      },
+    ],
+    [
+      "API overlap",
+      (d) => {
+        d.logs[2] = log(api, extra);
+      },
+    ],
+    [
+      "unexpected",
+      (d) => {
+        d.logs[2] = log("@chase-sets/unexpected");
+      },
+    ],
+    [
+      "empty",
+      (d) => {
+        d.logs[1] = log(workspaceName, extra);
+        d.logs[2] = log();
+      },
+    ],
+    [
+      "failure",
+      (d) => {
+        d.jobs[2].conclusion = "failure";
+      },
+    ],
+    [
+      "missing summary",
+      (d) => {
+        d.logs[2] = "";
+      },
+    ],
+  ])("excludes the entire observation on %s", async (_label, mutate) => {
+    const data = shardedSource();
+    mutate(data);
+    const result = await collectDbDurationJobs({ ...sharded, fetchImpl: github(data) });
+    expect(result.status).toBe("complete");
+    expect(result.jobs).toEqual([]);
+    expect(result.excluded).toHaveLength(1);
+  });
+});
+
 describe("isolated DB pair observation", () => {
   const splitOptions = {
     ...options,
@@ -288,7 +409,7 @@ describe("isolated DB pair observation", () => {
     pair[1].job.run_attempt = 2;
     data.runs[0].run_attempt = 2;
     expect(() =>
-      classifyDbJobPair({ run: data.runs[0], members: pair, workspaceNames: splitOptions.workspaceNames }),
+      classifyDbJobGroup({ run: data.runs[0], members: pair, workspaceNames: splitOptions.workspaceNames }),
     ).toThrow("Cross-attempt");
     const historical = await collectDbDurationJobs({ ...splitOptions, fetchImpl: github(source(20)) });
     expect(historical.jobs).toEqual([]);
