@@ -578,7 +578,7 @@ describe("shared E2E setup regression and enforcement", () => {
           if (expression === `needs['${id}'].result`) return result;
           if (expression === "needs['known-failure-guard'].result")
             return mode === "merge-group" ? "success" : "skipped";
-          if (expression.endsWith(".result")) return "success";
+          if (expression.endsWith(".result")) return id === "change-scope" ? "skipped" : "success";
           const key = expression.match(/^needs\['change-scope'\]\.outputs\.(\w+)$/)?.[1];
           if (key && key in outputs) return missingPlan ? "" : outputs[key];
           throw new Error(`Unexpected Required expression: ${expression}`);
@@ -593,7 +593,7 @@ describe("shared E2E setup regression and enforcement", () => {
         });
         if (execution.error) throw execution.error;
         if (missingPlan) {
-          // An ancestry rejection stops Change Scope before the gate plan exists.
+          // Scope resolution can fail before the plan exists. The ancestry guard runs after it.
           expect(execution.status).toBe(1);
           expect(execution.stderr).toContain("unknown or missing gate-plan requirement");
           continue;
