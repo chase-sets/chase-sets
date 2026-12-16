@@ -146,7 +146,7 @@
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-2);
   }
-  .activity .meter {
+  .activity [data-catalog-import-job-row] .meter {
     width: 100%;
     margin-block: var(--space-1);
   }
@@ -162,10 +162,7 @@
   }
   .activity [data-catalog-import-job-row] :is(button, a) {
     min-height: var(--control-height);
-    scroll-margin-block-end: calc(
-      var(--shell-bottom-nav-height, calc(var(--control-height) + var(--space-4))) + env(safe-area-inset-bottom, 0px) +
-        var(--space-2)
-    );
+    scroll-margin-block-end: calc(5rem + env(safe-area-inset-bottom, 0px));
   }
 }
 .workset {

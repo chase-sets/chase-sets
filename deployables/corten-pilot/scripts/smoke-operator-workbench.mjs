@@ -180,6 +180,11 @@ async function operator(width, theme, js) {
   if (phone) {
     const controls = job.locator("a, button");
     await expect(controls).toHaveCount(4);
+    const retry = await job.getByRole("button", { name: "Retry" }).boundingBox();
+    const cancel = await job.getByRole("button", { name: "Cancel" }).boundingBox();
+    const row = await job.boundingBox();
+    assert.ok(Math.abs(retry.y - cancel.y) < 1, "Recovery buttons should share a row");
+    assert.ok(retry.width + cancel.width >= row.width * 0.9, "Recovery buttons should fill the row");
     const dock = await page.locator("[data-admin-bottom-nav]").boundingBox();
     for (const control of await controls.all()) {
       const name = (await control.textContent()).trim();
