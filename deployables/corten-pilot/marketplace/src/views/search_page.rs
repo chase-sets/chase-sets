@@ -283,10 +283,11 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
         <div class={(Page, Motion { effect: Effect::Controls })} data-catalog-search on:change={handlers::apply(event, form_id)}>
             // Without scripts the open review precedes the results and never covers them.
             <BulkCartSheet t={t} sheet={screen.bulk.as_ref()} pairs={&bulk_pairs} />
-            <div class={Mast}>
+            <div class={Mast} data-catalog-mast>
                 <WordsBox
                     t={t}
                     terms={terms}
+                    home={screen.home}
                     placeholder={t.page_search_catalog_items()}
                 />
                 <div class={FilterBar}><FiltersButton t={t} count={chips.len()} /></div>
@@ -404,7 +405,7 @@ fn FiltersButton(t: SearchMsg, count: usize) -> impl Render {
 /// The words box (the design system's `SearchInput`: the search glyph inside the box): in the form
 /// by its id, so Enter sends every choice.
 #[component(css = SearchPage)]
-fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, placeholder: &'a str) -> impl Render {
+fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str) -> impl Render {
     let f = TermsQuery::FIELDS;
     let search_for = t.header_search_query("{query}").to_string();
     html! {
@@ -438,7 +439,14 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, placeholder: &'a str) -> impl Re
                 >
                 <span class={VisuallyHidden {}}>{t.page_marketplace_search()}</span>
             </label>
-            <button id={SearchSubmitId} type="submit" form={SearchFormId} class={Primary} data-keep-place>
+            <button
+                id={SearchSubmitId}
+                type="submit"
+                form={SearchFormId}
+                formaction={home.then(|| Place::Search.href(&Terms::default()))}
+                class={Primary}
+                data-keep-place
+            >
                 <span class={SubmitIcon} aria-hidden="true"><Icon glyph={platform::glyphs::CHEVRON_RIGHT} /></span>
                 <span class={SubmitText}>{t.page_marketplace_search()}</span>
             </button>

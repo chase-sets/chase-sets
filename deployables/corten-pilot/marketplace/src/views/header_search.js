@@ -77,7 +77,7 @@ export function shell(header, signal) {
     state = next(state, type, {
       belowMd: innerWidth < MD,
       scrollY: scrollY,
-      focused: !!active && header.contains(active),
+      focused: !!active && (header.contains(active) || !!active.closest("[data-catalog-mast]")),
       route: location.pathname,
     });
     // Only a change is written: an observer counts every write as a change.
@@ -283,7 +283,9 @@ export function combobox(owner, signal, source, searchFor, recentLabel, clearLab
     if (!now) return;
     input.value = now;
     close();
-    form.requestSubmit();
+    // A search from the home shelf opens /search; the separate filter action stays on home.
+    const submit = catalog ? input.closest("search")?.querySelector("button[type=submit]") : null;
+    form.requestSubmit(submit instanceof HTMLButtonElement ? submit : undefined);
   };
 
   /** @param {Choice} choice */

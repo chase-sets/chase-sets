@@ -30,6 +30,14 @@ const broadSearchFormInputSelector = "nav form[role='search'] input";
 const searchFormTriggerSelector = "nav form[role='search'] button";
 const MAX_REVERSE_PRESSES = 8;
 
+// On catalog pages Corten uses one filter-aware field in the second row.
+// The persistent shell field is still mounted, but is not the active input.
+function searchRowInput(page: Page, path: string) {
+  return onCortenMarketplace && (path.startsWith("/search?") || path.startsWith("/categories/"))
+    ? page.getByRole("main").getByRole("combobox", { name: "Marketplace search", exact: true })
+    : page.locator(searchInputSelector);
+}
+
 type ReverseTraversalStop = {
   press: number;
   activeElement: string;
@@ -912,7 +920,17 @@ test.describe("marketplace shell search-row collapse (#5709)", () => {
     // registered result route expanded at any distance.
     await driveDownwardPastFloor(page);
     await expect(page.locator(`[data-search-row-state="expanded"]`)).toHaveCount(1);
-    await expect(page.locator(searchInputSelector)).toBeVisible();
+    const input = searchRowInput(page, "/search?q=charizard");
+    await expect(input).toBeVisible();
+    await expect(input).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        input.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
+        }),
+      )
+      .toBe(true);
     expect(await resolvedHeaderHeightPx(page)).toBeCloseTo(124, 0);
 
     await installSearchRowObservation(page);
@@ -948,10 +966,13 @@ test.describe("marketplace shell search-row collapse (#5709)", () => {
       await expect(page.locator(`[data-search-row-state="${row.expected}"]`)).toHaveCount(1);
       const phase = await page.locator(shellSelector).getAttribute("data-search-row-state");
 
-      // Focus inside the header expands every route regardless of policy; this
+      // Focus inside the search row expands every route regardless of policy; this
       // is not criterion 5's unscripted trace, so a direct focus is fine here.
-      await page.locator(searchInputSelector).focus();
+      const input = searchRowInput(page, row.path);
+      await input.focus();
       await waitForSearchRowPhase(page, "expanded");
+      await expect(input).toBeFocused();
+      await expect(input).toBeInViewport({ ratio: 1 });
       const focusPhase = await page.locator(shellSelector).getAttribute("data-search-row-state");
       observed.push({
         path: row.path,

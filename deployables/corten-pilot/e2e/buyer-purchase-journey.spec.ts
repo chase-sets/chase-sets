@@ -37,7 +37,9 @@ test.describe("marketplace buyer purchase journey", () => {
     }
     await page.goto("/", { waitUntil: "domcontentloaded" });
 
-    const search = page.getByRole("combobox", { name: "Search marketplace" });
+    const search = onCortenMarketplace
+      ? page.getByRole("main").getByRole("combobox", { name: "Marketplace search", exact: true })
+      : page.getByRole("combobox", { name: "Search marketplace" });
     await expect(search).toBeVisible();
     const searchResults = /\/search\?q=charizard$/;
     const submitSearch = page.getByRole("option", { name: "Search for 'charizard'", exact: true });

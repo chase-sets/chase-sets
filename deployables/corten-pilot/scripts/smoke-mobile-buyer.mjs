@@ -117,6 +117,31 @@ async function swipe(page, target, dx, dy, inspectDrag, scripted = true) {
   }
 }
 
+async function checkCheckoutInset(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+  const before = await dock.boundingBox();
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
+  await expect.poll(async () => (await dock.boundingBox()).y).toBe(before.y - 34);
+  const bar = page.locator(".checkout-page__bar");
+  const top = (await dock.boundingBox()).y;
+  const box = await bar.boundingBox();
+  assert(box.y + box.height <= top, "checkout actions clear the phone navigation and home indicator");
+  const actions = bar.locator("button:visible");
+  assert((await actions.count()) > 0);
+  for (const button of await actions.all()) {
+    assert(
+      await button.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }),
+      "checkout action receives taps",
+    );
+  }
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
+  await cdp.detach();
+}
+
 async function storefront(page, js, theme) {
   await visit(page, "/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -165,8 +190,14 @@ async function storefront(page, js, theme) {
     await words.press("Escape");
     await expect(page.locator("#catalog-search-list")).toBeHidden();
   }
-  await words.press("Enter");
-  await page.waitForURL((url) => url.searchParams.get("q") === "orbit");
+  if (js) {
+    await words.tap();
+    await words.fill("orbit");
+    await page.getByRole("option", { name: "Search for 'orbit'", exact: true }).tap();
+  } else {
+    await words.press("Enter");
+  }
+  await page.waitForURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "orbit");
   const first = page.locator("#result-1");
   await expect(first).toContainText("Luna plush");
   await expect(first).toContainText("26.90");
@@ -175,6 +206,11 @@ async function storefront(page, js, theme) {
   await expect(second).toContainText("Lunar Tides");
   assert.equal((await first.boundingBox()).y, (await second.boundingBox()).y);
   if (js) await capture(page, "catalog-results", theme);
+  await page.evaluate(() => scrollTo({ top: 380, behavior: "instant" }));
+  assert((await page.evaluate(() => scrollY)) > 120);
+  await expect(words).toBeInViewport({ ratio: 1 });
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
   await first.locator("h3 a").click();
   await page.waitForURL((url) => url.pathname === "/items/luna-plush");
   await expect(page.locator("h1")).toHaveText("Luna plush");
@@ -447,6 +483,7 @@ async function signedInAppearance(js) {
   assert.match(html, /<html [^>]*data-theme="dark"/);
   assert.match(html, /<body [^>]*data-reduced-motion="true"/);
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await expect(page.locator("[data-catalog-mast]")).toHaveCSS("transition-duration", "0s");
   const filters = page.locator("#search-filters");
   await page.locator("#search-filter-trigger").tap();
   await expect(filters).toBeVisible();
@@ -738,6 +775,7 @@ async function checkoutAwaitingQuote(js, theme) {
   const summary = page.locator(".checkout-page__mobile-summary");
   await expect(page.locator('[data-commit="pay"]')).toHaveCount(0);
   await expect(bar.getByRole("button", { name: "Update totals" })).toBeVisible();
+  await checkCheckoutInset(page);
   await expect(bar.locator(".checkout-page__amount")).toHaveText("Pending");
   await expect(summary.locator("summary")).toContainText("Pending");
   await summary.locator("summary").tap();
@@ -930,6 +968,8 @@ try {
     // A different fixture owns the address-aware checkout quote. Never submit a payment.
     await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
     await visit(page, "/checkout/buy/session/chk_1");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checkCheckoutInset(page);
     const mobileSummary = page.locator(".checkout-page__mobile-summary");
     const toggle = mobileSummary.locator("summary");
     await expect(toggle.getByText("1 item", { exact: true })).toBeVisible();

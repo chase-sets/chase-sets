@@ -225,6 +225,30 @@
     gap: var(--space-3);
     margin: -1rem -0.5rem 0;
   }
+  /* The catalog owns the shell's second row. Keep the same filter-aware
+     field in reach, without a duplicate input or a jump in the results. */
+  .mast {
+    position: sticky;
+    top: calc(4rem + var(--space-2));
+    z-index: 9;
+    transition: translate var(--motion-base) var(--motion-ease);
+  }
+  .mast::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--space-2)) -1rem;
+    z-index: -1;
+    background: var(--color-background);
+  }
+  body[data-search-row-state="collapsed"] .mast:not(:focus-within) {
+    translate: 0 calc(-100% - 1rem);
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mast {
+      transition: none;
+    }
+  }
   .controls .sort {
     flex: 1;
     min-width: 0;

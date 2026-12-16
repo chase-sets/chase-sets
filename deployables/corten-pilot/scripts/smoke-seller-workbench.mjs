@@ -66,6 +66,24 @@ async function checkDock(page, labels, current) {
   );
 }
 
+// Check before clicking: Playwright can otherwise scroll a covered action into view.
+async function checkStickyActions(page, names) {
+  await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight / 2, behavior: "instant" }));
+  const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+  await expect(dock).toBeVisible();
+  const top = await dock.evaluate((el) => el.getBoundingClientRect().top);
+  for (const name of names) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeEnabled();
+    const reachable = await button.evaluate((el, dockTop) => {
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return box.top >= 0 && box.bottom <= dockTop && el.contains(hit);
+    }, top);
+    assert.ok(reachable, name + " must receive taps above the phone navigation");
+  }
+}
+
 async function seller(width, theme, js) {
   const context = await browser.newContext({
     baseURL: origin,
@@ -242,6 +260,7 @@ async function seller(width, theme, js) {
   await page.locator('input[value="lst_active"]').check();
   const reset = page.getByRole("button", { name: "Clear selection" });
   await expect(reset).toBeVisible();
+  if (width < 600) await checkStickyActions(page, ["Pause selected", "Withdraw selected", "Clear selection"]);
   await reset.click();
   await expect(page.locator('input[value="lst_active"]')).not.toBeChecked();
   await visit(page, "/account/listings?search=Base%20Set&offset=100");
@@ -305,6 +324,11 @@ async function seller(width, theme, js) {
   }
   await account("shop_floor");
   await largeCatalog(page, width, theme, js);
+  if (width < 600) {
+    await account("shipper");
+    await visit(page, "/account/sales/shipments/shp_full/packing");
+    await checkStickyActions(page, ["Finish packing"]);
+  }
   await context.close();
   console.log("Seller workbench:", width, theme, js ? "touch and keyboard" : "no script");
 }
