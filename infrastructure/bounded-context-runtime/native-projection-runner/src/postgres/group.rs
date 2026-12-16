@@ -40,9 +40,13 @@ pub struct GroupPass<'a> {
     token: i64,
 }
 
+mod sealed {
+    pub trait Sealed {}
+}
+
 /// A group's member projections, one per subscription, in manifest order.
-/// Implemented for tuples of up to eight projections.
-pub trait Members {
+/// Implemented only for tuples of up to eight projections.
+pub trait Members: sealed::Sealed {
     const REPLAYS: &'static [Replay];
     const ORDERS: &'static [u32];
     #[doc(hidden)]
@@ -184,6 +188,7 @@ pub(crate) fn halted(orders: &[u32], passes: &[MemberPass], next: usize) -> bool
 
 macro_rules! members {
     ($($member:ident $index:tt),+) => {
+        impl<$($member: Projection),+> sealed::Sealed for ($($member,)+) {}
         impl<$($member: Projection),+> Members for ($($member,)+) {
             const REPLAYS: &'static [Replay] = &[$($member::REPLAY),+];
             const ORDERS: &'static [u32] = &[$($member::ORDER),+];

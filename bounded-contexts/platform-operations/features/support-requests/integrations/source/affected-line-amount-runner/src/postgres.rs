@@ -195,11 +195,10 @@ impl Projection for Currencies {
             Some(Value::String(code)) => Bind::Text(js::trim(code).to_lowercase()),
             _ => return Err(Error::Handler),
         };
-        let orders = iterate(property(data, "orderIds")?)?
-            .iter()
-            .map(|order| bind(Some(order)))
-            .collect::<Result<Vec<_>, Error>>()?;
-        for order in &orders {
+        // Each order id binds at its own statements, so an earlier item's
+        // refusal quarantines before a later unported shape is read.
+        for order in iterate(property(data, "orderIds")?)? {
+            let order = &bind(Some(order))?;
             run(handler, UPSERT_CURRENCY, &[Type::TEXT, Type::TEXT], &[order, &currency]).await?;
             run(handler, PRICE_LINES, &[Type::TEXT, Type::TEXT], &[order, &currency]).await?;
         }

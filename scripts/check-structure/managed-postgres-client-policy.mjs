@@ -267,7 +267,7 @@ const projectionRunner = {
     "src/postgres/target.rs": "fa0daf73e1d1fc7e50e8678c5550806136aa8fc77b0815cc9a0b268d523015fa",
     "src/postgres/lease.rs": "d8ba3511e31e930cd7f060a06965c4ce406a19651ba4142e93e9eab6baa1f47f",
     // Runs a group's member subscriptions under its one lease.
-    "src/postgres/group.rs": "cb8f8210d6a0452bcd3399d7516e335b0ff278e6bd75c506c3c5e11b78133d54",
+    "src/postgres/group.rs": "6f7783d4e2e6010910c6f791d3846ede4f8f0073557baa927a69dbb18a8fa364",
     "src/postgres/handler.rs": "86236506b2245ffa3f6372868dce62365569798341cabc6a98cb0ac774e131dd",
   },
 };
@@ -469,9 +469,9 @@ const affectedLineWriter = {
   manifest: "94b8bf9107591434868d41d33df516ada434c73ba56a15e6af532f9e2ff97abf",
   statements: {},
   consumers: {
-    "examples/affected_line_amount_runner_parity.rs": "58de477b6d117735eea617bb9c0b80c47c37f85e47c46d0145f5e2ce749e0d3d",
-    "src/lib.rs": "63d6e1ff039d47ae1958a00bbb1288129960800cd732b6952cb64f1c6a007fb1",
-    "src/postgres.rs": "4604ebdb9e51205aef90a05da3c6ab57400f5f37012a0b8f9c49f57fa8d2782b",
+    "examples/affected_line_amount_runner_parity.rs": "6aec2f94eee131d7f3d62b8a18cb5be607ae80e0a06091036e400493143dd3f2",
+    "src/lib.rs": "5b75077338abfdf75a680a65cfd5330b33382d280ca105a36e818a6b744856c1",
+    "src/postgres.rs": "16ce19c35dceef7c3837eee5323917f193394cff9f1d67aee15c89cd73a10e84",
     "src/tests.rs": "465bba803580b4ad383a552f75dbc247ec9953232d3dd105b78f73ea9dc02a84",
   },
 };

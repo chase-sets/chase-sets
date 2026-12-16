@@ -35,11 +35,18 @@ const name = "affected_runner_parity";
 const projection = "support-affected-line-amount-projection";
 const keys = [projection + ":ordering:v1", projection + ":payments:v1"] as const;
 const leaseName = "projection-group:platform-operations." + projection;
-const roles = ["affected_source_reader", "affected_target_writer", "affected_lease_writer"] as const;
+// Ordering and Payments facts live in separate source schemas, each with its own reader.
+const roles = [
+  "affected_source_reader",
+  "affected_target_writer",
+  "affected_lease_writer",
+  "affected_payments_reader",
+] as const;
 const schemas = [
   "affected_events",
   "affected_native",
   "affected_control",
+  "affected_payments_events",
   "affected_incumbent",
   "incumbent_control",
 ] as const;
@@ -119,20 +126,26 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const [source, native, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+  const [source, native, control, paySource, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+    PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
   ];
-  await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+  for (const events of [source, paySource]) await events.query(composeModuleSchemaSql({ schemaSql: "" }));
+  // Payments positions start past any Ordering position, so each checkpoint names the source its member read.
+  await paySource.query("ALTER SEQUENCE event_store_events_global_position_seq RESTART WITH 1001");
   for (const target of [native, inc]) {
     await target.query(composeModuleSchemaSql({ schemaSql: supportSourceProjectionSchemaSql }));
   }
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO affected_source_reader",
+  );
+  await paySource.query(
+    "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO affected_payments_reader",
   );
   // The writer owns only the group's two tables and the subscription runtime.
   await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ${owned.join(",")} TO affected_target_writer;
@@ -141,14 +154,17 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO affected_lease_writer",
   );
-  return { source, native, control, inc, otherControl, passwords };
+  return { source, paySource, native, control, inc, otherControl, passwords };
 }
 
-function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
+type Sources = { ordering: PgTransactionalPool; payments: PgTransactionalPool };
+function incumbent(target: PgTransactionalPool, sources: Sources) {
   const services = platformOperations.createServices(createProjectionAwarePool(target), {});
   const matches = platformOperations.buildSubscriptions!(services).filter((s) => s.projectionName === projection);
   expect(matches.map((s) => s.sourceContextName)).toEqual(["ordering", "payments"]);
-  const runners = matches.map((s) => createSubscriptionRunner("platform-operations", target, source, s));
+  const runners = matches.map((s) =>
+    createSubscriptionRunner("platform-operations", target, sources[s.sourceContextName as keyof Sources], s),
+  );
   expect(runners.map((r) => r.checkpointKey)).toEqual(keys);
   const resolved = resolveModuleProjectionGroups(
     [
@@ -236,7 +252,7 @@ async function withProbe(
     const cert = await createCertificates(dir);
     const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
     try {
-      const [source, target, control] = roles.map((role, i) => {
+      const [source, target, control, payments] = roles.map((role, i) => {
         const u = new URL(config.url);
         u.username = role;
         u.password = passwords[i]!;
@@ -267,9 +283,7 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(
-          JSON.stringify({ ordering: source, payments: source, target, control, marker: config.marker }),
-        );
+        proc.stdin.end(JSON.stringify({ ordering: source, payments, target, control, marker: config.marker }));
         if (!(await done)) throw new Error("affected line amount runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 64) throw new Error("invalid runner receipt");
@@ -296,8 +310,10 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
+      const { source, paySource, native, control, inc, otherControl } = fixture;
+      const sources = { ordering: source, payments: paySource };
       const store = createPostgresEventStore({ pool: source });
+      const payStore = createPostgresEventStore({ pool: paySource });
       const context = {
         tenantId: "tnt_affected_fixture",
         audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
@@ -312,7 +328,7 @@ it.skipIf(!config)(
         return Number(fact!.globalPosition);
       }
       async function pay(payment: string, payload: JsonObject) {
-        const [fact] = await store.appendToStream({
+        const [fact] = await payStore.appendToStream({
           streamId: "payments.payment-" + payment,
           expectedVersion: "any",
           context,
@@ -326,13 +342,13 @@ it.skipIf(!config)(
       });
       const ts = (db = inc, c = otherControl, owner = "affected-incumbent") =>
         leased(c, owner, (ctx) =>
-          createProjectionGroupWorkerRunner(incumbent(db, source)).runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          createProjectionGroupWorkerRunner(incumbent(db, sources)).runOnce({ ...ctx, settleIdleCheckpoints: true }),
         );
       for (const [db, c] of [
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "affected-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source), ctx));
+        await leased(c, "affected-setup", (ctx) => rebuildProjectionGroup(incumbent(db, sources), ctx));
 
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
@@ -355,10 +371,23 @@ it.skipIf(!config)(
         // Lines before their payment (no currency), a payment for two orders
         // with a padded, mixed-case code, then a republish that prices lines,
         // drops one and rounds amounts to the column's scale.
-        await publish("ord_a", lines("ord_a", [["l1", "12.5"], ["l2", "0.005"], ["l3", "100"]]));
+        await publish(
+          "ord_a",
+          lines("ord_a", [
+            ["l1", "12.5"],
+            ["l2", "0.005"],
+            ["l3", "100"],
+          ]),
+        );
         await publish("ord_b", lines("ord_b", [["l1", "7.25"]]));
         await pay("pay_1", { orderIds: ["ord_a", "ord_b", "ord_none"], currencyCode: " \uFEFFUsD\t" });
-        await publish("ord_a", lines("ord_a", [["l1", "13.999"], ["l3", "100.10"]]));
+        await publish(
+          "ord_a",
+          lines("ord_a", [
+            ["l1", "13.999"],
+            ["l3", "100.10"],
+          ]),
+        );
         await publish("ord_c", lines("ord_c", []));
         note("a", await probe());
         await ts();
@@ -371,10 +400,18 @@ it.skipIf(!config)(
         console.info("a: both subscriptions in order, pricing, removal and rounding");
 
         // Hand the group's leased checkpoints to the incumbent on the native target and back.
+        // Each source has a new fact, so the incumbent claims both checkpoints.
+        await publish("ord_d", lines("ord_d", [["l1", "2"]]));
         await pay("pay_2", { orderIds: ["ord_b"], currencyCode: "EUR" });
         note("b-incumbent", String((await ts(native, control, "affected-incumbent")).processed));
         expect((await checkpoints(native)).map((c) => c.owner)).toEqual(["affected-incumbent", "affected-incumbent"]);
-        await publish("ord_b", lines("ord_b", [["l1", "8"], ["l2", "1"]]));
+        await publish(
+          "ord_b",
+          lines("ord_b", [
+            ["l1", "8"],
+            ["l2", "1"],
+          ]),
+        );
         await pay("pay_3", { orderIds: ["ord_a"], currencyCode: "gbp" });
         note("b-native", await probe());
         expect((await checkpoints(native)).map((c) => c.owner)).toEqual(["affected-native", "affected-native"]);
@@ -382,40 +419,76 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
 
-        // An amount PostgreSQL refuses quarantines the Ordering stream on both;
-        // that order's blocked stream stops the later Payments order in the same pass.
-        await publish("ord_bad", lines("ord_bad", [["l1", "not a number"]]));
-        await pay("pay_4", { orderIds: ["ord_bad"], currencyCode: "usd" });
+        // Numbers bind as their JavaScript text and reach rows; a non-string
+        // currency throws and poisons only that Payments stream.
+        await publish("ord_n", {
+          orderId: "ord_n",
+          lineItems: [
+            { lineId: 1, amount: 2.5 },
+            { lineId: "l2", amount: 3 },
+          ],
+        });
+        await pay("pay_5", { orderIds: ["ord_a"], currencyCode: 840 });
+        await pay("pay_6", { orderIds: ["ord_n"], currencyCode: "CAD" });
         note("c", await probe());
         await ts();
         await parity();
-        note(
-          "c-blocked",
-          JSON.stringify((await quarantine(native)).blocked.map((b) => [b.projection_key, b.stream_id])),
-        );
-        console.info("c: a refused amount quarantines on both and halts the later order");
+        expect((await rows(native)).lines.filter((l) => l.order_id === "ord_n")).toEqual([
+          { order_id: "ord_n", line_id: "1", amount: "2.50", currency_code: "cad" },
+          { order_id: "ord_n", line_id: "l2", amount: "3.00", currency_code: "cad" },
+        ]);
+        expect((await quarantine(native)).blocked.map((b) => [b.projection_key, b.stream_id])).toEqual([
+          [keys[1], "payments.payment-pay_5"],
+        ]);
+        console.info("c: numbers bind as text and a non-string currency poisons Payments");
 
-        // Payload shapes the incumbent reads loosely: missing line items and a
-        // non-string currency throw (poison); numbers bind as their JavaScript text.
-        await publish("ord_x", { orderId: "ord_x" });
-        await pay("pay_5", { orderIds: ["ord_a"], currencyCode: 840 });
-        await publish("ord_n", { orderId: "ord_n", lineItems: [{ lineId: 1, amount: 2.5 }, { lineId: "l2", amount: 1e21 }] });
-        note("d", await probe());
+        // Order ids stored as a string stall Payments after Ordering committed
+        // its page; the lease is released and the incumbent applies the fact.
+        const before = await checkpoints(native);
+        await publish("ord_s", lines("ord_s", [["l1", "1"]]));
+        await pay("pay_7", { orderIds: "ab", currencyCode: "usd" });
+        note("d-stall", await probe());
+        const stalled = await checkpoints(native);
+        expect(Number(stalled[0]!.pos)).toBeGreaterThan(Number(before[0]!.pos));
+        expect(stalled[1]!.pos).toEqual(before[1]!.pos);
+        note("d-incumbent", String((await ts(native, control, "affected-incumbent")).processed));
         await ts();
         await parity();
-        console.info("d: loosely typed payloads poison or bind as the incumbent's do");
+        console.info("d: a later member's stall keeps the earlier member's page and hands back");
+
+        // Refused, overflowing and missing line amounts quarantine their Ordering
+        // streams on both; the blocked order stops the later Payments order.
+        await publish("ord_bad", lines("ord_bad", [["l1", "not a number"]]));
+        await publish("ord_o", { orderId: "ord_o", lineItems: [{ lineId: "l1", amount: 1e21 }] });
+        await publish("ord_x", { orderId: "ord_x" });
+        await pay("pay_4", { orderIds: ["ord_bad"], currencyCode: "usd" });
+        note("e", await probe());
+        await ts();
+        await parity();
+        note(
+          "e-blocked",
+          JSON.stringify((await quarantine(native)).blocked.map((b) => [b.projection_key, b.stream_id])),
+        );
+        console.info("e: refused amounts quarantine on both and halt the later order");
       });
       console.info("receipts", JSON.stringify(receipts));
-      // Each member's receipt is checkpoint:processed:blocked, Ordering then Payments.
+      // Each member's receipt is checkpoint:processed:blocked, Ordering then Payments;
+      // Payments positions start at 1001, so each checkpoint shows the source its member read.
       expect(receipts).toEqual([
         "empty=applied 0:0:0 0:0:0",
-        "a=applied 5:4:0 5:1:0",
-        "b-incumbent=1",
-        "b-native=applied 8:1:0 8:1:0",
-        // The blocked Ordering order stops Payments before it reads pay_4.
-        "c=applied 10:1:1",
-        'c-blocked=[["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_bad"]]',
-        "d=applied 13:2:3",
+        "a=applied 4:4:0 1001:1:0",
+        "b-incumbent=2",
+        "b-native=applied 6:1:0 1003:1:0",
+        "c=applied 7:1:0 1005:2:1",
+        // Payments' refused page rolls back only its own member; Ordering's page stands.
+        "d-stall=page refused",
+        "d-incumbent=1",
+        // The blocked Ordering orders stop Payments before it reads pay_4.
+        "e=applied 11:3:3",
+        'e-blocked=[["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_bad"],' +
+          '["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_o"],' +
+          '["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_x"],' +
+          '["support-affected-line-amount-projection:payments:v1","payments.payment-pay_5"]]',
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

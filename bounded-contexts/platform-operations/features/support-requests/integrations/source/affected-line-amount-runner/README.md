@@ -18,11 +18,16 @@ refused unless PostgreSQL infers the placeholder types the incumbent binds.
 
 ## Differences from the incumbent
 
-- There is no native recovery. The incumbent's replay-only reset stays the
-  reset path.
+- There is no native recovery and no group blocked-stream retry. The
+  incumbent's replay-only reset and retry stay the paths for both, on handback.
+- The incumbent checks every member's recovery marker before any member runs.
+  Native checks each member's own marker when that member starts, so a lost
+  Payments marker refuses the pass after Ordering has committed its page. The
+  replay-only reset at handback makes this harmless.
 - A payload value node-postgres would bind as JSON text or an array literal
-  (an object or array where a string is read), or line items given as a
-  string, stalls the group without writing; the incumbent applies it on
+  (an object or array where a string is read), or line items or order ids
+  given as a string (which the incumbent iterates character by character),
+  stalls the group without writing; the incumbent applies it on
   handback. Reads that throw in the incumbent (line items or order ids that
   are not iterable, a currency code that is not a string, a property of null)
   poison the stream on both sides.
@@ -38,9 +43,12 @@ database parity. The opt-in
 [`affected-line-amount-native-runner-parity.db.test.ts`](../affected-line-amount-native-runner-parity.db.test.ts)
 runs the native group pass against the incumbent's group runner and compares
 rows, both checkpoints, the ledger and quarantine across pricing, removal and
-rounding, handback in both directions, a refused amount that quarantines the
-Ordering stream and halts the later Payments order on both sides, and loosely
-typed payloads.
+rounding, handback in both directions, numbers bound as their JavaScript text,
+a non-string currency that poisons the Payments stream, and refused, overflowing
+and missing line amounts that quarantine Ordering streams and halt the later
+Payments order on both sides. Ordering and Payments facts come from separate
+source schemas and roles whose positions do not overlap, so each checkpoint
+shows which source its member read.
 
 Use only a fresh disposable PG18 cluster. Set `SUPPORT_AFFECTED_RUNNER_URL`
 to a literal 127.0.0.1 nondefault port, with database and disposable superuser
@@ -55,4 +63,5 @@ cutover.
 ## Before cutover
 
 - Census stored line-amount and payment facts for object or array values
-  where the incumbent reads strings; each one would stall the native group.
+  where the incumbent reads strings, and for lineItems or orderIds stored
+  as a string; each one would stall the native group.

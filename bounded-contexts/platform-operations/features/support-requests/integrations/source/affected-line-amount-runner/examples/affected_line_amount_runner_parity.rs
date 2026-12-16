@@ -35,9 +35,9 @@ async fn probe(data: Value) -> Option<String> {
         return None;
     }
     let comment = format!("affected-runner-parity:{marker}");
-    let source = |key| endpoint(&data, key, "affected_events", "affected_source_reader", &comment);
-    let ordering = source("ordering")?;
-    let payments = source("payments")?;
+    // Each member reads its own source schema through its own role.
+    let ordering = endpoint(&data, "ordering", "affected_events", "affected_source_reader", &comment)?;
+    let payments = endpoint(&data, "payments", "affected_payments_events", "affected_payments_reader", &comment)?;
     let target = endpoint(&data, "target", "affected_native", "affected_target_writer", &comment)?;
     let control = endpoint(&data, "control", "affected_control", "affected_lease_writer", &comment)?;
     Some(
