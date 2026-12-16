@@ -48,7 +48,11 @@ type Failure = ExtensionRequestFailure;
 // Which path closed a failed child. Logged with the code so operators can tell a
 // server-side recheck refusal from a failure the extension reported.
 type FailureOrigin = "recheck-refused" | "extension-reported" | "sealed-parts-abandoned" | "deadline-expired";
-type FailureDetail = Readonly<{ origin: FailureOrigin; endpointCode: string | null }>;
+type FailureDetail = Readonly<{
+  origin: FailureOrigin;
+  endpointCode: string | null;
+  responseShape?: Extract<SealedAnswerReceipt, { kind: "failure" }>["responseShape"];
+}>;
 const jobs = "catalog_source_observation_integration_durable_jobs";
 const events = "catalog_source_observation_integration_job_events";
 const signals = "catalog_source_observation_durable_job_events";
@@ -374,7 +378,13 @@ export function createSetNameRequestRuntime(deps: {
       receipt.kind === "complete" ? "completed" : "failed",
       receipt.kind === "failure" ? receipt.code : null,
       receipt.kind === "complete" ? receipt.productCount : 0,
-      receipt.kind === "failure" ? { origin: "extension-reported", endpointCode: receipt.endpointCode } : null,
+      receipt.kind === "failure"
+        ? {
+            origin: "extension-reported",
+            endpointCode: receipt.endpointCode,
+            ...(receipt.responseShape ? { responseShape: receipt.responseShape } : {}),
+          }
+        : null,
     );
     return receipt;
   }
@@ -528,13 +538,13 @@ export function createSetNameRequestRuntime(deps: {
   };
 }
 
-// One structured line per failed extension child: identifiers and closed-set codes
-// only, never provider text, grant ids or seller data. Best effort: written after the
+// One structured line per failed extension child: identifiers, closed-set codes and the
+// value-free response shape only, never provider text, grant ids or seller data. Best effort: written after the
 // closing transaction commits, so a rolled-back close logs nothing.
 function logFailure(
   job: SourceObservationIntegrationDurableJobRecord,
   failureCode: string | null,
-  { origin, endpointCode }: FailureDetail,
+  { origin, endpointCode, responseShape }: FailureDetail,
 ) {
   console.warn(
     JSON.stringify({
@@ -545,6 +555,7 @@ function logFailure(
       failureCode,
       reason: origin,
       endpointCode,
+      ...(responseShape ? { responseShape } : {}),
     }),
   );
 }

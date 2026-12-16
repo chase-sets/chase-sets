@@ -113,6 +113,7 @@ import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
 import { ebayConnectionRetentionSweeps } from "./features/ebay-connection/read-model/retention-policy";
+import { buildSellerMarketEvidenceErasureReactions } from "./features/connector-feed/integrations/seller-market-evidence-erasure";
 import {
   ebayCredentialRefreshSchemaSql,
   ebayCredentialRefreshSchemaMigrations,
@@ -259,6 +260,7 @@ import { createConnectorInboundReader } from "./features/connector-feed/read-mod
 import {
   connectorInboundRetentionExemptions,
   connectorInboundRetentionSweeps,
+  sellerMarketEvidenceRetentionSweeps,
 } from "./features/connector-feed/read-model/retention-policy";
 
 import { createFulfillmentObservationRuntime } from "./features/order-fulfillment-observations/api/runtime";
@@ -326,6 +328,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
   ],
   retentionSweeps: [
     ...connectorInboundRetentionSweeps,
+    ...sellerMarketEvidenceRetentionSweeps,
     ...fulfillmentObservationRetentionSweeps,
     ...ebayConnectionRetentionSweeps,
   ],
@@ -578,6 +581,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
           resolvePolicy: () => policies.resolvePolicy(connectorTransportPolicy),
           ...(ports.channelSkuReads ? { skuReads: ports.channelSkuReads } : {}),
+          eventStore,
         }),
       },
       db: pool,
@@ -637,6 +641,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       handlers: {
         "inventory.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
+        "identity.channel-seller-market-evidence-erasure": () => buildSellerMarketEvidenceErasureReactions(services.db),
         "channels.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
         "marketplace.channel-listing-desired-state-reaction": () =>

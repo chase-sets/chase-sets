@@ -452,6 +452,10 @@ export function createPlatformApiHost(
       const services = runtime?.services.channels;
       return isChannelsServices(services) ? services.connections : undefined;
     },
+    getSellerMarketEvidenceSubjects: () => {
+      const services = runtime?.services.channels;
+      return isChannelsServices(services) ? services.connectorFeed.resolveSellerMarketEvidenceSubject : undefined;
+    },
   });
 
   runtime = createApiHost(apiContextRegistry, "platform-api", {
@@ -586,6 +590,9 @@ export function createPlatformApiHost(
         ? {
             commercialTermsResolver: pricingHostPorts.commercialTermsResolver,
             channelConnectionIdentityReader: pricingHostPorts.channelConnectionIdentityReader,
+            ...(pricingHostPorts.sellerMarketEvidenceSubjects
+              ? { sellerMarketEvidenceSubjects: pricingHostPorts.sellerMarketEvidenceSubjects }
+              : {}),
           }
         : {}),
     },

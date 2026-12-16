@@ -1,5 +1,5 @@
 import { signInReleaseBefore, type SellerSignInObservation } from "../domain/seller-sign-in-observation";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
@@ -20,6 +20,12 @@ import type { ConnectorFeedServices } from "./runtime";
 import { admitReadyToShipCanaryMember } from "../../outbound-sync/api/ready-to-ship-canary";
 import { canaryPageClaim, isCanarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { assertTcgplayerOrderRecord } from "../../tcgplayer-orders/domain/contracts";
+import {
+  assertSellerMarketEvidenceSubmission,
+  isSellerMarketEvidenceSubmission,
+  sellerMarketEvidenceEventContext,
+} from "../domain/seller-market-evidence";
+import { admitSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
 import { assertClosedRecord } from "../../connections/domain/validation";
@@ -47,6 +53,8 @@ export function createConnectorTransport(
     resolvePolicy: () => Promise<ResolvedPolicy<ConnectorPolicy>>;
     /** Inventory's channel SKU links; absent, the connector is never asked to read SKUs. */
     skuReads?: ChannelSkuReadPort;
+    /** Publishes admitted seller market evidence. Without it that admission is unavailable. */
+    eventStore?: PostgresEventStore;
     now?: () => Date;
   }>,
 ) {
@@ -418,6 +426,48 @@ export function createConnectorTransport(
     },
     async ingest(input: RequestAuthority, value: unknown, identify: Identify) {
       const resolved = await policy();
+      if (isSellerMarketEvidenceSubmission(value)) {
+        assertSellerMarketEvidenceSubmission(value, resolved.maxIngestBytes);
+        const eventStore = deps.eventStore;
+        if (!eventStore) throw new ConnectorPairingError("unavailable");
+        const admission = await deps.authority.withAuthority(
+          { ...input, operation: "ingest" },
+          async (authority, db) => {
+            if (
+              !authority.pairingId ||
+              !authority.grant ||
+              !authority.claimReportAllowed ||
+              authority.connectionState !== "active"
+            )
+              throw new ConnectorPairingError("authorization-refused");
+            const grant = authority.grant;
+            return admitSellerMarketEvidence(
+              db,
+              {
+                connectionId: input.connectionId,
+                accountId: authority.accountId,
+                pairingId: authority.pairingId,
+                grantId: grant.grantId,
+              },
+              value,
+              now(),
+              async (payload) => {
+                await eventStore.appendToStreamInTransaction(db, {
+                  streamId: `channels.seller-market-evidence-${payload.requestId}`,
+                  expectedVersion: "no_stream",
+                  wakeSourceContextName: "channels",
+                  context: sellerMarketEvidenceEventContext,
+                  events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
+                });
+              },
+            );
+          },
+          identify,
+        );
+        // The mismatch commits first, so the seller's status shows why sync stopped.
+        if (admission === "seller-mismatch") throw new ConnectorPairingError("authorization-refused");
+        return;
+      }
       if (value && typeof value === "object" && "inboundKind" in value && value.inboundKind === "order-history/v1") {
         assertClosedRecord(value, ["inboundKind", "lease", "result"], "history admission");
         const { lease, result }: Record<string, unknown> = value;
