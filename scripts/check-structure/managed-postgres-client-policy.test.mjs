@@ -904,6 +904,52 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, standingWriterDir + "/" + path);
   });
 
+  const alertPageWriterDir = "bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner";
+  function alertPageWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/alert_page_runner_parity.rs",
+      "src/lib.rs",
+      "src/plan.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(alertPageWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete product-alert page writer but not a sibling consumer of its session", () => {
+    const files = alertPageWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, alertPageWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/plan.rs", "examples/alert_page_runner_parity.rs"])
+      expect(member(report, alertPageWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = alertPageWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_product_alert_page_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/plan.rs", "WHERE alert_id = $3", "WHERE alert_id <> $3"],
+    ["src/lib.rs", "version: 1,", "version: 2,"],
+    ["src/postgres.rs", "(Bind::Json(s), &Type::JSONB)", "(Bind::Json(s), _)"],
+  ])("refuses the unchanged product-alert page writer manifest after changing %s: %s", (target, before, after) => {
+    const files = alertPageWriterFiles();
+    const path = posix.join(alertPageWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/alert_page_runner_parity.rs"])
+      expectUnrecognizedRust(bad, alertPageWriterDir + "/" + path);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
