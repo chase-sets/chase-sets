@@ -567,6 +567,27 @@
       "eventTypes": ["channels.tcgplayer-sync-run.composed", "channels.tcgplayer-sync-run.transitioned"],
       "streamPrefixes": ["channels.tcgplayer-sync-run-"],
       "order": 50
+    },
+    {
+      "subscriptionName": "channels.channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "projectionName": "channel-seller-market-evidence-erasure",
+      "sourceContextName": "identity",
+      "targetContextName": "channels",
+      "subscriptionVersion": 1,
+      "checkpointKey": "channel-seller-market-evidence-erasure:identity:v1",
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "order": 66
     }
   ],
   "subscriptions": [
@@ -940,6 +961,21 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "channels.channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "sourceContextName": "identity",
+      "projectionName": "channel-seller-market-evidence-erasure",
+      "reactionName": "channel-seller-market-evidence-erasure",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 66
     }
   ]
 }
