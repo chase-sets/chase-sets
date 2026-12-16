@@ -432,7 +432,9 @@ async function deliveredCart(page, js, theme) {
         .locator('[data-shell-header-box="painted"] a')
         .first()
         .evaluate((a) => a.focus({ preventScroll: true }));
+      if (js) await expect(page.locator("body")).toHaveAttribute("data-search-row-state", "expanded");
       const painted = page.locator('[data-shell-header-box="painted"]');
+      await expect(painted.getByRole("combobox")).toBeInViewport({ ratio: 1 });
       const expanded = await painted.evaluate((el) => {
         const token = getComputedStyle(el).getPropertyValue("--shell-header-height").trim();
         const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
