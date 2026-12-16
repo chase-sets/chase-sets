@@ -218,13 +218,22 @@ async function seller(width, theme, js) {
       return [...select.options].filter((o) => ctx.measureText(o.text).width > room).map((o) => o.text);
     });
     assert.deepEqual(clippedOptions, [], "status options should fit without clipping");
-    const short = await page.locator("main :is(input, select, button, summary, a):visible").evaluateAll((controls) =>
-      controls
-        .map((el) => (el.type === "checkbox" ? (el.closest("label") ?? el) : el))
-        .filter((el) => el.getBoundingClientRect().height < 40)
-        .map((el) => el.textContent.trim() || el.name || el.tagName),
-    );
-    assert.deepEqual(short, [], "small phone controls");
+    // Query and measure in one browser task: a live patch detaches the previous list.
+    const targets = await page.evaluate(() => {
+      const controls = [...document.querySelectorAll("main :is(input, select, button, summary, a)")].filter((el) =>
+        el.checkVisibility({ visibilityProperty: true }),
+      );
+      return {
+        picks: controls.filter((el) => el.name === "listingIds").length,
+        health: controls.filter((el) => el.matches('[aria-labelledby="health-title"] a')).length,
+        short: controls.flatMap((el) => {
+          const target = el.type === "checkbox" ? (el.closest("label") ?? el) : el;
+          const { width, height } = target.getBoundingClientRect();
+          return height < 40 ? [{ label: el.textContent.trim() || el.name || el.tagName, width, height }] : [];
+        }),
+      };
+    });
+    assert.deepEqual(targets, { picks: 2, health: 4, short: [] }, "phone controls on the current listings page");
   }
   const settings = page.locator("details:has(> summary #time-away-title)");
   await settings.locator("summary").click();
