@@ -31,6 +31,7 @@ import {
   tcgdexSetObservation,
 } from "./seeding/runtime-test-harness";
 import {
+  PromotionReferenceProviderAttributeAmbiguityError,
   resolvePromotionReferenceHierarchy,
   resolvePromotionReferenceHierarchyReadOnly,
 } from "./source-observation-promotion-reference-hierarchy";
@@ -979,6 +980,55 @@ describe("LorcanaJSON and Lorcast sets resolve to the seeded Lorcana sets (#1266
     expect(await h.provision(observation(sets[0]))).toBe(provisionedId);
     expect(await h.types(provisionedId)).toEqual(provisionedHistory);
     expect(await h.seededHistories()).toEqual(seededHistories);
+  });
+
+  it("refuses a provider code two active sets carry instead of taking the first by ID", async () => {
+    const h = seededExpansionHarness(lorcanaReferenceRecordSeeds, lorcanajsonLorcanaCardReferenceProviderProfile);
+    await h.seedExpansions();
+    // Control: one active set carries code 1, so the seeded The First Chapter resolves.
+    expect(await h.provision(observation(sets[0]))).toBe(sets[0].seeded);
+
+    const unrelatedId = "ref_aaa_promo" as ReferenceRecordId;
+    await h.recordCommand(unrelatedId, {
+      type: "CreateReferenceRecord",
+      referenceRecordId: unrelatedId,
+      typeKey: "set",
+      key: "unrelated-promo",
+      name: h.text("Unrelated promo"),
+      description: h.text("Unrelated promo set."),
+      attributes: { "lorcanajson-set-code": "1", "lorcanajson-set-name": "Unrelated promo" },
+    });
+    await h.recordCommand(unrelatedId, { type: "PublishReferenceRecord" });
+    const histories = await Promise.all([unrelatedId, sets[0].seeded].map((id) => h.types(id)));
+
+    for (const resolve of [h.preview, h.provision]) {
+      const refusal = await resolve(observation(sets[0])).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(PromotionReferenceProviderAttributeAmbiguityError);
+      expect(refusal).toMatchObject({
+        code: "promotion-reference-provider-attribute-ambiguous",
+        attributeKey: "lorcanajson-set-code",
+        attributeValue: "1",
+      });
+      expect([...(refusal as PromotionReferenceProviderAttributeAmbiguityError).referenceRecordIds].sort()).toEqual(
+        [unrelatedId, sets[0].seeded].sort(),
+      );
+    }
+    expect(await Promise.all([unrelatedId, sets[0].seeded].map((id) => h.types(id)))).toEqual(histories);
+    expect(await h.types("ref_lorcanajson_lorcana_set_1" as ReferenceRecordId)).toEqual([]);
+
+    // A direct key match still takes precedence over the ambiguous code.
+    const keyedId = "ref_lorcanajson_lorcana_set_1" as ReferenceRecordId;
+    await h.recordCommand(keyedId, {
+      type: "CreateReferenceRecord",
+      referenceRecordId: keyedId,
+      typeKey: "set",
+      key: "1",
+      name: h.text("The First Chapter"),
+      description: h.text("The First Chapter Disney Lorcana set."),
+      attributes: { "lorcanajson-set-code": "1", "lorcanajson-set-name": "The First Chapter" },
+    });
+    await h.recordCommand(keyedId, { type: "PublishReferenceRecord" });
+    expect(await h.provision(observation(sets[0]))).toBe(keyedId);
   });
 });
 /**

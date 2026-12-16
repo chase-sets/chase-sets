@@ -638,15 +638,52 @@ async function findReferenceRecordByProviderAttribute(
 
   // Every language edition of a provider product shares its provider id, so
   // only the record holding the requested language edition is a candidate.
-  const referenceRecordId = existing.rows.find((row) =>
-    holdsLanguageEdition(row.attributes ?? {}, def.languageEdition),
-  )?.reference_record_id;
+  const eligible = existing.rows.filter((row) => holdsLanguageEdition(row.attributes ?? {}, def.languageEdition));
+  // Two records claiming one provider code cannot be told apart by it; a direct key match already won.
+  if (eligible.length > 1) {
+    throw new PromotionReferenceProviderAttributeAmbiguityError(
+      def.typeKey,
+      attributeKey,
+      attributeValue,
+      eligible.map((row) => row.reference_record_id as ReferenceRecordId),
+    );
+  }
+  const referenceRecordId = eligible[0]?.reference_record_id;
   return referenceRecordId
     ? {
         referenceRecordId: referenceRecordId as ReferenceRecordId,
         selector: { kind: "provider-attribute", attributeKey, attributeValue },
       }
     : null;
+}
+
+/**
+ * A provider code that more than one eligible Reference Record of the same type carries. Provisioning
+ * refuses it instead of picking one by ID order; a reviewer resolves which record owns the code.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12666
+ */
+export class PromotionReferenceProviderAttributeAmbiguityError extends Error {
+  public readonly code = "promotion-reference-provider-attribute-ambiguous";
+  public readonly typeKey: string;
+  public readonly attributeKey: string;
+  public readonly attributeValue: string;
+  public readonly referenceRecordIds: readonly ReferenceRecordId[];
+
+  public constructor(
+    typeKey: string,
+    attributeKey: string,
+    attributeValue: string,
+    referenceRecordIds: readonly ReferenceRecordId[],
+  ) {
+    super(
+      `promotion-reference-provider-attribute-ambiguous:${typeKey}:${attributeKey}=${attributeValue}:${referenceRecordIds.join(",")}`,
+    );
+    this.name = "PromotionReferenceProviderAttributeAmbiguityError";
+    this.typeKey = typeKey;
+    this.attributeKey = attributeKey;
+    this.attributeValue = attributeValue;
+    this.referenceRecordIds = referenceRecordIds;
+  }
 }
 
 /**
