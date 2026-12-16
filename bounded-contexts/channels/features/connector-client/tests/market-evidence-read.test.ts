@@ -14,6 +14,9 @@ import { createConnectorOperationCoordinator } from "../domain/operation-coordin
 import { createProviderBudget } from "../domain/provider-budget";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
 
+// The exact hosts the market read targets, so a look-alike host never counts as a provider read.
+const marketReadHosts = new Set(["sp-api.tcgplayer.com", "mpapi.tcgplayer.com", "mp-search-api.tcgplayer.com"]);
+
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 const connectionId = "conn_market_reader";
 const issuedAt = "2026-12-15T12:00:00.000Z";
@@ -467,7 +470,7 @@ describe("paired market evidence reads", () => {
       marketEvidenceAccess: async () => options.access?.() ?? "granted",
       wait: async (ms) => f.setNow(f.now() + (waits++ === 0 ? (options.firstWaitMs ?? ms) : ms)),
       request: async (input) => {
-        if (new URL(input.url).hostname.endsWith("tcgplayer.com")) {
+        if (marketReadHosts.has(new URL(input.url).hostname)) {
           reads.push(input);
           sentAt.push(f.now());
           return provider(input);
