@@ -64,7 +64,13 @@ describeDb("Discovery listing photo invalidation on Postgres", () => {
 
   const store = () => ({ ...discoveryRealtimeManifest, db: pool });
 
-  function listingEvent(type: string, listingId: string, globalPosition: string, data: unknown, recordedAt: string) {
+  function listingEvent(
+    type: string,
+    listingId: string,
+    globalPosition: string,
+    data: Record<string, unknown>,
+    recordedAt: string,
+  ) {
     return buildTransportEvent(type, data, {
       id: `evt_${type}_${listingId}_${globalPosition}`,
       streamId: `marketplace.listing-${listingId}`,
