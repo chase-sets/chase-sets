@@ -130,6 +130,11 @@ describe("connector-transport-origin-allowlist", () => {
     await expect(request(read(), { beforeSend })).rejects.toThrow("connector-transport-request-expired");
     expect(beforeSend).toHaveBeenCalledOnce();
     expect(network).not.toHaveBeenCalled();
+    // An asynchronous refusal is awaited, not taken for a truthy promise.
+    await expect(request(read(), { beforeSend: async () => false })).rejects.toThrow(
+      "connector-transport-request-expired",
+    );
+    expect(network).not.toHaveBeenCalled();
     await request(read(), { beforeSend: () => true });
     expect(network).toHaveBeenCalledOnce();
   });
