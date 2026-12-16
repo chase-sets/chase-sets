@@ -182,7 +182,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     await target.query(realtimeOutboxSchemaSql);
   }
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
-  await source.query("GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO market_source_reader");
+  await source.query(
+    "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO market_source_reader",
+  );
   await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ${written.join(",")} TO market_target_writer;
         GRANT SELECT ON discovery_item_detail_pages,discovery_buyer_offer_standing TO market_target_writer;
         GRANT SELECT,UPDATE ON discovery_search_items TO market_target_writer;
@@ -494,7 +496,9 @@ it.skipIf(!config)(
         productId: "prd_1",
         itemTitle: "Charizard",
         itemSubtitle: "4/102",
-        selectedOptions: [{ dimensionId: "condition", optionId: "near-mint", optionCode: "NM", optionLabel: "Near Mint" }],
+        selectedOptions: [
+          { dimensionId: "condition", optionId: "near-mint", optionCode: "NM", optionLabel: "Near Mint" },
+        ],
         productSummary: "Near Mint \u00e9",
         storageLocationName: "Shelf",
         shipFromCode: "78701",
@@ -531,20 +535,35 @@ it.skipIf(!config)(
           accountId: "acc_s",
           displayName: "Caf\u00e9 Seller",
         });
-        await append("identity.account-acc_b", "identity.account.created", { accountId: "acc_b", displayName: "Buyer" });
-        await append("identity.account-acc_s", "identity.account.profile-updated", { displayName: "Caf\u00e9 Seller Two" });
-        await append("identity.account-acc_s", "identity.account.badge-assigned", { badgeKey: "founder", founderNumber: 7 });
+        await append("identity.account-acc_b", "identity.account.created", {
+          accountId: "acc_b",
+          displayName: "Buyer",
+        });
+        await append("identity.account-acc_s", "identity.account.profile-updated", {
+          displayName: "Caf\u00e9 Seller Two",
+        });
+        await append("identity.account-acc_s", "identity.account.badge-assigned", {
+          badgeKey: "founder",
+          founderNumber: 7,
+        });
         await append("catalog.product-measures-cat_a", "catalog.catalog-item.product-measures-resolved", {
           catalogItemId: "cat_a",
           products: [measure("cat_a", "prd_1"), measure("cat_a", "prd_2", { unitWeightOunces: 1e21 })],
         });
-        const parts = [[measure("cat_b", "prd_b2")], [measure("cat_b", "prd_b1", { physicalFlags: ["slab", "metal"] })]];
+        const parts = [
+          [measure("cat_b", "prd_b2")],
+          [measure("cat_b", "prd_b1", { physicalFlags: ["slab", "metal"] })],
+        ];
         for (const [partIndex, products] of parts.entries())
-          await append("catalog.product-measures-cat_b", "catalog.catalog-item.product-measures-publication-part-recorded", {
-            catalogItemId: "cat_b",
-            partIndex,
-            products,
-          });
+          await append(
+            "catalog.product-measures-cat_b",
+            "catalog.catalog-item.product-measures-publication-part-recorded",
+            {
+              catalogItemId: "cat_b",
+              partIndex,
+              products,
+            },
+          );
         await append("catalog.product-measures-cat_b", "catalog.catalog-item.product-measures-publication-completed", {
           catalogItemId: "cat_b",
           partCount: 2,
@@ -577,7 +596,11 @@ it.skipIf(!config)(
           storageLocationId: "loc_1",
           totalQuantity: 1,
         });
-        await append("inventory.hold-hold_1", "inventory.hold.placed", { holdId: "hold_1", itemId: "inv_1", quantity: 2 });
+        await append("inventory.hold-hold_1", "inventory.hold.placed", {
+          holdId: "hold_1",
+          itemId: "inv_1",
+          quantity: 2,
+        });
         await append("inventory.item-inv_1", "inventory.item.adjusted", { itemId: "inv_1", quantityDelta: -1 });
         await append("checkout.sell-list-acc_s", "checkout.sell-list.line-added", {
           sellerAccountId: "acc_s",
@@ -588,7 +611,10 @@ it.skipIf(!config)(
           productId: "prd_1",
           quantity: 2,
         });
-        await append("checkout.sell-list-acc_s", "checkout.sell-list.line-quantity-set", { lineId: "line_1", quantity: 3 });
+        await append("checkout.sell-list-acc_s", "checkout.sell-list.line-quantity-set", {
+          lineId: "line_1",
+          quantity: 3,
+        });
         await append("marketplace.listing-lst_1", "marketplace.listing.created", listingCreated("lst_1"));
         await append(
           "marketplace.listing-lst_2",
@@ -695,7 +721,10 @@ it.skipIf(!config)(
         // keys out of jsonb order.
         const t = (minute: number) => `2026-03-04T00:${String(minute).padStart(2, "0")}:00.000Z`;
         await append("identity.account-acc_s", "identity.account.badge-removed", { badgeKey: "founder" });
-        await append("identity.account-acc_x", "identity.account.created", { accountId: "acc_x", displayName: "Closer" });
+        await append("identity.account-acc_x", "identity.account.created", {
+          accountId: "acc_x",
+          displayName: "Closer",
+        });
         await append("identity.account-acc_x", "identity.account.closed", {});
         await append("inventory.storage-location-loc_1", "inventory.storage-location.updated", {
           storageLocationId: "loc_1",
@@ -713,10 +742,18 @@ it.skipIf(!config)(
         await append("inventory.storage-location-loc_2", "inventory.storage-location.archived", {
           storageLocationId: "loc_2",
         });
-        await append("inventory.hold-hold_2", "inventory.hold.placed", { holdId: "hold_2", itemId: "inv_1", quantity: 1 });
+        await append("inventory.hold-hold_2", "inventory.hold.placed", {
+          holdId: "hold_2",
+          itemId: "inv_1",
+          quantity: 1,
+        });
         await append("inventory.hold-hold_2", "inventory.hold.extended", { holdId: "hold_2" });
         await append("inventory.hold-hold_2", "inventory.hold.converted", { holdId: "hold_2" });
-        await append("inventory.hold-hold_3", "inventory.hold.placed", { holdId: "hold_3", itemId: "inv_1", quantity: 1 });
+        await append("inventory.hold-hold_3", "inventory.hold.placed", {
+          holdId: "hold_3",
+          itemId: "inv_1",
+          quantity: 1,
+        });
         await append("inventory.hold-hold_3", "inventory.hold.expired", { holdId: "hold_3", expiredAt: t(1) });
         await append("checkout.sell-list-acc_s", "checkout.sell-list.line-added", {
           sellerAccountId: "acc_s",
@@ -799,7 +836,10 @@ it.skipIf(!config)(
           feedback: "Good",
           updatedAt: t(3),
         });
-        await append("marketplace.review-rev_1", "marketplace.review.revealed", { reviewId: "rev_1", revealedAt: t(4) });
+        await append("marketplace.review-rev_1", "marketplace.review.revealed", {
+          reviewId: "rev_1",
+          revealedAt: t(4),
+        });
         await append("marketplace.review-rev_1", "marketplace.review.reply-submitted", {
           reviewId: "rev_1",
           replyId: "rep_1",
@@ -831,7 +871,10 @@ it.skipIf(!config)(
             heldDirections: holds[index]!,
             lifecycleAt: t(10 + index),
           });
-        await append("marketplace.review-rev_2", "marketplace.review.withdrawn", { reviewId: "rev_2", withdrawnAt: t(20) });
+        await append("marketplace.review-rev_2", "marketplace.review.withdrawn", {
+          reviewId: "rev_2",
+          withdrawnAt: t(20),
+        });
         await compare("b2");
         const market = await rows(native);
         const active = market.discovery_market_listings.filter(
@@ -857,7 +900,10 @@ it.skipIf(!config)(
         };
         for (const row of await outbox(native)) collect(row.payload);
         for (const entity of ["discovery.marketListing", "discovery.publicListingDetail"])
-          expect(ops.some((o) => o.op === "upsert" && o.entity === entity && o.id === "lst_1"), entity).toBe(true);
+          expect(
+            ops.some((o) => o.op === "upsert" && o.entity === entity && o.id === "lst_1"),
+            entity,
+          ).toBe(true);
         const signal = market.discovery_search_items.find(
           (r) => (r as { catalog_item_id: string }).catalog_item_id === "cat_a",
         ) as { visible_quantity: unknown };
@@ -877,11 +923,15 @@ it.skipIf(!config)(
 
         // A publication whose digest does not match quarantines its Catalog
         // stream on both; the blocked order stops the later orders.
-        await append("catalog.product-measures-cat_c", "catalog.catalog-item.product-measures-publication-part-recorded", {
-          catalogItemId: "cat_c",
-          partIndex: 0,
-          products: [measure("cat_c", "prd_c1")],
-        });
+        await append(
+          "catalog.product-measures-cat_c",
+          "catalog.catalog-item.product-measures-publication-part-recorded",
+          {
+            catalogItemId: "cat_c",
+            partIndex: 0,
+            products: [measure("cat_c", "prd_c1")],
+          },
+        );
         await append("catalog.product-measures-cat_c", "catalog.catalog-item.product-measures-publication-completed", {
           catalogItemId: "cat_c",
           partCount: 1,
@@ -890,13 +940,19 @@ it.skipIf(!config)(
         });
         await append("marketplace.listing-lst_1", "marketplace.listing.price-updated", { priceAmount: "48.00" });
         await compare("d");
-        note("d-blocked", JSON.stringify((await quarantine(native)).blocked.map((b) => [b.projection_key, b.stream_id])));
+        note(
+          "d-blocked",
+          JSON.stringify((await quarantine(native)).blocked.map((b) => [b.projection_key, b.stream_id])),
+        );
         console.info("d: an invalid publication quarantines Catalog on both and halts the later orders");
 
         // A display name the incumbent coerces into the slug: the port stalls
         // without writing, the incumbent applies it on handback and the native
         // pass resumes after it.
-        const at = await append("identity.account-acc_n", "identity.account.created", { accountId: "acc_n", displayName: 42 });
+        const at = await append("identity.account-acc_n", "identity.account.created", {
+          accountId: "acc_n",
+          displayName: 42,
+        });
         note("e-native", await probe());
         expect((await checkpoints(native)).find((c) => c.checkpoint_key === keys[0])?.pos).toBe(String(at - 1));
         note("e-incumbent", String((await ts(native, control, "market-incumbent")).processed));
