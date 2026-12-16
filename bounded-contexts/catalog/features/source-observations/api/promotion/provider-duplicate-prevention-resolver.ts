@@ -56,6 +56,18 @@ export type CatalogProviderDuplicatePreventionEvidenceSummary = Readonly<{
   candidateCatalogItemIds: readonly CatalogItemId[];
 }>;
 
+/**
+ * The hierarchy Reference Record a promotion already resolved for its reference field. Provider
+ * hierarchies key records by provider id (TCGdex expansion sv1a) while a rule's name key cannot
+ * represent every name (Japanese トリプレットビート normalizes to an empty key), so the resolved
+ * record is the authority whenever it is the rule's reference type.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12662
+ */
+export type CatalogProviderDuplicatePreventionResolvedReference = Readonly<{
+  typeKey: string;
+  referenceRecordId: ReferenceRecordId;
+}>;
+
 export async function resolveCatalogProviderDuplicatePrevention(input: {
   db: CatalogProviderDuplicatePreventionDb;
   profile: CatalogProviderIntegrationProfile;
@@ -63,6 +75,7 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
   externalKey: string;
   normalized: SourceObservationNormalized;
   catalog: CatalogProviderPromotionResolvedCatalogMapping;
+  resolvedReference?: CatalogProviderDuplicatePreventionResolvedReference;
 }): Promise<CatalogProviderDuplicatePreventionResult> {
   const normalizedInput = {
     ...input,
@@ -136,6 +149,7 @@ async function evaluateDuplicatePreventionRule(
     externalKey: string;
     normalized: SourceObservationNormalized;
     catalog: CatalogProviderPromotionResolvedCatalogMapping;
+    resolvedReference?: CatalogProviderDuplicatePreventionResolvedReference | undefined;
   },
   rule: CatalogProviderDuplicatePreventionIdentityRule,
 ): Promise<DuplicatePreventionRuleEvaluation | null> {
@@ -178,16 +192,7 @@ async function evaluateDuplicatePreventionRule(
       return null;
     }
 
-    const expansionName = stringAtPath(input.normalized, rule.referenceRecord.keyPath);
-    if (!expansionName) {
-      return null;
-    }
-
-    const expansionReferenceId = await findReferenceRecordByTypeAndKey(
-      input.db,
-      rule.referenceRecord.typeKey,
-      normalizeReferenceKey(expansionName),
-    );
+    const expansionReferenceId = await ruleReferenceRecordId(input, rule.referenceRecord);
     if (!expansionReferenceId) {
       return null;
     }
@@ -206,16 +211,7 @@ async function evaluateDuplicatePreventionRule(
       return null;
     }
 
-    const setName = stringAtPath(input.normalized, rule.referenceRecord.keyPath);
-    if (!setName) {
-      return null;
-    }
-
-    const setReferenceId = await findReferenceRecordByTypeAndKey(
-      input.db,
-      rule.referenceRecord.typeKey,
-      normalizeReferenceKey(setName),
-    );
+    const setReferenceId = await ruleReferenceRecordId(input, rule.referenceRecord);
     if (!setReferenceId) {
       return null;
     }
@@ -234,16 +230,7 @@ async function evaluateDuplicatePreventionRule(
       return null;
     }
 
-    const setName = stringAtPath(input.normalized, rule.referenceRecord.keyPath);
-    if (!setName) {
-      return null;
-    }
-
-    const setReferenceId = await findReferenceRecordByTypeAndKey(
-      input.db,
-      rule.referenceRecord.typeKey,
-      normalizeReferenceKey(setName),
-    );
+    const setReferenceId = await ruleReferenceRecordId(input, rule.referenceRecord);
     if (!setReferenceId) {
       return null;
     }
@@ -550,6 +537,23 @@ async function findPartialDraftCatalogItemIdForPokemonCard(
   );
 
   return (result.rows[0]?.catalog_item_id as CatalogItemId | undefined) ?? null;
+}
+
+// The promotion's resolved hierarchy record when it is this rule's type, otherwise the name-keyed record.
+async function ruleReferenceRecordId(
+  input: Readonly<{
+    db: CatalogProviderDuplicatePreventionDb;
+    normalized: SourceObservationNormalized;
+    resolvedReference?: CatalogProviderDuplicatePreventionResolvedReference | undefined;
+  }>,
+  referenceRecord: Readonly<{ typeKey: string; keyPath: string }>,
+): Promise<ReferenceRecordId | null> {
+  if (input.resolvedReference?.typeKey === referenceRecord.typeKey) {
+    return input.resolvedReference.referenceRecordId;
+  }
+  const name = stringAtPath(input.normalized, referenceRecord.keyPath);
+  const key = name ? normalizeReferenceKey(name) : "";
+  return key ? findReferenceRecordByTypeAndKey(input.db, referenceRecord.typeKey, key) : null;
 }
 
 async function findReferenceRecordByTypeAndKey(
