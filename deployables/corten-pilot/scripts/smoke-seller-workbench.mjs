@@ -125,16 +125,22 @@ async function reviewListings(page, account, width, theme, js) {
   await expect(umbreon).toContainText("Prismatic Evolutions");
   await expect(umbreon).toContainText("161/131");
   await expect(umbreon).toContainText("Near Mint");
+  await expect(umbreon.getByText("Near Mint", { exact: true })).toHaveCSS("border-top-style", "solid");
   const choices = umbreon.getByRole("group", {
     name: "Umbreon ex, Pokemon, Prismatic Evolutions, 161/131, Near Mint",
     exact: true,
   });
   const printing = choices.getByRole("button", { name: "Reverse Holofoil" });
+  const target = await printing.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44, "The printing choice needs a full tap target");
   await printing.focus();
   await expect(printing).toBeFocused();
   await printing.click({ trial: true });
   await main.getByRole("link", { name: "Show listings we can't link yet (3)" }).click();
   await expect(main.getByText("Link this again")).toBeVisible();
+  const held = main.getByRole("region", { name: "Listings we can't link yet" });
+  await held.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+  await capture(page, "held", theme);
   assert.equal(writes.length, 0, "Inspecting exceptions must not link stock");
   if (width === 390) {
     const [response] = await Promise.all([

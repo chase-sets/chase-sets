@@ -47,7 +47,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
         .and_then(|page| page.next_cursor.clone())
         .map(|after| at(Place { held: Some(after), ..place.clone() }));
     html! {
-        <section id={SkuReviewId} class={(Page, Motion { effect: Effect::Controls })}>
+        <section id={SkuReviewId} class={Page}>
             <header class={Heading}>
                 <div class={Intro}>
                     <a class={Back} href={url::Inventory::default()}>
@@ -98,7 +98,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     <p>{t.sku_review_form_hint()}</p>
                     <p class={Waiting}>{t.sku_review_form_waiting(&t.number(review.form.awaiting).to_string())}</p>
                     if screen.can_manage {
-                        <div class={Actions}>
+                        <div class={(Actions, Motion { effect: Effect::Controls })}>
                             <FormAnswer screen={screen} assertion="all-raw" primary={true} label={t.sku_review_all_raw()} />
                             <FormAnswer
                                 screen={screen}
@@ -117,7 +117,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     <Items t={t} screen={screen} page={slabs} more={slabs_more.as_ref()} />
                     if screen.can_manage {
                         if screen.seen_every_slab() {
-                            <div class={Actions}>
+                            <div class={(Actions, Motion { effect: Effect::Controls })}>
                                 <FormAnswer
                                     screen={screen}
                                     assertion="raw-except-marked"
@@ -219,16 +219,16 @@ fn Items<'a>(t: Pilot, screen: &'a ReviewScreen, page: &'a ItemPage, more: Optio
 fn Entry<'a>(t: Pilot, screen: &'a ReviewScreen, item: &'a Item) -> impl Render {
     let f = ReviewInput::FIELDS;
     let listing = &item.listing;
-    let reference = [listing.product_line.as_str(), listing.set_name.as_str(), listing.number.as_str()];
+    let reference = [listing.product_line.trim(), listing.set_name.trim(), listing.number.trim()];
     html! {
         <div class={Name}>
             <h3>{&listing.product_name}</h3>
-            if !listing.condition.is_empty() {
-                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{&listing.condition}</span>
+            if !listing.condition.trim().is_empty() {
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{listing.condition.trim()}</span>
             }
-            if reference.iter().any(|part| !part.trim().is_empty()) {
+            if reference.iter().any(|part| !part.is_empty()) {
                 <p class={Reference}>
-                    for part in reference.iter().filter(|part| !part.trim().is_empty()) {
+                    for part in reference.iter().filter(|part| !part.is_empty()) {
                         <span>{*part}</span>
                     }
                 </p>
@@ -237,14 +237,14 @@ fn Entry<'a>(t: Pilot, screen: &'a ReviewScreen, item: &'a Item) -> impl Render 
         // Listings held on the one raw cards question sit under it; the question already says why.
         if item.reason != "confirm-raw-listings" { <p>{reason(t, &item.reason)}</p> }
         if screen.can_manage {
-            // A seller may have several printings or conditions of the same title in this queue.
-            let identity = std::iter::once(listing.product_name.as_str())
+            // Give repeated choices the same context as the visible listing, without guessing the printing.
+            let identity = std::iter::once(listing.product_name.trim())
                 .chain(reference)
-                .chain([listing.condition.as_str()])
-                .filter(|part| !part.trim().is_empty())
+                .chain([listing.condition.trim()])
+                .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join(", ");
-            <div class={Actions} role="group" aria-label={&identity}>
+            <div class={(Actions, Motion { effect: Effect::Controls })} role="group" aria-label={&identity}>
                 if let Action::ChooseOption { options, .. } = &item.action {
                     for option in options {
                         <form method="post" action={url::SkuReview::default()} data-patch>
