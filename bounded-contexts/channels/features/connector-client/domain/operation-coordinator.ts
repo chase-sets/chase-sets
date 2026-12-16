@@ -1388,9 +1388,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                         "history",
                         endpoint,
                         req.signal,
+                        // Built afresh for each attempt: a stale confirmation can refuse an attempt
+                        // after its request was built, and a search's body can be read only once.
                         (send) =>
                           send(
-                            new Request(req, {
+                            new Request(req.clone(), {
                               signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
                             }),
                             { beforeSend: lastly(fresh) },

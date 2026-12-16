@@ -58,6 +58,7 @@ async function fixture(
   const f = await coordinatorFixture();
   const requests: Request[] = [];
   const sentAt: number[] = [];
+  const sent: Request[] = [];
   let leaseMs = 120_000;
   let permissionChecks = 0;
   let monotonic = 0;
@@ -114,6 +115,7 @@ async function fixture(
       monotonic += checking;
       if (options?.beforeSend && !(await options.beforeSend())) throw new Error("connector-transport-request-expired");
       sentAt.push(f.now());
+      sent.push(request);
       // The provider answers at once; the wall clock may be corrected meanwhile.
       f.setNow(f.now() + providerWallMs);
       return provider(request);
@@ -126,7 +128,7 @@ async function fixture(
   const answerHeartbeats = (...answers: (() => Response)[]) => {
     heartbeatAnswers = answers;
   };
-  return { f, coordinator, requests, wait, sentAt, lease, heartbeats, answerHeartbeats };
+  return { f, coordinator, requests, wait, sentAt, sent, lease, heartbeats, answerHeartbeats };
 }
 const historyWork = {
   scanId: "e1061977-7603-4a34-b802-76e4b52cc822",
@@ -345,6 +347,16 @@ describe("paired SKU reads", () => {
     const fenced = await run();
     expect(fenced.heartbeats).toHaveLength(1);
     expect(fenced.sentAt).toHaveLength(1);
+    // Refused in the slot's guard: the transport is never asked.
+    expect(providerReads(fenced.requests)).toHaveLength(1);
+    // Without the slot's check the transport is asked, and its last check still sends nothing.
+    const slotUnchecked = await run(
+      mutatedStagedImport({ coordinator: [["\n                        await fresh();\n", "\n"]] })
+        .createConnectorOperationCoordinator,
+    );
+    expect(providerReads(slotUnchecked.requests)).toHaveLength(2);
+    expect(slotUnchecked.sentAt).toHaveLength(1);
+    expect(slotUnchecked.heartbeats).toHaveLength(1);
     // Checked only before the slot (neither in its guard nor before fetch), the stale confirmation is read.
     const unchecked = mutatedStagedImport({
       coordinator: [
@@ -390,6 +402,31 @@ describe("paired SKU reads", () => {
     await late.coordinator.coordinate({ ...late.f.input, reason: "work" });
     expect(late.heartbeats).toEqual([]);
     expect(late.sentAt[1]! - late.sentAt[0]!).toBe(31_000);
+  });
+
+  it("sends a history search once after its confirmation went stale before fetch and was confirmed again", async () => {
+    const provider = (request: Request) =>
+      request.url.includes("/account/auth-detail")
+        ? Response.json({ seller: { sellerKey: "private marker" } })
+        : request.url.includes("/orders/search")
+          ? Response.json({ orders: [], totalOrders: 0 })
+          : Response.json(detail);
+    // Delivered 19 s late; the search's slot opens at 29 s and its permission check takes 2 s, so the
+    // confirmation is stale before fetch. The server, asked again, answers active.
+    const h = await fixture("granted", provider, 19_000, { history: true, permissionMs: [0, 2_000] });
+    await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
+    expect(h.heartbeats).toHaveLength(1);
+    const searches = h.sent.filter((request) => request.url.includes("/orders/search"));
+    expect(searches).toHaveLength(1);
+    expect(await searches[0]!.json()).toMatchObject({ searchRange: "LastThreeMonths", from: 0 });
+    const state = await changeProviderBudget(h.f.indexedDB, h.f.input.connectionId, (row) => ({ result: row }));
+    expect((state as { retry: object }).retry).toEqual({});
+    const history = await Promise.all(
+      h.requests
+        .filter((request) => request.url.endsWith("/ingest"))
+        .map(async (request) => (await request.clone().json()) as { inboundKind: string; result?: { kind: string } }),
+    );
+    expect(history.find((body) => body.inboundKind === "order-history/v1")?.result?.kind).toBe("page");
   });
 
   it("checks with the server after a suspension the monotonic clock did not see", async () => {
