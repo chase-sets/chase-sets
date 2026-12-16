@@ -64,8 +64,6 @@ const reviewedSites = {
   "scripts/lib/synthetic-account-invitations.mjs": 3,
   "scripts/marketplace-production-proof-topology-evidence.mjs": 18,
   "scripts/merge-qualification.mjs": 1,
-  "scripts/platform-pr-scope.mjs": 1,
-  "scripts/platform-risk-review.mjs": 1,
   "scripts/platform-smoke.mjs": 10,
   "scripts/project-status-sync.mjs": 1,
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs": 1,
@@ -128,8 +126,6 @@ const reviewedSiteContexts = {
   "scripts/marketplace-production-proof-topology-evidence.mjs":
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
   "scripts/merge-qualification.mjs": "b04be2a584d6aa22fe04bc464f65a1bb317c9f62393c447d4e4a66daadfd1e3e",
-  "scripts/platform-pr-scope.mjs": "9d3522578401d01f7bbb9f98b07a33c82620665aaa2e2a21913e7502a85be3b1",
-  "scripts/platform-risk-review.mjs": "629eb54a9b60db5d97b3c3026c494cd1a9483cf6601fa73289eef97fa55577c2",
   "scripts/platform-smoke.mjs": "679d7002ce663bfff8bd89e01d812042356dae56242f7a461aca8470ecd20723",
   "scripts/project-status-sync.mjs": "df628a68ae1d87a4c1def0a0e4525cf4ca5a980d2f2d574bfd3bb4e0aebacf66",
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
