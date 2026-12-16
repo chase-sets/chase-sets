@@ -3476,9 +3476,11 @@ async fn tcgplayer_listing_review_lets_a_slab_seller_mark_slabs_and_confirm_the_
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Saved.") && page.contains("Charizard ex"), "{page}");
     // Another look is refused as unseen, and the page says what to do, not that something changed.
-    let stale = format!("intent=form&assertion=raw-except-marked&revision=4&look={OTHER_LOOK}");
-    let (status, _, page) = pilot.send(post(SKU_REVIEW, "slab_seller", &stale, false)).await;
+    let stale = format!("intent=form&assertion=raw-except-marked&revision=4&slabs=7002001&look={OTHER_LOOK}");
+    let (status, headers, page) = pilot.send(post(SKU_REVIEW, "slab_seller", &stale, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(!headers.contains_key(header::LOCATION) && !page.contains("Saved."));
+    assert!(page.contains("Blastoise ex"), "the refusal keeps the seller's page: {page}");
     assert!(page.contains("page through this list to its last page") && !page.contains("check the list again"), "{page}");
     let sent: Vec<Value> = pilot.writes().iter().map(|c| serde_json::from_str(&c.body).unwrap()).collect();
     assert_eq!(
@@ -3506,16 +3508,45 @@ async fn tcgplayer_listing_review_turns_needs_you_pages_and_words_a_printing_con
 }
 
 #[tokio::test]
+async fn tcgplayer_listing_review_redirects_to_the_open_lists_and_says_saved_once() {
+    let pilot = Pilot::new().await;
+    let body =
+        "intent=answer&sku=7001003&option=printing%3Aholofoil&revision=3&show=held&needs=7001002&slabs=7002001&held=7003003";
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "slab_seller", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert_eq!(to, format!("{SKU_REVIEW}?show=held&needs=7001002&slabs=7002001&held=7003003"));
+    let notice = &cookies_set(&headers)["__Host-corten-notice"];
+    let cookie = format!("chase_sets_session=slab_seller; {}", notice.split(';').next().unwrap());
+    let (status, headers, page) = pilot.send(with_cookie(to, &cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page.matches("Saved.").count(), 1);
+    assert!(cookies_set(&headers)["__Host-corten-notice"].contains("Max-Age=0"));
+    for text in ["Sylveon ex", "Blastoise ex", "Link this again"] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    for address in [to.to_owned(), format!("{to}&saved=true")] {
+        let (status, _, page) = pilot.send(get(&address, Some("slab_seller"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!page.contains("Saved."), "{address}");
+    }
+    assert_eq!(pilot.writes().len(), 1);
+}
+
+#[tokio::test]
 async fn tcgplayer_listing_answers_send_the_read_revision_and_draw_the_review_again() {
     let pilot = Pilot::new().await;
-    for script in [false, true] {
-        let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", "intent=form&assertion=all-raw&revision=4", script)).await;
-        assert_eq!(status, StatusCode::OK, "{page}");
-        assert!(page.contains("Saved."), "{page}");
-    }
-    let (status, _, page) =
-        pilot.send(post(SKU_REVIEW, "seller", "intent=answer&sku=7001001&option=opt_holo&revision=3&show=held", false)).await;
+    let form = "intent=form&assertion=all-raw&revision=4";
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "seller", form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], SKU_REVIEW);
+    let (status, headers, page) = pilot.send(post(SKU_REVIEW, "seller", form, true)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(headers.contains_key("corten-patch") && page.contains("Saved."), "{page}");
+    let (status, headers, page) =
+        pilot.send(post(SKU_REVIEW, "seller", "intent=answer&sku=7001001&option=opt_holo&revision=3&show=held", true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(headers.contains_key("corten-patch"));
     assert!(page.contains("Saved.") && page.contains("Link this again"), "the open list stays open: {page}");
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", "intent=ignore&sku=7001002&revision=99", true)).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -3540,8 +3571,9 @@ async fn tcgplayer_listing_answers_send_the_read_revision_and_draw_the_review_ag
     // A form the page never draws is refused here and sends nothing.
     for body in ["intent=form&assertion=maybe&revision=4", "intent=answer&sku=12a&option=x&revision=3", "intent=drop&revision=1"]
     {
-        let (status, _, page) = pilot.send(post(SKU_REVIEW, "seller", body, false)).await;
+        let (status, headers, page) = pilot.send(post(SKU_REVIEW, "seller", body, false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(!headers.contains_key(header::LOCATION) && !page.contains("Saved."));
         assert!(page.contains("We couldn&#39;t save that answer.") || page.contains("We couldn't save that answer."), "{page}");
     }
     assert_eq!(pilot.writes().len(), 4);
