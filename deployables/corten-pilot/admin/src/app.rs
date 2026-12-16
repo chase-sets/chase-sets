@@ -138,7 +138,7 @@ corten::assets::embed!(pub struct Static = "static");
 /// is served outside an area but Corten's own (health, the runtime, assets, the PWA's manifest and
 /// worker), the favicon and the home at `/`, whose handler takes a signed-in `Viewer`; the offline
 /// page is an area for everyone (see `site`).
-pub fn app(config: Config) -> App {
+pub fn app(config: Config) -> App<platform::session::Appearance> {
     let shared: Shared = Arc::new(config);
     // Sign-in and account selection redirect to admin-web for a page the pilot does not serve,
     // and browsers apply `form-action` to the redirects a form's submission follows.
@@ -148,6 +148,7 @@ pub fn app(config: Config) -> App {
         .pwa(crate::site::pwa())
         .policy(if shared.proto == "https" { policy.hsts() } else { policy })
         .access_log(true)
+        .middleware(platform::session::Appearance)
         .messages::<Msg>()
         // Return Intake reads a receipt time in the operator's zone.
         .client_zone()
@@ -188,6 +189,7 @@ pub fn app(config: Config) -> App {
         .area(|area| crate::sign_in::catalog::area(area, shared.clone()))
         .area(|area| crate::sign_in::account_select::area(area, shared.clone()).components(views::SIGN_IN))
         .area(|area| crate::sign_in::sign_out::area(area, shared.clone()))
+        .area(|area| crate::sign_in::appearance::area(area, shared.clone()))
         .area(|area| crate::site::offline_page::area(area, shared.clone()).components(views::OFFLINE))
         .error_page(views::error_page, shared)
 }

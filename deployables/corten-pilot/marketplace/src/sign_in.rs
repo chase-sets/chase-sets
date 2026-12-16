@@ -539,6 +539,21 @@ pub(crate) async fn select(
     }
 }
 
+pub(crate) async fn appearance(
+    req: Req,
+    corten::prelude::Caller(session): corten::prelude::Caller<crate::auth::Session>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<platform::ui::appearance::AppearanceForm>,
+) -> HtmlResult {
+    let viewer = session.viewer().ok_or_else(|| corten::Error::status(StatusCode::SERVICE_UNAVAILABLE))?;
+    if viewer.guest() {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let caller = config.platform.caller(&headers, config.proto, None);
+    platform::ui::appearance::save(&req, &caller, &headers, config.proto, &viewer.actor.user_id, form).await
+}
+
 /// Signing out (`signOutActorViaAuthApi`): the guest checkout ended when there is one, the session
 /// ended, and the browser's cookies cleared even when the API could not be reached; then search
 /// (the host's `signedOutReturnTo`).

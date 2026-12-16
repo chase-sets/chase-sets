@@ -253,6 +253,15 @@ transaction. Account closure is terminal: it deletes them all and the account
 is never issued, admitted, bound or imported again. One lock row per account
 serializes issuance, binding, history settlement, disconnect and closure.
 
+Requests are issued from the Connector's idle claim, never on a seller click.
+Once the seller grants TCGplayer read access (one browser prompt shared with
+order history), each claim may receive one request for up to three in-stock
+items linked to a TCGplayer product and SKU, least recently requested first,
+at most one every fifteen minutes and never while an earlier request is still
+answerable. The Connector reads the signed-in seller from TCGplayer, stops if
+it is not the bound seller, then reads recent sales and the cheapest live asks
+without the TCGplayer session; price history is never requested.
+
 ## External Order Reference
 
 An **External Order Reference** identifies a provider order within one immutable

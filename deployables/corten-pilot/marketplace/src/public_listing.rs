@@ -81,7 +81,7 @@ pub(crate) async fn page(
     let (slug, reported) = (route.slug, route.reported);
     let session = session.as_deref();
     let caller = config.platform.caller(&headers, config.proto, None);
-    let listing = read(&caller, &slug).await?;
+    let mut listing = read(&caller, &slug).await?;
     if !listing.listing_slug.is_empty() && listing.listing_slug != slug {
         let to = url::PublicListing { slug: &listing.listing_slug, reported: Reported::default() }.href();
         let to = match uri.query() {
@@ -91,6 +91,7 @@ pub(crate) async fn page(
         let to: Uri = to.parse().map_err(corten::Error::new)?;
         return req.moved(&to);
     }
+    listing.listing.load_evidence(&caller).await;
     let notice = reported.reported.is_some().then_some(ListingNotice::Received);
     render(&req, session, &listing, notice.as_ref(), StatusCode::OK)
 }
@@ -114,37 +115,30 @@ pub(crate) async fn live(
     let (slug, id) = (route.slug.to_owned(), route.id.to_owned());
     let topic = format!("listing:{id}");
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let mut redraw = crate::items::MarketRedraw::default();
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                // The page was drawn just now; a reconnect resumes from its last cursor.
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |tick| {
             let (config, headers, slug, id) = (config.clone(), headers.clone(), slug.clone(), id.clone());
             async move {
+                let Tick::Changed(cursor, change) = tick else { return None };
                 let caller = config.platform.caller(&headers, config.proto, None);
-                let (html, ends) = match caller.public_listing(&slug).await {
-                    Ok(Some(listing)) if listing.listing.listing_id == id => {
-                        (views::listing_live_parts(t, p, &listing).to_html(), false)
+                let (parts, ends) = match caller.public_listing(&slug).await {
+                    Ok(Some(mut listing)) if listing.listing.listing_id == id => {
+                        listing.listing.load_evidence(&caller).await;
+                        (views::listing_live_parts(t, p, &listing), false)
                     }
-                    Ok(_) => (views::ListingGone { t }.to_html(), true),
+                    Ok(_) => ((String::new(), views::ListingGone { t }.to_html()), true),
                     Err(error) => {
                         tracing::warn!("the listing's read for a change failed: {error}");
                         return None;
                     }
                 };
-                let part = match cursor {
-                    Some(cursor) => corten::Fragment::new(html).cursor(cursor),
-                    None => corten::Fragment::new(html),
-                };
-                Some((part, ends))
+                Some((cursor, change.sync, parts, ends))
             }
         })
         .filter_map(std::future::ready)
+        .map(move |(cursor, sync, parts, ends)| (redraw.fragment(cursor, sync, parts), ends))
         // The part that says the listing is not found is the last: the stream ends after it.
         .flat_map(|(part, ends)| futures_util::stream::iter(std::iter::once(Some(part)).chain(ends.then_some(None))))
         .take_while(|part| std::future::ready(part.is_some()))
@@ -242,15 +236,17 @@ pub(crate) async fn buy(
     let caller = config.platform.caller(&headers, config.proto, None);
     let listing = read(&caller, &slug).await?;
     let attempt = field(&raw, ATTEMPT);
-    let refuse = |message: String| {
+    let refuse = async |message: String| {
+        let mut listing = listing.clone();
+        listing.listing.load_evidence(&caller).await;
         render(&req, session, &listing, Some(&ListingNotice::BuyRefused(message)), StatusCode::UNPROCESSABLE_ENTITY)
     };
     if attempt.is_empty() || cart_attempt::attempt_id(attempt) != attempt {
-        return refuse(p.check_attempt().to_owned());
+        return refuse(p.check_attempt().to_owned()).await;
     }
     if !can_purchase(&listing) {
         let (_, description) = views::unbuyable(t, &listing).unwrap_or_default();
-        return refuse(description);
+        return refuse(description).await;
     }
     let l = &listing.listing;
     let title = listing.item_title.as_deref().unwrap_or(t.page_marketplace_listing());
@@ -286,7 +282,7 @@ pub(crate) async fn buy(
             Some(StatusCode::UNAUTHORIZED) => sign_in(&req, &slug),
             Some(StatusCode::FORBIDDEN) => Err(crate::app::api_refused(error)),
             Some(status) if status.is_client_error() => {
-                refuse(error.refusal().map_or_else(|| p.listing_buy_refused().to_owned(), str::to_owned))
+                refuse(error.refusal().map_or_else(|| p.listing_buy_refused().to_owned(), str::to_owned)).await
             }
             _ => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
         },
@@ -309,23 +305,27 @@ pub(crate) async fn report(
     let caller = config.platform.caller(&headers, config.proto, None);
     let listing = read(&caller, &slug).await?;
     let (reason, details) = (field(&raw, REASON), field(&raw, DETAILS));
-    let again = |notice: ListingNotice, status: StatusCode| render(&req, session, &listing, Some(&notice), status);
+    let again = async |notice: ListingNotice, status: StatusCode| {
+        let mut listing = listing.clone();
+        listing.listing.load_evidence(&caller).await;
+        render(&req, session, &listing, Some(&notice), status)
+    };
     let refused = |message: &str| ListingNotice::ReportRefused {
         message: message.to_owned(),
         reason: reason.to_owned(),
         details: details.to_owned(),
     };
     if !REASONS.contains(&reason) {
-        return again(refused(p.listing_report_reason_required()), StatusCode::UNPROCESSABLE_ENTITY);
+        return again(refused(p.listing_report_reason_required()), StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     if details.chars().count() > MOST_DETAILS {
-        return again(refused(p.listing_report_details_too_long()), StatusCode::UNPROCESSABLE_ENTITY);
+        return again(refused(p.listing_report_details_too_long()), StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     let kept = cookie::get(&headers, ANONYMOUS_REPORT_COOKIE).filter(|id| id.starts_with("anon_")).map(str::to_owned);
     let anonymous = kept.clone().unwrap_or_else(|| format!("anon_cmd_{}", uuid::Uuid::new_v4().simple()));
     let Some(attempt) = marketplace_attempt::presented(field(&raw, ATTEMPT)) else {
         let t: ListingMsg = req.t();
-        return again(refused(t.attempt_report_not_sent()), StatusCode::UNPROCESSABLE_ENTITY);
+        return again(refused(t.attempt_report_not_sent()), StatusCode::UNPROCESSABLE_ENTITY).await;
     };
     let path = format!("/listings/{slug}");
     let body = ListingReport {
@@ -348,15 +348,15 @@ pub(crate) async fn report(
         }
         marketplace_attempt::Reported::Locked(locked) => {
             let status = if locked == Locked::Conflict { StatusCode::CONFLICT } else { StatusCode::BAD_GATEWAY };
-            again(ListingNotice::ReportLocked { locked, reason: reason.to_owned(), details: details.to_owned() }, status)
+            again(ListingNotice::ReportLocked { locked, reason: reason.to_owned(), details: details.to_owned() }, status).await
         }
         marketplace_attempt::Reported::Refused(error) => match (error.status(), error.code()) {
-            (_, Some("report_already_submitted")) => again(ListingNotice::Repeat, StatusCode::CONFLICT),
-            (Some(StatusCode::TOO_MANY_REQUESTS), _) => again(ListingNotice::Limited, StatusCode::TOO_MANY_REQUESTS),
+            (_, Some("report_already_submitted")) => again(ListingNotice::Repeat, StatusCode::CONFLICT).await,
+            (Some(StatusCode::TOO_MANY_REQUESTS), _) => again(ListingNotice::Limited, StatusCode::TOO_MANY_REQUESTS).await,
             (Some(StatusCode::UNAUTHORIZED), _) => sign_in(&req, &slug),
             (Some(status), _) if status.is_client_error() => {
                 let message = error.refusal().map_or_else(|| p.listing_report_refused().to_owned(), str::to_owned);
-                again(refused(&message), StatusCode::UNPROCESSABLE_ENTITY)
+                again(refused(&message), StatusCode::UNPROCESSABLE_ENTITY).await
             }
             _ => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
         },

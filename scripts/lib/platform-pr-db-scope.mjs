@@ -118,7 +118,7 @@ function isIsolatedJobChange(name, before, after) {
   return isDeepStrictEqual(base, head);
 }
 
-export function platformPrChangeDoesNotAffectDb(before, after, { readSetupAction } = {}) {
+function isolatedWorkflowChange(before, after, allowJob, acceptChanges) {
   try {
     const yaml = require("yaml");
     const base = workflowDocument(before, yaml);
@@ -135,11 +135,41 @@ export function platformPrChangeDoesNotAffectDb(before, after, { readSetupAction
       const headJob = headJobs.get(name);
       if (!(baseJob instanceof Map) || !(headJob instanceof Map)) return false;
       if (isDeepStrictEqual(baseJob, headJob)) continue;
-      if (!isIsolatedJobChange(name, baseJob, headJob)) return false;
+      if (!allowJob(name, baseJob, headJob)) return false;
       changedJobs.add(name);
     }
-    return changedJobs.size > 0 && !dbDependsOnChangedJob(headJobs, changedJobs, readSetupAction, yaml);
+    return changedJobs.size > 0 && acceptChanges(headJobs, changedJobs, yaml);
   } catch {
     return false;
   }
+}
+
+export function platformPrChangeDoesNotAffectDb(before, after, { readSetupAction } = {}) {
+  return isolatedWorkflowChange(
+    before,
+    after,
+    isIsolatedJobChange,
+    (jobs, changed, yaml) => !dbDependsOnChangedJob(jobs, changed, readSetupAction, yaml),
+  );
+}
+
+export function onlySelectedBrowserStepsChanged(before, after, scope) {
+  const selected = new Map([
+    ["catalog-uat-synthetic", scope.catalogUatSyntheticRequired],
+    ["e2e-tests", scope.e2eTestsRequired],
+    ["corten-admin-browser", scope.cortenAdminBrowserRequired],
+    ["corten-marketplace-browser", scope.cortenMarketplaceBrowserRequired],
+    ["corten-public-browser", scope.cortenPublicBrowserRequired],
+  ]);
+  return isolatedWorkflowChange(
+    before,
+    after,
+    (name, base, head) => {
+      if (!selected.get(name) || !validSteps(base.get("steps")) || !validSteps(head.get("steps"))) return false;
+      base.delete("steps");
+      head.delete("steps");
+      return isDeepStrictEqual(base, head);
+    },
+    (jobs) => jobs.has("preview-deploy-smoke"),
+  );
 }

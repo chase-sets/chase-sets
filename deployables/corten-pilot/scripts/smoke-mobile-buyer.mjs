@@ -1,0 +1,1013 @@
+// Run only through tests::mobile_buyer_interactions. Its server and API are local fixtures.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { chromium, expect } from "@playwright/test";
+
+const origin = process.argv[2];
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+const browser = await chromium.launch();
+const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
+const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
+const errors = [];
+const violations = [];
+
+async function open(javaScriptEnabled, reducedMotion, theme) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    javaScriptEnabled,
+    reducedMotion,
+    colorScheme: theme === "dark" ? "light" : "dark",
+    serviceWorkers: "block",
+  });
+  await context.addCookies([{ name: "chase_sets_color_mode", value: theme, url: origin, httpOnly: true }]);
+  await context.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === "http://localhost:7753" && /^\/fake-cdn\/halo-(front|back)\.svg$/.test(url.pathname)) {
+      const art = new URL("./fixtures/" + url.pathname.split("/").pop(), import.meta.url);
+      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
+    }
+    if (url.href === "http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg") {
+      const art = new URL("../marketplace/fake-cdn/assets/product-image-placeholder.svg", import.meta.url);
+      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
+    }
+    if (
+      url.origin === "http://localhost:7753" &&
+      ["/fake-cdn/orbit.svg", "/fake-cdn/nebula.svg", "/fake-cdn/lunar.svg", "/fake-cdn/eclipse.svg"].includes(
+        url.pathname,
+      )
+    ) {
+      const art = new URL("../public/static/" + url.pathname.split("/").pop(), import.meta.url);
+      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
+    }
+    return url.origin === origin ? route.continue() : route.abort();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(7000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  return page;
+}
+
+async function visit(page, path) {
+  const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+  assert.equal(response?.status(), 200, path);
+  await page.evaluate(() => document.fonts.ready);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
+}
+
+async function capture(page, name, theme) {
+  await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.allSettled(
+      Array.from(document.images)
+        .filter((img) => {
+          const box = img.getBoundingClientRect();
+          return box.height > 0 && box.top < innerHeight && box.bottom > 0;
+        })
+        .map((img) => img.decode()),
+    );
+  });
+  const file = new URL(`../../../artifacts/corten-pilot/${name}-${theme}.png`, import.meta.url);
+  await page.screenshot({ path: fileURLToPath(file), animations: "disabled" });
+}
+
+// Drive real touch events so browser panning/cancellation competes with the gestures.
+async function swipe(page, target, dx, dy, inspectDrag, scripted = true) {
+  await target.scrollIntoViewIfNeeded();
+  await target.evaluate(async (el) => {
+    await Promise.allSettled(
+      el
+        .closest("dialog")
+        ?.getAnimations()
+        .map((a) => a.finished) ?? [],
+    );
+  });
+  const box = await target.boundingBox();
+  assert(box);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (let i = 0; i <= 8; i++) {
+      // Space the samples like a finger drag. A burst of same-frame CDP moves
+      // makes Chromium suppress the next tap, even after a document reload.
+      if (i && !scripted) {
+        // There are no page animation callbacks without JS. Pace touch samples
+        // in the driver at the same three frames per sample (60 Hz).
+        await delay(50);
+      } else if (i) {
+        await page.evaluate(
+          () =>
+            new Promise((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+            ),
+        );
+      }
+      const x = box.x + box.width / 2 + (dx * i) / 8;
+      const y = box.y + box.height / 2 + (dy * i) / 8;
+      await cdp.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart", touchPoints: [{ x, y }] });
+      if (i === 5 && inspectDrag) await inspectDrag();
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } finally {
+    await cdp.detach();
+  }
+}
+
+async function checkCheckoutInset(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+  const before = await dock.boundingBox();
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
+  await expect.poll(async () => (await dock.boundingBox()).y).toBe(before.y - 34);
+  const bar = page.locator(".checkout-page__bar");
+  const top = (await dock.boundingBox()).y;
+  const box = await bar.boundingBox();
+  assert(box.y + box.height <= top, "checkout actions clear the phone navigation and home indicator");
+  const actions = bar.locator("button:visible");
+  assert((await actions.count()) > 0);
+  for (const button of await actions.all()) {
+    assert(
+      await button.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }),
+      "checkout action receives taps",
+    );
+  }
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
+  await cdp.detach();
+}
+
+async function storefront(page, js, theme) {
+  await visit(page, "/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  const words = page.locator("#search-words");
+  const trigger = page.locator("#search-filter-trigger");
+  const sheet = page.locator("#search-filters");
+  const tiles = page.locator(".search-page__arrivals > li");
+  await expect(tiles).toHaveCount(3);
+  await expect(tiles.first().locator("h3 a")).toHaveAttribute("href", "/items/luna-plush");
+  await expect(tiles.locator('form[method="post"]')).toHaveCount(0);
+  await page
+    .locator(".search-page__window img, .search-page__arrivals img")
+    .evaluateAll((images) => Promise.all(images.map((image) => image.decode())));
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(page.locator('input[role="combobox"]:visible')).toHaveCount(1);
+    await expect(words).toBeVisible();
+    await expect(page.getByRole("main").getByRole("combobox", { name: "Marketplace search" })).toHaveAttribute(
+      "placeholder",
+      "Search catalog items...",
+    );
+    await expect(page.locator("h1 .brand-foil-text__foil")).toHaveCSS("background-image", /^linear-gradient\(/);
+    await expect(trigger).toBeVisible();
+    await expect(sheet).toBeHidden();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "home at " + width);
+    const first = await tiles.first().boundingBox();
+    const second = await tiles.nth(1).boundingBox();
+    assert(first && second && first.y === second.y && second.x > first.x, "shelf at " + width);
+    if (js && (width === 390 || width === 1280)) await capture(page, width === 390 ? "catalog" : "catalog-wide", theme);
+  }
+  await trigger.click();
+  await sheet.locator('[command="close"]').click();
+  await expect(trigger).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (js) {
+    await words.fill("twilight");
+    const options = page.locator('#catalog-search-list [role="option"]');
+    await expect(options.last()).toContainText("Twilight Masquerade");
+    // The old item cannot be selected while waiting for the next suggestions.
+    await words.fill("orbit");
+    assert.equal(await options.count(), 1);
+  }
+  if (!js) await words.fill("orbit");
+  if (js) {
+    await expect(page.locator("#catalog-search-list")).toBeVisible();
+    await words.press("Escape");
+    await expect(page.locator("#catalog-search-list")).toBeHidden();
+  }
+  if (js) {
+    await words.tap();
+    await words.fill("orbit");
+    await page.getByRole("option", { name: "Search for 'orbit'", exact: true }).tap();
+  } else {
+    await words.press("Enter");
+  }
+  await page.waitForURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "orbit");
+  const first = page.locator("#result-1");
+  await expect(first).toContainText("Luna plush");
+  await expect(first).toContainText("26.90");
+  await expect(first.locator('button[aria-label^="Add "]')).toBeVisible();
+  const second = page.locator("#result-2");
+  await expect(second).toContainText("Lunar Tides");
+  assert.equal((await first.boundingBox()).y, (await second.boundingBox()).y);
+  if (js) await capture(page, "catalog-results", theme);
+  await page.evaluate(() => scrollTo({ top: 380, behavior: "instant" }));
+  assert((await page.evaluate(() => scrollY)) > 120);
+  await expect(words).toBeInViewport({ ratio: 1 });
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  await first.locator("h3 a").click();
+  await page.waitForURL((url) => url.pathname === "/items/luna-plush");
+  await expect(page.locator("h1")).toHaveText("Luna plush");
+  await expect(page.locator(".market-nav__search-slot input")).toBeVisible();
+  await page.goBack({ waitUntil: "commit" });
+  await expect(words).toHaveValue("orbit");
+  const longQuery = "collector edition ".repeat(6) + "XL";
+  await words.fill(longQuery);
+  if (js) {
+    await expect(page.locator("#catalog-search-list")).toContainText(longQuery);
+    await words.press("ArrowDown");
+  }
+  await words.press("Enter");
+  await page.waitForURL((url) => url.searchParams.get("q") === longQuery);
+  await expect(words).toHaveValue(longQuery);
+}
+
+// Inspect the public gallery independently of the catalog and the purchase form.
+async function listingEvidence(page, js, theme) {
+  await visit(page, "/listings/halo-signal");
+  const purchase = page.locator('[aria-labelledby="listing-buy-heading"]');
+  await expect(purchase).toHaveCSS("display", "flex");
+  await expect(purchase).toHaveCSS("flex-direction", "column");
+  const actions = purchase.locator(".foil-panel__action");
+  await expect(actions).toHaveCount(2);
+  for (const action of await actions.all()) {
+    const bounds = await action.boundingBox();
+    assert(bounds && bounds.height >= 44 && bounds.width >= 44, "Listing action needs a full touch target");
+  }
+  const panel = page.locator(".listing-evidence__panel");
+  const shot = panel.locator(".listing-evidence__shot:visible");
+  const choices = panel.getByRole("radio");
+  await expect(panel).toContainText("IF-80214");
+  await expect(choices).toHaveCount(2);
+  await expect(shot).toHaveAttribute("alt", "Halo Signal front");
+  await shot.evaluate((img) => img.decode());
+  const thumbs = await panel.locator("label").last().boundingBox();
+  const tabs = await page.locator(".market-nav__phone").boundingBox();
+  assert(thumbs && tabs && thumbs.y + thumbs.height <= tabs.y, "Seller photo choices clear the bottom navigation");
+  await expect(panel.getByRole("link", { name: "Refresh photos" })).toHaveAttribute("href", "/listings/halo-signal");
+  if (js) {
+    await auditPanel(page, panel, "Seller evidence", theme);
+    await auditPanel(page, purchase, "Listing purchase", theme);
+    await capture(page, "listing-evidence", theme);
+    await swipe(page, shot, -85, 0);
+    await expect(choices.last()).toBeChecked();
+    await swipe(page, shot, 85, 0);
+    await expect(choices.first()).toBeChecked();
+  } else {
+    await choices.last().tap();
+    await expect(choices.last()).toBeChecked();
+    await choices.first().tap();
+  }
+  await choices.first().press("ArrowRight");
+  await expect(shot).toHaveAttribute("alt", "Halo Signal back");
+  await shot.evaluate((img) => img.decode());
+  await choices.last().press("ArrowLeft");
+  await expect(choices.first()).toBeChecked();
+  const jump = page.getByRole("link", { name: "Buying options" });
+  await page.setViewportSize({ width: 390, height: 568 });
+  await jump.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#listing-buy-heading")).toBeFocused();
+  await expect(page.locator("#listing-buy-heading")).toBeInViewport();
+  const heading = await page.locator("#listing-buy-heading").boundingBox();
+  const header = await page.locator('[data-shell-header-box="painted"]').boundingBox();
+  assert(heading && header && heading.y >= header.y + header.height, "Purchase heading obscured by the sticky header");
+  if (js) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await capture(page, "listing-options", theme);
+  }
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page).toHaveURL(origin + "/listings/halo-signal");
+  for (const width of [320, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    if (width === 1280) await expect(jump).toBeHidden();
+    else await expect(jump).toBeVisible();
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "Listing overflow at " + width,
+    );
+    if (js && width === 1280) {
+      await page.evaluate(() => scrollTo(0, 0));
+      await capture(page, "listing-evidence-wide", theme);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, "/listings/luna-pair");
+  await expect(panel).toContainText("Yours may differ");
+  await expect(panel.locator(".listing-evidence__grade")).toHaveCount(0);
+  await visit(page, "/items/charizard?dimension.dim_form=chc_graded&dimension.dim_grade=chc_grade_7");
+  await expect(panel).toHaveCount(0);
+  await page.getByRole("link", { name: "Check seller photos" }).click();
+  await expect(panel).toContainText("IF-70214");
+  await expect(panel).toContainText("confirm photos for this listing");
+  await expect(choices).toHaveCount(0);
+  await expect(page.locator('form:has(button[value="add-listing"]) input[name="lock"]')).toHaveValue("lst_psa");
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page.getByRole("link", { name: "Check seller photos" })).toBeVisible();
+}
+
+// Exercise the rendered forms against the loopback readiness and session APIs only.
+async function inspectCart(page, js, theme) {
+  const first = page.locator("[data-cart-line]").first();
+  const bar = page.locator(".cart-item__bar");
+  const offer = page.locator(".cart-item__savings");
+  const toggle = offer.locator("summary");
+  const lower = page.getByRole("button", { name: "Use lower price" });
+  const loading = await page.evaluate(() => {
+    const [nav] = performance.getEntriesByType("navigation");
+    return { documentBytes: nav.decodedBodySize, domReadyMs: Math.round(nav.domContentLoadedEventEnd) };
+  });
+  console.log("Cart loopback load:", theme, js, JSON.stringify(loading));
+  for (const [width, height] of [
+    [390, 844],
+    [320, 640],
+    [768, 1024],
+    [1024, 768],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => document.fonts.ready);
+    const item = await first.boundingBox();
+    const price = await first.locator("[data-price]").boundingBox();
+    const checkout = await bar.boundingBox();
+    assert(item && checkout && price);
+    const visible = Math.min(height, checkout.y);
+    if (width < 768) {
+      const nav = await page.locator(".market-nav__phone").boundingBox();
+      assert(nav);
+      assert(price.y + price.height <= Math.min(visible, nav.y), "first price visible at " + width);
+      if (width === 390) {
+        if (js) await capture(page, "catalog-cart", theme);
+        console.log(
+          "Cart geometry:",
+          theme,
+          js,
+          JSON.stringify({ itemBottom: item.y + item.height, checkoutTop: checkout.y, navTop: nav.y }),
+        );
+        assert(item.y + item.height <= visible, "first line and quantity visible above checkout");
+        assert(checkout.y + checkout.height <= nav.y, "checkout sits above navigation");
+        const buttons = await first.locator("button:visible").evaluateAll((nodes) =>
+          nodes.map((button) => {
+            const { width, height } = button.getBoundingClientRect();
+            return { width, height };
+          }),
+        );
+        assert(buttons.length >= 2 && buttons.every(({ width, height }) => width >= 44 && height >= 44));
+      }
+    }
+    if (width >= 1024) {
+      assert(checkout.x >= item.x + item.width && checkout.y + checkout.height < height, "order rail beside items");
+      if (width === 1280 && js) await capture(page, "catalog-cart-wide", theme);
+    }
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "cart fits at " + width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(toggle).toContainText("Save $10.99 on items with Card Vault");
+  const reputation = offer.locator(".cart-item__seller");
+  await expect(reputation).toBeHidden();
+  await expect(lower).toBeVisible();
+  await toggle.tap();
+  await expect(reputation).toBeVisible();
+  await expect(lower).toBeVisible();
+  await expect(offer.getByText(/Switching sellers can change shipping/)).toBeVisible();
+  if (js) {
+    await lower.hover();
+    await lower.evaluate(async (button) => Promise.allSettled(button.getAnimations().map((a) => a.finished)));
+    await auditPanel(page, page.locator("main"), "Cart comparison", theme);
+  }
+  await toggle.press("Enter");
+  await expect(reputation).toBeHidden();
+  await expect(lower).toBeVisible();
+  await toggle.press("Space");
+  await expect(reputation).toBeVisible();
+  await expect(lower).toBeVisible();
+}
+
+async function mixedCart(page, js, theme) {
+  await page.context().addCookies([{ name: "chase_sets_session", value: "collector", url: origin }]);
+  await visit(page, "/account/cart");
+  const plush = page.locator('[data-cart-line="cli_luna"]');
+  const box = page.locator('[data-cart-line="cli_tides"]');
+  await expect(plush).toContainText("Luna plush");
+  await expect(plush).toContainText("Midnight");
+  await expect(plush.locator("[data-quantity]")).toHaveValue("2");
+  await expect(plush.locator("[data-price]")).toHaveText("$53.80");
+  await expect(box).toContainText("24 packs");
+  await expect(box.locator("[data-price]")).toHaveText("from $104.20");
+  await expect(page.locator("[data-items]")).toHaveText("3");
+  await expect(page.locator("[data-total]")).toHaveText("$158.00");
+  await expect(page.locator("main")).not.toContainText(/Near Mint|Grade|Raw/);
+  await expect(page.locator(".cart-item__savings")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Check out" })).toHaveCount(1);
+  if (js) {
+    await capture(page, "cart-mixed", theme);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await capture(page, "cart-mixed-wide", theme);
+    await auditPanel(page, page.locator("main"), "Cart mixed", theme);
+    assert(
+      await page
+        .locator("[data-cart-line] img")
+        .evaluateAll(
+          (images) => images.length === 2 && images.every((image) => image.complete && image.naturalWidth > 0),
+        ),
+    );
+  }
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.context().addCookies([{ name: "chase_sets_session", value: "blocked", url: origin }]);
+  await visit(page, "/account/cart");
+  await expect(page.getByText("Some items need attention")).toBeVisible();
+  await expect(page.locator("[data-total]")).toHaveText("Priced at checkout");
+  await expect(page.locator("[data-price]").filter({ hasText: "from $53.85" })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Continue to checkout" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check out" })).toHaveCount(0);
+  const merged = page.locator('[data-cart-line="cli_pikachu_a"]');
+  const input = merged.getByRole("spinbutton", { name: "Quantity" });
+  await expect(input).toHaveValue("3");
+  // The warning and merged lines extend below the short viewport. Pan as a buyer
+  // would, then verify the real target is reachable above the fixed phone tabs.
+  const submit = merged.getByRole("button", { name: js ? "Increase" : "Update quantity" });
+  const before = await submit.boundingBox();
+  assert(before);
+  await swipe(page, merged.locator("[data-reason]"), 0, -Math.min(360, before.y - 300), undefined, js);
+  const target = await submit.boundingBox();
+  const tabs = await page.locator(".market-nav__phone").boundingBox();
+  console.log("Cart pan:", theme, js, JSON.stringify({ before, target, tabs }));
+  assert(target && tabs && target.y > 0 && target.y + target.height <= tabs.y);
+  const writes = [];
+  const observe = (request) => {
+    if (request.method() === "POST" && request.url() === origin + "/account/cart/quantity") {
+      writes.push(new URLSearchParams(request.postData()));
+    }
+  };
+  page.on("request", observe);
+  if (!js) await input.fill("4");
+  await submit.tap();
+  await page.waitForURL((url) => url.pathname === "/account/cart" && url.searchParams.has("after_write"));
+  page.off("request", observe);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].getAll("line_id"), ["cli_pikachu_a", "cli_pikachu_b"]);
+  assert.deepEqual(writes[0].getAll("quantity"), ["4"]);
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
+async function chooseCheckout(page, choice) {
+  const form = page.locator(`form:has(input[name="offer"][value="${choice}"])`);
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => r.url() === origin + "/account/cart/checkout" && r.request().method() === "POST"),
+    form.getByRole("button").click(),
+  ]);
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(response.request().postData())), {
+    offer: choice,
+    line: "cli_charizard",
+    listing: "lst_vault_charizard",
+  });
+  assert.equal(response.status(), 303);
+  const next = new URL(response.headers().location, origin);
+  assert.equal(next.origin, origin);
+  assert.equal(next.pathname, "/checkout/buy/session/chk_1");
+  assert(next.searchParams.has("afterWrite"));
+}
+
+async function signedInAppearance(js) {
+  const page = await open(js, "no-preference", "light");
+  const context = page.context();
+  await context.addCookies([{ name: "chase_sets_session", value: "appearance-saved", url: origin }]);
+  const response = await page.goto("/search?q=pika");
+  const html = await response.text();
+  assert.match(html, /<html [^>]*data-theme="dark"/);
+  assert.match(html, /<body [^>]*data-reduced-motion="true"/);
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await expect(page.locator("[data-catalog-mast]")).toHaveCSS("transition-duration", "0s");
+  const filters = page.locator("#search-filters");
+  await page.locator("#search-filter-trigger").tap();
+  await expect(filters).toBeVisible();
+  await expect(filters).toHaveCSS("animation-name", "none");
+  await expect(filters).toHaveCSS("transition-duration", "0s");
+  if (js) {
+    await swipe(page, filters.locator(".motion__grip"), 0, 150, async () => {
+      assert.equal(await filters.evaluate((el) => el.getAnimations().length), 0, "no drag animation");
+    });
+  } else {
+    await filters.locator('[command="close"]').tap();
+  }
+  await expect(filters).toBeHidden();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await context.addCookies([{ name: "chase_sets_session", value: "appearance-full", url: origin }]);
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-reduced-motion", "false");
+  await page.evaluate(() => document.fonts.ready);
+  await page.locator("#search-filter-trigger").tap();
+  await expect(filters).toBeVisible();
+  assert.notEqual(await filters.evaluate((el) => getComputedStyle(el).animationName), "none");
+  await filters.evaluate((dialog) => Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)));
+  await filters.locator('[command="close"]').tap();
+  await context.clearCookies({ name: "chase_sets_session" });
+  await page.reload();
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+  await expect(page.locator("body")).not.toHaveAttribute("data-reduced-motion", "true");
+  await context.close();
+  console.log("Buyer account first paint, reduced sheet and sign-out:", js ? "scripted" : "no script");
+}
+
+async function auditPanel(page, panel, name, theme) {
+  if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
+  const findings = await panel.evaluate(async (dialog) => {
+    const result = await window.axe.run(dialog, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+    });
+    return {
+      passes: result.passes.length,
+      incomplete: result.incomplete.map((v) => v.id),
+      violations: result.violations.map((v) => [v.id, v.nodes.map((n) => [n.target, n.failureSummary])]),
+    };
+  });
+  console.log(name + " audit:", theme, JSON.stringify(findings));
+  if (findings.violations.length) violations.push({ name, theme, violations: findings.violations });
+}
+
+async function inspectAppearance(page, panel, theme) {
+  await capture(page, "appearance-buyer", theme);
+  await auditPanel(page, panel, "Appearance", theme);
+  // axe cannot resolve every label over the modal. Composite the flat backgrounds
+  // behind the actual text, not the neighboring decorative preview gradients.
+  const contrast = await panel.evaluate((dialog) => {
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+    function luminance() {
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      if (a !== 255) throw new Error("The sheet needs an opaque background for this measurement");
+      const linear = (v) => (v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    }
+    const paint = (color) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+    };
+    return Array.from(dialog.querySelectorAll("h2, legend, label, button, p"), (el) => {
+      ctx.clearRect(0, 0, 1, 1);
+      const styles = [];
+      for (let node = el; node && dialog.contains(node); node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.backgroundImage !== "none" || style.opacity !== "1") throw new Error("Check layered text manually");
+        styles.unshift(style.backgroundColor);
+      }
+      styles.forEach(paint);
+      const bg = luminance();
+      paint(getComputedStyle(el).color);
+      const fg = luminance();
+      return [el.textContent.trim(), (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05)];
+    });
+  });
+  assert(contrast.length >= 11);
+  assert.deepEqual(
+    contrast.filter(([, ratio]) => ratio < 4.5),
+    [],
+  );
+  console.log("Appearance text minimum contrast:", theme, Math.min(...contrast.map(([, ratio]) => ratio)).toFixed(2));
+  await page.setViewportSize({ width: 320, height: 568 });
+  assert(
+    await panel.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().bottom <= innerHeight + 1,
+    ),
+  );
+  for (const label of await panel.locator("label").all()) {
+    assert(await label.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
+async function editAppearance(js) {
+  const page = await open(js, "no-preference", "light");
+  const context = page.context();
+  await context.addCookies([
+    { name: "chase_sets_session", value: js ? "appearance-edit" : "appearance-plain", url: origin },
+  ]);
+  await visit(page, "/search?q=pika");
+  const search = page.locator('input[form="search-form"][name=q]');
+  if (js) await search.fill("unfinished deck");
+  const account = page.locator('summary[aria-label="Account menu"]');
+  await account.tap();
+  const opener = page.getByRole("button", { name: "Appearance", exact: true });
+  await opener.tap();
+  const panel = page.getByRole("dialog", { name: "Appearance" });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByLabel("Dark", { exact: true })).toBeChecked();
+  await expect(panel.getByLabel("Reduce motion")).toBeChecked();
+  assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  if (js) {
+    await inspectAppearance(page, panel, "dark");
+    await panel.getByLabel("System", { exact: true }).check();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    await opener.tap();
+    await expect(panel.getByLabel("Dark", { exact: true })).toBeChecked();
+  }
+  await panel.getByLabel("Light", { exact: true }).check();
+  await panel.getByLabel("Follow device").check();
+  await expect(page.locator("html")).toHaveAttribute("data-color-mode", "dark");
+  const release = Promise.withResolvers();
+  if (js) {
+    await page.route(origin + "/account/appearance", async (route) => {
+      await release.promise;
+      await route.continue();
+    });
+  }
+  const posted = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/account/appearance" && r.request().method() === "POST",
+  );
+  await panel.getByRole("button", { name: "Save appearance" }).tap();
+  if (js) {
+    try {
+      await expect(panel.locator("fieldset[inert]")).toHaveCount(2);
+      await expect(panel.getByRole("status")).toHaveCount(0);
+      await expect(page.locator("html")).toHaveAttribute("data-color-mode", "dark");
+      await expect(page.locator("body")).toHaveAttribute("data-reduced-motion", "true");
+    } finally {
+      release.resolve();
+    }
+  }
+  assert.equal((await posted).status(), js ? 200 : 303);
+  await expect(page.locator("html")).toHaveAttribute("data-color-mode", "light");
+  await expect(page.locator("body")).not.toHaveAttribute("data-reduced-motion", "true");
+  if (js) {
+    await expect(panel.getByRole("status")).toHaveText("Appearance saved.");
+    await expect(panel.locator("fieldset[inert]")).toHaveCount(0);
+    await expect(search).toHaveValue("unfinished deck");
+    await inspectAppearance(page, panel, "light");
+    await panel.getByRole("button", { name: "Close" }).tap();
+    await expect(opener).toBeFocused();
+  }
+  assert.equal(new URL(page.url()).search, "?q=pika");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-color-mode", "light");
+  const cookie = (await context.cookies()).find((c) => c.name === "chase_sets_color_mode");
+  assert(cookie.httpOnly && cookie.sameSite === "Lax" && cookie.value === "light");
+  await context.close();
+  console.log("Buyer appearance saved:", js ? "scripted" : "no script");
+}
+
+async function refusedAppearance() {
+  const page = await open(true, "reduce", "light");
+  await page.context().addCookies([{ name: "chase_sets_session", value: "appearance-conflict", url: origin }]);
+  await visit(page, "/search?q=pika");
+  await page.locator('summary[aria-label="Account menu"]').tap();
+  await page.getByRole("button", { name: "Appearance", exact: true }).tap();
+  const panel = page.getByRole("dialog", { name: "Appearance" });
+  await panel.getByLabel("System", { exact: true }).check();
+  await panel.getByRole("button", { name: "Save appearance" }).tap();
+  await expect(panel.getByRole("alert")).toContainText("Reload");
+  await expect(panel.getByRole("status")).toHaveCount(0);
+  await expect(panel.locator("fieldset[inert]")).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-color-mode", "dark");
+  const cookie = (await page.context().cookies()).find((c) => c.name === "chase_sets_color_mode");
+  assert.equal(cookie.value, "light");
+  await page.context().close();
+}
+
+async function reviewMatches(js, theme) {
+  const page = await open(js, theme === "dark" ? "no-preference" : "reduce", theme);
+  const writes = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url() === origin + "/search/cart") writes.push(req.postData());
+  });
+  await visit(page, "/search?q=orbit");
+  const openReview = page.getByRole("button", { name: "Add matching products to Buy Cart" });
+  await openReview.tap();
+  const sheet = page.getByRole("dialog", { name: "Add matching products to Buy Cart" });
+  await expect(sheet).toBeVisible();
+  const submit = sheet.getByRole("button", { name: "Add eligible products" });
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(sheet.getByText(/Adds current matches/)).toBeInViewport({ ratio: 1 });
+  await expect(sheet.getByText("Luna plush", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Sealed / English", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Medium", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Qty 1", { exact: true })).toHaveCount(3);
+  await expect(sheet.getByText("Catalog reference, not seller photos")).toBeVisible();
+  const choice = sheet.getByRole("link", { name: /Charizard.*Choose a condition/ });
+  await expect(choice).toHaveAttribute("href", "/items/charizard");
+  await expect
+    .poll(() => sheet.locator("img").evaluateAll((imgs) => imgs.filter((img) => img.naturalWidth > 0).length))
+    .toBe(3);
+  if (js) {
+    await expect(page.locator("#bulk-cart:modal")).toBeVisible();
+    await auditPanel(page, sheet, "Match review", theme);
+    await capture(page, "match-review", theme);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await capture(page, "match-review-wide", theme);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(openReview).toBeFocused();
+    await openReview.click();
+  } else {
+    await expect(sheet).toHaveCSS("position", "static");
+    await submit.focus();
+    await page.keyboard.press("Tab");
+    const focused = page.locator(":focus");
+    await expect(focused).toBeInViewport();
+    assert(
+      await focused.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        return !el.closest("dialog") && el.contains(hit);
+      }),
+      "the next keyboard target is not behind a non-modal sheet",
+    );
+  }
+  await choice.click();
+  await expect(page).toHaveURL(origin + "/items/charizard");
+  await page.goBack();
+  await expect(page).toHaveURL(js ? /\/search\?q=orbit/ : /\/search\/cart\?q=orbit/);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await visit(page, "/search/cart?q=choices");
+  await expect(sheet.getByRole("link")).toHaveCount(3);
+  await expect(sheet.getByText("Choose a language.")).toBeVisible();
+  await expect(sheet.getByRole("link", { name: /Card four/ })).toHaveAttribute("href", "/items/charizard");
+  await expect(submit).toBeDisabled();
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await visit(page, "/search/cart?q=binder");
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(sheet.getByText("Qty 1", { exact: true })).toHaveCount(250);
+  const last = sheet.getByText("Card 250", { exact: true });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(sheet.getByText(/Adds current matches/)).toBeInViewport({ ratio: 1 });
+  assert(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await visit(page, "/search/cart?q=lots");
+  await expect(sheet.getByText("Too many matches")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await visit(page, "/search/cart?q=partial");
+  assert.deepEqual(writes, [], "reviewing, choosing and closing never change the cart");
+  await submit.click();
+  const partial = page.getByRole("dialog", { name: "Buy Cart updated" });
+  await expect(partial).toContainText("Card 3: No listings are available.");
+  await expect(partial.getByText("Ready to add")).toHaveCount(0);
+  await expect(partial.getByRole("link", { name: "Review Buy Cart" })).toBeInViewport({ ratio: 1 });
+  await visit(page, "/search/cart?q=refused");
+  await submit.click();
+  await expect(sheet.getByRole("alert")).toContainText("Buy Cart is closed for changes.");
+  await expect(sheet.getByRole("heading", { name: "Ready to add", exact: true })).toBeVisible();
+  await expect(sheet.getByText("Ready to add: 2. Products needing options: 1.", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Card 3", { exact: true })).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await visit(page, "/search/cart?q=lost");
+  const attempt = await sheet.locator("input[name=attempt]").inputValue();
+  await submit.click();
+  await expect(sheet.getByRole("alert")).toContainText("may or may not");
+  await expect(sheet.getByText("Ready to add")).toHaveCount(0);
+  await expect(submit).toHaveCount(0);
+  await expect(sheet.locator("input[name=attempt]")).toHaveValue(attempt);
+  assert.equal(writes.length, 3, "no automatic retry after an uncertain write");
+  await page.context().close();
+}
+
+async function checkoutAwaitingQuote(js, theme) {
+  const page = await open(js, "reduce", theme);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "wallet_unread", url: origin }]);
+  await visit(page, "/checkout/buy/session/chk_1");
+  const bar = page.locator(".checkout-page__bar");
+  const summary = page.locator(".checkout-page__mobile-summary");
+  await expect(page.locator('[data-commit="pay"]')).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Update totals" })).toBeVisible();
+  await checkCheckoutInset(page);
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("Pending");
+  await expect(summary.locator("summary")).toContainText("Pending");
+  await summary.locator("summary").tap();
+  await expect(summary.locator("[data-total]")).toHaveText("Pending");
+  await expect(summary.locator("[data-fee]")).toHaveText("Calculated before payment");
+  await expect(summary.locator("dl.foil-panel__amounts")).toContainText("$620.00");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator("aside [data-total]")).toHaveText("Pending");
+  await page.context().close();
+}
+
+async function checkoutRecordedPayment(js, theme) {
+  const page = await open(js, "reduce", theme);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
+  // A different payment method in the URL must not reprice an existing payment.
+  await visit(page, "/checkout/buy/session/chk_paid?paymentMethodCategory=bank-account");
+  const summary = page.locator(".checkout-page__mobile-summary");
+  await expect(summary.locator("summary")).toContainText("$638.83");
+  await summary.locator("summary").tap();
+  await expect(summary.locator("[data-total]")).toHaveText("$638.83");
+  await expect(summary.locator("[data-fee]")).toHaveCount(0);
+  await expect(page.locator("[data-commit]")).toHaveCount(0);
+  await expect(page.locator('[data-payment="pay_1"]')).toContainText("$638.83");
+  await expect(page.locator('[data-payment="pay_1"]').getByRole("link", { name: "Continue to payment" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Continue to payment" })).toHaveCount(1);
+  await visit(page, "/checkout/buy/session/chk_payment_captured");
+  const recorded = page.locator('[data-payment="pay_captured"]');
+  await expect(recorded.getByRole("heading", { name: "Paid", exact: true })).toBeVisible();
+  await expect(recorded.getByRole("link", { name: "View payment" })).toHaveAttribute(
+    "href",
+    "/account/payments/pay_captured",
+  );
+  await expect(page.getByText("Continue to payment", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "View payment" })).toHaveCount(1);
+  await expect(page.locator(".checkout-page__bar")).toHaveCount(0);
+  await capture(page, "checkout-recorded", theme);
+  await visit(page, "/checkout/buy/session/chk_paydown");
+  await expect(summary.locator("summary")).toContainText("Pending");
+  await expect(page.locator("[data-commit]")).toHaveCount(0);
+  await page.context().close();
+}
+
+try {
+  await checkoutRecordedPayment(true, "dark");
+  await checkoutRecordedPayment(false, "light");
+  await checkoutAwaitingQuote(true, "dark");
+  await checkoutAwaitingQuote(false, "light");
+  await reviewMatches(false, "dark");
+  await reviewMatches(true, "dark");
+  await reviewMatches(true, "light");
+  await signedInAppearance(true);
+  await signedInAppearance(false);
+  await editAppearance(true);
+  await editAppearance(false);
+  await refusedAppearance();
+  for (const [js, motion, theme] of [
+    [true, "no-preference", "dark"],
+    [true, "reduce", "light"],
+    [false, "reduce", "dark"],
+  ]) {
+    const page = await open(js, motion, theme);
+    await listingEvidence(page, js, theme);
+    await storefront(page, js, theme);
+    await visit(page, "/search?q=pika");
+    const trigger = page.locator("#search-filter-trigger");
+    const filters = page.locator("#search-filters");
+    await trigger.tap();
+    await filters.waitFor({ state: "visible" });
+    const grip = filters.locator(".motion__grip");
+    if (js) {
+      await grip.waitFor({ state: "visible" });
+      assert.equal(await filters.evaluate((el) => getComputedStyle(el).animationName === "none"), motion === "reduce");
+      await swipe(page, grip, 0, 36);
+      assert(await filters.evaluate((el) => el.open));
+      const content = filters.locator(".search-page__facet").first();
+      assert(await filters.evaluate((el) => el.scrollHeight > el.clientHeight));
+      await swipe(page, content.locator("summary"), 0, -140);
+      await page.waitForFunction(() => document.querySelector("#search-filters").scrollTop > 0);
+      assert(await filters.evaluate((el) => el.open));
+      await swipe(page, grip, 0, 150);
+      await filters.waitFor({ state: "hidden" });
+      assert.equal(await page.locator("#search-words").inputValue(), "pika");
+      await trigger.press("Enter");
+      await filters.waitFor({ state: "visible" });
+      await page.keyboard.press("Escape");
+      await filters.waitFor({ state: "hidden" });
+      assert(await trigger.evaluate((el) => document.activeElement === el));
+    } else {
+      assert(!(await grip.isVisible()));
+      await filters.locator('[command="close"]').tap();
+      await filters.waitFor({ state: "hidden" });
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    assert(await filters.isVisible());
+    assert.equal(await filters.evaluate((el) => getComputedStyle(el).opacity), "1");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await visit(page, "/items/pictured");
+    const photos = page.locator('input[name="item-gallery"]');
+    assert.equal(await photos.count(), 3);
+    if (js) {
+      await swipe(page, page.locator(".item-detail__shot:visible"), -85, 2);
+      assert(await photos.nth(1).isChecked());
+      await swipe(page, page.locator(".item-detail__shot:visible"), 85, 0);
+      assert(await photos.first().isChecked());
+      const before = await page.evaluate(() => scrollY);
+      await swipe(page, page.locator(".item-detail__shot:visible"), 0, -140);
+      await page.waitForFunction((y) => scrollY > y, before);
+      assert(await photos.first().isChecked());
+    }
+    await photos.first().press("ArrowRight");
+    assert(await photos.nth(1).isChecked());
+    await visit(page, "/items/luna-plush");
+    await expect(page.getByText("Catalog reference, not seller photos")).toBeVisible();
+    assert.equal(await page.locator("h1").innerText(), "Luna plush");
+    await expect(page.getByRole("navigation", { name: "Choose market intent" })).toHaveCount(1);
+    assert.equal(await page.locator('[name^="dimension."]').count(), 0);
+    const shot = page.locator(".item-detail__shot:visible");
+    await shot.evaluate((img) => img.decode());
+    if (js) await capture(page, "catalog-item", theme);
+    assert.equal(await shot.evaluate((img) => getComputedStyle(img).objectFit), "contain");
+    if (js) await swipe(page, shot, -90, 0);
+    else await page.locator(".item-detail__thumb").last().tap();
+    assert(await photos.nth(1).isChecked());
+    assert.equal(new URL(page.url()).pathname, "/items/luna-plush");
+    await visit(page, "/items/charizard?dimension.dim_form=chc_raw");
+    const graded = page.locator('a[href="/items/charizard?dimension.dim_form=chc_graded"]').first();
+    await graded.click();
+    const grade = page.locator('select[name="dimension.dim_grade"]');
+    await grade.focus();
+    // A live market update can replace the dock while the grade field keeps focus.
+    await expect(page.locator("#item-dock")).toHaveCSS("position", "static");
+    await expect(grade).toBeFocused();
+    await grade.selectOption("chc_grade_7");
+    await grade.locator("..").locator("button").click();
+    await page.waitForURL(/dimension.dim_grade=chc_grade_7/);
+    assert.equal(await grade.inputValue(), "chc_grade_7");
+    const exact = new URL(page.url());
+    const listing = page.locator('form:has(button[value="add-listing"])');
+    await expect(listing.locator('input[name="lock"]')).toHaveValue("lst_psa");
+    await expect(listing.locator('input[name="product"]')).toHaveValue(
+      "cat_charizard::dim_form:chc_graded|dim_condition:-|dim_grade:chc_grade_7",
+    );
+    await expect(page.locator("#item-dock")).toContainText("735.00");
+    await page.goBack({ waitUntil: "commit" });
+    await page.waitForURL(/chc_graded$/);
+    await page.goBack({ waitUntil: "commit" });
+    await page.locator('a[href*="dim_condition=chc_nm"]').first().waitFor();
+    await visit(page, exact.pathname + exact.search);
+    const [add] = await Promise.all([
+      page.waitForResponse((r) => r.url() === origin + "/items/charizard/cart" && r.request().method() === "POST"),
+      listing.locator('button[value="add-listing"]').click(),
+    ]);
+    const added = new URLSearchParams(add.request().postData());
+    assert.equal(added.get("lock"), "lst_psa");
+    assert.equal(added.get("intent"), "add-listing");
+    await expect(page.getByText("Added to buy cart", { exact: true })).toBeVisible();
+    const viewCart = page.getByRole("link", { name: "View buy cart", exact: true });
+    await expect(viewCart).toHaveAttribute("href", /^\/account\/cart\?after_write=/);
+    await viewCart.click();
+    const line = page.locator('[data-cart-line="cli_new"]');
+    await expect(line).toContainText("Charizard");
+    await expect(line).toContainText("Graded");
+    await expect(line).toContainText("Grade 7");
+    await expect(line).toContainText("Card Vault");
+    await expect(line.locator("[data-price]")).toContainText("735.00");
+    await expect(page.locator("[data-total]")).toContainText("735.00");
+    await expect(page.locator(".cart-item__totals")).toContainText(/calculated at checkout/i);
+    await page.context().clearCookies();
+    await page.context().addCookies([
+      { name: "chase_sets_session", value: "buyer", url: origin },
+      { name: "chase_sets_color_mode", value: theme, url: origin, httpOnly: true },
+    ]);
+    await visit(page, "/account/cart");
+    assert.match(await page.locator("[data-total]").innerText(), /421\.49/);
+    await expect(page.locator(".cart-item__bar")).toContainText("Estimated item subtotal");
+    await expect(page.locator(".cart-item__savings")).toContainText("Save $10.99 on items with Card Vault");
+    await expect(page.locator(".cart-item__savings")).toContainText("Switching sellers can change shipping.");
+    await expect(page.getByText("Estimated total", { exact: true })).toHaveCount(0);
+    assert.match(await page.locator(".cart-item__totals").innerText(), /calculated at checkout/i);
+    assert.equal(await page.locator('form[action="/account/cart/checkout"]').count(), 2);
+    await expect(page.locator('.cart-item__savings input[name="offer"]')).toHaveValue("accepted");
+    await expect(page.locator('.cart-item__bar input[name="offer"]')).toHaveValue("declined");
+    await inspectCart(page, js, theme);
+    await page.locator("[data-cart-line] [data-quantity]").first().focus();
+    await expect(page.locator(".cart-item__bar")).toHaveCSS("position", "static");
+    await chooseCheckout(page, "accepted");
+    await visit(page, "/account/cart");
+    await chooseCheckout(page, "declined");
+    await mixedCart(page, js, theme);
+    // A different fixture owns the address-aware checkout quote. Never submit a payment.
+    await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
+    await visit(page, "/checkout/buy/session/chk_1");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checkCheckoutInset(page);
+    const mobileSummary = page.locator(".checkout-page__mobile-summary");
+    const toggle = mobileSummary.locator("summary");
+    await expect(toggle.getByText("1 item", { exact: true })).toBeVisible();
+    await expect(toggle.locator("svg")).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 740 });
+    assert(await toggle.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.offsetHeight >= 44));
+    await toggle.press("Enter");
+    await expect(toggle.locator("svg")).toHaveCSS("rotate", "180deg");
+    await expect(mobileSummary.getByRole("heading", { name: "Order summary", exact: true })).toHaveCount(1);
+    await expect(mobileSummary.getByText("1 item", { exact: true })).toHaveCount(1);
+    await expect(toggle.getByText("1 item", { exact: true })).toBeVisible();
+    await toggle.press("Space");
+    await expect(mobileSummary).not.toHaveAttribute("open");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await toggle.tap();
+    const quote = page.locator(".checkout-page__mobile-summary dl.foil-panel__amounts");
+    await expect(quote).toBeVisible();
+    await expect(quote.locator("[data-total]")).toContainText("$638.83");
+    await expect(quote.locator("[data-fee]")).toContainText("$18.83");
+    await expect(quote).toHaveCSS("display", "grid");
+    if (js) {
+      await auditPanel(page, quote, "Checkout quote", theme);
+      await quote.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await capture(page, "checkout-quote", theme);
+    }
+    const summary = await page.locator("main").textContent();
+    assert(summary.includes("$620.00") && summary.includes("$18.83") && summary.includes("$638.83"));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const rail = page.locator("aside dl.foil-panel__amounts");
+    await expect(page.locator("aside .checkout-page__summary-head").getByText("1 item", { exact: true })).toBeVisible();
+    await expect(rail).toBeVisible();
+    await expect(rail.locator("[data-total]")).toHaveText("$638.83");
+    await expect(rail.locator("[data-fee]")).toHaveText("$18.83");
+    await page.context().close();
+    console.log("Buyer mobile:", theme, motion, js ? "touch and keyboard" : "no script");
+  }
+  assert.deepEqual(errors, []);
+  assert.deepEqual(violations, []);
+} finally {
+  await browser.close();
+}
