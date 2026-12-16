@@ -713,11 +713,74 @@ describe("idle draft cleanup under the PR lock", () => {
 });
 
 describe("preview deploy under the PR lock", () => {
-  it("releases only the failed installation's own namespace after collecting evidence", () => {
+  const current = {
+    ...closedPullRequest,
+    state: "open",
+    head: { sha: closedHead, repo: { full_name: syntheticRepository } },
+    labels: [],
+  };
+  it.each([
+    ["unlabelled", current, true],
+    ["unrelated label", { ...current, labels: [{ name: "catalog" }] }, true],
+    ["review requested during smoke", { ...current, labels: [{ name: "Preview" }] }, false],
+    ["unknown labels", { ...current, labels: null }, false],
+    ["invalid label", { ...current, labels: [{}] }, false],
+    ["wrong PR", { ...current, number: current.number + 1 }, false],
+    ["closed", { ...current, state: "closed" }, false],
+    ["new head", { ...current, head: { ...current.head, sha: "a".repeat(40) } }, false],
+    ["fork", { ...current, head: { ...current.head, repo: { full_name: "other/repo" } } }, false],
+    ["unavailable", current, false, true],
+  ])(
+    "checks live review intent before releasing a successful smoke: %s",
+    (_, fixture, allowed, unavailable = false) => {
+      const { steps } = parse(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8")).jobs[
+        "preview-deploy-smoke"
+      ];
+      const check = steps.find(({ id }) => id === "smoke_retention");
+      const root = mkdtempSync(path.join(tmpdir(), "preview-retention-"));
+      roots.push(root);
+      const output = path.join(root, "output").replaceAll("\\", "/");
+      writeFileSync(output, "");
+      expect(check.if).toContain("success() && github.event_name == 'pull_request'");
+      expect(check.if).toContain("!contains(github.event.pull_request.labels.*.name, 'preview')");
+      for (const id of ["preview_deploy", "preview_smoke", "preview_money_smoke"]) {
+        expect(check.if).toContain(`steps.${id}.outcome == 'success'`);
+        expect(steps.findIndex((step) => step.id === id)).toBeGreaterThan(-1);
+      }
+      const result = spawnSync(
+        bashLauncher,
+        [
+          "-c",
+          [
+            'timeout() { test "$1" = 30s || return 9; shift; "$@"; }',
+            'gh() { test "$*" = "api --method GET repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" || return 9; printf "%s\\n" "$FIXTURE_PR"; test "$UNAVAILABLE" = false; }',
+            check.run,
+          ].join("\n"),
+        ],
+        {
+          env: {
+            ...process.env,
+            PR_NUMBER: String(current.number),
+            EXPECTED_PR_HEAD: closedHead,
+            GITHUB_REPOSITORY: syntheticRepository,
+            GITHUB_OUTPUT: output,
+            FIXTURE_PR: JSON.stringify(fixture),
+            UNAVAILABLE: String(unavailable),
+          },
+          encoding: "utf8",
+          timeout: 10_000,
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(output, "utf8").trim()).toBe(allowed ? "release=true" : "");
+    },
+  );
+
+  it("releases only this attempt's failed install or confirmed disposable smoke after collecting evidence", () => {
     const { steps } = parse(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8")).jobs[
       "preview-deploy-smoke"
     ];
-    const cleanup = steps.find(({ name }) => name === "Release failed preview install");
+    const cleanup = steps.find(({ name }) => name === "Release disposable preview namespace");
     const reset = steps.findIndex(({ name }) => name === "Reset preview namespace");
     const deploy = steps.findIndex(({ id }) => id === "preview_deploy");
     expect(reset).toBeGreaterThan(-1);
@@ -726,7 +789,7 @@ describe("preview deploy under the PR lock", () => {
     expect(steps[reset]["continue-on-error"]).toBeFalsy();
     expect(steps[deploy].if).toBeUndefined();
     expect(cleanup?.if).toBe(
-      "always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled')",
+      "always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' || (success() && steps.smoke_retention.outputs.release == 'true'))",
     );
     expect(cleanup.env.PR_NUMBER).toBe("${{ github.event.pull_request.number }}");
     for (const name of ["Capture preview Kubernetes deploy diagnostics", "Snapshot preview Postgres connections"]) {

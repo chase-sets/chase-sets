@@ -40,7 +40,15 @@ export function requestMergedPreviewCleanup(repository, sha, gh = github) {
   )
     return;
   const { jobs } = get(`actions/runs/${run.id}/jobs?per_page=100`);
-  if (!jobs.some((job) => job.name === "Deploy Preview and Smoke" && job.conclusion === "success")) return;
+  const deploy = jobs.find((job) => job.name === "Deploy Preview and Smoke" && job.conclusion === "success");
+  if (!deploy) return;
+  // A shared head is not evidence that this PR's namespace was released.
+  if (
+    run.pull_requests?.length === 1 &&
+    run.pull_requests[0].number === pr.number &&
+    deploy.steps?.some((step) => step.name === "Release disposable preview namespace" && step.conclusion === "success")
+  )
+    return;
 
   gh([
     "workflow",

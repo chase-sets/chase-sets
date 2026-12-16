@@ -56,6 +56,19 @@ it("requests a single closed-only recheck bound to the deployed head, never a di
 });
 
 it.each([
+  [[41], "success", 0],
+  [[41], "skipped", 1],
+  [[41], "failure", 1],
+  [[42], "success", 1],
+  [[41, 42], "success", 1],
+  [[], "success", 1],
+])("requires release evidence specific to the merged PR (%j, %s)", (numbers, conclusion, count) => {
+  const runs = [{ ...run, pull_requests: numbers.map((number) => ({ number })) }];
+  const jobs = [{ ...job, steps: [{ name: "Release disposable preview namespace", conclusion }] }];
+  expect(requests({ runs, jobs })).toHaveLength(count);
+});
+
+it.each([
   { pulls: [] },
   { pulls: [pr, pr] },
   { pulls: [{ ...pr, state: "open" }] },

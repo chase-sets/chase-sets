@@ -2346,6 +2346,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Smoke check
+        id: preview_smoke
         env:
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
@@ -2365,6 +2366,7 @@ jobs:
             "https://${{ steps.preview_domains.outputs.admin_domain }}"
 
       - name: Stripe money smoke
+        id: preview_money_smoke
         env:
           SMOKE_REGISTER_SELLER: "true"
           SMOKE_SELLER_EMAIL: stripe-preview+pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}@chasesets.test
@@ -2399,10 +2401,38 @@ jobs:
             --release "$CHASE_SETS_HELM_RELEASE" ||
             echo "::warning::Preview Postgres connection snapshot failed; this run records no held-connection count."
 
-      # Helm's atomic rollback leaves the Postgres hook behind. Release it
-      # under the same PR lock, even if it is still Pending on cancellation.
-      - name: Release failed preview install
-        if: always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled')
+      # A review request at dispatch or during smoke keeps this installation.
+      # Uncertain reads never authorize deleting a successful preview.
+      - name: Check whether this smoke preview needs to stay online
+        id: smoke_retention
+        if: >-
+          success() && github.event_name == 'pull_request' &&
+          steps.preview_deploy.outcome == 'success' && steps.preview_smoke.outcome == 'success' &&
+          steps.preview_money_smoke.outcome == 'success' && !contains(github.event.pull_request.labels.*.name, 'preview')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+             jq -se --argjson number "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" --arg head "$EXPECTED_PR_HEAD" '
+               length == 1 and (.[0] |
+                 .number == $number and .state == "open" and .base.repo.full_name == $repo and
+                 .head.repo.full_name == $repo and .head.sha == $head and
+                 (.labels | type == "array" and all(.[]; (.name | type == "string" and ascii_downcase != "preview")))
+               )' >/dev/null; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Keeping preview: review requested or current PR and labels not confirmed."
+          fi
+
+      # Same lock and namespace reset for both cases. Failed installs can leave a
+      # Pending Postgres hook; a successful unlabelled smoke needs no review URL.
+      - name: Release disposable preview namespace
+        if: >-
+          always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' ||
+          (success() && steps.smoke_retention.outputs.release == 'true'))
         timeout-minutes: 6
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
