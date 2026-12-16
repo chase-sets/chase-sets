@@ -468,11 +468,11 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       "not-sql",
     );
     expect(callAt(result, "bounded-contexts/identity/features/api-keys/api/route.ts", 168)?.outcome).toBe("not-sql");
-    expect(callAt(result, "contracts/event-core/projector.ts", 130)).toBeUndefined();
+    expect(callAt(result, "contracts/event-core/projector.ts", 136)).toBeUndefined();
     const projectorLines = readFileSync(path.join(repoRoot, "contracts/event-core/projector.ts"), "utf8").split(
       /\r?\n/,
     );
-    expect(projectorLines[129]).toContain('NonNullable<ProjectorHandlerContext["db"]>');
+    expect(projectorLines[135]).toContain('NonNullable<ProjectorHandlerContext["db"]>');
   });
 
   it("reports complete unprovable-form messages and only the sanctioned resolution", () => {
