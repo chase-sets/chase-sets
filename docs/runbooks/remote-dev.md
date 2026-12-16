@@ -89,10 +89,12 @@ pnpm run remote-dev -- prune-expired --force
 The session name is generated from branch, short SHA, and a random suffix. Pass `--name <slug>` to choose one.
 
 GitHub Actions creates Kubernetes PR previews through
-`.github/workflows/platform-pr.yml` for same-repository deploy-scoped PRs. Add
-the `preview` label to create or refresh one same-repository PR preview for
-non-deploy-scoped review; closing the PR destroys the preview namespace
-through `.github/workflows/platform-preview-cleanup.yml`.
+`.github/workflows/platform-pr.yml` for same-repository deploy-scoped PRs.
+By default the job releases its node after successful smoke checks. For a
+review URL, add the `preview` label before the next push. This requests a
+cluster deployment even for ordinary app changes and keeps it for review.
+Adding the label alone does not start a run. Closing the PR retires the
+site through `.github/workflows/platform-preview-cleanup.yml`.
 Forked PRs do not receive DigitalOcean credentials. Remote dev sessions remain
 manual operator-owned Droplets for branch-level HTTPS review or remote Codex
 work when a disposable VM is more useful than the shared preview cluster.
