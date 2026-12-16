@@ -652,6 +652,8 @@ pub(crate) async fn write(
             });
             if form.threshold.is_some() || form.cost_below.is_some() || form.cost_above.is_some() {
                 body["threshold"] = json!(form.threshold);
+            }
+            if [form.cost_below.as_deref(), form.cost_above.as_deref()].into_iter().flatten().any(|amount| !amount.is_empty()) {
                 body["costBelow"] = json!(form.cost_below);
                 body["costAbove"] = json!(form.cost_above);
             }

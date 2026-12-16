@@ -28,8 +28,13 @@ import {
   cortenAdminBinaryPath,
   cortenPublicBinaryPath,
   cortenMarketplaceBinaryPath,
+  devDiscoveryHostWorkerEnv,
+  discoveryHostBinaryPath,
   isBrowserE2eTarget,
+  readSandboxPostgresCa,
   resolveBrowserE2eSystemTarget,
+  resolveDevDiscoveryHost,
+  typescriptDevDiscoveryHostWorkerEnv,
 } from "./dev-system-config.mjs";
 
 const temporaryDirectories = [];
@@ -759,5 +764,145 @@ describe("dev system target env overrides", () => {
     expect(childEnvironment).not.toHaveProperty("PGHOSTADDR");
     expect(childEnvironment).not.toHaveProperty("RELEASE_EVIDENCE_SPACES_ACCESS_ID");
     expect(childEnvironment).not.toHaveProperty("RELEASE_EVIDENCE_SPACES_SECRET_KEY");
+  });
+});
+
+describe("native Discovery host in a development stack", () => {
+  const ca = path.resolve("/synthetic/artifacts/dev-postgres/ca.crt");
+  const binary = path.resolve("/synthetic/discovery-projections");
+  const sandbox = {
+    contextDatabaseUrls: {
+      catalog: "postgresql://cs_x_catalog:cs_x_catalog@localhost:6400/cs_x_catalog",
+      discovery: "postgresql://cs_x_discovery:cs_x_discovery@localhost:6400/cs_x_discovery",
+    },
+    controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
+  };
+
+  it("keeps the TypeScript projections unless native is asked for, on every platform", () => {
+    expect(resolveDevDiscoveryHost({}, "linux")).toBeUndefined();
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "win32")).toBeUndefined();
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "linux")).toEqual({
+      binary: discoveryHostBinaryPath({}, "linux"),
+    });
+    expect(path.isAbsolute(discoveryHostBinaryPath({}))).toBe(true);
+    expect(discoveryHostBinaryPath({ WORKER_DISCOVERY_HOST_BINARY: binary })).toBe(binary);
+    // Windows runs the same host on named pipes; Cargo names its build with .exe there.
+    const windows = resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "win32");
+    expect(path.basename(windows.binary)).toBe("discovery-projections.exe");
+    expect(path.basename(discoveryHostBinaryPath({}, "linux"))).toBe("discovery-projections");
+    expect(
+      resolveDevDiscoveryHost(
+        { CHASE_SETS_DEV_DISCOVERY_HOST: "native", WORKER_DISCOVERY_HOST_BINARY: binary },
+        "win32",
+      ),
+    ).toEqual({ binary });
+    expect(() => resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "on" }, "linux")).toThrow(
+      "typescript or native",
+    );
+  });
+
+  it("binds the worker's host to each owner over verified TLS with the sandbox CA", () => {
+    const env = devDiscoveryHostWorkerEnv({ binary, ca, sandbox });
+    expect(env).toMatchObject({
+      WORKER_DISCOVERY_CATEGORY_HOST: "native",
+      WORKER_DISCOVERY_SEARCH_HOST: "native",
+      WORKER_DISCOVERY_HOST_BINARY: binary,
+      CHASE_SETS_DEV_POSTGRES_CA: ca,
+    });
+    for (const [name, database] of [
+      ["BOOTSTRAP_DATABASE_URL_CATALOG", "cs_x_catalog"],
+      ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "cs_x_discovery"],
+      ["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "cs_x_control"],
+    ]) {
+      const url = new URL(env[name]);
+      expect([url.hostname, url.username, url.pathname]).toEqual(["localhost", database, `/${database}`]);
+      expect([...url.searchParams]).toEqual([
+        ["sslmode", "verify-full"],
+        ["sslrootcert", ca],
+        ["uselibpqcompat", "true"],
+      ]);
+    }
+    expect(() =>
+      devDiscoveryHostWorkerEnv({
+        binary,
+        ca,
+        sandbox: { ...sandbox, controlDatabaseUrl: sandbox.controlDatabaseUrl.replace("localhost", "127.0.0.1") },
+      }),
+    ).toThrow("plain localhost");
+    expect(() =>
+      devDiscoveryHostWorkerEnv({
+        binary,
+        ca,
+        sandbox: { ...sandbox, controlDatabaseUrl: `${sandbox.controlDatabaseUrl}?sslmode=disable` },
+      }),
+    ).toThrow("plain localhost");
+    expect(() => devDiscoveryHostWorkerEnv({ binary: "discovery-projections", ca, sandbox })).toThrow("absolute");
+    expect(() => devDiscoveryHostWorkerEnv({ binary, ca: "ca.crt", sandbox })).toThrow("absolute");
+  });
+
+  it("passes the host's explicit bindings and CA to the worker, never ambient ones", () => {
+    const explicit = devDiscoveryHostWorkerEnv({ binary, ca, sandbox });
+    const environment = buildPlatformChildEnvironment(
+      {
+        PATH: "local-path",
+        CHASE_SETS_DEV_POSTGRES_CA: "/ambient/ca.crt",
+        BOOTSTRAP_DATABASE_URL_CATALOG: "postgresql://ambient:ambient@db.invalid/catalog",
+      },
+      explicit,
+    );
+    expect(environment).toEqual({ PATH: "local-path", ...explicit });
+    expect(buildPlatformChildEnvironment({ CHASE_SETS_DEV_POSTGRES_CA: ca }, {})).toEqual({});
+    expect(buildPlatformChildEnvironment({}, { CHASE_SETS_DEV_POSTGRES_CA: "relative/ca.crt" })).toEqual({});
+    expect(buildPlatformChildEnvironment({}, { CHASE_SETS_DEV_POSTGRES_CA: path.resolve("/etc/other.pem") })).toEqual(
+      {},
+    );
+    expect(() =>
+      buildPlatformChildEnvironment(
+        {},
+        { BOOTSTRAP_DATABASE_URL_CATALOG: "postgresql://cs_x_catalog:x@db.invalid/cs_x_catalog" },
+      ),
+    ).toThrow("must be a local sandbox PostgreSQL URL");
+  });
+
+  it("keeps a TypeScript-mode worker off any host settings the developer's shell carries", () => {
+    const environment = buildPlatformChildEnvironment(
+      {
+        PATH: "local-path",
+        WORKER_DISCOVERY_CATEGORY_HOST: "native",
+        WORKER_DISCOVERY_SEARCH_HOST: "native",
+        WORKER_DISCOVERY_HOST_BINARY: binary,
+      },
+      typescriptDevDiscoveryHostWorkerEnv,
+    );
+    expect(environment).toEqual({
+      PATH: "local-path",
+      WORKER_DISCOVERY_CATEGORY_HOST: "off",
+      WORKER_DISCOVERY_SEARCH_HOST: "off",
+      WORKER_DISCOVERY_HOST_BINARY: "",
+    });
+  });
+
+  it("reads exactly one PEM certificate from the owned sandbox Postgres", () => {
+    const pem = "-----BEGIN CERTIFICATE-----\nTUlJQg==\n-----END CERTIFICATE-----\n";
+    const calls = [];
+    const read = (stdout, status = 0) =>
+      readSandboxPostgresCa({
+        invocation: { command: "docker", args: ["compose", "-p", "owned"] },
+        env: { PATH: "local-path", DATABASE_URL: "synthetic-database-url" },
+        execute: (command, args, options) => {
+          calls.push({ command, args, env: options.env });
+          return { status, stdout };
+        },
+      });
+    expect(read(pem)).toBe(pem);
+    expect(calls[0]).toEqual({
+      command: "docker",
+      args: ["compose", "-p", "owned", "exec", "-T", "postgres", "cat", "/var/lib/postgresql/tls/ca.crt"],
+      env: { PATH: "local-path" },
+    });
+    expect(read(pem.replaceAll("\n", "\r\n"))).toBe(pem);
+    expect(() => read("", 1)).toThrow("Unable to read the sandbox Postgres CA");
+    expect(() => read("-----BEGIN PRIVATE KEY-----\nTUlJQg==\n-----END PRIVATE KEY-----\n")).toThrow("single PEM");
+    expect(() => read(`${pem}${pem}`)).toThrow("single PEM");
   });
 });

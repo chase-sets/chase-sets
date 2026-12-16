@@ -1,0 +1,495 @@
+import { createHash, randomUUID } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { expect, test, type Page } from "@playwright/test";
+import { syntheticSeller, withLocalMarketplace } from "./local-marketplace";
+import { onCortenMarketplace, onDeployedMarketplace } from "./system";
+
+const root = "/api/marketplace/account/sales/channel-postage/";
+const id = (digit: string) => "cfr_" + digit.repeat(64);
+const address = (name: string, line1: string, line2?: string) => ({
+  name,
+  line1,
+  ...(line2 ? { line2 } : {}),
+  city: "Chicago",
+  state: "IL",
+  postalCode: "60601",
+  country: "US",
+});
+const shipFrom = {
+  name: "Northside Cards",
+  line1: "2 Shop St",
+  city: "Austin",
+  state: "TX",
+  postalCode: "78701",
+  country: "US",
+};
+// Two orders to the same address on the same connection share a letter; the third is a parcel.
+const orders = [
+  {
+    recordId: id("a"),
+    externalOrderReference: "1234",
+    together: true,
+    letter: true,
+    shipTo: address("Jordan Lee", "418 W Erie St", "Apt 3B"),
+    lines: [{ itemTitle: "Charizard ex - Obsidian Flames", quantity: 1 }],
+  },
+  {
+    recordId: id("b"),
+    externalOrderReference: "1240",
+    together: true,
+    letter: true,
+    shipTo: address("Jordan Lee", "418 W Erie St", "Apt 3B"),
+    lines: [{ itemTitle: "Pikachu - Base Set", quantity: 2 }],
+  },
+  {
+    recordId: id("c"),
+    externalOrderReference: "1251",
+    together: false,
+    letter: false,
+    shipTo: address("Sam Ortiz", "77 N Wacker Dr"),
+    lines: [{ itemTitle: "Umbreon VMAX - Evolving Skies", quantity: 1 }],
+  },
+];
+type Order = (typeof orders)[number];
+type Package = {
+  recordId: string;
+  externalOrderReference: string;
+  orders: { recordId: string; externalOrderReference: string }[];
+  combined: boolean;
+  mailpiece: "letter" | "parcel";
+  service: string;
+  amountCents: number;
+  currency: "USD";
+  notes: string[];
+};
+type State = "waiting" | "bought" | "checking";
+type Confirmed = {
+  attempt: string;
+  digest: string;
+  recordIds: string[];
+  separate: string[];
+  packages: Package[];
+  states: Map<string, State>;
+};
+
+// Only the platform API is a stand-in. It answers as Fulfillment's channel postage does: a review
+// freezes which orders share a package and their price under a digest; a confirmation records that
+// once and buys at most one package per request, so the page continues by itself; a package is
+// charged at most once, however often its batch is confirmed again; and a purchase whose answer was
+// lost stays "checking" until Check label finds the label the provider already bought. `charges`
+// lists every label paid for, so a second charge for any package fails the test.
+function postageApi({ loseFirstAnswer = false } = {}) {
+  const charges: string[] = [];
+  const batches = new Map<string, Confirmed>();
+  let lose = loseFirstAnswer;
+  const byId = new Map(orders.map((order) => [order.recordId, order]));
+  const pkg = (members: Order[]): Package => {
+    const [lead] = members as [Order, ...Order[]];
+    const letter = members.every((order) => order.letter);
+    return {
+      recordId: lead.recordId,
+      externalOrderReference: lead.externalOrderReference,
+      orders: members.map(({ recordId, externalOrderReference }) => ({ recordId, externalOrderReference })),
+      combined: members.length > 1,
+      mailpiece: letter ? "letter" : "parcel",
+      service: letter ? "First" : "GroundAdvantage",
+      amountCents: letter ? 73 : 499,
+      currency: "USD",
+      notes: letter ? [] : ["Order " + lead.externalOrderReference + " is $50.00 or more, so it ships tracked."],
+    };
+  };
+  const stateOf = (recordId: string) => {
+    for (const batch of batches.values())
+      for (const p of batch.packages)
+        if (p.orders.some((order) => order.recordId === recordId)) {
+          const state = batch.states.get(p.recordId)!;
+          if (state !== "waiting") return state;
+        }
+    return null;
+  };
+  function review(recordIds: string[], separate: string[]) {
+    const apart = new Set(separate);
+    const chosen = recordIds.map((recordId) => byId.get(recordId)!).filter((order) => !stateOf(order.recordId));
+    const excluded = recordIds
+      .filter((recordId) => stateOf(recordId))
+      .map((recordId) => ({
+        code: "labeled",
+        externalOrderReference: byId.get(recordId)!.externalOrderReference,
+        reason: "This order already has a label.",
+        nextAction: "Print it from its batch.",
+      }));
+    const together = chosen.filter((order) => order.together);
+    // Shipping one order of a package on its own ships each of its orders on its own.
+    if (together.some((order) => apart.has(order.recordId))) for (const order of together) apart.add(order.recordId);
+    const packages: Package[] = [];
+    for (const order of chosen) {
+      if (order.together && together.length > 1 && !apart.has(order.recordId)) {
+        if (order === together[0]) packages.push(pkg(together));
+      } else packages.push(pkg([order]));
+    }
+    const digest = createHash("sha256")
+      .update(JSON.stringify(packages.map((p) => [p.orders.map((order) => order.recordId), p.service, p.amountCents])))
+      .digest("hex");
+    const combined = packages.filter((p) => p.combined);
+    const services = new Map<string, { service: string; count: number; totalCents: number }>();
+    for (const p of packages) {
+      const line = services.get(p.service) ?? { service: p.service, count: 0, totalCents: 0 };
+      line.count++;
+      line.totalCents += p.amountCents;
+      services.set(p.service, line);
+    }
+    const totalCents = packages.reduce((sum, p) => sum + p.amountCents, 0);
+    return {
+      attempt: randomUUID(),
+      digest,
+      recordIds,
+      packages,
+      excluded,
+      packageCount: packages.length,
+      totalCents,
+      currency: "USD",
+      byService: [...services.values()],
+      funding: { kind: "test" },
+      canBuy: packages.length > 0,
+      combinedPackageCount: combined.length,
+      combinedOrderCount: combined.reduce((sum, p) => sum + p.orders.length, 0),
+      separate: recordIds.filter((recordId) => apart.has(recordId)),
+    };
+  }
+  function progress(batch: Confirmed) {
+    const states = batch.packages.map((p) => batch.states.get(p.recordId)!);
+    const bought = batch.packages.filter((p) => batch.states.get(p.recordId) === "bought");
+    return {
+      batch: "cpb_" + batch.attempt,
+      attempt: batch.attempt,
+      digest: batch.digest,
+      recordIds: batch.recordIds,
+      separate: batch.separate,
+      packageCount: batch.packages.length,
+      boughtCount: bought.length,
+      paidCents: bought.reduce((sum, p) => sum + p.amountCents, 0),
+      done: !states.includes("waiting"),
+      notices: [],
+      packages: batch.packages.map((p) => {
+        const state = batch.states.get(p.recordId)!;
+        return {
+          ...p,
+          state,
+          ...(state === "checking"
+            ? {
+                message: "We couldn't confirm this label yet. You will not be charged twice.",
+                nextAction: "Check it again in a moment.",
+              }
+            : {}),
+          ...(state === "bought" ? { labelUrl: "https://sandbox.test/" + p.externalOrderReference + ".pdf" } : {}),
+        };
+      }),
+    };
+  }
+  function ready() {
+    // An order whose label is bought or being bought is held back; one still waiting in an
+    // unfinished batch can be chosen again, and that batch never buys it twice.
+    const items = orders
+      .filter((order) => !stateOf(order.recordId))
+      .map(({ recordId, externalOrderReference }) => ({ recordId, externalOrderReference, quantity: 1 }));
+    return {
+      orderCount: items.length,
+      quantity: items.length,
+      blockedCount: 0,
+      blocked: [],
+      items,
+      nextCursor: null,
+      unfinished: [...batches.values()].filter(unfinished).map((batch) => ({
+        attempt: batch.attempt,
+        packageCount: batch.packages.length,
+        boughtCount: batch.packages.filter((p) => batch.states.get(p.recordId) === "bought").length,
+        checkingCount: batch.packages.filter((p) => batch.states.get(p.recordId) === "checking").length,
+        orders: batch.packages.flatMap((p) => p.orders.map((order) => order.externalOrderReference)),
+      })),
+    };
+  }
+  function unfinished(batch: Confirmed) {
+    return batch.packages.some((p) => batch.states.get(p.recordId) !== "bought");
+  }
+  function documents(batch: Confirmed) {
+    const tests = batch.packages.filter((p) => batch.states.get(p.recordId) === "bought").length;
+    return {
+      attempt: batch.attempt,
+      packageCount: batch.packages.length,
+      labelCount: 0,
+      testLabelCount: tests,
+      labelsReady: false,
+      omittedCount: 0,
+      packages: batch.packages.map((p, index) => {
+        const bought = batch.states.get(p.recordId) === "bought";
+        return {
+          number: index + 1,
+          state: batch.states.get(p.recordId),
+          shipTo: byId.get(p.recordId)!.shipTo,
+          shipFrom,
+          orders: p.orders.map((order) => ({
+            externalOrderReference: order.externalOrderReference,
+            lines: byId.get(order.recordId)!.lines,
+          })),
+          ...(bought ? { labelUrl: "https://sandbox.test/" + p.externalOrderReference + ".pdf", testLabel: true } : {}),
+        };
+      }),
+    };
+  }
+  async function respond(req: IncomingMessage, res: ServerResponse) {
+    const json = (body: unknown, status = 200) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.url === "/api/auth/session") return json(syntheticSeller);
+    if (!req.url?.startsWith(root) || req.method !== "POST") return json({}, 404);
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw || "{}") as {
+      recordIds?: string[];
+      separate?: string[];
+      attempt?: string;
+      digest?: string;
+      recordId?: string;
+    };
+    const action = req.url.slice(root.length);
+    if (action === "ready") return json(ready());
+    if (action === "preview") return json(review(body.recordIds ?? [], body.separate ?? []));
+    const known = body.attempt ? batches.get(body.attempt) : undefined;
+    if (action === "buy") {
+      let batch = known;
+      if (!batch) {
+        const fresh = review(body.recordIds ?? [], body.separate ?? []);
+        if (fresh.digest !== body.digest)
+          return json(
+            {
+              error: {
+                code: "rates_changed",
+                message: "Postage changed since you reviewed it.",
+                nextAction: "Review the new total.",
+              },
+              preview: fresh,
+            },
+            409,
+          );
+        batch = {
+          attempt: body.attempt!,
+          digest: fresh.digest,
+          recordIds: fresh.recordIds,
+          separate: fresh.separate,
+          packages: fresh.packages,
+          states: new Map(fresh.packages.map((p) => [p.recordId, "waiting" as State])),
+        };
+        batches.set(batch.attempt, batch);
+      }
+      // One package per request: a confirmation sent again continues the batch, never rebuys.
+      const next = batch.packages.find((p) => batch.states.get(p.recordId) === "waiting");
+      if (next) {
+        charges.push(next.recordId);
+        if (lose) {
+          // The provider bought it, but the answer never reached the page.
+          lose = false;
+          batch.states.set(next.recordId, "checking");
+          return void res.destroy();
+        }
+        batch.states.set(next.recordId, "bought");
+      }
+      return json(progress(batch));
+    }
+    if (!known) return json({ error: { code: "not_found" } }, 404);
+    if (action === "batch") return json(progress(known));
+    if (action === "check") {
+      // The label the provider already bought is recorded; nothing is bought again.
+      if (known.states.get(body.recordId!) === "checking") known.states.set(body.recordId!, "bought");
+      return json(progress(known));
+    }
+    if (action === "documents") return json(documents(known));
+    return json({}, 404);
+  }
+  const server = createServer((req, res) => {
+    void respond(req, res).catch(() => res.destroy());
+  });
+  return { server, charges };
+}
+
+async function withPostage(
+  page: Page,
+  run: (origin: string, charges: string[]) => Promise<void>,
+  options?: Parameters<typeof postageApi>[0],
+) {
+  const { server, charges } = postageApi(options);
+  await withLocalMarketplace(page, server, (origin) => run(origin, charges));
+}
+
+// The page's own status line; the layout's live region for announcements stays empty here.
+const status = (page: Page) => page.getByRole("status").filter({ hasText: /\S/ });
+
+const [a, , c] = orders.map((order) => order.recordId) as [string, string, string];
+
+// Choose, review with the combined package and its split, buy in one confirm, watch the batch finish
+// by itself, then print its labels and slips in package order; nothing is charged twice.
+async function exerciseBatchPostage(page: Page) {
+  await withPostage(page, async (origin, charges) => {
+    await page.goto(origin + "/account/sales/shipments/postage");
+    await expect(page.getByRole("heading", { name: "Buy labels", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Ready orders: 3" })).toBeVisible();
+    for (const reference of ["1234", "1240", "1251"])
+      await expect(page.getByRole("checkbox", { name: "Order " + reference })).toBeChecked();
+    await page.getByRole("button", { name: "Review labels" }).click();
+    // The total and what it buys come first; each package folds below.
+    await expect(status(page)).toHaveText("2 packages. $5.72 total.");
+    await expect(page.getByText("Test labels. No money is charged.")).toBeVisible();
+    await expect(page.getByText("1 package holds 2 orders going to the same address.")).toBeVisible();
+    await expect(page.getByText("Order 1251 is $50.00 or more, so it ships tracked.")).toBeVisible();
+    await page.getByText("Show which orders ship together").click();
+    await expect(page.getByText("Orders 1234, 1240 ship together.")).toBeVisible();
+    await page.getByRole("button", { name: "Ship separately" }).click();
+    await expect(status(page)).toHaveText("3 packages. $6.45 total.");
+    await expect(page.getByRole("button", { name: "Buy 3 labels for $6.45" })).toBeVisible();
+    // Back to the orders as chosen: they share a package again.
+    await page.getByRole("link", { name: "Choose different orders" }).click();
+    await page.getByRole("button", { name: "Review labels" }).click();
+    await page.getByRole("button", { name: "Buy 2 labels for $5.72" }).click();
+    // The batch continues by itself while the page stays open.
+    await expect(status(page)).toHaveText("All 2 labels are bought.", { timeout: 15000 });
+    expect(charges).toEqual([a, c]);
+    await expect(page.getByText("Bought labels (2)")).toBeVisible();
+    await expect(page.getByText("Order 1234 (with 1240): First-Class letter, $0.73")).toBeVisible();
+    await page.getByRole("link", { name: "Print labels and packing slips" }).click();
+
+    await expect(page.getByRole("heading", { name: "Labels and packing slips", level: 1 })).toBeVisible();
+    await expect(page.getByText("2 labels are test labels, not valid for shipping.")).toBeVisible();
+    await expect(status(page)).toHaveText("0 of 2 labels are ready. Packages without a label say so below.");
+    const labels = page.getByRole("list").filter({ hasText: "Package 1 of 2" });
+    await expect(labels.getByRole("listitem")).toHaveText([
+      /Package 1 of 2: Orders 1234, 1240.*Test label, not valid for shipping.*Open label/,
+      /Package 2 of 2: Order 1251.*Test label, not valid for shipping.*Open label/,
+    ]);
+    // Each package opens its own label, not another's.
+    const open = labels.getByRole("link", { name: "Open label" });
+    await expect(open).toHaveCount(2);
+    for (const [index, reference] of ["1234", "1251"].entries())
+      await expect(labels.getByRole("listitem").nth(index).getByRole("link", { name: "Open label" })).toHaveAttribute(
+        "href",
+        `https://sandbox.test/${reference}.pdf`,
+      );
+    const slips = page.getByRole("article");
+    await expect(slips).toHaveCount(2);
+    await expect(slips.first().getByRole("heading", { name: "Order 1234" })).toBeVisible();
+    await expect(slips.first().getByRole("heading", { name: "Order 1240" })).toBeVisible();
+    await expect(slips.first().getByText("Test label, not valid for shipping")).toBeVisible();
+    await expect(slips.nth(1).getByText("77 N Wacker Dr")).toBeVisible();
+    await expect(slips.filter({ hasText: /\$/ })).toHaveCount(0);
+    // Print opens the browser's print dialog, and printed, only the slips are left.
+    await page.evaluate(() => {
+      const printed = { count: 0 };
+      Object.assign(window, { printed });
+      window.print = () => {
+        printed.count += 1;
+      };
+    });
+    await page.getByRole("button", { name: "Print packing slips" }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { printed: { count: number } }).printed.count))
+      .toBe(1);
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByRole("heading", { name: "Labels and packing slips", level: 1 })).toBeHidden();
+    await expect(slips).toHaveCount(2);
+    await expect(slips.first()).toBeVisible();
+    await page.emulateMedia({ media: "screen" });
+    await page.getByRole("combobox", { name: "Slip size" }).selectOption({ label: "4x6 label" });
+    await page.getByRole("button", { name: "Use this size" }).click();
+    await expect(page).toHaveURL(/format=thermal-4x6/);
+    await expect(page.locator("[data-format]")).toHaveAttribute("data-format", "thermal-4x6");
+    await expect(slips).toHaveCount(2);
+    // Printing never buys, and the orders no longer wait for labels.
+    expect(charges).toEqual([a, c]);
+    await page.getByRole("link", { name: "Back to this batch" }).click();
+    await page.getByRole("link", { name: "Buy more labels" }).click();
+    await expect(page.getByText("No orders are ready for labels.")).toBeVisible();
+  });
+}
+
+// The answer to a confirmation is lost after the provider bought its first label. The page says so
+// without guessing; the batch is found again from Buy labels, the rest is bought, and Check label
+// records the label already bought instead of buying another.
+async function exerciseLostAnswer(page: Page) {
+  await withPostage(
+    page,
+    async (origin, charges) => {
+      await page.goto(origin + "/account/sales/shipments/postage");
+      await page.getByRole("button", { name: "Review labels" }).click();
+      await page.getByRole("button", { name: "Buy 2 labels for $5.72" }).click();
+      await expect(page.getByRole("alert")).toHaveText(
+        "We couldn’t confirm what was bought. Continue to see each label. You will not be charged twice.",
+      );
+      expect(charges).toEqual([a]);
+      await page.goto(origin + "/account/sales/shipments/postage");
+      await expect(page.getByRole("heading", { name: "1 unfinished batch" })).toBeVisible();
+      await expect(page.getByText("Orders 1234, 1240, 1251")).toBeVisible();
+      await expect(page.getByText("1 label being checked")).toBeVisible();
+      // The orders whose label is being checked are held back; the one still waiting is not.
+      await expect(page.getByRole("heading", { name: "Ready orders: 1" })).toBeVisible();
+      await expect(page.getByRole("checkbox", { name: "Order 1251" })).toBeChecked();
+      await page.getByRole("link", { name: "Open batch" }).click();
+      await expect(status(page)).toHaveText("1 of 2 bought", { timeout: 15000 });
+      expect(charges).toEqual([a, c]);
+      await expect(page.getByText("We couldn't confirm this label yet. You will not be charged twice.")).toBeVisible();
+      await page.getByRole("button", { name: "Check label" }).click();
+      await expect(status(page)).toHaveText("All 2 labels are bought.");
+      expect(charges).toEqual([a, c]);
+      await page.goto(origin + "/account/sales/shipments/postage");
+      await expect(page.getByRole("heading", { name: "1 unfinished batch" })).toBeHidden();
+    },
+    { loseFirstAnswer: true },
+  );
+}
+
+// Without a script every step is a plain form: review, buy and Continue by hand. On a phone the
+// review's buy button stays in reach and nothing scrolls sideways.
+async function exerciseWithoutScript(page: Page) {
+  await withPostage(page, async (origin, charges) => {
+    await page.goto(origin + "/account/sales/shipments/postage");
+    await page.getByRole("button", { name: "Review labels" }).click();
+    const buy = page.getByRole("button", { name: "Buy 2 labels for $5.72" });
+    await expect(buy).toBeInViewport();
+    expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await buy.click();
+    await expect(status(page)).toHaveText("1 of 2 bought");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(status(page)).toHaveText("All 2 labels are bought.");
+    await page.getByRole("button", { name: "Continue" }).waitFor({ state: "detached" });
+    expect(charges).toEqual([a, c]);
+  });
+}
+
+export function registerSellerPostageTests() {
+  test("seller reviews a batch's labels, buys them in one confirm and prints labels and slips @marketplace-seller @browser-e2e-seed", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    await exerciseBatchPostage(page);
+  });
+  test("seller's lost label purchase is found again and checked without a second charge @marketplace-seller @browser-e2e-seed", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    await exerciseLostAnswer(page);
+  });
+  test("seller buys labels on a phone without a script @marketplace-seller @browser-e2e-seed @mobile", async ({
+    browser,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    const context = await browser.newContext({
+      javaScriptEnabled: false,
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    try {
+      await exerciseWithoutScript(await context.newPage());
+    } finally {
+      await context.close();
+    }
+  });
+}

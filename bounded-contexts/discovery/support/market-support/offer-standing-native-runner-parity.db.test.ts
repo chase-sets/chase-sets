@@ -331,6 +331,11 @@ it.skipIf(!config)(
       on: (event: "notification", listener: (message: { channel: string; payload?: string }) => void) => void;
     };
     const wakes: string[] = [];
+    // A drain commits its own sentinel after the work it drains; PostgreSQL
+    // delivers notifications in commit order, so every earlier hint has
+    // arrived once the sentinel does.
+    let drained = 0;
+    let pending: { id: string; resolve: () => void } | undefined;
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
       const { source, native, control, inc, otherControl } = fixture;
@@ -338,11 +343,33 @@ it.skipIf(!config)(
         // emittedAt is the emitting clock; identical payloads in one transaction
         // are delivered once, so only the distinct hints are comparable.
         const { emittedAt, ...rest } = JSON.parse(message.payload ?? "null") as { emittedAt: unknown };
+        if ("drainSentinel" in rest) {
+          if (pending && rest.drainSentinel === pending.id) pending.resolve();
+          return;
+        }
         wakes.push(typeof emittedAt === "string" ? JSON.stringify({ channel: message.channel, ...rest }) : "invalid");
       });
       await listener.query("LISTEN realtime_projection_patch");
       const drainWakes = async () => {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        const id = `drain-${++drained}`;
+        const seen = new Promise<void>((resolve) => {
+          pending = { id, resolve };
+        });
+        await pools.admin.query("SELECT pg_notify('realtime_projection_patch', $1)", [
+          JSON.stringify({ drainSentinel: id }),
+        ]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            seen,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error(`wake drain ${id} timed out`)), 30_000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+        pending = undefined;
         return [...new Set(wakes.splice(0))].sort();
       };
       const store = createPostgresEventStore({ pool: source });

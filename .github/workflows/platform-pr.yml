@@ -16,6 +16,7 @@ concurrency:
 jobs:
   known-failure-guard:
     name: Known Failure Guard
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -23,15 +24,9 @@ jobs:
       issues: write
       pull-requests: read
     steps:
-      - name: Defer circuit enforcement to merge queue
-        if: github.event_name == 'pull_request'
-        run: echo "Known failure circuits are enforced against the synthetic merge-group base."
-
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        if: github.event_name == 'merge_group'
 
       - name: Evaluate merge-group circuit hold
-        if: github.event_name == 'merge_group'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_MERGE_GROUP_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
@@ -51,6 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: known-failure-guard
+    if: >
+      !cancelled() &&
+      ((github.event_name == 'pull_request' && needs['known-failure-guard'].result == 'skipped') ||
+       (github.event_name == 'merge_group' && needs['known-failure-guard'].result == 'success'))
     outputs:
       affected_workspaces: ${{ steps.scope.outputs.affected_workspaces }}
       build: ${{ steps.scope.outputs.build }}
@@ -153,6 +152,7 @@ jobs:
           set -euo pipefail
           node ./scripts/ci-gate-plan.mjs github-output
 
+  # Scope consumers need an explicit status check: the guard is a skipped ancestor on PRs.
   static-source:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -160,7 +160,7 @@ jobs:
       contents: read
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.static_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.static_required == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -260,7 +260,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.typecheck_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.typecheck_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -272,15 +272,19 @@ jobs:
         run: pnpm run verify:typecheck
 
   unit-tests:
-    name: Unit Tests (${{ matrix.shard }}/2)
+    name: Unit Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.unit_tests_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.unit_tests_required == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # Tasks are whole workspaces. An empty list means a full sweep, not one workspace.
+        shard: >-
+          ${{ fromJSON(needs['change-scope'].outputs.affected_workspaces != '' &&
+          !contains(needs['change-scope'].outputs.affected_workspaces, ',') &&
+          '["1/1"]' || '["1/2","2/2"]') }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -292,15 +296,15 @@ jobs:
 
       - name: Run non-DB tests
         run: |
-          node ./scripts/run-workspaces.mjs test --exclude-test-profile=db --concurrency=4 --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}/2
-          node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --exclusive-workspace-list=@chase-sets/catalog --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}/2
+          node ./scripts/run-workspaces.mjs test --exclude-test-profile=db --concurrency=4 --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}
+          node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --exclusive-workspace-list=@chase-sets/catalog --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}
 
   canonical-proof-sets:
     name: Canonical Proof Sets
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.required_proof_paths_json != '[]'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.required_proof_paths_json != '[]'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -323,7 +327,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.db-workspace-group == 'api' && 30 || 45 }}
     needs: change-scope
-    if: needs['change-scope'].outputs.db_tests_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -540,7 +544,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')
     env:
       AC4_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
     steps:
@@ -612,7 +616,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -652,11 +656,11 @@ jobs:
   corten-marketplace-browser:
     name: Corten Marketplace Browser Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 70
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -688,6 +692,23 @@ jobs:
         working-directory: deployables/corten-pilot
         run: cargo build --locked -p corten-pilot-marketplace
 
+      # The worker runs the native Discovery category and search host, as staging and production do.
+      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
+      - name: Rust version for the host cache key
+        id: rust
+        run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: deployables/platform-worker/native/target
+          key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+
+      - name: Build the native Discovery host
+        timeout-minutes: 25
+        working-directory: deployables/platform-worker/native
+        run: cargo build --locked --features discovery-projections --bin discovery-projections
+
       - name: Resolve Playwright Chromium cache
         id: browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
@@ -712,6 +733,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           CHASE_SETS_BROWSER_E2E_SYSTEM: corten-marketplace
+          CHASE_SETS_DEV_DISCOVERY_HOST: native
         run: |
           set -euo pipefail
           pnpm exec playwright test \
@@ -748,7 +770,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.corten_admin_browser_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -859,7 +881,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.corten_public_browser_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_public_browser_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -949,7 +971,7 @@ jobs:
     permissions:
       contents: read
     needs: change-scope
-    if: needs['change-scope'].outputs.corten_pilot_check_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_pilot_check_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -966,7 +988,7 @@ jobs:
       actions: read
     timeout-minutes: 25
     needs: change-scope
-    if: needs['change-scope'].outputs.e2e_tests_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1099,7 +1121,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.build_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.build_required == 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -1119,7 +1141,7 @@ jobs:
       actions: write
       pull-requests: read
     needs: change-scope
-    if: needs['change-scope'].outputs.docker_image_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.docker_image_required == 'true'
     outputs:
       image_digest: ${{ steps.push.outputs.image_digest }}
       image_pushed: ${{ steps.push.outputs.image_pushed }}
@@ -1366,7 +1388,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: change-scope
-    if: needs['change-scope'].outputs.workflow_lint_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.workflow_lint_required == 'true'
     permissions:
       contents: read
     steps:
@@ -1466,7 +1488,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.terraform_preview_plan_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_preview_plan_required == 'true'
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -1571,7 +1593,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.terraform_production_plan_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_production_plan_required == 'true'
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -1672,7 +1694,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: change-scope
-    if: needs['change-scope'].outputs.terraform_staging_plan_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_staging_plan_required == 'true'
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -1793,7 +1815,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: change-scope
-    if: needs['change-scope'].outputs.terraform_observability_plan_required == 'true'
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_observability_plan_required == 'true'
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -2254,6 +2276,15 @@ jobs:
             --release "$CHASE_SETS_HELM_RELEASE" \
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
+      # A worker whose native Discovery host refused at boot stays ready on the
+      # TypeScript projections; only its status shows the fallback.
+      - name: Verify the native Discovery host
+        run: |
+          set -euo pipefail
+          node ./scripts/preview-native-discovery-host.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE"
+
       - name: Capture preview Kubernetes deploy diagnostics
         if: failure()
         run: |
@@ -2367,6 +2398,21 @@ jobs:
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE" ||
             echo "::warning::Preview Postgres connection snapshot failed; this run records no held-connection count."
+
+      # Helm's atomic rollback leaves the Postgres hook behind. Release it
+      # under the same PR lock, even if it is still Pending on cancellation.
+      - name: Release failed preview install
+        if: always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled')
+        timeout-minutes: 6
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ || "$CHASE_SETS_KUBERNETES_NAMESPACE" != "chase-sets-pr-$PR_NUMBER" ]]; then
+            echo "::error::Invalid PR number or mismatched preview namespace." >&2
+            exit 1
+          fi
+          kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true --timeout=5m
 
       # Server-side evidence for a failure after a successful deploy (deploy
       # failures keep the diagnostics step above): workload state, events and

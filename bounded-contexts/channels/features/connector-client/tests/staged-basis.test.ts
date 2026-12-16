@@ -5,6 +5,7 @@ import { createConnectorOperationCoordinator } from "../domain/operation-coordin
 import { browserPayloadDigest, type ConnectorExecutor } from "../domain/operation-protocol";
 import { backgroundFixture } from "./connector-background-test-support";
 import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
+import { mutatedStagedImport } from "./coordinator-mutation-support";
 
 const header = ["TCGplayer Id", "Condition", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"];
 const records = ["101,Near Mint,private-sentinel,3,0,1.15", "102,Near Mint,unchanged,1,0,1.00"];
@@ -28,7 +29,7 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-async function fixture(rows = records, invalidTargets = false) {
+async function fixture(rows = records, invalidTargets = false, create = createConnectorOperationCoordinator) {
   calls = [];
   status = 200;
   body = [header.join(","), ...rows].join("\r\n");
@@ -76,9 +77,10 @@ async function fixture(rows = records, invalidTargets = false) {
     oversizedAuthority: false,
     reportFailure: false,
     inventoryHold: null as string | null,
-    signedIn: false,
   };
   const windows: { phase: string; cooldownMs: number }[] = [];
+  // Every claim, whether it was a provider-window claim, and the sign-in observation it carried.
+  const claimLog: { window: boolean; observed: string | null }[] = [];
   const wait = async (ms: number) => f.advance(ms - Number(settings.earlyWake));
   const prepare = vi.fn<ConnectorExecutor["prepare"]>(async (unit, run) => {
     if (!run) throw new Error("missing-automatic-run");
@@ -98,21 +100,14 @@ async function fixture(rows = records, invalidTargets = false) {
     ...f.executor,
     prepare,
     dispatchOnce,
-    stagedBasis: {
-      url,
-      inspect: () => settings.proof,
-      takeSignInRecovery: () => {
-        const recovered = settings.signedIn;
-        settings.signedIn = false;
-        return recovered;
-      },
-    },
+    stagedBasis: { url, inspect: () => settings.proof },
   };
   const request = vi.fn(async (req: Request) => {
     if (req.url === url) return fetch(req);
     if (settings.reportFailure && req.url.endsWith("/report")) return new Response(null, { status: 503 });
     if (req.url.endsWith("/claim")) {
       const entry = (await req.clone().json()).providerWindow;
+      claimLog.push({ window: Boolean(entry), observed: req.headers.get("X-Channel-Seller-Sign-In") });
       if (entry) windows.push(entry);
       else if (settings.inventoryHold !== null)
         return Response.json(
@@ -132,13 +127,20 @@ async function fixture(rows = records, invalidTargets = false) {
     }
     return f.request(req);
   });
-  const coordinator = createConnectorOperationCoordinator({ ...f.ports, request, wait, executors: [executor] });
+  const coordinator = create({
+    ...f.ports,
+    storeStandIn: new URL(url).origin,
+    request,
+    wait,
+    executors: [executor],
+  });
   return {
     ...f,
     members,
     proof,
     settings,
     windows,
+    claimLog,
     request,
     prepare,
     dispatchOnce,
@@ -174,23 +176,81 @@ describe("automatic Staged reservation preparation", () => {
     await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toBeUndefined();
   });
-  it("restores the badge from empty claims and sends only a newly observed sign-in event", async () => {
-    const f = await fixture();
+  // A held connection whose next readback answers `readback` (a status, or a 200 body), then two more ordinary polls.
+  async function afterHold(readback: number | string, create = createConnectorOperationCoordinator) {
+    const f = await fixture(records, false, create);
     f.settings.inventoryHold = "signIn:3";
     expect((await f.run()).stagedHold).toMatchObject({
       heldListings: 3,
       nextAction: "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
     });
     f.settings.inventoryHold = "none";
-    f.settings.signedIn = true;
     expect((await f.run()).inventoryClear).toBe(true);
-    await f.run();
-    expect(f.request.mock.calls.map(([request]) => request.headers.get("X-Channel-Sign-In-Recovered"))).toEqual([
-      null,
-      "1",
-      null,
-    ]);
+    // Nothing observed yet, so nothing reported.
+    expect(f.claimLog.map(({ observed }) => observed)).toEqual([null, null]);
     expect(calls).toEqual([]);
+    const before = f.claimLog.length;
+    f.settings.inventoryHold = null;
+    if (typeof readback === "number") status = readback;
+    else body = readback;
+    await f.run();
+    expect(calls).toHaveLength(1);
+    f.settings.inventoryHold = "none";
+    await f.run();
+    await f.run();
+    return { log: f.claimLog.slice(before), reservedAt: f.claim.reservedAt };
+  }
+  it("reports a signed-in readback on every later work claim, stamped with its reservation's server time", async () => {
+    const { log, reservedAt } = await afterHold(200);
+    const observed = `signed-in ${new Date(reservedAt).toISOString()}`;
+    expect(log.some(({ window }) => window)).toBe(true);
+    // Provider-window claims never carry it; every work claim after the readback does.
+    expect(log.filter(({ window }) => window).every(({ observed }) => observed === null)).toBe(true);
+    const work = log.filter(({ window }) => !window).map(({ observed }) => observed);
+    expect(work.length).toBeGreaterThanOrEqual(3);
+    expect(work).toEqual([null, ...work.slice(1).map(() => observed)]);
+    // Control: on every claim, the readback's own window completion would carry it.
+    const anyClaim = mutatedStagedImport({
+      coordinator: [
+        [
+          "            ...headers,",
+          '            ...headers,\n            ...(action === "claim" ? sellerSignIn(input).header() : {}),',
+        ],
+      ],
+    });
+    const control = await afterHold(200, anyClaim.createConnectorOperationCoordinator);
+    expect(control.log.some(({ window, observed: carried }) => window && carried === observed)).toBe(true);
+  });
+  it("reports a signed-out readback as signed out, never as signed in", async () => {
+    const { log, reservedAt } = await afterHold(401);
+    const work = log.filter(({ window }) => !window).map(({ observed }) => observed);
+    expect(work.length).toBeGreaterThanOrEqual(3);
+    expect(work).toEqual([null, ...work.slice(1).map(() => `signed-out ${new Date(reservedAt).toISOString()}`)]);
+  });
+  it("records no observation until the readback parsed and proved its rows", async () => {
+    const unproven = {
+      empty: "",
+      signInPage: "<!DOCTYPE html><html><body><form action=/login>Sign in</form></body></html>",
+      shortRows: [header.join(","), records[0]].join("\r\n"),
+    };
+    const observed = async (create?: typeof createConnectorOperationCoordinator) => {
+      const seen: Record<string, (string | null)[]> = {};
+      for (const [name, readback] of Object.entries(unproven))
+        seen[name] = (await afterHold(readback, create)).log.map(({ observed }) => observed);
+      return seen;
+    };
+    for (const claims of Object.values(await observed())) expect(claims.every((value) => value === null)).toBe(true);
+    // Control: marking signed in once the body was read, before the parse and row proof, reports all three.
+    const early = mutatedStagedImport({
+      basis: [
+        [
+          "    if (csv === null) return overflow();\n",
+          "    if (csv === null) return overflow();\n    await ports.signedIn?.(true);\n",
+        ],
+      ],
+    });
+    for (const claims of Object.values(await observed(early.createConnectorOperationCoordinator)))
+      expect(claims.some((value) => value?.startsWith("signed-in "))).toBe(true);
   });
   it.each(["", "signIn", "signIn:0", "signIn:01", "unknown:1", "signIn:1:extra", "signIn:2147483648", "signIn:1.5"])(
     "refuses malformed inventory status %j",

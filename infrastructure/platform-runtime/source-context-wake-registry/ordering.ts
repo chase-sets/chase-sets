@@ -34,6 +34,7 @@ export const orderingWakeRegistryEntry = registryEntry({
     "payments:payments-order-input-projection",
     "pricing:pricing-order-input-projection",
     "pricing:pricing-market-trades-projection",
+    "pricing:pricing-shipping-evidence-projection",
     "marketplace:marketplace-review-order-source-projection",
     "marketplace:marketplace-seller-metrics-order-source-projection",
     "platform-operations:seller-compliance-sales-projection",

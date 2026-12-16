@@ -6,6 +6,7 @@ import {
   type TcgplayerSealedProductObservationPost,
 } from "./contract";
 import { sealedProductLines, validSealedSelection, type SealedSelection } from "./collector";
+import { describeSealedShape, type SealedShapeIssue } from "./response-shape";
 
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -14,7 +15,8 @@ const identifier = z.number().int().min(1).max(2_147_483_647);
 // Object schemas deliberately project only catalog facts, dropping prices at every depth.
 const providerDetail = z.object({
   productTypeName: z.string(),
-  rarityName: z.string(),
+  // Sealed products may lack these; absent or null means not provided.
+  rarityName: z.string().nullish(),
   sealed: z.boolean(),
   productName: z.string(),
   setId: identifier,
@@ -25,9 +27,9 @@ const providerDetail = z.object({
   productStatusId: identifier,
   productLineName: z.string(),
   customAttributes: z.object({
-    number: z.string().optional(),
+    number: z.string().nullish(),
     releaseDate: z.string().optional(),
-    cardType: z.array(z.string()).optional(),
+    cardType: z.array(z.string()).nullish(),
     detailNote: z.string().optional(),
     barcode: z.string().optional(),
     gtin: z.string().optional(),
@@ -43,10 +45,13 @@ const providerDetail = z.object({
     .min(1)
     .max(limits.maxSkus),
 });
+// Exported so tests can bind the shape path allowlist to this schema.
+export { providerDetail as sealedDetailResponse };
 export function reduceSealedProducts(
   details: unknown[],
   selection: SealedSelection,
   observedAt: string,
+  onShape?: (shape: SealedShapeIssue[]) => void,
 ): TcgplayerSealedProductObservationPost[] | null {
   if (!validSealedSelection(selection)) return null;
   const products: TcgplayerSealedProductDetail[] = [];
@@ -55,7 +60,10 @@ export function reduceSealedProducts(
     if (Object.hasOwn(entry.body, "errors") && (!Array.isArray(entry.body.errors) || entry.body.errors.length !== 0))
       return null;
     const decoded = providerDetail.safeParse(entry.body);
-    if (!decoded.success) return null;
+    if (!decoded.success) {
+      onShape?.(describeSealedShape("detail", entry.body, decoded.error));
+      return null;
+    }
     const body = decoded.data;
     if (
       body.productId !== entry.productId ||
@@ -65,8 +73,17 @@ export function reduceSealedProducts(
       body.setName !== selection.setName
     )
       return null;
+    // A missing rarity, number or card type is omitted, never guessed.
+    const { rarityName, customAttributes, ...rest } = body;
+    const { number, cardType, ...attributes } = customAttributes;
     const reduced = {
-      ...body,
+      ...rest,
+      ...(rarityName == null ? {} : { rarityName }),
+      customAttributes: {
+        ...attributes,
+        ...(number == null ? {} : { number }),
+        ...(cardType == null ? {} : { cardType }),
+      },
       // Validate single-card detail fields too, but never post them.
       sealed: true,
     };

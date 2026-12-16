@@ -9,6 +9,8 @@ import { resolveWorktreeSandbox, getContextDatabaseEnvName } from "./sandbox.mjs
 import { buildPreviewPostgresConnectionSnapshotCommands } from "../platform-kubernetes-deployment.mjs";
 import { buildPlatformSecretBundle, collectPlatformSecretKeys } from "../platform-kubernetes-secret.mjs";
 import {
+  doksWorkerCategoryHostEnv,
+  doksWorkerSearchHostEnv,
   isDatabaseSecretKey,
   platformHelmPreviewPostgresName,
   runtimeValuesRelativePath,
@@ -17,6 +19,7 @@ import {
 const apiPoolsPath = "deployables/platform-api/src/database-pools.ts";
 const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
+const nativeHostSessionsPath = "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs";
 const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
   "deployables/platform-api/src",
@@ -308,6 +311,16 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const require = createRequire(import.meta.url);
   const pgPoolSource = readFileSync(createRequire(require.resolve("pg")).resolve("pg-pool"), "utf8");
   const defaultMaximum = positiveInteger(Number(/this\.options\.max\s*=.*?\|\|\s*(\d+)/.exec(pgPoolSource)?.[1]));
+  // The native Discovery host a worker may run: one session per binding (Catalog, Discovery,
+  // control) for each of its two services' single pass in flight.
+  add(
+    "platform-worker",
+    "runtime/test/teardown",
+    "native Discovery host sessions",
+    6,
+    1,
+    "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs",
+  );
   add("dev-system", "provisioning", "admin pool", defaultMaximum, 1, "scripts/dev-system.mjs");
   add("dev-system", "provisioning", "owned SHOW psql client", 1, 1, "scripts/dev-system-config.mjs");
   add("dev-system", "priming", "control + sequential context clients", 1, 2, "scripts/browser-e2e-readiness.mjs");
@@ -365,6 +378,16 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
         throw new Error(`Preview deploy overrides a connection demand input: ${file}: ${name}`);
       }
     }
+  }
+  // values.preview.yaml replaces the worker env with the base env plus the native Discovery host's
+  // entries (buildPlatformHelmPreviewValues); apply the same entries to the base render here.
+  const hostEnv = [...doksWorkerCategoryHostEnv, ...doksWorkerSearchHostEnv];
+  const previewWorker = values.components?.["platform-worker"];
+  if (previewWorker) {
+    previewWorker.env = [
+      ...(previewWorker.env ?? []).filter((entry) => !hostEnv.some((hostEntry) => hostEntry.name === entry.name)),
+      ...hostEnv,
+    ];
   }
   const envOverrides = { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: "preview" };
   const secretKeys = collectPlatformSecretKeys(values, { deploymentEnvironment: "preview" });
@@ -541,6 +564,20 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
       hold(name, "runtime", constructedAt(workerPoolsPath), "settlement schema bootstrap beside the worker pools", () =>
         worker.createSettlementBootstrapPool(config),
       );
+      if (env.WORKER_DISCOVERY_CATEGORY_HOST === "native") {
+        // The native Discovery host beside the worker's pools: one direct session per binding (Catalog,
+        // Discovery, control) for each of its two services' single pass in flight, as in a dev stack.
+        for (const key of [
+          "BOOTSTRAP_DATABASE_URL_CATALOG",
+          "BOOTSTRAP_DATABASE_URL_DISCOVERY",
+          "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+        ]) {
+          if (!env[key]) throw new Error(`Preview native Discovery host has no ${key}.`);
+          hold(name, "runtime", nativeHostSessionsPath, "native Discovery host sessions", () =>
+            createPgPool(env[key], { max: 2 }),
+          );
+        }
+      }
       useEnv(env);
       if (configSchema.getBooleanEnv("WORKER_PROJECTION_WAKE_RELAY_ENABLED", true)) {
         for (const contextName of workerContexts) {

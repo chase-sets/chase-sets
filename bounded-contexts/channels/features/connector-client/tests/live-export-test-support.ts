@@ -231,7 +231,15 @@ export async function liveExportFixture(options: Options = {}) {
   const executors: ConnectorExecutor[] =
     options.advertise === false ? [{ ...registered, accepts: [["publish", "draft"]] }] : [registered];
   const coordinator = (create = options.coordinator ?? createConnectorOperationCoordinator) =>
-    create({ indexedDB, keyRange: IDBKeyRange, executors, platformOrigin, request, clock });
+    create({
+      indexedDB,
+      keyRange: IDBKeyRange,
+      executors,
+      platformOrigin,
+      storeStandIn: providerOrigin,
+      request,
+      clock,
+    });
   return {
     indexedDB,
     session,

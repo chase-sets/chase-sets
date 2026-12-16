@@ -270,9 +270,9 @@ prompted it ships? If no, it belongs in the epic body.
 
 ## Refined vs. backlog
 
-**Refined ≡ classified.** `scripts/backlog-classify.mjs` is the executable
-definition used by the roadmap and delivery-board status jobs. An issue is
-classified only when all of these hold:
+**Refined ≡ classified.** The offline draft checker and manual board sync
+use `classified` in `scripts/backlog-classify.mjs`. An issue is classified
+only when all of these hold:
 
 - state is open;
 - native issue type is not `Epic`;
@@ -282,8 +282,8 @@ classified only when all of these hold:
 - it has at least one label from each of `priority:*`, `area:*`, and `kind:*`.
 
 Unknown or malformed inputs fail closed. `status:tracking-only` issues are
-continuity records, not backlog; generated status reports them separately and
-the board sync projects them to the non-executable `Tracking` status.
+continuity records, not backlog. The board sync projects them to the
+non-executable `Tracking` status.
 
 - **Refined / classified** — passes the current classification gate.
 - **Backlog** — captured but not classified. Normal for far-horizon work.
@@ -366,17 +366,6 @@ for machine-generated incidents. `Deferred / Incubation` is used only on
 Todd's explicit deferral; Epics stay unmilestoned and write-once, and
 superseding an Epic takes a superseding comment, plus closure when it is
 `full`.
-
-### Historical controller consumer
-
-The retired controller consumed the shared outcome policy. There is no
-controller release or dispatch step for direct delivery.
-
-Readiness receipts bind the milestone's node identity, number, title, description,
-and state as well as the issue revision. A receipt consumer supplies those live
-milestone values in `currentRevision.milestone`; a metadata-only change makes the
-receipt stale. Editing a milestone does not reliably change an issue revision.
-These records are historical; direct delivery does not require a new receipt.
 
 ## Rollup and progress
 

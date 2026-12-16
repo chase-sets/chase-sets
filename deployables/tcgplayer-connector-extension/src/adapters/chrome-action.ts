@@ -2,9 +2,14 @@ import type { buildConnectorManifest, ConnectorBackgroundPorts, ConnectorStatus 
 import { chromeListener } from "./chrome-listener";
 
 type Hosts = Parameters<typeof buildConnectorManifest>[0]["hostRegistry"];
-const prompt = "Allow Chase Sets to read your TCGplayer orders";
-export function optionalHosts(hosts: Hosts, purpose: NonNullable<Hosts[number]["optional"]>, expectedCount: number) {
-  const origins = hosts.filter((host) => host.optional === purpose).map((host) => host.origin + "/*");
+const prompt = "Allow Chase Sets to read your TCGplayer orders and market prices";
+type Purpose = NonNullable<Hosts[number]["optional"]>;
+/** Several purposes share one grant, so the seller answers one browser prompt for all of them. */
+export function optionalHosts(hosts: Hosts, purpose: Purpose | readonly Purpose[], expectedCount: number) {
+  const purposes: readonly Purpose[] = typeof purpose === "string" ? [purpose] : purpose;
+  const origins = [
+    ...new Set(hosts.filter((host) => host.optional && purposes.includes(host.optional)).map((host) => host.origin)),
+  ].map((origin) => origin + "/*");
   async function access() {
     if (origins.length !== expectedCount || !chrome.permissions) return undefined;
     return (await chrome.permissions.contains({ origins })) ? ("granted" as const) : ("required" as const);

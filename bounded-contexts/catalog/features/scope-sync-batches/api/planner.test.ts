@@ -464,6 +464,75 @@ describe("held-set batch required participation", () => {
   });
 });
 
+describe("product-line set-names refresh", () => {
+  it("plans only the browser SetNames refresh when the product line also carries a sealed mapping", async () => {
+    const record: CatalogScopeRecordRow = {
+      ...scopeRecord("scope_synthetic_pokemon_product_line"),
+      product_domain: "pokemon",
+      scope_kind: "product-line",
+      reference_type_key: "pokemon-product-line",
+      reference_record_id: "ref_synthetic_pokemon_product_line",
+      reference_record_key: "pokemon",
+      name: "Synthetic Pokemon product line",
+      official_set_code: null,
+      release_date: null,
+    };
+    const fixture = await magicFixture();
+    const template = fixture.mappings.find(
+      (mapping) => mapping.unit_key === "tcgplayer:mtg:single-card:source-observation-import",
+    )!;
+    const mappings = ["single-card", "sealed-product"].map((form) => ({
+      ...template,
+      mapping_id: `mapping_synthetic_pokemon_product_line_${form}`,
+      scope_record_id: record.scope_record_id,
+      unit_key: `tcgplayer:pokemon:${form}:source-observation-import`,
+      product_line_id: "3",
+      set_name: null,
+    }));
+    const db: PgQueryable = {
+      async query<Row>(sql: string) {
+        return { rows: (sql.includes("FROM catalog_scope_records") ? [record] : mappings) as Row[] };
+      },
+    };
+    const tcgplayer = realTcgplayerAdapter();
+    const planner = createScopeSyncBatchPlanner({
+      db,
+      now: () => timestamp,
+      previewCatalogSyncScope: (input) =>
+        previewCatalogSyncProviderParticipation({
+          ...input,
+          acceptedScopeMappings: input.acceptedScopeMappings ?? [],
+          providerProfileVersions: catalogProviderIntegrationProfileVersions,
+          providerAdapterRegistry: new ProviderAdapterRegistry([tcgplayer.adapter]),
+        }),
+    });
+    const { preview, plans } = await planner.resolve({
+      selection: {
+        mode: "matching-scope",
+        query: { productDomain: "pokemon", scopeKind: "product-line", languageCode: null },
+      },
+      context,
+    });
+    expect(preview).toMatchObject({
+      status: "ready",
+      confirmAllowed: true,
+      counts: { scopes: 1, readyScopes: 1, blockedScopes: 0, providerUnits: 1 },
+      blockers: [],
+    });
+    expect(plans[0]!.scope.providerParticipation?.selectedUnitKeys).toEqual([
+      "tcgplayer:pokemon:single-card:source-observation-import",
+    ]);
+    expect(plans[0]!.participationPreview.units).toEqual([
+      expect.objectContaining({
+        unitKey: "tcgplayer:pokemon:single-card:source-observation-import",
+        eligibility: "eligible",
+        selected: true,
+        childExecutionScope: expect.objectContaining({ execution: "extension-set-names", productLineId: "3" }),
+      }),
+    ]);
+    expectNoAdapterCalls(tcgplayer.calls);
+  });
+});
 async function magicFixture(providerProfiles: readonly CatalogProviderIntegrationProfileVersionRecord[] = profiles) {
   expect(profiles).toHaveLength(5);
   const {

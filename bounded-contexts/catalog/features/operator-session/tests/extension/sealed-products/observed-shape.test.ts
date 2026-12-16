@@ -1,0 +1,215 @@
+import { describe, expect, it } from "vitest";
+import { collectSealedProducts, type SealedFetch } from "../../../domain/extension/sealed-products/collector";
+import { reduceSealedProducts } from "../../../domain/extension/sealed-products/reducer";
+import { parseTcgplayerSealedProductObservationPost } from "../../../domain/extension/sealed-products/contract";
+import { buildTcgplayerAutomationSourceObservationPayload } from "../../../../source-observations/api/providers/tcgplayer/adapter";
+import { tcgplayerMtgSealedProductProviderProfile } from "../../../../source-observations/api/providers/tcgplayer/profiles";
+import { tcgplayerMtgSealedProductSourceObservationMappingContract } from "../../../../source-observations/api/providers/tcgplayer/executable-mapping-contract";
+import { requireCatalogProviderSourceObservation } from "../../../../source-observations/api/promotion/provider-source-observation-normalizer";
+import { detail, product, response, selection } from "./fixture";
+
+const observedAt = "2026-12-16T00:00:00.000Z";
+
+// Synthetic values in the value-free shape TCGplayer returned for a Magic sealed
+// search on 2026-12-16: rarityName absent, customAttributes.number and
+// customAttributes.cardType null.
+function observedSummary(productId: number, sealed: boolean): Record<string, unknown> {
+  const { rarityName: _rarity, ...rest } = product(productId, sealed);
+  return { ...rest, customAttributes: { number: null, releaseDate: "2000-01-01", cardType: null } };
+}
+const observedPage = (summaries = [observedSummary(1, true)]) => ({
+  errors: [],
+  results: [{ totalResults: summaries.length, resultId: "synthetic", results: summaries }],
+});
+// The detail shape is not yet observed; the same three fields may be absent or null.
+const rarityVariants = [
+  ["absent", undefined],
+  ["null", null],
+] as const;
+function observedDetail(productId: number, rarity: null | undefined): Record<string, unknown> {
+  const { rarityName: _rarity, ...rest } = detail();
+  return {
+    ...rest,
+    ...(rarity === undefined ? {} : { rarityName: rarity }),
+    productId,
+    customAttributes: { ...rest.customAttributes, number: null, cardType: null },
+  };
+}
+const fetchFor =
+  (search: unknown, body: (productId: number) => unknown): SealedFetch =>
+  async (request) =>
+    response(request.endpoint === "search" ? search : body(request.productId));
+
+async function collect(search: unknown, body: (productId: number) => unknown = (id) => observedDetail(id, undefined)) {
+  return collectSealedProducts({ selection: selection(), request: fetchFor(search, body) });
+}
+
+describe("observed sealed shape", () => {
+  it("collects a search page without rarity and with a null number and card type", async () => {
+    const { receipt, details } = await collect(observedPage([observedSummary(1, false), observedSummary(2, true)]));
+    expect(receipt.verdict).toBe("complete");
+    expect(receipt.shape).toBeUndefined();
+    expect(receipt.requests.map((request) => request.code)).toEqual([undefined, undefined]);
+    expect(details.map((entry) => (entry as { productId: number }).productId)).toEqual([2]);
+  });
+
+  it.each(rarityVariants)("posts a detail with %s rarity as not provided, never guessed", async (_name, rarity) => {
+    const { details } = await collect(observedPage(), (id) => observedDetail(id, rarity));
+    const posts = reduceSealedProducts(details, selection(), observedAt);
+    expect(posts).toHaveLength(1);
+    expect(parseTcgplayerSealedProductObservationPost(posts![0]).ok).toBe(true);
+    const posted = posts![0]!.products[0]!;
+    expect(posted).not.toHaveProperty("rarityName");
+    expect(posted.customAttributes).toEqual({ releaseDate: detail().customAttributes.releaseDate });
+    expect(posted.productId).toBe(1);
+    expect(posted.skus).toEqual(detail().skus);
+  });
+
+  it("normalizes the posted Magic product without a rarity, number or card type", async () => {
+    const { details } = await collect(observedPage(), (id) => observedDetail(id, null));
+    const posted = reduceSealedProducts(details, selection(), observedAt)![0]!.products[0]!;
+    const payload = buildTcgplayerAutomationSourceObservationPayload({
+      detail: posted,
+      externalReferenceRules: tcgplayerMtgSealedProductProviderProfile.externalReferenceExtractionRules.rules,
+      selectedOptionMapping: tcgplayerMtgSealedProductProviderProfile.selectedOptionMapping,
+    });
+    const stored = JSON.parse(JSON.stringify(payload));
+    expect(stored).not.toHaveProperty("rarityName");
+    expect(stored.customAttributes).not.toHaveProperty("number");
+    expect(stored.customAttributes).not.toHaveProperty("cardType");
+    expect(stored.catalogHashMaterial).not.toHaveProperty("rarityName");
+    expect(stored.catalogHashMaterial).not.toHaveProperty("number");
+    expect(stored.catalogHashMaterial).not.toHaveProperty("cardType");
+    expect(stored.mergeIdentity.collectorNumber).toBeNull();
+    const observation = requireCatalogProviderSourceObservation({
+      contract: tcgplayerMtgSealedProductSourceObservationMappingContract,
+      payload: stored,
+      observedAt,
+    });
+    expect(observation.normalized).toMatchObject({
+      kind: "magic-sealed-product",
+      tcg: "magic",
+      name: posted.productName,
+      setName: posted.setName,
+    });
+    for (const key of ["rarity", "rarityName", "cardNumber", "collectorNumber", "cardType"])
+      expect(observation.normalized).not.toHaveProperty(key);
+  });
+
+  it("keeps a supplied rarity, number and card type exactly", async () => {
+    // Synthetic values chosen so no default or guessed value can match them.
+    const supplied = {
+      rarityName: "Synthetic Promo Rarity",
+      number: "SYN-042",
+      cardType: ["Synthetic Type A", "Synthetic Type B"],
+    };
+    const attributes = { number: supplied.number, releaseDate: "2000-01-01", cardType: supplied.cardType };
+    const search = observedPage([
+      { ...observedSummary(1, true), rarityName: supplied.rarityName, customAttributes: attributes },
+    ]);
+    const { receipt, details } = await collect(search, (id) => ({
+      ...observedDetail(id, undefined),
+      rarityName: supplied.rarityName,
+      customAttributes: { ...detail().customAttributes, ...attributes },
+    }));
+    expect(receipt.verdict).toBe("complete");
+    const posts = reduceSealedProducts(details, selection(), observedAt);
+    expect(posts).toHaveLength(1);
+    const parsed = parseTcgplayerSealedProductObservationPost(posts![0]);
+    expect(parsed.ok).toBe(true);
+    const posted = posts![0]!.products[0]!;
+    expect(posted.rarityName).toBe(supplied.rarityName);
+    expect(posted.customAttributes.number).toBe(supplied.number);
+    expect(posted.customAttributes.cardType).toEqual(supplied.cardType);
+    const payload = buildTcgplayerAutomationSourceObservationPayload({
+      detail: posted,
+      externalReferenceRules: tcgplayerMtgSealedProductProviderProfile.externalReferenceExtractionRules.rules,
+      selectedOptionMapping: tcgplayerMtgSealedProductProviderProfile.selectedOptionMapping,
+    });
+    const stored = JSON.parse(JSON.stringify(payload));
+    expect(stored.catalogHashMaterial).toMatchObject(supplied);
+    expect(stored.mergeIdentity.collectorNumber).toBe(supplied.number);
+  });
+});
+
+describe("malformed sealed responses stay rejected", () => {
+  const withSummary = (change: Record<string, unknown>) => observedPage([{ ...observedSummary(1, true), ...change }]);
+  const withoutProductId = () => {
+    const { productId: _id, ...rest } = observedSummary(1, true);
+    return observedPage([rest]);
+  };
+  it.each([
+    ["a summary without a product id", withoutProductId(), "results[].results[].productId"],
+    ["a numeric rarity", withSummary({ rarityName: 7 }), "results[].results[].rarityName"],
+    ["a null rarity on search", withSummary({ rarityName: null }), "results[].results[].rarityName"],
+    [
+      "a numeric collector number",
+      withSummary({ customAttributes: { number: 7, cardType: null } }),
+      "results[].results[].customAttributes.number",
+    ],
+    [
+      "a card type that is not a list",
+      withSummary({ customAttributes: { number: null, cardType: "Sealed" } }),
+      "results[].results[].customAttributes.cardType",
+    ],
+    [
+      "a null release date",
+      withSummary({ customAttributes: { number: null, releaseDate: null, cardType: null } }),
+      "results[].results[].customAttributes.releaseDate",
+    ],
+    ["a missing errors envelope", { results: observedPage().results }, "errors"],
+    ["a provider error", { ...observedPage(), errors: ["synthetic"] }, "errors"],
+    ["an empty results envelope", { errors: [], results: [] }, "results"],
+    ["a list instead of an envelope", [observedPage()], "$"],
+  ])("refuses a search page with %s", async (_name, body, path) => {
+    const { receipt, details } = await collect(body);
+    expect(receipt.verdict).toBe("unqualified");
+    expect(details).toEqual([]);
+    expect(receipt.requests.at(-1)?.code).toBe("invalid-response");
+    expect(receipt.shape?.map((issue) => issue.path)).toContain(path);
+  });
+
+  const withDetail = (change: Record<string, unknown>) => () => ({ ...observedDetail(1, null), ...change });
+  // The path is the detail schema's own rejection; null means a later guard (grammar or envelope) refuses it.
+  it.each([
+    [
+      "a detail without a product id",
+      () => {
+        const { productId: _id, ...rest } = observedDetail(1, null);
+        return rest;
+      },
+      "productId",
+    ],
+    ["a numeric rarity", withDetail({ rarityName: 7 }), "rarityName"],
+    ["an empty rarity", withDetail({ rarityName: "" }), null],
+    ["a numeric collector number", withDetail({ customAttributes: { number: 7 } }), "customAttributes.number"],
+    [
+      "a card type that is not a list",
+      withDetail({ customAttributes: { cardType: "Sealed" } }),
+      "customAttributes.cardType",
+    ],
+    ["an empty card type list", withDetail({ customAttributes: { cardType: [] } }), null],
+    ["a null release date", withDetail({ customAttributes: { releaseDate: null } }), "customAttributes.releaseDate"],
+    ["a provider error", withDetail({ errors: ["synthetic"] }), null],
+  ])("posts nothing for %s", async (_name, body, path) => {
+    const shapes: string[][] = [];
+    const posts = reduceSealedProducts([{ productId: 1, body: body() }], selection(), observedAt, (shape) =>
+      shapes.push(shape.map((issue) => issue.path)),
+    );
+    expect(posts).toBeNull();
+    expect(shapes).toEqual(path === null ? [] : [expect.arrayContaining([path])]);
+  });
+
+  it("keeps the shared post grammar free of null and empty values", () => {
+    const valid = reduceSealedProducts([{ productId: 1, body: observedDetail(1, null) }], selection(), observedAt)![0]!;
+    const posted = valid.products[0]!;
+    const post = (change: Record<string, unknown>) =>
+      parseTcgplayerSealedProductObservationPost({ ...valid, products: [{ ...posted, ...change }] }).ok;
+    expect(post({})).toBe(true);
+    expect(post({ rarityName: null })).toBe(false);
+    expect(post({ rarityName: "" })).toBe(false);
+    expect(post({ customAttributes: { number: null } })).toBe(false);
+    expect(post({ customAttributes: { cardType: null } })).toBe(false);
+    expect(post({ customAttributes: { cardType: [] } })).toBe(false);
+  });
+});

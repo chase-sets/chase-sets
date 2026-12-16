@@ -5,29 +5,23 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { parse as parseYaml } from "yaml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
-  COMMENT_MARKER,
   ISSUE_READINESS_RULES,
-  ISSUE_READINESS_SCHEMA_VERSION,
   PROSPECTIVE_ISSUE_READINESS_RUN_SCHEMA_VERSION,
   CONTROLLER_TREE_PATHS,
-  consumeIssueReadinessReceipt,
   controllerTreeFootprintPaths,
   evaluateProspectiveIssueReadiness,
   main,
   parseIssueFormBody,
   scanIssueFormStructure,
-  validateIssueReadinessReceipt,
 } from "./issue-readiness.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/issue-readiness-v1.json", import.meta.url), "utf8"));
-const schema = JSON.parse(readFileSync(new URL("./issue-readiness-v1.schema.json", import.meta.url), "utf8"));
 const REPOSITORY = fixture.recordedFrom.repository;
 const ISSUE_NUMBER = fixture.recordedFrom.issue;
 const ISSUE_NODE_ID = fixture.recordedFrom.restNodeId;
-const REPOSITORY_DATABASE_ID = fixture.recordedFrom.repositoryDatabaseId;
 const TYPE = fixture.recordedFrom.issueType;
 const UPDATED_AT = "2026-07-29T19:02:27.000Z";
 const CHECKED_AT = new Date("2026-07-29T19:04:00.000Z");
@@ -204,42 +198,25 @@ const RETIRED_VOCABULARY = Object.freeze([
 const FUTURE_MANIFEST_NEEDLE = `${["chase-sets", "dispatch-brief-manifest", "v2"].join(":")}:`;
 const OWNED_SCANNER_PATHS = Object.freeze(["scripts/issue-readiness.mjs", "scripts/issue-readiness.test.mjs"]);
 
-function trackedTreeEntries() {
-  const trackedPaths = execFileSync("git", ["ls-files", "-z"], {
+function trackedPaths() {
+  return execFileSync("git", ["ls-files", "-z"], {
     cwd: repoRoot,
     maxBuffer: GIT_LISTING_MAX_BUFFER,
   })
     .toString("utf8")
     .split("\0")
     .filter(Boolean);
-  return trackedPaths.map((trackedPath) => ({
-    path: trackedPath,
-    bytes: readFileSync(path.join(repoRoot, trackedPath)),
-  }));
 }
 
-function vocabularyViolations(trackedEntries, ownedEntries) {
+function vocabularyViolations(file, bytes) {
   const violations = [];
   for (const needle of RETIRED_VOCABULARY) {
-    const encodedNeedle = Buffer.from(needle);
-    for (const entry of trackedEntries) {
-      if (entry.bytes.indexOf(encodedNeedle) !== -1) violations.push({ kind: "retired", path: entry.path });
-    }
+    if (bytes.includes(needle)) violations.push({ kind: "retired", path: file });
   }
-  const encodedManifestNeedle = Buffer.from(FUTURE_MANIFEST_NEEDLE);
-  for (const entry of ownedEntries) {
-    if (entry.bytes.indexOf(encodedManifestNeedle) !== -1)
-      violations.push({ kind: "future-manifest", path: entry.path });
+  if (OWNED_SCANNER_PATHS.includes(file) && bytes.includes(FUTURE_MANIFEST_NEEDLE)) {
+    violations.push({ kind: "future-manifest", path: file });
   }
   return violations;
-}
-
-function withInjectedBytes(entries, targetPath, injectedText) {
-  return entries.map((entry) =>
-    entry.path === targetPath
-      ? { ...entry, bytes: Buffer.concat([entry.bytes, Buffer.from(`\n${injectedText}\n`)]) }
-      : entry,
-  );
 }
 
 function fencePayloads(record) {
@@ -349,206 +326,15 @@ function scenarioBody(scenario) {
   return body;
 }
 
-function dependenciesFor(scenario) {
-  const definitions = scenario.dependencyPages ?? [];
-  let number = 7000;
-  return definitions.map((page) =>
-    Array.from({ length: page.count }, () => {
-      number += 1;
-      return {
-        url: `https://api.github.com/repos/${REPOSITORY}/issues/${number}`,
-        node_id: `dependency-${number}`,
-        number,
-        state: page.state,
-        updated_at: UPDATED_AT,
-        type: {
-          id: TYPE.id,
-          node_id: TYPE.nodeId,
-          name: "Slice",
-          is_enabled: true,
-        },
-      };
-    }),
-  );
-}
-
-function response(payload, { status = 200, link = null, url = "" } = {}) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    url,
-    headers: {
-      get(name) {
-        return name.toLowerCase() === "link" ? link : null;
-      },
-    },
-    async json() {
-      return payload;
-    },
-    async text() {
-      return typeof payload === "string" ? payload : JSON.stringify(payload);
-    },
-  };
-}
-
-function botComment(id, body, updatedAt = UPDATED_AT) {
-  return {
-    id,
-    node_id: `comment-${id}`,
-    body,
-    created_at: updatedAt,
-    updated_at: updatedAt,
-    user: { login: "github-actions[bot]", type: "Bot" },
-  };
-}
-
-function createHarness(scenario, { comments = [] } = {}) {
-  const requests = [];
-  const logs = [];
-  const errors = [];
-  const dependencyPages = dependenciesFor(scenario);
-  const dependencies = dependencyPages.flat();
-  let issueReads = 0;
-  const authorityUpdatedAt = scenario.initialUpdatedAt ?? UPDATED_AT;
-  const issueTypeName = scenario.issueType ?? "Slice";
-  const issueType =
-    issueTypeName === null
-      ? null
-      : {
-          id: TYPE.id,
-          node_id: issueTypeName === "Slice" ? TYPE.nodeId : `type-${issueTypeName}`,
-          name: issueTypeName,
-          is_enabled: true,
-        };
-
-  function currentUpdatedAt() {
-    return issueReads >= 2 && scenario.finalUpdatedAt ? scenario.finalUpdatedAt : authorityUpdatedAt;
+async function checkDraftCli(options) {
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("draft validation must be offline"));
+  try {
+    const result = await main(options);
+    expect(fetch).not.toHaveBeenCalled();
+    return result;
+  } finally {
+    fetch.mockRestore();
   }
-
-  function currentMilestone() {
-    const milestone =
-      issueReads >= 2 && scenario.finalMilestone ? { ...MILESTONE, ...scenario.finalMilestone } : MILESTONE;
-    return {
-      node_id: milestone.id,
-      number: milestone.number,
-      title: milestone.title,
-      description: milestone.description,
-      state: milestone.state,
-    };
-  }
-
-  function issuePayload() {
-    return {
-      node_id: ISSUE_NODE_ID,
-      number: ISSUE_NUMBER,
-      state: "open",
-      updated_at: currentUpdatedAt(),
-      body: scenarioBody(scenario),
-      type: issueType,
-      milestone: currentMilestone(),
-      comments:
-        scenario.commentsRestTotalByIssueRead?.[issueReads] ?? scenario.commentsRestTotalOverride ?? comments.length,
-      issue_dependencies_summary: {
-        blocked_by: dependencies.filter((item) => item.state === "open").length,
-        total_blocked_by: dependencies.length,
-      },
-      repository: scenario.repositoryOverride ? { full_name: scenario.repositoryOverride } : null,
-    };
-  }
-
-  function graphPayload() {
-    return {
-      data: {
-        repository: {
-          databaseId: REPOSITORY_DATABASE_ID,
-          issue: {
-            id: ISSUE_NODE_ID,
-            number: ISSUE_NUMBER,
-            state: "OPEN",
-            updatedAt:
-              issueReads >= 2 && scenario.finalGraphUpdatedAt ? scenario.finalGraphUpdatedAt : authorityUpdatedAt,
-            issueType: issueType
-              ? { id: issueType.node_id, name: issueType.name, isEnabled: issueType.is_enabled }
-              : null,
-            parent: scenario.noParent ? null : { number: 5496 },
-            labels: {
-              totalCount: scenario.labelsTotalOverride ?? LABELS.length,
-              pageInfo: { hasNextPage: LABELS.length > 1, endCursor: "cursor" },
-            },
-            blockedBy: {
-              totalCount: dependencies.length,
-              pageInfo: { hasNextPage: dependencies.length > 1, endCursor: "cursor" },
-            },
-            comments: {
-              totalCount:
-                issueReads >= 2 && scenario.finalGraphCommentsTotalOverride !== undefined
-                  ? scenario.finalGraphCommentsTotalOverride
-                  : (scenario.commentsGraphTotalOverride ?? comments.length),
-              pageInfo: { hasNextPage: comments.length > 1, endCursor: "cursor" },
-            },
-          },
-        },
-      },
-    };
-  }
-
-  const logger = {
-    log(message) {
-      logs.push(message);
-    },
-    error(message) {
-      errors.push(message);
-    },
-  };
-
-  const client = async (url, init = {}) => {
-    requests.push({ url, init });
-    const method = init.method ?? "GET";
-    if (url === "https://api.github.com/graphql") return response(graphPayload());
-    if (url === `https://api.github.com/repos/${REPOSITORY}/issues/${ISSUE_NUMBER}`) {
-      issueReads += 1;
-      return response(issuePayload(), {
-        url: issueReads >= 2 && scenario.finalResponseUrlOverride ? scenario.finalResponseUrlOverride : url,
-      });
-    }
-    if (url.includes(`/issues/${ISSUE_NUMBER}/labels?`)) return response(LABELS.map((name) => ({ name })));
-    if (url.includes(`/issues/${ISSUE_NUMBER}/dependencies/blocked_by?`)) {
-      const page = Number(new URL(url).searchParams.get("page") ?? "1");
-      const payload = dependencyPages[page - 1] ?? [];
-      const next =
-        page < dependencyPages.length
-          ? `<https://api.github.com/repos/${REPOSITORY}/issues/${ISSUE_NUMBER}/dependencies/blocked_by?per_page=100&page=${page + 1}>; rel="next"`
-          : null;
-      return response(payload, { link: next });
-    }
-    if (url.includes(`/issues/${ISSUE_NUMBER}/comments?`)) return response(comments);
-    throw new Error(`Unexpected request: ${method} ${url}`);
-  };
-
-  return {
-    client,
-    errors,
-    logger,
-    logs,
-    requests,
-  };
-}
-
-async function runScenario(scenario, options = {}) {
-  const harness = createHarness(scenario, options);
-  const result = await main({
-    env: {
-      GITHUB_REPOSITORY: REPOSITORY,
-      GITHUB_TOKEN: "test-token",
-      ISSUE_NUMBER: String(ISSUE_NUMBER),
-      ISSUE_READINESS_CHECKER_SHA: CHECKER_SHA,
-      ISSUE_READINESS_PUBLISH: options.publish ? "true" : "false",
-    },
-    client: harness.client,
-    logger: harness.logger,
-    now: () => CHECKED_AT,
-  });
-  return { harness, result };
 }
 
 function fixtureScenario(id) {
@@ -693,37 +479,29 @@ describe("predecessor-recorded structural scanner oracle", () => {
   });
 
   it("the extraction leaves no retired vocabulary or manifest marker", () => {
-    const trackedEntries = trackedTreeEntries();
-    const ownedEntries = trackedEntries.filter((entry) => OWNED_SCANNER_PATHS.includes(entry.path));
-
-    expect(trackedEntries.length).toBeGreaterThan(0);
-    expect(ownedEntries.map(({ path: ownedPath }) => ownedPath)).toEqual(OWNED_SCANNER_PATHS);
-    expect(vocabularyViolations(trackedEntries, ownedEntries)).toEqual([]);
+    const files = trackedPaths();
+    expect(files.filter((file) => OWNED_SCANNER_PATHS.includes(file))).toEqual(OWNED_SCANNER_PATHS);
+    expect(files.flatMap((file) => vocabularyViolations(file, readFileSync(path.join(repoRoot, file))))).toEqual([]);
   }, 120_000);
 
   it("the retired vocabulary predicate rejects every injected marker", () => {
-    const trackedEntries = trackedTreeEntries();
-    const ownedEntries = trackedEntries.filter((entry) => OWNED_SCANNER_PATHS.includes(entry.path));
-    const targetPath = OWNED_SCANNER_PATHS[0];
-
-    for (const retiredNeedle of RETIRED_VOCABULARY) {
-      const injectedTracked = withInjectedBytes(trackedEntries, targetPath, retiredNeedle);
-      const injectedOwned = injectedTracked.filter((entry) => OWNED_SCANNER_PATHS.includes(entry.path));
-      expect(vocabularyViolations(injectedTracked, injectedOwned)).toEqual([{ kind: "retired", path: targetPath }]);
+    const other = "fixtures/unrelated.bin";
+    for (const file of [...OWNED_SCANNER_PATHS, other]) {
+      for (const needle of RETIRED_VOCABULARY) {
+        const bytes = Buffer.from(`\0${needle}\0`);
+        expect(vocabularyViolations(file, bytes)).toEqual([{ kind: "retired", path: file }]);
+      }
     }
     for (const boundary of ["start", "end"]) {
-      const injectedOwned = withInjectedBytes(ownedEntries, targetPath, `${FUTURE_MANIFEST_NEEDLE}${boundary}`);
-      expect(vocabularyViolations(trackedEntries, injectedOwned)).toEqual([
-        { kind: "future-manifest", path: targetPath },
-      ]);
+      const bytes = Buffer.from(`${FUTURE_MANIFEST_NEEDLE}${boundary}`);
+      for (const file of OWNED_SCANNER_PATHS) {
+        expect(vocabularyViolations(file, bytes)).toEqual([{ kind: "future-manifest", path: file }]);
+      }
+      expect(vocabularyViolations(other, bytes)).toEqual([]);
     }
-    const acceptedOwned = withInjectedBytes(
-      withInjectedBytes(ownedEntries, targetPath, "manifest"),
-      targetPath,
-      COMMENT_MARKER,
-    );
-    expect(vocabularyViolations(trackedEntries, acceptedOwned)).toEqual([]);
-  }, 120_000);
+    const allowed = Buffer.from("manifest\n<!-- chase-sets:issue-readiness:v1 -->");
+    expect(vocabularyViolations(OWNED_SCANNER_PATHS[0], allowed)).toEqual([]);
+  });
 
   it("fence transitions report literal opener records", () => {
     const structure = scanIssueFormStructure(
@@ -914,22 +692,20 @@ describe("predecessor-recorded structural scanner oracle", () => {
   });
 });
 
-describe("issue-readiness/v1 receipt and rule contract", () => {
-  it("emits a complete ready receipt through the real main entrypoint", async () => {
-    const { result, harness } = await runScenario(fixtureScenario("ready"));
-
-    expect(result.exitCode).toBe(0);
-    expect(result.receipt.status).toBe("ready");
-    expect(result.receipt.schemaVersion).toBe(ISSUE_READINESS_SCHEMA_VERSION);
-    expect(result.receipt.claim).toBe("structural-only");
-    expect(result.receipt.semanticPressureTest).toBe("not-evaluated");
-    expect(result.receipt.subject).toEqual({
+describe("draft readiness rule contract", () => {
+  it("evaluates the complete draft without issuing a live receipt", () => {
+    const result = prospectiveResult(scenarioBody(fixtureScenario("ready")));
+    expect(result.status).toBe("ready");
+    expect(result.schemaVersion).toBe(PROSPECTIVE_ISSUE_READINESS_RUN_SCHEMA_VERSION);
+    expect(result.claim).toBe("structural-only-prospective");
+    expect(result.semanticPressureTest).toBe("not-evaluated");
+    expect(result.subject).toEqual({
       repository: REPOSITORY,
       number: ISSUE_NUMBER,
       nodeId: ISSUE_NODE_ID,
       updatedAt: UPDATED_AT,
     });
-    expect(result.receipt.facts).toMatchObject({
+    expect(result.facts).toMatchObject({
       state: "open",
       issueType: { nodeId: TYPE.nodeId, name: "Slice", isEnabled: true },
       milestone: MILESTONE,
@@ -938,10 +714,10 @@ describe("issue-readiness/v1 receipt and rule contract", () => {
       parentNumber: 5496,
       dependencies: [],
     });
-    expect(result.receipt.checkedRules).toEqual(
+    expect(result.checkedRules).toEqual(
       ISSUE_READINESS_RULES.map(({ id }) => ({ id, status: "pass", reasonCodes: [] })),
     );
-    expect(result.receipt.coverage).toMatchObject({
+    expect(result.coverage).toMatchObject({
       authorityComplete: true,
       issue: { initialRead: true, finalRead: true, revisionStable: true },
       labels: { collected: 3, total: 3, complete: true },
@@ -949,83 +725,55 @@ describe("issue-readiness/v1 receipt and rule contract", () => {
       comments: { collected: 0, total: 0, complete: true },
       form: { parsed: true, complete: true },
     });
-    expect(validateIssueReadinessReceipt(result.receipt)).toEqual([]);
-    expect(harness.errors).toEqual([]);
-    expect(harness.requests.filter(({ url }) => url.endsWith(`/issues/${ISSUE_NUMBER}`))).toHaveLength(2);
-  });
-
-  it("keeps the JSON schema rule IDs exact and versioned", () => {
-    expect(schema.properties.schemaVersion.const).toBe(ISSUE_READINESS_SCHEMA_VERSION);
-    expect(schema.properties.claim.const).toBe("structural-only");
-    expect(schema.properties.facts.properties.milestone.oneOf[1].required).toEqual([
-      "id",
-      "number",
-      "title",
-      "description",
-      "state",
+    expect(result.checkedRules.map(({ id }) => id)).toEqual([
+      "ready-00-placed-classified",
+      "ready-00-dependencies-resolved",
+      "ready-01-repo-evidence",
+      "ready-02-explicit-non-goal",
+      "ready-03-acceptance-evidence",
+      "ready-04-runnable-verification",
+      "ready-05-footprint-operators",
+      "ready-06-decisions-resolved",
+      "ready-07-terms-declared",
+      "ready-08-authority-probe-timed",
+      "ready-09-review-packet",
     ]);
-    expect(schema.properties.checkedRules.items.properties.id.enum).toEqual(ISSUE_READINESS_RULES.map(({ id }) => id));
-    expect(schema.properties.checkedRules.minItems).toBe(ISSUE_READINESS_RULES.length);
-    expect(schema.properties.checkedRules.maxItems).toBe(ISSUE_READINESS_RULES.length);
   });
 
-  it("reports parent state without inventing a parent-or-standalone readiness rule", async () => {
-    const { result } = await runScenario(fixtureScenario("ready-without-parent"));
+  it("reports parent state without inventing a parent-or-standalone readiness rule", () => {
+    const scenario = fixtureScenario("ready-without-parent");
+    const result = prospectiveResult(scenarioBody(scenario), prospectiveMetadata({ parentNumber: null }));
     const source = readFileSync(new URL("./issue-readiness.mjs", import.meta.url), "utf8");
 
-    expect(result.receipt.status).toBe("ready");
-    expect(result.receipt.facts).toMatchObject({ hasParent: false, parentNumber: null });
+    expect(result.status).toBe("ready");
+    expect(result.facts).toMatchObject({ hasParent: false, parentNumber: null });
     expect(source).not.toContain("status:standalone");
   });
 
   it.each([
-    [
-      "GITHUB_REPOSITORY",
-      {
-        GITHUB_REPOSITORY: "",
+    [[], "PROSPECTIVE_ARGUMENTS_INCOMPLETE"],
+    [["--checker-sha", CHECKER_SHA], "PROSPECTIVE_ARGUMENTS_INCOMPLETE"],
+    [["--prospective-body", "body.md"], "PROSPECTIVE_ARGUMENTS_INCOMPLETE"],
+    [["--issue", "123"], "PROSPECTIVE_ARGUMENTS_INVALID"],
+  ])("rejects incomplete or retired invocations %j even in a GitHub environment", async (argv, reason) => {
+    const errors = [];
+    const log = vi.fn();
+    const readTextFile = vi.fn();
+    const result = await checkDraftCli({
+      argv,
+      env: {
         GITHUB_TOKEN: "test-token",
-        ISSUE_NUMBER: "6253",
+        GITHUB_REPOSITORY: REPOSITORY,
+        ISSUE_NUMBER: String(ISSUE_NUMBER),
         ISSUE_READINESS_CHECKER_SHA: CHECKER_SHA,
       },
-      "REPOSITORY_INVALID",
-    ],
-    [
-      "GITHUB_TOKEN",
-      {
-        GITHUB_REPOSITORY: REPOSITORY,
-        GITHUB_TOKEN: "",
-        ISSUE_NUMBER: "6253",
-        ISSUE_READINESS_CHECKER_SHA: CHECKER_SHA,
-      },
-      "TOKEN_MISSING",
-    ],
-    [
-      "ISSUE_NUMBER",
-      {
-        GITHUB_REPOSITORY: REPOSITORY,
-        GITHUB_TOKEN: "test-token",
-        ISSUE_NUMBER: "",
-        ISSUE_READINESS_CHECKER_SHA: CHECKER_SHA,
-      },
-      "ISSUE_NUMBER_INVALID",
-    ],
-    [
-      "ISSUE_READINESS_CHECKER_SHA",
-      {
-        GITHUB_REPOSITORY: REPOSITORY,
-        GITHUB_TOKEN: "test-token",
-        ISSUE_NUMBER: "6253",
-        ISSUE_READINESS_CHECKER_SHA: "",
-      },
-      "CHECKER_SHA_INVALID",
-    ],
-  ])("fails closed for an explicitly cleared %s without reading ambient input", async (_name, env, code) => {
-    const harness = createHarness(fixtureScenario("ready"));
-    const result = await main({ env, client: harness.client, logger: harness.logger, now: () => CHECKED_AT });
-
-    expect(result).toEqual({ exitCode: 2, receipt: null, commentAction: "not-attempted" });
-    expect(harness.requests).toEqual([]);
-    expect(harness.errors).toEqual([code]);
+      logger: { log, error: (code) => errors.push(code) },
+      readTextFile,
+    });
+    expect(result.exitCode).toBe(2);
+    expect(errors).toEqual([reason]);
+    expect(readTextFile).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
   });
 
   for (const id of [
@@ -1042,22 +790,23 @@ describe("issue-readiness/v1 receipt and rule contract", () => {
     "missing-full-path-review-packet",
     "unknown-issue-type",
   ]) {
-    it(`fails only toward not-ready for omission fixture ${id}`, async () => {
+    it(`fails only toward not-ready for omission fixture ${id}`, () => {
       const scenario = fixtureScenario(id);
-      const { result } = await runScenario(scenario);
-      const namedRule = result.receipt.checkedRules.find((entry) => entry.id === scenario.expectedRule);
+      const overrides = scenario.issueType ? { issueType: { ...TYPE, name: scenario.issueType, isEnabled: true } } : {};
+      const result = prospectiveResult(scenarioBody(scenario), prospectiveMetadata(overrides));
+      const namedRule = result.checkedRules.find((entry) => entry.id === scenario.expectedRule);
 
-      expect(result.receipt.status).toBe(scenario.expectedStatus);
+      expect(result.status).toBe(scenario.expectedStatus);
       expect(namedRule).toMatchObject({ status: "fail" });
-      expect(result.receipt.status).not.toBe("ready");
+      expect(result.status).not.toBe("ready");
     });
   }
 
-  it("keeps Terms: none. accepted for glossary impact", async () => {
-    const { result } = await runScenario(fixtureScenario("glossary-terms-none"));
+  it("keeps Terms: none. accepted for glossary impact", () => {
+    const result = prospectiveResult(scenarioBody(fixtureScenario("glossary-terms-none")));
 
-    expect(result.receipt.status).toBe("ready");
-    expect(result.receipt.checkedRules).toContainEqual({
+    expect(result.status).toBe("ready");
+    expect(result.checkedRules).toContainEqual({
       id: "ready-07-terms-declared",
       status: "pass",
       reasonCodes: [],
@@ -1115,19 +864,19 @@ describe("issue-readiness/v1 receipt and rule contract", () => {
     });
   });
 
-  it("rejects headings-only prose instead of treating heading presence as readiness", async () => {
-    const { result } = await runScenario(fixtureScenario("headings-only"));
+  it("rejects headings-only prose instead of treating heading presence as readiness", () => {
+    const result = prospectiveResult(scenarioBody(fixtureScenario("headings-only")));
 
-    expect(result.receipt.status).toBe("not-ready");
-    expect(result.receipt.checkedRules.filter((entry) => entry.status === "fail").length).toBeGreaterThanOrEqual(8);
+    expect(result.status).toBe("not-ready");
+    expect(result.checkedRules.filter((entry) => entry.status === "fail").length).toBeGreaterThanOrEqual(8);
   });
 
-  it("treats duplicate form fields as malformed unknown, never ready", async () => {
-    const { result } = await runScenario(fixtureScenario("malformed-form"));
+  it("treats duplicate form fields as malformed unknown, never ready", () => {
+    const result = prospectiveResult(scenarioBody(fixtureScenario("malformed-form")));
 
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("FORM_FIELD_DUPLICATE:Context");
-    expect(result.receipt.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
+    expect(result.status).toBe("unknown");
+    expect(result.reasonCodes).toContain("FORM_FIELD_DUPLICATE:Context");
+    expect(result.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
   });
 
   it("ignores form-shaped headings inside fenced evidence", () => {
@@ -1136,214 +885,25 @@ describe("issue-readiness/v1 receipt and rule contract", () => {
     expect(parsed.status).toBe("ok");
   });
 
-  it("treats an unclosed form fence as malformed unknown through the real entrypoint", async () => {
-    const { result } = await runScenario({ body: `${fixture.readyBody}\n\`\`\`text\n` });
+  it("treats an unclosed form fence as malformed unknown", () => {
+    const result = prospectiveResult(fixture.readyBody + "\n```text\n");
 
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("FORM_FENCE_UNCLOSED");
+    expect(result.status).toBe("unknown");
+    expect(result.reasonCodes).toContain("FORM_FENCE_UNCLOSED");
   });
-});
 
-describe("bounded complete GitHub authority collection", () => {
-  it("collects an open blocker that appears only on page two and returns not-ready", async () => {
-    const { result, harness } = await runScenario(fixtureScenario("open-blocker-on-page-two"));
-    const dependencyRequests = harness.requests.filter(({ url }) => url.includes("/dependencies/blocked_by?"));
-
-    expect(dependencyRequests).toHaveLength(2);
-    expect(result.receipt.coverage.dependencies).toMatchObject({
-      pages: 2,
-      collected: 101,
-      total: 101,
-      complete: true,
-    });
-    expect(result.receipt.status).toBe("not-ready");
-    expect(result.receipt.checkedRules.find((entry) => entry.id === "ready-00-dependencies-resolved")).toMatchObject({
+  it("does not ignore a blocker after a hundred closed dependencies", () => {
+    const dependencies = Array.from({ length: 101 }, (_, index) => ({
+      number: 7000 + index,
+      state: index === 100 ? "open" : "closed",
+    }));
+    const result = prospectiveResult(fixture.readyBody, prospectiveMetadata({ dependencies }));
+    expect(result.coverage.dependencies).toMatchObject({ collected: 101, total: 101, complete: true });
+    expect(result.status).toBe("not-ready");
+    expect(result.checkedRules.find((entry) => entry.id === "ready-00-dependencies-resolved")).toMatchObject({
       status: "fail",
       reasonCodes: ["OPEN_NATIVE_DEPENDENCY"],
     });
-  });
-
-  it("returns unknown on independent count mismatch and never emits a positive rule", async () => {
-    const { result } = await runScenario(fixtureScenario("count-mismatch"));
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("LABEL_COUNT_MISMATCH");
-    expect(result.receipt.coverage.labels.complete).toBe(false);
-    expect(result.receipt.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
-  });
-
-  it("reconciles a stale REST comment counter against the complete list and GraphQL total", async () => {
-    const comments = [botComment(101, "comment 101"), botComment(102, "comment 102"), botComment(103, "comment 103")];
-    const { result } = await runScenario({ ...fixtureScenario("ready"), commentsRestTotalOverride: 1 }, { comments });
-
-    expect(result.receipt.status).toBe("ready");
-    expect(result.receipt.coverage.comments).toEqual({
-      pages: 1,
-      collected: 3,
-      total: 3,
-      complete: true,
-      reasonCode: null,
-    });
-  });
-
-  it("ignores a stale REST counter transition when authoritative revisions remain stable", async () => {
-    const comments = [botComment(111, "comment 111"), botComment(112, "comment 112"), botComment(113, "comment 113")];
-    const { result } = await runScenario(
-      { ...fixtureScenario("ready"), commentsRestTotalByIssueRead: { 1: 1, 2: 3 } },
-      { comments },
-    );
-
-    expect(result.receipt.status).toBe("ready");
-    expect(result.receipt.reasonCodes).toEqual([]);
-    expect(result.receipt.coverage.comments).toEqual({
-      pages: 1,
-      collected: 3,
-      total: 3,
-      complete: true,
-      reasonCode: null,
-    });
-  });
-
-  it("returns unknown when the complete REST comment list differs from the GraphQL total", async () => {
-    const comments = [botComment(201, "comment 201"), botComment(202, "comment 202")];
-    const { result } = await runScenario(
-      { ...fixtureScenario("ready"), commentsRestTotalOverride: 1, commentsGraphTotalOverride: 3 },
-      { comments },
-    );
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("COMMENT_COUNT_MISMATCH");
-    expect(result.receipt.coverage.comments).toMatchObject({ collected: 2, total: 3, complete: false });
-    expect(result.receipt.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
-  });
-
-  it("returns unknown when GraphQL comment totals and issue revision move while REST count stays unchanged", async () => {
-    const comments = [botComment(301, "comment 301"), botComment(302, "comment 302")];
-    const { result } = await runScenario(
-      {
-        ...fixtureScenario("ready"),
-        finalUpdatedAt: "2026-07-29T19:03:27.000Z",
-        finalGraphUpdatedAt: "2026-07-29T19:03:27.000Z",
-        finalGraphCommentsTotalOverride: 3,
-      },
-      { comments },
-    );
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("ISSUE_REVISION_MOVED");
-    expect(result.receipt.coverage.issue).toEqual({
-      initialRead: true,
-      finalRead: true,
-      revisionStable: false,
-    });
-    expect(result.receipt.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
-  });
-
-  it("fails closed when a decisive comment exists just beyond the collection cap", async () => {
-    const comments = Array.from({ length: 10_001 }, (_, index) => botComment(400 + index, `comment ${index}`));
-    const { result } = await runScenario({ ...fixtureScenario("ready") }, { comments });
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("COLLECTION_BOUNDED");
-    expect(result.receipt.coverage.comments).toMatchObject({ collected: 10_000, total: 10_001, complete: false });
-    expect(result.receipt.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
-  });
-
-  it("rejects duplicate comment identities after complete collection", async () => {
-    const duplicate = botComment(501, "duplicate");
-    const { result } = await runScenario({ ...fixtureScenario("ready") }, { comments: [duplicate, { ...duplicate }] });
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("COMMENT_DUPLICATE");
-    expect(result.receipt.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
-  });
-
-  it("binds the receipt across the final issue reread and returns unknown on mid-read mutation", async () => {
-    const { result } = await runScenario(fixtureScenario("mid-read-mutation"));
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("ISSUE_REVISION_MOVED");
-    expect(result.receipt.coverage.issue).toEqual({
-      initialRead: true,
-      finalRead: true,
-      revisionStable: false,
-    });
-  });
-
-  it("returns unknown when milestone policy changes without moving issue updatedAt", async () => {
-    const candidateDescription = '<!-- outcome: {"version":1,"track":"commerce","order":100,"status":"candidate"} -->';
-    const { result } = await runScenario({
-      ...fixtureScenario("ready"),
-      finalMilestone: { description: candidateDescription },
-    });
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("ISSUE_REVISION_MOVED");
-    expect(result.receipt.subject.updatedAt).toBe(UPDATED_AT);
-    expect(result.receipt.coverage.issue).toEqual({
-      initialRead: true,
-      finalRead: true,
-      revisionStable: false,
-    });
-  });
-
-  it("returns unknown when the selected issue authority has moved repositories", async () => {
-    const { result } = await runScenario(fixtureScenario("issue-moved"));
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("ISSUE_MOVED");
-    expect(result.receipt.subject.nodeId).toBe(ISSUE_NODE_ID);
-    expect(result.receipt.coverage.issue).toEqual({
-      initialRead: true,
-      finalRead: false,
-      revisionStable: false,
-    });
-  });
-
-  it("refuses an unsafe next link before forwarding the token", async () => {
-    const scenario = fixtureScenario("open-blocker-on-page-two");
-    const harness = createHarness(scenario);
-    let changed = false;
-    const client = async (url, init) => {
-      const result = await harness.client(url, init);
-      if (!changed && url.includes("/dependencies/blocked_by?")) {
-        changed = true;
-        return response(await result.json(), {
-          link: '<https://attacker.invalid/issues/6253/dependencies/blocked_by?per_page=100&page=2>; rel="next"',
-        });
-      }
-      return result;
-    };
-    const result = await main({
-      env: {
-        GITHUB_REPOSITORY: REPOSITORY,
-        GITHUB_TOKEN: "test-token",
-        ISSUE_NUMBER: String(ISSUE_NUMBER),
-        ISSUE_READINESS_CHECKER_SHA: CHECKER_SHA,
-      },
-      client,
-      now: () => CHECKED_AT,
-      logger: harness.logger,
-    });
-
-    expect(result.receipt.status).toBe("unknown");
-    expect(result.receipt.reasonCodes).toContain("PAGINATION_NEXT_UNSAFE");
-    expect(harness.requests.some(({ url }) => url.startsWith("https://attacker.invalid"))).toBe(false);
-  });
-
-  it.each([false, true])("is read-only even with the legacy publish setting (%s)", async (publish) => {
-    const { harness, result } = await runScenario(fixtureScenario("ready"), { publish });
-    expect(result.receipt.status).toBe("ready");
-    expect(result.commentAction).toBe("disabled");
-
-    expect(
-      harness.requests.every(({ url, init }) => {
-        const method = init.method ?? "GET";
-        if (method === "GET") return true;
-        if (url !== "https://api.github.com/graphql" || method !== "POST") return false;
-        return JSON.parse(init.body).query.trimStart().startsWith("query ");
-      }),
-    ).toBe(true);
   });
 });
 
@@ -1383,9 +943,8 @@ describe("prospective issue readiness", () => {
         ["body.md", body],
         ["metadata.json", JSON.stringify(prospectiveMetadata())],
       ]);
-      const requests = [];
       const logs = [];
-      const result = await main({
+      const result = await checkDraftCli({
         argv: [
           "--prospective-body",
           "body.md",
@@ -1394,10 +953,6 @@ describe("prospective issue readiness", () => {
           "--checker-sha",
           CHECKER_SHA,
         ],
-        client: async (...args) => {
-          requests.push(args);
-          throw new Error("prospective parity mode reached GitHub");
-        },
         readTextFile: async (file) => files.get(file),
         logger: { log: (value) => logs.push(value), error: (value) => logs.push(value) },
         now: () => CHECKED_AT,
@@ -1410,7 +965,6 @@ describe("prospective issue readiness", () => {
       expect(logs).toHaveLength(1);
       expect(findRule(cliRecord, ruleId)).toEqual(findRule(evaluator, ruleId));
       if (secondaryRuleId) expect(findRule(cliRecord, secondaryRuleId)).toEqual(findRule(evaluator, secondaryRuleId));
-      expect(requests).toEqual([]);
     },
   );
 
@@ -1419,14 +973,9 @@ describe("prospective issue readiness", () => {
       ["body.md", fixture.readyBody],
       ["metadata.json", JSON.stringify(prospectiveMetadata())],
     ]);
-    const requests = [];
     const logs = [];
-    const result = await main({
+    const result = await checkDraftCli({
       argv: ["--prospective-body", "body.md", "--prospective-metadata", "metadata.json", "--checker-sha", CHECKER_SHA],
-      client: async (...args) => {
-        requests.push(args);
-        throw new Error("prospective mode reached GitHub");
-      },
       readTextFile: async (file) => files.get(file),
       logger: { log: (value) => logs.push(value), error: (value) => logs.push(value) },
       now: () => CHECKED_AT,
@@ -1438,7 +987,6 @@ describe("prospective issue readiness", () => {
     expect(result.claim).toBe("structural-only-prospective");
     expect(result.provenance.source).toBe("explicit-input");
     expect(result).not.toHaveProperty("receipt");
-    expect(requests).toEqual([]);
     expect(logs).toHaveLength(1);
     expect(JSON.parse(logs[0]).decompositionFacts).toEqual(result.decompositionFacts);
   });
@@ -1450,13 +998,8 @@ describe("prospective issue readiness", () => {
     ]);
     const logs = [];
     const errors = [];
-    const requests = [];
-    const result = await main({
+    const result = await checkDraftCli({
       argv: ["--prospective-body", "body.md", "--prospective-metadata", "metadata.json", "--checker-sha", CHECKER_SHA],
-      client: async (...args) => {
-        requests.push(args);
-        throw new Error("malformed prospective mode reached GitHub");
-      },
       readTextFile: async (file) => files.get(file),
       logger: { log: (value) => logs.push(value), error: (value) => errors.push(value) },
       now: () => CHECKED_AT,
@@ -1465,7 +1008,6 @@ describe("prospective issue readiness", () => {
     expect(result).toEqual({ exitCode: 2, receipt: null, commentAction: "not-attempted" });
     expect(errors).toEqual(["PROSPECTIVE_METADATA_INVALID"]);
     expect(logs).toEqual([]);
-    expect(requests).toEqual([]);
   });
 
   it("prospective result reports advisory decomposition facts", () => {
@@ -1477,18 +1019,6 @@ describe("prospective issue readiness", () => {
       acceptanceCriteriaCount: 2,
       verificationCommands: ["pnpm vitest run --config ./vitest.scripts.config.mjs scripts/issue-readiness.test.mjs"],
     });
-  });
-
-  it("prospective and live readiness share one rule reducer", async () => {
-    const live = (await runScenario(fixtureScenario("ready"))).result.receipt;
-    const prospective = prospectiveResult();
-    const projectRules = (receipt) =>
-      receipt.checkedRules.map(({ id, status, reasonCodes }) => ({ id, status, reasonCodes }));
-
-    expect(prospective.status).toBe(live.status);
-    expect(prospective.semanticPressureTest).toBe(live.semanticPressureTest);
-    expect(projectRules(prospective)).toEqual(projectRules(live));
-    expect(prospective.reasonCodes).toEqual(live.reasonCodes);
   });
 
   it.each(["Wave 9", "Mobile 4"])("rejects an untagged %s as MILESTONE_NOT_OUTCOME", (title) => {
@@ -1554,30 +1084,6 @@ describe("prospective issue readiness", () => {
       reasonCodes: twelveCriteria.reasonCodes,
       checkedRules: twelveCriteria.checkedRules,
     });
-  });
-
-  it("advisory facts stay off the consumed receipt", async () => {
-    const { result, harness } = await runScenario(fixtureScenario("ready"));
-    const retrospectiveRecord = JSON.parse(harness.logs.at(-1));
-    const currentRevision = {
-      repository: REPOSITORY,
-      number: ISSUE_NUMBER,
-      nodeId: ISSUE_NODE_ID,
-      updatedAt: UPDATED_AT,
-      milestone: MILESTONE,
-    };
-
-    expect(retrospectiveRecord).not.toHaveProperty("decompositionFacts");
-    expect(result.receipt).not.toHaveProperty("decompositionFacts");
-    expect(validateIssueReadinessReceipt(result.receipt)).toEqual([]);
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: result.receipt,
-        currentRevision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "dispatch-implementation", reasonCode: "READY_RECEIPT_CURRENT" });
   });
 
   it("verification command inventory reuses the ready-04 parser", () => {
@@ -1673,179 +1179,6 @@ describe("prospective issue readiness", () => {
       { index: 3, status: "fail", reasonCode: "EVIDENCE_POINTER_UNRECOGNIZED" },
       ...entries.slice(3).map((_, index) => ({ index: index + 4, status: "pass", reasonCode: null })),
     ]);
-  });
-});
-
-describe("runnable-set receipt consumer", () => {
-  it("rejects missing, stale, and unknown receipts; routes current not-ready to planning repair", async () => {
-    const ready = (await runScenario(fixtureScenario("ready"))).result.receipt;
-    const notReady = (await runScenario(fixtureScenario("narrative-commands"))).result.receipt;
-    const unknown = (await runScenario(fixtureScenario("count-mismatch"))).result.receipt;
-    const revision = {
-      repository: REPOSITORY,
-      number: ISSUE_NUMBER,
-      nodeId: ISSUE_NODE_ID,
-      updatedAt: UPDATED_AT,
-      milestone: MILESTONE,
-    };
-
-    expect(
-      consumeIssueReadinessReceipt({ receipt: null, currentRevision: revision, trustedCheckerSha: CHECKER_SHA }),
-    ).toMatchObject({
-      decision: "reject",
-      reasonCode: "RECEIPT_MISSING",
-    });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: { ...ready, checkedRules: [] },
-        currentRevision: revision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_MALFORMED" });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: ready,
-        currentRevision: revision,
-        trustedCheckerSha: "b".repeat(40),
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "CHECKER_PROVENANCE_MISMATCH" });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: ready,
-        currentRevision: { ...revision, updatedAt: "2026-07-29T19:05:00.000Z" },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_STALE" });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: unknown,
-        currentRevision: revision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_UNKNOWN" });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: notReady,
-        currentRevision: revision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "dispatch-planning-repair", reasonCode: "STRUCTURAL_NOT_READY" });
-  });
-
-  it("rejects legacy receipts that do not bind milestone identity and description", async () => {
-    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
-    const legacyReceipt = {
-      ...receipt,
-      facts: {
-        ...receipt.facts,
-        milestone: {
-          number: receipt.facts.milestone.number,
-          title: receipt.facts.milestone.title,
-          state: receipt.facts.milestone.state,
-        },
-      },
-    };
-
-    expect(validateIssueReadinessReceipt(legacyReceipt)).toContain("facts");
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt: legacyReceipt,
-        currentRevision: {
-          repository: REPOSITORY,
-          number: ISSUE_NUMBER,
-          nodeId: ISSUE_NODE_ID,
-          updatedAt: UPDATED_AT,
-          milestone: MILESTONE,
-        },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "reject", reasonCode: "RECEIPT_MALFORMED" });
-  });
-
-  it.each([
-    ["identity", { ...MILESTONE, id: "MI_changed" }],
-    [
-      "description",
-      {
-        ...MILESTONE,
-        description: '<!-- outcome: {"version":1,"track":"commerce","order":100,"status":"candidate"} -->',
-      },
-    ],
-    ["state", { ...MILESTONE, state: "closed" }],
-  ])("rejects a ready receipt after milestone %s changes with stable issue updatedAt", async (_field, milestone) => {
-    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
-
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt,
-        currentRevision: {
-          repository: REPOSITORY,
-          number: ISSUE_NUMBER,
-          nodeId: ISSUE_NODE_ID,
-          updatedAt: UPDATED_AT,
-          milestone,
-        },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toEqual({ decision: "reject", reasonCode: "RECEIPT_STALE", structuralStatus: "ready" });
-  });
-
-  it("rejects a caller that omits current milestone authority", async () => {
-    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
-
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt,
-        currentRevision: {
-          repository: REPOSITORY,
-          number: ISSUE_NUMBER,
-          nodeId: ISSUE_NODE_ID,
-          updatedAt: UPDATED_AT,
-        },
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toEqual({ decision: "reject", reasonCode: "RECEIPT_STALE", structuralStatus: "ready" });
-  });
-
-  it("keeps semantic pressure-test rejection representable beside a structurally ready receipt", async () => {
-    const receipt = (await runScenario(fixtureScenario("ready"))).result.receipt;
-    const currentRevision = {
-      repository: REPOSITORY,
-      number: ISSUE_NUMBER,
-      nodeId: ISSUE_NODE_ID,
-      updatedAt: UPDATED_AT,
-      milestone: MILESTONE,
-    };
-
-    expect(receipt.status).toBe("ready");
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt,
-        currentRevision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "fail",
-      }),
-    ).toEqual({
-      decision: "dispatch-planning-repair",
-      reasonCode: "SEMANTIC_PRESSURE_TEST_FAILED",
-      structuralStatus: "ready",
-    });
-    expect(
-      consumeIssueReadinessReceipt({
-        receipt,
-        currentRevision,
-        trustedCheckerSha: CHECKER_SHA,
-        semanticPressureTest: "pass",
-      }),
-    ).toMatchObject({ decision: "dispatch-implementation", reasonCode: "READY_RECEIPT_CURRENT" });
   });
 });
 

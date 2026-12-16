@@ -1,4 +1,5 @@
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { signInReleaseBefore, type SellerSignInObservation } from "../domain/seller-sign-in-observation";
+import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
@@ -19,6 +20,12 @@ import type { ConnectorFeedServices } from "./runtime";
 import { admitReadyToShipCanaryMember } from "../../outbound-sync/api/ready-to-ship-canary";
 import { canaryPageClaim, isCanarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { assertTcgplayerOrderRecord } from "../../tcgplayer-orders/domain/contracts";
+import {
+  assertSellerMarketEvidenceSubmission,
+  isSellerMarketEvidenceSubmission,
+  sellerMarketEvidenceEventContext,
+} from "../domain/seller-market-evidence";
+import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
 import { assertClosedRecord } from "../../connections/domain/validation";
@@ -33,6 +40,8 @@ export function createConnectorTransport(
     registry: ChannelProviderRegistry;
     readyToShipCanaryOwnerUserId?: string;
     resolvePolicy: () => Promise<ResolvedPolicy<ConnectorPolicy>>;
+    /** Publishes admitted seller market evidence. Without it that admission is unavailable. */
+    eventStore?: PostgresEventStore;
     now?: () => Date;
   }>,
 ) {
@@ -55,7 +64,7 @@ export function createConnectorTransport(
       value: unknown,
       identify: Identify,
       dispatchWindows = false,
-      signedIn = false,
+      signIn: SellerSignInObservation | null = null,
     ) {
       assertConnectorClaim(value);
       const admittedPolicy = await snapshot();
@@ -94,17 +103,22 @@ export function createConnectorTransport(
         async (authority, db: PgQueryable, accessExpiresAtMs) => {
           if (!authority.pairingId || !authority.grant) throw new ConnectorPairingError("invalid-credential");
           const at = now().toISOString();
-          if (signedIn && dispatchWindows && authority.connectionState === "active") {
-            // This fixture hint is not proof of sign-in. Only release retry timing,
-            // never dispatch pacing, and never more than once per five minutes.
+          if (signIn?.state === "signed-in" && dispatchWindows && authority.connectionState === "active") {
+            // Seller-local evidence, not proof of sign-in: it only releases retry timing for sign-in holds,
+            // never dispatch pacing, and at most once per five minutes. The connector resends its latest
+            // observation on every work claim, so this is idempotent: only a hold reported before the
+            // observation's server-issued time is released, and nothing observed before this pairing counts.
+            // Both comparisons keep a fixed clock allowance, since the stamps come from different pods.
+            const observedAt = signInReleaseBefore(signIn, at);
             const admitted = await db.query(
               `UPDATE channel_connector_pairings SET inventory_recovery_after=$3::timestamptz + interval '5 minutes'
-               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired'
+               WHERE connection_id=$1 AND pairing_id=$2 AND state='paired' AND created_at < $4::timestamptz
                  AND (inventory_recovery_after IS NULL OR inventory_recovery_after <= $3)
                RETURNING pairing_id`,
-              [input.connectionId, authority.pairingId, at],
+              [input.connectionId, authority.pairingId, at, observedAt],
             );
-            if (admitted.rows.length) await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in");
+            if (admitted.rows.length)
+              await retryAfterConnectorRecovery(db, input.connectionId, at, "signed-in", observedAt);
           }
           await recordConnectorHeartbeat(db, {
             connectionId: input.connectionId,
@@ -117,6 +131,7 @@ export function createConnectorTransport(
             accountId: authority.accountId,
             accessExpiresAtMs,
             paused: authority.connectionState === "paused",
+            active: authority.connectionState === "active",
             pairingId: authority.pairingId,
             canaryGrantId:
               value.readyToShipCanary && authority.grant.userId === deps.readyToShipCanaryOwnerUserId
@@ -147,8 +162,15 @@ export function createConnectorTransport(
               capabilities: value.capabilities ?? [],
               ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
             });
+      // Lets a connector confirm, between provider reads, that the server still authorizes them.
+      const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
       if (!reservation && !admission.paused && insufficient())
-        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, requiredLeaseMs: resolved.leaseMs };
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          requiredLeaseMs: resolved.leaseMs,
+          connectionState,
+        };
       const permission = value.history;
       const history =
         !reservation &&
@@ -184,6 +206,48 @@ export function createConnectorTransport(
               identify,
             )
           : null;
+      // One TCGplayer read per claim: market evidence waits while order history has work.
+      const marketAccess = value.marketEvidence;
+      const marketEvidence =
+        deps.eventStore &&
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        marketAccess &&
+        (history === null || history === "permission") &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await deps.authority.withAuthority(
+              { ...input, operation: "claim" },
+              async (authority, db) => {
+                if (
+                  !authority.pairingId ||
+                  !authority.grant ||
+                  !authority.claimReportAllowed ||
+                  authority.connectionState !== "active" ||
+                  authority.pairingId !== admission.pairingId
+                )
+                  throw new ConnectorPairingError("authorization-refused");
+                const connection = await db.query(
+                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+                  [authority.connectionId, authority.accountId],
+                );
+                if (!connection.rows.length) return null;
+                return claimSellerMarketEvidence(
+                  db,
+                  {
+                    connectionId: authority.connectionId,
+                    accountId: authority.accountId,
+                    pairingId: authority.pairingId,
+                    grantId: authority.grant.grantId,
+                  },
+                  marketAccess,
+                  now(),
+                );
+              },
+              identify,
+            )
+          : null;
       if (!reservation && value.capabilities?.some((kind) => ["publish", "update", "delist"].includes(kind))) {
         const [hold] = await readStagedHolds(deps.db, {
           accountId: admission.accountId,
@@ -194,9 +258,17 @@ export function createConnectorTransport(
           pollWindowSeconds: resolved.pollWindowSeconds,
           inventoryHold: hold ? `${hold.reason}:${hold.listings}` : "none",
           history,
+          marketEvidence,
+          connectionState,
         };
       }
-      return { reservation, pollWindowSeconds: resolved.pollWindowSeconds, ...(history ? { history } : {}) };
+      return {
+        reservation,
+        pollWindowSeconds: resolved.pollWindowSeconds,
+        ...(history ? { history } : {}),
+        ...(marketEvidence ? { marketEvidence } : {}),
+        connectionState,
+      };
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();
@@ -222,6 +294,48 @@ export function createConnectorTransport(
     },
     async ingest(input: RequestAuthority, value: unknown, identify: Identify) {
       const resolved = await policy();
+      if (isSellerMarketEvidenceSubmission(value)) {
+        assertSellerMarketEvidenceSubmission(value, resolved.maxIngestBytes);
+        const eventStore = deps.eventStore;
+        if (!eventStore) throw new ConnectorPairingError("unavailable");
+        const admission = await deps.authority.withAuthority(
+          { ...input, operation: "ingest" },
+          async (authority, db) => {
+            if (
+              !authority.pairingId ||
+              !authority.grant ||
+              !authority.claimReportAllowed ||
+              authority.connectionState !== "active"
+            )
+              throw new ConnectorPairingError("authorization-refused");
+            const grant = authority.grant;
+            return admitSellerMarketEvidence(
+              db,
+              {
+                connectionId: input.connectionId,
+                accountId: authority.accountId,
+                pairingId: authority.pairingId,
+                grantId: grant.grantId,
+              },
+              value,
+              now(),
+              async (payload) => {
+                await eventStore.appendToStreamInTransaction(db, {
+                  streamId: `channels.seller-market-evidence-${payload.requestId}`,
+                  expectedVersion: "no_stream",
+                  wakeSourceContextName: "channels",
+                  context: sellerMarketEvidenceEventContext,
+                  events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
+                });
+              },
+            );
+          },
+          identify,
+        );
+        // The mismatch commits first, so the seller's status shows why sync stopped.
+        if (admission === "seller-mismatch") throw new ConnectorPairingError("authorization-refused");
+        return;
+      }
       if (value && typeof value === "object" && "inboundKind" in value && value.inboundKind === "order-history/v1") {
         assertClosedRecord(value, ["inboundKind", "lease", "result"], "history admission");
         const { lease, result }: Record<string, unknown> = value;

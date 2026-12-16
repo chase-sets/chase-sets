@@ -6,8 +6,13 @@ import {
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
+import { readSellerMarketEvidence } from "./market-evidence-read";
+import { createServerAuthorityFence, ServerAuthorityRefused } from "./server-authority-fence";
+import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import { createSellerSignIn, type SellerSignInPass } from "./seller-sign-in";
 import {
   stagedHoldReasons,
+  type StagedHoldReason,
   type ClaimedOperationReservation,
   type ClaimedSubjectOperation,
 } from "../../outbound-sync/domain/contracts";
@@ -18,6 +23,7 @@ import { createLiveExportExecution, liveExportOutcome } from "./live-export-exec
 import {
   assertStagedImportTimingTransition,
   prepareStagedImportDispatch,
+  stagedImportSendOrigin,
   type StagedImportTiming,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
@@ -52,6 +58,8 @@ export type CoordinatorInput = Readonly<{
   accessToken: string;
   reason?: "boot" | "update" | "work" | "unpair";
   authority?: () => Promise<"paired-idle" | "report-only" | "absent">;
+  /** Changes with every new pairing, so nothing seller-local carries over to it. */
+  pairing?: number;
 }>;
 export type CoordinatorResult = Readonly<{
   outcome:
@@ -70,29 +78,88 @@ export type CoordinatorResult = Readonly<{
   refusal?: StagedImportDispatchError["code"];
   stagedHold?: StagedHold;
   inventoryClear?: true;
+  /** The server is waiting on TCGplayer read access the seller has not granted (orders or market prices). */
   needsHistoryAccess?: boolean;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
+  marketEvidenceAccess?(): Promise<"granted" | "required" | undefined>;
   indexedDB: IDBFactory;
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
   platformOrigin: string;
+  storeStandIn?: string;
   request(request: Request): Promise<Response>;
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
 }>;
 
+/** The held reason of a run-less staged-import outcome, or null. */
+function stagedHoldOf(item: ExecutorResult["outcomes"][number]): StagedHoldReason | null {
+  if ("operationKind" in item || item.outcome.kind !== "abandoned") return null;
+  const code = item.outcome.reason.startsWith("staged-") ? item.outcome.reason.slice("staged-".length) : null;
+  return stagedHoldReasons.find((reason) => reason === code) ?? null;
+}
+
+/**
+ * A staged-import result that binds no run: every member held before any write, or every member
+ * released unchanged because the coordinator's own basis needed no write. It never reports a
+ * publication result; anything else needs a run settlement.
+ */
+function runlessStagedResult(result: ExecutorResult): "hold" | "released" | null {
+  if (result.runSettlement || !result.outcomes.length) return null;
+  if (result.outcomes.every((item) => stagedHoldOf(item) !== null)) return "hold";
+  if (
+    result.outcomes.every(
+      (item) => !("operationKind" in item) && item.outcome.kind === "abandoned" && item.outcome.reason === "released",
+    )
+  )
+    return "released";
+  return null;
+}
+
+/**
+ * A captured run-less staged-import receipt. The dispatch path writes one only after the send handle
+ * proved that nothing was written and released the floor timing, so the receipt alone is enough here.
+ */
+function runlessStagedReceipt(executor: ConnectorExecutor | undefined, result: ExecutorResult) {
+  return executor?.providerRequests === "tcgplayer-staged-import" ? runlessStagedResult(result) : null;
+}
+
+/** The seller-facing hold for a run-less held result, counted from its first reason. */
+function runlessStagedHold(result: ExecutorResult): StagedHold {
+  const reason = stagedHoldOf(result.outcomes[0]!)!;
+  return stagedHold(reason, result.outcomes.filter((item) => stagedHoldOf(item) === reason).length);
+}
+
 export function createConnectorOperationCoordinator(transport: Ports) {
   // Handing the ordinary request port to a reader must never bypass a slot.
+  let wiringError: Error | undefined;
   const ports: Ports = {
     ...transport,
     request: async (req) => {
-      if (new URL(req.url).origin !== transport.platformOrigin) throw new OperationProtocolError("stale-fence");
+      if (new URL(req.url).origin !== transport.platformOrigin)
+        wiringError ??= new Error("unbudgeted-provider-request");
+      if (wiringError) throw wiringError;
       return transport.request(req);
     },
   };
+  const stagedProviderOriginAdmitted = (providerOrigin: string) => {
+    try {
+      return stagedImportSendOrigin(providerOrigin) !== new URL(ports.platformOrigin).origin;
+    } catch {
+      return false;
+    }
+  };
   const historyCache: HistoryCache = {};
+  const signIn = createSellerSignIn();
+  const signInPasses = new WeakMap<CoordinatorInput, SellerSignInPass>();
+  const sellerSignIn = (input: CoordinatorInput) => {
+    let pass = signInPasses.get(input);
+    if (!pass) signInPasses.set(input, (pass = signIn.begin(input.connectionId, input.pairing)));
+    return pass;
+  };
+  const serverAuthority = createServerAuthorityFence({ now: () => (ports.clock.monotonic ?? ports.clock.now)() });
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -113,7 +180,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           executor.accepts[0]?.[0] !== "tcgplayer-order-pull" ||
           executor.providerRequests)) ||
       (executor.providerRequests !== undefined &&
-        (executor.providerRequests !== "tcgplayer-staged-import" || executor.unit !== "reservation"))
+        (executor.providerRequests !== "tcgplayer-staged-import" || executor.unit !== "reservation")) ||
+      // A staged executor declares its provider origin at registration; no other executor declares one.
+      (executor.providerRequests === "tcgplayer-staged-import") !== (executor.providerOrigin !== undefined) ||
+      (executor.providerOrigin !== undefined && !stagedProviderOriginAdmitted(executor.providerOrigin))
     )
       refuse();
     for (const pair of executor.accepts) {
@@ -154,6 +224,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       }));
   const budget = createProviderBudget({
     indexedDB: ports.indexedDB,
+    storeStandIn: ports.storeStandIn,
     now: () => ports.clock.now(),
     wait,
     request: transport.request,
@@ -205,6 +276,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     action: "claim" | "report" | "ingest" | "heartbeat",
     body: object | string,
     signal?: AbortSignal,
+    headers: Readonly<Record<string, string>> = {},
   ) {
     return ports.request(
       new Request(
@@ -217,9 +289,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             Authorization: `Bearer ${input.accessToken}`,
             ...(action === "report" ? { "X-Channel-Server-Time": "requested" } : {}),
             ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
-            ...(action === "claim" && ports.executors.some((executor) => executor.stagedBasis?.takeSignInRecovery?.())
-              ? { "X-Channel-Sign-In-Recovered": "1" }
-              : {}),
+            ...headers,
           },
           body: typeof body === "string" ? body : canonicalJson(body),
           ...(signal ? { signal } : {}),
@@ -229,6 +299,17 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   }
   async function authority(input: CoordinatorInput) {
     return input.authority ? input.authority() : "absent";
+  }
+  // A heartbeat takes no work. Only an explicit active answer confirms the server still
+  // authorizes this connection's provider reads.
+  async function serverActive(input: CoordinatorInput) {
+    const response = await request(input, "heartbeat", {}, AbortSignal.timeout(10_000));
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
+    const body = record(await response.json(), ["reservation", "pollWindowSeconds"]);
+    return body.reservation === null && response.headers.get("X-Channel-Connection-State") === "active";
   }
   function pollSeconds(value: unknown) {
     if (!Number.isSafeInteger(value) || Number(value) < 1 || Number(value) > 86400) refuse();
@@ -439,12 +520,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             ? "outcome-unknown"
             : (old?.state ?? "prepared"),
         preparedAt: released.has(operation.operationId) ? instant() : (old?.preparedAt ?? instant()),
-        ...(old?.dispatchedAt ? { dispatchedAt: old.dispatchedAt } : {}),
+        ...(old?.dispatchedAt && !released.has(operation.operationId) ? { dispatchedAt: old.dispatchedAt } : {}),
         ...(old?.state === "dispatched" || old?.state === "outcome-unknown"
           ? { unknownReason: "incomplete-rebind" }
           : {}),
       };
-      if (!old?.receipt) return base;
+      // A retried abandonment starts a fresh attempt; its predecessor's receipt answered the old claim only.
+      if (!old?.receipt || released.has(operation.operationId)) return base;
       const prior = old.receipt.outcomes.find((result) => result.operationId === operation.operationId);
       if (!prior) throw new OperationProtocolError("incomplete-authority");
       // A bound run cannot inherit its predecessor's settlement identity.
@@ -761,9 +843,15 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         ),
         ...(settlements[0] ? { runSettlement: settlements[0] } : {}),
       };
-      if (executor?.unit === "reservation" && !result.runSettlement) refuse();
+      const runless = runlessStagedReceipt(executor, result);
+      if (executor?.unit === "reservation" && !result.runSettlement && !runless) refuse();
       state = await envelope(input, state, reservation, result);
-      return report(input, state, state.reservations.find((row) => row.reservationId === reservation.reservationId)!);
+      const reported = await report(
+        input,
+        state,
+        state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
+      );
+      return runless === "hold" ? { ...reported, stagedHold: runlessStagedHold(result) } : reported;
     }
     if (!executor) {
       state = await envelope(input, state, reservation, {
@@ -864,6 +952,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       const basis = await prepareStagedBasis({
         ...stagedPorts,
         reader: executor.stagedBasis,
+        // The readback runs under this reservation, so its server-issued time stamps the observation.
+        signedIn: (value) => sellerSignIn(input).observe(value, reservation.reservedAt),
         remainingMs: () =>
           Date.parse(reservation.leaseExpiresAt) - ports.clock.now() - executor.dispatchDeadlineMs - 30_000,
         signal: AbortSignal.timeout(executor.dispatchDeadlineMs),
@@ -903,14 +993,20 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       await completeBasis?.(false);
       const result = parseExecutorResult(prepared.result);
       assertTotalResult(result, preparedMembers);
+      // A staged import refused before its timing was admitted holds every member without a run.
+      const held =
+        executor.providerRequests === "tcgplayer-staged-import" &&
+        !reservation.stagedImport &&
+        runlessStagedResult(result) === "hold";
       if (
-        result.outcomes.some(
-          (outcome) =>
-            (outcome.outcome.kind !== "rejected" || outcome.outcome.code !== "validation") &&
-            outcome.outcome.kind !== "order-pull-unknown" &&
-            !(outcome.outcome.kind === "live-export-unknown" && outcome.outcome.reason === "authority-unavailable"),
-        ) ||
-        (executor.unit === "reservation" && !result.runSettlement)
+        (!held &&
+          result.outcomes.some(
+            (outcome) =>
+              (outcome.outcome.kind !== "rejected" || outcome.outcome.code !== "validation") &&
+              outcome.outcome.kind !== "order-pull-unknown" &&
+              !(outcome.outcome.kind === "live-export-unknown" && outcome.outcome.reason === "authority-unavailable"),
+          )) ||
+        (!held && executor.unit === "reservation" && !result.runSettlement)
       )
         refuse();
       state = await envelope(input, state, reservation, {
@@ -922,7 +1018,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             .map((member) => member.receipt!.outcomes[0]),
         ],
       });
-      return report(input, state, state.reservations.find((row) => row.reservationId === reservation.reservationId)!);
+      const reported = await report(
+        input,
+        state,
+        state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
+      );
+      return held ? { ...reported, stagedHold: runlessStagedHold(result) } : reported;
     }
     if (
       run &&
@@ -941,6 +1042,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             request: ports.request,
             provider: (signal, prepare, send) =>
               budget.run(input.connectionId, "readback", "publication", signal, send, prepare),
+            providerOrigin: executor.providerOrigin,
             preparation: prepared.stagedImport,
             dispatchDeadlineMs: executor.dispatchDeadlineMs,
             epoch,
@@ -998,15 +1100,28 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         dispatched = unit(state, reservation).members.filter((member) =>
           members.some((original) => original.operationId === member.operationId),
         );
+        if (wiringError) throw wiringError;
         assertTotalResult(result, dispatched);
-        if (executor.unit === "reservation" && !result.runSettlement) refuse();
+        // A staged import may bind no run only when nothing was written: a hold after qualified reads
+        // alone, or a release when the coordinator's own basis composed nothing. The send handle proves it.
+        const runless = stagedImport ? runlessStagedResult(result) : null;
+        if (
+          runless === "released" &&
+          (!run ||
+            run.composedRows.length !== 0 ||
+            run.members.some((member) => member.csvRow) ||
+            prepared.stagedImport?.composedRows !== 0)
+        )
+          refuse();
+        if (executor.unit === "reservation" && !result.runSettlement && !runless) refuse();
         if (signal.aborted) throw new OperationProtocolError("incomplete-authority");
         const settlement = result.runSettlement;
         if (
           stagedImport &&
-          settlement?.fromState === "claimed" &&
-          settlement.toState === "validation-rejected" &&
-          settlement.uploadAttemptedAt === null
+          (runless ||
+            (settlement?.fromState === "claimed" &&
+              settlement.toState === "validation-rejected" &&
+              settlement.uploadAttemptedAt === null))
         )
           await stagedImport.refuseBeforeMutation();
         else await stagedImport?.finish();
@@ -1068,6 +1183,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       if (!input.accessToken) return { outcome: "unknown" };
       const currentAuthority = await authority(input);
       if (currentAuthority === "absent") return { outcome: "unknown" };
+      sellerSignIn(input);
       if (currentAuthority === "paired-idle") await budget.activate(input.connectionId);
       let state = await journal.read(input.connectionId);
       for (const member of state.members)
@@ -1123,27 +1239,40 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         }
         const available = await journal.capacity(input.connectionId);
         if ((await authority(input)) !== "paired-idle") break;
-        const access =
+        const idle =
           input.reason === "work" &&
-          available &&
+          available > 0 &&
           count === 0 &&
-          !state.reservations.some((row) => row.phase !== "acked")
-            ? await ports.historyAccess?.()
-            : undefined;
+          !state.reservations.some((row) => row.phase !== "acked");
+        const access = idle ? await ports.historyAccess?.() : undefined;
         // A history lease also holds the provider window. Don't take it when
         // we can't read: a local cooldown is not a missing or failed order.
         const history =
           access === "granted" && !(await budget.ready(input.connectionId, ["session", "search", "detail"]))
             ? undefined
             : access;
+        // Likewise, don't claim a market request while its endpoints are cooling down.
+        const marketAccess = idle ? await ports.marketEvidenceAccess?.() : undefined;
+        const marketEvidence =
+          marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"]))
+            ? undefined
+            : marketAccess;
         const elapsed = ports.clock.monotonic ?? ports.clock.now;
         const claimStarted = elapsed();
-        const response = await request(input, "claim", {
-          ...(history ? { history } : {}),
-          ...(available && capabilities.length ? { capabilities } : {}),
-          ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
-          ...(available < journalLimit ? { maxOperations: available } : {}),
-        });
+        // Every ordinary work claim (never a provider-window claim) carries the latest observation.
+        const response = await request(
+          input,
+          "claim",
+          {
+            ...(history ? { history } : {}),
+            ...(marketEvidence ? { marketEvidence } : {}),
+            ...(available && capabilities.length ? { capabilities } : {}),
+            ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
+            ...(available < journalLimit ? { maxOperations: available } : {}),
+          },
+          undefined,
+          sellerSignIn(input).header(),
+        );
         if (!response.ok)
           return {
             outcome:
@@ -1158,10 +1287,29 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         const time = serverTime(response);
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
-          if (history)
+          if (history || marketEvidence)
             needsHistoryAccess =
-              history === "required" && response.headers.get("X-Channel-History-Access") === "required";
+              (history === "required" && response.headers.get("X-Channel-History-Access") === "required") ||
+              (marketEvidence === "required" &&
+                response.headers.get("X-Channel-Market-Evidence-Access") === "required");
           const workHeader = response.headers.get("X-Channel-History");
+          const marketHeader = response.headers.get("X-Channel-Market-Evidence");
+          // Issued read work, or an explicit active answer, confirms the connection as of when the
+          // claim was sent: a reply that took long to arrive is only as fresh as its request.
+          if (workHeader || marketHeader || response.headers.get("X-Channel-Connection-State") === "active")
+            serverAuthority.confirmed(input.connectionId, claimStarted);
+          // Each provider read confirms with the server again before it asks for a budget slot once
+          // the confirmation is getting old, so heartbeat time is never charged to provider spacing.
+          // In the slot only local checks run, then the read. A refusal stops every remaining read
+          // and the answer.
+          let serverRefused = false;
+          const authorized = <T>(slot: (fresh: () => Promise<void>) => Promise<T>) => {
+            const read = serverAuthority.run(input.connectionId, () => serverActive(input), slot);
+            return read.catch((error: unknown) => {
+              if (error instanceof ServerAuthorityRefused) serverRefused = true;
+              throw error;
+            });
+          };
           if (history === "granted" && workHeader && time) {
             try {
               const work = parseHistoryWork(JSON.parse(workHeader));
@@ -1175,34 +1323,42 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                       : req.method === "POST"
                         ? "search"
                         : "detail";
-                    return budget.run(
-                      input.connectionId,
-                      "history",
-                      endpoint,
-                      req.signal,
-                      (send) =>
-                        send(
-                          new Request(req, {
-                            signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
-                          }),
-                        ),
-                      async () => {
-                        if (
-                          (await authority(input)) !== "paired-idle" ||
-                          (await ports.historyAccess?.()) !== "granted" ||
-                          Date.parse(time) + elapsed() - claimStarted + 12_000 >= work.expiresAt
-                        )
-                          throw new OperationProtocolError("stale-fence");
-                      },
+                    return authorized((fresh) =>
+                      budget.run(
+                        input.connectionId,
+                        "history",
+                        endpoint,
+                        req.signal,
+                        (send) =>
+                          send(
+                            new Request(req, {
+                              signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
+                            }),
+                          ),
+                        // After any heartbeat, directly before the send.
+                        async () => {
+                          if (
+                            (await authority(input)) !== "paired-idle" ||
+                            (await ports.historyAccess?.()) !== "granted" ||
+                            Date.parse(time) + elapsed() - claimStarted + 12_000 >= work.expiresAt
+                          )
+                            throw new OperationProtocolError("stale-fence");
+                          await fresh();
+                        },
+                      ),
                     );
                   },
                   now: () => Date.parse(time) + elapsed() - claimStarted,
                   permitted: async () =>
-                    (await authority(input)) === "paired-idle" && (await ports.historyAccess?.()) === "granted",
+                    !serverRefused &&
+                    (await authority(input)) === "paired-idle" &&
+                    (await ports.historyAccess?.()) === "granted",
+                  // These reads run under this claim, so its server time stamps the observation.
+                  signedIn: (value) => sellerSignIn(input).observe(value, time),
                 },
                 historyCache,
               );
-              if ((await authority(input)) === "paired-idle") {
+              if (!serverRefused && (await authority(input)) === "paired-idle") {
                 const admitted = await request(
                   input,
                   "ingest",
@@ -1213,6 +1369,45 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
+            }
+          }
+          const answerable = async () =>
+            !serverRefused &&
+            (await authority(input)) === "paired-idle" &&
+            (await ports.marketEvidenceAccess?.()) === "granted";
+          if (marketEvidence === "granted" && marketHeader && time) {
+            try {
+              const result = await readSellerMarketEvidence(
+                parseSellerMarketEvidenceWork(JSON.parse(marketHeader)),
+                input.connectionId,
+                {
+                  // The shared per-connection budget paces every read. The reader's fence (pairing,
+                  // access, read window) runs in the slot after any heartbeat, just before the send.
+                  send: (endpoint, signal, build, fence) =>
+                    authorized((fresh) =>
+                      budget.run(
+                        input.connectionId,
+                        "market",
+                        endpoint,
+                        signal,
+                        (send) => send(build()),
+                        async () => {
+                          await fence();
+                          await fresh();
+                        },
+                      ),
+                    ),
+                  now: () => Date.parse(time) + elapsed() - claimStarted,
+                  permitted: answerable,
+                },
+              );
+              // Access can be withdrawn while the last page is read: check again before answering.
+              if (result.kind === "submission" && (await answerable())) {
+                const admitted = await request(input, "ingest", result.submission, AbortSignal.timeout(10_000));
+                if (admitted.status === 401) return { outcome: "invalid-credential" };
+              }
+            } catch {
+              /* Like history: never suppress an inventory hold. An unanswered request expires on the server. */
             }
           }
           const inventory = response.headers.get("X-Channel-Inventory-Hold");
@@ -1279,5 +1474,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       };
     }
   }
-  return { coordinate };
+  return {
+    async coordinate(input: CoordinatorInput) {
+      // Network readers may deliberately absorb transport failures. A wiring
+      // bug must instead fail this coordinator and never report a false result.
+      if (wiringError) throw wiringError;
+      const result = await coordinate(input);
+      if (wiringError) throw wiringError;
+      return result;
+    },
+  };
 }

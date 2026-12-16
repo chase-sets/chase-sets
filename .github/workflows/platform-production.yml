@@ -4587,10 +4587,21 @@ jobs:
           set -euo pipefail
           state_path="${RUNNER_TEMP}/platform-production.tfstate.json"
           terraform -chdir=infrastructure/digitalocean/platform state pull > "$state_path"
-          node ./scripts/platform-kubernetes-secret.mjs \
-            --export-database-urls "$state_path" \
-            --database-environment production \
-            --query-connection-mode direct
+          # Query URLs ride the transaction pools only in the proof and public
+          # profiles, which provision a pool for every context. The landing
+          # profile provisions pools for its active contexts only, so it keeps
+          # direct query URLs (#12534).
+          if [ "${TF_VAR_production_runtime_profile:-landing}" = "landing" ]; then
+            node ./scripts/platform-kubernetes-secret.mjs \
+              --export-database-urls "$state_path" \
+              --database-environment production \
+              --query-connection-mode direct
+          else
+            node ./scripts/platform-kubernetes-secret.mjs \
+              --export-database-urls "$state_path" \
+              --database-environment production \
+              --query-connection-mode pooled
+          fi
 
       - name: Apply production Kubernetes runtime secrets
         env:

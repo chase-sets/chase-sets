@@ -556,7 +556,9 @@ describe("canonical proof sets:", () => {
 
     const source = workflow.jobs["static-source"];
     expect(source.needs).toBe("change-scope");
-    expect(source.if).toBe("needs['change-scope'].outputs.static_required == 'true'");
+    expect(source.if).toBe(
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.static_required == 'true'",
+    );
     const installIndex = source.steps.findIndex(
       (step) => step.uses === "./.github/actions/setup-pnpm-workspace" && step.with?.install === true,
     );
@@ -640,7 +642,9 @@ describe("canonical proof sets:", () => {
     const job = workflow.jobs["canonical-proof-sets"];
     expect(job.name).toBe("Canonical Proof Sets");
     expect(job.needs).toBe("change-scope");
-    expect(job.if).toBe("needs['change-scope'].outputs.required_proof_paths_json != '[]'");
+    expect(job.if).toBe(
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.required_proof_paths_json != '[]'",
+    );
     expect(job.steps[0].with.ref).toBe("${{ github.sha }}");
     const run = job.steps.find((step) => step.run);
     expect(run.run).toBe("node ./scripts/lib/context-proof-sets.mjs run");
@@ -4998,6 +5002,23 @@ describe("change-scope", () => {
 
     expect(mutantTable.every(({ killed }) => killed)).toBe(true);
     console.info("cluster-preview safety mutant table", mutantTable);
+  });
+
+  it.each([
+    [[], [], "fork", false],
+    [[], [], "same-repository", false],
+    [["deployables/corten-pilot/public/src/home.rs"], [], "same-repository", false],
+    [[], ["preview"], "same-repository", true],
+    [["Dockerfile"], [], "same-repository", true],
+    [["infrastructure/helm/platform/values.yaml"], [], "same-repository", true],
+  ])("builds and smoke-tests image context changes with %j, labels %j, %s", (files, labels, provenance, cluster) => {
+    const scope = classifyChanges({ changedFiles: [".dockerignore", ...files] });
+    expect(scope).toMatchObject({ dockerImageRequired: true, deployRequired: true });
+    const plan = createCiGatePlan({ mode: "pull-request", labels, provenance, scope });
+    expect(ciGatePlanOutputMap(plan)).toMatchObject({
+      preview_deploy_smoke_required: String(cluster),
+      compose_preview_smoke_required: String(!cluster),
+    });
   });
 
   it("preserves a compose-or-cluster gate for every runtime fixture", () => {

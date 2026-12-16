@@ -295,9 +295,7 @@ Stages by tier — Issues: 1, 2-light, 5, 7 · Epic: 1–5, 6-light, 7 · Milest
      `stage:*`, `series:*`, and `tier:*` families are banned, having produced
      55 dead labels across finished milestones.
 
-   Then comment placement into the program tracking issue and hand off to the
-   orchestrator. Never hand-type rollup counts anywhere;
-   `scripts/roadmap-status.mjs` generates them.
+   Roadmap publication and controller handoff have been retired.
 
 ## Replan intake — planning an issue whose implementation stopped
 
