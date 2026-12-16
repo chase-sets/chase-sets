@@ -88,6 +88,10 @@ pnpm run remote-dev -- prune-expired --force
 
 The session name is generated from branch, short SHA, and a random suffix. Pass `--name <slug>` to choose one.
 
+Changes to the root `.dockerignore` rebuild the platform image and run Compose
+boot and smoke checks without reserving a cluster node. A deployment change
+in the same PR still selects the full cluster check instead.
+
 GitHub Actions creates Kubernetes PR previews through
 `.github/workflows/platform-pr.yml` for same-repository deploy-scoped PRs. Add
 the `preview` label to create or refresh one same-repository PR preview for
