@@ -68,7 +68,8 @@ const reviewedSites = {
   "scripts/project-status-sync.mjs": 1,
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs": 1,
   "scripts/provider-webhook-lifecycle.mjs": 3,
-  "scripts/release-health-db-duration-drift.mjs": 4,
+  // Includes the read-only DbDurationCompletionBounds GraphQL POST.
+  "scripts/release-health-db-duration-drift.mjs": 5,
   "scripts/release-health-delivery-health.mjs": 3,
   "scripts/release-health-flake-digest.mjs": 1,
   "scripts/release-health-merge-group-failure-signatures.mjs": 4,
@@ -131,7 +132,7 @@ const reviewedSiteContexts = {
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
-  "scripts/release-health-db-duration-drift.mjs": "f3161725db21d3cc38ccea7eaf8d934355ab7bfc6484fe3ed410f50a08cf4189",
+  "scripts/release-health-db-duration-drift.mjs": "94fa3221c9b41c979437eee4fc710d0327d1454b4afd91b867c513805c0606cf",
   "scripts/release-health-delivery-health.mjs": "c549b948264f4cfa44cb9ff4151a0ffb7e44efd265c1af76f5be87ffd997c14f",
   "scripts/release-health-flake-digest.mjs": "99235fd1ce76c30d53b29a54f5e5ee038fa8cf22ae60ff6907b06a7835dd51e8",
   "scripts/release-health-merge-group-failure-signatures.mjs":
