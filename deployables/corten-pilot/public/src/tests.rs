@@ -33,7 +33,8 @@ async fn pricing(State(calls): State<Calls>, uri: Uri, headers: HeaderMap, body:
             return Json(json!({"items":[{
                 "catalog_item_id":"cat_001","slug":"bulbasaur","title":"Bulbasaur","subtitle":"Base Set 44/102",
                 "blueprint_name":"Pokemon Card Single",
-                "product_asset_sets":[{"variants":[{"role":"search-card","width":160,"height":224,
+                "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
+                    "variants":[{"role":"search-card","width":160,"height":224,
                     "publicUrl":"https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp"}]}]
             }]}))
             .into_response();
@@ -574,7 +575,7 @@ async fn promoted_prints_link_to_the_actual_item_and_never_inherit_an_example_id
         assert_eq!(status, StatusCode::OK);
         assert_eq!(cache(&headers), "private, no-cache");
         assert!(page.contains("data-catalog-prints") && !page.contains("data-checklist"));
-        assert!(page.contains("Base Set 44/102") && !page.contains("OP01-001"));
+        assert!(page.contains("Base Set 44/102") && !page.contains("OP01-003"));
         assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
         assert!(page.contains(r#"srcset="https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp 160w""#));
     }
@@ -598,7 +599,7 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
     assert!(page.contains("Collection examples"));
-    assert!(page.contains("One Piece · Romance Dawn") && page.contains("OP01-001"));
+    assert!(page.contains("One Piece · Romance Dawn") && page.contains("OP01-003"));
     assert!(!page.contains("data-catalog-prints"));
     assert!(!page.contains("sunwing.svg") && !page.contains("citadel.svg"));
     assert!(!page.contains(r#"href="https://marketplace.chasesets.com/search?q="#));

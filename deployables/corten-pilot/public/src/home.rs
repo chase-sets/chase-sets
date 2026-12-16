@@ -39,6 +39,7 @@ pub struct Kept {
     pub promos: crate::kept::Kept<Vec<Promo>>,
     pub count: crate::kept::Kept<Option<f64>>,
     pub prints: crate::kept::Kept<Vec<crate::api::showcase::Print>>,
+    loading_prints: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for Kept {
@@ -49,6 +50,7 @@ impl Default for Kept {
             promos: crate::kept::Kept::new(SHELL_LIFE),
             count: crate::kept::Kept::new(SHELL_LIFE),
             prints: crate::kept::Kept::new(SHELL_LIFE),
+            loading_prints: Default::default(),
         }
     }
 }
@@ -601,11 +603,27 @@ pub(crate) async fn page(req: Req, State(config): State<Shared>, uri: Uri) -> Ht
         let to = crate::app::url::compare::Compare { competitor: "tcgplayer", inputs };
         return req.moved(&to.at(views::FeeCalculatorId));
     }
-    let api = config.api();
-    let showcase = config.home.prints.or_read(crate::api::showcase::prints(&api, &config.marketplace));
-    let (reads, prints) = tokio::join!(read(&config), tokio::time::timeout(Duration::from_millis(300), showcase));
-    let prints = prints.ok().and_then(Result::ok).unwrap_or_default();
+    let (reads, prints) = tokio::join!(read(&config), showcase(&config));
     render(&req, &config, landing, reads, &prints, None, StatusCode::OK)
+}
+
+/// Keep one anonymous refresh in flight. A slow read can fill the next visit's cache
+/// without holding this visitor's waitlist form for the full read budget.
+async fn showcase(config: &Shared) -> Vec<crate::api::showcase::Print> {
+    if let Some(prints) = config.home.prints.get() {
+        return prints;
+    }
+    let Ok(guard) = config.home.loading_prints.clone().try_lock_owned() else {
+        return Vec::new();
+    };
+    let config = config.clone();
+    let refresh = tokio::spawn(async move {
+        let _guard = guard;
+        let api = config.api();
+        let fetch = config.home.prints.or_read(crate::api::showcase::prints(&api, &config.marketplace));
+        tokio::time::timeout(READ_WAIT, fetch).await.ok().and_then(Result::ok).unwrap_or_default()
+    });
+    tokio::time::timeout(Duration::from_millis(300), refresh).await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
 /// The form's fields (`WaitlistSignupPanel`), named as the pilot names them.

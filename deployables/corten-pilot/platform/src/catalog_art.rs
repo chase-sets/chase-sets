@@ -1,5 +1,17 @@
 //! Eligibility for a featured catalog image. The configured marketplace identifies the
 //! environment; neither the request Host nor a returned URL gets to select the CDN.
+/// Only catalog-approved rehosts may be featured outside the results list.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct SourcePolicy {
+    approval: Option<String>,
+}
+
+impl SourcePolicy {
+    pub fn approved(&self) -> bool {
+        self.approval.as_deref() == Some("catalog-owned-rehost-approved")
+    }
+}
+
 pub fn promoted(marketplace: &str, url: &str) -> bool {
     let Some(host) = marketplace.trim_end_matches('/').strip_prefix("https://marketplace.") else {
         return false;

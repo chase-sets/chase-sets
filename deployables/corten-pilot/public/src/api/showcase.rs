@@ -20,6 +20,8 @@ struct Item {
 
 #[derive(Deserialize)]
 struct AssetSet {
+    #[serde(rename = "sourcePolicy")]
+    source_policy: Option<platform::catalog_art::SourcePolicy>,
     variants: Vec<Variant>,
 }
 
@@ -60,6 +62,9 @@ impl Page {
                     return None;
                 }
                 let mut images = item.product_asset_sets.into_iter().find_map(|set| {
+                    if !set.source_policy.as_ref()?.approved() {
+                        return None;
+                    }
                     let variants: Vec<_> = set
                         .variants
                         .into_iter()
@@ -111,7 +116,7 @@ mod tests {
             "catalog_item_id": "cat_001", "slug": "bulbasaur", "title": "Bulbasaur",
             "subtitle": "Base Set 44/102", "blueprint_name": "Pokemon Card Single",
             "image_urls": ["https://example.org/compat.webp"],
-            "product_asset_sets": [{"variants": [
+            "product_asset_sets": [{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},"variants": [
                 {"role":"search-card","publicUrl":format!("{base}/large.webp"),"width":320,"height":448},
                 {"role":"search-card","publicUrl":format!("{base}/small.webp"),"width":160,"height":224},
                 {"role":"source","publicUrl":format!("{base}/source.webp"),"width":960,"height":1344}
@@ -122,7 +127,13 @@ mod tests {
         let mut back = print.clone();
         back["product_asset_sets"] = json!([]);
         back["image_fallback"] = json!({"usage":"permanent","url":format!("{base}/back.webp")});
-        let page: Page = serde_json::from_value(json!({"items":[wrong,back,print,print]})).unwrap();
+        let mut unapproved = print.clone();
+        unapproved["product_asset_sets"][0]["sourcePolicy"] = json!({"approval":"pending"});
+        let mut unknown = print.clone();
+        unknown["product_asset_sets"][0]["sourcePolicy"] = json!(null);
+        let denied: Page = serde_json::from_value(json!({"items":[wrong,back,unapproved,unknown]})).unwrap();
+        assert!(denied.prints("https://marketplace.chasesets.com").is_empty());
+        let page: Page = serde_json::from_value(json!({"items":[print,print]})).unwrap();
         let prints = page.prints("https://marketplace.chasesets.com");
         assert_eq!(prints.len(), 1);
         assert_eq!(prints[0].slug, "bulbasaur");

@@ -32,7 +32,13 @@ async function open(width, javaScriptEnabled = true) {
   await expect(page.locator("h1:visible")).toHaveText("Finish a set. Stock a shop.");
   const hand = page.getByRole("group", { name: "Explore three sets" });
   await expect(hand.getByRole("radio")).toHaveCount(3);
-  await expect(hand.getByRole("radio", { name: /OP01-001/i })).toBeChecked();
+  await expect(hand.getByText("Monkey.D.Luffy")).toBeVisible();
+  for (const label of await hand.locator("label").all()) {
+    await expect(label).toBeInViewport({ ratio: 1 });
+    const box = await label.boundingBox();
+    assert(box && box.width >= 44 && box.height >= 44, "each collector number is fully tappable");
+  }
+  await expect(hand.getByRole("radio", { name: /OP01-003/i })).toBeChecked();
   await expect(page.getByRole("link", { name: "Search the marketplace" })).toHaveAttribute(
     "href",
     "https://marketplace.chasesets.com/search",
@@ -218,7 +224,7 @@ try {
         await page.goto(path);
         const access = page.locator('nav [data-cta="nav"]');
         await expect(access).toBeInViewport({ ratio: 1 });
-        await expect(page.getByRole("radio", { name: /OP01-001/i })).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole("radio", { name: /OP01-003/i })).toBeInViewport({ ratio: 1 });
         await access.click();
         await expect(page.locator('#waitlist-form input[name="email"]')).toBeInViewport({ ratio: 1 });
         if (width === 390)
@@ -254,7 +260,7 @@ try {
       await left.tap();
       await expect(left).toBeChecked();
       await left.press("ArrowRight");
-      const center = hand.getByRole("radio", { name: /OP01-001/i });
+      const center = hand.getByRole("radio", { name: /OP01-003/i });
       await expect(center).toBeFocused();
       await center.press("ArrowRight");
       await expect(hand.getByRole("radio", { name: /41\/204/i })).toBeChecked();

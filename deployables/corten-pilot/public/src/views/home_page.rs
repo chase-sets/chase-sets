@@ -184,7 +184,7 @@ struct CatalogItem<'a> {
 fn Collection<'a>(t: HomeMsg, origin: &'a str, prints: &'a [CatalogPrint]) -> impl Render {
     let examples = [
         (t.home_collection_pokemon(), "Bulbasaur", "44/102"),
-        (t.home_collection_one_piece(), "Monkey.D.Luffy", "OP01-001"),
+        (t.home_collection_one_piece(), "Monkey.D.Luffy", "OP01-003"),
         (t.home_collection_lorcana(), "Elsa - Snow Queen", "41/204"),
     ];
     html! {
@@ -198,7 +198,7 @@ fn Collection<'a>(t: HomeMsg, origin: &'a str, prints: &'a [CatalogPrint]) -> im
                                 type="radio"
                                 name="print"
                                 value={number}
-                                checked={number == "OP01-001"}
+                                checked={number == "OP01-003"}
                                 aria-label={&format!("{name}, {set}, {number}")}
                             >
                             <span class={Serial}>{number}</span>

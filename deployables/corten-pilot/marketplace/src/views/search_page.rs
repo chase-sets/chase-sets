@@ -455,7 +455,49 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str
     }
 }
 
-/// Feature one of the actual results, never a fallback back or a seller's listing photo.
+/// Match the same first search-card set as similar_image without ever accepting
+/// a compatibility URL, back, or an unapproved alternative in the srcset.
+fn spotlight(card: &crate::api::SimilarItem, marketplace: &str) -> Option<super::item_detail::Image> {
+    let first = card.product_asset_sets.iter().find(|set| set.variants.iter().any(|v| v.role == "search-card"))?;
+    if !first.source_policy.as_ref()?.approved()
+        || card.slug.is_empty()
+        || card.title.trim().is_empty()
+        || card.catalog_item_id.is_empty()
+        || !first
+            .variants
+            .iter()
+            .filter(|v| v.role == "search-card")
+            .all(|v| platform::catalog_art::promoted(marketplace, &v.public_url))
+    {
+        return None;
+    }
+    similar_image(card)
+}
+
+#[test]
+fn spotlight_needs_an_approved_front_and_a_clean_srcset() {
+    let market = "https://marketplace.chasesets.com";
+    let src = "https://assets.chasesets.com/catalog/items/card/front.webp";
+    let mut card: crate::api::SimilarItem = serde_json::from_value(serde_json::json!({
+        "slug":"bulbasaur","catalog_item_id":"cat_001","title":"Bulbasaur","image_urls":[src],
+        "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
+            "variants":[{"role":"search-card","publicUrl":src,"density":1,"width":160,"height":224}]}]
+    }))
+    .unwrap();
+    assert_eq!(spotlight(&card, market).unwrap().src, src);
+    let set = &mut card.product_asset_sets[0];
+    let mut other = set.variants[0].clone();
+    other.public_url = "https://assets.staging.chasesets.com/catalog/items/card/front.webp".into();
+    set.variants.push(other);
+    assert!(spotlight(&card, market).is_none());
+    card.product_asset_sets[0].variants.pop();
+    card.product_asset_sets[0].source_policy = None;
+    assert!(spotlight(&card, market).is_none());
+    card.product_asset_sets.clear();
+    assert!(spotlight(&card, market).is_none());
+}
+
+/// A featured print links to the same item as the corresponding result.
 #[component(css = SearchPage)]
 fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
     let headline = t.page_find_cards_comics_figures_sneakers_and();
@@ -475,23 +517,9 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
         .iter()
         .find_map(|item| {
             let card = &item.card;
-            let variants = card
-                .product_asset_sets
-                .iter()
-                .map(|set| &set.variants)
-                .find(|set| set.iter().any(|v| v.role == "search-card"))?;
-            if card.slug.is_empty()
-                || card.title.trim().is_empty()
-                || card.catalog_item_id.is_empty()
-                || !variants
-                    .iter()
-                    .filter(|v| v.role == "search-card")
-                    .all(|v| platform::catalog_art::promoted(crate::app::marketplace_origin(), &v.public_url))
-            {
-                return None;
-            }
+            let image = spotlight(card, crate::app::marketplace_origin())?;
             let href = url::Item { slug: &card.slug, state: Address::default(), after: Default::default() }.href();
-            Some((href, &card.title, similar_image(card)?))
+            Some((href, &card.title, image))
         });
     html! {
         <div class={Hero}>
@@ -514,7 +542,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
             <section class={Window}>
                 <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
                 if let Some((href, title, image)) = &featured {
-                    <a class={Feature} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
+                    <a class={Spotlight} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
                         <CatalogArt image={Some(image)} priority={true} />
                     </a>
                 }

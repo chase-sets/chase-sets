@@ -413,7 +413,7 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
         await expect(access).toBeInViewport({ ratio: 1 });
         const checklist = page.getByRole("group", { name: "Explore three sets" });
         if (await checklist.count()) {
-          const print = checklist.getByRole("radio", { name: /OP01-001/i });
+          const print = checklist.getByRole("radio", { name: /OP01-003/i });
           await expect(print).toBeInViewport({ ratio: 1 });
           await expect(print).toBeChecked();
           await print.press("ArrowRight");

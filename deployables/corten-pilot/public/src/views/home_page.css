@@ -552,6 +552,7 @@
   color: white;
 }
 .scene {
+  width: 100%;
   aspect-ratio: 1.65;
   min-height: 12.5rem;
   padding: 0 var(--space-3) var(--space-3);
@@ -580,6 +581,7 @@
   letter-spacing: 0.06em;
 }
 .print {
+  min-width: 0;
   display: flex;
   flex: 1;
   justify-content: center;
