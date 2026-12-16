@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { timingRecordLine } from "./provider-browser-install-timing.mjs";
 import {
   DELIVERY_FAILURE_SIGNATURE_VERSION,
@@ -1476,6 +1477,25 @@ describe("GitHub event evaluation", () => {
 });
 
 describe("workflow contracts", () => {
+  it("keeps ordinary PR completions out of the serialized delivery writer queue", async () => {
+    const workflow = parse(
+      await readFile(
+        new URL("../.github/workflows/platform-merge-group-failure-signatures.yml", import.meta.url),
+        "utf8",
+      ),
+    );
+    expect(workflow.concurrency).toBeUndefined();
+    expect(workflow.jobs.evaluate.if).toBe(
+      "github.event.workflow_run.name != 'Platform PR' || github.event.workflow_run.event != 'pull_request'",
+    );
+    expect(workflow.jobs.evaluate.concurrency).toEqual({
+      group: "platform-delivery-failure-signatures",
+      "cancel-in-progress": false,
+      queue: "max",
+    });
+    expect(workflow.on.workflow_dispatch).toEqual({});
+  });
+
   it("runs event detection and guards merge-group and release mutation lanes", async () => {
     const detector = await readFile(
       new URL("../.github/workflows/platform-merge-group-failure-signatures.yml", import.meta.url),
