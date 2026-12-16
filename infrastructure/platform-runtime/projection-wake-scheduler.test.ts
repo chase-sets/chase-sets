@@ -13,6 +13,7 @@ import {
   ProjectionDispatchRecoveryRequiredError,
   createProjectionDispatchRecovery,
   createNativeProjectionDispatchRecovery,
+  createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
   type ProjectionPort,
   type ProjectionDispatch,
@@ -146,6 +147,7 @@ function selectedProjection(
     probe: vi.fn<ProjectionPort["probe"]>(async () => {}),
     attest: vi.fn<ProjectionPort["attest"]>(async () => fingerprint),
     recover: vi.fn<NonNullable<ProjectionPort["recover"]>>(async () => ({ kind: "contended" as const })),
+    retry: vi.fn<NonNullable<ProjectionPort["retry"]>>(async () => ({ kind: "contended" as const })),
   };
   const publish = vi.fn(async () => true);
   const dispatch = createProjectionDispatch({
@@ -512,6 +514,72 @@ describe("delegated projection wakes", () => {
     const untouched = { started: false };
     expect(await rebuild(new AbortController().signal, "rebuild", untouched)).toBe(false);
     expect(untouched.started).toBe(false);
+  });
+  it("retries a blocked stream natively inside exclusive(), with a fence above every earlier one", async () => {
+    const f = selectedProjection();
+    const owner = "native-category-" + "a".repeat(32);
+    const retried =
+      (state: "resolved" | "still-blocked", reason?: "deferred" | "cascade" | "deadline") => async () => ({
+        kind: "retry" as const,
+        ownerId: owner,
+        fencingToken: ++f.state.token,
+        inspected: 3,
+        applied: 2,
+        state,
+        ...(reason ? { reason } : {}),
+      });
+    await expect(f.dispatch.retryStep(new AbortController().signal, "catalog.item-7")).rejects.toBeInstanceOf(
+      ProjectionDispatchBusyError,
+    );
+    const onRetried = vi.fn();
+    const retry = createNativeProjectionDispatchRetry(f.dispatch, { onRetried });
+    // Contention touches nothing and reports false; the caller waits and asks again.
+    expect(await retry(new AbortController().signal, "catalog.item-7")).toBe(false);
+    expect(onRetried).not.toHaveBeenCalled();
+    f.port.retry.mockImplementationOnce(retried("resolved"));
+    expect(await retry(new AbortController().signal, "catalog.item-7")).toBe(true);
+    expect(f.port.retry).toHaveBeenLastCalledWith(f.fingerprint, expect.anything(), "catalog.item-7");
+    // A stream still blocked is a finished retry too, as the TypeScript retry reports it.
+    f.port.retry.mockImplementationOnce(retried("still-blocked", "deferred"));
+    expect(await retry(new AbortController().signal, "catalog.item-7")).toBe(true);
+    // A step stopped at an unfinished cascade or the host's time limit is not
+    // finished: it records that a step ran, and the caller calls again.
+    for (const reason of ["cascade", "deadline"] as const) {
+      const progress = { started: false };
+      f.port.retry.mockImplementationOnce(retried("still-blocked", reason));
+      expect(await retry(new AbortController().signal, "catalog.item-7", progress)).toBe(false);
+      expect(progress.started).toBe(true);
+    }
+    expect(onRetried.mock.calls.map(([reply]) => [reply.state, reply.reason])).toEqual([
+      ["resolved", undefined],
+      ["still-blocked", "deferred"],
+      ["still-blocked", "cascade"],
+      ["still-blocked", "deadline"],
+    ]);
+    expect(f.port.run).not.toHaveBeenCalled();
+    // A pass afterwards needs a fence above the retry's.
+    const fence = f.state.token;
+    f.port.run.mockImplementationOnce(async () => ({ ...f.applied(10n), fencingToken: fence }));
+    await expect(f.dispatch.pass()).rejects.toThrow("handback required");
+    // A failed retry, a reused fence or another build's host fails the call.
+    f.port.retry.mockResolvedValueOnce({ kind: "failed" });
+    await expect(retry(new AbortController().signal, "catalog.item-7")).rejects.toThrow("failed on its host");
+    f.port.retry.mockImplementationOnce(async () => ({ ...(await retried("resolved")()), fencingToken: 1n }));
+    await expect(retry(new AbortController().signal, "catalog.item-7")).rejects.toThrow("handback required");
+    f.port.attest.mockResolvedValueOnce("fingerprint v1 build=other\n");
+    const calls = f.port.retry.mock.calls.length;
+    await expect(retry(new AbortController().signal, "catalog.item-7")).rejects.toThrow("handback required");
+    expect(f.port.retry).toHaveBeenCalledTimes(calls);
+    // A host without recovery offers no retry either.
+    const { recover: _recover, retry: _retry, ...plainPort } = f.port;
+    const plain = createProjectionDispatch({
+      projectionGroups: [f.group],
+      binding: f.binding,
+      port: plainPort,
+      publish: vi.fn(async () => true),
+      host: f.host,
+    });
+    expect(() => createNativeProjectionDispatchRetry(plain)).toThrow("does not recover");
   });
   it("reports native contention, and falls back to TypeScript only when a native step fails", async () => {
     const f = selectedProjection();

@@ -1,4 +1,4 @@
-use crate::{REPLAY, statement};
+use crate::{REPLAY, STREAM_PREFIXES, statement};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{Applied, Endpoint, Endpoints, Error, Receipt};
 use chase_sets_projection_runner::{
@@ -50,8 +50,12 @@ impl ToSql for TextBind<'_> {
 struct Allocation;
 impl Projection for Allocation {
     const REPLAY: Replay = REPLAY;
+    const STREAM_PREFIXES: &'static [&'static str] = STREAM_PREFIXES;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-        let Some(planned) = statement(row).map_err(|_| Error::Handler)? else {
+        // Each refusal is a row the incumbent either stalls on itself (a
+        // non-object payload) or applies in a form this port does not build
+        // (an array bind): stall the group rather than quarantine its stream.
+        let Some(planned) = statement(row).map_err(|_| Error::State)? else {
             return Ok(());
         };
         let stmt = handler.prepare(planned.sql).await?;

@@ -76,8 +76,10 @@ fn missing_null_and_non_string_members_bind_as_node_postgres_sends_them() {
 }
 
 #[test]
-fn null_data_and_array_binds_are_refused() {
-    assert_eq!(plan(&set(json!(null))), Err(Refusal::Data));
+fn non_object_data_and_array_binds_are_refused() {
+    for data in [json!(null), json!([]), json!("set"), json!(4)] {
+        assert_eq!(plan(&set(data)), Err(Refusal::Data));
+    }
     assert_eq!(
         plan(&set(json!({"mode": ["shared-pool"]}))),
         Err(Refusal::ArrayBind("mode"))
@@ -89,5 +91,19 @@ fn stringify_escapes_strings_like_json_stringify() {
     assert_eq!(
         stringify(&json!({"a\"b": "line\nbreak\u{1}", "n": -0.0, "big": 9007199254740993u64})),
         r#"{"a\"b":"line\nbreak\u0001","big":9007199254740992,"n":0}"#
+    );
+}
+
+#[test]
+fn stored_numbers_stringify_as_json_parse_then_json_stringify_do() {
+    // Parsed from text, as the reader receives them, so the nearest double is
+    // what JSON.parse reads.
+    let stored: Value = serde_json::from_str(
+        r#"[0.9259338926496359,0.30000000000000004,5e-324,9007199254740993,18446744073709551617,1.5e300,-0]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        stringify(&stored),
+        "[0.9259338926496359,0.30000000000000004,5e-324,9007199254740992,18446744073709552000,1.5e+300,0]"
     );
 }

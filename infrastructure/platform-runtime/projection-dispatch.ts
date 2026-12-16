@@ -7,6 +7,7 @@ import {
   type ProjectionPort,
   type RecoveryReply,
   type RecoveryRequest,
+  type RetryReply,
 } from "./projection-socket";
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
@@ -378,6 +379,38 @@ export function createProjectionDispatch(
     }
   }
 
+  // An operator's leased retry of one blocked stream on the host, for a caller
+  // holding exclusive(), with the same attestation and fence rule as a recovery
+  // step. It moves no checkpoint, so the next pass needs nothing adopted. The
+  // subscription's blocked and poison counts are refreshed afterwards, as the
+  // TypeScript retry refreshes them; that read is best-effort.
+  async function retryStep(signal: AbortSignal, streamId: string): Promise<RetryReply> {
+    const retry = port.retry ?? refuse();
+    const limit = deadlineSignal(PASS_LIMIT_MS);
+    try {
+      const within = AbortSignal.any([signal, drain.signal, limit.signal]);
+      const check = () => {
+        if (within.aborted) refuse();
+        assertBound(input.projectionGroups);
+      };
+      check();
+      if ((await port.attest(within)) !== fingerprint) refuse();
+      check();
+      const reply = await retry(fingerprint, within, streamId);
+      check();
+      if (reply.kind === "retry") {
+        if (reply.fencingToken <= lastToken) refuse();
+        lastToken = reply.fencingToken;
+        await bounded(subscription.refreshStatus(), AbortSignal.any([within, AbortSignal.timeout(10_000)])).catch(
+          () => {},
+        );
+      }
+      return reply;
+    } finally {
+      limit.clear();
+    }
+  }
+
   // Serialize the entire pass, including its durable readback. A wake admitted
   // during a poll cannot borrow that poll's (possibly earlier) source horizon.
   let tail = Promise.resolve();
@@ -421,6 +454,11 @@ export function createProjectionDispatch(
     recoverStep: (signal: AbortSignal, request?: RecoveryRequest) => {
       if (!exclusiveHeld) return Promise.reject<RecoveryReply>(new ProjectionDispatchBusyError());
       return recoverStep(signal, request);
+    },
+    /** An operator's retry of one blocked stream on the host; call only inside exclusive(). */
+    retryStep: (signal: AbortSignal, streamId: string) => {
+      if (!exclusiveHeld) return Promise.reject<RetryReply>(new ProjectionDispatchBusyError());
+      return retryStep(signal, streamId);
     },
     /**
      * Runs work (a leased recovery) after the queued passes, with no pass admitted

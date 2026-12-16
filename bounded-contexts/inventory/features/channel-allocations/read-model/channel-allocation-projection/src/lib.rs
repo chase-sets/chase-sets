@@ -31,7 +31,8 @@ pub struct Statement {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// `event.data` is null, so the incumbent's property read throws.
+    /// `event.data` is not a JSON object. The incumbent's page read refuses
+    /// such a row before any handler runs, so its group stalls on it.
     Data,
     /// A payload array, which node-postgres binds as a PostgreSQL array
     /// literal. This port does not build those; the group stalls until an
@@ -52,7 +53,7 @@ pub fn plan(event: &Event) -> Result<Option<Statement>, Refusal> {
     if event.event_type != EVENT_TYPE {
         return Ok(None);
     }
-    if event.data.is_null() {
+    if !event.data.is_object() {
         return Err(Refusal::Data);
     }
     let member = |name: &'static str| bind(event.data.get(name), name);
@@ -84,13 +85,14 @@ fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Ref
     })
 }
 
-/// JavaScript's `String(n)` for a finite number.
+/// JavaScript's `String(n)`.
 fn number(n: f64) -> String {
     ryu_js::Buffer::new().format(n).to_owned()
 }
 
 /// `JSON.stringify` of a value parsed from stored JSON. Numbers take
-/// JavaScript's form (`1.0` becomes `1`, integers past 2^53 round). Member
+/// JavaScript's form (`1.0` becomes `1`, integers past 2^53 round, and a
+/// non-finite number is `null`). Member
 /// order can differ from the incumbent's; the jsonb column does not keep it.
 pub fn stringify(value: &Value) -> String {
     let mut out = String::new();
@@ -102,7 +104,10 @@ fn write(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&number(n.as_f64().unwrap_or(f64::NAN))),
+        Value::Number(n) => match n.as_f64().filter(|n| n.is_finite()) {
+            Some(n) => out.push_str(&number(n)),
+            None => out.push_str("null"),
+        },
         Value::String(s) => out.push_str(&Value::String(s.clone()).to_string()),
         Value::Array(items) => {
             out.push('[');

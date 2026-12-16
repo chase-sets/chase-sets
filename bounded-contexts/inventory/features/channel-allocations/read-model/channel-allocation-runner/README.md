@@ -1,0 +1,32 @@
+# Inventory channel stock allocation runner (unwired)
+
+A native Rust replay of the incumbent
+`inventory.inventory-channel-stock-allocation-projection` subscription. One
+leased pass reads `inventory.channel-stock-allocation.set` facts on
+`inventory.` streams, plans the incumbent handler's single upsert with
+`chase-sets-inventory-channel-allocation-projection`, and applies it under the
+shared runner's group lease, checkpoint and strict-per-stream policy.
+
+Nothing registers or starts it. No worker, host, environment or deployment
+refers to this crate.
+
+## Parity
+
+- Binds are sent in text format, as node-postgres sends them, so PostgreSQL
+  parses each value for its placeholder's type as it parses the incumbent's.
+- Numbers in `partitions` are written as `JSON.stringify` writes what
+  `JSON.parse` read (`serde_json` with `float_roundtrip`).
+- A payload that is not a JSON object stalls the group, as the incumbent's
+  page read does. A payload member that is an array, which node-postgres
+  would bind as a PostgreSQL array literal, also stalls the group until an
+  operator hands it back to the incumbent.
+
+## Not covered
+
+- Recovery. The incumbent group resets by truncating
+  `inventory_channel_stock_allocations`; the shared runner's reset does not
+  reproduce that yet, so `recover_fenced` cannot run this group.
+- Bootstrap, wake, readiness and the blocked-stream retry.
+- A host. Only Discovery groups can be served natively today.
+- Cutover. Running both runtimes against one checkpoint is not safe; the
+  cutover runbook's fencing and handback steps apply.

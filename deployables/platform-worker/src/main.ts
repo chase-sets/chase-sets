@@ -62,6 +62,7 @@ import {
   createWorkerRunnerLoop,
   createProjectionDispatchRecovery,
   createNativeProjectionDispatchRecovery,
+  createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
   type ProjectionDispatch,
   type WorkerHostRuntime,
@@ -445,6 +446,8 @@ const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
   dispatches: nativeDispatches,
   // An operator's rebuild of a group its host recovers runs on that host.
   rebuildDispatch: (dispatch, signal, request, progress) => nativeDispatchRecovery(dispatch)(signal, request, progress),
+  // So does an operator's retry of one of its blocked streams.
+  retryDispatch: (dispatch, signal, streamId, progress) => nativeDispatchRetry(dispatch)(signal, streamId, progress),
   controlPlane,
   runnerCount: config.projectionOperations.runnerCount,
   claimTtlMs: config.leaseTtlMs * 4,
@@ -586,6 +589,20 @@ function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
       logger.error("Native projection group recovery failed; recovering it in TypeScript.", {
         type: `${host}.recovery_native_failed`,
         reason: recoveryFailureReason(cause),
+      }),
+  });
+}
+// An operator's retry of a blocked stream of a group its host recovers.
+function nativeDispatchRetry(dispatch: ProjectionDispatch) {
+  const host = dispatch === discoverySearchDispatch ? "discovery-search-host" : "discovery-category-host";
+  return createNativeProjectionDispatchRetry(dispatch, {
+    onRetried: (reply) =>
+      logger.info("Native projection stream retry finished.", {
+        type: `${host}.retry_finished`,
+        state: reply.state,
+        reason: reply.reason ?? null,
+        inspected: reply.inspected,
+        applied: reply.applied,
       }),
   });
 }

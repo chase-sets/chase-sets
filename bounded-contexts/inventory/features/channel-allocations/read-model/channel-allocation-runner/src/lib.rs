@@ -1,6 +1,7 @@
 //! The leased Inventory channel stock allocation replay pass. No bootstrap,
 //! wake, readiness or recovery: the incumbent resets this group by truncating
-//! its owned table, which the shared runner does not reproduce yet.
+//! its owned table, which the shared runner does not reproduce yet. See the
+//! README for what this runner does not cover.
 use chase_sets_inventory_channel_allocation_projection::{
     CHECKPOINT, EVENT_TYPE, Event, PROJECTION, Refusal, SUBSCRIPTION, Statement, plan,
 };
@@ -13,6 +14,8 @@ pub mod postgres;
 
 pub const LEASE: &str = "projection-group:inventory.inventory-channel-stock-allocation-projection";
 pub const EVENT_TYPES: [&str; 1] = [EVENT_TYPE];
+/// The incumbent subscription's `streamPrefixes`.
+pub const STREAM_PREFIXES: &[&str] = &["inventory."];
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -67,6 +70,68 @@ mod tests {
             REPLAY.checkpoint,
             "inventory-channel-stock-allocation-projection:inventory:v1"
         );
+    }
+
+    /// The replay is the incumbent subscription as Inventory's worker graph
+    /// declares it, so a change there fails here.
+    #[test]
+    fn the_replay_matches_the_worker_graph_contract() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../tests/worker-graph.contract.json"
+        ))
+        .unwrap();
+        let found: Vec<&serde_json::Value> = contract["runners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["projectionName"] == json!(PROJECTION))
+            .collect();
+        assert_eq!(found.len(), 1);
+        let s = found[0];
+        assert_eq!(s["subscriptionName"], json!(REPLAY.subscription));
+        assert_eq!(s["handlerKind"], json!("projection"));
+        assert_eq!(s["sourceContextName"], json!(REPLAY.source));
+        assert_eq!(s["targetContextName"], json!(REPLAY.target));
+        assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
+        assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
+        assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
+        assert_eq!(
+            s["checkpointBatchSize"],
+            json!(REPLAY.checkpoint_stride.get())
+        );
+        assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+        for unset in [
+            "projectionCascadeChunkSize",
+            "projectionTransactionTimeoutMs",
+            "projectionStatementTimeoutMs",
+        ] {
+            assert_eq!(s[unset], json!("<undefined>"), "{unset}");
+        }
+        assert_eq!(s["inlineApply"], json!(false));
+        assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
+        assert_eq!(s["streamPrefixes"], json!(STREAM_PREFIXES));
+        assert_eq!(s["handlers"].as_object().map(|h| h.len()), Some(1));
+    }
+
+    /// The incumbent group resets by truncating its table; this runner has no
+    /// recovery until the shared runner can reproduce that.
+    #[test]
+    fn the_group_declares_a_truncating_reset() {
+        let context: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+        let groups: Vec<&serde_json::Value> = context["projectionGroups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["projectionName"] == json!(PROJECTION))
+            .collect();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["resetStrategy"], json!("truncate-owned-tables"));
+        assert_eq!(
+            groups[0]["ownedTables"],
+            json!(["inventory_channel_stock_allocations"])
+        );
+        assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
     }
 
     #[test]
