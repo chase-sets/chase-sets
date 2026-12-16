@@ -1245,7 +1245,7 @@ describe("bounded complete GitHub authority collection", () => {
     expect(result.receipt.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
   });
 
-  it("fails closed when a decisive comment exists just beyond the collection cap", async () => {
+  it("fails closed when the comment count exceeds the collection cap", async () => {
     const comments = Array.from({ length: 10_001 }, (_, index) => botComment(400 + index, `comment ${index}`));
     const { result } = await runScenario({ ...fixtureScenario("ready") }, { comments });
 
@@ -1255,9 +1255,18 @@ describe("bounded complete GitHub authority collection", () => {
     expect(result.receipt.checkedRules.every((entry) => entry.status === "unknown")).toBe(true);
   });
 
-  it("rejects duplicate comment identities after complete collection", async () => {
-    const duplicate = botComment(501, "duplicate");
-    const { result } = await runScenario({ ...fixtureScenario("ready") }, { comments: [duplicate, { ...duplicate }] });
+  it("checks the whole comment shape before counting an ID", async () => {
+    const comments = [{ ...botComment(501, "missing author"), user: null }];
+    const { result } = await runScenario(fixtureScenario("ready"), { comments });
+
+    expect(result.receipt.status).toBe("unknown");
+    expect(result.receipt.reasonCodes).toContain("COMMENT_SHAPE_INVALID");
+    expect(result.receipt.coverage.comments).toMatchObject({ collected: 0, complete: false });
+  });
+
+  it("rejects duplicate comment identities even when the text differs", async () => {
+    const comments = [botComment(501, "before"), botComment(501, "after")];
+    const { result } = await runScenario(fixtureScenario("ready"), { comments });
 
     expect(result.receipt.status).toBe("unknown");
     expect(result.receipt.reasonCodes).toContain("COMMENT_DUPLICATE");

@@ -417,7 +417,7 @@ function projectDependency(raw) {
   };
 }
 
-function projectComment(raw) {
+function projectCommentId(raw) {
   if (
     !raw ||
     !nonNegativeInteger(raw.id) ||
@@ -431,14 +431,7 @@ function projectComment(raw) {
   ) {
     fail("COMMENT_SHAPE_INVALID");
   }
-  return {
-    id: raw.id,
-    nodeId: raw.node_id,
-    body: raw.body,
-    createdAt: raw.created_at,
-    updatedAt: raw.updated_at,
-    author: { login: raw.user.login, type: raw.user.type },
-  };
+  return raw.id;
 }
 
 function emptyCollectionCoverage() {
@@ -506,7 +499,7 @@ function coverageSkeleton() {
   };
 }
 
-export async function collectIssueAuthority({ repository, number, token, client = globalThis.fetch }) {
+async function collectIssueAuthority({ repository, number, token, client }) {
   const coverage = coverageSkeleton();
   let issue;
   let graph;
@@ -525,7 +518,6 @@ export async function collectIssueAuthority({ repository, number, token, client 
       graph: graph ?? null,
       labels: [],
       dependencies: [],
-      comments: [],
       coverage,
       reasonCodes: [error instanceof IssueReadinessBoundaryError ? error.code : "INTERNAL_FAILURE"],
     };
@@ -555,7 +547,7 @@ export async function collectIssueAuthority({ repository, number, token, client 
     "DEPENDENCY_COUNT_MISMATCH",
   );
   const commentsResult = await settleCollection(
-    () => collectPages({ ...common, endpointPath: endpoint("comments"), project: projectComment }),
+    () => collectPages({ ...common, endpointPath: endpoint("comments"), project: projectCommentId }),
     graph.commentsTotal,
     "COMMENT_COUNT_MISMATCH",
   );
@@ -570,7 +562,7 @@ export async function collectIssueAuthority({ repository, number, token, client 
   if (new Set(labelNames).size !== labelNames.length) reasonCodes.push("LABEL_DUPLICATE");
   const dependencyIds = dependenciesResult.value.items.map((item) => item.nodeId);
   if (new Set(dependencyIds).size !== dependencyIds.length) reasonCodes.push("DEPENDENCY_DUPLICATE");
-  const commentIds = commentsResult.value.items.map((item) => item.id);
+  const commentIds = commentsResult.value.items;
   if (new Set(commentIds).size !== commentIds.length) reasonCodes.push("COMMENT_DUPLICATE");
   if (
     dependenciesResult.coverage.complete &&
@@ -628,7 +620,6 @@ export async function collectIssueAuthority({ repository, number, token, client 
     graph,
     labels: labelNames,
     dependencies: dependenciesResult.value.items,
-    comments: commentsResult.value.items,
     coverage,
     reasonCodes: [...new Set(reasonCodes)].sort(),
   };
@@ -1142,7 +1133,6 @@ function prospectiveAuthority(body, metadata) {
     },
     labels: metadata.labels,
     dependencies: metadata.dependencies,
-    comments: [],
     coverage,
     reasonCodes: [],
   };
