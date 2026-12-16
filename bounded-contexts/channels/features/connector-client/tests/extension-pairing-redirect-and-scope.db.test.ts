@@ -187,6 +187,7 @@ describeDb("extension-pairing-redirect-and-scope", () => {
       connectionId: "connection_A",
       accessToken: captured.credential!.accessToken,
       reason: "work",
+      pairing: 1,
       authority: expect.any(Function),
     });
     const workInput = vi.mocked(f.ports.transport.coordinate!).mock.calls[0][0];

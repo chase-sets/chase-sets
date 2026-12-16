@@ -182,7 +182,10 @@ export function standInProvider() {
   };
 }
 
-/** Synthetic run law: the shape a server-bound connector run settles with. Not production mapping. */
+/**
+ * Synthetic run law for a post-mutation decision: the shape a server-bound connector run settles
+ * with. Not production mapping; refusals before any write never reach it.
+ */
 export function syntheticSettle(
   unit: OperationUnit,
   run: StagedBasisRun,
@@ -201,10 +204,7 @@ export function syntheticSettle(
       kind: "applied",
       result: { kind: "succeeded", externalListingId: "synthetic-external" },
     } as const;
-    if (!composed.has(member.operationId) || decision.kind === "staged" || decision.kind === "already-satisfied")
-      return { ...fence, outcome: applied };
-    if (decision.kind === "refused-before-mutation")
-      return { ...fence, outcome: { kind: "rejected", code: "validation" } };
+    if (!composed.has(member.operationId) || decision.kind === "staged") return { ...fence, outcome: applied };
     return { ...fence, outcome: { kind: "outcome-unknown" } };
   });
   const base = {
@@ -213,19 +213,6 @@ export function syntheticSettle(
     verificationSnapshotGeneration: null,
     importSummary: null,
   } as const;
-  if (decision.kind === "refused-before-mutation" || decision.kind === "already-satisfied")
-    return {
-      outcomes,
-      runSettlement: {
-        ...base,
-        expectedRunRevision: 1,
-        fromState: "claimed",
-        toState: decision.kind === "already-satisfied" ? "applied" : "validation-rejected",
-        uploadAttemptedAt: null,
-        uploadFileName: null,
-        stagedReadback: null,
-      },
-    };
   return {
     outcomes,
     runSettlement: {
@@ -323,6 +310,8 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     ...f,
     provider,
     settings,
+    /** The basis endpoint's claimed members; a re-claim advances their fences. */
+    basisMembers: members,
     decisions,
     settle,
     executor,

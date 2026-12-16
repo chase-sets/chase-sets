@@ -55,6 +55,8 @@ describeDb("outbound-sync schema upgrades", () => {
         ...row,
         operation_origin: "desired-state",
         staged_hold_count: 0,
+        staged_hold_at: null,
+        staged_hold_revision: null,
       })),
     });
     const upgradedLedger = await outboundLedger();
