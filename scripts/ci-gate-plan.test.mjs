@@ -1625,6 +1625,36 @@ describe("shared CI gate plan", () => {
     });
   });
 
+  it("skips the advisory Pilot workflow on CI-only PRs but keeps indirect inputs and main coverage", () => {
+    const {
+      pull_request: pr,
+      push,
+      schedule,
+      workflow_dispatch: manual,
+    } = parseYaml(readFileSync(".github/workflows/corten-pilot.yml", "utf8")).on;
+    const ignored = (file) => pr["paths-ignore"].some((pattern) => path.posix.matchesGlob(file, pattern));
+    for (const file of [
+      "scripts/check-structure/issue-creation-type-contract.test.mjs",
+      "scripts/playwright-chromium-install.test.mjs",
+      "scripts/playwright-chromium-install.mjs",
+      "scripts/provider-browser-install-timeout.mjs",
+      ".github/workflows/platform-production.yml",
+    ])
+      expect(ignored(file), file).toBe(true);
+    for (const file of [
+      ".github/workflows/corten-pilot.yml",
+      ".github/actions/setup-pnpm-workspace/action.yml",
+      "scripts/change-scope.mjs",
+      "pnpm-lock.yaml",
+      "contracts/catalog-seed/fallback-assets.ts",
+      "packages/design-system/src/styles/styles.css",
+    ])
+      expect(ignored(file), file).toBe(false);
+    expect(push).toEqual({ branches: ["main", "pilot/corten"], "paths-ignore": ["docs/**", "**/*.md"] });
+    expect(schedule).not.toHaveLength(0);
+    expect(manual).toEqual({});
+  });
+
   it("skips the advisory Pilot action only after exact PR scope selects the required check", () => {
     const workflow = parseYaml(readFileSync(".github/workflows/corten-pilot.yml", "utf8"));
     const steps = workflow.jobs.check.steps;
