@@ -3,7 +3,7 @@ import type { CatalogServices } from "../../../support/authoring-support/service
 import type { ComponentId } from "../../../ids";
 import { sendSeedCommand as sendRawSeedCommand } from "../../../support/seed-support/context";
 import { loadSeedAggregateState } from "../../../support/seed-support/aggregate-state";
-import type { DimensionIds } from "../../dimensions/api/seed";
+import { cardDimensionRules, type DimensionIds } from "../../dimensions/api/seed";
 import type { FieldIds } from "../../fields/api/seed";
 import { localizedTextMapFromEnglish } from "@chase-sets/localization";
 import {
@@ -96,7 +96,6 @@ export async function seedComponents(
   {
     const componentId = catalogSeedIds.components.singleCardProductResolution as ComponentId;
     const streamId = `catalog.component-${componentId}`;
-    const formDimension = dimensions.form;
 
     await sendSeedCommand(services.components.commandHandler, streamId, {
       type: "CreateComponent",
@@ -106,41 +105,7 @@ export async function seedComponents(
       description: localizedTextMapFromEnglish("Product-resolution rules for raw and graded card variants"),
     });
 
-    await sendSeedCommand(services.components.commandHandler, streamId, {
-      type: "AddDimensionRuleToComponent",
-      dimensionId: formDimension.dimensionId,
-      required: true,
-      allowedOptionIds: formDimension.orderedOptionIds,
-    });
-
-    await sendSeedCommand(services.components.commandHandler, streamId, {
-      type: "AddDimensionRuleToComponent",
-      dimensionId: dimensions.condition.dimensionId,
-      required: true,
-      allowedOptionIds: dimensions.condition.orderedOptionIds,
-      appliesWhen: [
-        {
-          dimensionId: formDimension.dimensionId,
-          optionIds: [formDimension.optionIds.raw],
-        },
-      ],
-    });
-
-    for (const dimKey of ["grading-company", "grade"] as const) {
-      const dimension = dimensions[dimKey];
-      await sendSeedCommand(services.components.commandHandler, streamId, {
-        type: "AddDimensionRuleToComponent",
-        dimensionId: dimension.dimensionId,
-        required: true,
-        allowedOptionIds: dimension.orderedOptionIds,
-        appliesWhen: [
-          {
-            dimensionId: formDimension.dimensionId,
-            optionIds: [formDimension.optionIds.graded],
-          },
-        ],
-      });
-    }
+    await addCardDimensions(services, streamId, dimensions);
 
     await sendSeedCommand(services.components.commandHandler, streamId, {
       type: "ActivateComponent",
@@ -238,7 +203,6 @@ export async function seedMagicComponents(
   {
     const componentId = catalogSeedIds.components.magicCardProductResolution as ComponentId;
     const streamId = `catalog.component-${componentId}`;
-    const formDimension = dimensions.form;
 
     if (
       !(options.reconcileExisting && (await componentExists(services, componentId, "magic-card-product-resolution")))
@@ -251,31 +215,7 @@ export async function seedMagicComponents(
         description: localizedTextMapFromEnglish("Product-resolution rules for raw and graded Magic card variants"),
       });
 
-      await sendSeedCommand(services.components.commandHandler, streamId, {
-        type: "AddDimensionRuleToComponent",
-        dimensionId: formDimension.dimensionId,
-        required: true,
-        allowedOptionIds: formDimension.orderedOptionIds,
-      });
-
-      await sendSeedCommand(services.components.commandHandler, streamId, {
-        type: "AddDimensionRuleToComponent",
-        dimensionId: dimensions.condition.dimensionId,
-        required: true,
-        allowedOptionIds: dimensions.condition.orderedOptionIds,
-        appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.raw] }],
-      });
-
-      for (const dimKey of ["grading-company", "grade"] as const) {
-        const dimension = dimensions[dimKey];
-        await sendSeedCommand(services.components.commandHandler, streamId, {
-          type: "AddDimensionRuleToComponent",
-          dimensionId: dimension.dimensionId,
-          required: true,
-          allowedOptionIds: dimension.orderedOptionIds,
-          appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-        });
-      }
+      await addCardDimensions(services, streamId, dimensions);
 
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "ActivateComponent",
@@ -373,7 +313,6 @@ export async function seedOnePieceComponents(
   {
     const componentId = catalogSeedIds.components.onePieceCardProductResolution as ComponentId;
     const streamId = `catalog.component-${componentId}`;
-    const formDimension = dimensions.form;
 
     if (
       !(
@@ -388,31 +327,7 @@ export async function seedOnePieceComponents(
         description: localizedTextMapFromEnglish("Product-resolution rules for raw and graded One Piece card variants"),
       });
 
-      await sendSeedCommand(services.components.commandHandler, streamId, {
-        type: "AddDimensionRuleToComponent",
-        dimensionId: formDimension.dimensionId,
-        required: true,
-        allowedOptionIds: formDimension.orderedOptionIds,
-      });
-
-      await sendSeedCommand(services.components.commandHandler, streamId, {
-        type: "AddDimensionRuleToComponent",
-        dimensionId: dimensions.condition.dimensionId,
-        required: true,
-        allowedOptionIds: dimensions.condition.orderedOptionIds,
-        appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.raw] }],
-      });
-
-      for (const dimKey of ["grading-company", "grade"] as const) {
-        const dimension = dimensions[dimKey];
-        await sendSeedCommand(services.components.commandHandler, streamId, {
-          type: "AddDimensionRuleToComponent",
-          dimensionId: dimension.dimensionId,
-          required: true,
-          allowedOptionIds: dimension.orderedOptionIds,
-          appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-        });
-      }
+      await addCardDimensions(services, streamId, dimensions);
 
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "ActivateComponent",
@@ -515,7 +430,6 @@ export async function seedLorcanaComponents(
   {
     const componentId = catalogSeedIds.components.lorcanaCardProductResolution as ComponentId;
     const streamId = `catalog.component-${componentId}`;
-    const formDimension = dimensions.form;
 
     if (
       !(options.reconcileExisting && (await componentExists(services, componentId, "lorcana-card-product-resolution")))
@@ -528,31 +442,7 @@ export async function seedLorcanaComponents(
         description: localizedTextMapFromEnglish("Product-resolution rules for raw and graded Lorcana card variants"),
       });
 
-      await sendSeedCommand(services.components.commandHandler, streamId, {
-        type: "AddDimensionRuleToComponent",
-        dimensionId: formDimension.dimensionId,
-        required: true,
-        allowedOptionIds: formDimension.orderedOptionIds,
-      });
-
-      await sendSeedCommand(services.components.commandHandler, streamId, {
-        type: "AddDimensionRuleToComponent",
-        dimensionId: dimensions.condition.dimensionId,
-        required: true,
-        allowedOptionIds: dimensions.condition.orderedOptionIds,
-        appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.raw] }],
-      });
-
-      for (const dimKey of ["grading-company", "grade"] as const) {
-        const dimension = dimensions[dimKey];
-        await sendSeedCommand(services.components.commandHandler, streamId, {
-          type: "AddDimensionRuleToComponent",
-          dimensionId: dimension.dimensionId,
-          required: true,
-          allowedOptionIds: dimension.orderedOptionIds,
-          appliesWhen: [{ dimensionId: formDimension.dimensionId, optionIds: [formDimension.optionIds.graded] }],
-        });
-      }
+      await addCardDimensions(services, streamId, dimensions);
 
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "ActivateComponent",
@@ -611,6 +501,15 @@ function registerComponentSeedServices(services: CatalogServices): void {
     services,
     states: new Map(),
   });
+}
+
+async function addCardDimensions(services: CatalogServices, streamId: string, dimensions: DimensionIds): Promise<void> {
+  for (const rule of cardDimensionRules(dimensions)) {
+    await sendSeedCommand(services.components.commandHandler, streamId, {
+      type: "AddDimensionRuleToComponent",
+      ...rule,
+    });
+  }
 }
 
 async function sendSeedCommand(

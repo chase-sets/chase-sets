@@ -308,6 +308,7 @@ export const contextManifest = {
         "dimensions",
         "display-templates",
         "fields",
+        "product-contents",
         "provider-scope-mapping",
         "reference-data",
         "scope-sync-batches",

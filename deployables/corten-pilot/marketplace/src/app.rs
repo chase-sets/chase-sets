@@ -221,7 +221,7 @@ pub mod url {
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::EbayConnect;
+    pub use ebay::{EbayConnect, EbayMatches};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -251,7 +251,8 @@ pub mod url {
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
-        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, SaleShipment, SaleShipments,
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocuments, SaleShipment,
+        SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -1422,6 +1423,12 @@ pub mod url {
             #[route(query)]
             pub place: crate::ebay::EbayPlace,
         }
+
+        /// Existing offers for the connected seller. A post links identities, never stock or provider writes.
+        #[route("/account/channels/ebay/{id}/listings", get = crate::ebay_matches::page, post = crate::ebay_matches::link, no_store)]
+        pub struct EbayMatches<'a> {
+            pub id: &'a str,
+        }
     }
 
     /// eBay's return with consent given (Channels' `channels-ebay-callback`): it redirects to the
@@ -1702,6 +1709,14 @@ pub mod url {
         #[route("/account/sales/shipments/postage", get = crate::postage::page, post = crate::postage::act)]
         pub struct Postage<'a> {
             pub batch: Option<&'a str>,
+        }
+
+        /// A label batch's labels and packing slips in package order, to print (`batch` names it,
+        /// `format` is the slips' paper).
+        #[route("/account/sales/shipments/postage/documents", get = crate::batch_documents::page)]
+        pub struct PostageDocuments<'a> {
+            pub batch: Option<&'a str>,
+            pub format: Option<&'a str>,
         }
 
         /// The command center (see `command_center`); its actions post to it.

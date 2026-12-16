@@ -48,6 +48,8 @@ const dispatchWindows = `CREATE TABLE IF NOT EXISTS channel_connector_dispatch_w
 )`;
 const recoveryAfter =
   "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS inventory_recovery_after timestamptz";
+const sessionRecoveredReservations =
+  "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS session_recovered_reservations text[] NOT NULL DEFAULT '{}'";
 const sellerMarketEvidence = [
   `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_requests (
     request_id uuid PRIMARY KEY,
@@ -84,7 +86,14 @@ const sellerMarketEvidence = [
   )`,
 ] as const;
 export const connectorFeedSchemaSql =
-  [...statements, actorCodeIndex, dispatchWindows, recoveryAfter, ...sellerMarketEvidence].join(";\n") + ";";
+  [
+    ...statements,
+    actorCodeIndex,
+    dispatchWindows,
+    recoveryAfter,
+    sessionRecoveredReservations,
+    ...sellerMarketEvidence,
+  ].join(";\n") + ";";
 export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20260914_channels_connector_pairing",
@@ -118,6 +127,11 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261214_channels_connector_inventory_recovery",
     description: "Limit sign-in recovery hints to one per paired connector every five minutes.",
     statements: ["SET LOCAL lock_timeout = '5s'", recoveryAfter],
+  },
+  {
+    migrationId: "20261215_channels_connector_session_recovery",
+    description: "Release session holds reported late by reservations in flight when the connector session recovered.",
+    statements: ["SET LOCAL lock_timeout = '5s'", sessionRecoveredReservations],
   },
   {
     migrationId: "20261215_channels_seller_market_evidence",

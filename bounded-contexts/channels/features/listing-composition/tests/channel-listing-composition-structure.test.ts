@@ -42,8 +42,8 @@ describe("channel-subscription-order-fence", () => {
     );
     expect(
       subscriptions.map((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes.length : 0)),
-    ).toEqual([10, 6, 9, 14, 0]);
-    expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([9, 6, 9, 12]);
+    ).toEqual([10, 6, 9, 16, 0]);
+    expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([9, 6, 9, 13]);
     expect(subscriptions.map((entry) => entry.subscriptionVersion)).toEqual([
       1,
       1,
@@ -70,21 +70,24 @@ describe("channel-subscription-order-fence", () => {
       expect(reactions[index]!.eventTypes).toEqual(subscriptions[index]!.eventTypes);
     }
     const channelListingOutcomeEvents = [
+      "channels.channel-listing.existing-ended",
+      "channels.channel-listing.existing-managed",
       "channels.channel-listing.publication-blocked",
       "channels.channel-listing.publication-recorded",
     ];
     const channelOwnedEventTypes = subscriptions[3]?.eventTypes;
     expect(channelOwnedEventTypes).toBeDefined();
-    expect(reactions[3]!.eventTypes).toEqual(
-      (channelOwnedEventTypes ?? []).filter((eventType) => !channelListingOutcomeEvents.includes(eventType)),
-    );
+    expect(reactions[3]!.eventTypes).toEqual([
+      ...(channelOwnedEventTypes ?? []).filter((eventType) => !channelListingOutcomeEvents.includes(eventType)),
+      "channels.ebay-listing-scan.completed",
+    ]);
     expect(
       reactions[3]!.eventTypes.filter((eventType) => eventType === "channels.channel-listing.desired-state-changed"),
     ).toEqual(["channels.channel-listing.desired-state-changed"]);
     expect(
       new Set(subscriptions.flatMap((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes : [])))
         .size,
-    ).toBe(39);
+    ).toBe(41);
   });
 });
 

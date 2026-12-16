@@ -45,7 +45,13 @@ export async function lockSetupConnection(db: PgQueryable, connectionId: string)
     tenantId: opened.tenant_id,
     audit: { performedByUserId: "usr_system", forAccountId: opened.for_account_id },
   };
-  return { stream, context, accountId: event.data.accountId, lifecycleEvent: latest.event_type };
+  return {
+    stream,
+    context,
+    accountId: event.data.accountId,
+    lifecycleEvent: latest.event_type,
+    version: head.current_version,
+  };
 }
 
 export async function readLatestSelectedGeneration(db: PgQueryable, connectionId: string) {

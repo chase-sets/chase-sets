@@ -507,6 +507,14 @@ consumer's CLOSED-THROUGH receipt, then install the next epoch with the change.
 Pre-enrollment connections are OPEN at creation epoch zero. A disconnected
 identity never reopens; reconnect uses a new connection identity.
 
+## `ebay-listing-scan`
+
+An **eBay Listing Scan** records which stock an existing Inventory API offer
+reserves or leaves unresolved for one seller binding, Sandbox connection and
+setup generation. A complete scan releases unrelated stock for normal publication.
+Only the seller's management confirmation installs a publication identity.
+A complete rescan ends links to absent offers without implying a sale.
+
 ## eBay Seller Setup Selection
 
 An **eBay Seller Setup Selection** is the current choice of one fulfillment,

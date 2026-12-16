@@ -305,6 +305,8 @@
         "channels.channel-publication-configuration.mapping-candidate-recorded",
         "channels.channel-publication-configuration.mapping-review-decided",
         "channels.channel-listing.desired-state-changed",
+        "channels.channel-listing.existing-ended",
+        "channels.channel-listing.existing-managed",
         "channels.channel-listing.publication-blocked",
         "channels.channel-listing.publication-recorded",
         "channels.channel-listing-reconciliation.run-enqueued",
@@ -416,7 +418,8 @@
         "channels.channel-listing.desired-state-changed",
         "channels.channel-listing-reconciliation.run-enqueued",
         "channels.channel-listing-reconciliation.chunk-drained",
-        "channels.channel-listing-reconciliation.run-settled"
+        "channels.channel-listing-reconciliation.run-settled",
+        "channels.ebay-listing-scan.completed"
       ],
       "order": 63,
       "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
@@ -874,6 +877,21 @@
     }
   ],
   "mutationConsistencyInventory": [
+    {
+      "id": "channels.ebay-existing-listing-links",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-matches"],
+      "visibleDestination": { "description": "The matching page presents committed identities and the remaining seller choices together. Unmatched offers do not create stock." },
+      "proof": {
+        "authoritativeResponse": "The locked seller binding, active connection and fresh observations are checked again before appending link events in one transaction. The response does not depend on projection lag.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.db.test.ts",
+          "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.test.ts"
+        ]
+      }
+    },
     {
       "id": "channels.ebay-credential-refresh-committed-health",
       "owner": "channels",

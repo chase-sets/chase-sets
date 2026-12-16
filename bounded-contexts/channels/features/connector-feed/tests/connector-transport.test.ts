@@ -160,6 +160,40 @@ it("tells a heartbeat whether the server still holds the connection active", asy
   expect((await route.request("claim")).headers.has("X-Channel-Connection-State")).toBe(false);
 });
 
+it("passes only a closed-grammar seller sign-in observation to the claim, and refuses anything else", async () => {
+  const route = http();
+  const at = "2026-10-07T12:00:00.000Z";
+  const claim = (headers: Record<string, string>) => route.request("claim", {}, "connection_test", headers);
+  expect((await claim({})).status).toBe(200);
+  expect((await claim({ "X-Channel-Seller-Sign-In": `signed-in ${at}` })).status).toBe(200);
+  expect((await claim({ "X-Channel-Seller-Sign-In": `signed-out ${at}` })).status).toBe(200);
+  // The fixture-era boolean hint is no longer read.
+  expect((await claim({ "X-Channel-Sign-In-Recovered": "1" })).status).toBe(200);
+  expect(route.services.claim.mock.calls.map((call) => call[4])).toEqual([
+    null,
+    { state: "signed-in", observedAt: at },
+    { state: "signed-out", observedAt: at },
+    null,
+  ]);
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  for (const value of [
+    "signed-in",
+    "1",
+    `signed-in  ${at}`,
+    `Signed-In ${at}`,
+    `signed-in 2026-10-07T12:00:00Z`,
+    `signed-in 2026-02-30T12:00:00.000Z`,
+    `signed-in ${future}`,
+    "signed-in 0000-01-01T00:00:00.000Z",
+    "signed-in 2019-12-31T23:59:59.999Z",
+    `signed-in ${at} extra`,
+  ]) {
+    const response = await claim({ "X-Channel-Seller-Sign-In": value });
+    expect(response.status, value).toBe(400);
+  }
+  expect(route.services.claim).toHaveBeenCalledTimes(4);
+});
+
 describe("connector-policy-manual-ingest-parity", () => {
   it("shares ingest defaults and independently names policy keys", () => {
     expect(connectorTransportPolicy.defaultValue).toEqual(connectorPolicyDefaults);
