@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
 import { isTransientProjectionError, type ProjectorHandlerContext } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -6,7 +6,9 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import marketplaceContextManifest from "@chase-sets/marketplace/context" with { type: "json" };
 import discoveryContextManifest from "../../context.json" with { type: "json" };
 import {
-  LISTING_PHOTO_INVALIDATION_WAIT_MS,
+  buildDiscoveryListingPhotoProjectionHandlers,
+  DISCOVERY_LISTING_PHOTO_PROJECTION,
+  LISTING_PHOTO_NOTIFICATION_WINDOW_MS,
   MARKETPLACE_LISTING_PHOTO_EVENT_TYPES,
   marketplaceListingPhotosCheckpointKey,
 } from "./listing-photo-invalidation";
@@ -61,8 +63,10 @@ function fakeDb(listing: Readonly<Record<string, unknown>> | null) {
   return { db, writes, reads, outboxInserts };
 }
 
+const RECORDED_AT = "2026-12-16T08:00:00.000Z";
+
 function photoEvent(type: string, overrides: { id?: string; globalPosition?: string; recordedAt?: string } = {}) {
-  const recordedAt = overrides.recordedAt ?? "2026-12-16T08:00:00.000Z";
+  const recordedAt = overrides.recordedAt ?? RECORDED_AT;
   return buildTransportEvent(
     type,
     { photoId: "pho_1" },
@@ -85,15 +89,23 @@ async function apply(
   event: ReturnType<typeof photoEvent>,
   context: Omit<ProjectorHandlerContext, "db"> = { hasSourceProjectionApplied: sourceCheck(true) },
 ) {
-  const handler = buildDiscoveryMarketProjectionHandlers(db)[event.type];
-  expect(handler, `discovery-market-projection handles ${event.type}`).toBeTypeOf("function");
+  const handler = buildDiscoveryListingPhotoProjectionHandlers(db)[event.type];
+  expect(handler, `${DISCOVERY_LISTING_PHOTO_PROJECTION} handles ${event.type}`).toBeTypeOf("function");
   await handler!(event, { ...context, db });
 }
 
 describe("Discovery listing photo invalidation", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse(RECORDED_AT) + 1_000);
+  });
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  function ageBy(event: ReturnType<typeof photoEvent>, ageMs: number) {
+    vi.setSystemTime(Date.parse(event.timing.recordedAt) + ageMs);
+  }
 
   it.each(MARKETPLACE_LISTING_PHOTO_EVENT_TYPES)(
     "invalidates exactly the listing and item topics of a visible Listing on %s",
@@ -108,13 +120,13 @@ describe("Discovery listing photo invalidation", () => {
       expect(fake.outboxInserts()).toEqual([
         {
           sourceGlobalPosition: "42",
-          projectionName: "discovery-market-projection",
-          patchKey: "listing:lst_1",
+          projectionName: "discovery-listing-photo-projection",
+          patchKey: "listing-photos:lst_1",
           topics: ["item:cat_1", "listing:lst_1"],
           payload: {
             kind: "projection.patch",
             context: "discovery",
-            projection: "discovery-market-projection",
+            projection: "discovery-listing-photo-projection",
             topics: ["item:cat_1", "listing:lst_1"],
             changes: [
               {
@@ -170,8 +182,7 @@ describe("Discovery listing photo invalidation", () => {
   it("waits as a dependency until Marketplace has applied the same event, then invalidates", async () => {
     const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
     const event = photoEvent("marketplace.listing.photo-replaced");
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.parse(event.timing.recordedAt) + LISTING_PHOTO_INVALIDATION_WAIT_MS - 1);
+    ageBy(event, LISTING_PHOTO_NOTIFICATION_WINDOW_MS - 1);
 
     const waiting = apply(fake.db, event, { hasSourceProjectionApplied: sourceCheck(false) });
 
@@ -185,15 +196,72 @@ describe("Discovery listing photo invalidation", () => {
     expect(fake.outboxInserts()).toHaveLength(1);
   });
 
-  it("stops waiting and emits nothing once Marketplace has not applied the event within the wait", async () => {
+  it("stops waiting once the window has passed: the retry drops the fact without asking Marketplace", async () => {
     const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
     const event = photoEvent("marketplace.listing.photo-removed");
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.parse(event.timing.recordedAt) + LISTING_PHOTO_INVALIDATION_WAIT_MS);
+    const hasSourceProjectionApplied = sourceCheck(false);
+    ageBy(event, LISTING_PHOTO_NOTIFICATION_WINDOW_MS);
 
-    await apply(fake.db, event, { hasSourceProjectionApplied: sourceCheck(false) });
+    await apply(fake.db, event, { hasSourceProjectionApplied });
+
+    expect(hasSourceProjectionApplied).not.toHaveBeenCalled();
+    expect(fake.reads).toEqual([]);
+    expect(fake.writes).toEqual([]);
+  });
+
+  it("drops a retry after the window even when the Marketplace check failed before", async () => {
+    const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
+    const event = photoEvent("marketplace.listing.photo-replaced");
+    const failing = vi.fn(async (_projectionKey: string): Promise<boolean> => {
+      throw new Error("source pool unavailable");
+    });
+
+    await expect(apply(fake.db, event, { hasSourceProjectionApplied: failing })).rejects.toThrow(
+      "source pool unavailable",
+    );
+    ageBy(event, LISTING_PHOTO_NOTIFICATION_WINDOW_MS);
+    await apply(fake.db, event, { hasSourceProjectionApplied: failing });
+
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(fake.writes).toEqual([]);
+  });
+
+  it.each([
+    ["exactly the window old", LISTING_PHOTO_NOTIFICATION_WINDOW_MS],
+    ["from a month ago, as a rebuild or a new subscription's first pass hands it over", 30 * 24 * 60 * 60_000],
+  ])("records nothing for a fact %s, before reading or waiting", async (_label, ageMs) => {
+    const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
+    const event = photoEvent("marketplace.listing.photos-added");
+    const hasSourceProjectionApplied = sourceCheck(true);
+    ageBy(event, ageMs);
+
+    await apply(fake.db, event, { hasSourceProjectionApplied });
+
+    expect(hasSourceProjectionApplied).not.toHaveBeenCalled();
+    expect(fake.reads).toEqual([]);
+    expect(fake.outboxInserts()).toEqual([]);
+  });
+
+  it("still notifies just inside the window", async () => {
+    const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
+    const event = photoEvent("marketplace.listing.photos-added");
+    ageBy(event, LISTING_PHOTO_NOTIFICATION_WINDOW_MS - 1);
+
+    await apply(fake.db, event);
+
+    expect(fake.outboxInserts()).toHaveLength(1);
+  });
+
+  it("treats an unreadable recorded time as old", async () => {
+    const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
+
+    await apply(fake.db, photoEvent("marketplace.listing.photos-added", { recordedAt: "not a time" }));
 
     expect(fake.writes).toEqual([]);
+  });
+
+  it("uses five minutes for the window", () => {
+    expect(LISTING_PHOTO_NOTIFICATION_WINDOW_MS).toBe(300_000);
   });
 
   it("refuses to invalidate without a way to check Marketplace", async () => {
@@ -235,16 +303,26 @@ describe("Discovery listing photo invalidation", () => {
     expect(tables.map((match) => match[1]).filter((table) => !table!.startsWith("realtime_"))).toEqual([]);
   });
 
-  it("records a replay under the same outbox key and recorded time, so it adds nothing new", async () => {
+  it("records a replay inside the window under the same outbox key and recorded time", async () => {
     const live = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
     const replay = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
-    const event = photoEvent("marketplace.listing.photos-added", { recordedAt: "2026-10-01T00:00:00.000Z" });
+    const event = photoEvent("marketplace.listing.photos-added");
 
     await apply(live.db, event);
     await apply(replay.db, structuredClone(event));
 
     expect(replay.outboxInserts()).toEqual(live.outboxInserts());
-    expect(replay.outboxInserts()[0]?.recordedAt).toBe("2026-10-01T00:00:00.000Z");
+    expect(replay.outboxInserts()[0]?.recordedAt).toBe(RECORDED_AT);
+  });
+
+  it("keys its patch apart from the market projection's listing patch", async () => {
+    const fake = fakeDb({ ...STORED_LISTING_ROW, item_visible: true });
+
+    await apply(fake.db, photoEvent("marketplace.listing.photos-added"));
+
+    const [insert] = fake.outboxInserts();
+    expect(insert?.projectionName).not.toBe("discovery-market-projection");
+    expect(insert?.patchKey).not.toBe("listing:lst_1");
   });
 
   it("waits on the Marketplace projection that applies every photo fact itself", () => {
@@ -258,12 +336,40 @@ describe("Discovery listing photo invalidation", () => {
     expect(subscription!.eventTypes).toEqual(expect.arrayContaining([...MARKETPLACE_LISTING_PHOTO_EVENT_TYPES]));
   });
 
-  it("subscribes the market projection to every photo fact", () => {
-    const subscription = discoveryContextManifest.eventSubscriptions.find(
-      (candidate) =>
-        candidate.sourceContextName === "marketplace" && candidate.projectionName === "discovery-market-projection",
+  it("runs in its own side-effect-only subscription filtered to the photo facts", () => {
+    const subscriptions = discoveryContextManifest.eventSubscriptions.filter(
+      (candidate) => candidate.projectionName === DISCOVERY_LISTING_PHOTO_PROJECTION,
+    );
+    expect(subscriptions).toEqual([
+      expect.objectContaining({
+        sourceContextName: "marketplace",
+        filterToEventTypes: true,
+        eventTypes: [...MARKETPLACE_LISTING_PHOTO_EVENT_TYPES],
+      }),
+    ]);
+
+    const group = discoveryContextManifest.projectionGroups.find(
+      (candidate) => candidate.projectionName === DISCOVERY_LISTING_PHOTO_PROJECTION,
+    );
+    expect(group).toMatchObject({
+      sourceContextNames: ["marketplace"],
+      ownedTables: [],
+      sideEffectOnly: true,
+      requiredDuringBootstrap: false,
+    });
+  });
+
+  it("keeps photo facts out of the market projection, so waiting on one never holds its commercial changes", () => {
+    const marketHandlers = buildDiscoveryMarketProjectionHandlers(fakeDb(null).db);
+    const marketSubscriptions = discoveryContextManifest.eventSubscriptions.filter(
+      (candidate) => candidate.projectionName === "discovery-market-projection",
     );
 
-    expect(subscription?.eventTypes).toEqual(expect.arrayContaining([...MARKETPLACE_LISTING_PHOTO_EVENT_TYPES]));
+    for (const type of MARKETPLACE_LISTING_PHOTO_EVENT_TYPES) {
+      expect(marketHandlers[type], type).toBeUndefined();
+      for (const subscription of marketSubscriptions) {
+        expect(subscription.eventTypes as readonly string[], subscription.subscriptionName).not.toContain(type);
+      }
+    }
   });
 });

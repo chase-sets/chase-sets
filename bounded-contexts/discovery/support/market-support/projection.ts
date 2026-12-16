@@ -29,7 +29,6 @@ import {
 } from "../../features/google-shopping-operations/api/feed-row-projection";
 import { createMarketplaceSlug, rememberSlugRedirect } from "../runtime-support/slugs";
 import { refreshSearchIndexMarketSignals } from "../../features/search/read-model/market-signals";
-import { buildDiscoveryListingPhotoInvalidationHandlers } from "./listing-photo-invalidation";
 
 const measurePublicationCheckpointKey = createCheckpointKey(
   contextManifest.eventSubscriptions.find(
@@ -1302,7 +1301,6 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
       await refreshGoogleShoppingListing(db, event, listingId, "visibility");
       await emitListingPatch(db, event, listingId);
     },
-    ...buildDiscoveryListingPhotoInvalidationHandlers(db),
     "marketplace.listing.paused": pauseListing,
     "marketplace.listing.auto-unlisted": pauseListing,
     "marketplace.listing.operator-unlisted": pauseListing,

@@ -401,11 +401,6 @@
       "filterToEventTypes": true,
       "eventTypes": [
         "marketplace.listing.created",
-        "marketplace.listing.photos-added",
-        "marketplace.listing.photo-classified",
-        "marketplace.listing.photo-replaced",
-        "marketplace.listing.photo-removed",
-        "marketplace.listing.photos-reordered",
         "marketplace.listing.price-updated",
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.purchase-limits-updated",
@@ -475,6 +470,22 @@
       ],
       "order": 35,
       "projectionHandlerSetNames": ["discovery-product-alert-notification-projection"]
+    },
+    {
+      "sourceContextName": "marketplace",
+      "projectionName": "discovery-listing-photo-projection",
+      "subscriptionVersion": 1,
+      "subscriptionName": "discovery.marketplace-listing-photos",
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "marketplace.listing.photos-added",
+        "marketplace.listing.photo-classified",
+        "marketplace.listing.photo-replaced",
+        "marketplace.listing.photo-removed",
+        "marketplace.listing.photos-reordered"
+      ],
+      "order": 36,
+      "projectionHandlerSetNames": ["discovery-listing-photo-projection"]
     }
   ],
   "projectionGroups": [
@@ -573,6 +584,14 @@
       "sourceContextNames": ["marketplace"],
       "ownedTables": ["discovery_product_alert_market_activity", "discovery_product_alert_match_notifications", "discovery_product_alert_offer_suppression"],
       "requiredDuringBootstrap": true,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "discovery-listing-photo-projection",
+      "sourceContextNames": ["marketplace"],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
