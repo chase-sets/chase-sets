@@ -1,6 +1,7 @@
 //! The incumbent's handlers (market-support `projection.ts`), one member per
 //! subscription, on the group's handler transactions.
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, GroupApplied, MemberPass};
+use std::{future::Future, pin::Pin};
 
 mod bind;
 mod catalog;
@@ -33,34 +34,32 @@ pub struct Sources<'a> {
 /// the group lease, each from its own source endpoint. `indexing` is whether
 /// Google Shopping feed rows refresh, as the incumbent's worker configures it.
 /// None means contention. The result is returned only once the drain and the
-/// lease release are confirmed.
-pub async fn run_group_fenced(
-    sources: Sources<'_>,
-    target: Endpoint<'_>,
-    control: Endpoint<'_>,
-    owner: &str,
+/// lease release are confirmed. Boxed: six members nest deeper than a
+/// caller's layout queries reach.
+pub fn run_group_fenced<'a>(
+    sources: Sources<'a>,
+    target: Endpoint<'a>,
+    control: Endpoint<'a>,
+    owner: &'a str,
     indexing: bool,
-) -> Result<Option<GroupApplied>, Error> {
-    chase_sets_projection_runner::postgres::run_group_fenced(
-        (
-            Identity,
-            Catalog { indexing },
-            Inventory { indexing },
-            Checkout,
-            Marketplace { indexing },
-            Ordering,
-        ),
-        &[
+) -> Pin<Box<dyn Future<Output = Result<Option<GroupApplied>, Error>> + 'a>> {
+    Box::pin(async move {
+        let sources = [
             sources.identity,
             sources.catalog,
             sources.inventory,
             sources.checkout,
             sources.marketplace,
             sources.ordering,
-        ],
-        target,
-        control,
-        owner,
-    )
-    .await
+        ];
+        let members = (
+            Identity,
+            Catalog { indexing },
+            Inventory { indexing },
+            Checkout,
+            Marketplace { indexing },
+            Ordering,
+        );
+        chase_sets_projection_runner::postgres::run_group_fenced(members, &sources, target, control, owner).await
+    })
 }
