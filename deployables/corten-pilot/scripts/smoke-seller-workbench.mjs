@@ -137,6 +137,10 @@ async function seller(width, theme, js) {
   await expect(page.locator('form[action$="/release"]')).toHaveCount(0);
   await account("lister");
   await visit(page, "/account/listings");
+  const health = page.locator('[aria-labelledby="health-title"]');
+  await expect(health).toHaveCSS("flex-direction", "column");
+  await expect(health).toHaveCSS("display", "flex");
+  await expect(health.getByRole("link")).toHaveCount(4);
   await expect(page.locator("summary").filter({ hasText: "Listings available" })).toBeVisible();
   await expect(page.locator('[name="listingIds"]')).toHaveCount(2);
   if (js) await capture(page, "listings", theme);

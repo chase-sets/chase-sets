@@ -818,14 +818,6 @@
   padding: var(--space-5);
   padding-bottom: max(var(--space-5), env(safe-area-inset-bottom));
 }
-.estimate {
-  margin: 0;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--space-2) var(--space-3);
-  font-size: 0.9375rem;
-  font-variant-numeric: tabular-nums;
-}
 @media (width < 23rem) {
   .example-body {
     padding-inline: var(--space-3);
@@ -837,15 +829,6 @@
     font-size: 0.8125rem;
     text-align: center;
   }
-}
-.estimate dd {
-  margin: 0;
-  text-align: right;
-}
-.estimate :nth-last-child(-n + 2) {
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
-  font-weight: 600;
 }
 .example-body:has([value="split"]:checked) [data-estimate="together"],
 .example-body:has([value="together"]:checked) [data-estimate="split"] {

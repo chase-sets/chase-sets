@@ -179,10 +179,15 @@ async function operator(width, theme, js) {
   await inspect("activity", "[data-catalog-import-job-id]");
   await visit(imports + "&jobId=run_1");
   await expect(page.locator("[data-catalog-sync-run=partial]")).toBeVisible();
+  await expect(page.locator("[data-catalog-sync-run=partial]")).toHaveCSS("display", "flex");
   await expect(page.locator('[data-catalog-sync-run-child="lorcast:pokemon:card"]')).toContainText(
     "Child enqueue failed",
   );
   await expect(page.locator('[data-catalog-scope-sync-state-retry-unit="lorcast:pokemon:card"]')).toBeVisible();
+  await page
+    .locator("[data-catalog-sync-run=partial]")
+    .evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+  await inspect("partial", "[data-catalog-sync-run=partial]");
   await visit(imports, "catalog-reader");
   await expect(job.getByRole("link", { name: "Audit evidence" })).toBeVisible();
   await expect(job.locator("form")).toHaveCount(0);

@@ -309,31 +309,10 @@ button.button {
   color: var(--color-danger);
 }
 .totals {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.row {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-4);
   font-size: 0.875rem;
 }
-.row dd,
-.total dd {
-  margin: 0;
-  text-align: end;
-}
-.total {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 0 var(--space-4);
+.totals .total {
   margin-block-start: var(--space-2);
-  padding-block-start: var(--space-3);
-  border-block-start: 1px solid var(--color-border);
-  font-weight: 600;
 }
 .amount {
   font-size: 1.25rem;
@@ -344,12 +323,11 @@ button.button {
   font-weight: 400;
 }
 .total .caption {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   text-align: start;
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 400;
+  font: 400 0.75rem/1.45 var(--font-body);
 }
 /* One primary checkout action. The optional switch is with its seller above the lines. */
 .bar {

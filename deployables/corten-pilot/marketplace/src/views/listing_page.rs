@@ -3,7 +3,16 @@
 //! listing and Compare market; the seller (`AccountTrustCard`); and Report Listing. One column,
 //! two from 64rem. A seller away or at capacity shows a warning, and the page offers no Buy.
 use corten::prelude::*;
-use platform::numeric_value::MoneyDisplay;
+use platform::{
+    glyphs,
+    ink_foil::{Density, FoilAction, FoilPanel},
+    numeric_value::MoneyDisplay,
+    ui::{
+        button::ButtonVariant,
+        icon::Icon,
+        motion::{Effect, Motion},
+    },
+};
 use serde_json::{Map, Value, json};
 
 use super::{item_detail::production, purchase_limit, set_page::long_date};
@@ -179,6 +188,8 @@ pub struct ListingHeadId;
 /// The purchase column (the panel and the purchase limit), drawn again with the listing.
 #[derive(Id)]
 pub struct ListingBuyId;
+#[derive(Id)]
+pub struct ListingBuyHeadingId;
 /// The seller's card, drawn again with the listing.
 #[derive(Id)]
 pub struct ListingSellerId;
@@ -287,7 +298,15 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
             </div>
             <p class={Subtitle}>{subtitle}</p>
             <Options t={t} chips={&s.chips} />
-            <p class={Attribution}>{&s.price}" from "{s.seller}</p>
+            <div class={(Offer, Motion { effect: Effect::Controls })}>
+                <p class={Attribution}>{&s.price}" from "{s.seller}</p>
+                if s.can {
+                    <a class={Jump} href={ListingBuyHeadingId.fragment()}>
+                        {p.listing_buying_options()}
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
+                    </a>
+                }
+            </div>
             if let Some((heading, description)) = &s.unbuyable {
                 <div class={Banner} data-tone="warning">
                     <p class={BannerTitle}>{heading}</p>
@@ -314,8 +333,8 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
     let buy = url::PublicListingBuy { slug: &listing.listing_slug }.href();
     html! {
         <div id={ListingBuyId} class={Column}>
-            <section class={Card} aria-labelledby="listing-buy-heading">
-                <h2 id="listing-buy-heading" class={CardTitle}>{t.page_ready_to_buy_this_listing()}</h2>
+            <section class={FoilPanel { density: Density::Browse }} aria-labelledby={ListingBuyHeadingId}>
+                <h2 id={ListingBuyHeadingId} tabindex="-1" class={CardTitle}>{t.page_ready_to_buy_this_listing()}</h2>
                 <p class={Muted}>{t.page_secure_checkout_reassurance()}</p>
                 <div>
                     <p class={PriceLabel}>{p.listing_price()}</p>
@@ -350,14 +369,16 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
                         <dd>{t.page_buyer_protected()}</dd>
                     </div>
                 </dl>
-                <div class={Actions}>
+                <div class={(Actions, Motion { effect: Effect::Controls })}>
                     if s.can {
                         <form method="post" action={&buy}>
                             {SubmitKey::field(ListingFields::FIELDS.attempt)}
-                            <button type="submit" class={Primary}>{t.page_buy_this_listing()}</button>
+                            <button type="submit" class={FoilAction { variant: ButtonVariant::Primary }}>
+                                {t.page_buy_this_listing()}
+                            </button>
                         </form>
                     }
-                    <a class={Secondary} href={&market}>{t.page_compare_market()}</a>
+                    <a class={FoilAction { variant: ButtonVariant::Outline }} href={&market}>{t.page_compare_market()}</a>
                 </div>
             </section>
             if let Some(limit) = &s.limit {
@@ -383,7 +404,7 @@ fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
         t.page_none().to_owned()
     };
     html! {
-        <section id={ListingSellerId} class={Card} aria-labelledby="listing-seller-heading">
+        <section id={ListingSellerId} class={FoilPanel { density: Density::Browse }} aria-labelledby="listing-seller-heading">
             <div class={SellerHead}>
                 <div class={SellerName}>
                     <h2 id="listing-seller-heading" class={CardTitle}>{s.seller}</h2>
@@ -395,7 +416,7 @@ fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
                     />
                 </div>
                 if let Some(account) = &s.account {
-                    <a class={Secondary} href={account}>{t.page_view_seller()}</a>
+                    <a class={FoilAction { variant: ButtonVariant::Outline }} href={account}>{t.page_view_seller()}</a>
                 }
             </div>
             <dl class={Facts}>
@@ -523,7 +544,11 @@ fn ReportForm<'a>(t: ListingMsg, action: &'a str, notice: Option<&'a ListingNoti
                             <textarea name={ListingFields::FIELDS.details} rows="3" maxlength={&max}>{details}</textarea>
                         </label>
                         <p>
-                            <button type="submit" class={Secondary} disabled={locked.is_some()}>
+                            <button
+                                type="submit"
+                                class={FoilAction { variant: ButtonVariant::Outline }}
+                                disabled={locked.is_some()}
+                            >
                                 {t.page_report_submit()}
                             </button>
                         </p>

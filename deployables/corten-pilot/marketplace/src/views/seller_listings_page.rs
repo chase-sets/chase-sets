@@ -17,6 +17,7 @@ use corten::{
 };
 use platform::{
     glyphs,
+    ink_foil::{Density, FoilPanel},
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
     ui::{
@@ -578,7 +579,7 @@ fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Re
 #[component(css = SellerListingsPage)]
 fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filters) -> impl Patch {
     html! {
-        <section id={ListingHealthId} class={Panel} aria-labelledby="health-title">
+        <section id={ListingHealthId} class={(Panel, FoilPanel { density: Density::Work })} aria-labelledby="health-title">
             <div class={Tight}>
                 <h2 id="health-title" class={PartTitle}>{t.list_listing_health()}</h2>
                 <p class={Muted}>{t.list_track_active_supply_drafts_and_sellable()}</p>
@@ -613,7 +614,7 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
 #[component(css = SellerListingsPage)]
 fn Reliability<'a>(t: SellerListingsMsg, metrics: &'a SellerMetrics) -> impl Render {
     html! {
-        <section class={Panel} aria-labelledby="reliability-title">
+        <section class={(Panel, FoilPanel { density: Density::Work })} aria-labelledby="reliability-title">
             <div class={Tight}>
                 <h2 id="reliability-title" class={PartTitle}>{t.list_seller_reliability()}</h2>
                 <p class={Muted}>{t.list_seller_reliability_description(metrics.window_days)}</p>

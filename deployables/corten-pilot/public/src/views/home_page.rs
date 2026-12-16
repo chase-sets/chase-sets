@@ -12,6 +12,8 @@ use corten::prelude::*;
 use platform::{
     brand_mark::BrandMark,
     glyphs,
+    ink_foil::{AmountBreakdown, AmountLine},
+    numeric_value::MoneyDisplay,
     ui::{
         icon::Icon as KitIcon,
         motion::{Effect, Motion},
@@ -234,7 +236,7 @@ fn Collection<'a>(req: &'a Req, t: HomeMsg) -> impl Render {
 #[component(css = HomePage)]
 fn ShippingExample(t: HomeMsg) -> impl Render {
     use corten::i18n::{Currency, Minor};
-    let money = |cents: i64| t.money(Minor(cents), Currency::new("USD")).to_string();
+    let money = |cents: i64| MoneyDisplay::Formatted(t.money(Minor(cents), Currency::new("USD")).to_string());
     html! {
         <div class={ExampleBody} id={CompareShippingId} tabindex="-1">
             <div class={ExampleHead}>
@@ -254,18 +256,18 @@ fn ShippingExample(t: HomeMsg) -> impl Render {
                 </SegmentedRadio>
             </SegmentedRadios>
             <div aria-live="polite">
-                for (key, shipping, items, postage) in [
-                    ("split", t.home_collection_two_packages(), 400, 350),
-                    ("together", t.home_collection_one_package(), 475, 150),
+                for (key, shipping, items, postage, estimate) in [
+                    ("split", t.home_collection_two_packages(), 400, 350, 750),
+                    ("together", t.home_collection_one_package(), 475, 150, 625),
                 ] {
-                    <dl class={Estimate} data-estimate={key}>
-                        <dt>{t.home_collection_items()}</dt>
-                        <dd>{money(items)}</dd>
-                        <dt>{shipping}</dt>
-                        <dd>{money(postage)}</dd>
-                        <dt>{t.home_collection_total()}</dt>
-                        <dd>{money(items + postage)}</dd>
-                    </dl>
+                    let lines = [
+                        AmountLine { label: t.home_collection_items(), value: money(items) },
+                        AmountLine { label: shipping, value: money(postage) },
+                    ];
+                    let total = AmountLine { label: t.home_collection_total(), value: money(estimate) };
+                    <div data-estimate={key}>
+                        <AmountBreakdown lines={&lines} total={&total} />
+                    </div>
                 }
             </div>
             <p class={Lesson}>{t.home_collection_lesson()}</p>

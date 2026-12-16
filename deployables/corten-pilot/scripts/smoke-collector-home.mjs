@@ -150,6 +150,8 @@ async function compare(page, snapshot) {
   assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "comparison sheet overflows");
   await expect(dialog.locator("dl:visible")).toHaveCount(1);
   await expect(dialog.locator("dl:visible")).toContainText("$7.50");
+  await expect(dialog.locator("dl:visible dd")).toHaveText(["$4.00", "$3.50", "$7.50"]);
+  await expect(dialog.locator(".foil-panel__amounts:visible")).toHaveCSS("display", "grid");
   await expect(dialog.locator("#compare-shipping")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("link", { name: "Close" })).toBeFocused();
@@ -158,6 +160,7 @@ async function compare(page, snapshot) {
   await page.keyboard.press("ArrowRight");
   await expect(dialog.locator("dl:visible")).toHaveCount(1);
   await expect(dialog.locator("dl:visible")).toContainText("$6.25");
+  await expect(dialog.locator("dl:visible dd")).toHaveText(["$4.75", "$1.50", "$6.25"]);
   await expect(dialog.locator("dl:visible")).toContainText("1 package");
   if (snapshot) await capture(page, snapshot);
   await page.keyboard.press("Escape");

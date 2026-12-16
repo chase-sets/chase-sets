@@ -9,6 +9,7 @@ use corten::prelude::*;
 use corten::{Href, Local};
 use platform::{
     glyphs,
+    ink_foil::{Density, FoilPanel},
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -637,7 +638,7 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
             if !sync.action.blockers.is_empty() {
                 <Blockers t={t} blockers={&sync.action.blockers} />
             }
-            <div class={Panel} data-catalog-sync-cost-preview="true">
+            <div class={FoilPanel { density: Density::Work }} data-catalog-sync-cost-preview="true">
                 <p class={Strong}>{t.wb_sync_cost_preview_title()}</p>
                 <Pairs items={&cost} />
                 if !estimate.credit_consuming_providers.is_empty() {
@@ -767,7 +768,11 @@ fn RunProgress<'a>(t: Cat, p: Pilot, run: &'a SyncRun) -> impl Render {
     let title = t.wb_sync_progress_parent_run(&run.sync_run_id).to_string();
     let status = state_label(&run.status);
     html! {
-        <div class={Panel} data-catalog-sync-run={&run.status} data-catalog-sync-run-id={&run.sync_run_id}>
+        <div
+            class={FoilPanel { density: Density::Work }}
+            data-catalog-sync-run={&run.status}
+            data-catalog-sync-run-id={&run.sync_run_id}
+        >
             <div class={Row}>
                 <span>
                     <p class={Strong}>{title}</p>
@@ -2497,7 +2502,7 @@ fn CreateModule<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Daily, context: &
                     (t.wb_stage_create_outcome_promoted(), result.promoted_count.to_string()),
                     (t.wb_stage_create_outcome_recorded_at(), maybe_when(t, Some(result.completed_at.as_str()))),
                 ];
-                <div class={Panel} data-catalog-promotion-outcome={&result.status}>
+                <div class={FoilPanel { density: Density::Work }} data-catalog-promotion-outcome={&result.status}>
                     <p class={Strong}>{t.wb_stage_create_outcome_title()}</p>
                     <p class={Muted}>{t.wb_stage_create_outcome_description(&result.result_id).to_string()}</p>
                     <Pairs items={&items} />

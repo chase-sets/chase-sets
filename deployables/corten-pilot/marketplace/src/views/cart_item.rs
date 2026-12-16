@@ -4,6 +4,7 @@
 use corten::{prelude::*, view::AttrValue};
 use corten_ui::{Number, NumberField};
 use platform::{
+    ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     theme::gap_4,
     ui::motion::{Effect, Motion},
@@ -383,16 +384,16 @@ pub fn CartIssue<'a>(title: &'a str, text: &'a str) -> impl Render {
 #[component(css = CartItem)]
 pub fn CartTotals<'a>(t: CartMsg, items: u64, total: &'a MoneyDisplay, known: bool) -> impl Render {
     html! {
-        <dl class={Totals}>
-            <div class={Row}>
+        <dl class={(Totals, AmountList {})}>
+            <div>
                 <dt>{t.page_items()}</dt>
                 <dd data-items>{items}</dd>
             </div>
-            <div class={Row}>
+            <div>
                 <dt class={Muted}>{t.page_shipping_and_tax()}</dt>
                 <dd>{t.page_calculated_at_checkout()}</dd>
             </div>
-            <div class={Total}>
+            <div class={(Total, AmountConclusion {})}>
                 <dt>{t.page_estimated_total()}</dt>
                 <dd class={(known.then_some(Amount), (!known).then_some(Quiet))} data-total>{total}</dd>
                 <dd class={Caption}>{t.page_final_total_confirmed()}</dd>

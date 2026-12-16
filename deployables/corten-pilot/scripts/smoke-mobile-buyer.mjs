@@ -190,6 +190,15 @@ async function storefront(page, js, theme) {
 // Inspect the public gallery independently of the catalog and the purchase form.
 async function listingEvidence(page, js, theme) {
   await visit(page, "/listings/halo-signal");
+  const purchase = page.locator('[aria-labelledby="listing-buy-heading"]');
+  await expect(purchase).toHaveCSS("display", "flex");
+  await expect(purchase).toHaveCSS("flex-direction", "column");
+  const actions = purchase.locator(".foil-panel__action");
+  await expect(actions).toHaveCount(2);
+  for (const action of await actions.all()) {
+    const bounds = await action.boundingBox();
+    assert(bounds && bounds.height >= 44 && bounds.width >= 44, "Listing action needs a full touch target");
+  }
   const panel = page.locator(".listing-evidence__panel");
   const shot = panel.locator(".listing-evidence__shot:visible");
   const choices = panel.getByRole("radio");
@@ -203,6 +212,7 @@ async function listingEvidence(page, js, theme) {
   await expect(panel.getByRole("link", { name: "Refresh photos" })).toHaveAttribute("href", "/listings/halo-signal");
   if (js) {
     await auditPanel(page, panel, "Seller evidence", theme);
+    await auditPanel(page, purchase, "Listing purchase", theme);
     await capture(page, "listing-evidence", theme);
     await swipe(page, shot, -85, 0);
     await expect(choices.last()).toBeChecked();
@@ -218,8 +228,18 @@ async function listingEvidence(page, js, theme) {
   await shot.evaluate((img) => img.decode());
   await choices.last().press("ArrowLeft");
   await expect(choices.first()).toBeChecked();
+  const jump = page.getByRole("link", { name: "Buying options" });
+  await jump.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#listing-buy-heading")).toBeFocused();
+  await expect(page.locator("#listing-buy-heading")).toBeInViewport();
+  if (js) await capture(page, "listing-options", theme);
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page).toHaveURL(origin + "/listings/halo-signal");
   for (const width of [320, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
+    if (width === 1280) await expect(jump).toBeHidden();
+    else await expect(jump).toBeVisible();
     assert(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "Listing overflow at " + width,
@@ -738,6 +758,15 @@ try {
     // A different fixture owns the address-aware checkout quote. Never submit a payment.
     await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
     await visit(page, "/checkout/buy/session/chk_1");
+    const quote = page.locator("dl.foil-panel__amounts");
+    await expect(quote.locator("[data-total]")).toContainText("$638.83");
+    await expect(quote.locator("[data-fee]")).toContainText("$18.83");
+    await expect(quote).toHaveCSS("display", "grid");
+    if (js) {
+      await auditPanel(page, quote, "Checkout quote", theme);
+      await quote.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await capture(page, "checkout-quote", theme);
+    }
     const summary = await page.locator("main").textContent();
     assert(summary.includes("$620.00") && summary.includes("$18.83") && summary.includes("$638.83"));
     await page.context().close();

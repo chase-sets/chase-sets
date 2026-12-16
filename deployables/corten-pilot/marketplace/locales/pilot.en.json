@@ -294,6 +294,7 @@
   },
   "listing": {
     "price": "Price",
+    "buying_options": "Buying options",
     "seller": "Seller",
     "returns": "Returns",
     "protection": "Protection",

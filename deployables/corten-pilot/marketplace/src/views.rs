@@ -175,6 +175,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
+    platform::ink_foil::FoilPanel,
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,
     platform::ui::stack::Stack,
@@ -415,8 +416,13 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
-pub const LISTING: &[Component] =
-    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
+pub const LISTING: &[Component] = &[
+    ListingPage,
+    listing_evidence::ListingEvidence,
+    platform::ui::button::Button,
+    platform::ui::motion::gesture::COMPONENT,
+    CheckoutStartPage,
+];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.

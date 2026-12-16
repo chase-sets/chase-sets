@@ -37,6 +37,7 @@ pub use welcome_page::{WaveStatus, WelcomePage};
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::numeric_value::NumericValue,
+    platform::ink_foil::FoilPanel,
     theme::PageCanvas,
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,

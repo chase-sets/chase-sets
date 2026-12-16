@@ -2744,7 +2744,7 @@ fn public_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
     Some(match rest {
         "psa-8" | "old-psa-8" => Json(listing("psa-8", false)).into_response(),
         "halo-signal" | "old-version" | "other-product" | "other-catalog" | "other-options" | "old-cert" | "duplicate"
-        | "no-read" => {
+        | "no-read" | "missing-row" => {
             let mut row = listing(rest, false);
             row["listing_id"] = json!("lst_halo");
             row["catalog_catalog_item_id"] = json!("cat_halo");
@@ -26924,7 +26924,7 @@ fn listing_photos(path: &str) -> Option<Response> {
             {"photoId":"unsafe", "assets":[{"role":"catalog-detail","publicUrl":"//unsafe.invalid/photos","width":1,"height":1}]}]
     });
     match product.as_ref() {
-        "cat_halo::halo-signal" | "cat_halo::duplicate" => {}
+        "cat_halo::halo-signal" | "cat_halo::duplicate" | "cat_halo::missing-row" => {}
         "cat_halo::old-version" => row["listing_stream_version"] = json!(2),
         "cat_halo::old-cert" => row["graded_card"]["certificationNumber"] = json!("PREVIOUS"),
         "cat_halo::other-product" => row["product_id"] = json!("different"),
@@ -26955,6 +26955,9 @@ fn listing_photos(path: &str) -> Option<Response> {
         other["listing_id"] = json!("lst_other");
     }
     other["public_gallery"] = json!([photo("other-seller", "Other seller")]);
+    if product == "cat_halo::missing-row" {
+        return Some(Json(json!({"items":[other]})).into_response());
+    }
     Some(Json(json!({"items":[other, row]})).into_response())
 }
 
@@ -26992,11 +26995,14 @@ async fn public_listing_only_shows_buyer_safe_photos_of_the_same_version() {
     }
     let (_, _, plush) = pilot.send(get("/listings/luna-pair", None)).await;
     assert!(plush.contains("Yours may differ") && plush.contains("orbit.svg") && !plush.contains("Cert."));
-    for slug in ["old-version", "other-product", "other-catalog", "other-options", "old-cert", "duplicate", "no-read"] {
+    for slug in
+        ["old-version", "other-product", "other-catalog", "other-options", "old-cert", "duplicate", "no-read", "missing-row"]
+    {
         let (status, _, html) = pilot.send(get(&format!("/listings/{slug}"), None)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("confirm photos for this listing") && html.contains("/buy"), "{slug}");
         assert!(html.contains("IF-80214") && !html.contains("seller-gallery"), "{slug}");
+        assert!(!html.contains("other-seller.svg"), "{slug}");
     }
 }
 

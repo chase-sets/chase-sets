@@ -31,6 +31,7 @@ use crate::{
     text::{CheckoutMsg, PaymentMsg, Pilot},
 };
 use platform::{
+    ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     ui::steps::{Step, StepState, Steps as KitSteps, StepsLayout},
 };
@@ -1236,7 +1237,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                     </li>
                 }
             </ul>
-            <dl class={Totals}>
+            <dl class={AmountList {}}>
                 <div>
                     <dt>{t.page_subtotal()}</dt>
                     <dd>{money_or_pending(t, totals.and_then(|x| x.item_subtotal_amount.as_deref()))}</dd>
@@ -1290,7 +1291,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         <dd>{money(t, &w.available_balance_amount)}</dd>
                     </div>
                 }
-                <div class={Total}>
+                <div class={(AmountConclusion {}, Total)}>
                     <dt>{total_label(t, screen)}</dt>
                     <dd class={(pending.then_some(Quiet), (!pending).then_some(Amount))} data-total>{shown_total(t, screen)}</dd>
                 </div>

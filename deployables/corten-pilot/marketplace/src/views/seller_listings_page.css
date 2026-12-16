@@ -104,7 +104,6 @@
   background:
     radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 65%),
     var(--color-surface-elevated);
-  box-shadow: var(--shadow-sm);
 }
 .status-rail > div {
   position: relative;
@@ -211,8 +210,7 @@
   border-color: var(--color-danger);
   background: var(--color-danger-soft);
 }
-.card,
-.panel {
+.card {
   display: grid;
   gap: var(--space-3);
   align-content: start;

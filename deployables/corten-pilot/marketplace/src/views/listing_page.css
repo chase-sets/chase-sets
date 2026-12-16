@@ -18,6 +18,27 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+.offer {
+  display: flex;
+  align-items: center;
+  justify-self: stretch;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+.jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-primary);
+  text-decoration: none;
+}
+.jump:hover {
+  text-decoration: underline;
+}
 .attribution {
   margin: 0;
   overflow-wrap: anywhere;
@@ -127,17 +148,9 @@
 .column > .badge {
   justify-self: start;
 }
-.card {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
 .card-title {
   margin: 0;
+  scroll-margin-block-start: var(--space-6);
   font: 600 1.25rem/1.2 var(--font-display);
   overflow-wrap: anywhere;
 }
@@ -257,35 +270,6 @@
   color: var(--color-primary);
 }
 
-.primary,
-.secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  font: 600 0.9375rem/1.2 var(--font-body);
-  text-decoration: none;
-  cursor: pointer;
-}
-.primary {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-.primary:hover {
-  background: var(--color-primary-hover);
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-.secondary:hover {
-  background: var(--color-surface-2);
-}
-
 @media not (--md) {
   .head {
     gap: var(--space-2);
@@ -293,6 +277,9 @@
 }
 
 @media (min-width: 64rem) {
+  .jump {
+    display: none;
+  }
   .actions:has(form) {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }

@@ -1,6 +1,6 @@
 //! Ink & Foil: cross-marketplace compositions, not a second UI kit.
 //! Register COMPONENTS after theme::TOKENS, ui::COMPONENTS and NumericValue.
-//! Supply translated, already-authorized display data. See the ink_foil example.
+//! Supply translated, already-authorized display data. Keep form and live-update hooks on the page.
 use corten::{Component, prelude::*};
 
 use crate::{
@@ -134,17 +134,29 @@ pub struct AmountLine<'a> {
     pub value: MoneyDisplay,
 }
 
+/// For carts and checkouts that patch individual amounts and own their data attributes.
+#[component(css = FoilPanel)]
+pub fn AmountList() -> impl ClassList {
+    Amounts
+}
+
+/// The page supplies the label: an item subtotal is not a delivered quote.
+#[component(css = FoilPanel)]
+pub fn AmountConclusion() -> impl ClassList {
+    Total
+}
+
 #[component(css = FoilPanel)]
 pub fn AmountBreakdown<'a>(lines: &'a [AmountLine<'a>], total: &'a AmountLine<'a>) -> impl Render {
     html! {
-        <dl class={Amounts}>
+        <dl class={AmountList {}}>
             for line in lines {
                 <div>
                     <dt>{line.label}</dt>
                     <dd>{&line.value}</dd>
                 </div>
             }
-            <div class={Total}>
+            <div class={AmountConclusion {}}>
                 <dt>{total.label}</dt>
                 <dd>{&total.value}</dd>
             </div>

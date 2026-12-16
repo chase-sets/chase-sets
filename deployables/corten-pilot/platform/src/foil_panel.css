@@ -39,6 +39,7 @@
 }
 .action {
   max-width: 100%;
+  min-height: max(2.75rem, var(--control-height));
   border-radius: var(--radius-lg);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
@@ -119,6 +120,9 @@
   gap: var(--space-2);
   font: 400 0.9rem/1.45 var(--font-body);
   overflow-wrap: anywhere;
+}
+.amounts {
+  font-variant-numeric: tabular-nums;
 }
 .amounts > div,
 .facts > div {
