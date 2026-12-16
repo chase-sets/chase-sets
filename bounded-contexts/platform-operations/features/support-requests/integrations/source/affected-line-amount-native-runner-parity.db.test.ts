@@ -456,7 +456,7 @@ it.skipIf(!config)(
         await parity();
         console.info("d: a later member's stall keeps the earlier member's page and hands back");
 
-        // Refused, overflowing and missing line amounts quarantine their Ordering
+        // Refused and overflowing amounts and missing line items quarantine their Ordering
         // streams on both; the blocked order stops the later Payments order.
         await publish("ord_bad", lines("ord_bad", [["l1", "not a number"]]));
         await publish("ord_o", { orderId: "ord_o", lineItems: [{ lineId: "l1", amount: 1e21 }] });

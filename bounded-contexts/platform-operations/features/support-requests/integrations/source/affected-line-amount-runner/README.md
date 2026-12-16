@@ -27,8 +27,8 @@ refused unless PostgreSQL infers the placeholder types the incumbent binds.
 - A payload value node-postgres would bind as JSON text or an array literal
   (an object or array where a string is read), or line items or order ids
   given as a string (which the incumbent iterates character by character),
-  stalls the group without writing; the incumbent applies it on
-  handback. Reads that throw in the incumbent (line items or order ids that
+  stalls that member without writing (an earlier member's page in the same
+  pass stands); the incumbent applies it on handback. Reads that throw in the incumbent (line items or order ids that
   are not iterable, a currency code that is not a string, a property of null)
   poison the stream on both sides.
 - `updated_at` is each transaction's `now()` on both sides.
@@ -44,8 +44,9 @@ database parity. The opt-in
 runs the native group pass against the incumbent's group runner and compares
 rows, both checkpoints, the ledger and quarantine across pricing, removal and
 rounding, handback in both directions, numbers bound as their JavaScript text,
-a non-string currency that poisons the Payments stream, and refused, overflowing
-and missing line amounts that quarantine Ordering streams and halt the later
+a non-string currency that poisons the Payments stream, a later member's stall
+after an earlier member commits, and refused or overflowing amounts and missing
+line items that quarantine Ordering streams and halt the later
 Payments order on both sides. Ordering and Payments facts come from separate
 source schemas and roles whose positions do not overlap, so each checkpoint
 shows which source its member read.
