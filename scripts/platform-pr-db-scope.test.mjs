@@ -1,8 +1,9 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { classifyChanges, listChangedFiles, resolveChangeScope } from "./change-scope.mjs";
 import { createCiGatePlan } from "./ci-gate-plan.mjs";
-import { platformPrChangeDoesNotAffectDb, platformPrWorkflow } from "./lib/platform-pr-db-scope.mjs";
+import { platformPrChangeDoesNotAffectDb, platformPrWorkflow, setupPnpmAction } from "./lib/platform-pr-db-scope.mjs";
 
 const workflow = `name: Platform PR
 on: [pull_request, merge_group]
@@ -62,6 +63,41 @@ const dbWorkspaces = [
     packageJson: { scripts: { "test:db": "vitest run" } },
   },
 ];
+
+it("links the locked workflow parser only for workflow comparisons on a clean runner", () => {
+  const job = parse(readFileSync(platformPrWorkflow, "utf8")).jobs["change-scope"];
+  const setup = job.steps.findIndex((step) => step.uses === "./.github/actions/setup-pnpm-workspace");
+  expect(setup).toBeGreaterThanOrEqual(0);
+  expect(setup).toBeLessThan(job.steps.findIndex((step) => step.id === "scope"));
+  const action = parse(readFileSync(setupPnpmAction, "utf8"));
+  const step = action.runs.steps.find((entry) => entry.name === "Prepare workflow comparison");
+  expect(step.if).toBe("github.job == 'change-scope' && inputs.install != 'true'");
+  const bash =
+    process.platform === "win32"
+      ? path.resolve(execGit("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+      : "bash";
+  const run = (diffStatus, parserStatus = 0) =>
+    spawnSync(
+      bash,
+      [
+        "-c",
+        `
+      git() { echo "$*"; return ${diffStatus}; }
+      pnpm() { echo "$*"; }
+      node() { return ${parserStatus}; }
+      ${step.run}
+    `,
+      ],
+      { encoding: "utf8" },
+    );
+  const diff = `diff --quiet --no-renames HEAD^1 HEAD -- ${platformPrWorkflow}\n`;
+  expect(run(0)).toMatchObject({ status: 0, stdout: diff });
+  expect(run(1)).toMatchObject({
+    status: 0,
+    stdout: diff + "--filter chase-sets install --frozen-lockfile --ignore-scripts\n",
+  });
+  expect(run(1, 1).status).toBe(1);
+});
 
 describe("Platform PR DB-scope proof", () => {
   it("accepts only isolated changes to existing jobs", () => {
@@ -334,6 +370,6 @@ describe("DB selection across workflow changes", () => {
     expect(resolved).toEqual(full);
   });
 });
-import { execFileSync as execGit } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync as execGit, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
