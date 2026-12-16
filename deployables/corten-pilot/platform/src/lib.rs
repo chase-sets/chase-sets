@@ -12,6 +12,8 @@ pub mod chart;
 #[cfg(feature = "web-ui")]
 #[rustfmt::skip]
 pub mod glyphs;
+#[cfg(feature = "web-ui")]
+pub mod ink_foil;
 pub mod jobs;
 pub mod money;
 pub mod nav;

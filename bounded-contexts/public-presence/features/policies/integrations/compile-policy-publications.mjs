@@ -38,14 +38,15 @@ if (fix) {
   if (process.argv.includes("--check")) throw new Error("--check is read-only and cannot be combined with --fix.");
   // Keep this snapshot out of the registry's module cache. The compiler must
   // load the updated bindings, including the refs derived from shared evidence.
-  const { privacyPilotEvidencedFacts } = await import("../domain/privacy-policy-product-truth.ts?repin");
+  const { privacyPilotEvidencedFacts, colorModeWriters } =
+    await import("../domain/privacy-policy-product-truth.ts?repin");
   const { planPrivacyEvidenceRepin } = await import("./repin-privacy-evidence.ts");
   const truthPath = resolve(integrationsDirectory, "../domain/privacy-policy-product-truth.ts");
   const controlPath = resolve(integrationsDirectory, "../domain/privacy-policy.test.ts");
   const truth = await readFile(truthPath, "utf8");
   const control = await readFile(controlPath, "utf8");
   const plan = planPrivacyEvidenceRepin(
-    privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence),
+    [...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters],
     truth,
     control,
     (path) => readFileSync(resolve(repoRoot, path), "utf8"),

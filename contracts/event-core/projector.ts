@@ -98,6 +98,12 @@ export type ProjectorHandlerContext = Readonly<{
   throwIfLeaseLost?: () => void;
   /** Complete public-fact prefix of this invocation's source stream, through its triggering event. */
   readSourceStreamHistory?: () => Promise<readonly Readonly<TransportEvent>[]>;
+  /**
+   * Whether the source context's projection with this checkpoint key has applied this invocation's
+   * triggering event. It reads the source context's own storage, which a cross-context handler's
+   * `db` cannot see.
+   */
+  hasSourceProjectionApplied?: (projectionKey: string) => Promise<boolean>;
 }>;
 
 export type EventPayloadMap = Readonly<Record<string, TransportEventPayload>>;

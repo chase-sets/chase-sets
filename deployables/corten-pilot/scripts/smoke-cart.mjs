@@ -113,19 +113,20 @@ async function shown(page) {
       );
     }
   }
-  check(total === money(cart.readiness.estimatedSubtotal), `the total is the API's estimated subtotal (${total})`);
-  const notice = await page
-    .locator('[role="note"]')
-    .first()
-    .textContent()
-    .catch(() => null);
+  check(total === money(cart.readiness.estimatedSubtotal), `the item subtotal matches the API (${total})`);
+  check(
+    (await page.locator("main").innerText()).includes("Estimated item subtotal"),
+    "shipping is not included in the item subtotal",
+  );
+  const offers = page.locator(".cart-item__savings summary");
   if (cart.readiness.declined.status === "ready" && cart.readiness.declined.optimization.available) {
+    const notice = await offers.innerText();
     check(
-      notice?.includes(`Save ${money(cart.readiness.savings)}`) ?? false,
-      `the offer is the API's savings (${notice?.trim().split("\n")[0]})`,
+      notice.includes(`Save ${money(cart.readiness.savings)} on items`),
+      `the offer is the API's savings (${notice.trim().split("\n")[0]})`,
     );
   } else {
-    check(!notice?.includes("Save "), "no offer for a cart the API does not offer one");
+    check((await offers.count()) === 0, "no offer for a cart the API does not offer one");
   }
   const ready = cart.readiness.declined.status === "ready";
   if (ready) {
@@ -226,7 +227,7 @@ async function shown(page) {
       `marketplace shows the same lines in the same order (${titles.join(", ")})`,
     );
     const webText = (await webPage.locator("main").innerText()).replace(/\s+/g, " ");
-    check(webText.includes(`Estimated total ${total}`), `marketplace shows the same total (${total})`);
+    check(webText.includes(`Estimated item subtotal ${total}`), `marketplace shows the same item subtotal (${total})`);
   } else {
     console.log(`skip marketplace's cart is not answering at ${web}`);
   }

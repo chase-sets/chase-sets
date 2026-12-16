@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   parseTcgplayerMarketObservationRequest,
+  type SecondaryProduct,
   type TcgplayerMarketObservationRequest,
 } from "@chase-sets/tcgplayer-market-observations";
 import type {
@@ -18,6 +19,7 @@ import {
 } from "../../tcgplayer-orders/read-model/seller-binding";
 import {
   buildSellerMarketEvidenceRequest,
+  marketProductChecks,
   parseSellerMarketEvidenceBatch,
   sellerMarketEvidenceCurrency,
   sellerMarketEvidencePayload,
@@ -219,8 +221,14 @@ export async function admitSellerMarketEvidence(
   // binding. The connection answers for one TCGplayer seller; another is refused.
   if ((await bindTcgplayerSeller(db, scope, submission.seller, now)) === "mismatch") return "seller-mismatch";
   await db.query(
-    `UPDATE channel_seller_market_evidence_requests SET admitted_digest=$2,admitted_at=$3 WHERE request_id=$1::uuid`,
-    [submission.requestId, digest, now],
+    `UPDATE channel_seller_market_evidence_requests SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb
+     WHERE request_id=$1::uuid`,
+    [
+      submission.requestId,
+      digest,
+      now,
+      JSON.stringify(marketProductChecks(batch.products as readonly SecondaryProduct[], now)),
+    ],
   );
   await publish({
     ...sellerMarketEvidencePayload(

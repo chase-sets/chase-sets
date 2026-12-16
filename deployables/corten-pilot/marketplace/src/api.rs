@@ -2723,6 +2723,13 @@ pub struct MarketSummary {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Listing {
     pub listing_id: String,
+    /// Presentation only. Discovery never supplies the seller gallery.
+    #[serde(skip)]
+    pub evidence: Option<std::sync::Arc<PublicEvidence>>,
+    /// Read the certificate with its listing. Photo and certificate changes don't
+    /// advance the commercial stream version in the two public projections.
+    #[serde(skip_serializing)]
+    pub graded_card: Option<GradedCard>,
     pub account_id: String,
     pub catalog_catalog_item_id: String,
     pub product_id: String,
@@ -3296,9 +3303,11 @@ pub struct BulkCartLine {
     pub selected_options: Vec<serde_json::Value>,
 }
 
-/// A result the bulk add leaves out: why, in a sentence that names it.
+/// A reason can name just a dimension. Older previews may omit the item's identity.
 #[derive(Clone, Debug, Deserialize)]
 pub struct BulkCartSkipped {
+    pub slug: Option<String>,
+    pub title: Option<String>,
     pub message: String,
 }
 
@@ -6248,7 +6257,7 @@ impl SellerListing {
 }
 
 /// A graded card's grading (`MarketplaceGradedCardDetails`), the fields the page shows.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GradedCard {
     pub grading_company: String,
@@ -10370,6 +10379,17 @@ pub struct ChannelConnection {
     pub allowed_actions: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketCoverage {
+    pub window_hours: u32,
+    pub total: u32,
+    pub fresh: u32,
+    pub not_checked: u32,
+    pub unmatched: u32,
+    pub latest_minutes: Option<u32>,
+}
+
 /// A provider this seller may connect (`ChannelProviderIdentity`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -10714,6 +10734,7 @@ pub trait ChannelCalls {
     /// disconnected), from `cursor`.
     async fn channel_connections(&self, status: Option<&str>, cursor: Option<&str>) -> Result<ChannelConnectionPage, ApiError>;
     async fn channel_connection(&self, id: &str) -> Result<ChannelConnection, ApiError>;
+    async fn market_coverage(&self, id: &str) -> Result<MarketCoverage, ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError>;
@@ -10762,6 +10783,10 @@ impl ChannelCalls for Caller<'_> {
 
     async fn channel_connection(&self, id: &str) -> Result<ChannelConnection, ApiError> {
         self.read(&format!("{CHANNEL_CONNECTIONS}/{}", segment(id)), CHANNELS).await
+    }
+
+    async fn market_coverage(&self, id: &str) -> Result<MarketCoverage, ApiError> {
+        self.read(&format!("{CHANNEL_CONNECTIONS}/{}/market-coverage", segment(id)), CHANNELS).await
     }
 
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError> {
@@ -11041,5 +11066,60 @@ impl ManualSyncCalls for Caller<'_> {
         let body: serde_json::Value = res.json().await.unwrap_or_default();
         let code = body["error"]["code"].as_str().map(str::to_owned);
         Err(ApiError::Status { status, message: code.clone().unwrap_or_default(), code })
+    }
+}
+
+/// Only the buyer-facing fields of MarketplaceItemListing, never seller readiness or raw uploads.
+#[derive(Debug, Deserialize)]
+pub struct PublicEvidence {
+    listing_id: String,
+    product_id: String,
+    catalog_catalog_item_id: String,
+    listing_stream_version: Option<u64>,
+    selected_options: Vec<Selected>,
+    status: String,
+    pub visible_quantity: u64,
+    pub graded_card: Option<GradedCard>,
+    pub public_gallery: Vec<GalleryImage>,
+}
+
+impl Listing {
+    /// The product read is bounded. Missing, delayed or stale rows say nothing about
+    /// the existence of photos. In particular never substitute the cheapest row.
+    pub async fn load_evidence(&mut self, caller: &Caller<'_>) {
+        self.evidence = None;
+        if self.status != "active"
+            || self.listing_stream_version.unwrap_or(0) == 0
+            || self.listing_id.is_empty()
+            || self.catalog_catalog_item_id.is_empty()
+            || matches!(self.product_id.as_str(), "" | "." | "..")
+            || self.visible_quantity.or(self.quantity_cap).unwrap_or(0) == 0
+        {
+            return;
+        }
+        let path =
+            format!("/api/marketplace/products/{}/listings?listingId={}", segment(&self.product_id), segment(&self.listing_id));
+        let read = caller.read::<Items<PublicEvidence>>(&path, MARKETPLACE);
+        let Ok(Ok(rows)) = tokio::time::timeout(std::time::Duration::from_millis(750), read).await else {
+            tracing::warn!("the public listing evidence read did not complete");
+            return;
+        };
+        self.attach_evidence(rows.items);
+    }
+
+    fn attach_evidence(&mut self, rows: Vec<PublicEvidence>) {
+        let mut candidates = rows.into_iter().filter(|row| row.listing_id == self.listing_id);
+        let Some(row) = candidates.next() else { return };
+        if candidates.next().is_none()
+            && row.status == "active"
+            && row.visible_quantity > 0
+            && row.product_id == self.product_id
+            && row.catalog_catalog_item_id == self.catalog_catalog_item_id
+            && row.listing_stream_version == self.listing_stream_version
+            && row.selected_options == self.selected_options
+            && row.graded_card == self.graded_card
+        {
+            self.evidence = Some(std::sync::Arc::new(row));
+        }
     }
 }

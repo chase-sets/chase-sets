@@ -32,6 +32,35 @@ describe("tcgplayer-bootstrap-manifest-and-replay", () => {
     expect(tcgplayerCsvSchemaSql).toContain("ON DELETE RESTRICT");
   });
 
+  it("adds connector-readback checks NOT VALID and validates them only in a later migration statement", () => {
+    const migration = tcgplayerCsvSchemaMigrations.find(
+      (row) => row.migrationId === "20261215_channels_connector_readback_runs",
+    );
+    if (!migration) throw new Error("missing-connector-readback-migration");
+    const [validate, add, ...columns] = [...migration.statements].reverse();
+    expect(columns).toHaveLength(4);
+    for (const column of columns)
+      expect(column).toMatch(/^ALTER TABLE channel_sync_runs (ADD COLUMN IF NOT EXISTS|ALTER COLUMN)/);
+    // Each statement commits on its own, so a lock timeout must be set inside the statement it bounds.
+    expect(migration.statements.some((statement) => /^\s*SET\b/i.test(statement))).toBe(false);
+    expect(add).toMatch(/^DO \$migration\$[\s\S]*BEGIN\s+SET LOCAL lock_timeout = '5s';/);
+    expect(add?.match(/\) NOT VALID;/g)).toHaveLength(3);
+    expect(add).not.toContain("VALIDATE CONSTRAINT");
+    expect(validate).toContain("VALIDATE CONSTRAINT");
+    expect(validate).not.toMatch(/ADD (COLUMN|CONSTRAINT)/);
+    // Validation looks the checks up only on the two run tables, never by name across the database.
+    expect(validate).toContain("relation.oid IN ('channel_sync_runs'::regclass, 'channel_sync_run_rows'::regclass)");
+    for (const check of [
+      "channel_sync_runs_basis_check",
+      "channel_sync_runs_staged_readback_check",
+      "channel_sync_run_rows_member_proof_check",
+    ])
+      expect(validate).toContain(`'${check}'`);
+    // Boot SQL is one implicit transaction ahead of the migrations: it may add, never validate.
+    expect(tcgplayerCsvSchemaSql).toContain(add);
+    expect(tcgplayerCsvSchemaSql).not.toContain("VALIDATE CONSTRAINT");
+  });
+
   it("imports producer interfaces instead of redeclaring or casting them across arbitrary paths", () => {
     const featureRoot = path.resolve(import.meta.dirname, "..");
     const sources = listSources(featureRoot).filter((file) => !file.includes(`${path.sep}tests${path.sep}`));

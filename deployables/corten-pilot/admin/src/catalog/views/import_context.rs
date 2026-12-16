@@ -17,6 +17,7 @@ use platform::ui::{
     accordion::Accordion,
     button::{Button, ButtonSize, ButtonVariant},
     input::Input,
+    motion::{Effect, Motion},
     select::Select,
 };
 
@@ -107,7 +108,11 @@ pub fn ImportContext<'a>(
     let action = daily::url::Daily.href().to_string();
     let refresh = at(daily::url::SourceOptions.href().as_str(), context);
     html! {
-        <details class={(Accordion {}, Bar)} open={summary.is_none()} data-catalog-import-context-bar="true">
+        <details
+            class={(Accordion {}, Bar, Motion { effect: Effect::Controls })}
+            open={summary.is_none()}
+            data-catalog-import-context-bar="true"
+        >
             <summary>
                 <span class={Head}>
                     <span class={Title}>{t.wb_ctx_step_title()}</span>

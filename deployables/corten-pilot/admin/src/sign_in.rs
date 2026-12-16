@@ -101,6 +101,23 @@ pub mod sign_out {
     pub struct SignOut;
 }
 
+#[corten::routes(state = crate::app::Shared, area = Appearance, caller = crate::auth::Viewer)]
+pub mod appearance {
+    #[route("/access/appearance", post = crate::sign_in::appearance)]
+    pub struct Appearance;
+}
+
+pub(crate) async fn appearance(
+    req: Req,
+    corten::prelude::Caller(viewer): corten::prelude::Caller<crate::auth::Viewer>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<platform::ui::appearance::AppearanceForm>,
+) -> HtmlResult {
+    let caller = config.platform.caller(&headers, config.proto, None);
+    platform::ui::appearance::save(&req, &caller, &headers, config.proto, &viewer.user_id, form).await
+}
+
 /// The page's address, named as admin-web's.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]

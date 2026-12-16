@@ -2,9 +2,7 @@
 // - Signed out: the title, description, canonical and social tags, the h1 and subtitle, the stats
 //   (each label and value), the lowest asks, the sell-through and the three marketplace links read
 //   as public-web's do; the page's headings are the title and its three sections.
-// - What caches may keep: without a cookie a browser keeps it a minute and a shared cache for the
-//   s-maxage Pricing's own answer carries (a day by default), an hour stale; private with one; the
-//   API is not sent the cookie.
+// - Pricing sets a shared lifetime for the data, not for a visitor's themed document.
 // - An unknown slug is a 404 with public-web's words and Go home; robots.txt and the sitemap.
 // - At 1280 and 390 px nothing scrolls sideways, every link is at least 40 px tall, and no
 //   console errors. With JavaScript off the page is the same.
@@ -97,21 +95,27 @@ check(linkSet(ours.info.links) === linkSet(theirs.info.links), "the three market
 check(ours.errors.length === 0, `no console errors (${ours.errors.join(" | ")})`);
 console.log(`note public-web (dev) console errors: ${theirs.errors.length}`);
 
-// What caches may keep.
-const anonymous = await fetch(base + path);
-// A browser keeps it a minute, a shared cache for the s-maxage Pricing's own answer carries.
+// Themed HTML must be private even before a cookie is set.
+for (const choice of ["dark", "light", "system", "dark"]) {
+  const options = choice === "dark" ? {} : { headers: { cookie: "chase_sets_color_mode=" + choice } };
+  const response = await fetch(base + path, options);
+  const html = await response.text();
+  const root = html.match(/<html\b[^>]*>/)?.[0] ?? "";
+  check(
+    response.status === 200 && response.headers.get("cache-control") === "private, no-cache",
+    choice + ": private document",
+  );
+  check((response.headers.get("vary") ?? "").includes("cookie"), "varies by cookie");
+  check(root.includes('data-color-mode="' + choice + '"'), choice + ": selected on first paint");
+  check(
+    choice === "system" ? !root.includes("data-theme=") : root.includes('data-theme="' + choice + '"'),
+    choice + ": theme",
+  );
+}
+
 const apiCache = (await fetch(`${api}/api/marketplace/public/market-pages/${slug}`)).headers.get("cache-control") ?? "";
-const apiShared = /s-maxage=(\d+)/.exec(apiCache)?.[1] ?? "86400";
-check(
-  anonymous.headers.get("cache-control") === `public, max-age=60, s-maxage=${apiShared}, stale-while-revalidate=3600`,
-  `signed out, shared: ${anonymous.headers.get("cache-control")} (Pricing: ${apiCache})`,
-);
-check((anonymous.headers.get("vary") ?? "").includes("cookie"), "and it varies on the cookie");
-const referenceCache = (await fetch(reference + path)).headers.get("cache-control");
-// public-web writes the default day as a literal, so it differs only under a revised policy.
-if (apiShared === "86400")
-  check(referenceCache === anonymous.headers.get("cache-control"), `the same as public-web's (${referenceCache})`);
-else console.log(`note public-web sends ${referenceCache}, its literal day, where Pricing says ${apiShared} s`);
+const apiShared = Number(/s-maxage=(\d+)/.exec(apiCache)?.[1] ?? "86400");
+check(apiShared >= 60 && apiShared <= 604800, "Pricing supplies a bounded public-data lifetime");
 const withCookie = await fetch(base + path, { headers: { cookie: "chase_sets_session=smoke" } });
 check(
   withCookie.status === 200 && withCookie.headers.get("cache-control") === "private, no-cache",

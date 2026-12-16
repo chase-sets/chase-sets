@@ -112,6 +112,7 @@ pub const COMPONENTS: &[Component] = &[
     SyncBatchPage,
     ObservationPage,
     IntegrationsPage,
+    platform::ink_foil::FoilPanel,
     DailyPage,
     JobStatusFilter,
     ImportContext,
