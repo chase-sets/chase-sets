@@ -39,6 +39,12 @@ const leaseName = "projection-group:discovery." + identity;
 const roles = ["alert_source_reader", "alert_target_writer", "alert_lease_writer"] as const;
 const schemas = ["alert_events", "alert_native", "alert_control", "alert_incumbent", "incumbent_control"] as const;
 
+// The incumbent's event store replaces a row-mapping error with this generic
+// read failure and keeps no cause, so phase f changes only the payload.
+function globalReadFailed(error: unknown): boolean {
+  return error instanceof Error && error.message === "Failed to read global events from Postgres event store.";
+}
+
 function configuration() {
   const url = process.env.DISCOVERY_ALERT_RUNNER_URL,
     marker = process.env.DISCOVERY_ALERT_RUNNER_MARKER,
@@ -479,7 +485,7 @@ it.skipIf(!config)(
           "f-incumbent",
           await ts().then(
             (r) => "applied " + r.processed,
-            () => "threw",
+            (e: unknown) => (globalReadFailed(e) ? "global read failed" : "threw"),
           ),
         );
         expect({ native: await ledger(native), inc: await ledger(inc) }).toEqual(unread);
@@ -532,7 +538,7 @@ it.skipIf(!config)(
         "d-incumbent=1",
         "d-resume=applied 14 0",
         "f-native=source refused",
-        "f-incumbent=threw",
+        "f-incumbent=global read failed",
         "f-repaired=applied 15 1",
         "e=applied 20 5",
         'e-blocked=[["discovery.alerts-x",0],["discovery.product-alert-pa_amount",0],["discovery.product-alert-pa_side",1]]',

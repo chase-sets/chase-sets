@@ -42,10 +42,11 @@ shapes (nested values, a large integer, doubles a parser can misread,
 escapes), absent and null optional fields, non-array options, a rounded
 amount, a create outside the alert prefix, every transition, a transition of
 a page never created, a re-create, an unread type, handback in both
-directions, lost-marker recovery over deleted rows, a stall with its handback, a non-object payload that stops both
-reads until repaired, and rejections (a stream outside the prefix, a market side the
-check refuses and an amount numeric refuses) that quarantine on both sides
-with operator retries.
+directions, lost-marker recovery over deleted rows, a stall with its
+handback, a non-object payload that stops both reads until repaired, and
+rejections (a stream outside the prefix, a market side the check refuses and
+an amount numeric refuses) that quarantine on both sides with operator
+retries.
 
 Use only a fresh disposable PG18 cluster. Set `DISCOVERY_ALERT_RUNNER_URL` to
 a literal 127.0.0.1 nondefault port, with database and disposable superuser
