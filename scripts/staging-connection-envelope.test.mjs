@@ -200,17 +200,25 @@ describe("staging aggregate direct backend envelope", () => {
       deriveWorkerWakeListeners({ baseValues: componentOverride, environmentValues: staging, registryRelayContexts })
         .relayListenerContexts,
     ).toHaveLength(7);
-    // Base and environment global overrides coalesce too.
-    const globalOverride = {
+    // Base and environment global overrides coalesce too: a key only the base sets survives an
+    // environment that sets other global overrides.
+    const baseGlobal = {
       ...baseValues,
       global: {
         ...baseValues.global,
-        envOverrides: { ...baseValues.global?.envOverrides, WORKER_WAKE_PUSH_DISPATCH_ENABLED: "false" },
+        envOverrides: {
+          ...baseValues.global?.envOverrides,
+          PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "payments, checkout",
+        },
       },
     };
+    const otherGlobal = {
+      ...staging,
+      global: { envOverrides: { PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true" } },
+    };
     expect(
-      deriveWorkerWakeListeners({ baseValues: globalOverride, environmentValues: staging, registryRelayContexts }),
-    ).toEqual({ relayListenerContexts: ["checkout"], dispatcherPerWorker: 0 });
+      deriveWorkerWakeListeners({ baseValues: baseGlobal, environmentValues: otherGlobal, registryRelayContexts }),
+    ).toEqual({ relayListenerContexts: ["checkout", "payments"], dispatcherPerWorker: 1 });
   });
 
   it("counts one direct dispatcher per worker pod, two generations while rolling, in every phase workers run", () => {
