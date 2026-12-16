@@ -712,30 +712,15 @@ describe("verify-ci-local", () => {
     );
     expect(calls.map(({ gate }) => gate.id)).toEqual(["change-scope", "static", "typecheck"]);
     expect(first.diagnostics).toHaveLength(1);
-    expect(first.result.gates.map(({ evidence }) => evidence)).toEqual([
-      "NOT_RUN_HOSTED_ONLY",
-      "PASSED",
-      "FAILED",
-      "PASSED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_HOSTED_ONLY",
-    ]);
+    const expectedEvidence = {
+      "change-scope": "PASSED",
+      static: "FAILED",
+      typecheck: "PASSED",
+      "pr-required": "NOT_RUN_HOSTED_ONLY",
+    };
+    expect(first.result.gates.map(({ id, evidence }) => [id, evidence])).toEqual(
+      CI_GATE_DEFINITIONS.map(({ id }) => [id, expectedEvidence[id] ?? "NOT_RUN_NOT_REQUIRED"]),
+    );
     const next = captureDiagnostics(() =>
       runCiLocalVerification(input, { gitExec: fakeGit, now: clock(), executor: executorFor(inertScope) }),
     );
@@ -885,6 +870,11 @@ describe("verify-ci-local", () => {
         hostedAuthorityOutstanding: true,
       });
       expect(receipt.gates).toHaveLength(22);
+      expect(receipt.gates.find(({ id }) => id === "known-failure-guard")).toMatchObject(
+        options.mode === "merge-group"
+          ? { selection: "REQUIRED", evidence: "NOT_RUN_HOSTED_ONLY" }
+          : { selection: "NOT_REQUIRED", evidence: "NOT_RUN_NOT_REQUIRED" },
+      );
       expect(
         receipt.gates.filter(
           ({ selection, executability }) => selection === "REQUIRED" && executability === "HOSTED_ONLY",
