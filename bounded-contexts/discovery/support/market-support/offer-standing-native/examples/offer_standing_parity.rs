@@ -35,7 +35,7 @@ impl StandingTransaction for Fixture {
         account: &str,
         away: bool,
         version: i32,
-    ) -> impl Future<Output = Result<bool, ()>> + Send {
+    ) -> impl Future<Output = Result<bool, ()>> {
         self.statements
             .push(json!({"sql": sql, "values": [account, away, version]}));
         ready(Ok(self.changed))
@@ -46,7 +46,7 @@ impl StandingTransaction for Fixture {
         sql: &'static str,
         account: &str,
         cursor: &str,
-    ) -> impl Future<Output = Result<Vec<String>, ()>> + Send {
+    ) -> impl Future<Output = Result<Vec<String>, ()>> {
         self.statements
             .push(json!({"sql": sql, "values": [account, cursor]}));
         ready(self.pages.pop_front().ok_or(()))
@@ -56,13 +56,13 @@ impl StandingTransaction for Fixture {
         &mut self,
         sql: &'static str,
         offer_id: &str,
-    ) -> impl Future<Output = Result<Option<Value>, ()>> + Send {
+    ) -> impl Future<Output = Result<Option<Value>, ()>> {
         self.statements
             .push(json!({"sql": sql, "values": [offer_id]}));
         ready(Ok(self.offers.get(offer_id).cloned()))
     }
 
-    fn record(&mut self, effect: Effect<'_>) -> impl Future<Output = Result<(), ()>> + Send {
+    fn record(&mut self, effect: Effect<'_>) -> impl Future<Output = Result<(), ()>> {
         self.effects.push(json!(effect));
         ready(Ok(()))
     }

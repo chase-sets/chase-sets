@@ -487,6 +487,8 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/handler.rs",
     "src/postgres/recovery.rs",
     "src/postgres/retry.rs",
+    "src/postgres/row.rs",
+    "src/postgres/realtime.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -842,6 +844,58 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
     for (const path of ["Cargo.toml", "src/postgres.rs", "examples/policy_projection_runner_parity.rs"])
       expectUnrecognizedRust(bad, policyWriterDir + "/" + path);
+  });
+
+  const standingWriterDir = "bounded-contexts/discovery/support/market-support/offer-standing-runner";
+  function standingWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/offer_standing_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+      "../offer-standing-native/Cargo.toml",
+      "../offer-standing-native/src/lib.rs",
+    ]) {
+      const path = posix.join(standingWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete offer-standing writer but not a sibling consumer of its session", () => {
+    const files = standingWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, standingWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/lib.rs", "examples/offer_standing_runner_parity.rs"])
+      expect(member(report, standingWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = standingWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_offer_standing_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["../offer-standing-native/src/lib.rs", "WHERE account_id = $1", "WHERE account_id <> $1"],
+    ["src/lib.rs", "version: 1,", "version: 2,"],
+    ["src/postgres.rs", "&[Type::TEXT, Type::BOOL, Type::INT4]", "&[Type::TEXT, Type::BOOL, Type::INT8]"],
+    [
+      "../../../../../infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/realtime.rs",
+      "-5927634652584768510",
+      "-5927634652584768511",
+    ],
+  ])("refuses the unchanged offer-standing writer manifest after changing %s: %s", (target, before, after) => {
+    const files = standingWriterFiles();
+    const path = posix.join(standingWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/offer_standing_runner_parity.rs"])
+      expectUnrecognizedRust(bad, standingWriterDir + "/" + path);
   });
 
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
