@@ -2,7 +2,6 @@ import { createCheckpointKey, createProjectionDependencyWaitError } from "@chase
 import { extractIdFromStreamId } from "@chase-sets/event-core";
 import { resolveProjectionDb, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import marketplaceContextManifest from "@chase-sets/marketplace/context" with { type: "json" };
 import { recordRealtimeProjectionPatch } from "@chase-sets/platform-runtime/realtime";
 import { createDiscoveryListingPhotosPatch } from "../realtime-support/patches";
 import { discoveryRealtimeTopics } from "../realtime-support/topics";
@@ -24,19 +23,16 @@ export const MARKETPLACE_LISTING_PHOTO_EVENT_TYPES = [
 const MARKETPLACE_LISTING_STREAM_PREFIX = "marketplace.listing-";
 const MARKETPLACE_LISTING_PROJECTION = "marketplace-listing-projection";
 
-function marketplaceListingProjectionCheckpointKey(): string {
-  const subscription = marketplaceContextManifest.eventSubscriptions.find(
-    (candidate) =>
-      candidate.sourceContextName === "marketplace" && candidate.projectionName === MARKETPLACE_LISTING_PROJECTION,
-  );
-  if (!subscription) {
-    throw new Error(`Marketplace declares no ${MARKETPLACE_LISTING_PROJECTION} subscription to its own facts.`);
-  }
-  return createCheckpointKey(subscription);
-}
-
-/** The Marketplace projection that serves a Listing's photos and applies these facts itself. */
-export const marketplaceListingPhotosCheckpointKey = marketplaceListingProjectionCheckpointKey();
+/**
+ * The Marketplace projection that serves a Listing's photos and applies these facts itself, at
+ * its current subscription version. A bounded context may not read another's manifest, so the
+ * unit tests hold this to Marketplace's declaration.
+ */
+export const marketplaceListingPhotosCheckpointKey = createCheckpointKey({
+  projectionName: MARKETPLACE_LISTING_PROJECTION,
+  sourceContextName: "marketplace",
+  subscriptionVersion: 2,
+});
 
 type PublicListingPhotosTarget = Readonly<{
   listing_id: string;
