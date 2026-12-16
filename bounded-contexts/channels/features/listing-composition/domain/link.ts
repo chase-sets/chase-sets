@@ -229,6 +229,35 @@ export const evolveChannelListing: AggregateEvolver<ChannelListingAggregateState
 ) => {
   const lastStreamVersion = state.lastStreamVersion + 1;
   switch (event.type) {
+    case "channels.channel-listing.existing-ended":
+      return {
+        ...state,
+        externalListingId: null,
+        externalOfferId: null,
+        providerRevision: null,
+        lastDesiredStateHash: null,
+        lastDesiredIntent: null,
+        lastPushedListingRevision: null,
+        lastPushedPriceAmountMinor: null,
+        lastPushedPriceCurrency: null,
+        lastPushedQuantity: null,
+        publishState: "blocked",
+        blockingReasonCodes: ["provider-scope-not-current"],
+        lastStreamVersion,
+      };
+    case "channels.channel-listing.existing-managed":
+      return {
+        ...state,
+        exists: true,
+        connectionId: event.data.connectionId,
+        listingId: event.data.listingId,
+        channelListingId: event.data.channelListingId,
+        externalListingId: event.data.externalListingId,
+        externalOfferId: event.data.externalOfferId,
+        publishState: "blocked",
+        blockingReasonCodes: ["provider-scope-not-current"],
+        lastStreamVersion,
+      };
     case "channels.channel-listing.desired-state-changed": {
       const desired: ChannelDesiredStateRecord = {
         sequence: event.data.desiredStateSequence,

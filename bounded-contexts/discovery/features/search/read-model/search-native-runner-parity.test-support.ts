@@ -121,7 +121,7 @@ export async function withProbe(
   setupResult: Awaited<ReturnType<typeof setup>>,
   work: (
     probe: (checkpoint: number, processed: number) => Promise<string>,
-    recover: () => Promise<string>,
+    recover: (rebuild?: boolean) => Promise<string>,
   ) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "search-runner-"));
@@ -143,7 +143,7 @@ export async function withProbe(
         }).toString();
         return u.href;
       });
-      async function probe(checkpoint: number, processed: number, recover = false) {
+      async function probe(checkpoint: number, processed: number, recover: false | "recover" | "rebuild" = false) {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -171,6 +171,7 @@ export async function withProbe(
             checkpoint,
             processed,
             ...(recover ? { recover: true } : {}),
+            ...(recover === "rebuild" ? { rebuild: true } : {}),
           }),
         );
         if (!(await done)) throw new Error("search runner exited without receipt");
@@ -198,7 +199,7 @@ export async function withProbe(
       await copyFile(cert.caB, fixtureCaPath(dir));
       expect(await probe(0, 0)).toBe("pass refused");
       await copyFile(cert.caA, fixtureCaPath(dir));
-      await work(probe, () => probe(0, 0, true));
+      await work(probe, (rebuild = false) => probe(0, 0, rebuild ? "rebuild" : "recover"));
     } finally {
       await proxy.close();
     }

@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { parseGradedCardSnapshot } from "@chase-sets/primitives/graded-card-snapshot";
+import { ebayPublicationScope } from "../../ebay-connection/read-model/listing-matches";
 import {
   buildChannelCategorySourceKeys,
   buildChannelConditionSourceKeys,
@@ -252,7 +253,12 @@ export async function readChannelListingCompositionFacts(
       providerKey: connection.provider_key,
       environment: connection.environment,
       connectionStatus: connection.status,
-      publicationScopeState: { kind: "not-applicable" },
+      publicationScopeState: {
+        kind:
+          connection.provider_key === "ebay" && connection.environment === "sandbox"
+            ? await ebayPublicationScope(db, connection.account_id, input.connectionId, input.listingId)
+            : "not-applicable",
+      },
     },
     listing: !listing
       ? { kind: "facts-unavailable", listingId: input.listingId }

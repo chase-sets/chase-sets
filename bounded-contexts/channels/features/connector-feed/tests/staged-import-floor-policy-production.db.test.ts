@@ -437,6 +437,101 @@ describeDb("staged-import-floor-policy-production", () => {
     await report(observed);
     expect((await row()).last_rejection_code).toBeNull();
   });
+  function abandon(work: ClaimedOperationReservation, reason: "claimant-cancelled" | "staged-session") {
+    return {
+      reservationId: work.reservationId,
+      outcomes: work.operations.map((member) => ({
+        operationId: member.operationId,
+        attemptId: member.attemptId,
+        claimGeneration: member.claimGeneration,
+        desiredStateSequence: member.desiredStateSequence,
+        outcome: { kind: "abandoned" as const, reason },
+      })),
+    };
+  }
+  const holdRows = async (keptUntil?: string) =>
+    (
+      await h.db.query(
+        `SELECT listing_id,staged_hold_count,last_rejection_code,next_attempt_at <= $1 AS ready,
+                next_attempt_at = $2::timestamptz AS kept
+         FROM channel_outbound_operations ORDER BY listing_id`,
+        [new Date().toISOString(), keptUntil ?? null],
+      )
+    ).rows;
+  it("keeps the hold streak and delay when a seller cancels a manual run", async () => {
+    const later = new Date(Date.now() + 3600000).toISOString();
+    await h.enqueue("held");
+    await h.db.query(
+      "UPDATE channel_outbound_operations SET staged_hold_count=4, last_rejection_code='staged-overflow', next_attempt_at=$1",
+      [later],
+    );
+    const claimant = { claimantKind: "manual" as const, claimantId: "manual-synthetic" };
+    const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
+      registry: channelProviderRegistry,
+      connectionId: target.connectionId,
+      claimant,
+      maxOperations: 100,
+      leaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(manual!.operations.map((operation) => operation.listingId)).toEqual(["held"]);
+    await h.services.outboundSync.reportClaimedOperationOutcomes({
+      claimant,
+      ...abandon(manual!, "claimant-cancelled"),
+    });
+    expect(await holdRows(later)).toMatchObject([
+      { listing_id: "held", staged_hold_count: 4, last_rejection_code: "staged-overflow", ready: false, kept: true },
+    ]);
+  });
+  it("does not restore a session hold when a manual run that claimed it early is released after recovery", async () => {
+    const later = new Date(Date.now() + 3600000).toISOString();
+    await h.enqueue("held");
+    await h.db.query(
+      "UPDATE channel_outbound_operations SET staged_hold_count=2, last_rejection_code='staged-session', next_attempt_at=$1",
+      [later],
+    );
+    const claimant = { claimantKind: "manual" as const, claimantId: "manual-synthetic" };
+    const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
+      registry: channelProviderRegistry,
+      connectionId: target.connectionId,
+      claimant,
+      maxOperations: 100,
+      leaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(manual!.operations.map((operation) => operation.listingId)).toEqual(["held"]);
+    await h.refresh();
+    await h.services.outboundSync.reportClaimedOperationOutcomes({
+      claimant,
+      ...abandon(manual!, "claimant-cancelled"),
+    });
+    expect(await holdRows()).toMatchObject([
+      { listing_id: "held", staged_hold_count: 0, last_rejection_code: null, ready: true },
+    ]);
+    expect(await h.services.outboundSync.readInventorySyncHolds(target.accountId)).toEqual([]);
+  });
+  it("drops a session hold reported by a reservation that was in flight when the session recovered", async () => {
+    await h.enqueue("first");
+    await h.enqueue("second");
+    const claim = async (): Promise<ClaimedOperationReservation> =>
+      (await (await h.request("claim", { capabilities: ["publish"], maxOperations: 1 })).json()).reservation;
+    const inFlight = await claim();
+    expect(inFlight.operations).toHaveLength(1);
+    await h.refresh();
+    const afterRecovery = await claim();
+    expect(afterRecovery.operations).toHaveLength(1);
+    expect((await h.request("report", abandon(inFlight, "staged-session"))).status).toBe(200);
+    expect((await h.request("report", abandon(afterRecovery, "staged-session"))).status).toBe(200);
+    const rows = new Map((await holdRows()).map((row) => [row.listing_id, row]));
+    expect(rows.get(inFlight.operations[0]!.listingId)).toMatchObject({
+      staged_hold_count: 0,
+      last_rejection_code: null,
+      ready: true,
+    });
+    expect(rows.get(afterRecovery.operations[0]!.listingId)).toMatchObject({
+      staged_hold_count: 1,
+      last_rejection_code: "staged-session",
+      ready: false,
+    });
+  });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();
     expect(await (await read(reservationId)).json()).toEqual({ code: "staged-import-policy-unavailable" });
