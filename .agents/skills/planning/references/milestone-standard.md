@@ -55,7 +55,3 @@ work; closing a gate never silently cancels other admitted acceptance.
 Register material changes in the roadmap. Never hand-maintain progress counts;
 `scripts/roadmap-status.mjs` owns generated status. Refresh finite commitments
 rather than repeatedly appending adjacent improvements to the earliest wave.
-
-After editing an outcome marker or steering marker, run `node
-scripts/next-work.mjs --check` and repair every defect it names before handing
-the milestone back to the planner.
