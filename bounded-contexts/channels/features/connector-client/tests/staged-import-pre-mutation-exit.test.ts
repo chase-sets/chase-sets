@@ -6,7 +6,7 @@ import {
   type StagedImportTiming,
 } from "../domain/staged-import-dispatch";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
-import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
+import { floorFixture, hop, validationRejectedResult } from "./staged-import-floor-test-support";
 
 type Kind = "read" | "mutation";
 type Edit = readonly [string, string];
@@ -70,13 +70,7 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
     },
   });
   const send = (index: number, signal = new AbortController().signal) =>
-    guard.send(
-      `synthetic-hop-${index}`,
-      new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
-        redirect: "error",
-      }),
-      signal,
-    );
+    guard.send(`synthetic-hop-${index}`, hop(), signal);
   const released = () => saves.filter((timing) => timing.state === "released");
   return {
     f,
@@ -160,12 +154,7 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
           dispatchOnce: async (unit, signal, pull, stagedImport, live) => {
             if (unit.reservation.reservationId !== "reservation-1")
               return dispatchAll(unit, signal, pull, stagedImport, live);
-            await stagedImport!.send(
-              "synthetic-hop-0",
-              new Request("http://127.0.0.1:9/Admin/Pricing/DownloadStagedInventoryExportCSV", {
-                redirect: "error",
-              }),
-            );
+            await stagedImport!.send("synthetic-hop-0", hop());
             return validationRejectedResult(unit, f.settlement);
           },
         },
