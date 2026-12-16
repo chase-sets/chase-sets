@@ -202,42 +202,25 @@ const RETIRED_VOCABULARY = Object.freeze([
 const FUTURE_MANIFEST_NEEDLE = `${["chase-sets", "dispatch-brief-manifest", "v2"].join(":")}:`;
 const OWNED_SCANNER_PATHS = Object.freeze(["scripts/issue-readiness.mjs", "scripts/issue-readiness.test.mjs"]);
 
-function trackedTreeEntries() {
-  const trackedPaths = execFileSync("git", ["ls-files", "-z"], {
+function trackedPaths() {
+  return execFileSync("git", ["ls-files", "-z"], {
     cwd: repoRoot,
     maxBuffer: GIT_LISTING_MAX_BUFFER,
   })
     .toString("utf8")
     .split("\0")
     .filter(Boolean);
-  return trackedPaths.map((trackedPath) => ({
-    path: trackedPath,
-    bytes: readFileSync(path.join(repoRoot, trackedPath)),
-  }));
 }
 
-function vocabularyViolations(trackedEntries, ownedEntries) {
+function vocabularyViolations(file, bytes) {
   const violations = [];
   for (const needle of RETIRED_VOCABULARY) {
-    const encodedNeedle = Buffer.from(needle);
-    for (const entry of trackedEntries) {
-      if (entry.bytes.indexOf(encodedNeedle) !== -1) violations.push({ kind: "retired", path: entry.path });
-    }
+    if (bytes.includes(needle)) violations.push({ kind: "retired", path: file });
   }
-  const encodedManifestNeedle = Buffer.from(FUTURE_MANIFEST_NEEDLE);
-  for (const entry of ownedEntries) {
-    if (entry.bytes.indexOf(encodedManifestNeedle) !== -1)
-      violations.push({ kind: "future-manifest", path: entry.path });
+  if (OWNED_SCANNER_PATHS.includes(file) && bytes.includes(FUTURE_MANIFEST_NEEDLE)) {
+    violations.push({ kind: "future-manifest", path: file });
   }
   return violations;
-}
-
-function withInjectedBytes(entries, targetPath, injectedText) {
-  return entries.map((entry) =>
-    entry.path === targetPath
-      ? { ...entry, bytes: Buffer.concat([entry.bytes, Buffer.from(`\n${injectedText}\n`)]) }
-      : entry,
-  );
 }
 
 function fencePayloads(record) {
@@ -691,37 +674,29 @@ describe("predecessor-recorded structural scanner oracle", () => {
   });
 
   it("the extraction leaves no retired vocabulary or manifest marker", () => {
-    const trackedEntries = trackedTreeEntries();
-    const ownedEntries = trackedEntries.filter((entry) => OWNED_SCANNER_PATHS.includes(entry.path));
-
-    expect(trackedEntries.length).toBeGreaterThan(0);
-    expect(ownedEntries.map(({ path: ownedPath }) => ownedPath)).toEqual(OWNED_SCANNER_PATHS);
-    expect(vocabularyViolations(trackedEntries, ownedEntries)).toEqual([]);
+    const files = trackedPaths();
+    expect(files.filter((file) => OWNED_SCANNER_PATHS.includes(file))).toEqual(OWNED_SCANNER_PATHS);
+    expect(files.flatMap((file) => vocabularyViolations(file, readFileSync(path.join(repoRoot, file))))).toEqual([]);
   }, 120_000);
 
   it("the retired vocabulary predicate rejects every injected marker", () => {
-    const trackedEntries = trackedTreeEntries();
-    const ownedEntries = trackedEntries.filter((entry) => OWNED_SCANNER_PATHS.includes(entry.path));
-    const targetPath = OWNED_SCANNER_PATHS[0];
-
-    for (const retiredNeedle of RETIRED_VOCABULARY) {
-      const injectedTracked = withInjectedBytes(trackedEntries, targetPath, retiredNeedle);
-      const injectedOwned = injectedTracked.filter((entry) => OWNED_SCANNER_PATHS.includes(entry.path));
-      expect(vocabularyViolations(injectedTracked, injectedOwned)).toEqual([{ kind: "retired", path: targetPath }]);
+    const other = "fixtures/unrelated.bin";
+    for (const file of [...OWNED_SCANNER_PATHS, other]) {
+      for (const needle of RETIRED_VOCABULARY) {
+        const bytes = Buffer.from(`\0${needle}\0`);
+        expect(vocabularyViolations(file, bytes)).toEqual([{ kind: "retired", path: file }]);
+      }
     }
     for (const boundary of ["start", "end"]) {
-      const injectedOwned = withInjectedBytes(ownedEntries, targetPath, `${FUTURE_MANIFEST_NEEDLE}${boundary}`);
-      expect(vocabularyViolations(trackedEntries, injectedOwned)).toEqual([
-        { kind: "future-manifest", path: targetPath },
-      ]);
+      const bytes = Buffer.from(`${FUTURE_MANIFEST_NEEDLE}${boundary}`);
+      for (const file of OWNED_SCANNER_PATHS) {
+        expect(vocabularyViolations(file, bytes)).toEqual([{ kind: "future-manifest", path: file }]);
+      }
+      expect(vocabularyViolations(other, bytes)).toEqual([]);
     }
-    const acceptedOwned = withInjectedBytes(
-      withInjectedBytes(ownedEntries, targetPath, "manifest"),
-      targetPath,
-      "<!-- chase-sets:issue-readiness:v1 -->",
-    );
-    expect(vocabularyViolations(trackedEntries, acceptedOwned)).toEqual([]);
-  }, 120_000);
+    const allowed = Buffer.from("manifest\n<!-- chase-sets:issue-readiness:v1 -->");
+    expect(vocabularyViolations(OWNED_SCANNER_PATHS[0], allowed)).toEqual([]);
+  });
 
   it("fence transitions report literal opener records", () => {
     const structure = scanIssueFormStructure(
