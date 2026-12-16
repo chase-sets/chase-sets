@@ -943,7 +943,7 @@ describe("shared CI gate plan", () => {
       expect(outputs.e2e_tests_required).toBe("true");
       expect(outputs.full_battery_required).toBe("false");
       expect(outputs.targeted_heavy_required).toBe("false");
-      expect(executedSuiteIds(JSON.parse(outputs.plan_json))).toEqual(["tcgplayer_connector_extension"]);
+      expect(executedSuiteIds(JSON.parse(outputs.plan_json))).toEqual(connectorBatches);
       expect(outputs.corten_marketplace_browser_required).toBe("true");
       expect(workflowCondition(headWorkflow, "e2e-tests")).toBe(
         "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'",

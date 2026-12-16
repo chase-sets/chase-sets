@@ -1655,8 +1655,7 @@ describe("shared E2E setup selection", () => {
     const mixed = ["bounded-contexts/catalog/features/operator-session/api/route.ts"];
     expect(
       JSON.parse(baseline.toOutputMap(baseline.classifyChanges({ changedFiles: mixed })).e2e_suite_batches_json),
-      // The rendered-copy sweep batch left with admin-web's module, so the current classifier no longer appends it.
-    ).toEqual(["marketplace_browse,catalog_admin_integrations"]);
+    ).toEqual(["marketplace_browse,catalog_admin_integrations", "rendered_copy"]);
     expect(
       JSON.parse(
         toOutputMap(classifyChanges({ changedFiles: [...mixed, ...setupPaths, ...setupPaths], workspaces }))
