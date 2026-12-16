@@ -68,10 +68,35 @@ describe("listPaymentOrderInputs", () => {
     expect(JSON.stringify(order)).not.toMatch(/acc_seller|localhost|storageKey|listing_evidence_snapshots/);
   });
 
-  it("shows no photos without a hosted base", async () => {
+  it("shows no evidence lines without a hosted base", async () => {
     for (const delivery of [undefined, { baseUrl: "http://localhost:8080/photos", allowLocal: false }]) {
       const [order] = await read(delivery);
-      expect(order?.listing_evidence[0]?.gallery).toEqual([]);
+      expect(order?.listing_evidence).toEqual([]);
     }
+  });
+
+  it("leaves out a line whose photos all fail the public URL rule, so checkout shows no empty evidence", async () => {
+    const legacyOnly = { ...listingEvidenceSnapshot, evidence: [snapshotItem("lpho_old", 0, legacyKey)] };
+    const mixedDb = {
+      query: async <T>() => ({
+        rows: [
+          {
+            order_id: "ord_1",
+            listing_evidence_snapshots: [
+              { lineId: "oln_legacy", itemTitle: "Legacy", listingEvidenceSnapshot: legacyOnly },
+              { lineId: "oln_1", itemTitle: "Halo", listingEvidenceSnapshot },
+            ],
+          },
+        ] as T[],
+      }),
+    } satisfies PgQueryable;
+    const [order] = await listPaymentOrderInputs(
+      mixedDb,
+      ["ord_1" as OrderId],
+      "acc_buyer" as AccountId,
+      photoDelivery,
+    );
+    expect(order?.listing_evidence.map((line) => line.line_id)).toEqual(["oln_1"]);
+    expect(order?.listing_evidence[0]?.gallery.map((image) => image.photoId)).toEqual(["lpho_new", "lpho_moved"]);
   });
 });
