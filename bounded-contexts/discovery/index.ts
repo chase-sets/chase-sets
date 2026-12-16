@@ -24,6 +24,7 @@ import { buildProductAlertNotificationProjectionHandlers } from "./features/prod
 import { buildProductAlertPageProjectionHandlers } from "./features/product-alerts/read-model/projection";
 import { buildGoogleShoppingFeedRowProjectionHandlers } from "./features/google-shopping-operations/api/projection";
 import { buildDiscoveryMarketProjectionHandlers } from "./support/market-support/projection";
+import { buildDiscoveryListingPhotoProjectionHandlers } from "./support/market-support/listing-photo-invalidation";
 import { buildDiscoveryBuyerOfferStandingHandlers } from "./support/market-support/offer-standing";
 import { buildDiscoverySearchItemProjectionHandlers } from "./features/search/read-model/projection";
 import { buildDiscoverySavedListPickerProjectionHandlers } from "./features/saved-list-addition/integrations/collections/projection";
@@ -81,6 +82,8 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
         "inventory.discovery-market-projection": () => marketProjectionHandlers,
         "checkout.discovery-market-projection": () => marketProjectionHandlers,
         "marketplace.discovery-market-projection": () => marketProjectionHandlers,
+        "marketplace.discovery-listing-photo-projection": () =>
+          buildDiscoveryListingPhotoProjectionHandlers(services.db),
         "marketplace.discovery.offer-standing-projection": () => buildDiscoveryBuyerOfferStandingHandlers(services.db),
         "ordering.discovery-market-projection": () => marketProjectionHandlers,
         "marketplace.discovery-product-alert-notification-projection": (subscription) =>

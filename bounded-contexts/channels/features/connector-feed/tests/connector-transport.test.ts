@@ -18,7 +18,7 @@ import {
   connectorTransportPolicy,
   decodeConnectorPolicy,
 } from "../domain/policy";
-import { assertConnectorInbound, assertConnectorReport } from "../domain/transport";
+import { assertConnectorInbound, assertConnectorReport, isConnectorStagedRunBinding } from "../domain/transport";
 import { createConnectorTransportRoutes } from "../api/transport-routes";
 import type { ConnectorTransportServices } from "../api/transport";
 import { ConnectorPairingError } from "../domain/contracts";
@@ -105,7 +105,9 @@ function http() {
     resolveTransportPolicy: vi
       .fn<ConnectorTransportServices["resolveTransportPolicy"]>()
       .mockResolvedValue(connectorPolicyDefaults),
-    claim: vi.fn<ConnectorTransportServices["claim"]>().mockResolvedValue({ reservation: null, pollWindowSeconds: 60 }),
+    claim: vi
+      .fn<ConnectorTransportServices["claim"]>()
+      .mockResolvedValue({ reservation: null, pollWindowSeconds: 60, connectionState: "active" }),
     report: vi.fn<ConnectorTransportServices["report"]>().mockResolvedValue(undefined),
     ingest: vi.fn<ConnectorTransportServices["ingest"]>().mockResolvedValue(undefined),
     readAdmittedConnectorInboundEvents: vi.fn<ConnectorTransportServices["readAdmittedConnectorInboundEvents"]>(),
@@ -125,11 +127,56 @@ function http() {
 
 it("signals an eligible permission request without returning provider work or changing the claim body", async () => {
   const route = http();
-  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, history: "permission" });
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    history: "permission",
+    connectionState: "active",
+  });
   const result = await route.request("claim", { history: "required" });
   expect(result.headers.get("X-Channel-History-Access")).toBe("required");
   expect(result.headers.has("X-Channel-History")).toBe(false);
   expect(await result.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+});
+
+it("signals market evidence access or hands over the issued request in a header, never in the claim body", async () => {
+  const route = http();
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    marketEvidence: "permission",
+    connectionState: "active",
+  });
+  const asked = await route.request("claim", { marketEvidence: "required" });
+  expect(asked.headers.get("X-Channel-Market-Evidence-Access")).toBe("required");
+  expect(asked.headers.has("X-Channel-Market-Evidence")).toBe(false);
+  const work = { request: { requestId: "synthetic" }, seller: null } as never;
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    marketEvidence: work,
+    connectionState: "active",
+  });
+  const issued = await route.request("claim", { marketEvidence: "granted" });
+  expect(JSON.parse(issued.headers.get("X-Channel-Market-Evidence")!)).toEqual(work);
+  expect(await issued.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+});
+
+it("tells a heartbeat whether the server still holds the connection active", async () => {
+  const route = http();
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, connectionState: "active" });
+  expect((await route.request("claim")).headers.get("X-Channel-Connection-State")).toBe("active");
+  route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, connectionState: "inactive" });
+  const inactive = await route.request("claim");
+  expect(inactive.headers.get("X-Channel-Connection-State")).toBe("inactive");
+  expect(await inactive.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    providerWindow: undefined,
+    requiredLeaseMs: undefined,
+  });
+  expect((await route.request("claim")).headers.has("X-Channel-Connection-State")).toBe(false);
 });
 
 it("passes only a closed-grammar seller sign-in observation to the claim, and refuses anything else", async () => {
@@ -164,6 +211,24 @@ it("passes only a closed-grammar seller sign-in observation to the claim, and re
     expect(response.status, value).toBe(400);
   }
   expect(route.services.claim).toHaveBeenCalledTimes(4);
+});
+
+describe("connector staged run binding on the report route", () => {
+  it("routes only a closed { reservationId, stagedRun } body to the bind, leaving reports to the report grammar", () => {
+    expect(isConnectorStagedRunBinding({ reservationId: "reservation-1", stagedRun: {} })).toBe(true);
+    expect(isConnectorStagedRunBinding({ reservationId: "reservation-1", outcomes: [], runSettlement: null })).toBe(
+      false,
+    );
+    expect(isConnectorStagedRunBinding(null)).toBe(false);
+    expect(isConnectorStagedRunBinding([])).toBe(false);
+    // A body that claims to bind but carries anything else is refused, never read as a report.
+    for (const body of [
+      { reservationId: "reservation-1", stagedRun: {}, outcomes: [] },
+      { stagedRun: {} },
+      { reservationId: "", stagedRun: {} },
+    ])
+      expect(() => isConnectorStagedRunBinding(body)).toThrow();
+  });
 });
 
 describe("connector-policy-manual-ingest-parity", () => {
@@ -493,7 +558,7 @@ describe("connector-feed-audit-completeness", () => {
         },
       ],
     };
-    h.services.claim.mockResolvedValue({ reservation, pollWindowSeconds: 3600 });
+    h.services.claim.mockResolvedValue({ reservation, pollWindowSeconds: 3600, connectionState: "active" });
     const response = await h.request("claim");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ reservation, pollWindowSeconds: 3600 });
@@ -569,7 +634,12 @@ describe("connector-feed-audit-completeness", () => {
   });
   it("advertises the required lease without changing the empty claim envelope", async () => {
     const h = http();
-    h.services.claim.mockResolvedValue({ reservation: null, pollWindowSeconds: 60, requiredLeaseMs: 2_700_000 });
+    h.services.claim.mockResolvedValue({
+      reservation: null,
+      pollWindowSeconds: 60,
+      requiredLeaseMs: 2_700_000,
+      connectionState: "active",
+    });
     const response = await h.request("claim");
     expect(response.headers.get("X-Channel-Required-Lease-Ms")).toBe("2700000");
     const serverTime = response.headers.get("X-Channel-Server-Time")!;

@@ -127,6 +127,14 @@ cp -aL --no-preserve=ownership -- /etc/fonts/. "$target/root/etc/fonts/"
 mark resolve-dependencies
 timing resolve-dependencies
 while IFS= read -r -d '' binary; do
+  # Avoid a readelf process for each browser asset. Keep ELF, regular and
+  # thin archive candidates, and fall back to readelf on a short/failed read.
+  if LC_ALL=C IFS= read -r -d '' -n 4 magic < "$binary"; then
+    case "$magic" in
+      $'\x7fELF'|'!<ar'|'!<th') ;;
+      *) continue ;;
+    esac
+  fi
   if /usr/bin/readelf -h "$binary" >/dev/null 2>&1; then
     dependencies="$(/usr/bin/python3 /usr/bin/lddtree -l "$binary")"
     while IFS= read -r dependency; do

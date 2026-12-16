@@ -42,10 +42,10 @@ use serde::Deserialize;
 use crate::{
     api::{
         ApiError, ChannelCalls as _, ChannelConnection, ChannelConnectionPage, ChannelPublication, ChannelPublicationSummary,
-        ImportSummary, IngestReceipt, Inventory as _, ManualSyncCalls as _, ManualSyncPanel, MappingDecision,
+        ImportSummary, IngestReceipt, Inventory as _, ManualSyncCalls as _, ManualSyncPanel, MappingDecision, MarketCoverage,
         PublicationSettings, RunAt,
     },
-    app::{CHANNELS_MANAGE, Shared, read_failed, sign_in, url},
+    app::{CHANNELS_MANAGE, Shared, VIEW, read_failed, sign_in, url},
     auth::{ChannelsMember, Viewer},
     items::Raw,
     listing_new::first,
@@ -203,6 +203,7 @@ pub struct ConnectionScreen {
     pub error: Option<String>,
     /// The manual sync panel; `None` when its read failed.
     pub manual: Option<ManualSyncPanel>,
+    pub coverage: Option<Result<MarketCoverage, ApiError>>,
     pub said: ManualSaid,
 }
 
@@ -361,7 +362,17 @@ async fn render_connection_with(
     };
     let manage = viewer.actor.can(CHANNELS_MANAGE);
     let caller = config.platform.caller(headers, config.proto, None);
-    let (manual, locations) = tokio::join!(caller.manual_sync(id), async {
+    let coverage = async {
+        if viewer.actor.can(VIEW)
+            && connection.provider_key == "tcgplayer"
+            && matches!(connection.status.as_str(), "active" | "paused")
+        {
+            Some(caller.market_coverage(id).await)
+        } else {
+            None
+        }
+    };
+    let (manual, coverage, locations) = tokio::join!(caller.manual_sync(id), coverage, async {
         if !(manage && connection.status == "pending-setup") {
             return Some(Vec::new());
         }
@@ -380,7 +391,7 @@ async fn render_connection_with(
         }
     });
     let manual = manual.map_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")).ok();
-    let screen = ConnectionScreen { connection, manage, locations, error, manual, said };
+    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
             <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />

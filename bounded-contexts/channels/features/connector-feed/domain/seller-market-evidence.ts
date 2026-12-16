@@ -10,14 +10,18 @@ import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/eve
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertClosedRecord } from "../../connections/domain/validation";
 import { ConnectorPairingError } from "./contracts";
+import {
+  sellerMarketEvidenceClockToleranceMs,
+  sellerMarketEvidenceCoverageReconciles,
+} from "./seller-market-evidence-work";
+
+export { sellerMarketEvidenceClockToleranceMs };
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 // A seller's paired extension reads TCGplayer market prices for that seller only.
 // Chase Sets issues each request and admits a result only for the request it issued.
 export const sellerMarketEvidenceInboundKind = "seller-market-evidence/v1";
 export const sellerMarketEvidenceCurrency = "USD";
-/** Clock skew allowed between the seller's browser and the database. */
-export const sellerMarketEvidenceClockToleranceMs = 120_000;
 export const sellerMarketEvidenceRequestLifetimeMs = 15 * 60_000;
 /** An answered or expired request is kept this long after expiry, for lost-response retries and audit. */
 export const sellerMarketEvidenceRequestRetentionSeconds = 7 * 86_400;
@@ -42,6 +46,32 @@ export const sellerMarketEvidenceLimits = Object.freeze({
   /** numeric(12,2): ten whole digits. Contract prices stop at 9999999.99. */
   amountCents: 999_999_999_999,
 });
+/**
+ * The endpoint policy of every issued request: recent sales and the cheapest live asks from
+ * every seller. Price history is never requested, so the connector needs no history host.
+ */
+export const sellerMarketEvidencePosture: TcgplayerMarketObservationPosture = Object.freeze({
+  salesOffset: 0,
+  salesLimit: 100,
+  salesPageSize: 25,
+  salesPageBudget: 4,
+  salesConditions: [],
+  salesLanguages: [],
+  salesVariants: [],
+  salesListingType: "All",
+  listingsVerifiedOnly: false,
+  listingsPageSize: 50,
+  listingsPageBudget: 2,
+  listingsDeliveredCeiling: "10000.00",
+  historyRange: "annual",
+  timeoutMs: 15_000,
+});
+/** In-stock products per request, least recently requested first. */
+export const sellerMarketEvidenceProductsPerRequest = 3;
+/** SKU ids only scope a request (history is never read), so a few keep the claim header small. */
+export const sellerMarketEvidenceSkusPerProduct = 16;
+/** A connection is issued its next request no sooner than this after the last one. */
+export const sellerMarketEvidenceRequestIntervalMs = 15 * 60_000;
 
 export type SellerMarketEvidenceProduct = Readonly<{
   catalogItemId: string;
@@ -172,8 +202,33 @@ export function parseSellerMarketEvidenceBatch(
     }
   // A batch with nothing observed is not evidence of anything.
   if (capturedAt === null) invalid();
+  if (!(batch.products as readonly SecondaryProduct[]).every(sellerMarketEvidenceCoverageReconciles)) invalid();
   assertSellerMarketEvidenceBounds(batch);
   return { ...batch, capturedAt: new Date(capturedAt).toISOString() };
+}
+
+// Report a product check, not a price for every variant. Empty results and
+// bounded samples are valid checks; a broken page or a refused row is not.
+export function marketProductChecks(products: readonly SecondaryProduct[], admittedAt: Date) {
+  const checks: Record<string, string> = {};
+  for (const { productId, sales, listings } of products) {
+    if (
+      [sales, listings].some(
+        (endpoint) =>
+          endpoint.status !== "observed" ||
+          endpoint.responseObservedAt === null ||
+          endpoint.coverage === "unknown" ||
+          endpoint.coverage === "inconsistent" ||
+          endpoint.rejectedRows > 0,
+      )
+    )
+      continue;
+    // Both reads must still be fresh. Browser skew must not extend freshness.
+    checks[String(productId)] = new Date(
+      Math.min(admittedAt.getTime(), Date.parse(sales.responseObservedAt!), Date.parse(listings.responseObservedAt!)),
+    ).toISOString();
+  }
+  return checks;
 }
 
 export function sellerMarketEvidencePayload(

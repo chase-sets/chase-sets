@@ -378,6 +378,9 @@ const referenceRecords: readonly ReferenceRecordDef[] = [
     "set-kind": "promo-special",
     "printed-card-count": 9,
     "release-date": "2024-08-09",
+    // LorcanaJSON lists the D23 cards as promo grouping D23 and names it D23.
+    "lorcanajson-set-code": "D23",
+    "lorcanajson-set-name": "D23",
     "lorcast-set-code": "D23",
     "lorcast-set-name": "D23 Collection",
     "tcgplayer-set-name": "D23 Promos",
@@ -386,6 +389,13 @@ const referenceRecords: readonly ReferenceRecordDef[] = [
 
 /** The seeded Pokemon expansion records that provider promotion must reuse rather than duplicate. */
 export const pokemonExpansionReferenceRecordSeeds = referenceRecords.filter((def) => def.typeKey === "expansion");
+
+/** The seeded Disney Lorcana product line and sets that provider promotion must reuse rather than duplicate. */
+export const lorcanaReferenceRecordSeeds = referenceRecords.filter(
+  (def) =>
+    def.referenceRecordId === lorcanaProductLineId ||
+    (def.relationships ?? []).some((relationship) => relationship.referenceId === lorcanaProductLineId),
+);
 
 /**
  * Provider-provisioned records that duplicate a seeded record. While

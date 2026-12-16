@@ -68,11 +68,12 @@ async function expectHero(page: Page, cdp: CDPSession, main: Locator) {
   const foil = headline.locator(":scope > span").filter({ hasText: /^chasing$/ });
   await expectPaintedFont(cdp, headline, "display");
   await expectPaintedFont(cdp, foil, "display");
-  await expectPaintedFont(cdp, main.getByText(/^Search live supply, compare active markets/), "body");
+  await expectPaintedFont(cdp, main.getByText("Marketplace", { exact: true }), "body");
 
   for (const theme of themes) {
     await page.emulateMedia({ colorScheme: theme.mode, forcedColors: "none" });
-    const field = main.getByRole("searchbox", { name: "Marketplace search" });
+    const field = main.getByRole("combobox", { name: "Marketplace search" });
+    await expect(field).toHaveAttribute("aria-autocomplete", "list");
     await expect(field).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(field.locator("..")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const expectedGradient = await page.evaluate((value) => {
@@ -135,6 +136,11 @@ export const registerMarketplaceInkFoilTests = () =>
         await page.setViewportSize({ width, height });
         const response = await page.goto("/", { waitUntil: "domcontentloaded" });
         expect(response?.ok(), "Home responds successfully").toBe(true);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+        // Explicit System, unlike an absent preference, follows the emulated OS in both palettes.
+        await context.addCookies([{ name: "chase_sets_color_mode", value: "system", url: page.url(), httpOnly: true }]);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(page.locator("html")).not.toHaveAttribute("data-theme");
         const cdp = await context.newCDPSession(page);
         await cdp.send("DOM.enable");
         await cdp.send("CSS.enable");
@@ -155,7 +161,7 @@ export const registerMarketplaceInkFoilTests = () =>
         await expectHero(page, cdp, main);
 
         const query = marketplaceBrowserE2eSeedContract.browse.searchQuery;
-        const search = main.getByRole("searchbox", { name: "Marketplace search" });
+        const search = main.getByRole("combobox", { name: "Marketplace search" });
         await search.fill(query);
         await search.press("Enter");
         await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === query);

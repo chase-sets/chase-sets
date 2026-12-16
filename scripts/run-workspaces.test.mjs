@@ -718,11 +718,11 @@ describe("DB duration scheduling", () => {
   )("partitions the actual eligible census without overlap or empty-to-all fallback: %j", async (scope) => {
     const workspaces = listWorkspacePackages();
     const registry = readJson("scripts/workspace-test-duration-hints-v1.json");
-    const run = (group) =>
+    const run = (group, ...flags) =>
       captureDbRun({
         workspaces,
         registry,
-        argv: ["--concurrency=2", ...scope, ...(group ? [`--db-workspace-group=${group}`] : [])],
+        argv: ["--concurrency=2", ...scope, ...(group ? [`--db-workspace-group=${group}`] : []), ...flags],
       });
     const whole = await run();
     const api = await run("api");
@@ -734,6 +734,43 @@ describe("DB duration scheduling", () => {
     expect(api.summary.eligibleCount + other.summary.eligibleCount).toBe(whole.summary.eligibleCount);
     expect(api.result).toBeUndefined();
     expect(other.result).toBeUndefined();
+    const first = await run("other", "--shard=1/2");
+    const second = await run("other", "--shard=2/2");
+    expect(first.result).toBeUndefined();
+    expect(second.result).toBeUndefined();
+    expect([...calls(first), ...calls(second)].sort()).toEqual(calls(other));
+    const firstNames = new Set(first.summary.tasks.map((task) => task.workspace));
+    expect(second.summary.tasks.every((task) => !firstNames.has(task.workspace))).toBe(true);
+    if (!scope.length) {
+      expect(first.summary.eligibleCount).toBeGreaterThan(0);
+      expect(second.summary.eligibleCount).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps a new workspace's ordered DB scripts and failures together on one shard", async () => {
+    const future = workspace("@chase-sets/future-db", { "test:db:2": "two", "test:db:1": "one" }, "db");
+    const known = workspace("@chase-sets/known-db", { "test:db": "db" }, "db");
+    const results = [];
+    for (const shard of ["1/2", "2/2"]) {
+      results.push(
+        await captureDbRun({
+          workspaces: [known, future],
+          registry: durationRegistry([durationEntry(known.name, "test:db", 1)]),
+          argv: ["--db-workspace-group=other", `--shard=${shard}`, "--command-timeout-ms=900000"],
+          run: async (args, options) => {
+            expect(options.timeoutMs).toBe(900000);
+            if (args[3] === "test:db:2") throw new Error("second partition failed");
+          },
+        }),
+      );
+    }
+    const owner = results.find((result) => result.summary.tasks.some((task) => task.workspace === future.name));
+    expect(owner.invocations.map((args) => args[3])).toEqual(["test:db:1", "test:db:2"]);
+    expect(owner.result).toBeInstanceOf(Error);
+    expect(owner.summary.failedCount).toBe(1);
+    const sibling = results.find((result) => result !== owner);
+    expect(sibling.result).toBeUndefined();
+    expect(sibling.invocations.map((args) => args[1])).toEqual([known.name]);
   });
 
   it("intersects grouping after profile eligibility", async () => {
@@ -1797,6 +1834,8 @@ describe("closed duration scheduling contracts", () => {
       ["test", "--exclude-test-profile=db", "--shard=1/2", "--shard=2/2"],
       ["build", "--shard=1/2"],
       [DB_TEST_SCRIPT_SELECTOR, "--shard=1/2"],
+      [DB_TEST_SCRIPT_SELECTOR, "--db-workspace-group=api", "--shard=1/2"],
+      [DB_TEST_SCRIPT_SELECTOR, "--db-workspace-group=other", "--test-profile=db", "--shard=1/2"],
       ["test", "--shard=1/2"],
     ];
 

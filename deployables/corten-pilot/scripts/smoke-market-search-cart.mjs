@@ -91,7 +91,10 @@ const isModal = (page) => sheet(page).evaluate((d) => d.matches(":modal"));
   check(await isModal(page), "the preview opens as a modal dialog");
   check(new URL(page.url()).pathname === "/search", `and the search stays: ${page.url()}`);
   const summary = await sheet(page).locator("p").first().textContent();
-  check(/\d+ ready, \d+ need product options\./.test(summary ?? ""), `the preview says what it would add: ${summary}`);
+  check(
+    /^Ready to add: \d+\. Products needing options: \d+\.$/.test(summary?.trim() ?? ""),
+    `the preview says what it would add: ${summary}`,
+  );
   await sheet(page).getByRole("button", { name: "Close" }).click();
   check(!(await sheet(page).evaluate((d) => d.open)), "Close shuts it");
   await trigger(page).click();

@@ -114,6 +114,37 @@ describe("Catalog Merge Candidate projections", () => {
     expect(query.mock.calls[0]?.[0]).not.toContain("catalog_source_observations");
   });
 
+  it("releases a superseded candidate's membership and keeps its row stale with the successors named", async () => {
+    const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
+    const handlers = buildCatalogMergeCandidateProjectionHandlers({ query });
+    const reason = "Superseded after a repeat import re-keyed its Source Observations into cand_a, cand_b.";
+
+    await handlers["catalog.merge-candidate.superseded"]?.({
+      streamId: "catalog.merge-candidate-cand_whole_set",
+      data: {
+        candidateId: "cand_whole_set",
+        successorCandidateIds: ["cand_a", "cand_b"],
+        releasedObservationIds: ["obs_a", "obs_b"],
+        reason,
+        supersededAt: "2026-12-16T10:00:00.000Z",
+      },
+      streamVersion: 2,
+      timing: { recordedAt: "2026-12-16T10:00:01.000Z" },
+    } as never);
+
+    expect(query.mock.calls).toEqual([
+      [
+        expect.stringContaining("DELETE FROM catalog_merge_candidate_observations WHERE candidate_id = $1"),
+        ["cand_whole_set"],
+      ],
+      [
+        expect.stringContaining("SET status = 'stale'"),
+        ["cand_whole_set", reason, "2026-12-16T10:00:00.000Z", "2026-12-16T10:00:01.000Z", 2],
+      ],
+    ]);
+    expect(query.mock.calls.map(([sql]) => sql).join("\n")).not.toContain("catalog_source_observations");
+  });
+
   it("removes candidate membership without deleting the observation record", async () => {
     const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
     const handlers = buildCatalogMergeCandidateProjectionHandlers({ query });

@@ -49,13 +49,14 @@ const summary = z.object({
   setId: id,
   setName: z.string(),
   setUrlName: z.string(),
-  rarityName: z.string(),
+  // Sealed search results omit rarity and send a null number and card type.
+  rarityName: z.string().optional(),
   sealed: z.boolean(),
   productStatusId: id,
   customAttributes: z.object({
-    number: z.string().optional(),
+    number: z.string().nullish(),
     releaseDate: z.string().optional(),
-    cardType: z.array(z.string()).optional(),
+    cardType: z.array(z.string()).nullish(),
   }),
 });
 const search = z.object({

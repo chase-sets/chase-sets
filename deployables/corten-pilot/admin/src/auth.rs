@@ -9,7 +9,7 @@ use corten::{
 use platform::session;
 pub use platform::{
     nav::{self, NavItem},
-    session::ColorMode,
+    session::Presentation,
 };
 
 use crate::app::Shared;
@@ -66,10 +66,11 @@ async fn viewer(parts: &Parts, config: &Shared) -> Result<Viewer, Refused> {
         None => Refused::unavailable("admin-web's sign-in address does not parse"),
     };
     let Some(forward) = session::forwarded(&parts.headers) else { return Err(sign_in()) };
-    let color_mode = ColorMode::from_headers(&parts.headers);
-    match config.platform.caller(&forward, config.proto, None).read::<AdminSession>("/api/auth/admin/session", "auth").await {
+    let caller = config.platform.caller(&forward, config.proto, None);
+    match caller.read::<AdminSession>("/api/auth/admin/session", "auth").await {
         Ok(AdminSession { actor: Some(actor) }) => {
-            Ok(Viewer { user_id: actor.user_id, role_key: actor.role_key, permissions: actor.permissions, color_mode })
+            let presentation = caller.presentation(parts, &actor).await;
+            Ok(Viewer { user_id: actor.user_id, role_key: actor.role_key, permissions: actor.permissions, presentation })
         }
         Ok(AdminSession { actor: None }) => Err(sign_in()),
         Err(error) if error.status().is_some_and(|s| s.is_client_error()) => Err(sign_in()),
@@ -253,12 +254,19 @@ impl Rule for CatalogAccess {
     }
 }
 
-#[derive(Clone, Debug, Hash)]
+#[derive(Clone, Debug)]
 pub struct Viewer {
     pub user_id: String,
     pub role_key: String,
     pub permissions: Vec<String>,
-    pub color_mode: ColorMode,
+    pub presentation: Presentation,
+}
+
+// Keep Corten's shell key tied to the signed-in operator, not a display cache hit.
+impl Hash for Viewer {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (&self.user_id, &self.role_key, &self.permissions).hash(state);
+    }
 }
 
 impl Viewer {
@@ -303,7 +311,7 @@ mod tests {
             user_id: "u".into(),
             role_key: "r".into(),
             permissions: permissions.iter().map(|p| p.to_string()).collect(),
-            color_mode: ColorMode::System,
+            presentation: Presentation::default(),
         }
     }
 

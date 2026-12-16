@@ -295,7 +295,20 @@ CREATE INDEX IF NOT EXISTS discovery_item_detail_sell_list_lines_seller_idx
 
 CREATE UNIQUE INDEX IF NOT EXISTS discovery_item_detail_sell_list_lines_offer_unique_idx
   ON discovery_item_detail_sell_list_lines (seller_account_id, offer_id)
-  WHERE offer_id IS NOT NULL;`;
+  WHERE offer_id IS NOT NULL;
+
+-- One row per Marketplace photo fact the listing photo projection has decided. A reset never
+-- truncates it, so a rebuild or a replay finds the decision and notifies nobody again.
+CREATE TABLE IF NOT EXISTS discovery_listing_photo_notification_decisions (
+  event_id text PRIMARY KEY,
+  listing_id text NOT NULL,
+  source_global_position bigint NOT NULL CHECK (source_global_position >= 0),
+  notified boolean NOT NULL,
+  recorded_at timestamptz NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS discovery_listing_photo_notification_decisions_recorded_idx
+  ON discovery_listing_photo_notification_decisions (recorded_at);`;
 
 export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
   {
