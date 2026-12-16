@@ -95,6 +95,41 @@ describe("observed sealed shape", () => {
     for (const key of ["rarity", "rarityName", "cardNumber", "collectorNumber", "cardType"])
       expect(observation.normalized).not.toHaveProperty(key);
   });
+
+  it("keeps a supplied rarity, number and card type exactly", async () => {
+    // Synthetic values chosen so no default or guessed value can match them.
+    const supplied = {
+      rarityName: "Synthetic Promo Rarity",
+      number: "SYN-042",
+      cardType: ["Synthetic Type A", "Synthetic Type B"],
+    };
+    const attributes = { number: supplied.number, releaseDate: "2000-01-01", cardType: supplied.cardType };
+    const search = observedPage([
+      { ...observedSummary(1, true), rarityName: supplied.rarityName, customAttributes: attributes },
+    ]);
+    const { receipt, details } = await collect(search, (id) => ({
+      ...observedDetail(id, undefined),
+      rarityName: supplied.rarityName,
+      customAttributes: { ...detail().customAttributes, ...attributes },
+    }));
+    expect(receipt.verdict).toBe("complete");
+    const posts = reduceSealedProducts(details, selection(), observedAt);
+    expect(posts).toHaveLength(1);
+    const parsed = parseTcgplayerSealedProductObservationPost(posts![0]);
+    expect(parsed.ok).toBe(true);
+    const posted = posts![0]!.products[0]!;
+    expect(posted.rarityName).toBe(supplied.rarityName);
+    expect(posted.customAttributes.number).toBe(supplied.number);
+    expect(posted.customAttributes.cardType).toEqual(supplied.cardType);
+    const payload = buildTcgplayerAutomationSourceObservationPayload({
+      detail: posted,
+      externalReferenceRules: tcgplayerMtgSealedProductProviderProfile.externalReferenceExtractionRules.rules,
+      selectedOptionMapping: tcgplayerMtgSealedProductProviderProfile.selectedOptionMapping,
+    });
+    const stored = JSON.parse(JSON.stringify(payload));
+    expect(stored.catalogHashMaterial).toMatchObject(supplied);
+    expect(stored.mergeIdentity.collectorNumber).toBe(supplied.number);
+  });
 });
 
 describe("malformed sealed responses stay rejected", () => {
