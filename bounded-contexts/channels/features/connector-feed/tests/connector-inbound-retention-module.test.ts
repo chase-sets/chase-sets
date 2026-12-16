@@ -4,7 +4,11 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { WorkerHostRuntime } from "@chase-sets/platform-runtime/worker";
 import { collectRetentionSweepTargets, executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import { module as channelsModule } from "../../../index";
-import { connectorInboundRetentionExemptions, connectorInboundRetentionSweeps } from "../read-model/retention-policy";
+import {
+  connectorInboundRetentionExemptions,
+  connectorInboundRetentionSweeps,
+  sellerMarketEvidenceRetentionSweeps,
+} from "../read-model/retention-policy";
 import { fulfillmentObservationRetentionSweeps } from "../../order-fulfillment-observations/read-model/schema";
 import { ebayConnectionRetentionSweeps } from "../../ebay-connection/read-model/retention-policy";
 
@@ -12,6 +16,7 @@ describe("connector-inbound-retention-module", () => {
   it("mounts every registered kind sweep on the Channels module and nothing that exempts the payload", () => {
     expect(channelsModule.retentionSweeps).toEqual([
       ...connectorInboundRetentionSweeps,
+      ...sellerMarketEvidenceRetentionSweeps,
       ...fulfillmentObservationRetentionSweeps,
       ...ebayConnectionRetentionSweeps,
     ]);

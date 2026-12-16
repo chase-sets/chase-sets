@@ -112,7 +112,10 @@ describe("connector authority and producer boundary", () => {
     ])
       await expect(h.services.ingest(h.input, invalid, h.identify)).rejects.toMatchObject({ code: "invalid-request" });
     expect(h.calls).toEqual([]);
-    vi.mocked(h.db.query).mockResolvedValue({ rows: [] });
+    // The account's seller lock is open, but no scan holds this lease for the pairing.
+    vi.mocked(h.db.query).mockImplementation(async (sql) =>
+      sql.includes("FROM channel_tcgplayer_seller_binding_accounts") ? { rows: [{ closed: false }] } : { rows: [] },
+    );
     await expect(h.services.ingest(h.input, value, h.identify)).rejects.toMatchObject({ code: "conflict" });
     expect(h.db.query).toHaveBeenCalledWith(expect.stringContaining("pairing_id=$3 AND lease=$4"), [
       "connection_test",

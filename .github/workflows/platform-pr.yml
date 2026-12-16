@@ -2276,6 +2276,15 @@ jobs:
             --release "$CHASE_SETS_HELM_RELEASE" \
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
+      # A worker whose native Discovery host refused at boot stays ready on the
+      # TypeScript projections; only its status shows the fallback.
+      - name: Verify the native Discovery host
+        run: |
+          set -euo pipefail
+          node ./scripts/preview-native-discovery-host.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE"
+
       - name: Capture preview Kubernetes deploy diagnostics
         if: failure()
         run: |
