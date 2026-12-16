@@ -9,6 +9,7 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import { emitDurableJobWorkSignal } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogObservationRequestSource } from "../../operator-session/api/market-observations";
+import { afterOperatorSessionCommit } from "../../operator-session/api/operation";
 import { OperatorSessionRequestError } from "../../operator-session/api/request";
 import type { TcgplayerSetNameRequestAnswer } from "../../operator-session/api/set-name-observations";
 import type {
@@ -23,6 +24,7 @@ import {
   replaySealedRequestPart,
 } from "./source-observation-sealed-request-answer";
 import { deriveCatalogScopeSyncUnitState } from "../../scope-sync-state/domain/state";
+import { extensionRequestFailures, type ExtensionRequestFailure } from "../domain/extension-request-failures";
 import {
   bulkProgress,
   stableJsonStringify,
@@ -41,14 +43,12 @@ import {
 
 export const setNameRequestJobKind = "extension-set-names";
 export const sealedRequestJobKind = "extension-sealed-products";
-export const setNameRequestFailures = [
-  "extension-unavailable",
-  "provider-request-failed",
-  "provider-response-unqualified",
-  "extension-request-stale",
-  "provider-collection-incomplete",
-] as const;
-type Failure = (typeof setNameRequestFailures)[number];
+export const setNameRequestFailures = extensionRequestFailures;
+type Failure = ExtensionRequestFailure;
+// Which path closed a failed child. Logged with the code so operators can tell a
+// server-side recheck refusal from a failure the extension reported.
+type FailureOrigin = "recheck-refused" | "extension-reported" | "sealed-parts-abandoned" | "deadline-expired";
+type FailureDetail = Readonly<{ origin: FailureOrigin; endpointCode: string | null }>;
 const jobs = "catalog_source_observation_integration_durable_jobs";
 const events = "catalog_source_observation_integration_job_events";
 const signals = "catalog_source_observation_durable_job_events";
@@ -83,6 +83,34 @@ export function createSetNameRequestRuntime(deps: {
   const now = async (db: PgQueryable) =>
     (await db.query<{ now: Date }>("SELECT clock_timestamp() AS now")).rows[0]!.now;
 
+  // Failure lines queued by `transition`, written only once their transaction commits.
+  const failureLogs = new WeakMap<PgQueryable, (() => void)[]>();
+  function transaction<T>(pool: PgTransactionalPool, work: (db: PgQueryable) => Promise<T>) {
+    const logs: (() => void)[] = [];
+    return withPgTransaction(
+      pool,
+      (db) => {
+        failureLogs.set(db, logs);
+        return work(db);
+      },
+      {
+        afterCommit: async () => {
+          const flush = () => {
+            for (const log of logs) {
+              try {
+                log();
+              } catch {
+                // Best effort: a failed log line must not fail a committed close.
+              }
+            }
+          };
+          // On an operator-session lock pool this commit only released a savepoint.
+          if (!afterOperatorSessionCommit(pool, flush)) flush();
+        },
+      },
+    );
+  }
+
   const lockExecution = (db: PgQueryable, key: string) =>
     db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`catalog-set-names:${key}`]);
 
@@ -109,6 +137,7 @@ export function createSetNameRequestRuntime(deps: {
     status: "running" | "completed" | "failed",
     reason: Failure | typeof OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE | null,
     observed = 0,
+    failure: FailureDetail | null = null,
   ) {
     const outcome = status === "completed" ? "imported" : status === "failed" ? "failed" : null;
     const result = outcome
@@ -148,6 +177,7 @@ export function createSetNameRequestRuntime(deps: {
     );
     await emitDurableJobWorkSignal(db, signals, "durable-job-store", jobId, Number(event.rows[0]!.sequence));
     await updateLinkedScopes(db, job);
+    if (status === "failed" && failure) failureLogs.get(db)?.push(() => logFailure(job, reason, failure));
     return job;
   }
 
@@ -180,13 +210,14 @@ export function createSetNameRequestRuntime(deps: {
     db: PgQueryable,
     row: RequestRow,
     reason: Failure | typeof OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE,
+    origin: FailureOrigin | null,
   ) {
     if (await hasSealedRequestParts(db, row.request_id)) await discardSealedRequestPayloads(db, row.request_id);
     await db.query(
       `UPDATE catalog_set_name_requests SET closed_at = clock_timestamp() WHERE job_id = $1 AND generation = $2`,
       [row.job_id, row.generation],
     );
-    return transition(db, row.job_id, "failed", reason);
+    return transition(db, row.job_id, "failed", reason, 0, origin && { origin, endpointCode: null });
   }
 
   async function assertLiveGrant(db: PgQueryable, grantId: string) {
@@ -199,7 +230,7 @@ export function createSetNameRequestRuntime(deps: {
   }
 
   const current: CatalogObservationRequestSource = ({ grant, environment }) =>
-    withPgTransaction(deps.pool, async (db) => {
+    transaction(deps.pool, async (db) => {
       await assertLiveGrant(db, grant.grantId);
       const row = (
         await db.query<RequestRow>(
@@ -213,11 +244,11 @@ export function createSetNameRequestRuntime(deps: {
       const job = (await store(db).get(row.job_id))!;
       const sealed = job.jobKind === sealedRequestJobKind;
       if (sealed && (await hasSealedRequestParts(db, row.request_id))) {
-        await close(db, row, "extension-unavailable");
+        await close(db, row, "extension-unavailable", "sealed-parts-abandoned");
         return null;
       }
       if (!(await deps.recheck(db, job))) {
-        await close(db, row, "extension-request-stale");
+        await close(db, row, "extension-request-stale", "recheck-refused");
         return null;
       }
       const requestId = randomUUID();
@@ -244,7 +275,7 @@ export function createSetNameRequestRuntime(deps: {
     });
 
   const answer: TcgplayerSetNameRequestAnswer = (input) =>
-    withPgTransaction(input.backend ?? deps.pool, async (db) => {
+    transaction(input.backend ?? deps.pool, async (db) => {
       await assertLiveGrant(db, input.grant.grantId);
       const row = (
         await db.query<RequestRow>("SELECT * FROM catalog_set_name_requests WHERE request_id = $1 FOR UPDATE", [
@@ -265,7 +296,7 @@ export function createSetNameRequestRuntime(deps: {
       if (input.kind === "observations" && input.productLineId !== row.product_line_id)
         throw new OperatorSessionRequestError("observation-line-mismatch", 409);
       if (!(await deps.recheck(db, job))) {
-        await close(db, row, "extension-request-stale");
+        await close(db, row, "extension-request-stale", "recheck-refused");
         return null;
       }
       const receipt =
@@ -284,13 +315,14 @@ export function createSetNameRequestRuntime(deps: {
         input.kind === "observations" ? "completed" : "failed",
         input.kind === "observations" ? null : input.failure,
         receipt.observationCount,
+        input.kind === "observations" ? null : { origin: "extension-reported", endpointCode: null },
       );
       return receipt;
     });
 
   const answerSealed: TcgplayerSealedRequestAnswer = async (input) => {
     const { receipt, committedEvents } = await runWithEventCommitMetadata(async () => {
-      const receipt = await withPgTransaction(input.backend ?? deps.pool, (db) => settleSealed(db, input));
+      const receipt = await transaction(input.backend ?? deps.pool, (db) => settleSealed(db, input));
       return { receipt, committedEvents: getEventCommitMetadata().committedEvents };
     });
     recordCommittedEvents(committedEvents);
@@ -322,7 +354,7 @@ export function createSetNameRequestRuntime(deps: {
     if (!row.attempt_until || row.attempt_until <= (await now(db))) throw conflict();
     const mapping = await deps.recheck(db, job);
     if (!mapping || mapping === true) {
-      await close(db, row, "extension-request-stale");
+      await close(db, row, "extension-request-stale", "recheck-refused");
       return null;
     }
     if (answer.kind === "part") {
@@ -342,6 +374,7 @@ export function createSetNameRequestRuntime(deps: {
       receipt.kind === "complete" ? "completed" : "failed",
       receipt.kind === "failure" ? receipt.code : null,
       receipt.kind === "complete" ? receipt.productCount : 0,
+      receipt.kind === "failure" ? { origin: "extension-reported", endpointCode: receipt.endpointCode } : null,
     );
     return receipt;
   }
@@ -357,7 +390,7 @@ export function createSetNameRequestRuntime(deps: {
       context: EventStoreContext;
       productLineId: number;
     }) =>
-      withPgTransaction(deps.pool, async (db) => {
+      transaction(deps.pool, async (db) => {
         const key = createHash("sha256")
           .update(
             stableJsonStringify({
@@ -408,7 +441,7 @@ export function createSetNameRequestRuntime(deps: {
         return toSourceObservationIntegrationJob(job);
       }),
     advance: () =>
-      withPgTransaction(deps.pool, async (db) => {
+      transaction(deps.pool, async (db) => {
         const lock = await db.query<{ locked: boolean }>("SELECT pg_try_advisory_xact_lock(84518452) AS locked");
         if (!lock.rows[0]?.locked) return 0;
         const active = (
@@ -428,7 +461,7 @@ export function createSetNameRequestRuntime(deps: {
             )
           ).rows[0];
           if (!expired) return 0;
-          await close(db, expired, "extension-unavailable");
+          await close(db, expired, "extension-unavailable", "deadline-expired");
           return 1;
         }
         const next = (
@@ -447,10 +480,12 @@ export function createSetNameRequestRuntime(deps: {
         return 1;
       }),
     cancel: (jobId: string) =>
-      withPgTransaction(deps.pool, async (db) => {
+      transaction(deps.pool, async (db) => {
         const row = await currentRequestForJob(db, jobId);
         if (row && !row.closed_at)
-          return toSourceObservationIntegrationJob(await close(db, row, OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE));
+          return toSourceObservationIntegrationJob(
+            await close(db, row, OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE, null),
+          );
         const job = await store(db).get(jobId);
         if (job?.errorMessage === OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE)
           return toSourceObservationIntegrationJob(job);
@@ -460,7 +495,7 @@ export function createSetNameRequestRuntime(deps: {
         );
       }),
     retry: (jobId: string) =>
-      withPgTransaction(deps.pool, async (db) => {
+      transaction(deps.pool, async (db) => {
         const row = await currentRequestForJob(db, jobId);
         const jobStore = store(db);
         const job = await jobStore.get(jobId);
@@ -491,4 +526,25 @@ export function createSetNameRequestRuntime(deps: {
         return toSourceObservationIntegrationJob(requeued);
       }),
   };
+}
+
+// One structured line per failed extension child: identifiers and closed-set codes
+// only, never provider text, grant ids or seller data. Best effort: written after the
+// closing transaction commits, so a rolled-back close logs nothing.
+function logFailure(
+  job: SourceObservationIntegrationDurableJobRecord,
+  failureCode: string | null,
+  { origin, endpointCode }: FailureDetail,
+) {
+  console.warn(
+    JSON.stringify({
+      operation: "catalog.extension-child.failed",
+      jobId: job.jobId,
+      jobKind: job.jobKind,
+      unitKey: job.payload.scope.ingestionUnitKey ?? null,
+      failureCode,
+      reason: origin,
+      endpointCode,
+    }),
+  );
 }

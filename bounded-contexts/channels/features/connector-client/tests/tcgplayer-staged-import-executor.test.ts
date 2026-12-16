@@ -721,50 +721,64 @@ describe("bracketed staged import through the real coordinator", () => {
     }
   }
   it.each([
-    ["an unavailable prior read", (f: Reclaimable) => provider.state.readStatus.set(2, 503) && f],
+    ["an unavailable prior read", (f: Reclaimable) => provider.state.readStatus.set(2, 503) && f, true],
     [
       "a redirected prior read",
       (f: Reclaimable) =>
         f.settings.respond.set(2, () => {
           throw new TypeError("fetch failed: redirect");
         }),
+      true,
     ],
-    ["a changed basis", () => provider.state.beforeRead.set(2, (rows) => (rows[0]!["Total Quantity"] = "4"))],
+    ["a changed basis", () => provider.state.beforeRead.set(2, (rows) => (rows[0]!["Total Quantity"] = "4")), false],
     [
       "an already-satisfied batch",
       () => {
         provider.state.rows[0]!["Total Quantity"] = "1";
         provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";
       },
+      false,
     ],
-  ])("re-claims after a run-less result from %s and completes a fresh bracket", async (_label, arrange) => {
-    const f = await executorFixture(origin, provider);
-    arrange(f);
-    const claim = f.claims[0]!;
-    expect((await f.run()).outcome).toBe("ok");
-    expect(posts()).toEqual([]);
-    // The Staged row returns to the composed basis before the re-claim.
-    provider.state.rows[0]!["Total Quantity"] = "3";
-    provider.state.rows[0]!["TCG Marketplace Price"] = "1.15";
-    reclaim(f, claim);
-    const retried = await f.run();
-    expect(retried.outcome).toBe("ok");
-    expect(retried.refusal).toBeUndefined();
-    expect(posts()).toEqual(bracket.filter((line) => line.startsWith("POST")));
-    expect(f.decisions).toEqual([expect.objectContaining({ kind: "staged" })]);
-    const journal = await f.journal.read(f.input.connectionId);
-    expect(journal.members.map((member) => [member.attemptId, member.state])).toEqual([
-      ["attempt-1-retry", "acked"],
-      ["attempt-2-retry", "acked"],
-    ]);
-    // The fresh attempt reported its own settlement, never the predecessor's receipt.
-    const settled = f.reports.filter((report) => report.includes("runSettlement")).map((report) => JSON.parse(report));
-    expect(settled).toHaveLength(1);
-    expect(settled[0].outcomes.map((item: { attemptId: string }) => item.attemptId)).toEqual([
-      "attempt-1-retry",
-      "attempt-2-retry",
-    ]);
-  });
+  ] as const)(
+    "re-claims after a run-less result from %s and completes a fresh bracket",
+    async (_label, arrange, failed) => {
+      const f = await executorFixture(origin, provider);
+      arrange(f);
+      const claim = f.claims[0]!;
+      expect((await f.run()).outcome).toBe("ok");
+      expect(posts()).toEqual([]);
+      // The Staged row returns to the composed basis before the re-claim.
+      provider.state.rows[0]!["Total Quantity"] = "3";
+      provider.state.rows[0]!["TCG Marketplace Price"] = "1.15";
+      reclaim(f, claim);
+      if (failed) {
+        // The failed read cools the shared provider budget; the re-claim waits without sending.
+        const sent = f.providerRequests.length;
+        expect(await f.run()).toEqual({ outcome: "ok", waitingForWindow: true });
+        expect(f.providerRequests).toHaveLength(sent);
+        f.advance(30_000);
+      }
+      const retried = await f.run();
+      expect(retried.outcome).toBe("ok");
+      expect(retried.refusal).toBeUndefined();
+      expect(posts()).toEqual(bracket.filter((line) => line.startsWith("POST")));
+      expect(f.decisions).toEqual([expect.objectContaining({ kind: "staged" })]);
+      const journal = await f.journal.read(f.input.connectionId);
+      expect(journal.members.map((member) => [member.attemptId, member.state])).toEqual([
+        ["attempt-1-retry", "acked"],
+        ["attempt-2-retry", "acked"],
+      ]);
+      // The fresh attempt reported its own settlement, never the predecessor's receipt.
+      const settled = f.reports
+        .filter((report) => report.includes("runSettlement"))
+        .map((report) => JSON.parse(report));
+      expect(settled).toHaveLength(1);
+      expect(settled[0].outcomes.map((item: { attemptId: string }) => item.attemptId)).toEqual([
+        "attempt-1-retry",
+        "attempt-2-retry",
+      ]);
+    },
+  );
 
   it("refuses a release from a staged executor that composed no basis of its own", async () => {
     provider.state.rows[0]!["Total Quantity"] = "1";

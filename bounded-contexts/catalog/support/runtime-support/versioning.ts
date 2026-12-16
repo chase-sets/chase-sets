@@ -1,4 +1,4 @@
-import { assert } from "./common";
+import { assert, hasSameMembers } from "./common";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import type { CatalogItemId, OptionId, DimensionId, SelectedOptionEntry as TypedSelectedOptionEntry } from "../../ids";
 
@@ -62,20 +62,21 @@ export type ProductResolutionInput = Readonly<{
 
 export function resolveProduct(input: ProductResolutionInput): ProductDescriptor {
   assert(
-    hasExactDimensionSet(
+    hasSameMembers(
       input.blueprint.dimensionRules.map((rule) => rule.dimensionId),
       input.blueprint.canonicalDimensionOrder,
     ),
     "Product resolution requires a canonical order for every blueprint dimension.",
   );
 
-  const selection = normalizeSelectedOptions(input.selectedOptions);
-  const selectionByDimension = new Map<DimensionId, OptionId>(
-    selection.map((entry) => [entry.dimensionId, entry.optionId]),
-  );
+  const selectionByDimension = new Map<DimensionId, OptionId>();
+  for (const { dimensionId, optionId } of input.selectedOptions) {
+    assert(!selectionByDimension.has(dimensionId), "Selections may include at most one option per dimension.");
+    selectionByDimension.set(dimensionId, optionId);
+  }
 
   for (const dimensionRule of input.blueprint.dimensionRules) {
-    const isActive = isDimensionRuleActive(dimensionRule, selectionByDimension);
+    const isActive = everyClauseHolds(dimensionRule.appliesWhen ?? [], selectionByDimension);
     const selectedOptionId = selectionByDimension.get(dimensionRule.dimensionId);
 
     if (!isActive) {
@@ -97,7 +98,9 @@ export function resolveProduct(input: ProductResolutionInput): ProductDescriptor
   }
 
   assert(
-    selection.every((entry) => input.blueprint.dimensionRules.some((rule) => rule.dimensionId === entry.dimensionId)),
+    input.selectedOptions.every((entry) =>
+      input.blueprint.dimensionRules.some((rule) => rule.dimensionId === entry.dimensionId),
+    ),
     "Selections cannot include dimensions not defined by the blueprint.",
   );
 
@@ -110,32 +113,20 @@ export function resolveProduct(input: ProductResolutionInput): ProductDescriptor
     }
   }
 
-  const orderedSelection = input.blueprint.canonicalDimensionOrder
-    .map((dimensionId) => {
-      const optionId = selectionByDimension.get(dimensionId);
-
-      if (optionId === undefined) {
-        return null;
-      }
-
-      return {
-        dimensionId,
-        optionId,
-      };
-    })
-    .filter((entry): entry is TypedSelectedOptionEntry => entry !== null);
+  const keyParts: string[] = [];
+  const selectedOptions: ProductSelectionEntry[] = [];
+  for (const dimensionId of input.blueprint.canonicalDimensionOrder) {
+    const optionId = selectionByDimension.get(dimensionId);
+    // Omitted dimensions keep their slot in the key, but are not selections.
+    keyParts.push(`${dimensionId}:${optionId ?? "-"}`);
+    if (optionId !== undefined) {
+      selectedOptions.push({ dimensionId: String(dimensionId), optionId: String(optionId) });
+    }
+  }
 
   return {
-    productId: createProductKey(
-      `${input.catalogItemId}::${input.blueprint.canonicalDimensionOrder
-        .map((dimensionId) => {
-          const optionId = selectionByDimension.get(dimensionId);
-
-          return `${dimensionId}:${optionId ?? "-"}`;
-        })
-        .join("|")}`,
-    ),
-    selectedOptions: orderedSelection.map(toProductSelectionEntry),
+    productId: `${input.catalogItemId}::${keyParts.join("|")}` as ProductKey,
+    selectedOptions,
   };
 }
 
@@ -152,53 +143,6 @@ export function toProductSchema(blueprint: ProductDefiningBlueprint): ProductSch
       })),
     })),
   };
-}
-
-export function normalizeSelectedOptions(selection: readonly TypedSelectedOptionEntry[]): TypedSelectedOptionEntry[] {
-  const seenDimensionIds = new Set<string>();
-
-  for (const entry of selection) {
-    assert(!seenDimensionIds.has(entry.dimensionId), "Selections may include at most one option per dimension.");
-    seenDimensionIds.add(entry.dimensionId);
-  }
-
-  return [...selection];
-}
-
-export function toProductSelectionEntry(selectionEntry: TypedSelectedOptionEntry): ProductSelectionEntry {
-  return {
-    dimensionId: String(selectionEntry.dimensionId),
-    optionId: String(selectionEntry.optionId),
-  };
-}
-
-export function createProductKey(value: string): ProductKey {
-  return value as ProductKey;
-}
-
-function hasExactDimensionSet(left: readonly DimensionId[], right: readonly DimensionId[]): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  const remaining = new Set<string>(left);
-
-  for (const value of right) {
-    if (!remaining.has(value)) {
-      return false;
-    }
-
-    remaining.delete(value);
-  }
-
-  return remaining.size === 0;
-}
-
-function isDimensionRuleActive(
-  rule: ProductDimensionRule,
-  selectionByDimension: ReadonlyMap<DimensionId, OptionId>,
-): boolean {
-  return everyClauseHolds(rule.appliesWhen ?? [], selectionByDimension);
 }
 
 function everyClauseHolds(

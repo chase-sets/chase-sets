@@ -930,7 +930,7 @@ describe("product pre-registration preflight", () => {
     "fail-closed":
       "Any other failure, an `unknown` status or rule, malformed or incomplete output, or a missing or duplicate rule ID returns the brief to drafting.",
     authority:
-      "This prospective proof grants neither dispatch authority nor a semantic pass: the fresh pressure test and a current trusted-default-branch readiness receipt (Enforcement below) still decide dispatch.",
+      "This prospective check evaluates structure, not meaning. Direct delivery requires independent review, not an issue-readiness receipt.",
   };
   // A sentence that names one of the checks next to skip/omit/exempt/optional or
   // lint-only vocabulary exempts a path; the guard fails closed on it anywhere.
@@ -1269,12 +1269,8 @@ describe("product pre-registration preflight", () => {
     for (const source of readSkills()) {
       expect(preflightViolations(source)).toEqual([]);
       const prose = normalize(source);
-      // Shared standard, controller-owned release, and trusted dispatch authority stay.
       expect(prose).toContain(
         "A `chase-sets/chase-sets-controller` issue uses the same brief standard and pressure test. Its milestone and release follow that repository's controller-orchestrator skill.",
-      );
-      expect(prose).toContain(
-        "The milestone orchestrator runs the trusted-default-branch `.github/workflows/issue-readiness.yml` only for the issue being considered",
       );
       expect(preflightViolations(mutate(source, "not this eleven-rule check.", "and this eleven-rule check."))).toEqual(
         ["controller-route"],

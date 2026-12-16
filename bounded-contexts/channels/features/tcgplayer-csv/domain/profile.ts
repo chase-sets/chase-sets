@@ -1,3 +1,4 @@
+import { tcgplayerLiveExportHeader } from "@chase-sets/tcgplayer-market-observations/live-export";
 import type { ChannelCompositionProfile } from "../../listing-composition/domain/contracts";
 import type { ChannelProviderDescriptor } from "../../publication-port/domain/contracts";
 import type { ChannelExportSchemaDescriptor } from "./contracts";
@@ -10,24 +11,7 @@ const providerEvidence = Object.freeze({
   capturedAt: "2026-09-05T22:16:27Z",
 });
 
-export const tcgplayerLiveExportHeader = [
-  "TCGplayer Id",
-  "Product Line",
-  "Set Name",
-  "Product Name",
-  "Title",
-  "Number",
-  "Rarity",
-  "Condition",
-  "TCG Market Price",
-  "TCG Direct Low",
-  "TCG Low Price With Shipping",
-  "TCG Low Price",
-  "Total Quantity",
-  "Add to Quantity",
-  "TCG Marketplace Price",
-  "Photo URL",
-] as const;
+export { tcgplayerLiveExportHeader };
 
 export const tcgplayerExportSchemaDescriptors: readonly ChannelExportSchemaDescriptor[] = Object.freeze([
   {

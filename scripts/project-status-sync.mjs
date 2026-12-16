@@ -18,7 +18,7 @@ export const TERMINAL_STATUSES = Object.freeze(["Landed", "Canceled"]);
 export const NON_EXECUTABLE_MILESTONES = Object.freeze(["Deferred / Incubation", "Operations"]);
 export const REQUIRED_STATUS_OPTIONS = Object.freeze([...DERIVED_STATUSES, ...TERMINAL_STATUSES]);
 // The board also carries controller-repository issues. Outcome order ranks only
-// this repository's committed outcomes; next-work.mjs scopes the same one.
+// this repository's committed outcomes.
 export const PRODUCT_REPOSITORY = "chase-sets/chase-sets";
 
 export class ProjectStatusSyncConfigurationError extends Error {
@@ -198,10 +198,9 @@ function issueReference({ number, repository }) {
   return repository === PRODUCT_REPOSITORY ? `#${number}` : `${repository}#${number}`;
 }
 
-// Project order projects the same cross-track outcome order next-work ranks
-// by. It is never a second editable priority authority. Milestone numbers are
-// per repository, and controller outcomes are committed independently, so
-// foreign rows are excluded before ranking and their stale ranks are cleared.
+// Project order reflects cross-track outcome order, not a second editable
+// priority. Milestone numbers are per repository, so exclude foreign rows
+// before ranking and clear their stale ranks.
 export function planOutcomeOrderUpdates(items) {
   const isProduct = (issue) => issueRepository(issue) === PRODUCT_REPOSITORY;
   const milestones = new Map();
