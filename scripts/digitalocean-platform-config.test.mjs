@@ -4656,7 +4656,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(readFileSync(resolve("scripts/production-release-marker.mjs"), "utf8")).toMatch(
       /"docker",\s*\["buildx",\s*"imagetools",\s*"create",\s*"--tag",\s*image,/,
     );
-    expect(platformStagingResetWorkflow).toContain("Staging reset rebuilds and pushes the platform image");
+    const resetJob = workflowJob(platformStagingResetWorkflow, "reset-staging");
+    expect(resetJob).not.toContain("docker/setup-buildx-action");
+    expect(workflowStep(resetJob, "Queue DOKS redeploy after database recreation")).toContain(
+      "gh workflow run platform-production.yml",
+    );
     expect(deployLaneStep).toContain('{ workflow: "platform-production.yml" }');
     expect(deployLaneStep).toContain('{ workflow: "platform-staging-reset.yml" }');
     expect(deployLaneStep).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');
