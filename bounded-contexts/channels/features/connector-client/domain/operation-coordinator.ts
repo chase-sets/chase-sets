@@ -88,6 +88,7 @@ type Ports = Readonly<{
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
   platformOrigin: string;
+  storeStandIn?: string;
   request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
@@ -133,10 +134,13 @@ function runlessStagedHold(result: ExecutorResult): StagedHold {
 
 export function createConnectorOperationCoordinator(transport: Ports) {
   // Handing the ordinary request port to a reader must never bypass a slot.
+  let wiringError: Error | undefined;
   const ports: Ports = {
     ...transport,
     request: async (req) => {
-      if (new URL(req.url).origin !== transport.platformOrigin) throw new OperationProtocolError("stale-fence");
+      if (new URL(req.url).origin !== transport.platformOrigin)
+        wiringError ??= new Error("unbudgeted-provider-request");
+      if (wiringError) throw wiringError;
       return transport.request(req);
     },
   };
@@ -243,6 +247,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       : ports.clock.now();
   const budget = createProviderBudget({
     indexedDB: ports.indexedDB,
+    storeStandIn: ports.storeStandIn,
     now: () => ports.clock.now(),
     serverNow,
     wait,
@@ -1111,6 +1116,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         dispatched = unit(state, reservation).members.filter((member) =>
           members.some((original) => original.operationId === member.operationId),
         );
+        if (wiringError) throw wiringError;
         assertTotalResult(result, dispatched);
         // A staged import may bind no run only when nothing was written: a hold after qualified reads
         // alone, or a release when the coordinator's own basis composed nothing. The send handle proves it.
@@ -1478,5 +1484,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       };
     }
   }
-  return { coordinate };
+  return {
+    async coordinate(input: CoordinatorInput) {
+      // Network readers may deliberately absorb transport failures. A wiring
+      // bug must instead fail this coordinator and never report a false result.
+      if (wiringError) throw wiringError;
+      const result = await coordinate(input);
+      if (wiringError) throw wiringError;
+      return result;
+    },
+  };
 }

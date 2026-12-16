@@ -43,6 +43,7 @@ export function composeConnectorBackground({
     ...database,
     executors,
     platformOrigin,
+    storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
     request,
     clock,
     historyAccess: orders.access,

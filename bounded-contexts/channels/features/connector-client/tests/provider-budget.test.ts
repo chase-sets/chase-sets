@@ -389,7 +389,29 @@ describe("one TCGplayer budget per browser connection", () => {
     f.advance(3_590_000);
     expect(await ready()).toBe(true);
   });
-  it("preserves a 50-minute Retry-After across a 17-minute clock rollback, capped one hour from now", async () => {
+  it("honours absolute deadlines written by the previous extension", async () => {
+    const f = fixture();
+    const due = f.now() + 30_000;
+    await changeProviderBudget(f.indexedDB, "a", () => ({
+      next: { next: 0, served: {}, retry: { product: { failures: 1, due } }, limited: { marketSearch: due } },
+      result: undefined,
+    }));
+    expect(await f.restart().ready("a", ["product"])).toBe(false);
+    expect(await f.restart().ready("a", ["listings"])).toBe(false);
+    f.advance(30_000);
+    expect(await f.restart().ready("a", ["product", "listings"])).toBe(true);
+  });
+  it("restarts a short endpoint backoff for at most its original duration after a large clock rollback", async () => {
+    const f = fixture();
+    await f.restart().run("a", "orders", "session", signal, async () => new Response(null, { status: 503 }));
+    f.advance(-3_600_000);
+    expect(await f.restart().ready("a", ["session"])).toBe(false);
+    f.advance(29_999);
+    expect(await f.restart().ready("a", ["session"])).toBe(false);
+    f.advance(1);
+    expect(await f.restart().ready("a", ["session"])).toBe(true);
+  });
+  it("preserves a 50-minute Retry-After across re-pair and a 17-minute clock rollback", async () => {
     const f = fixture();
     await f
       .restart()
@@ -400,13 +422,15 @@ describe("one TCGplayer budget per browser connection", () => {
         signal,
         async () => new Response(null, { status: 429, headers: { "Retry-After": "3000" } }),
       );
+    await f.restart().activate("replacement");
+    expect(await f.restart().ready("replacement", ["listings"])).toBe(false);
     f.advance(-17 * 60_000);
-    expect(await f.restart().ready("a", ["product"])).toBe(false);
-    expect(await f.restart().ready("a", ["listings"])).toBe(false);
-    f.advance(3_599_999);
-    expect(await f.restart().ready("a", ["listings"])).toBe(false);
+    expect(await f.restart().ready("replacement", ["product"])).toBe(false);
+    expect(await f.restart().ready("replacement", ["listings"])).toBe(false);
+    f.advance(2_999_999);
+    expect(await f.restart().ready("replacement", ["listings"])).toBe(false);
     f.advance(1);
-    expect(await f.restart().ready("a", ["product", "listings"])).toBe(true);
+    expect(await f.restart().ready("replacement", ["product", "listings"])).toBe(true);
   });
   it.each([
     [429, null, false],
