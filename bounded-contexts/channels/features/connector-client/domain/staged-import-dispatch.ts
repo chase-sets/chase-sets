@@ -262,6 +262,11 @@ export async function prepareStagedImportDispatch(
     providerOrigin?: string;
     accessToken: string;
     request(request: Request): Promise<Response>;
+    provider(
+      signal: AbortSignal,
+      prepare: () => Promise<void>,
+      send: (request: (req: Request) => Promise<Response>) => Promise<Response>,
+    ): Promise<Response>;
     monotonic(): number;
     wait(ms: number, signal: AbortSignal): Promise<void>;
     current(): OperationJournal;
@@ -463,52 +468,59 @@ export async function prepareStagedImportDispatch(
         const wait = Math.max(0, eligible - clock());
         if (wait) await ports.wait(wait, signal);
         if (clock() < eligible) throw new StagedImportDispatchError("staged-import-fit-refused");
-        policy = await freshPolicy();
-        fresh();
-        fit(0, true);
-        if (signal.aborted || !(await ports.fence()))
-          throw new StagedImportDispatchError("staged-import-authority-refused");
-        timing = { ...timing, state: "intent", lastStart: clock(), lastCompletion: null, requestIndex: sent };
-        await ports.save(timing);
-        if (signal.aborted || !(await ports.fence()))
-          throw new StagedImportDispatchError("staged-import-authority-refused");
-        fresh();
-        fit(0, true);
-        const actualStart = clock();
-        startedAt = actualStart;
-        sent += 1;
-        if (write) writes += 1;
-        const timeout = AbortSignal.timeout(hop.maximumDurationMs);
-        const combined = AbortSignal.any([signal, request.signal, timeout]);
-        const response = await Promise.race([
-          (async () => {
-            let response: Response;
-            try {
-              response = await ports.request(new Request(request, { signal: combined }));
-            } catch (error) {
-              // A refused redirect or network failure on a read before any write settled: nothing was written.
-              if (!write && !writes && !combined.aborted) throw new StagedImportReadSettledError();
-              throw error;
-            }
-            const body = await boundedResponseBody(response, stagedImportResponseMaxBytes[hop.kind]);
-            const overflowed = () =>
-              new ReadableStream<Uint8Array>({
-                start: (controller) => controller.error(new StagedImportResponseOverflowError()),
+        let actualStart!: number;
+        let combined!: AbortSignal;
+        const admitted = AbortSignal.any([signal, request.signal]);
+        const prepare = async () => {
+          policy = await freshPolicy();
+          fresh();
+          fit(0, true);
+          if (admitted.aborted || !(await ports.fence()))
+            throw new StagedImportDispatchError("staged-import-authority-refused");
+          timing = { ...timing, state: "intent", lastStart: clock(), lastCompletion: null, requestIndex: sent };
+          await ports.save(timing);
+          if (admitted.aborted || !(await ports.fence()))
+            throw new StagedImportDispatchError("staged-import-authority-refused");
+          fresh();
+          fit(0, true);
+          actualStart = clock();
+          startedAt = actualStart;
+          sent += 1;
+          if (write) writes += 1;
+          const timeout = AbortSignal.timeout(hop.maximumDurationMs);
+          combined = AbortSignal.any([admitted, timeout]);
+        };
+        const response = await ports.provider(admitted, prepare, (send) =>
+          Promise.race([
+            (async () => {
+              let response: Response;
+              try {
+                response = await send(new Request(request, { signal: combined }));
+              } catch (error) {
+                // A refused redirect or network failure on a read before any write settled: nothing was written.
+                if (!write && !writes && !combined.aborted) throw new StagedImportReadSettledError();
+                throw error;
+              }
+              const body = await boundedResponseBody(response, stagedImportResponseMaxBytes[hop.kind]);
+              const overflowed = () =>
+                new ReadableStream<Uint8Array>({
+                  start: (controller) => controller.error(new StagedImportResponseOverflowError()),
+                });
+              return new Response(body === null ? overflowed() : body.byteLength ? body : null, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: response.headers,
               });
-            return new Response(body === null ? overflowed() : body.byteLength ? body : null, {
-              status: response.status,
-              statusText: response.statusText,
-              headers: response.headers,
-            });
-          })(),
-          new Promise<never>((_resolve, reject) =>
-            combined.addEventListener(
-              "abort",
-              () => reject(new StagedImportDispatchError("staged-import-outcome-unknown")),
-              { once: true },
+            })(),
+            new Promise<never>((_resolve, reject) =>
+              combined.addEventListener(
+                "abort",
+                () => reject(new StagedImportDispatchError("staged-import-outcome-unknown")),
+                { once: true },
+              ),
             ),
-          ),
-        ]);
+          ]),
+        );
         const completion = clock();
         if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
           throw new StagedImportDispatchError("staged-import-outcome-unknown");

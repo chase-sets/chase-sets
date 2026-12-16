@@ -1,5 +1,6 @@
 import { t } from "../../ui/localization/translator";
 import { Hono, type Context } from "hono";
+import { RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
 import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";
 import type { IntegrationJobServices, SourceObservationIntegrationJobAction } from "../runtime";
 import { isSourceObservationIntegrationJobLifecycleCommandError } from "../runtime";
@@ -214,6 +215,18 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
       });
       return c.json(run, 202);
     } catch (error) {
+      if (error instanceof RowLeaseWaitTimeoutError) {
+        c.header("Retry-After", "1");
+        return c.json(
+          {
+            error: {
+              code: "sync_run_busy",
+              message: t("catalog.features.sourceObservations.api.route.sync.run.busy"),
+            },
+          },
+          503,
+        );
+      }
       if (!isCatalogSyncScopeValidationError(error)) {
         throw error;
       }

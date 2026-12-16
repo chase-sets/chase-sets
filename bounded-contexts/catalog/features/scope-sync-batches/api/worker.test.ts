@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { RowLeaseContendedError, RowLeaseLostError } from "@chase-sets/event-core-postgres/row-lease";
+import {
+  RowLeaseContendedError,
+  RowLeaseLostError,
+  RowLeaseWaitTimeoutError,
+} from "@chase-sets/event-core-postgres/row-lease";
 import type { CatalogSyncRun } from "../../source-observations/api/runtime";
 import failureDiagnostics from "../../source-observations/read-model/sync-run-status-native/tests/fixtures/failure-diagnostic.json";
 import { scopeSyncBatchStatusFromUnits } from "../domain/batch";
@@ -90,26 +94,44 @@ function run(status: CatalogSyncRun["status"]): CatalogSyncRun {
 }
 
 describe("Scope Sync Batch worker", () => {
-  it.each([new RowLeaseLostError("fanout"), new RowLeaseContendedError("fanout")])(
-    "leaves a transient fanout refusal eligible for reclaim: %s",
-    async (error) => {
-      const current = claim({ state: "running", attemptCount: 1 });
-      const repository = {
-        claimNext: vi.fn().mockResolvedValue(current),
-        recordTerminal: vi.fn(),
-        recordRunning: vi.fn(),
-      };
-      const enqueueCatalogSyncRun = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(run("running"));
-      const worker = createScopeSyncBatchWorker({ repository, enqueueCatalogSyncRun, getCatalogSyncRun: vi.fn() });
-      const turn = { claimOwnerId: "worker-1", claimTtlMs: 30_000 };
-      await expect(worker.processNext(turn)).rejects.toBe(error);
-      expect(repository.recordTerminal).not.toHaveBeenCalled();
-      expect(repository.recordRunning).not.toHaveBeenCalled();
-      await expect(worker.processNext(turn)).resolves.toBe(1);
-      expect(enqueueCatalogSyncRun.mock.calls[1]).toEqual(enqueueCatalogSyncRun.mock.calls[0]);
-      expect(repository.recordRunning).toHaveBeenCalledOnce();
-    },
-  );
+  it.each([
+    new RowLeaseLostError("fanout"),
+    new RowLeaseContendedError("fanout"),
+    new RowLeaseWaitTimeoutError("fanout"),
+  ])("leaves a transient fanout refusal eligible for reclaim: %s", async (error) => {
+    const current = claim({ state: "running", attemptCount: 1 });
+    const repository = {
+      claimNext: vi.fn().mockResolvedValue(current),
+      recordTerminal: vi.fn(),
+      recordRunning: vi.fn(),
+    };
+    const enqueueCatalogSyncRun = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(run("running"));
+    const worker = createScopeSyncBatchWorker({ repository, enqueueCatalogSyncRun, getCatalogSyncRun: vi.fn() });
+    const turn = { claimOwnerId: "worker-1", claimTtlMs: 30_000 };
+    await expect(worker.processNext(turn)).resolves.toBe(1);
+    expect(repository.recordTerminal).not.toHaveBeenCalled();
+    expect(repository.recordRunning).not.toHaveBeenCalled();
+    await expect(worker.processNext(turn)).resolves.toBe(1);
+    expect(enqueueCatalogSyncRun.mock.calls[1]).toEqual(enqueueCatalogSyncRun.mock.calls[0]);
+    expect(repository.recordRunning).toHaveBeenCalledOnce();
+  });
+
+  it("warns once without logging claim or error details when an active fanout loses ownership", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const worker = createScopeSyncBatchWorker({
+        repository: { claimNext: vi.fn().mockResolvedValue(claim()), recordTerminal: vi.fn(), recordRunning: vi.fn() },
+        enqueueCatalogSyncRun: vi.fn().mockRejectedValue(new RowLeaseLostError("internal_lease_table")),
+        getCatalogSyncRun: vi.fn(),
+      });
+      await worker.processNext({ claimOwnerId: "worker-1", claimTtlMs: 30_000 });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        "[catalog] Scope Sync fanout lost its lease; leaving the claim for recovery.",
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it("enqueues one Scope Sync Run in one bounded turn", async () => {
     const recordRunning = vi.fn();

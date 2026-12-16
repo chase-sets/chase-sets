@@ -428,6 +428,44 @@ it.skipIf(!config?.host)(
               ownerId: owner,
             });
             expect(await generationOf()).toEqual(after);
+            // An operator's rebuild runs on the host too: its first step resets even
+            // this current group, and the recovery replays it into a new generation.
+            // The group is replay-only, so like the incumbent's rebuild it keeps the
+            // rows and replays into them: each item's assignments append once more
+            // (issue 12595); readers treat the list as a set.
+            const progress = { started: false };
+            expect(await recoverNatively(AbortSignal.timeout(60_000), "rebuild", progress)).toBe(true);
+            expect(progress.started).toBe(true);
+            expect(await data(native)).toEqual({
+              ...recovered,
+              items: recovered.items.map((row) => ({
+                ...row,
+                category_ids: [...(row.category_ids as string[]), ...(row.category_ids as string[])],
+              })),
+            });
+            await untouched(native);
+            expect(await checkpoint(native)).toMatchObject({ pos: stable!.pos, marker: stable!.pos, owner });
+            const rebuilt = await generationOf();
+            expect(rebuilt.state).toBe("active");
+            expect(BigInt(rebuilt.active_generation)).toBe(BigInt(after.active_generation) + 1n);
+            // A repeated rebuild request (a reclaimed operation) on a group already
+            // rebuilding continues that rebuild instead of resetting it again.
+            expect(
+              await dispatch.exclusive(() => dispatch.recoverStep(AbortSignal.timeout(30_000), "rebuild")),
+            ).toMatchObject({ kind: "recovery", step: "reset" });
+            const restarted = await generationOf();
+            expect(restarted).toMatchObject({ state: "rebuilding" });
+            const again = await dispatch.exclusive(() => dispatch.recoverStep(AbortSignal.timeout(30_000), "rebuild"));
+            expect(again).toMatchObject({ kind: "recovery" });
+            expect(["replayed", "completed"]).toContain((again as { step: string }).step);
+            expect(await recoverNatively(AbortSignal.timeout(60_000))).toBe(true);
+            expect(BigInt((await generationOf()).active_generation)).toBe(BigInt(after.active_generation) + 2n);
+            // A crash recovery replays into emptied tables, restoring the rows the
+            // incumbent holds for the comparisons below.
+            await crash();
+            expect(await recoverNatively(AbortSignal.timeout(60_000))).toBe(true);
+            expect(await data(native)).toEqual(recovered);
+            expect(BigInt((await generationOf()).active_generation)).toBe(BigInt(after.active_generation) + 3n);
             expect(hostCalls).toBe(hostRuns + 1);
             clock += IDLE_HOST_PASS_INTERVAL_MS;
             expect(await dispatch.pass()).toMatchObject({ kind: "applied", processed: 0 });

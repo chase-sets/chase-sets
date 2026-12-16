@@ -31,7 +31,7 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
   const prepared = await f.executor.prepare(unit);
   if (!prepared.ready) throw new Error("synthetic-prepare-refused");
   const saves: StagedImportTiming[] = [];
-  const hooks: { wait?(): void; provider?(): void; failPolicy?: boolean } = {};
+  const hooks: { wait?(): void; provider?(): void; slot?(): Promise<void>; failPolicy?: boolean } = {};
   let fence = true;
   const factory = edits.length
     ? mutatedStagedImport({ dispatch: edits }).prepareStagedImportDispatch
@@ -45,6 +45,14 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
     providerOrigin,
     accessToken: "SYNTHETIC",
     monotonic: f.ports.clock.monotonic,
+    provider: async (_signal, prepare, send) => {
+      await hooks.slot?.();
+      await prepare();
+      return send((req) => {
+        hooks.provider?.();
+        return f.request(req);
+      });
+    },
     wait: async (ms) => {
       hooks.wait?.();
       await f.ports.wait(ms);
@@ -59,7 +67,6 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
     },
     request: async (request) => {
       if (request.url.includes("dispatch-policy") && hooks.failPolicy) return new Response(null, { status: 500 });
-      if (new URL(request.url).origin === "http://127.0.0.1:9") hooks.provider?.();
       return f.request(request);
     },
   });
@@ -102,6 +109,25 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
     await expect(h.bind()).rejects.toThrow("staged-import-authority-refused");
     await h.send(1);
     expect(h.f.starts).toEqual([60000, 120000]);
+  });
+
+  it("does not record an intent or consume a hop timeout while the shared slot is pending or refused", async () => {
+    const h = await handle(["mutation"]);
+    await h.bind();
+    h.hooks.slot = async () => {
+      await h.f.ports.wait(10_000);
+      expect(h.saves.map((row) => row.state)).toEqual(["admitted"]);
+      throw new Error("provider-cooling-down");
+    };
+    await expect(h.send(0)).rejects.toThrow("provider-cooling-down");
+    expect(h.saves.map((row) => row.state)).toEqual(["admitted"]);
+    expect(h.f.starts).toHaveLength(0);
+    const delayed = await handle(["mutation"]);
+    await delayed.bind();
+    delayed.hooks.slot = () => delayed.f.ports.wait(10_000);
+    await delayed.send(0);
+    expect(delayed.f.starts).toEqual([70_000]);
+    expect(delayed.saves.at(-1)?.state).toBe("completed");
   });
 
   it("refuses a dispatch whose provider origin is the platform origin", async () => {

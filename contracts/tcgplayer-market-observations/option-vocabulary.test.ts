@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  catalogCardVariantPrintingKeys,
   tcgplayerAnyPrintingSynonyms,
   tcgplayerConditionSynonyms,
   tcgplayerLanguageSynonyms,
@@ -25,6 +26,25 @@ describe("TCGplayer option vocabulary", () => {
       expect(tcgplayerOptionKeysFor(value, [...tcgplayerConditionSynonyms, ...tcgplayerAnyPrintingSynonyms])).toEqual(
         [],
       );
+    }
+  });
+
+  it("reads a Catalog card variant as printing evidence only when the label is known", () => {
+    expect(catalogCardVariantPrintingKeys("Standard Set Foil")).toEqual(["holofoil"]);
+    expect(catalogCardVariantPrintingKeys(" standard set ")).toEqual(["normal"]);
+    expect(catalogCardVariantPrintingKeys("Parallel Set - Reverse Foil")).toEqual(["reverse-holofoil"]);
+    // A known variant that is no plain TCGplayer printing.
+    expect(catalogCardVariantPrintingKeys("1st Edition")).toEqual([]);
+    // Labels that are not printing evidence either way, including variants Catalog could not classify.
+    for (const label of [
+      null,
+      "",
+      "Standard",
+      "Character",
+      "Unclassified Variant - Cosmos Holo",
+      "Unclassified Scrydex Variant - Foil",
+    ]) {
+      expect(catalogCardVariantPrintingKeys(label)).toBeNull();
     }
   });
 });

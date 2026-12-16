@@ -195,7 +195,6 @@ export function unstartedStagedAdmission(row: OperationReservation, members: rea
 /** Composition ports a registered executor may close over; per-claim custody arrives through dispatch. */
 export type ConnectorExecutorPorts = Readonly<{
   retentionStore: Pick<ReturnType<typeof createConnectorRetentionStore>, "write" | "read" | "accept">;
-  request(request: Request): Promise<Response>;
   clock: Readonly<{ now(): number }>;
 }>;
 export type ConnectorExecutor = Readonly<{

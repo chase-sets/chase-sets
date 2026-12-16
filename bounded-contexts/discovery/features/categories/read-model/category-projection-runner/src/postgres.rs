@@ -1,7 +1,7 @@
 use crate::{REPLAY, envelope::plan};
 use chase_sets_discovery_category_projection::apply::{Bind, apply};
 pub use chase_sets_projection_runner::postgres::{
-    Applied, Endpoint, Error, Receipt, Recovered, Recovery,
+    Applied, Endpoint, Error, Receipt, Recovered, Recovery, Request,
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
@@ -39,8 +39,9 @@ pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<
 pub async fn recover_fenced(
     endpoints: Endpoints<'_>,
     owner: &str,
+    request: Request,
 ) -> Result<Option<Recovered>, Error> {
-    postgres::recover_fenced(Category, endpoints.into(), owner).await
+    postgres::recover_fenced(Category, endpoints.into(), owner, request).await
 }
 
 struct Category;
