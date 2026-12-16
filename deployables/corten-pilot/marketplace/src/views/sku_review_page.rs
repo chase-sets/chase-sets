@@ -24,6 +24,13 @@ use crate::{
 #[derive(Id)]
 pub struct SkuReviewId;
 
+#[derive(Id, Clone, Copy)]
+struct ReviewGroupId(&'static str);
+
+const SLABS: ReviewGroupId = ReviewGroupId("slabs");
+const NEEDS: ReviewGroupId = ReviewGroupId("needs");
+const HELD: ReviewGroupId = ReviewGroupId("held");
+
 #[component(css)]
 pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     let review = &screen.review;
@@ -111,10 +118,15 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                 </section>
             }
             if let Some(slabs) = &screen.slabs {
-                <section class={(Card, FoilPanel { density: Density::Work })} aria-labelledby="sku-review-slabs">
+                <section
+                    id={SLABS}
+                    class={(Card, FoilPanel { density: Density::Work })}
+                    aria-labelledby="sku-review-slabs"
+                    tabindex="-1"
+                >
                     <h2 id="sku-review-slabs" class={CardTitle}>{t.sku_review_slabs_title()}</h2>
                     <p>{t.sku_review_slabs_hint()}</p>
-                    <Items t={t} screen={screen} page={slabs} more={slabs_more.as_ref()} />
+                    <Items t={t} screen={screen} page={slabs} more={slabs_more.as_ref()} target={SLABS} />
                     if screen.can_manage {
                         if screen.seen_every_slab() {
                             <div class={(Actions, Motion { effect: Effect::Controls })}>
@@ -130,7 +142,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                                 {t.sku_review_slabs_look_first()}
                                 if screen.start_again() {
                                     {" "}
-                                    <a href={&slabs_start}>{t.sku_review_slabs_from_start()}</a>
+                                    <a href={slabs_start.at(SLABS)}>{t.sku_review_slabs_from_start()}</a>
                                 }
                             </p>
                         }
@@ -138,20 +150,20 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                 </section>
             }
             if !screen.needs.items.is_empty() {
-                <section class={Queue} aria-labelledby="sku-review-needs-you">
+                <section id={NEEDS} class={Queue} aria-labelledby="sku-review-needs-you" tabindex="-1">
                     <h2 id="sku-review-needs-you" class={PartTitle}>{t.sku_review_needs_you()}</h2>
-                    <Items t={t} screen={screen} page={&screen.needs} more={needs_more.as_ref()} />
+                    <Items t={t} screen={screen} page={&screen.needs} more={needs_more.as_ref()} target={NEEDS} />
                 </section>
             }
             if counts.excluded > 0 {
-                <section class={Queue} aria-labelledby="sku-review-held">
+                <section id={HELD} class={Queue} aria-labelledby="sku-review-held" tabindex="-1">
                     if let Some(held) = &screen.held {
                         <h2 id="sku-review-held" class={PartTitle}>{t.sku_review_held_title()}</h2>
                         <p class={Muted}>{t.sku_review_held_hint()}</p>
-                        <Items t={t} screen={screen} page={held} more={held_more.as_ref()} />
+                        <Items t={t} screen={screen} page={held} more={held_more.as_ref()} target={HELD} />
                     } else {
                         <p id="sku-review-held">
-                            <a href={&held_open}>{t.sku_review_held_show(&t.number(counts.excluded).to_string())}</a>
+                            <a href={held_open.at(HELD)}>{t.sku_review_held_show(&t.number(counts.excluded).to_string())}</a>
                         </p>
                     }
                 </section>
@@ -186,7 +198,7 @@ fn Keep<'a>(place: &'a Place) -> impl Render {
 #[component(css = SkuReviewPage)]
 fn FormAnswer<'a>(screen: &'a ReviewScreen, assertion: &'a str, primary: bool, label: &'a str) -> impl Render {
     let f = ReviewInput::FIELDS;
-    let variant = if primary { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+    let variant = if primary { ButtonVariant::Primary } else { ButtonVariant::Outline };
     html! {
         <form method="post" action={url::SkuReview::default()} data-patch>
             <input type="hidden" name={f.intent} value="form">
@@ -204,14 +216,20 @@ fn FormAnswer<'a>(screen: &'a ReviewScreen, assertion: &'a str, primary: bool, l
 /// A page of listings, each with why it is not stocked and what the seller can do, and the link to
 /// this list's next page.
 #[component(css = SkuReviewPage)]
-fn Items<'a>(t: Pilot, screen: &'a ReviewScreen, page: &'a ItemPage, more: Option<&'a url::SkuReview>) -> impl Render {
+fn Items<'a>(
+    t: Pilot,
+    screen: &'a ReviewScreen,
+    page: &'a ItemPage,
+    more: Option<&'a url::SkuReview>,
+    target: ReviewGroupId,
+) -> impl Render {
     html! {
         <ul class={List}>
             for item in &page.items {
                 <li class={Listing}><Entry t={t} screen={screen} item={item} /></li>
             }
         </ul>
-        if let Some(more) = more { <p><a href={more}>{t.sku_review_more()}</a></p> }
+        if let Some(more) = more { <p><a href={more.at(target)}>{t.sku_review_more()}</a></p> }
     }
 }
 
@@ -253,7 +271,7 @@ fn Entry<'a>(t: Pilot, screen: &'a ReviewScreen, item: &'a Item) -> impl Render 
                             <input type="hidden" name={f.option} value={&option.option_id}>
                             <input type="hidden" name={f.revision} value={item.revision.to_string()}>
                             <Keep place={&screen.place} />
-                            <button type="submit" class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Sm}}>
+                            <button type="submit" class={Button {variant:ButtonVariant::Outline,size:ButtonSize::Sm}}>
                                 {&option.label}
                             </button>
                         </form>

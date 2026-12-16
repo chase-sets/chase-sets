@@ -138,8 +138,8 @@ async function reviewListings(page, account, width, theme, js) {
   await printing.click({ trial: true });
   await main.getByRole("link", { name: "Show listings we can't link yet (3)" }).click();
   await expect(main.getByText("Link this again")).toBeVisible();
-  const held = main.getByRole("region", { name: "Listings we can't link yet" });
-  await held.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+  const held = main.getByRole("region", { name: "Listings we can't link yet", exact: true });
+  await expectReviewHeading(held);
   await capture(page, "held", theme);
   assert.equal(writes.length, 0, "Inspecting exceptions must not link stock");
   if (width === 390) {
@@ -170,6 +170,7 @@ async function reviewListings(page, account, width, theme, js) {
   await capture(page, "slabs", theme);
   await slabs.getByRole("link", { name: "Show more" }).click();
   await expect(slabs.getByText("Blastoise ex")).toBeVisible();
+  await expectReviewHeading(slabs);
   await expect(finish).toBeVisible();
   await finish.click({ trial: true });
   await account("reader");
@@ -179,6 +180,20 @@ async function reviewListings(page, account, width, theme, js) {
   assert.equal(writes.length, width === 390 ? 1 : 0, "Reviewing slabs must not apply a choice");
   page.off("request", record);
   await account("seller");
+}
+
+// Check where navigation actually landed, before a click or focus can scroll the list into view.
+async function expectReviewHeading(region) {
+  const heading = region.getByRole("heading", { level: 2 });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      heading.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 1));
+      }),
+    )
+    .toBe(true);
 }
 
 async function seller(width, theme, js) {
