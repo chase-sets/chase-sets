@@ -345,11 +345,13 @@ describe("paired SKU reads", () => {
 
   it.each([
     [
-      "another TCGplayer host",
+      "another TCGplayer host, on the product detail path",
       'origin + productId + "/details"',
-      '"https://order-management-api.tcgplayer.com/orders/" + productId',
+      '"https://store.tcgplayer.com/v2/product/" + productId + "/details"',
     ],
+    ["another path on the product host", 'origin + productId + "/details"', 'origin + productId + "/listings"'],
     ["a followed redirect", 'redirect: "error",', 'redirect: "follow",'],
+    ["a write", 'redirect: "error",', 'method: "POST",\n          redirect: "error",'],
     ["the seller's cookies", 'credentials: "omit",', 'credentials: "include",'],
     ["a query", 'origin + productId + "/details"', 'origin + productId + "/details?expand=listings"'],
   ])("refuses to send a product read built for %s", async (_, before, after) => {
