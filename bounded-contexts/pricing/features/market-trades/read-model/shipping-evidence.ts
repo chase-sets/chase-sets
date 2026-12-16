@@ -3,7 +3,7 @@ import { netShipping, type ShippingOrder, type ShippingObservation } from "../do
 
 export type ShippingCoverage = {
   eligibleOrders: number;
-  observations: ShippingObservation[];
+  observations: Array<ShippingObservation & { orderId: string }>;
   samples: Array<{ unitCents: number; remainingCents: number; units: number }>;
 };
 type Scope = { seller: string; currency: string };
@@ -22,7 +22,7 @@ export async function readShippingEvidencePage(
   const coverage = (seller: string, currency: string): ShippingCoverage =>
     byScope.get(key(seller, currency)) ?? { eligibleOrders: 0, observations: [], samples: [] };
   if (!scopes.length) return coverage;
-  const orders = await db.query<ShippingOrder & Scope>(
+  const orders = await db.query<ShippingOrder & Scope & { orderId: string }>(
     `WITH scopes AS (SELECT DISTINCT * FROM unnest($1::text[], $2::text[]) AS s(seller, currency)),
       recent AS MATERIALIZED (
         SELECT seller,currency,candidate.order_id FROM scopes CROSS JOIN LATERAL (
@@ -43,7 +43,7 @@ export async function readShippingEvidencePage(
           AND NOT excluded AND settled_at IS NOT NULL AND settled_at <= $3 AND updated_at <= $3 AND shipment_id IS NOT NULL
           AND sold_at IS NOT NULL AND sold_at BETWEEN $4::timestamptz AND $3::timestamptz)
       )
-      SELECT seller,currency,lines,
+      SELECT seller,currency,baskets.order_id AS "orderId",lines,
         COALESCE((SELECT jsonb_agg(fact) FROM pricing_shipping_evidence WHERE subject_id=baskets.order_id AND recorded_at <= $3), '[]') AS facts,
         COALESCE((SELECT jsonb_agg(fact) FROM pricing_shipping_evidence WHERE subject_id=ANY(baskets.shipments) AND recorded_at <= $3), '[]') AS postage
       FROM baskets ORDER BY seller,currency,order_id`,
@@ -59,7 +59,7 @@ export async function readShippingEvidencePage(
     result.eligibleOrders++;
     const observed = netShipping(row, row.seller, row.currency);
     if (observed) {
-      result.observations.push(observed);
+      result.observations.push({ ...observed, orderId: row.orderId });
       for (const line of row.lines)
         result.samples.push({
           unitCents: line.unitCents,

@@ -7,7 +7,10 @@ import {
   composePreviewPostgresHost,
   createPgClient,
   createPgPool,
+  isTransactionPooledDatabaseUrl,
+  isTransactionPooledPgPool,
   managedPostgresPodCaPath,
+  markTransactionPooledPgPool,
   managedPostgresRunnerCaPath,
   previewPostgresHostEnvName,
   resolveManagedPostgresCaPath,
@@ -426,3 +429,34 @@ function createFakeClient(): EventEmitter & { query: ReturnType<typeof vi.fn> } 
   client.query = vi.fn(async () => undefined);
   return client;
 }
+
+describe("transaction-pooled pool marker (#12534)", () => {
+  it("recognizes only the managed transaction-pool port", () => {
+    expect(isTransactionPooledDatabaseUrl(managedUrl(managedPostgresPodCaPath).replace(":25060/", ":25061/"))).toBe(
+      true,
+    );
+    expect(isTransactionPooledDatabaseUrl(managedUrl(managedPostgresPodCaPath))).toBe(false);
+    expect(isTransactionPooledDatabaseUrl("postgresql://postgres:postgres@localhost:5432/chase_sets")).toBe(false);
+    expect(isTransactionPooledDatabaseUrl("not a url")).toBe(false);
+  });
+
+  it("marks pools built from a transaction-pool URL and leaves direct pools unmarked", async () => {
+    const pooled = createPgPool("postgresql://postgres:postgres@localhost:25061/chase_sets");
+    const direct = createPgPool("postgresql://postgres:postgres@localhost:5432/chase_sets");
+
+    expect(isTransactionPooledPgPool(pooled)).toBe(true);
+    expect(isTransactionPooledPgPool(direct)).toBe(false);
+    // The marker is not enumerable, so spreading or logging a pool never copies or prints it.
+    expect(Object.keys(pooled).some((key) => key.includes("pooled"))).toBe(false);
+    await Promise.all([pooled, direct].map((pool) => (pool as unknown as { end: () => Promise<void> }).end()));
+  });
+
+  it("reads the marker through a forwarding proxy and explicit marks", () => {
+    const pool = markTransactionPooledPgPool({ query: vi.fn(), connect: vi.fn() });
+    const facade = new Proxy(pool, { get: (target, property) => Reflect.get(target, property) });
+
+    expect(isTransactionPooledPgPool(facade)).toBe(true);
+    expect(isTransactionPooledPgPool({ query: vi.fn(), connect: vi.fn() })).toBe(false);
+    expect(isTransactionPooledPgPool(null)).toBe(false);
+  });
+});

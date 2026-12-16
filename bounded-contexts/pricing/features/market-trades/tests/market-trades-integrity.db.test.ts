@@ -138,7 +138,7 @@ describeDb("pricing market-trades tape-integrity SQL persistence boundary (#4304
     expect(await read()).toEqual({
       eligibleOrders: 1,
       samples: [{ unitCents: 500, remainingCents: 0, units: 1 }],
-      observations: [{ subtotal: 500, netCents: 55, allocations: [{ sku: "sku", netCents: 55 }] }],
+      observations: [{ orderId: "ord", subtotal: 500, netCents: 55, allocations: [{ sku: "sku", netCents: 55 }] }],
     });
     expect((await read("other", "USD")).eligibleOrders).toBe(0);
     expect((await read("seller", "CAD")).eligibleOrders).toBe(0);

@@ -42,7 +42,65 @@ export type ChannelOrderFulfillmentStatusChangedPayload = ChannelOrderFulfillmen
   Readonly<{
     status: ChannelOrderFulfillmentStatus;
   }>;
+export type ChannelMarketEvidenceEndpointStatus = "observed" | "unavailable" | "not-requested";
+/**
+ * Market prices one seller's paired extension read from TCGplayer for that seller's
+ * own pricing. The seller's own listings were removed before the other sellers were
+ * numbered. The event is permanent, so it carries no account, connection, user or
+ * TCGplayer seller identifier: `subject` is a random pseudonym Channels deletes on
+ * disconnect and account closure. Consumers resolve it through Channels when they
+ * project, keep the rows scoped to that account, and never add them to shared estimates.
+ */
+export type ChannelSellerMarketEvidenceAdmittedPayload = Readonly<{
+  requestId: string;
+  subject: string;
+  providerKey: "tcgplayer";
+  currencyCode: string;
+  issuedAt: string;
+  capturedAt: string;
+  products: readonly Readonly<{
+    catalogItemId: string;
+    providerProductId: number;
+    sales: Readonly<{
+      status: ChannelMarketEvidenceEndpointStatus;
+      coverage: string;
+      rows: readonly Readonly<{
+        condition: string;
+        variant: string;
+        language: string;
+        listingType: string;
+        quantity: number;
+        unitPriceAmount: string;
+        shippingAmount: string;
+        soldAt: string;
+      }>[];
+    }>;
+    listings: Readonly<{
+      status: ChannelMarketEvidenceEndpointStatus;
+      coverage: string;
+      rows: readonly Readonly<{
+        sellerOrdinal: number;
+        condition: string;
+        printing: string;
+        language: string;
+        deliveredAmount: string;
+      }>[];
+    }>;
+  }>[];
+}>;
+/**
+ * The seller disconnected the connection whose evidence carried `subject`. Consumers
+ * delete every row they projected for that subject and ignore any of its evidence
+ * recorded at or before this event.
+ */
+export type ChannelSellerMarketEvidenceWithdrawnPayload = Readonly<{
+  subject: string;
+  reason: "disconnected";
+  withdrawnAt: string;
+}>;
 export type ChannelsEventPayloads = {
   "channels.order-fulfillment-observation.accepted": ChannelOrderFulfillmentAcceptedPayload;
   "channels.order-fulfillment-observation.status-changed": ChannelOrderFulfillmentStatusChangedPayload;
+  "channels.seller-market-evidence.admitted": ChannelSellerMarketEvidenceAdmittedPayload;
+  "channels.seller-market-evidence.withdrawn": ChannelSellerMarketEvidenceWithdrawnPayload;
 };
