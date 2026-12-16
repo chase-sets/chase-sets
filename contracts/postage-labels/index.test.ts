@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { PostageLabelProviderError } from ".";
+import { PostageLabelProviderError, labelDocumentType } from ".";
 import type { PostageLabelProvider } from ".";
 
 describe("postage label provider contract", () => {
+  it("tells a label document's type from its first bytes only", () => {
+    const bytes = (...values: number[]) => Uint8Array.from(values);
+    expect(labelDocumentType(new TextEncoder().encode("%PDF-1.7"))).toBe("application/pdf");
+    expect(labelDocumentType(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe("image/png");
+    expect(labelDocumentType(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe("image/jpeg");
+    expect(labelDocumentType(new TextEncoder().encode("<html>"))).toBeNull();
+    expect(labelDocumentType(new TextEncoder().encode("%PDF"))).toBeNull();
+    expect(labelDocumentType(bytes())).toBeNull();
+  });
+
   it("keeps USPS purchase and void capabilities behind one port", () => {
     const provider = {
       providerName: "contract-test",

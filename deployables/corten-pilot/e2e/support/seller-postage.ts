@@ -453,6 +453,12 @@ async function exerciseWithoutScript(page: Page) {
     await page.getByRole("button", { name: "Review labels" }).click();
     const buy = page.getByRole("button", { name: "Buy 2 labels for $5.72" });
     await expect(buy).toBeInViewport();
+    // In reach means on top: the phone's bottom bar does not cover it.
+    const onTop = await buy.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    });
+    expect(onTop, "the buy button is under another element").toBe(true);
     expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await buy.click();
     await expect(status(page)).toHaveText("1 of 2 bought");

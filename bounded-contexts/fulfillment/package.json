@@ -41,7 +41,8 @@
     "@chase-sets/postage-labels": "workspace:*",
     "@chase-sets/product-measures": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
-    "hono": "^4.13.13"
+    "hono": "^4.13.13",
+    "pdf-lib": "1.17.1"
   },
   "devDependencies": {
     "vitest": "^4.1.4"

@@ -6,19 +6,28 @@
 //! packages that need the seller, and the bought labels folded below. Every action is a form that
 //! works without a script; with one, an unfinished batch continues by itself. One column on a
 //! phone, with the confirm button kept in reach at the bottom.
+//!
+//! When the wallet does not cover the batch, the review says how much to add and the button buys only
+//! what it covers; until Money can add funds there is no button for it, only Review with my new
+//! balance. Weights come from each package's contents; under Package weights the seller may enter
+//! what the scale reads, typed or read from a USB scale, one package after another. The weights are
+//! fields of the same form as Buy, so Buy always sends what the fields hold and a weight changed
+//! since the review asks for a new one. Enter in a weight updates the total.
 use corten::{
     i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::ui::{
     button::{Button, ButtonSize, ButtonVariant},
+    input::Input,
+    input_group::{Adornment, InputGroup},
     progress::{Progress, ProgressSize, ProgressTone},
 };
 
 use crate::{
     app::url,
     picks::Ready,
-    postage::{Batch, BatchPackage, Choice, Package, PostageInput, Preview, Screen},
+    postage::{Abilities, Batch, BatchPackage, Choice, Package, PostageInput, Preview, Screen},
     text::{Pilot, pilot},
 };
 
@@ -68,16 +77,22 @@ fn recovery(t: Pilot, reason: &str, action: &str) -> String {
     t.postage_recovery(pilot::PostageRecovery { reason, action }).to_string()
 }
 
+/// Ounces as the seller types them: at most two decimal places, without trailing zeros.
+fn ounces(value: f64) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 #[component(css, js)]
-pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, support: bool) -> impl Patch {
+pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, can: Abilities) -> impl Patch {
     html! {
         <section id={PostagePageId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.postage_back()}</a></div>
             <h1 class={Title}>{t.postage_title()}</h1>
             match screen {
                 Screen::Choose(choice,can_buy) => { <Choose t={t} input={input} choice={choice} can_buy={*can_buy} /> }
-                Screen::Review(preview,notice) => { <Review t={t} preview={preview} notice={notice.as_deref()} /> }
-                Screen::Progress(batch) => { <Track t={t} batch={batch} support={support} /> }
+                Screen::Review(preview,notice) => { <Review t={t} preview={preview} notice={notice.as_deref()} can={can} /> }
+                Screen::Progress(batch) => { <Track t={t} batch={batch} can={can} /> }
                 Screen::Unconfirmed => {
                     <div role="alert" class={Warning}><p>{t.postage_unconfirmed()}</p></div>
                     if !input.batch.is_empty() {
@@ -105,9 +120,35 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
     html! {
         for id in &input.order { <input type="hidden" name={f.order} value={id}> }
         for id in &input.separate { <input type="hidden" name={f.separate} value={id}> }
+        for (id, weight) in input.weighed.iter().zip(&input.weight) {
+            <input type="hidden" name={f.weighed} value={id}>
+            <input type="hidden" name={f.weight} value={weight}>
+        }
         <input type="hidden" name={f.batch} value={&input.batch}>
         <input type="hidden" name={f.digest} value={&input.digest}>
         <input type="hidden" name={f.step} value="buy">
+    }
+}
+
+/// The review's confirmation form. Reviewing again after adding funds submits it too, so the
+/// weights in its fields go with it, edited or not.
+#[derive(Id, Clone, Copy)]
+struct ReviewFormId;
+
+/// The weights the seller entered for these packages, sent again as they were.
+#[component(css = PostagePage)]
+fn Weighed<'a>(packages: Vec<&'a Package>) -> impl Render {
+    let f = PostageInput::FIELDS;
+    let weighed: Vec<(&String, String)> = packages
+        .iter()
+        .filter(|package| package.weighed)
+        .filter_map(|package| Some((&package.record_id, ounces(package.weight_ounces?))))
+        .collect();
+    html! {
+        for (id, weight) in &weighed {
+            <input type="hidden" name={f.weighed} value={*id}>
+            <input type="hidden" name={f.weight} value={weight}>
+        }
     }
 }
 
@@ -180,12 +221,18 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
     }
 }
 
-#[component(css = PostagePage)]
-fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl Render {
+#[component(css = PostagePage, js = PostagePage)]
+fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abilities) -> impl Render {
     let f = PostageInput::FIELDS;
     let total = dollars(t, preview.total_cents);
     let headline = t.postage_headline(pilot::PostageHeadline { count: preview.package_count, total: &total }).to_string();
-    let buy = t.postage_buy(pilot::PostageBuy { count: preview.package_count, total: &total }).to_string();
+    // The button says exactly what it buys: every package, or only those the wallet covers.
+    let short = preview.funding.covers_count.zip(preview.funding.shortfall_cents);
+    let (count, cost) = match (short, preview.funding.covers_cents) {
+        (Some((covered, _)), Some(cents)) => (covered, dollars(t, cents)),
+        _ => (preview.package_count, total.clone()),
+    };
+    let buy = t.postage_buy(pilot::PostageBuy { count, total: &cost }).to_string();
     let excluded = t.postage_excluded(preview.excluded.len() as u64).to_string();
     let notes: Vec<&String> = preview.packages.iter().flat_map(|package| package.notes.iter()).collect();
     let combined: Vec<&Package> = preview.packages.iter().filter(|package| package.combined).collect();
@@ -194,16 +241,36 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
         ("wallet", Some(after)) if after >= 0 => Some(t.postage_balance_after(&dollars(t, after)).to_string()),
         _ => None,
     };
+    let weighed = preview.packages.iter().filter(|package| package.weighed).count() as u64;
+    let weights = if weighed > 0 {
+        t.postage_weighed(pilot::PostageWeighed { weighed, total: preview.package_count }).to_string()
+    } else {
+        t.postage_weights_contents().to_owned()
+    };
     html! {
         if let Some(notice) = notice { <div role="alert" class={Warning}><p>{notice}</p></div> }
-        <form method="post" action={url::Postage{batch:None}} data-patch class={Panel}>
+        if let Some((covered, shortfall)) = short {
+            <div role="alert" class={(Warning, Funds)}>
+                <p>
+                    {t.postage_covers_prompt(pilot::PostageCoversPrompt{covered,total:preview.package_count,amount:dollars(t,shortfall)})}
+                </p>
+                <p class={Muted}>{t.postage_funds_coming()}</p>
+                <div class={Actions}>
+                    <button
+                        class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                        type="submit"
+                        form={ReviewFormId}
+                        name={f.step}
+                        value="review"
+                    >
+                        {t.postage_funds_again()}
+                    </button>
+                </div>
+            </div>
+        }
+        <form id={ReviewFormId} method="post" action={url::Postage{batch:None}} data-patch class={Panel}>
             <h2 role="status">{headline}</h2>
             if let Some(funding) = funding { <p>{funding}</p> }
-            if let Some(covered) = preview.funding.covers_count {
-                <p class={Warning}>
-                    {t.postage_covers(pilot::PostageCovers{covered,total:preview.package_count})}
-                </p>
-            }
             if preview.combined_package_count > 0 {
                 <p>
                     {t.postage_combined(pilot::PostageCombined{count:preview.combined_package_count,orders:preview.combined_order_count})}
@@ -220,6 +287,37 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
                 <ul class={Lines}>
                     for note in &notes { <li>{*note}</li> }
                 </ul>
+            }
+            if !preview.packages.is_empty() {
+                // First of the form's buttons, so Enter in a weight updates the total, never buys.
+                <details class={Packages} open={weighed > 0}>
+                    <summary>{t.postage_weigh()}": "{weights}</summary>
+                    <div class={Weigh}>
+                        <p class={Muted}>{t.postage_weigh_help()}</p>
+                        <button
+                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Sm}}
+                            type="button"
+                            hidden
+                            on:connect={js::offerScale(target, f.weight.as_str())}
+                            on:click={js::readScale(event, f.weight.as_str())}
+                        >
+                            {t.postage_scale()}
+                        </button>
+                        for package in &preview.packages {
+                            <WeighRow t={t} package={package} />
+                        }
+                        <div class={Confirm}>
+                            <button
+                                class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                type="submit"
+                                name={f.step}
+                                value="review"
+                            >
+                                {t.postage_weigh_update()}
+                            </button>
+                        </div>
+                    </div>
+                </details>
             }
             if !combined.is_empty() {
                 <details class={Packages}>
@@ -257,12 +355,16 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
             for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
             <input type="hidden" name={f.batch} value={&preview.attempt}>
             <input type="hidden" name={f.digest} value={&preview.digest}>
-            <input type="hidden" name={f.step} value="buy">
             if let Some(blocker) = &preview.blocker {
                 <p class={Warning}>{recovery(t,&blocker.reason,&blocker.next_action)}</p>
             } else if preview.can_buy {
                 <div class={Confirm}>
-                    <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                    <button
+                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        type="submit"
+                        name={f.step}
+                        value="buy"
+                    >
                         {buy}
                     </button>
                 </div>
@@ -283,8 +385,44 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>) -> impl R
     }
 }
 
+/// One package's weight: blank for what its contents weigh, which shows beside it, or what the
+/// seller entered. Enter moves to the next package, so a scale that types can weigh them in turn.
 #[component(css = PostagePage, js = PostagePage)]
-fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
+fn WeighRow<'a>(t: Pilot, package: &'a Package) -> impl Render {
+    let f = PostageInput::FIELDS;
+    let name = package_name(t, package);
+    let value = if package.weighed { package.weight_ounces.map(ounces).unwrap_or_default() } else { String::new() };
+    let source = match (package.weighed, package.weight_ounces) {
+        (true, _) => t.postage_weight_yours().to_owned(),
+        (false, Some(weight)) => t.postage_weight_contents(&ounces(weight)).to_string(),
+        (false, None) => String::new(),
+    };
+    let placeholder = package.weight_ounces.filter(|_| !package.weighed).map(ounces).unwrap_or_default();
+    html! {
+        <label class={WeightRow}>
+            <span>{t.postage_order(&name)}</span>
+            <input type="hidden" name={f.weighed} value={&package.record_id}>
+            <span class={(InputGroup {}, WeightField)}>
+                <input
+                    class={Input {}}
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    name={f.weight}
+                    value={value}
+                    placeholder={placeholder}
+                    aria-label={t.postage_weight_label(&name)}
+                    on:keydown={js::advance(event, f.weight.as_str())}
+                >
+                <Adornment>{t.postage_ounces()}</Adornment>
+            </span>
+            <span class={Muted}>{source}</span>
+        </label>
+    }
+}
+
+#[component(css = PostagePage, js = PostagePage)]
+fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
     let f = PostageInput::FIELDS;
     let (attention, bought): (Vec<&BatchPackage>, Vec<&BatchPackage>) =
         batch.packages.iter().filter(|package| package.state != "waiting").partition(|package| package.state != "bought");
@@ -302,11 +440,13 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
     let notices: Vec<String> = batch
         .notices
         .iter()
+        .filter(|notice| notice.code != "funding-insufficient")
         .map(|notice| match &notice.next_action {
             Some(action) => recovery(t, &notice.message, action),
             None => notice.message.clone(),
         })
         .collect();
+    let funding = batch.notices.iter().find(|notice| notice.code == "funding-insufficient");
     let rest = t.postage_review_rest(retry.len() as u64).to_string();
     let tone = if all {
         ProgressTone::Success
@@ -342,6 +482,12 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
         for notice in &notices {
             <div role="alert" class={Warning}><p>{notice}</p></div>
         }
+        if let Some(notice) = funding {
+            <div role="alert" class={(Warning, Funds)}>
+                <p>{recovery(t, &notice.message, notice.next_action.as_deref().unwrap_or_default())}</p>
+                <p class={Muted}>{t.postage_funds_coming()}</p>
+            </div>
+        }
         if !attention.is_empty() {
             <section class={Panel}>
                 for package in attention {
@@ -360,7 +506,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
                                     {t.postage_check()}
                                 </button>
                             </form>
-                            if let Some((reference, draft)) = support.then(||help(t,&package.package)).flatten() {
+                            if let Some((reference, draft)) = can.support.then(||help(t,&package.package)).flatten() {
                                 <a href={&draft}>{t.postage_support(reference)}</a>
                             }
                         } else if let Some(action) = &package.next_action {
@@ -374,6 +520,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, support: bool) -> impl Render {
             <form method="post" action={url::Postage{batch:None}} data-patch>
                 for id in &retry_orders { <input type="hidden" name={f.order} value={*id}> }
                 for id in &retry_apart { <input type="hidden" name={f.separate} value={*id}> }
+                <Weighed packages={retry.iter().map(|package| &package.package).collect()} />
                 <input type="hidden" name={f.step} value="review">
                 <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
                     {rest}
