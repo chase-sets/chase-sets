@@ -28,7 +28,7 @@ function sent(value: unknown): string | null {
   return JSON.stringify(value);
 }
 
-/** JSON text with object keys in code-unit order, as the native plan writes them. */
+/** JSON text with object keys sorted. The native plan sorts by UTF-8 bytes; for the ASCII, non-numeric keys below this is the same order. */
 function sortedKeys(text: string): string {
   return JSON.stringify(JSON.parse(text), (_key, value: unknown) =>
     value !== null && typeof value === "object" && !Array.isArray(value)
@@ -74,6 +74,7 @@ describe("Inventory channel stock allocation native plan", () => {
       __big: "9007199254740993",
       __wide: "18446744073709551617",
       __exp: "1e21",
+      __negzero: "-0",
     };
     const cases: ReadonlyArray<unknown> = [
       { accountId: "acc_1", inventoryItemId: "inv_1", mode: "shared-pool", partitions: [], setAt: at },
@@ -84,7 +85,7 @@ describe("Inventory channel stock allocation native plan", () => {
         partitions: [
           { quantity: 2.0, channel: "ebay", note: 'say "hi"\n\u0001' },
           { ratio: "__near", channel: "tcgplayer", quantity: "__exp", sum: "__sum" },
-          { tiny: "__tiny", big: "__big", wide: "__wide", nested: { z: 1, a: [true, null, -0] } },
+          { tiny: "__tiny", big: "__big", wide: "__wide", nested: { z: 1, a: [true, null, "__negzero"] } },
         ],
         setAt: at,
       },

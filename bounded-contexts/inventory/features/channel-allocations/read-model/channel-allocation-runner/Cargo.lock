@@ -128,7 +128,9 @@ dependencies = [
  "chase-sets-inventory-channel-allocation-projection",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
  "tokio-postgres",
+ "url",
 ]
 
 [[package]]

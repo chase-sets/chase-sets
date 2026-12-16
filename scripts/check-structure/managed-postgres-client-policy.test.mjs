@@ -853,6 +853,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../channel-allocation-projection/src/lib.rs",
       "../channel-allocation-projection/src/tests.rs",
       "Cargo.toml",
+      "examples/channel_allocation_runner_parity.rs",
       "src/lib.rs",
       "src/postgres.rs",
     ]) {
@@ -866,7 +867,7 @@ describe("managed Postgres Rust client recognition", () => {
     const report = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
     expect(member(report, allocationWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-    for (const path of ["src/postgres.rs", "src/lib.rs"])
+    for (const path of ["src/postgres.rs", "src/lib.rs", "examples/channel_allocation_runner_parity.rs"])
       expect(member(report, allocationWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
     const sibling = allocationWriterDir + "/examples/unbound.rs";
     const bad = scanNativeFixture({
@@ -892,7 +893,8 @@ describe("managed Postgres Rust client recognition", () => {
     files[path] = files[path].replace(before, after);
     const bad = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
-    for (const path of ["Cargo.toml", "src/postgres.rs"]) expectUnrecognizedRust(bad, allocationWriterDir + "/" + path);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/channel_allocation_runner_parity.rs"])
+      expectUnrecognizedRust(bad, allocationWriterDir + "/" + path);
   });
 
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";

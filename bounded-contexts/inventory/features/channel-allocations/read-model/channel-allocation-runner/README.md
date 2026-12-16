@@ -17,7 +17,13 @@ refers to this crate.
 - Numbers in `partitions` are written as `JSON.stringify` writes what
   `JSON.parse` read (`serde_json` with `float_roundtrip`).
 - A payload that is not a JSON object stalls the group, as the incumbent's
-  page read does. A payload member that is an array, which node-postgres
+  page read does. The incumbent's read also refuses non-object `metadata`;
+  the shared reader does not read `metadata` yet, so such a row is applied
+  here. Appended events always carry object metadata, so only a hand-edited
+  stored row can differ.
+- A stall records a transient application failure for the refused fact in
+  the ledger; the incumbent's read-time refusal records nothing. Both stall
+  the group and a handback applies the fact. A payload member that is an array, which node-postgres
   would bind as a PostgreSQL array literal, also stalls the group until an
   operator hands it back to the incumbent.
 

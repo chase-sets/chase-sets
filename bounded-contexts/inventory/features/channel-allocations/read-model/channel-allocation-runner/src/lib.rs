@@ -132,6 +132,9 @@ mod tests {
             json!(["inventory_channel_stock_allocations"])
         );
         assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
+        // No declared revision is revision 1, which REPLAY.revision pins.
+        assert!(groups[0].get("projectionRevision").is_none());
+        assert_eq!(REPLAY.revision, 1);
     }
 
     #[test]

@@ -343,13 +343,14 @@ const searchWriter = {
 };
 const allocationWriter = {
   dir: "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
-  manifest: "24a9a926fb70a76f9204b47442c695a1f226d84b83cc344ee670b68a7c90f32f",
+  manifest: "3bcd7536afdeaffd5a41d1fb485b78e1f527815a1015e622e25935b28579a94a",
   statements: {
     "../channel-allocation-projection/Cargo.toml": "130b7e26a9ac5032941f732c234f79667bad29f5d1340755ab20e3b08e170f2a",
     "../channel-allocation-projection/src/lib.rs": "c303310295b8ba15487a3f875c9cc9d01b931587b2db8fd038c2aab9faa7ae04",
   },
   consumers: {
-    "src/lib.rs": "fb6c362b9ef1bff3e6579a86f05ca4cb5d6236a13da8687b2deb5eca8f607a74",
+    "examples/channel_allocation_runner_parity.rs": "cd0bb4dfe36f3ac2716e11101178e2528c2575ac28457226f13455b15076ffeb",
+    "src/lib.rs": "bd84652f9c6f91d4bdd0c04cdb6b2694e3509b624e9d383a7de07b89ffbbdf32",
     "src/postgres.rs": "60f9157ab05a6bec71d8d9bdb27273bb1f575dfdafadf0c562461848fd416f1e",
   },
 };
