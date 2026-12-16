@@ -30,6 +30,27 @@ const defaultThrottleSeconds = 60;
 const maxRetryAfterSeconds = 86_400;
 /** A read must be able to finish (its 10 s timeout, and some room to report) before the claim's deadline. */
 const deadlineMarginMs = 12_000;
+/**
+ * The one provider request a SKU read may make, judged on a normalized copy right before it is sent:
+ * a plain, credential-free GET of one product's public detail on the product host, never redirected.
+ * Anything else throws, so the read is reported incomplete and never reaches another host.
+ */
+export function admittedSkuRead(input: Request): Request {
+  const request = new Request(input);
+  const url = new URL(request.url);
+  if (
+    request.method !== "GET" ||
+    url.origin !== new URL(origin).origin ||
+    !/^\/v2\/product\/[1-9]\d{0,18}\/details$/.test(url.pathname) ||
+    url.search !== "" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    request.redirect !== "error" ||
+    request.credentials !== "omit"
+  )
+    throw new Error("sku-read-refused");
+  return request;
+}
 class Throttled extends Error {
   constructor(readonly retryAfterSeconds: number) {
     super("sku-read-throttled");

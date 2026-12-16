@@ -327,8 +327,8 @@ describe("paired SKU reads", () => {
     const bypass = mutatedStagedImport({
       coordinator: [
         [
-          "(request) => request(build(), { beforeSend: inTime })",
-          "() => ports.request(build(), { beforeSend: inTime })",
+          "(request) => request(admittedSkuRead(build()), { beforeSend: inTime })",
+          "() => ports.request(admittedSkuRead(build()), { beforeSend: inTime })",
         ],
       ],
     });
@@ -337,6 +337,28 @@ describe("paired SKU reads", () => {
     });
     await coordinator.coordinate({ ...f.input, reason: "work" });
     expect(providerReads(requests)).toEqual([]);
+    expect((await requests.at(-1)!.json()).results.map((result: { outcome: unknown }) => result.outcome)).toEqual([
+      { kind: "incomplete" },
+      { kind: "incomplete" },
+    ]);
+  });
+
+  it.each([
+    [
+      "another TCGplayer host",
+      'origin + productId + "/details"',
+      '"https://order-management-api.tcgplayer.com/orders/" + productId',
+    ],
+    ["a followed redirect", 'redirect: "error",', 'redirect: "follow",'],
+    ["the seller's cookies", 'credentials: "omit",', 'credentials: "include",'],
+    ["a query", 'origin + productId + "/details"', 'origin + productId + "/details?expand=listings"'],
+  ])("refuses to send a product read built for %s", async (_, before, after) => {
+    const changed = mutatedStagedImport({ sku: [[before, after]] });
+    const { f, coordinator, requests } = await fixture("granted", () => Response.json(detail), 0, {
+      create: changed.createConnectorOperationCoordinator,
+    });
+    await coordinator.coordinate({ ...f.input, reason: "work" });
+    expect(requests.filter((request) => new URL(request.url).hostname.endsWith(".tcgplayer.com"))).toEqual([]);
     expect((await requests.at(-1)!.json()).results.map((result: { outcome: unknown }) => result.outcome)).toEqual([
       { kind: "incomplete" },
       { kind: "incomplete" },

@@ -14,6 +14,7 @@ import * as stagedImport from "../domain/staged-import-dispatch";
 import * as stagedBasis from "../domain/staged-basis";
 import * as historyRead from "../domain/history-read";
 import * as skuRead from "../domain/sku-read";
+import * as skuFacts from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import * as skuReads from "../../connector-feed/domain/sku-reads";
 import * as providerBudget from "../domain/provider-budget";
 import * as sellerSignIn from "../domain/seller-sign-in";
@@ -165,8 +166,15 @@ export function mutatedStagedImport(
     coordinator?: readonly SourceEdit[];
     basis?: readonly SourceEdit[];
     history?: readonly SourceEdit[];
+    sku?: readonly SourceEdit[];
   }>,
 ) {
+  const skuModule = edits.sku
+    ? evaluate(edited("../domain/sku-read.ts", edits.sku), {
+        "@chase-sets/tcgplayer-market-observations/sku-facts": skuFacts,
+        "./provider-budget": providerBudget,
+      })
+    : skuRead;
   const historyModule = edits.history
     ? evaluate(edited("../domain/history-read.ts", edits.history), {
         "../../connections/domain/validation": connectionValidation,
@@ -219,6 +227,7 @@ export function mutatedStagedImport(
     "./operation-protocol": protocol,
     "./staged-basis": basisModule,
     "./history-read": historyModule,
+    "./sku-read": skuModule,
   }) as unknown as typeof import("../domain/operation-coordinator");
   for (const exported of [
     fitModule.decodeStagedImportCapturePlan,

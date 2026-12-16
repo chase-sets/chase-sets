@@ -5,7 +5,7 @@ import {
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
-import { readSkus } from "./sku-read";
+import { admittedSkuRead, readSkus } from "./sku-read";
 import type { ConnectorRequestOptions } from "./connector-background-contract";
 import { parseSkuReadClaim, skuReadLeaseSeconds } from "../../connector-feed/domain/sku-reads";
 import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
@@ -1364,7 +1364,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               const trusted = claim.expiresAt - Date.parse(time) <= skuReadLeaseSeconds * 1000;
               const { results, retryAfterSeconds } = await readSkus(claim, {
                 // The connection's shared provider budget spaces this read from every other TCGplayer
-                // read and holds it through a cooldown. The slot's guard runs after every wait,
+                // read and holds it through a cooldown, and only the product host's public detail may be sent
+                // (like a staged import's declared origin). The slot's guard runs after every wait,
                 // directly before the send; the transport asks `inTime` once more after its own
                 // permission check, directly before fetch.
                 send: (build, inTime, signal) =>
@@ -1373,7 +1374,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     "skus",
                     "product",
                     signal,
-                    (request) => request(build(), { beforeSend: inTime }),
+                    (request) => request(admittedSkuRead(build()), { beforeSend: inTime }),
                     async () => {
                       if (
                         (await authority(input)) !== "paired-idle" ||
