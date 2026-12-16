@@ -36,11 +36,16 @@ pub const COMPLETE_CUTOVER: &str = "UPDATE event_projection_group_generations AS
 /// explicitly listed `pg_catalog`. Name lookup is unchanged, since PostgreSQL
 /// searches `pg_catalog` first when the path omits it.
 pub const RESET_PATH: &str = "SELECT set_config('search_path', format('%I', $1::text), true)";
+/// `resolveTruncateResetGroups`'s foreign keys, narrowed to the tables outside
+/// `$1` that reference one of `$1`. The incumbent resets the groups owning
+/// such tables with this one; a native reset refuses instead. Names are
+/// `regclass` text under the reset's search path, as the incumbent reads them.
+pub const TRUNCATE_DEPENDENTS: &str = "SELECT conrelid::regclass::text FROM pg_constraint WHERE contype = 'f' AND confrelid::regclass::text = ANY($1::text[]) AND NOT (conrelid::regclass::text = ANY($1::text[]))";
 /// `saveProjectionGroupRevision`.
 pub const SAVE_REVISION: &str = "INSERT INTO event_projection_group_revisions (target_context_name, projection_name, projection_revision, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (target_context_name, projection_name) DO UPDATE SET projection_revision = EXCLUDED.projection_revision, updated_at = EXCLUDED.updated_at";
 
-/// How a group resets, as its manifest's `resetStrategy` declares. Both start a
-/// rebuilding generation and replay into the read model in place; they differ
+/// How a group resets, as its manifest's `resetStrategy` declares. Each starts a
+/// rebuilding generation and replays into the read model in place; they differ
 /// in the group's own reset step and in how the rebuild completes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reset {
@@ -49,13 +54,17 @@ pub enum Reset {
     /// `generation-cutover`: the group's own reset runs in the reset
     /// transaction, and completion keeps the previous generation for 7 days.
     GenerationCutover,
+    /// `truncate-owned-tables`: the group's own reset truncates its tables in
+    /// the reset transaction (see `postgres::truncate_owned_tables`), and
+    /// completion settles the generation as replay-only does.
+    TruncateOwnedTables,
 }
 
 impl Reset {
     /// The statement that completes a rebuild of this kind.
     pub fn complete_sql(self) -> &'static str {
         match self {
-            Self::ReplayOnly => SETTLE,
+            Self::ReplayOnly | Self::TruncateOwnedTables => SETTLE,
             Self::GenerationCutover => COMPLETE_CUTOVER,
         }
     }

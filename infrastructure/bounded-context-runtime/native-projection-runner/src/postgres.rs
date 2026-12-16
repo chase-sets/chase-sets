@@ -30,6 +30,42 @@ pub trait Projection {
     }
 }
 
+/// The incumbent's default `truncate-owned-tables` reset, for a group's
+/// `Projection::reset`: `truncate` must be exactly `TRUNCATE TABLE` over
+/// `owned`, comma separated, each a plain lowercase identifier. A table outside
+/// `owned` that holds a foreign key to one of them is reset by the incumbent
+/// with its own group; this port refuses that reset (`Error::State`), so the
+/// group stalls until a handback. Unlike the incumbent, the reset keeps the
+/// session's statement timeout, so a long lock wait refuses rather than blocks.
+pub async fn truncate_owned_tables(
+    handler: &mut Handler<'_>,
+    truncate: &'static str,
+    owned: &'static [&'static str],
+) -> Result<(), Error> {
+    let identifier = |name: &&str| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b == b'_' || b.is_ascii_lowercase() || b.is_ascii_digit())
+            && !name.as_bytes()[0].is_ascii_digit()
+    };
+    if owned.is_empty()
+        || !owned.iter().all(identifier)
+        || truncate != format!("TRUNCATE TABLE {}", owned.join(", "))
+    {
+        return Err(Error::Identity);
+    }
+    let dependents = handler
+        .prepare(crate::recovery::TRUNCATE_DEPENDENTS)
+        .await?;
+    if !handler.query(&dependents, &[&owned]).await?.is_empty() {
+        return Err(Error::State);
+    }
+    let statement = handler.prepare(truncate).await?;
+    handler.execute(&statement, &[]).await?;
+    Ok(())
+}
+
 mod lease;
 mod recovery;
 mod retry;
