@@ -200,6 +200,53 @@ describe("DOKS staging preview-pool-only apply", () => {
     expect(() => assertStagingPreviewPoolOnly({ ...plan, resource_drift: {} })).toThrow("unreadable resource drift");
   });
 
+  function refreshedPlan() {
+    const cluster = { id: settings.cluster_id, name: "chase-sets-staging-doks", version: "unchanged" };
+    const prior = { ...cluster, kube_config: [{ raw_config: "prior" }] };
+    const current = { ...cluster, kube_config: [{ raw_config: "current" }] };
+    const identity = { address: "digitalocean_kubernetes_cluster.platform", mode: "managed" };
+    const unchanged = { ...identity, change: { actions: ["no-op"], before: current, after: current } };
+    return {
+      ...stagingPlan(replacement, unchanged),
+      resource_drift: [{ ...identity, change: { actions: ["update"], before: prior, after: current } }],
+      output_changes: {
+        preview_node_pool: { actions: ["update"] },
+        kubeconfig: {
+          actions: ["update"],
+          before: "prior",
+          after: "current",
+          before_sensitive: true,
+          after_sensitive: true,
+          after_unknown: false,
+        },
+      },
+    };
+  }
+
+  it("accepts the matching sensitive kubeconfig refresh on an unchanged staging cluster", () => {
+    expect(() => assertStagingPreviewPoolOnly(refreshedPlan())).not.toThrow();
+  });
+
+  it.each([
+    ["missing drift", (p) => (p.resource_drift = [])],
+    ["duplicate drift", (p) => p.resource_drift.push(p.resource_drift[0])],
+    ["another cluster", (p) => (p.resource_drift[0].change.after.id = "elsewhere")],
+    ["another field", (p) => (p.resource_drift[0].change.before.version = "different")],
+    ["missing no-op", (p) => p.resource_changes.pop()],
+    ["planned cluster change", (p) => (p.resource_changes[1].change.actions = ["update"])],
+    ["moved resource", (p) => (p.resource_drift[0].previous_address = "another")],
+    ["unmatched prior output", (p) => (p.output_changes.kubeconfig.before = "different")],
+    ["unmatched current output", (p) => (p.output_changes.kubeconfig.after = "different")],
+    ["missing output", (p) => delete p.output_changes.kubeconfig],
+    ["non-sensitive output", (p) => (p.output_changes.kubeconfig.after_sensitive = false)],
+    ["unknown output", (p) => (p.output_changes.kubeconfig.after_unknown = true)],
+    ["unrelated output", (p) => (p.output_changes.other = { actions: ["update"] })],
+  ])("rejects a kubeconfig refresh with %s", (_reason, mutate) => {
+    const plan = refreshedPlan();
+    mutate(plan);
+    expect(() => assertStagingPreviewPoolOnly(plan)).toThrow();
+  });
+
   it("requires the pool-only check on the saved plan before apply and leaves the normal mode as default", () => {
     const workflow = parse(readFileSync(resolve(".github/workflows/platform-doks-foundation.yml"), "utf8"));
     const input = workflow.on.workflow_dispatch.inputs.preview_pool_only;
