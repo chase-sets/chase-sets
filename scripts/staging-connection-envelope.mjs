@@ -27,20 +27,34 @@ export function pendingRegistrationLockAllowanceLedgerRow(allowance = AUTH_PENDI
   return `| ${allowance.name} | ${allowance.environment} only | non-lock rolling ≤ ${allowance.maxNonLockRolling}, locks ≤ ${allowance.maxLockBackends}, rolling total ≤ ${allowance.maxRollingTotal}, every phase ≤ the tier limit |`;
 }
 
+// Helm coalesces an environment values file over the base per map key and replaces lists,
+// so a component's env list comes from the last file that sets it while envOverrides maps
+// merge key by key.
+function mergedComponent(baseValues, environmentValues, componentName) {
+  const base = baseValues.components[componentName] ?? {};
+  const overlay = environmentValues?.components?.[componentName] ?? {};
+  return {
+    ...base,
+    ...overlay,
+    envOverrides: { ...base.envOverrides, ...overlay.envOverrides },
+  };
+}
+
 // Mirrors templates/_helpers.tpl for a plain (non-secret) value: component envOverrides, then
 // global envOverrides, then the declared value. The chart drops overrides for undeclared names.
 export function effectiveComponentEnv(baseValues, environmentValues, componentName, name) {
-  const component = { ...baseValues.components[componentName], ...environmentValues?.components?.[componentName] };
+  const component = mergedComponent(baseValues, environmentValues, componentName);
   const declared = component.env?.find((entry) => entry.name === name);
   if (!declared) return undefined;
   if (declared.secret) throw new Error(`${componentName} ${name} is secret-backed and has no rendered value.`);
-  const globalOverrides = environmentValues?.global?.envOverrides ?? baseValues.global?.envOverrides ?? {};
-  return component.envOverrides?.[name] ?? globalOverrides[name] ?? declared.value ?? "";
+  const globalOverrides = { ...baseValues.global?.envOverrides, ...environmentValues?.global?.envOverrides };
+  return component.envOverrides[name] ?? globalOverrides[name] ?? declared.value ?? "";
 }
 
 function componentDeclaresEnv(baseValues, environmentValues, componentName, name) {
-  const component = { ...baseValues.components[componentName], ...environmentValues?.components?.[componentName] };
-  return Boolean(component.env?.some((entry) => entry.name === name));
+  return Boolean(
+    mergedComponent(baseValues, environmentValues, componentName).env?.some((entry) => entry.name === name),
+  );
 }
 
 // Mirrors the worker's getBooleanEnv: unset keeps the default, and anything outside the
@@ -179,6 +193,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     pooled: capacity.environments.doksStaging.pgbouncerServerBackendAllocation,
     relays: stagingListeners.relayListenerContexts.length,
     relayListenerContexts: stagingListeners.relayListenerContexts,
+    // The generation a rollout replaces. Rendered values describe only the target, so this
+    // assumes the deployed relay already matches it; a change of wake sources is a one-time
+    // transition that callers check with the deployed count.
+    previousRelays: options.previousRelays ?? stagingListeners.relayListenerContexts.length,
     dispatchersPerWorker: stagingListeners.dispatcherPerWorker,
     // KEDA can hold its maximum at any time, including during a seed or rollout.
     workerPods: stagingWorkerAutoscaling.enabled ? stagingWorkerAutoscaling.maxReplicaCount : stagingWorker.replicas,
@@ -188,6 +206,7 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     productionPooled: capacity.environments.production.pgbouncerServerBackendAllocation,
     productionRelays: productionListeners.relayListenerContexts.length,
     productionRelayListenerContexts: productionListeners.relayListenerContexts,
+    productionPreviousRelays: options.productionPreviousRelays ?? productionListeners.relayListenerContexts.length,
     productionDispatchersPerWorker: productionListeners.dispatcherPerWorker,
     productionWorkerPods,
     productionWaiters: capacity.environments.production.apiWaiterListenerDemand,
@@ -414,7 +433,9 @@ export function enforceStagingConnectionEnvelope(input) {
   if (
     ![input.workerPods, input.productionWorkerPods].every((pods) => Number.isInteger(pods) && pods >= 1) ||
     ![input.dispatchersPerWorker, input.productionDispatchersPerWorker].every((count) => count === 0 || count === 1) ||
-    ![input.relays, input.productionRelays].every((count) => Number.isInteger(count) && count >= 0)
+    ![input.relays, input.previousRelays, input.productionRelays, input.productionPreviousRelays].every(
+      (count) => Number.isInteger(count) && count >= 0,
+    )
   ) {
     throw new Error("Worker pod bounds, relay listeners and dispatcher listeners must be rendered whole counts.");
   }
@@ -439,25 +460,26 @@ export function enforceStagingConnectionEnvelope(input) {
   // A quiesce stops waiting for pods at its timeout and starts its Job anyway. If
   // that can come before a draining worker's grace ends, the Job can run beside the
   // old generation's listener relays, its dispatchers and its admitted host pass.
+  // Pre-upgrade phases drain the generation being replaced.
   const drainOverlap = (quiesceTimeoutSeconds, graceSeconds, overlap) =>
     quiesceTimeoutSeconds >= graceSeconds + QUIESCE_POD_REMOVAL_MARGIN_SECONDS ? 0 : overlap;
   const drains = {
     advisory: drainOverlap(
       input.scenarioQuiesceTimeoutSeconds,
       input.workerTerminationGraceSeconds,
-      input.relays + dispatchers.steady + categoryHost,
+      input.previousRelays + dispatchers.steady + categoryHost,
     ),
     bootstrap: drainOverlap(
       input.bootstrapQuiesceTimeoutSeconds,
       input.workerTerminationGraceSeconds,
-      input.relays + dispatchers.steady + categoryHost,
+      input.previousRelays + dispatchers.steady + categoryHost,
     ),
   };
   const productionDrains = {
     bootstrap: drainOverlap(
       input.bootstrapQuiesceTimeoutSeconds,
       input.productionWorkerTerminationGraceSeconds,
-      input.productionRelays + productionDispatchers.steady + productionCategoryHost,
+      input.productionPreviousRelays + productionDispatchers.steady + productionCategoryHost,
     ),
   };
   const workerStarts = input.nativeCategoryHost
@@ -484,7 +506,17 @@ export function enforceStagingConnectionEnvelope(input) {
   };
   const nonLockPhases = {
     steady: baseline,
-    rolling: input.pooled + 2 * input.relays + 2 * input.waiters + dispatchers.rolling + categoryHost + workerStarts,
+    // The relay lease admits one listening relay at a time, but it is released cooperatively:
+    // a stalled renewal or a hung UNLISTEN past the lease TTL lets the incoming relay listen
+    // while the outgoing one still holds its listeners, so a rollout counts both generations.
+    rolling:
+      input.pooled +
+      input.previousRelays +
+      input.relays +
+      2 * input.waiters +
+      dispatchers.rolling +
+      categoryHost +
+      workerStarts,
     representative: baseline + seed + workerStarts,
     advisory: input.pooled + input.waiters + bootstrap + drains.advisory,
     bootstrap: input.pooled + input.waiters + bootstrap + drains.bootstrap,
@@ -505,7 +537,8 @@ export function enforceStagingConnectionEnvelope(input) {
       productionCategoryHost,
     rolling:
       input.productionPooled +
-      2 * input.productionRelays +
+      input.productionPreviousRelays +
+      input.productionRelays +
       2 * input.productionWaiters +
       productionDispatchers.rolling +
       productionCategoryHost +
@@ -549,6 +582,7 @@ export function enforceStagingConnectionEnvelope(input) {
   return {
     pooled: input.pooled,
     relays: input.relays,
+    previousRelays: input.previousRelays,
     relayListenerContexts: input.relayListenerContexts,
     dispatchers,
     waiters: input.waiters,
@@ -571,6 +605,7 @@ export function enforceStagingConnectionEnvelope(input) {
     rollingTriggerHeadroom: input.trigger - nonLockPhases.rolling,
     productionLocks,
     productionRelays: input.productionRelays,
+    productionPreviousRelays: input.productionPreviousRelays,
     productionRelayListenerContexts: input.productionRelayListenerContexts,
     productionDispatchers,
     nonLockProductionPhases,

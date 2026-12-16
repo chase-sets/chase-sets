@@ -27,18 +27,19 @@ const registryRelayContexts = [
   "settlement",
 ];
 
-// Staging values with wake sources narrowed to Checkout, as production narrows them to
-// public-presence. The phase tests use this posture so their numbers do not move with it.
-const checkoutStagingValues = () => ({
-  ...buildPlatformHelmStagingValues(),
-  global: {
-    envOverrides: {
-      PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
-      PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "checkout",
+// Staging as it rendered before its wake sources narrowed to Checkout: every relay source.
+// The negative fixture; the phase tests read the actual rendered values.
+const sevenSourceStagingValues = () => {
+  const values = buildPlatformHelmStagingValues();
+  return {
+    ...values,
+    global: {
+      ...values.global,
+      envOverrides: { ...values.global?.envOverrides, PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "*" },
     },
-  },
-});
-const inputs = () => loadStagingConnectionEnvelopeInputs(process.cwd(), { stagingValues: checkoutStagingValues() });
+  };
+};
+const inputs = () => loadStagingConnectionEnvelopeInputs();
 
 // The fleet before the native host: no host, and Kubernetes' default 30 s grace.
 const incumbent = () => ({
@@ -86,6 +87,7 @@ describe("staging aggregate direct backend envelope", () => {
     expect(envelope).toMatchObject({
       pooled: 40,
       relays: 1,
+      previousRelays: 1,
       relayListenerContexts: ["checkout"],
       // One direct wake push dispatcher LISTEN per worker pod, two generations while rolling.
       dispatchers: { steady: 4, rolling: 8 },
@@ -132,20 +134,25 @@ describe("staging aggregate direct backend envelope", () => {
     const derive = (environmentValues) =>
       deriveWorkerWakeListeners({ baseValues, environmentValues, registryRelayContexts });
 
-    // Staging relays every registry source that has a direct listener URL until it narrows.
+    const everyListenerSource = [
+      "checkout",
+      "identity",
+      "inventory",
+      "marketplace",
+      "ordering",
+      "payments",
+      "public-presence",
+    ];
+    // Staging relays only Checkout, as production relays only public-presence.
     expect(derive(buildPlatformHelmStagingValues())).toEqual({
-      relayListenerContexts: [
-        "checkout",
-        "identity",
-        "inventory",
-        "marketplace",
-        "ordering",
-        "payments",
-        "public-presence",
-      ],
+      relayListenerContexts: ["checkout"],
       dispatcherPerWorker: 1,
     });
-    expect(derive(checkoutStagingValues())).toEqual({ relayListenerContexts: ["checkout"], dispatcherPerWorker: 1 });
+    // Unnarrowed, it relays every registry source that has a direct listener URL.
+    expect(derive(sevenSourceStagingValues())).toEqual({
+      relayListenerContexts: everyListenerSource,
+      dispatcherPerWorker: 1,
+    });
     expect(derive(buildPlatformHelmProductionValues())).toEqual({
       relayListenerContexts: ["public-presence"],
       dispatcherPerWorker: 1,
@@ -168,6 +175,42 @@ describe("staging aggregate direct backend envelope", () => {
       value: "maybe",
     });
     expect(() => derive(narrowed)).toThrow("non-boolean");
+  });
+
+  it("merges base and environment override maps per key, as Helm coalesces values files", () => {
+    const baseValues = buildPlatformHelmValues();
+    const worker = baseValues.components["platform-worker"];
+    const staging = buildPlatformHelmStagingValues();
+    expect(Object.keys(staging.components["platform-worker"].envOverrides ?? {})).not.toContain(
+      "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+    );
+    // A base component override outranks the environment's global override even when the
+    // environment sets other component overrides, so Helm renders every source here.
+    const componentOverride = {
+      ...baseValues,
+      components: {
+        ...baseValues.components,
+        "platform-worker": {
+          ...worker,
+          envOverrides: { ...worker.envOverrides, PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "*" },
+        },
+      },
+    };
+    expect(
+      deriveWorkerWakeListeners({ baseValues: componentOverride, environmentValues: staging, registryRelayContexts })
+        .relayListenerContexts,
+    ).toHaveLength(7);
+    // Base and environment global overrides coalesce too.
+    const globalOverride = {
+      ...baseValues,
+      global: {
+        ...baseValues.global,
+        envOverrides: { ...baseValues.global?.envOverrides, WORKER_WAKE_PUSH_DISPATCH_ENABLED: "false" },
+      },
+    };
+    expect(
+      deriveWorkerWakeListeners({ baseValues: globalOverride, environmentValues: staging, registryRelayContexts }),
+    ).toEqual({ relayListenerContexts: ["checkout"], dispatcherPerWorker: 0 });
   });
 
   it("counts one direct dispatcher per worker pod, two generations while rolling, in every phase workers run", () => {
@@ -198,19 +241,44 @@ describe("staging aggregate direct backend envelope", () => {
       ["productionWorkerPods", 1.5],
       ["dispatchersPerWorker", 2],
       ["relays", -1],
+      ["previousRelays", 0.5],
+      ["productionPreviousRelays", -1],
     ]) {
       expect(() => enforceStagingConnectionEnvelope({ ...input, [key]: value }), key).toThrow("whole counts");
     }
   });
 
-  it("names the decision when the rendered staging wake sources overflow the rolling trigger", () => {
+  it("names the decision when every staging wake source overflows the rolling trigger", () => {
+    const decision =
+      "Decision needed: reduce direct demand (narrow PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS or lower the worker maxReplicaCount)";
     // Every relay source on four workers: 40 + 14 relays + 16 waiters + 8 dispatchers + 3 host = 81 non-lock.
-    const input = loadStagingConnectionEnvelopeInputs();
+    const input = loadStagingConnectionEnvelopeInputs(process.cwd(), { stagingValues: sevenSourceStagingValues() });
     expect(input.relays).toBe(7);
     expect(() => enforceStagingConnectionEnvelope(input)).toThrow('"rolling":81');
-    expect(() => enforceStagingConnectionEnvelope(input)).toThrow(
-      "Decision needed: reduce direct demand (narrow PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS or lower the worker maxReplicaCount)",
+    expect(() => enforceStagingConnectionEnvelope(input)).toThrow(decision);
+  });
+
+  it("counts the outgoing relay generation beside the incoming one while wake sources change", () => {
+    // The relay lease is released cooperatively, so narrowing from seven sources to Checkout
+    // can briefly hold both: 40 + (7 + 1) relays + 16 waiters + 8 dispatchers + 3 host = 75
+    // non-lock, + 8 Auth locks = 83, one over the allowance's 82 rolling total.
+    const transition = loadStagingConnectionEnvelopeInputs(process.cwd(), { previousRelays: 7 });
+    expect(transition).toMatchObject({ relays: 1, previousRelays: 7 });
+    expect(() => enforceStagingConnectionEnvelope(transition)).toThrow(
+      '"nonLock":{"steady":56,"rolling":75,"representative":82,"advisory":84,"bootstrap":84}',
     );
+    expect(() => enforceStagingConnectionEnvelope(transition)).toThrow('"rolling":83');
+    expect(() => enforceStagingConnectionEnvelope(transition)).toThrow("Decision needed");
+    // Once both generations relay Checkout, the rollout fits under the allowance.
+    expect(enforceStagingConnectionEnvelope({ ...transition, previousRelays: 1 })).toMatchObject({
+      nonLockPhases: { rolling: 69 },
+      phases: { rolling: 77 },
+    });
+    // A draining old generation counts its own relays beside a pre-upgrade Job.
+    expect(enforceStagingConnectionEnvelope({ ...transition, previousRelays: 3 })).toMatchObject({
+      drains: { advisory: 10, bootstrap: 10 },
+      nonLockPhases: { rolling: 71, bootstrap: 80 },
+    });
   });
 
   it("counts the incumbent fleet's starting workers without the native host", () => {
