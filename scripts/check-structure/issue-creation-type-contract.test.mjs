@@ -39,8 +39,8 @@ const reviewedSites = {
   ".github/workflows/platform-merge-gate-verification.yml": 2,
   ".github/workflows/platform-merge-qualification-observer.yml": 4,
   ".github/workflows/platform-merge-qualification.yml": 3,
-  // Includes the added read-only current-head lookup before preview deploy.
-  ".github/workflows/platform-pr.yml": 3,
+  // Run metadata, merge queue, and the PR reads before preview deploy and release.
+  ".github/workflows/platform-pr.yml": 4,
   // The worker uses one read-only PR lookup for closed rechecks and one for idle drafts.
   ".github/workflows/platform-preview-cleanup-worker.yml": 2,
   ".github/workflows/platform-preview-cleanup.yml": 4,
@@ -98,7 +98,7 @@ const reviewedSiteContexts = {
     "4cc464eb0efccd4db0ad4b72a8d927522c0ead34f51ac484052c1aaa53195307",
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
-  ".github/workflows/platform-pr.yml": "d71f1432e8653ec2a107d75e8317e5d5c30b9428c8ca18ec2aa9958570f8fd2b",
+  ".github/workflows/platform-pr.yml": "9ce6c77f35a433aa655481a0a6c442b411428a6a772a822243c1ebc2facc98ed",
   ".github/workflows/platform-preview-cleanup-worker.yml":
     "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
   ".github/workflows/platform-preview-cleanup.yml": "3c611eb68eb498a537e5b0cb057d661d019af1c4ab8cb003f213fcddb3913b76",
