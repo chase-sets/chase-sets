@@ -1546,7 +1546,7 @@
       },
       "target": {
         "identity": "marketplace-catalog-search-row",
-        "selector": "[data-catalog-search] [data-catalog-mast]",
+        "selector": "[data-catalog-search]:has(form#search-form) [data-catalog-mast]",
         "populatedSelector": ":scope search:has(input[form='search-form'])"
       },
       "measurements": [
