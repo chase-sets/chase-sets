@@ -8,6 +8,7 @@ use corten::{
 use corten_ui::{Toast, Toaster};
 use platform::{
     section::{PageHeader, Section},
+    surface::Surface,
     theme,
     ui::toasts::Toasts,
 };
@@ -187,6 +188,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
+    Surface,
     MarketNav,
     market_nav::header::COMPONENT,
     Section,
@@ -206,7 +208,6 @@ pub const INVENTORY: &[Component] = &[
     DecisionCard,
     InventoryPage,
     InventoryItemPage,
-    platform::surface::Surface,
     ImportsPage,
     SkuReviewPage,
     platform::ui::badge::Badge,

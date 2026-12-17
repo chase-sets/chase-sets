@@ -6,6 +6,7 @@ use corten_ui::{Number, NumberField};
 use platform::{
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
+    surface::{Elevation, Surface},
     theme::gap_4,
     ui::motion::{Effect, Motion},
     ui::{
@@ -91,7 +92,10 @@ fn reason(t: CartMsg, reason: Reason) -> &'static str {
 #[component(css = CartItem)]
 pub fn CartHeading<'a>(t: CartMsg, search: &'a str) -> impl Render {
     html! {
-        <header class={(Section, Motion { effect: Effect::Controls })}>
+        <header
+            class={(Section, Surface { elevation: Elevation::Tinted }, Motion { effect: Effect::Controls })}
+            data-surface-role="cart-overview"
+        >
             <h1 class={SectionTitle}>{t.page_your_cart()}</h1>
             <a href={search}>
                 {t.page_keep_shopping()}
@@ -174,7 +178,9 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> i
                 </a>
             } else if matches!(screen.delivery, Delivery::Failed) {
                 <p class={Muted} role="status">{t.page_delivery_unknown()}</p>
-                <a class={Button} href={url::DeliveredCart::default()} data-reload rel="nofollow">{t.page_delivery_update()}</a>
+                <a class={Button} href={url::DeliveredCart::default()} data-reload rel="nofollow">
+                    {t.page_delivery_update()}
+                </a>
             }
             <CheckoutBar
                 t={t}
@@ -571,7 +577,12 @@ pub fn CartIssue<'a>(title: &'a str, text: &'a str) -> impl Render {
 #[component(css = CartItem)]
 pub fn CartTotals<'a>(t: CartMsg, items: u64, total: &'a MoneyDisplay, known: bool, focus: bool) -> impl Render {
     html! {
-        <dl id={CartCostsId} tabindex="-1" autofocus={focus} class={(Totals, AmountList {})}>
+        <dl
+            id={CartCostsId}
+            tabindex="-1"
+            autofocus={focus}
+            class={(Totals, AmountList {})}
+        >
             <div>
                 <dt>{t.page_items()}</dt>
                 <dd data-items>{items}</dd>

@@ -1,6 +1,10 @@
 use corten::prelude::*;
 
 /// Chase Sets surface paint, independent of an element's layout, spacing, and semantics.
+///
+/// Each role is emitted inside this component's stylesheet namespace. Keeping the role in that
+/// namespace lets screens use local names such as `spotlight` without inheriting the design
+/// system's campaign paint.
 pub enum Elevation {
     Flush,
     Tinted,
