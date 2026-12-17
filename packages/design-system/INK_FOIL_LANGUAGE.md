@@ -1,0 +1,84 @@
+# Ink & Foil Language
+
+Ink & Foil is the product language for Chase Sets: precise enough for a buyer comparing copies,
+warm enough for a collector discovering a set, and operationally calm enough for a seller or
+operator resolving the next task.
+
+This document is the shared contract for React design-system consumers and the Corten pilot. The
+implementation vocabulary is intentionally small. A page may compose these roles, but it must not
+invent a competing surface, tone, or copy system.
+
+## Product Promise
+
+Chase Sets helps people find the precise item and make a whole order economical. It helps stores
+and individual sellers keep stock and orders accurate. Every screen should make the next decision
+legible without overstating availability, savings, automation, condition, or profit.
+
+The product is merchandise-neutral and all-value: model the item, condition, provenance, and
+fulfillment evidence as data rather than baking a card-only assumption into the interface. The
+initial launch assortment is trading-card singles at every price point, graded cards, and sealed
+product such as booster and collection boxes. Other merchandise categories, including supplies,
+apparel, figures, and plush, should fit the same item and variant model as they become available.
+Catalog art is evidence for an item, not an endorsement by the publisher. When an image is
+unavailable, preserve the item identity and use the neutral fallback rather than inventing a face.
+
+## Semantic Roles
+
+| Role | Use for | Treatment | Example |
+| --- | --- | --- | --- |
+| `flush` | Page furniture and quiet grouping | No fill, border, or shadow | FAQ and shell sections |
+| `tinted` | A calm contextual grouping | Soft surface fill, no elevation | Cart overview or filter context |
+| `outlined` | A bounded comparison or boundary | Hairline border and surface fill | Fee comparison |
+| `elevated` | An entity a person can act on | Border, fill, and shadow | A listing or product entity |
+| `editorial` | Narrative product explanation | Brand-foil wash and quiet border | Launch story or game roster |
+| `spotlight` | One primary moment | Dark foil field, high contrast, restrained glow | Hero or final CTA |
+| `process` | Sequential work and operational state | Structured line texture and boundary | Seller queue or operations queue |
+
+Surface treatment is separate from layout and semantics. A heading still belongs in a semantic
+`section`, `header`, or `article`; a surface role only supplies paint. Do not use an elevated
+surface for page furniture, nest elevated surfaces, or use a surface role to signal a status that
+belongs to a badge or alert.
+
+## Typography And Data
+
+- Lead with the human outcome, then the proof or next action.
+- Use the canonical type scale. Display headings use Space Grotesk; body, labels, and controls use
+  IBM Plex Sans. Use IBM Plex Mono with tabular numerals for prices, quantities, ratings, fees, and
+  totals.
+- Keep catalog identity exact: game, set, printed number, condition, and grading data stay
+  distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
+- Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the
+  underlying state requires them. Never turn missing data into zero.
+
+## Imagery And Claims
+
+- Marketplace product imagery comes from promoted Catalog Product Asset Sets on the configured
+  first-party asset origin. Render the source unchanged with `object-fit: contain`.
+- Marketing examples may use only approved, credited, same-origin media. Keep publisher credits
+  and the independent-marketplace notice with the image; never imply endorsement.
+- Never hard-code provider URLs, copy seller photos into marketing assets, or use a stale face as
+  a fallback for an unavailable item.
+- Present capability in the tense it has earned. “Coming” and “draft” are product states, not
+  decorative hedges.
+
+## Responsive And Accessible Behavior
+
+- Design from the 320px phone rail upward. Preserve a readable heading, a 44px target, and a
+  no-script path for every primary action.
+- Let controls wrap before copy becomes unreadable. Keep tables, totals, and comparison labels
+  associated with their headings at every width.
+- Motion is press feedback or orientation, never required for comprehension. Respect the system
+  reduced-motion preference and the account appearance choice.
+- Use native headings, landmarks, labels, fieldsets, and links. A semantic surface must not
+  replace an accessible name, focus target, or error announcement.
+
+## Applying The Contract
+
+Before adding a new visual treatment, ask which role and which evidence it represents. If no role
+fits, update this contract and the design-system implementation together. The Corten implementation
+is `deployables/corten-pilot/platform/src/surface.rs`; React consumers use the canonical `Surface`
+primitive documented in the component index.
+
+The public landing page, discovery feature, cart overview, seller desk queue, and operations queue
+are the reference compositions. New screens should reuse their role vocabulary and regression
+assertions rather than adding page-local paint.
