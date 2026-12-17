@@ -2642,8 +2642,48 @@ function expectedPublicPresenceEnrollment(base, workspaces) {
   };
 }
 
-function expectOnlyPublicPresenceEnrollmentDelta(changedFiles, workspaces = listWorkspacePackages({ repoRoot })) {
+// The base classifier enrolled a foreign citation-fence path as a Public Presence test file, so once
+// Public Presence carries its own test:db script that enrollment alone set the base DB bit. The current
+// classifier never lets enrollment add DB capability. Credit the base with that bit only when removing
+// Public Presence's DB scripts, and nothing else, still requires DB tests.
+function withoutPublicPresenceDbScripts(workspaces) {
+  return workspaces.map((workspace) =>
+    workspace.name === publicPresenceWorkspaceName
+      ? {
+          ...workspace,
+          packageJson: {
+            ...workspace.packageJson,
+            scripts: Object.fromEntries(
+              Object.entries(workspace.packageJson.scripts ?? {}).filter(
+                ([name]) => name !== "test:db" && !name.startsWith("test:db:"),
+              ),
+            ),
+          },
+        }
+      : workspace,
+  );
+}
+
+function baseWithoutTestOnlyPublicPresenceDb(changedFiles, workspaces) {
   const base = baseChangeScope.classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
+  if (
+    !base.dbTestsRequired ||
+    !base.directlyTestOnlyAffectedWorkspaces.includes(publicPresenceWorkspaceName) ||
+    base.runtimeAffectedWorkspaces.includes(publicPresenceWorkspaceName) ||
+    base.devDependencyTestAffectedWorkspaces.includes(publicPresenceWorkspaceName)
+  ) {
+    return base;
+  }
+  const counterfactual = baseChangeScope.classifyChanges({
+    changedFiles,
+    workspaces: withoutPublicPresenceDbScripts(workspaces),
+    baseDir: repoRoot,
+  });
+  return counterfactual.dbTestsRequired ? base : { ...base, dbTestsRequired: false };
+}
+
+function expectOnlyPublicPresenceEnrollmentDelta(changedFiles, workspaces = listWorkspacePackages({ repoRoot })) {
+  const base = baseWithoutTestOnlyPublicPresenceDb(changedFiles, workspaces);
   const head = classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
   const expected = expectedPublicPresenceEnrollment(base, workspaces);
   const label = JSON.stringify(changedFiles);
@@ -2743,6 +2783,35 @@ describe("change-scope", () => {
     expect(output.unit_tests).toBe("true");
   });
 
+  it("requires DB tests for Public Presence's own DB proof only when its runtime or proof changes", () => {
+    const workspaces = listWorkspacePackages({ repoRoot });
+    const publicPresence = workspaces.find(({ name }) => name === publicPresenceWorkspaceName);
+    expect(publicPresence.packageJson.scripts["test:db"]).toContain("promo-bar-legacy-claim-retirement.db.test.ts");
+    const db = (changedFiles) => classifyChanges({ changedFiles, workspaces, baseDir: repoRoot }).dbTestsRequired;
+    const citation = ["scripts/verify-static-surfaces.mjs"];
+    expect(db(citation)).toBe(false);
+    // The base's DB bit for the citation input comes only from its test-only Public Presence enrollment.
+    const base = baseChangeScope.classifyChanges({ changedFiles: citation, workspaces, baseDir: repoRoot });
+    expect(base.dbTestsRequired).toBe(true);
+    expect(base.directlyTestOnlyAffectedWorkspaces).toContain(publicPresenceWorkspaceName);
+    expect(
+      baseChangeScope.classifyChanges({
+        changedFiles: citation,
+        workspaces: withoutPublicPresenceDbScripts(workspaces),
+        baseDir: repoRoot,
+      }).dbTestsRequired,
+    ).toBe(false);
+    expect(db(["bounded-contexts/public-presence/features/promo-bar/api/seed.ts"])).toBe(true);
+    expect(db(["bounded-contexts/public-presence/tests/promo-bar-legacy-claim-retirement.db.test.ts"])).toBe(true);
+    expect(db([...citation, "bounded-contexts/inventory/features/import-batches/api/runtime.ts"])).toBe(true);
+    const sweep = classifyChanges({
+      changedFiles: [".github/workflows/platform-pr.yml"],
+      workspaces,
+      baseDir: repoRoot,
+    });
+    expect(sweep.dbTestsRequired).toBe(true);
+    expect(sweep.affectedWorkspaces).toEqual([]);
+  });
   it.each(publicPresenceEnrollmentCorpus)(
     "changes only Public Presence enrollment against the base for $name",
     ({ changedFiles }) => {
