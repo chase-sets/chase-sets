@@ -1068,6 +1068,14 @@ pub mod url {
         pub struct Desk;
     }
 
+    /// Settlement proceeds attributed by currency, with the existing pricing quantity proxy kept
+    /// separate from cash-to-publication timing (see `turnaround`).
+    #[corten::routes(state = crate::app::Shared, area = Turnaround, caller = crate::auth::PayoutViewer)]
+    pub mod turnaround {
+        #[route("/account/desk/turnaround", get = crate::turnaround::page)]
+        pub struct Turnaround;
+    }
+
     /// Seller checkout (Checkout's `sell-checkout-session` and `sell-checkout-confirmation`): anyone,
     /// a guest's being a review of the guest sell list. Its handlers take who is asking, if anyone
     /// (see `sell_checkout`).
@@ -2136,6 +2144,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
                 .deadline(crate::seller_listing::DEADLINE)
         })
         .area(|area| url::desk::area(area, shared.clone()).components(views::DESK))
+        .area(|area| url::turnaround::area(area, shared.clone()).components(views::TURNAROUND))
         .area(|area| url::desk_offers::area(area, shared.clone()).components(views::SELL_LIST))
         .area(|area| url::sell_checkout::area(area, shared.clone()).components(views::SELL_CHECKOUT))
         .area(|area| url::shipping_setup::area(area, shared.clone()).components(views::SHIPPING_SETUP))

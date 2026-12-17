@@ -1,0 +1,20 @@
+{
+  "title": "Proceeds turnaround",
+  "description": "See sale money waiting for release and available to fund replacement stock.",
+  "back": "Back to Seller Desk",
+  "waiting": "Waiting for release",
+  "available": "Available to fund stock",
+  "corrections": "Corrections",
+  "coverage": "Pricing coverage",
+  "quantity_proxy": "Existing quantity proxy",
+  "quantity_proxy_description": "This is the existing quantity estimate, not cash turnaround.",
+  "publication_unavailable": "Replacement listing publication confirmation is unavailable from the current API.",
+  "pricing_unavailable": "Pricing coverage is temporarily unavailable.",
+  "no_money": "No sale proceeds are recorded yet.",
+  "invalid_rows": "Some ledger rows could not be measured and remain unavailable.",
+  "currency": "Currency {currency}",
+  "median_wait": "Median quantity wait: {days} days",
+  "coverage_units": "Units covered: {ratio}",
+  "coverage_listings": "Listings covered: {ratio}",
+  "observed_unavailable": "Observed cash-to-publication timing: Unavailable"
+}

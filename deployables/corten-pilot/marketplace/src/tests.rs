@@ -20342,6 +20342,7 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
 }
 
 const MONEY: &str = "/account/desk/money";
+const TURNAROUND: &str = "/account/desk/turnaround";
 
 /// Settlement's reads and writes for the money page's sessions (`banker`, `payout_reader`,
 /// `busy_banker`). The wallet holds $26.83 with $106.96 pending; payout setup is ready. Three payouts:
@@ -20804,6 +20805,21 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
         headers[header::LOCATION].to_str().unwrap().starts_with("/sign-in?returnTo=%2Faccount%2Fdesk%2Fmoney"),
         "{headers:?}"
     );
+}
+
+#[tokio::test]
+async fn proceeds_turnaround_is_currency_isolated_and_keeps_publication_unknown() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("banker"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Proceeds turnaround"), "{html}");
+    assert!(html.contains("Waiting for release") && html.contains("Available to fund stock"), "{html}");
+    assert!(html.contains("$30.00") && html.contains("$56.83"), "sale and correction remain separate from fees: {html}");
+    assert!(html.contains("Cash-to-publication timing"));
+    assert!(html.contains("Replacement listing publication confirmation is unavailable"));
+    assert!(html.contains("Existing quantity proxy") && html.contains("not cash turnaround"), "{html}");
+    assert!(html.contains("Existing quantity proxy") && html.contains("not cash turnaround"));
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/settlement/wallet/entries"));
 }
 
 #[tokio::test]

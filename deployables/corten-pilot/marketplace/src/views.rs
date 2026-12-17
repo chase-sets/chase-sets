@@ -88,6 +88,7 @@ mod submitted_offers_page;
 mod support_list_page;
 mod support_page;
 mod team_page;
+mod turnaround_page;
 
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
@@ -167,6 +168,7 @@ pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, Sub
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
 pub use team_page::TeamPage;
+pub use turnaround_page::TurnaroundPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
@@ -331,6 +333,9 @@ pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 
 /// The Seller Desk home (`/account/desk`).
 pub const DESK: &[Component] = &[DeskPage];
+
+/// Settlement proceeds attributed by currency (`/account/desk/turnaround`).
+pub const TURNAROUND: &[Component] = &[TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A payout's breakdown opens with
 /// `command="show-modal"`; a wallet adjustment's is drawn open (corten-ui's `dialog::modalClosedBy`).
