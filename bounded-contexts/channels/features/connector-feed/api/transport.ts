@@ -20,6 +20,7 @@ import {
   assertConnectorInbound,
   assertConnectorReport,
   ConnectorTransportError,
+  isConnectorLiveMoveAdmission,
   isConnectorStagedRunBinding,
 } from "../domain/transport";
 import { readConnectorPairingContext } from "../read-model/pairing-context";
@@ -58,7 +59,7 @@ export function createConnectorTransport(
     outboundSync: OutboundSyncServices;
     registry: ChannelProviderRegistry;
     readyToShipCanaryOwnerUserId?: string;
-    stagedRuns?: Pick<TcgplayerCsvServices, "bindConnectorReadbackRun">;
+    stagedRuns?: Pick<TcgplayerCsvServices, "bindConnectorReadbackRun" | "admitConnectorReadbackMove">;
     resolvePolicy: () => Promise<ResolvedPolicy<ConnectorPolicy>>;
     /** Inventory's channel SKU links; absent, the connector is never asked to read SKUs. */
     skuReads?: ChannelSkuReadPort;
@@ -468,6 +469,38 @@ export function createConnectorTransport(
     },
     async report(input: RequestAuthority, value: unknown, identify: Identify) {
       await policy();
+      if (isConnectorLiveMoveAdmission(value)) {
+        // Journaling a run's one Move to Live precedes the move, under the same report scope as the bind.
+        // Issue: https://github.com/chase-sets/chase-sets/issues/12495
+        const stagedRuns = deps.stagedRuns;
+        if (!stagedRuns) throw new OutboundSyncError("run-settlement-unavailable");
+        await deps.authority.withAuthority(
+          { ...input, operation: "report" },
+          async (authority, db) => {
+            if (!authority.pairingId) throw new ConnectorPairingError("invalid-credential");
+            const context = await readConnectorPairingContext(db, authority.connectionId, authority.pairingId);
+            try {
+              await stagedRuns.admitConnectorReadbackMove(
+                db,
+                {
+                  connectionId: authority.connectionId,
+                  reservationId: value.reservationId,
+                  claimant: { claimantKind: "connector", claimantId: authority.pairingId },
+                  runId: value.liveMove.runId,
+                  stagedReadback: value.liveMove.stagedReadback,
+                  admittedAt: now().toISOString(),
+                },
+                context,
+              );
+            } catch (error) {
+              if (!(error instanceof ChannelSyncRunError)) throw error;
+              throw new OutboundSyncError(error.code === "invalid-input" ? "invalid-input" : "stale-fence");
+            }
+          },
+          identify,
+        );
+        return;
+      }
       if (isConnectorStagedRunBinding(value)) {
         // Binding a connector-composed Staged run precedes any write, under the same report scope:
         // a new scope would strand every existing pairing. Issue: https://github.com/chase-sets/chase-sets/issues/12623

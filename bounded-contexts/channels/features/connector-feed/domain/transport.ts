@@ -158,6 +158,22 @@ export function isConnectorStagedRunBinding(
   return true;
 }
 
+/**
+ * A report that journals a bound run's one Move to Live before the extension sends it; the Staged
+ * verdict grammar is Channels' own. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export function isConnectorLiveMoveAdmission(
+  value: unknown,
+): value is Readonly<{ reservationId: string; liveMove: Readonly<{ runId: string; stagedReadback: unknown }> }> {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.hasOwn(value, "liveMove"))
+    return false;
+  assertClosedRecord(value, ["reservationId", "liveMove"], "connector live move admission");
+  text(value.reservationId);
+  assertClosedRecord(value.liveMove, ["runId", "stagedReadback"], "connector live move");
+  text(value.liveMove.runId);
+  return true;
+}
+
 export function assertConnectorReport(value: unknown): asserts value is ConnectorReport {
   assertClosedRecord(value, ["reservationId", "outcomes", "runSettlement"], "connector report");
   text(value.reservationId);

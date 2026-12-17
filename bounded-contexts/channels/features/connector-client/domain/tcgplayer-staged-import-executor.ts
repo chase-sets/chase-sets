@@ -18,6 +18,23 @@ import {
   type StagedImportSend,
 } from "./staged-import-dispatch";
 import type { StagedImportCapturePlan } from "./staged-import-fit";
+import { isLiveExportAuthorityRequest, tcgplayerLiveExportAuthority } from "./live-export-authority";
+import {
+  deriveTcgplayerLiveMoveExpectedState,
+  deriveTcgplayerLiveMoveReadbackVerdict,
+  parseTcgplayerLiveMoveRead,
+  type TcgplayerLiveMoveExpectedState,
+  type TcgplayerLiveMoveRead,
+  type TcgplayerLiveMoveReadbackAuthority,
+  type TcgplayerLiveMoveReadbackVerdict,
+} from "./tcgplayer-live-move-readback-verdict";
+import {
+  TcgplayerMoveToLiveQualificationError,
+  tcgplayerMoveToLiveAuthority,
+  type TcgplayerMoveToLiveAcknowledgement,
+  type TcgplayerMoveToLiveQualification,
+  type TcgplayerMoveToLiveStage,
+} from "./tcgplayer-move-to-live-qualification";
 import { parseStrictJson } from "./strict-json";
 import { buildTcgplayerStagedImportEnvelope } from "./tcgplayer-staged-import-envelope";
 import {
@@ -63,7 +80,8 @@ export type TcgplayerStagedImportRefusalReason =
  * The executor's decision once a mutation hop was sent: `staged` from a final read that proves the
  * bracket, or either kind from the one reconciliation read that resolves an ambiguous bracket. Any
  * other stop throws and the coordinator journals the reservation unknown until that read. Refusals
- * before any write never reach it: they settle without a run, as Staged holds.
+ * before any write never reach it: they settle without a run, as Staged holds. `live` settles an
+ * admitted Move to Live from a complete fresh Live export, or from the one Live reconciliation read.
  */
 export type TcgplayerStagedImportBracketDecision =
   | Readonly<{
@@ -77,6 +95,11 @@ export type TcgplayerStagedImportBracketDecision =
       uploadAttemptedAt: string;
       uploadFileName: string;
       readback: Extract<TcgplayerStagedImportReadbackVerdict, { kind: "outcome-unknown" }>;
+    }>
+  | Readonly<{
+      kind: "live";
+      expected: TcgplayerLiveMoveExpectedState;
+      liveReadback: TcgplayerLiveMoveReadbackVerdict;
     }>;
 
 /** The bound run a decision settles; reconciliation after a restart knows only its batch digest. */
@@ -102,6 +125,12 @@ export type TcgplayerStagedImportExecutorPorts = Pick<ConnectorExecutorPorts, "c
     ): ExecutorResult;
     /** Hermetic harnesses pass a labelled loopback origin; production uses the qualified host. */
     providerOrigin?: string;
+    /**
+     * The Move to Live after a proven bracket. Absent, a proven bracket settles Staged-applied and nothing
+     * reaches Live. Built only by createTcgplayerMoveToLiveStage, which the qualified host cannot do until
+     * a founder window records the Move to Live qualification. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+     */
+    moveToLive?: TcgplayerMoveToLiveStage;
   }>;
 
 const hopOrder: readonly TcgplayerStagedImportHop[] = ["priorRead", "initialize", "upload", "finalize", "finalRead"];
@@ -131,7 +160,10 @@ const marketColumns = new Set([
 ]);
 const composedColumns = new Set(["Add to Quantity", "TCG Marketplace Price"]);
 
-export const stagedImportRequestId = (hop: TcgplayerStagedImportHop) => `staged-${hop}`;
+export const stagedImportRequestId = (hop: TcgplayerStagedImportHop | "move" | "liveRead") => `staged-${hop}`;
+// The move form's encoded ceiling, checked with the longest admitted upload id before any write.
+const moveRequestMaxBytes = 8_192;
+const liveReadUrl = `${tcgplayerLiveExportAuthority.path}?${tcgplayerLiveExportAuthority.query}`;
 
 /** The seller-facing hold for each refusal; the server retries or explains it without a bound run. */
 export const tcgplayerStagedImportRefusalHolds = Object.freeze({
@@ -186,9 +218,10 @@ function nothingToStageResult(unit: OperationUnit): ExecutorResult {
 }
 
 /**
- * The production run law for a completed bracket against the server-bound connector-readback run. A
- * Staged observation is not a Live publication, so every member settles outcome-unknown and the run
- * settles application-unknown carrying the readback verdict, until a Staged-only outcome exists.
+ * The production run law for a decision against the server-bound connector-readback run. A Staged
+ * observation is never a Live publication: a proven bracket settles Staged-applied and an unproven one
+ * application-unknown, both leaving every member outcome-unknown. Only an admitted move whose fresh Live
+ * export proved every member settles Live `applied`, carrying that Live verdict.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12495
  */
 export function tcgplayerStagedImportRunSettlement(
@@ -196,13 +229,44 @@ export function tcgplayerStagedImportRunSettlement(
   run: TcgplayerStagedImportSettledRun,
   decision: TcgplayerStagedImportBracketDecision,
 ): ExecutorResult {
+  const runId = stagedImportBoundRunId(run.batchDigest);
+  if (decision.kind === "live") {
+    const applied = decision.liveReadback.kind === "applied";
+    const listings = new Map(decision.expected.members.map((member) => [member.operationId, member]));
+    if (unit.members.length !== listings.size || unit.members.some((member) => !listings.has(member.operationId)))
+      refuse();
+    return {
+      ...listingOutcomes(unit, (member) =>
+        applied
+          ? {
+              kind: "applied",
+              result: { kind: "succeeded", externalListingId: listings.get(member.operationId)!.externalListingId },
+            }
+          : { kind: "outcome-unknown" },
+      ),
+      runSettlement: {
+        runId,
+        // The bind created the run at revision 0; the admitted move is its one later revision.
+        expectedRunRevision: 1,
+        fromState: "awaiting-live-verification",
+        toState: applied ? "applied" : "application-unknown",
+        verificationSnapshotId: null,
+        verificationSnapshotGeneration: null,
+        uploadAttemptedAt: null,
+        uploadFileName: null,
+        importSummary: null,
+        stagedReadback: null,
+        liveReadback: decision.liveReadback,
+      },
+    };
+  }
   return {
     ...listingOutcomes(unit, () => ({ kind: "outcome-unknown" })),
     runSettlement: {
-      runId: stagedImportBoundRunId(run.batchDigest),
+      runId,
       expectedRunRevision: 0,
       fromState: "awaiting-verification",
-      toState: "application-unknown",
+      toState: decision.kind === "staged" ? "staged-applied" : "application-unknown",
       verificationSnapshotId: null,
       verificationSnapshotGeneration: null,
       uploadAttemptedAt: null,
@@ -369,6 +433,116 @@ async function acknowledge(
 
 const encodedBytes = (body: string) => encoder.encode(body).byteLength;
 
+/** The move form in the qualified field order; the upload id is the bracket's initialize continuation. */
+function moveBody(qualification: TcgplayerMoveToLiveQualification, stagedPricingUploadId: string): string {
+  const form = new URLSearchParams();
+  for (const field of qualification.form)
+    form.append(field.key, field.value.kind === "upload-id" ? stagedPricingUploadId : field.value.value);
+  return form.toString();
+}
+
+/**
+ * Accepts only the qualified positive move acknowledgement: its status and JSON type, an object within
+ * its byte bound whose keys are exactly the observed outcome lists, each an array of objects naming a SKU,
+ * and every refusal list empty. It only permits the Live read; it is never proof that a listing moved.
+ */
+async function acknowledgeMove(response: Response, expected: TcgplayerMoveToLiveAcknowledgement): Promise<void> {
+  const type = (response.headers.get("content-type") ?? "").toLowerCase();
+  if (
+    response.status !== expected.status ||
+    !(type === expected.contentType || type.startsWith(`${expected.contentType};`))
+  ) {
+    await response.body?.cancel().catch(() => {});
+    return unknown();
+  }
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await boundedResponseBody(response, expected.maxBytes);
+  } catch {
+    return unknown();
+  }
+  if (!bytes) return unknown();
+  try {
+    let body: unknown;
+    try {
+      body = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      return unknown();
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return unknown();
+    const record = body as Record<string, unknown>;
+    if (
+      Object.keys(record).length !== expected.outcomeLists.length ||
+      expected.outcomeLists.some((key) => {
+        const list = record[key];
+        return (
+          !Object.hasOwn(record, key) ||
+          !Array.isArray(list) ||
+          list.some(
+            (item) =>
+              !item ||
+              typeof item !== "object" ||
+              Array.isArray(item) ||
+              !Object.hasOwn(item, expected.skuField) ||
+              !["string", "number"].includes(typeof (item as Record<string, unknown>)[expected.skuField]),
+          ) ||
+          (expected.refusalLists.includes(key) && list.length !== 0)
+        );
+      })
+    )
+      return unknown();
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/**
+ * Reads a fresh Live export within the qualified limits. The authority is judged from the request this
+ * executor actually sent; anything but a complete CSV body under the pinned Live header is unread, never proof.
+ */
+async function readLiveExport(
+  sent: Request,
+  response: Response,
+  qualification: TcgplayerMoveToLiveQualification,
+): Promise<Readonly<{ post: TcgplayerLiveMoveRead; authority: TcgplayerLiveMoveReadbackAuthority }>> {
+  const contentType = response.headers.get("content-type") ?? "";
+  const authority: TcgplayerLiveMoveReadbackAuthority = {
+    origin: "worker",
+    method: "GET",
+    liveExport: sent.method === "GET" && isLiveExportAuthorityRequest(sent),
+    status: response.status,
+    contentType,
+  };
+  if (response.status !== 200 || !/^text\/csv(?:\s*;|$)/i.test(contentType)) {
+    await response.body?.cancel().catch(() => {});
+    return { post: { kind: "unread", reason: "authority-unavailable" }, authority };
+  }
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await boundedResponseBody(response, qualification.liveReadback.maxBytes);
+  } catch (error) {
+    return {
+      post: {
+        kind: "unread",
+        reason: error instanceof StagedImportResponseOverflowError ? "overflow-readback" : "unreadable-readback",
+      },
+      authority,
+    };
+  }
+  if (!bytes) return { post: { kind: "unread", reason: "overflow-readback" }, authority };
+  try {
+    let csv: string;
+    try {
+      csv = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return { post: { kind: "unread", reason: "unreadable-readback" }, authority };
+    }
+    return { post: parseTcgplayerLiveMoveRead(csv, qualification.liveReadback.maxRecords), authority };
+  } finally {
+    bytes.fill(0);
+  }
+}
+
 /**
  * One reservation, one bracket: prior read, initialize, upload, finalize, final read, each through
  * the coordinator's floor-paced send. Applied status comes only from complete, matching readback.
@@ -379,7 +553,22 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
   const referenceColumns = qualification.classification.upload.flatMap((field) =>
     field.class.kind === "verbatim-reference-column" ? [field.class.column] : [],
   );
-  const prepared = new Map<string, Readonly<{ run: StagedBasisRun; fileName: string; initialize: string }>>();
+  const moveStage = ports.moveToLive;
+  // The stage must name this executor's origin and the staged qualification whose uploads it moves.
+  if (
+    moveStage &&
+    (moveStage.origin !== origin || moveStage.qualification.stagedCaptureDigest !== qualification.captureDigest)
+  )
+    throw new TcgplayerMoveToLiveQualificationError("staged-qualification-mismatch");
+  const prepared = new Map<
+    string,
+    Readonly<{
+      run: StagedBasisRun;
+      fileName: string;
+      initialize: string;
+      liveExpected: TcgplayerLiveMoveExpectedState | null;
+    }>
+  >();
 
   const request = (path: string, body?: string) =>
     new Request(new URL(path, origin), {
@@ -432,6 +621,57 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
     };
   }
 
+  async function liveSales(expected: TcgplayerLiveMoveExpectedState) {
+    if (!moveStage?.sales) return null;
+    return moveStage.sales(expected).catch(() => null);
+  }
+
+  /**
+   * Resolves an ambiguous move with one fresh, floor-paced Live export read and nothing else: never a
+   * second move, a Staged read or an inferred rollback. A read already spent, or one that settled with an
+   * error, proves nothing and the move settles unknown; a read that never left keeps it pending.
+   */
+  async function reconcileLiveMove(
+    unit: OperationUnit,
+    staged: StagedImportReconciliationRead,
+  ): Promise<ExecutorResult | null> {
+    const liveMove = staged.liveMove!;
+    // A journaled move this executor cannot judge stays unknown rather than being reconciled on Staged.
+    if (!moveStage) return null;
+    const { expected } = liveMove;
+    const decide = (liveReadback: TcgplayerLiveMoveReadbackVerdict) =>
+      ports.settle(unit, { batchDigest: liveMove.batchDigest }, { kind: "live", expected, liveReadback });
+    const unread = (reason: "authority-unavailable"): TcgplayerLiveMoveReadbackVerdict => ({
+      kind: "outcome-unknown",
+      reason,
+      counts: { postRows: 0, members: expected.members.length, soldUnits: 0 },
+    });
+    if (liveMove.read === "spent") return decide(unread("authority-unavailable"));
+    let response: Response;
+    const liveRequest = request(liveReadUrl);
+    try {
+      response = await staged.read(liveRequest, {
+        maximumDurationMs: moveStage.qualification.hops.liveRead.maximumDurationMs,
+        platformReadMs,
+        parsingMs,
+        reportMs,
+      });
+    } catch (error) {
+      if (error instanceof StagedImportDispatchError && error.code === "staged-import-read-failed")
+        return decide(unread("authority-unavailable"));
+      return null;
+    }
+    const live = await readLiveExport(liveRequest, response, moveStage.qualification);
+    return decide(
+      deriveTcgplayerLiveMoveReadbackVerdict({
+        expected,
+        post: live.post,
+        sales: await liveSales(expected),
+        authority: live.authority,
+      }),
+    );
+  }
+
   return Object.freeze({
     key: tcgplayerStagedImportExecutorKey,
     accepts: [
@@ -469,10 +709,29 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
           if (mutationHops.some((hop) => encodedBytes(envelope[hop]) > tcgplayerStagedImportRequestMaxBytes[hop]))
             throw new Error("unfit");
           initialize = envelope.initialize;
+          if (
+            moveStage &&
+            encodedBytes(moveBody(moveStage.qualification, continuationPlaceholder)) > moveRequestMaxBytes
+          )
+            throw new Error("unfit");
         } catch {
           return { ready: false, result: tcgplayerStagedImportHoldResult(unit, "unfit-batch") } as const;
         }
       }
+      // Every member's Live target, journaled before the move; without it the batch stops at Staged-applied.
+      const liveExpected =
+        moveStage && run.composedRows.length
+          ? deriveTcgplayerLiveMoveExpectedState(
+              run.members.map((member) => ({
+                operationId: member.operationId,
+                externalListingId: member.externalListingId,
+                basisTotalQuantity: member.basisTotalQuantity,
+                basisPriceAmountMinor: member.basisPriceAmountMinor,
+                targetQuantity: member.targetQuantity,
+                targetPriceAmountMinor: member.targetPriceAmountMinor,
+              })),
+            )
+          : null;
       const plan: StagedImportCapturePlan = {
         schemaVersion: 1,
         source: "capture-derived",
@@ -488,17 +747,34 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         composedRows: run.composedRows.length,
         // No composed rows means no provider requests at all.
         requests: run.composedRows.length
-          ? hopOrder.map((hop) => ({
-              requestId: stagedImportRequestId(hop),
-              kind: hop === "priorRead" || hop === "finalRead" ? ("read" as const) : ("mutation" as const),
-              maximumDurationMs: qualification.hops[hop].maximumDurationMs,
-            }))
+          ? [
+              ...hopOrder.map((hop) => ({
+                requestId: stagedImportRequestId(hop),
+                kind: hop === "priorRead" || hop === "finalRead" ? ("read" as const) : ("mutation" as const),
+                maximumDurationMs: qualification.hops[hop].maximumDurationMs,
+              })),
+              // The move and its fresh Live read, in the same reservation as the bracket that proved it.
+              ...(moveStage && liveExpected
+                ? [
+                    {
+                      requestId: stagedImportRequestId("move"),
+                      kind: "live-mutation" as const,
+                      maximumDurationMs: moveStage.qualification.hops.move.maximumDurationMs,
+                    },
+                    {
+                      requestId: stagedImportRequestId("liveRead"),
+                      kind: "live-read" as const,
+                      maximumDurationMs: moveStage.qualification.hops.liveRead.maximumDurationMs,
+                    },
+                  ]
+                : []),
+            ]
           : [],
         platformReadMs,
         parsingMs,
         reportMs,
       };
-      prepared.set(unit.reservation.reservationId, { run, fileName, initialize });
+      prepared.set(unit.reservation.reservationId, { run, fileName, initialize, liveExpected });
       return {
         ready: true,
         stagedImport: { plan, batchDigest: run.batchDigest, composedRows: run.composedRows.length },
@@ -603,15 +879,56 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
               },
             })
           : unreadVerdict(final.reason, counts);
-      if (verdict.kind === "applied")
-        return ports.settle(unit, run, {
-          kind: "staged",
-          uploadAttemptedAt,
-          uploadFileName: fileName,
-          readback: verdict,
-        });
       // An unproven final read is not a decision: the reservation stays unknown until one reconciliation read.
-      return unknown();
+      if (verdict.kind !== "applied") return unknown();
+      const stagedApplied = () =>
+        ports.settle(unit, run, { kind: "staged", uploadAttemptedAt, uploadFileName: fileName, readback: verdict });
+      const liveExpected = entry.liveExpected;
+      if (!moveStage || !liveExpected) return stagedApplied();
+      if (!staged.rememberMove || !staged.admitMove) return refuse();
+
+      // The final Staged read just proved Staged Total = basis + delta for every member, and Staged Total
+      // tracks Live (qualified), so no sale or stock change moved the basis. The server rechecks each
+      // member's claim and desire before it journals the one move. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+      await staged.rememberMove({
+        schemaVersion: 1,
+        batchDigest: run.batchDigest,
+        expected: liveExpected,
+        read: "pending",
+      });
+      try {
+        await staged.admitMove({ runId: stagedImportBoundRunId(run.batchDigest), stagedReadback: verdict });
+      } catch (error) {
+        // The server refused before journaling the move, so it was never sent: the batch is Staged-applied.
+        if (error instanceof StagedImportDispatchError && error.code === "staged-import-move-refused")
+          return stagedApplied();
+        throw error;
+      }
+      await acknowledgeMove(
+        await staged.send(
+          stagedImportRequestId("move"),
+          request(tcgplayerMoveToLiveAuthority.movePath, moveBody(moveStage.qualification, stagedPricingUploadId)),
+        ),
+        moveStage.qualification.acknowledgement,
+      );
+      const liveRequest = request(liveReadUrl);
+      const live = await readLiveExport(
+        liveRequest,
+        await staged.send(stagedImportRequestId("liveRead"), liveRequest),
+        moveStage.qualification,
+      );
+      // An unusable Live read proves nothing either way: the move stays unknown until one Live reconciliation read.
+      if (live.post.kind !== "read") return unknown();
+      return ports.settle(unit, run, {
+        kind: "live",
+        expected: liveExpected,
+        liveReadback: deriveTcgplayerLiveMoveReadbackVerdict({
+          expected: liveExpected,
+          post: live.post,
+          sales: await liveSales(liveExpected),
+          authority: live.authority,
+        }),
+      });
     },
     /**
      * Resolves an ambiguous bracket without any write: one fresh, floor-paced Staged read either proves the
@@ -625,6 +942,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       staged?: StagedImportReconciliationRead,
     ): Promise<ExecutorResult | null> {
       if (!staged) return null;
+      if (staged.liveMove) return reconcileLiveMove(unit, staged);
       const { reconciliation } = staged;
       const { expected } = reconciliation;
       const decide = (readback: TcgplayerStagedImportReadbackVerdict) =>

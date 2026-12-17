@@ -115,6 +115,9 @@ export function resolveManualSyncActions(
       return ["record-upload-attempt", "record-validation-cancellation", "release"];
     case "awaiting-verification":
       return ["ingest-staged", "verify"];
+    // Only a connector run moves to Live, and a manual run never reaches it.
+    case "awaiting-live-verification":
+      return [];
   }
 }
 

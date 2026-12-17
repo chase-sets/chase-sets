@@ -359,7 +359,7 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(f.binds).toHaveLength(1);
   });
 
-  it("settles the bound run as application-unknown with the Staged verdict under the production run law", async () => {
+  it("settles the bound run as Staged-applied with the Staged verdict under the production run law", async () => {
     const f = await executorFixture(origin, provider);
     f.settle.mockImplementation((unit, run, decision) => {
       f.decisions.push(decision);
@@ -373,13 +373,13 @@ describe("bracketed staged import through the real coordinator", () => {
       runId: `tcgplayer-staged-${batchDigest}`,
       expectedRunRevision: 0,
       fromState: "awaiting-verification",
-      toState: "application-unknown",
+      toState: "staged-applied",
       verificationSnapshotId: null,
       verificationSnapshotGeneration: null,
       uploadAttemptedAt: null,
       uploadFileName: null,
       importSummary: null,
-      stagedReadback: f.decisions[0]!.readback,
+      stagedReadback: (f.decisions[0] as { readback: unknown }).readback,
     });
     expect(() => assertConnectorRunSettlement(report.runSettlement)).not.toThrow();
     // Staged is not Live: no member is reported applied or published.
@@ -397,7 +397,9 @@ describe("bracketed staged import through the real coordinator", () => {
     });
     const claimed = (f.claims[0] as typeof f.claim).operations;
     expect((await f.run()).outcome).toBe("ok");
-    expect(f.decisions.map((decision) => [decision.kind, decision.readback.kind])).toEqual([["staged", "applied"]]);
+    expect(f.decisions.map((decision) => [decision.kind, "readback" in decision && decision.readback.kind])).toEqual([
+      ["staged", "applied"],
+    ]);
     const bind = f.binds[0] as { reservationId: string; stagedRun: ConnectorReadbackRunBinding };
     const binding = decodeConnectorReadbackRunBinding(bind.stagedRun);
     const { run } = await bindConnectorReadbackRun({
@@ -794,7 +796,7 @@ describe("bracketed staged import through the real coordinator", () => {
       }
       expect(provider.state.log.slice(sent)).toEqual([read]);
       expect(f.decisions.map((decision) => decision.kind)).toEqual([expected]);
-      expect(f.decisions[0]!.readback).toEqual(
+      expect((f.decisions[0] as { readback: unknown }).readback).toEqual(
         expected === "staged"
           ? { kind: "applied", counts: { preRows: 2, postRows: 2, members: 1 } }
           : {
@@ -1241,7 +1243,7 @@ describe("reconciling an unknown bracket with one read-only Staged read", () => 
       runId: `tcgplayer-staged-${batchDigest}`,
       expectedRunRevision: 0,
       fromState: "awaiting-verification",
-      toState: "application-unknown",
+      toState: "staged-applied",
       verificationSnapshotId: null,
       verificationSnapshotGeneration: null,
       uploadAttemptedAt: null,

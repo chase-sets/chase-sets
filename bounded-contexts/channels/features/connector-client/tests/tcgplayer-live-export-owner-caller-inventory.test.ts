@@ -21,11 +21,12 @@ function sources(directory: string): Source[] {
 /** Channels owns the executor, authority, handoff, parser and raw store; the deployable only composes them. */
 function inventory(files: readonly Source[]): string[] {
   const owners: Record<string, readonly string[]> = {
-    // The landed parser has exactly two production callers: manual sync and this executor.
+    // The landed parser's production callers: manual sync, this executor and the Live move verdict.
     "parseTcgplayerFullExport(": [
       `${channels}/features/tcgplayer-csv/domain/csv.ts`,
       `${channels}/features/tcgplayer-csv/api/runtime.ts`,
       `${channels}/features/connector-client/domain/tcgplayer-live-export-executor.ts`,
+      `${channels}/features/connector-client/domain/tcgplayer-live-move-readback-verdict.ts`,
     ],
     "createObjectStore(": [`${channels}/features/connector-client/integrations/connector-indexeddb.ts`],
     DownloadMyExportCSV: [`${channels}/features/connector-client/domain/live-export-authority.ts`],

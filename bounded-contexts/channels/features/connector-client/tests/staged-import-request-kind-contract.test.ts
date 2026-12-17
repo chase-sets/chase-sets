@@ -67,6 +67,26 @@ describe("staged-import-request-kind-contract (synthetic, no provider authority)
       );
     }
   });
+  it("admits the Live move only as one exact suffix after a staged write", () => {
+    // Issue: https://github.com/chase-sets/chase-sets/issues/12495
+    for (const kinds of [
+      ["read", "mutation", "read", "live-mutation", "live-read"],
+      ["mutation", "live-mutation", "live-read"],
+    ])
+      expect(decodeStagedImportCapturePlan(plan(kinds)).requests.map((hop) => hop.kind)).toEqual(kinds);
+    for (const kinds of [
+      ["read", "live-mutation", "live-read"],
+      ["read", "mutation", "live-read", "live-mutation"],
+      ["read", "mutation", "live-mutation"],
+      ["read", "mutation", "live-read"],
+      ["read", "mutation", "live-mutation", "live-read", "read"],
+      ["read", "mutation", "live-mutation", "live-read", "live-mutation", "live-read"],
+      ["read", "mutation", "live-mutation", "mutation", "live-read"],
+    ])
+      expect(() => decodeStagedImportCapturePlan(plan(kinds)), kinds.join(",")).toThrow(
+        "staged-import-plan-unavailable",
+      );
+  });
   it.each(Object.keys(defects))(
     "a %s request kind refuses before any request through the real coordinator",
     async (defect) => {
@@ -104,7 +124,7 @@ describe("staged-import-request-kind-contract (synthetic, no provider authority)
     [
       "unknown",
       "unknown-kind bypass",
-      ['ids.has(id) || (hop.kind !== "read" && hop.kind !== "mutation")', "ids.has(id)"],
+      ["ids.has(id) || !requestKinds.includes(hop.kind as StagedImportRequestKind)", "ids.has(id)"],
     ],
     [
       "missing",

@@ -4,6 +4,7 @@ import { channelSyncRunEventCodec } from "../domain/codec";
 import type {
   ChannelSyncRunComposedEvent,
   ChannelSyncRunConnectorBoundEvent,
+  ChannelSyncRunMoveAdmittedEvent,
   ChannelSyncRunMember,
   ChannelSyncRunTransitionedEvent,
 } from "../domain/contracts";
@@ -20,6 +21,16 @@ export function buildTcgplayerCsvProjectionHandlers(db: PgQueryable): ProjectorH
       const event = channelSyncRunEventCodec.decode({ eventType: transport.type, payload: transport.data });
       if (event.type !== "channels.tcgplayer-sync-run.connector-bound") return;
       await projectChannelSyncRunComposed(resolveProjectionDb(context, db), event.data, transport.streamVersion);
+    },
+    "channels.tcgplayer-sync-run.move-admitted": async (transport, context) => {
+      const event = channelSyncRunEventCodec.decode({ eventType: transport.type, payload: transport.data });
+      if (event.type !== "channels.tcgplayer-sync-run.move-admitted") return;
+      await projectChannelSyncRunMoveAdmitted(
+        resolveProjectionDb(context, db),
+        event.data,
+        transport.streamVersion,
+        transport.timing.recordedAt,
+      );
     },
     "channels.tcgplayer-sync-run.transitioned": async (transport, context) => {
       const event = channelSyncRunEventCodec.decode({ eventType: transport.type, payload: transport.data });
@@ -111,7 +122,8 @@ export async function projectChannelSyncRunTransitioned(
      verification_snapshot_generation=coalesce($9,verification_snapshot_generation),
      upload_file_name=coalesce($10,upload_file_name),
      import_summary=coalesce($11::jsonb,import_summary),last_stream_version=$12,
-     staged_readback=coalesce($13::jsonb,staged_readback)
+     staged_readback=coalesce($13::jsonb,staged_readback),
+     live_readback=coalesce($14::jsonb,live_readback)
      WHERE run_id=$1 AND reservation_id=$2 AND revision=$3 AND state=$4 AND last_stream_version<$12`,
     [
       data.runId,
@@ -127,6 +139,7 @@ export async function projectChannelSyncRunTransitioned(
       data.importSummary === null ? null : JSON.stringify(data.importSummary),
       streamVersion,
       data.stagedReadback === null ? null : JSON.stringify(data.stagedReadback),
+      data.liveReadback === undefined ? null : JSON.stringify(data.liveReadback),
     ],
   );
   if (updated.rowCount === 1) return;
@@ -136,6 +149,41 @@ export async function projectChannelSyncRunTransitioned(
   );
   if (!existing.rows[0] || Number(existing.rows[0].last_stream_version) < streamVersion) {
     throw new Error("Channel Sync Run transition projection fence did not match.");
+  }
+}
+
+/**
+ * Projects a run's one admitted Live move: the Staged proof and the move instant, recorded before the
+ * move was sent. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export async function projectChannelSyncRunMoveAdmitted(
+  db: PgQueryable,
+  data: ChannelSyncRunMoveAdmittedEvent["data"],
+  streamVersion: number,
+  recordedAt: string,
+): Promise<void> {
+  const updated = await db.query(
+    `UPDATE channel_sync_runs SET state='awaiting-live-verification',revision=revision+1,updated_at=$4,
+     staged_readback=$5::jsonb,move_attempted_at=$6::timestamptz,last_stream_version=$7
+     WHERE run_id=$1 AND reservation_id=$2 AND revision=$3 AND state='awaiting-verification'
+       AND basis_kind='connector-readback' AND move_attempted_at IS NULL AND last_stream_version<$7`,
+    [
+      data.runId,
+      data.reservationId,
+      data.expectedRevision,
+      recordedAt,
+      JSON.stringify(data.stagedReadback),
+      data.moveAttemptedAt,
+      streamVersion,
+    ],
+  );
+  if (updated.rowCount === 1) return;
+  const existing = await db.query<{ last_stream_version: string | number }>(
+    "SELECT last_stream_version FROM channel_sync_runs WHERE run_id=$1",
+    [data.runId],
+  );
+  if (!existing.rows[0] || Number(existing.rows[0].last_stream_version) < streamVersion) {
+    throw new Error("Channel Sync Run move projection fence did not match.");
   }
 }
 
