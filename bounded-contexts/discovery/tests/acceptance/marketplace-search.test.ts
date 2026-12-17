@@ -2316,22 +2316,28 @@ describe("marketplace search", () => {
         await held;
       });
       await wrote;
-      const secondTx = withPgTransaction(pools.discovery, (db) => then(db));
       // The second writer either waits on the item's lock, as it must, or (without the lock) finishes
       // against the first writer's uncommitted state. Either way, commit the first writer next.
-      const waiting = (async () => {
-        for (let attempt = 0; attempt < 100; attempt += 1) {
+      const secondTx = withPgTransaction(pools.discovery, (db) => then(db));
+      let secondDone = false;
+      const second = secondTx.then(
+        () => (secondDone = true),
+        () => (secondDone = true),
+      );
+      let waited = false;
+      try {
+        for (let attempt = 0; attempt < 100 && !secondDone && !waited; attempt += 1) {
           const { rows } = await pools.discovery.query<{ waiting: boolean }>(
             "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted) AS waiting",
           );
-          if (rows[0]?.waiting) return true;
-          await new Promise((resolve) => setTimeout(resolve, 50));
+          waited = rows[0]?.waiting === true;
+          if (!waited) await new Promise((resolve) => setTimeout(resolve, 50));
         }
-        return false;
-      })();
-      expect(await Promise.race([waiting, secondTx.then(() => false)])).toBe(true);
-      release();
-      await firstTx;
+      } finally {
+        release();
+        await firstTx;
+        await second;
+      }
       await secondTx;
       expect(
         (
@@ -2342,6 +2348,7 @@ describe("marketplace search", () => {
           )
         ).rows,
       ).toEqual([{ price: "7.50", currency: "USD", visible_quantity: 3 }]);
+      expect(waited).toBe(true);
     },
   );
 
