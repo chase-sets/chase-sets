@@ -29,6 +29,7 @@ import {
 } from "../../features/google-shopping-operations/api/feed-row-projection";
 import { createMarketplaceSlug, rememberSlugRedirect } from "../runtime-support/slugs";
 import { refreshSearchIndexMarketSignals } from "../../features/search/read-model/market-signals";
+import { listingJsonObject, listingJsonObjectParameter, type ListingJsonObject } from "./listing-json-columns";
 
 const measurePublicationCheckpointKey = createCheckpointKey(
   contextManifest.eventSubscriptions.find(
@@ -155,10 +156,6 @@ const OFFER_DEMAND_MATCH_UPDATE_COLUMNS = [
   "updated_at",
 ] as const;
 
-function productMeasureSnapshotFromUnknown(value: unknown) {
-  return value && typeof value === "object" ? JSON.stringify(value) : null;
-}
-
 function resolveSellListSellerAccountId(event: { streamId: string }, data: { sellerAccountId?: unknown }) {
   if (typeof data.sellerAccountId === "string" && data.sellerAccountId.trim()) {
     return data.sellerAccountId;
@@ -173,16 +170,16 @@ async function loadDiscoveryMarketProductMeasureSnapshot(
   db: PgQueryable,
   catalogItemId: string,
   productId: string,
-): Promise<string | null> {
-  const result = await db.query<{ measure_snapshot: string }>(
-    `SELECT measure_snapshot::text AS measure_snapshot
+): Promise<ListingJsonObject | null> {
+  const result = await db.query<{ measure_snapshot: unknown }>(
+    `SELECT measure_snapshot
      FROM discovery_market_product_measures
      WHERE catalog_item_id = $1
        AND product_id = $2`,
     [catalogItemId, productId],
   );
 
-  return result.rows[0]?.measure_snapshot ?? null;
+  return listingJsonObject(result.rows[0]?.measure_snapshot);
 }
 
 async function recomputeDiscoveryMarketListingSupply(db: PgQueryable, itemId: string): Promise<string[]> {
@@ -830,7 +827,7 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
         data.productId,
       );
       const productMeasureSnapshot =
-        productMeasureSnapshotFromUnknown(data.productMeasureSnapshot) ??
+        listingJsonObject(data.productMeasureSnapshot) ??
         (await loadDiscoveryMarketProductMeasureSnapshot(db, data.catalogItemId, data.productId));
       const current = await db.query<{
         listing_slug: string | null;
@@ -859,8 +856,8 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
           item_subtitle: data.itemSubtitle,
           selected_options: Array.isArray(data.selectedOptions) ? data.selectedOptions : [],
           product_summary: data.productSummary,
-          product_measure_snapshot: productMeasureSnapshot,
-          graded_card: data.gradedCard && typeof data.gradedCard === "object" ? data.gradedCard : null,
+          product_measure_snapshot: listingJsonObjectParameter(productMeasureSnapshot),
+          graded_card: listingJsonObjectParameter(data.gradedCard),
           storage_location_name: data.storageLocationName,
           ship_from_code: data.shipFromCode,
           price_amount: data.priceAmount,
@@ -877,7 +874,8 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
           created_at: event.timing.recordedAt,
           updated_at: event.timing.recordedAt,
         },
-        casts: { selected_options: "jsonb", product_measure_snapshot: "jsonb", graded_card: "jsonb" },
+        // The two object columns are already JSON text or SQL NULL; a jsonb cast would encode them again.
+        casts: { selected_options: "jsonb" },
         updateOnlyWhenExistingColumnLessThan: "listing_stream_version",
       });
       await recomputeDiscoveryMarketListingSupply(db, data.inventoryItemId);

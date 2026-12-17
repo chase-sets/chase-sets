@@ -68,6 +68,28 @@ describe("discovery realtime market patches", () => {
     });
   });
 
+  it("reads a legacy JSON-text shipping measure as present and JSON null as missing", () => {
+    const listing = {
+      listing_id: "listing_1",
+      catalog_catalog_item_id: "item_1",
+      status: "active",
+      seller_listing_availability_status: "available",
+      visible_quantity: 2,
+    };
+    const patch = (productMeasureSnapshot: unknown) =>
+      createDiscoveryListingPatch(
+        ["item:item_1"],
+        { ...listing, product_measure_snapshot: productMeasureSnapshot },
+        null,
+      )
+        .changes.slice(0, 2)
+        .map((change) => change.op);
+
+    expect(patch(JSON.stringify({ unit: "item", quantity: 1 }))).toEqual(["upsert", "upsert"]);
+    expect(patch("null")).toEqual(["remove", "remove"]);
+    expect(patch(null)).toEqual(["remove", "remove"]);
+  });
+
   it("sends a public Listing's fields and none of its stored-only fields on every realtime upsert", () => {
     const listing = {
       listing_id: "listing_1",
