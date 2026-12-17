@@ -32,7 +32,6 @@ import {
   readSandboxPostgresCa,
   resolveBrowserE2eSystemTarget,
   resolveDevDiscoveryHost,
-  typescriptDevDiscoveryHostWorkerEnv,
 } from "./dev-system-config.mjs";
 
 const temporaryDirectories = [];
@@ -732,31 +731,19 @@ describe("native Discovery host in a development stack", () => {
     controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
   };
 
-  it("runs the native host unless the TypeScript projections are asked for, on every platform", () => {
+  it("always runs the native host, on every platform", () => {
     expect(resolveDevDiscoveryHost({}, "linux")).toEqual({ binary: discoveryHostBinaryPath({}, "linux") });
-    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: " " }, "win32")).toEqual({
+    // The retired TypeScript opt-out no longer selects anything.
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "win32")).toEqual({
       binary: discoveryHostBinaryPath({}, "win32"),
-    });
-    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "linux")).toBeUndefined();
-    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "win32")).toBeUndefined();
-    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "linux")).toEqual({
-      binary: discoveryHostBinaryPath({}, "linux"),
     });
     expect(path.isAbsolute(discoveryHostBinaryPath({}))).toBe(true);
     expect(discoveryHostBinaryPath({ WORKER_DISCOVERY_HOST_BINARY: binary })).toBe(binary);
     // Windows runs the same host on named pipes; Cargo names its build with .exe there.
-    const windows = resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "win32");
+    const windows = resolveDevDiscoveryHost({}, "win32");
     expect(path.basename(windows.binary)).toBe("discovery-projections.exe");
     expect(path.basename(discoveryHostBinaryPath({}, "linux"))).toBe("discovery-projections");
-    expect(
-      resolveDevDiscoveryHost(
-        { CHASE_SETS_DEV_DISCOVERY_HOST: "native", WORKER_DISCOVERY_HOST_BINARY: binary },
-        "win32",
-      ),
-    ).toEqual({ binary });
-    expect(() => resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "on" }, "linux")).toThrow(
-      "typescript or native",
-    );
+    expect(resolveDevDiscoveryHost({ WORKER_DISCOVERY_HOST_BINARY: binary }, "win32")).toEqual({ binary });
   });
 
   it("binds the worker's host to each owner over verified TLS with the sandbox CA", () => {
@@ -820,24 +807,6 @@ describe("native Discovery host in a development stack", () => {
         { BOOTSTRAP_DATABASE_URL_CATALOG: "postgresql://cs_x_catalog:x@db.invalid/cs_x_catalog" },
       ),
     ).toThrow("must be a local sandbox PostgreSQL URL");
-  });
-
-  it("keeps a TypeScript-mode worker off any host settings the developer's shell carries", () => {
-    const environment = buildPlatformChildEnvironment(
-      {
-        PATH: "local-path",
-        WORKER_DISCOVERY_CATEGORY_HOST: "native",
-        WORKER_DISCOVERY_SEARCH_HOST: "native",
-        WORKER_DISCOVERY_HOST_BINARY: binary,
-      },
-      typescriptDevDiscoveryHostWorkerEnv,
-    );
-    expect(environment).toEqual({
-      PATH: "local-path",
-      WORKER_DISCOVERY_CATEGORY_HOST: "off",
-      WORKER_DISCOVERY_SEARCH_HOST: "off",
-      WORKER_DISCOVERY_HOST_BINARY: "",
-    });
   });
 
   it("reads exactly one PEM certificate from the owned sandbox Postgres", () => {

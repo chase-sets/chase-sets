@@ -298,7 +298,7 @@ describe("representative refresh phase isolation (synthetic runtime)", () => {
       state.completed.indexOf("publish representative listings"),
     );
     const calls = vi.mocked(syncProjectionGroup).mock.calls;
-    // Staging leaves the search group to the native Discovery host and waits for it instead.
+    // Every environment leaves the search group to the native Discovery host and waits for it instead.
     expect(calls.map(([group]) => `${group.targetContextName}.${group.projectionName}`)).toEqual([
       "catalog.catalog-item-projection",
       "catalog.catalog-blueprint-projection",

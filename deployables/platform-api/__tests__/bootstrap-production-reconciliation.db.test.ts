@@ -6,6 +6,7 @@ import {
   drainLocalProjectionHandlerSets,
   SCHEMA_MIGRATIONS_TABLE,
   seedProfilesOverlap,
+  syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import { module as catalogModule } from "@chase-sets/catalog";
 import { catalogSeedIds, representativeProductContentsScenario } from "@chase-sets/catalog-seed";
@@ -1845,6 +1846,9 @@ describe("platform api bootstrap production reconciliation", () => {
         confirmation: "seed staging commerce",
       },
       evidenceOutPath: null,
+      // No worker runs here, so nothing hosts the native Discovery groups; apply the one the
+      // command waits for in place of the host.
+      nativeHostStandIn: (group: Parameters<typeof syncProjectionGroup>[0]) => syncProjectionGroup(group),
       async afterStepCompleted(stepName: string) {
         if (stepName === "seed data profiles") {
           const catalogContext = runtime.mountedContexts.find((context) => context.contextName === "catalog");

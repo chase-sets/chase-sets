@@ -1,20 +1,17 @@
-// Projection groups that a deployed worker applies only on the native Discovery host. Where the
-// host is required, nothing else may apply them: seed drains and operator commands leave them to
-// the host and wait for it instead of running the TypeScript handlers, which a deployed worker
-// runs only after a handback.
+// Projection groups that only the native Discovery host applies, in every environment. Nothing
+// else may apply them: seed drains and operator commands leave them to the host and wait for it.
+// The TypeScript handlers remain only as the parity tests' incumbent until they are removed.
 export const nativeHostProjectionGroups = Object.freeze([
   Object.freeze({ targetContextName: "discovery", projectionName: "discovery-category-projection" }),
   Object.freeze({ targetContextName: "discovery", projectionName: "discovery-search-item-projection" }),
 ]);
 
-const NATIVE_HOST_ENVIRONMENTS: readonly string[] = ["production", "staging", "preview"];
-
-/** Deployed environments run the native host everywhere except the landing profile. */
-export function discoveryNativeHostRequired(
-  deploymentEnvironment: string | null | undefined,
-  runtimeProfile: string | null | undefined,
-): boolean {
-  return runtimeProfile !== "landing" && NATIVE_HOST_ENVIRONMENTS.includes(deploymentEnvironment ?? "");
+/**
+ * Every worker runs the native host except under the landing profile, which mounts none of its
+ * groups. Development, local and test stacks run a host they built, as deployed ones run the image's.
+ */
+export function discoveryNativeHostRequired(runtimeProfile: string | null | undefined): boolean {
+  return runtimeProfile !== "landing";
 }
 
 type ProjectionGroupKey = Readonly<{ targetContextName: string; projectionName: string }>;
