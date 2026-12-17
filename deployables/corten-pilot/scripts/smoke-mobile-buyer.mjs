@@ -213,15 +213,24 @@ async function storefront(page, js, theme) {
   await expect(trigger).toBeInViewport({ ratio: 1 });
   await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
   const detail = first.locator("h3 a");
-  await detail.focus();
-  const beforeDetail = await page.evaluate(() => scrollY);
-  await page.keyboard.press("Enter");
+  await detail.click();
   await page.waitForURL((url) => url.pathname === "/items/luna-plush");
   await expect(page.locator("h1")).toHaveText("Luna plush");
   await expect(page.locator(".market-nav__search-slot input")).toBeVisible();
   await page.goBack({ waitUntil: "commit" });
   await expect(words).toHaveValue("orbit");
   if (js) {
+    await page.evaluate(() => window.navigation.transition?.finished);
+    await expect(detail).not.toBeFocused();
+    await page.evaluate(() => scrollTo({ top: 160, behavior: "instant" }));
+    await expect(detail).toBeInViewport({ ratio: 1 });
+    await detail.focus();
+    const beforeDetail = await page.evaluate(() => scrollY);
+    assert(beforeDetail > 0, "The keyboard round trip must start below the top");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("h1")).toHaveText("Luna plush");
+    await page.goBack({ waitUntil: "commit" });
+    await expect(words).toHaveValue("orbit");
     await expect(detail).toBeFocused();
     await expect(detail).toBeInViewport();
     assert(Math.abs((await page.evaluate(() => scrollY)) - beforeDetail) <= 1, "Back moved the search results");

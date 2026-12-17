@@ -191,6 +191,12 @@ test.describe("marketplace search scroll restoration", () => {
       expect(new Set(loadedRows).size).toBe(resultCount);
 
       const opened = details.nth(pageSize);
+      await opened.click();
+      await expect(page).toHaveURL(loadedRows[pageSize]!);
+      await page.goBack({ waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(keptUrl.href);
+      await expect.poll(orderedHrefs, { timeout: RESTORATION_HARD_TIMEOUT_MS }).toEqual(loadedRows);
+
       await opened.focus();
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(loadedRows[pageSize]!);
