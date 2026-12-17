@@ -13,7 +13,8 @@ export class StagedImportDispatchError extends Error {
       | "staged-import-outcome-unknown"
       | "staged-import-read-failed"
       | "staged-import-bind-unfit"
-      | "staged-import-bind-invalid",
+      | "staged-import-bind-invalid"
+      | "staged-import-move-refused",
   ) {
     super(code);
   }

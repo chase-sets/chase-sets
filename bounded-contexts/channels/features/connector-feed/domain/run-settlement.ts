@@ -2,10 +2,13 @@ import type { ClaimedReservationRunSettlement } from "../../outbound-sync/domain
 import { ChannelConnectionError } from "../../connections/domain/contracts";
 import { assertClosedRecord, assertRfc3339Instant } from "../../connections/domain/validation";
 import { isTcgplayerStagedImportReadbackVerdict } from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
+import { isTcgplayerLiveMoveReadbackVerdict } from "../../connector-client/domain/tcgplayer-live-move-readback-verdict";
 
 export type ConnectorRunSettlement = Omit<ClaimedReservationRunSettlement, "context">;
 
 export function assertConnectorRunSettlement(value: unknown): asserts value is ConnectorRunSettlement {
+  // The Live readback is present only on the settlement of an admitted Move to Live.
+  const live = typeof value === "object" && value !== null && Object.hasOwn(value, "liveReadback");
   assertClosedRecord(
     value,
     Object.keys({
@@ -19,15 +22,19 @@ export function assertConnectorRunSettlement(value: unknown): asserts value is C
       uploadFileName: true,
       importSummary: true,
       stagedReadback: true,
-    } satisfies Record<keyof ConnectorRunSettlement, true>),
+      ...(live ? { liveReadback: true } : {}),
+    } satisfies Record<Exclude<keyof ConnectorRunSettlement, "liveReadback">, true> &
+      Partial<Record<"liveReadback", true>>),
     "connector run settlement",
   );
   text(value.runId);
   integer(value.expectedRunRevision, 0);
-  const fromStates = { composed: true, claimed: true, "awaiting-verification": true } satisfies Record<
-    ConnectorRunSettlement["fromState"],
-    true
-  >;
+  const fromStates = {
+    composed: true,
+    claimed: true,
+    "awaiting-verification": true,
+    "awaiting-live-verification": true,
+  } satisfies Record<ConnectorRunSettlement["fromState"], true>;
   const toStates = {
     applied: true,
     "validation-rejected": true,
@@ -35,6 +42,7 @@ export function assertConnectorRunSettlement(value: unknown): asserts value is C
     superseded: true,
     "stale-basis": true,
     abandoned: true,
+    "staged-applied": true,
   } satisfies Record<ConnectorRunSettlement["toState"], true>;
   if (
     typeof value.fromState !== "string" ||
@@ -51,6 +59,7 @@ export function assertConnectorRunSettlement(value: unknown): asserts value is C
   }
   if (value.uploadFileName !== null) text(value.uploadFileName);
   if (value.stagedReadback !== null && !isTcgplayerStagedImportReadbackVerdict(value.stagedReadback)) invalid();
+  if (live && !isTcgplayerLiveMoveReadbackVerdict(value.liveReadback)) invalid();
   if (value.importSummary !== null) {
     assertClosedRecord(
       value.importSummary,

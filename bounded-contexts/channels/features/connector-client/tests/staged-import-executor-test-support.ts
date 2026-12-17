@@ -12,6 +12,11 @@ import {
   type TcgplayerStagedImportSettledRun,
 } from "../domain/tcgplayer-staged-import-executor";
 import { tcgplayerStagedImportGrammarVersion } from "../domain/tcgplayer-staged-import-qualification";
+import {
+  createTcgplayerMoveToLiveStage,
+  tcgplayerMoveToLiveGrammarVersion,
+  type TcgplayerMoveToLiveStage,
+} from "../domain/tcgplayer-move-to-live-qualification";
 import type { ClaimedOperationOutcome } from "../../outbound-sync/domain/contracts";
 import { floorFixture } from "./staged-import-floor-test-support";
 
@@ -58,6 +63,46 @@ export function syntheticQualification(overrides: Record<string, unknown> = {}) 
   };
 }
 
+/**
+ * A founder-session Move to Live record shaped exactly like the one the qualification window must produce.
+ * Its form literals and acknowledgement lists are stand-in values, not observed provider facts.
+ */
+export function syntheticMoveQualification(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    grammarVersion: tcgplayerMoveToLiveGrammarVersion,
+    source: "founder-session",
+    providerBuild: "synthetic-build-1",
+    recordedAt: "2026-12-17T00:00:00.000Z",
+    captureDigest: "f".repeat(64),
+    stagedCaptureDigest: "e".repeat(64),
+    scope: "named-upload",
+    quantity: "additive-at-move",
+    stagedTotalTracksLive: true,
+    form: [
+      { key: "scope", value: { kind: "literal", value: "synthetic-scope" } },
+      { key: "connectionId", value: { kind: "literal", value: "" } },
+      { key: "stagedPricingUploadId", value: { kind: "upload-id" } },
+      { key: "type", value: { kind: "literal", value: "synthetic-type" } },
+    ],
+    hops: { move: { maximumDurationMs: 30_000 }, liveRead: { maximumDurationMs: 30_000 } },
+    acknowledgement: {
+      status: 200,
+      contentType: "application/json",
+      maxBytes: 4096,
+      outcomeLists: ["Moved", "Refused"],
+      refusalLists: ["Refused"],
+      skuField: "SkuId",
+    },
+    liveVisibleWithinMs: 20_000,
+    liveReadback: { header, maxBytes: 1_048_576, maxRecords: 1_000 },
+    ...overrides,
+  };
+}
+
+/** The positive move acknowledgement the stand-in returns: the moved SKUs, no refusal. */
+export const positiveMoveAcknowledgement = JSON.stringify({ Moved: [{ SkuId: 101 }], Refused: [] });
+
 type Row = Record<string, string>;
 function row(id: string, title: string, total: number, price: string): Row {
   const cells: Row = Object.fromEntries(header.map((column) => [column, ""]));
@@ -86,6 +131,17 @@ const csvCell = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replaceAl
 export function standInProvider() {
   const state = {
     rows: [row("101", privateSentinel, 3, "1.15"), row("102", "unchanged", 1, "1.00")],
+    /** The Live surface; Staged Total Quantity tracks it while nothing is pending. */
+    live: [row("101", privateSentinel, 3, "1.15"), row("102", "unchanged", 1, "1.00")],
+    moves: [] as URLSearchParams[],
+    moveStatus: 200,
+    moveBody: positiveMoveAcknowledgement,
+    dropMove: false,
+    applyOnMove: true,
+    liveReads: 0,
+    /** Mutate the Live state when the nth Live read (1-based) is about to be served. */
+    beforeLiveRead: new Map<number, (rows: Row[]) => void>(),
+    liveReadStatus: new Map<number, number>(),
     uploads: [] as URLSearchParams[],
     log: [] as string[],
     cookies: [] as (string | undefined)[],
@@ -106,8 +162,8 @@ export function standInProvider() {
     applyOnFinalize: true,
     finalized: 0,
   };
-  const csv = () =>
-    [header.join(","), ...state.rows.map((item) => header.map((column) => csvCell(item[column] ?? "")).join(","))].join(
+  const csv = (rows: Row[] = state.rows) =>
+    [header.join(","), ...rows.map((item) => header.map((column) => csvCell(item[column] ?? "")).join(","))].join(
       "\r\n",
     );
   async function body(req: IncomingMessage) {
@@ -131,7 +187,35 @@ export function standInProvider() {
       res.end(status === 200 ? csv() : "");
       return;
     }
+    if (req.method === "GET" && path === "/Admin/Pricing/DownloadMyExportCSV") {
+      state.liveReads += 1;
+      state.beforeLiveRead.get(state.liveReads)?.(state.live);
+      const status = state.liveReadStatus.get(state.liveReads) ?? 200;
+      res.writeHead(status, { "Content-Type": "text/csv" });
+      res.end(status === 200 ? csv(state.live) : "");
+      return;
+    }
     const form = await body(req);
+    if (req.method === "POST" && path === "/admin/pricing/movetolive") {
+      state.moves.push(form);
+      if (state.dropMove) {
+        req.socket.destroy();
+        return;
+      }
+      // Named-upload scope and additive quantity at move time, as the qualification must observe them.
+      if (state.applyOnMove && state.moveStatus === 200 && form.get("stagedPricingUploadId") === continuationSentinel)
+        for (const staged of state.rows) {
+          const delta = Number(staged["Add to Quantity"]);
+          const target = state.live.find((item) => item["TCGplayer Id"] === staged["TCGplayer Id"]);
+          if (!target || (delta === 0 && target["TCG Marketplace Price"] === staged["TCG Marketplace Price"])) continue;
+          target["Total Quantity"] = String(Number(target["Total Quantity"]) + delta);
+          target["TCG Marketplace Price"] = staged["TCG Marketplace Price"] ?? "";
+          staged["Add to Quantity"] = "0";
+          staged["Total Quantity"] = target["Total Quantity"];
+        }
+      json(res, state.moveStatus, state.moveBody);
+      return;
+    }
     if (req.method === "POST" && path === "/admin/pricing/initializeexportcsv") {
       json(res, state.initialize.status, state.initialize.body);
       return;
@@ -205,6 +289,7 @@ export function syntheticSettle(
       result: { kind: "succeeded", externalListingId: "synthetic-external" },
     } as const;
     if (decision.kind === "staged") return { ...fence, outcome: applied };
+    if (decision.kind === "live" && decision.liveReadback.kind === "applied") return { ...fence, outcome: applied };
     return { ...fence, outcome: { kind: "outcome-unknown" } };
   });
   const base = {
@@ -213,6 +298,20 @@ export function syntheticSettle(
     verificationSnapshotGeneration: null,
     importSummary: null,
   } as const;
+  if (decision.kind === "live")
+    return {
+      outcomes,
+      runSettlement: {
+        ...base,
+        expectedRunRevision: 1,
+        fromState: "awaiting-live-verification",
+        toState: decision.liveReadback.kind === "applied" ? "applied" : "application-unknown",
+        uploadAttemptedAt: null,
+        uploadFileName: null,
+        stagedReadback: null,
+        liveReadback: decision.liveReadback,
+      },
+    };
   return {
     outcomes,
     runSettlement: {
@@ -228,7 +327,15 @@ export function syntheticSettle(
 }
 
 /** The real coordinator, the real executor and the floor-paced send, against the loopback stand-in. */
-export async function executorFixture(origin: string, provider: ReturnType<typeof standInProvider>) {
+export async function executorFixture(
+  origin: string,
+  provider: ReturnType<typeof standInProvider>,
+  options: Readonly<{
+    /** Builds the Move to Live stage from this synthetic record; absent, the executor stops at Staged. */
+    moveQualification?: Record<string, unknown>;
+    sales?: TcgplayerMoveToLiveStage["sales"];
+  }> = {},
+) {
   const f = await floorFixture([1], ["read"]);
   const first = f.claim.operations[0]!;
   if (first.payload.kind !== "draft") throw new Error("missing-draft");
@@ -264,8 +371,11 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     respond: new Map<number, () => Response>(),
     /** The platform's answer to the run bind; the default binds. */
     bindResponse: () => Response.json({}) as Response,
+    /** The platform's answer to the move admission; the default admits. */
+    admitResponse: () => Response.json({}) as Response,
   };
   const binds: unknown[] = [];
+  const admissions: unknown[] = [];
   let proofReads = 0;
   const decisions: TcgplayerStagedImportBracketDecision[] = [];
   const settle = vi.fn(
@@ -280,6 +390,16 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     providerOrigin: origin,
     clock: { now: f.now },
     settle,
+    ...(options.moveQualification
+      ? {
+          moveToLive: createTcgplayerMoveToLiveStage({
+            qualification: options.moveQualification,
+            providerOrigin: origin,
+            stagedCaptureDigest: "e".repeat(64),
+            ...(options.sales ? { sales: options.sales } : {}),
+          }),
+        }
+      : {}),
     basis: {
       url: basisUrl,
       inspect: (headers) => {
@@ -303,6 +423,10 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
         binds.push(body);
         return settings.bindResponse();
       }
+      if (Object.hasOwn(body, "liveMove")) {
+        admissions.push(body);
+        return settings.admitResponse();
+      }
     }
     if (req.url.startsWith(origin)) {
       providerRequests.push(req.clone());
@@ -324,6 +448,7 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     provider,
     settings,
     binds,
+    admissions,
     /** The basis endpoint's claimed members; a re-claim advances their fences. */
     basisMembers: members,
     decisions,

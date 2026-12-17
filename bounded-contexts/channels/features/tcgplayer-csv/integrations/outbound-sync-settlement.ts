@@ -53,6 +53,9 @@ export function createTcgplayerClaimedReservationRunSettlementPort(
         uploadFileName: input.uploadFileName ?? run.uploadFileName,
         importSummary: input.importSummary ?? run.importSummary,
         stagedReadback: input.stagedReadback ?? run.stagedReadback,
+        ...(run.liveMove
+          ? { liveMove: { ...run.liveMove, liveReadback: input.liveReadback ?? run.liveMove.liveReadback } }
+          : {}),
       };
       if (!sameOutcomes(deriveClaimedOperationOutcomes(settledRun), input.outcomes)) {
         throw new Error("Channel Sync Run settlement outcomes do not match its immutable member partition.");
@@ -71,6 +74,7 @@ export function createTcgplayerClaimedReservationRunSettlementPort(
           uploadFileName: input.uploadFileName,
           importSummary: input.importSummary,
           stagedReadback: input.stagedReadback,
+          ...(input.liveReadback !== undefined ? { liveReadback: input.liveReadback } : {}),
         },
       };
       const stored = await eventStore.appendToStreamInTransaction(transaction, {
@@ -93,7 +97,7 @@ function toBoundRun(run: ChannelSyncRun): BoundClaimedReservationRun {
     revision: run.revision,
     reservationId: run.reservationId,
     state: terminalOrCurrent(run.state),
-    submitMayHaveOccurred: run.state === "awaiting-verification",
+    submitMayHaveOccurred: run.state === "awaiting-verification" || run.state === "awaiting-live-verification",
     uploadAttemptedAt: run.uploadAttemptedAt,
     claimant: run.claimant,
     outcomes: deriveClaimedOperationOutcomesForSettlement(run),
@@ -156,13 +160,19 @@ function deriveClaimedOperationOutcomesForSettlement(run: ChannelSyncRun) {
   if (run.state === "composed" || run.state === "claimed") {
     return deriveClaimedOperationOutcomes({ ...run, state: "abandoned" });
   }
-  if (run.state === "awaiting-verification") {
+  if (run.state === "awaiting-verification" || run.state === "awaiting-live-verification") {
     return deriveClaimedOperationOutcomes({ ...run, state: "application-unknown" });
   }
   return deriveClaimedOperationOutcomes(run);
 }
 
 function terminalOrCurrent(state: ChannelSyncRun["state"]): BoundClaimedReservationRun["state"] {
-  if (state === "composed" || state === "claimed" || state === "awaiting-verification") return state;
+  if (
+    state === "composed" ||
+    state === "claimed" ||
+    state === "awaiting-verification" ||
+    state === "awaiting-live-verification"
+  )
+    return state;
   return "terminal";
 }
