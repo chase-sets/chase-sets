@@ -383,20 +383,11 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
     let text = |v: &Option<String>| v.clone().unwrap_or_default();
     html! {
         <div class={(Panel, hero.then_some(PanelHero))} id={id} data-panel={panel.as_str()}>
-            if hero {
-                if let Some(game) = prefill {
-                    <p class={Prefill}>
-                        <span class={Badge} data-tone="info">{game}</span>
-                        <span class={Note}>{t.waitlist_game_prefill()}</span>
-                    </p>
-                }
-            } else {
-                <div class={PanelHead}>
-                    <span class={Badge} data-tone="success">{t.waitlist_badge()}</span>
-                    <h2 class={PanelTitle}>{t.waitlist_form_title()}</h2>
-                    <p class={Muted}>{t.waitlist_form_description()}</p>
-                    <p class={Note}>{t.waitlist_promise()}</p>
-                </div>
+            if let Some(game) = prefill.filter(|_| hero) {
+                <p class={Prefill}>
+                    <span class={Badge} data-tone="info">{game}</span>
+                    <span class={Note}>{t.waitlist_game_prefill()}</span>
+                </p>
             }
             if let Some(sent) = sent {
                 <div class={Banner} role="alert">
@@ -408,6 +399,7 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
                 class={Form}
                 method="post"
                 action={&source.page_path}
+                aria-label={(!hero).then_some(t.waitlist_form_title())}
                 data-section={panel.section()}
                 on:formdata={handlers::fill(event, target)}
             >

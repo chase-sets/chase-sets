@@ -76,6 +76,24 @@ pub async fn retry_fenced(
     postgres::retry_fenced(FeedRows { indexing }, endpoints.into(), owner, stream).await
 }
 
+/// `refreshGoogleShoppingFeedRowForListing` on another projection's handler
+/// transaction: the Discovery market projection refreshes one listing's row
+/// through the same backend path. False when the listing is gone. It never
+/// touches the calling handler's cascade cursors.
+pub async fn refresh_listing(
+    handler: &mut Handler<'_>,
+    listing_id: &str,
+    reason: &'static str,
+    requested_at: &str,
+    indexing: bool,
+) -> Result<bool, Error> {
+    let (listing_id, requested_at) = (listing_id.to_owned(), requested_at.to_owned());
+    drive(handler, move |port| {
+        apply::refresh_listing(port, &listing_id, reason, &requested_at, indexing)
+    })
+    .await
+}
+
 // The backend is synchronous and needs each result to choose its next statement.
 // Only the planner runs off-thread. Dropping this pass closes the channel; no
 // background task owns a session, a transaction, or permission to keep writing.
@@ -129,10 +147,10 @@ async fn load(handler: &mut Handler<'_>) -> Result<Cursor, Error> {
 
 /// Runs the synchronous backend on a blocking thread and answers its statements
 /// on the handler's transaction, in order.
-async fn drive(
+async fn drive<R: Send + 'static>(
     handler: &mut Handler<'_>,
-    work: impl FnOnce(&mut Port) -> Result<(), apply::Error<Error>> + Send + 'static,
-) -> Result<(), Error> {
+    work: impl FnOnce(&mut Port) -> Result<R, apply::Error<Error>> + Send + 'static,
+) -> Result<R, Error> {
     let allowance = handler.allowance().map_or(0, |n| n as usize);
     let (tx, mut calls) = mpsc::channel(1);
     let worker = tokio::task::spawn_blocking(move || {

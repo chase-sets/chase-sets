@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
+import { checkSectionPanel } from "./check-section-panel.mjs";
 
 const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -265,6 +266,19 @@ async function operator(width, theme, js) {
   console.log("Operator workbench:", width, theme, js ? "scripted" : "no script");
 }
 
+async function postagePanels(page, theme) {
+  const original = page.viewportSize();
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const heading = await checkSectionPanel(page, "Create Draft");
+    await heading.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    const file = new URL(`../../../artifacts/corten-pilot/operator-draft-${theme}-${width}.png`, import.meta.url);
+    await page.screenshot({ path: fileURLToPath(file), animations: "disabled" });
+  }
+  await page.setViewportSize(original);
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+}
+
 async function appearance() {
   for (const javaScriptEnabled of [true, false]) {
     const context = await browser.newContext({
@@ -296,6 +310,7 @@ async function appearance() {
     assert.match(firstPaint, /<html [^>]*data-theme="light"/);
     assert.match(firstPaint, /<body [^>]*data-reduced-motion="true"/);
     await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+    if (javaScriptEnabled) await postagePanels(page, "light");
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Appearance" }).click();
     const sheet = page.getByRole("dialog", { name: "Appearance" });
@@ -312,6 +327,7 @@ async function appearance() {
     await expect(page.locator("body")).toHaveAttribute("data-reduced-motion", "true");
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-color-mode", "system");
+    if (javaScriptEnabled) await postagePanels(page, "dark");
     console.log("Admin appearance saved:", javaScriptEnabled ? "scripted" : "no script");
     await context.close();
   }

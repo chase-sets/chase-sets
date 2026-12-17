@@ -49,6 +49,14 @@ import {
   ygojsonYugiohSetReferenceProviderProfile,
   ygojsonYugiohSetReferenceSourceObservationMappingContract,
 } from "./providers/ygojson/executable-mapping-contract";
+import {
+  ygoprodeckYugiohCardReferenceProviderProfile,
+  ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
+  ygoprodeckYugiohSetReferenceProviderProfile,
+  ygoprodeckYugiohSetReferenceSourceObservationMappingContract,
+} from "./providers/ygoprodeck/executable-mapping-contract";
+import ygoprodeckCardPrint from "./__fixtures__/ygoprodeck-yugioh-card-print/normal.json";
+import ygoprodeckSetReference from "./__fixtures__/ygoprodeck-yugioh-set-reference/normal.json";
 import { buildCatalogScopeRegistryProjectionHandlers } from "../../scope-registry/read-model/projection";
 
 /**
@@ -366,6 +374,85 @@ describe("promotion reference hierarchy provisioning against authoritative Refer
     expect(
       [...projectedRows.values()].filter((row) => row.product_domain === "yugioh" && row.scope_kind === "set"),
     ).toHaveLength(1);
+  });
+
+  describe("YGOPRODeck card prints resolve their Set (#12757)", () => {
+    const card = () => {
+      const { normalized } = requireCatalogProviderSourceObservation({
+        contract: ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
+        payload: ygoprodeckCardPrint as JsonValue,
+        observedAt: "2026-12-16T00:00:00.000Z",
+      });
+      if (normalized.kind !== "yugioh-card-print") throw new Error("Expected a Yu-Gi-Oh! card print.");
+      return normalized;
+    };
+    const setRecordId = "ref_ygoprodeck_set_starter_deck_yugi";
+
+    it("provisions the card's Set and product line from the normalized card", async () => {
+      const h = harness();
+      const input = { deps: h.deps, profile: ygoprodeckYugiohCardReferenceProviderProfile, normalized: card() };
+      const preview = await resolvePromotionReferenceHierarchyReadOnly(input);
+      const applied = await resolvePromotionReferenceHierarchy({ ...input, referenceData: h.referenceData, context });
+
+      expect(applied).toEqual(preview);
+      expect(applied).toEqual({
+        targetReferenceRecordId: setRecordId,
+        referenceRecordIdsByTypeKey: {
+          "product-line": catalogSeedIds.referenceRecords.productLines.yuGiOhOfficialCardGame,
+          set: setRecordId,
+        },
+      });
+      const setStream = `catalog.reference-record-${setRecordId}`;
+      expect(await h.types(setStream)).toEqual(activeRecordHistory);
+      const created = (await h.eventStore.readStream({ streamId: setStream }))[0]?.payload as {
+        attributes: Record<string, JsonValue>;
+      };
+      expect(card().cardNumber).toBe("SDY-006");
+      expect(created.attributes).toEqual({ "ygoprodeck-set-name": "Starter Deck: Yugi" });
+      expect(Object.values(created.attributes)).not.toContain(card().cardNumber);
+      expect(created).toMatchObject({
+        typeKey: "set",
+        key: "starter-deck-yugi",
+        relationships: [
+          {
+            relationshipType: "part-of",
+            referenceId: catalogSeedIds.referenceRecords.productLines.yuGiOhOfficialCardGame,
+          },
+        ],
+      });
+    });
+
+    it("reuses the Set the YGOPRODeck set unit already provisioned", async () => {
+      const h = harness();
+      const { normalized: set } = requireCatalogProviderSourceObservation({
+        contract: ygoprodeckYugiohSetReferenceSourceObservationMappingContract,
+        payload: ygoprodeckSetReference as JsonValue,
+        observedAt: "2026-12-16T00:00:00.000Z",
+      });
+      if (set.kind !== "yugioh-set-reference") throw new Error("Expected a Yu-Gi-Oh! set reference.");
+      const fromSet = await resolvePromotionReferenceHierarchy({
+        deps: h.deps,
+        referenceData: h.referenceData,
+        profile: ygoprodeckYugiohSetReferenceProviderProfile,
+        normalized: set,
+        context,
+      });
+      const fromCard = await resolvePromotionReferenceHierarchy({
+        deps: h.deps,
+        referenceData: h.referenceData,
+        profile: ygoprodeckYugiohCardReferenceProviderProfile,
+        normalized: card(),
+        context,
+      });
+
+      expect(fromSet.targetReferenceRecordId).toBe(setRecordId);
+      expect(fromCard.targetReferenceRecordId).toBe(setRecordId);
+      const setStream = `catalog.reference-record-${setRecordId}`;
+      expect(await h.types(setStream)).toEqual(activeRecordHistory);
+      expect((await h.eventStore.readStream({ streamId: setStream }))[0]?.payload).toMatchObject({
+        attributes: { "ygoprodeck-set-code": "sdy", "ygoprodeck-set-name": "Starter Deck: Yugi" },
+      });
+    });
   });
 
   it.each<[string, readonly ("create" | "publish")[]]>([

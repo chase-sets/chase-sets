@@ -1156,6 +1156,76 @@ describe("managed Postgres Rust client recognition", () => {
   });
 
   const itemDetailWriterDir = "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner";
+  const marketWriterDir = "bounded-contexts/discovery/support/market-support/market-projection-runner";
+  const marketWriterTargets = [
+    "Cargo.toml",
+    "examples/market_projection_runner_parity.rs",
+    "src/lib.rs",
+    "src/listing_json.rs",
+    "src/measures.rs",
+    "src/scoring.rs",
+    "src/tests.rs",
+    "src/postgres.rs",
+    "src/postgres/bind.rs",
+    "src/postgres/catalog.rs",
+    "src/postgres/checkout.rs",
+    "src/postgres/identity.rs",
+    "src/postgres/inventory.rs",
+    "src/postgres/market.rs",
+    "src/postgres/marketplace.rs",
+    "src/postgres/marketplace/sql.rs",
+    "src/postgres/ordering.rs",
+  ];
+  function marketWriterFiles() {
+    const files = feedRowWriterFiles();
+    for (const target of marketWriterTargets) {
+      const path = posix.join(marketWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete market group writer but not a sibling consumer of its sessions", () => {
+    const files = marketWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, marketWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/postgres/catalog.rs", "examples/market_projection_runner_parity.rs"])
+      expect(member(report, marketWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = marketWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_market_projection_runner::postgres::run_group_fenced;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/postgres/catalog.rs",
+      "WHERE checkpoint_key = $1 AND stream_id = $2 AND stream_version <= $3",
+      "WHERE checkpoint_key = $1",
+    ],
+    ["src/postgres/marketplace/sql.rs", "discovery_market_account_reviews", "discovery_market_accounts"],
+    ["src/lib.rs", "pub const REVISION: u32 = 2;", "pub const REVISION: u32 = 3;"],
+    ["src/measures.rs", "|| !digest", "|| digest"],
+  ])("refuses the unchanged market group writer manifest after changing %s: %s", (target, before, after) => {
+    const files = marketWriterFiles();
+    const path = posix.join(marketWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/market_projection_runner_parity.rs"])
+      expectUnrecognizedRust(bad, marketWriterDir + "/" + path);
+  });
+  it("refuses the market group writer when the feed row writer it calls is not bound", () => {
+    const files = marketWriterFiles();
+    const path = posix.join(feedRowWriterDir, "src/postgres.rs");
+    files[path] = files[path].replace("pub async fn refresh_listing", "pub(crate) async fn refresh_listing");
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(bad, marketWriterDir + "/Cargo.toml");
+  });
   function itemDetailWriterFiles() {
     const files = writerFiles();
     for (const target of [

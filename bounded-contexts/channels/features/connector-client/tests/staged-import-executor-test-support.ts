@@ -4,12 +4,12 @@ import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/compositi
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { browserPayloadDigest, type ExecutorResult, type OperationUnit } from "../domain/operation-protocol";
-import type { StagedBasisRun } from "../domain/staged-basis";
 import { stagedImportBoundRunId } from "../domain/staged-import-dispatch";
 import { tcgplayerStagedImportCandidateClassification } from "../domain/tcgplayer-staged-import-classification";
 import {
   createTcgplayerStagedImportExecutor,
   type TcgplayerStagedImportBracketDecision,
+  type TcgplayerStagedImportSettledRun,
 } from "../domain/tcgplayer-staged-import-executor";
 import { tcgplayerStagedImportGrammarVersion } from "../domain/tcgplayer-staged-import-qualification";
 import type { ClaimedOperationOutcome } from "../../outbound-sync/domain/contracts";
@@ -189,10 +189,9 @@ export function standInProvider() {
  */
 export function syntheticSettle(
   unit: OperationUnit,
-  run: StagedBasisRun,
+  run: TcgplayerStagedImportSettledRun,
   decision: TcgplayerStagedImportBracketDecision,
 ): ExecutorResult {
-  const composed = new Set(run.members.filter((member) => member.csvRow).map((member) => member.operationId));
   const outcomes = unit.members.map((member): ClaimedOperationOutcome => {
     if (!("desiredStateSequence" in member)) throw new Error("listing fixture received a connection subject");
     const fence = {
@@ -205,7 +204,7 @@ export function syntheticSettle(
       kind: "applied",
       result: { kind: "succeeded", externalListingId: "synthetic-external" },
     } as const;
-    if (!composed.has(member.operationId) || decision.kind === "staged") return { ...fence, outcome: applied };
+    if (decision.kind === "staged") return { ...fence, outcome: applied };
     return { ...fence, outcome: { kind: "outcome-unknown" } };
   });
   const base = {
@@ -269,10 +268,12 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
   const binds: unknown[] = [];
   let proofReads = 0;
   const decisions: TcgplayerStagedImportBracketDecision[] = [];
-  const settle = vi.fn((unit: OperationUnit, run: StagedBasisRun, decision: TcgplayerStagedImportBracketDecision) => {
-    decisions.push(decision);
-    return syntheticSettle(unit, run, decision);
-  });
+  const settle = vi.fn(
+    (unit: OperationUnit, run: TcgplayerStagedImportSettledRun, decision: TcgplayerStagedImportBracketDecision) => {
+      decisions.push(decision);
+      return syntheticSettle(unit, run, decision);
+    },
+  );
   const basisUrl = `${origin}/Admin/Pricing/DownloadStagedInventoryExportCSV`;
   const executor = createTcgplayerStagedImportExecutor({
     qualification: syntheticQualification(),

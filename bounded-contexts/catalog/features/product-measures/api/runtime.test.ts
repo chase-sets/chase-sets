@@ -256,6 +256,22 @@ function resolvedFactCount(events: readonly StoredEvent[]): number {
   return events.filter(({ eventType }) => eventType === "catalog.catalog-item.product-measures-resolved").length;
 }
 
+function upsertCardProfile(services: ReturnType<typeof createProductMeasureRuntime>) {
+  return services.upsertProfile({
+    profileId: "p_card",
+    key: "pokemon-card",
+    name: "Pokemon card",
+    matchCategoryIds: ["cat_pokemon"],
+    precedence: 100,
+    unitLengthInches: 3.5,
+    unitWidthInches: 2.5,
+    unitHeightInches: 0.012,
+    unitWeightOunces: 0.064,
+    physicalFlags: ["bendable"],
+    stackBehavior: "stackable-thickness",
+    confidence: "measured",
+  });
+}
 async function createSyntheticMeasureFixture(
   optionIds = Array.from({ length: 255 }, (_, index) => `synthetic-${index}`),
 ) {
@@ -514,6 +530,56 @@ describe("product measure runtime", () => {
     });
   });
 
+  it("resolves measures for a Product that leaves an optional dimension out, keeping `-` only in its key", async () => {
+    const { db, resolved } = createMeasureDb({
+      catalog_item_id: "cat_1",
+      blueprint_id: "bp_card",
+      category_ids: ["cat_pokemon"],
+      canonical_dimension_order: ["form", "finish"],
+      dimension_rules: [
+        { dimensionId: "form", required: true, allowedOptions: [{ optionId: "raw" }] },
+        { dimensionId: "finish", required: false, allowedOptionIds: ["foil"] },
+      ],
+    });
+    const { eventStore } = createEventStore();
+    const services = createProductMeasureRuntime({ db, eventStore, checkpointStore: createCheckpointStore() });
+    await upsertCardProfile(services);
+
+    await services.resolveCatalogItemMeasures("cat_1");
+
+    expect([...resolved.keys()]).toEqual(["cat_1::form:raw|finish:foil", "cat_1::form:raw|finish:-"]);
+    const omitted = resolved.get("cat_1::form:raw|finish:-");
+    expect(omitted?.selected_options).toEqual([{ dimensionId: "form", optionId: "raw" }]);
+    expect(omitted?.measure_snapshot).toMatchObject({ productId: "cat_1::form:raw|finish:-", unitWeightOunces: 0.064 });
+    expect(omitted?.missing_reason).toBeNull();
+    expect(resolved.get("cat_1::form:raw|finish:foil")?.selected_options).toEqual([
+      { dimensionId: "form", optionId: "raw" },
+      { dimensionId: "finish", optionId: "foil" },
+    ]);
+  });
+
+  it("enumerates an optional dimension without options only as left out", async () => {
+    const { db, resolved } = createMeasureDb({
+      catalog_item_id: "cat_1",
+      blueprint_id: "bp_card",
+      category_ids: ["cat_pokemon"],
+      canonical_dimension_order: ["form", "finish"],
+      dimension_rules: [
+        { dimensionId: "form", required: true, allowedOptionIds: ["raw"] },
+        { dimensionId: "finish", required: false, allowedOptionIds: [] },
+      ],
+    });
+    const services = createProductMeasureRuntime({
+      db,
+      eventStore: createEventStore().eventStore,
+      checkpointStore: createCheckpointStore(),
+    });
+    await upsertCardProfile(services);
+
+    await services.resolveCatalogItemMeasures("cat_1");
+
+    expect([...resolved.keys()]).toEqual(["cat_1::form:raw|finish:-"]);
+  });
   it("runs direct repair replacement in one database transaction when supported", async () => {
     const { db, resolved } = createMeasureDb({
       catalog_item_id: "cat_1",

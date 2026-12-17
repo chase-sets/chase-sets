@@ -198,6 +198,7 @@ pub const COMPONENTS: &[Component] = &[
 /// The inventory list uses Create listing's catalog picker script, and corten-ui's handler that
 /// makes Record sale's dialog modal.
 pub const INVENTORY: &[Component] = &[
+    platform::ui::card::Card,
     PageActions,
     Recovery,
     handlers::COMPONENT,

@@ -1,4 +1,5 @@
 import { getWorkerHostContextNames, type WorkerHostContextName } from "@chase-sets/platform-runtime/worker";
+import { discoveryNativeHostRequired } from "@chase-sets/platform-runtime/native-host-projections";
 import {
   getBooleanEnv,
   getBoundedDurationEnv,
@@ -802,17 +803,10 @@ function optionalDiscoveryLocalHost(local: DiscoveryLocalHost | undefined) {
   return local ? { discoveryLocalHost: local } : {};
 }
 
-/**
- * Production, staging and preview workers serve the Discovery category and
- * search-item groups only on the native host: their TypeScript runners are
- * retired there, so a rollback is a release rollback, not `off`. A landing
- * worker mounts no Discovery groups, so it is exempt.
- */
-export function discoveryNativeHostRequired(deploymentEnvironment: string, runtimeProfile: string): boolean {
-  return runtimeProfile !== "landing" && NATIVE_HOST_ENVIRONMENTS.some((name) => name === deploymentEnvironment);
-}
-
-const NATIVE_HOST_ENVIRONMENTS = ["production", "staging", "preview"] as const;
+// Production, staging and preview workers serve the Discovery category and search-item groups only on
+// the native host, so a rollback is a release rollback, not `off`. The API's bootstrap seed uses the
+// same rule to leave those groups to the host.
+export { discoveryNativeHostRequired };
 
 export function loadDiscoveryCategoryHostMode(value: string | undefined, required = false): "off" | "native" {
   const mode = value?.trim() || "off";

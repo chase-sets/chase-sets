@@ -445,7 +445,7 @@ export function enforceStagingConnectionEnvelope(input) {
     nonLockPhases,
     phases,
     headroom: headroom(phases, input.limit),
-    rollingTriggerHeadroom: input.trigger - nonLockPhases.rolling,
+    rollingTriggerHeadroom: input.trigger - (phases.rolling > input.trigger ? nonLockPhases.rolling : phases.rolling),
     productionLocks,
     nonLockProductionPhases,
     productionPhases,

@@ -27,6 +27,7 @@ import type {
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { buildAccountCapabilityRegistry, type AccountCapabilityRegistry } from "./account-capability-registry";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
+import { discoveryNativeHostRequired, withoutNativeHostProjections } from "./native-host-projections";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
 import type { PlatformControlPlane } from "./control-plane";
 import {
@@ -608,11 +609,17 @@ export async function seedApiHostIfEmpty(
 async function seedApiHostIfEmptyWithHeldBootstrapLock(
   registry: ApiContextRegistry,
   hostName: ApiHostName,
-  runtime: ApiHostRuntime,
+  hostRuntime: ApiHostRuntime,
   options: ApiHostSeedOptions,
   lockAcquisition: SchemaBootstrapLockAcquisition,
   runWithLease: ProjectionGroupLeaseRunner,
 ): Promise<void> {
+  // Where the native Discovery host is required, its groups are the host's alone: no seed sync or
+  // drain applies them through the TypeScript handlers, which run there only on a handback, and the
+  // host catches up after.
+  const runtime = discoveryNativeHostRequired(options.environmentName, options.runtimeProfile)
+    ? withoutNativeHostProjections(hostRuntime)
+    : hostRuntime;
   const mountedContextsByName = new Map(runtime.mountedContexts.map((entry) => [entry.contextName, entry]));
   const runBootstrapDrain = shouldRunBootstrapDrain(options);
   const seedContextDrain = options.seedContextDrain === true;

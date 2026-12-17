@@ -54,6 +54,12 @@ The parent `chasesets.com` zone delegates `staging` to the child `staging.chases
 
 Retain the incident history that explains this shape: on May 17, 2026, a provider-managed alias left the staging root in `CONFIGURING`; on May 26, 2026, treating the delegated child apex as a subdomain reproduced `DomainZoneInvalid` and `DomainCNAMEMismatch`. Those retired attachment modes must not be reintroduced. When staging DNS regresses, verify delegation, exact-name MX/TXT coexistence, and equality between every live A record and the DOKS load-balancer address.
 
+## Staging PostgreSQL capacity
+
+Land the staging reset safeguard first. Keep other infrastructure changes out of the resize release. The saved plan must update only the existing staging primary's size, from 4 GiB to 8 GiB. Terraform ignores existing storage drift, so a new create-time default is not evidence of a disk increase. After apply the deployment checks the same primary ID, online status, tier and at least 143360 MiB before starting application rollout. Confirm the staging smoke as well before enabling more listeners.
+
+If verification fails, stop. Check the apply result and any errored state before using read-only cluster metadata to distinguish an unfinished resize from a failed lookup. Do not manually replay the apply, recreate the cluster or roll back to a smaller plan. This is not a global deployment pause: subsequent automatic releases generate a fresh guarded plan and repeat the provider check. Keep dependent changes held until verification passes. If the primary settles at 8 GiB with a smaller disk, have the provider confirm its supported minimum and obtain a separately reviewed, storage-only correction on that same primary. Require a fresh no-change plan and verified capacity before resuming.
+
 ## Runtime Profiles And Databases
 
 `landing`, `proof`, and `public` control mounted runtime slices and public exposure. Database lifecycle is a companion track to runtime profile migration, not a side effect of it. Review `provisioned_context_names`, `active_runtime_context_names`, and the exposed route set independently.
