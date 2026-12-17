@@ -15,7 +15,7 @@ import { catalogEnglishTranslations } from "../support/shell-support/localizatio
 // in the same PR whenever you intentionally add/remove/rename catalog keys.
 const englishCatalogKeySet = {
   count: 3182,
-  sha256: "818612c9015a9d3d12a2f635d8164c0f018f3db35201af278aad2a64ead43b9d",
+  sha256: "d346225f97f52dd0a3d2e67d715bb35444dec2be11a4a07245a926a9a014df48",
 } as const;
 
 describe("catalog locale key set", () => {

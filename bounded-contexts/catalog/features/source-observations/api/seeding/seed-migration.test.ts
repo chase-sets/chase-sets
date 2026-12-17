@@ -130,7 +130,7 @@ function scenarioDb(history: Row[] = []): PgQueryable {
                 value: { referenceId: catalogSeedIds.referenceRecords.expansions.jungle },
               },
               { fieldId: catalogSeedIds.fields.rarity, value: "Common" },
-              { fieldId: catalogSeedIds.fields.cardIllustrator, value: "Kagemaru Himeno" },
+              { fieldId: catalogSeedIds.fields.cardIllustrator, value: "Ken Sugimori" },
               { fieldId: catalogSeedIds.fields.releaseYear, value: 1999 },
             ],
             category_ids: [

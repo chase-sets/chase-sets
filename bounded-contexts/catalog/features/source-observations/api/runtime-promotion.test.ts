@@ -1796,6 +1796,75 @@ describe("source observation runtime: promotion and reapply", () => {
     );
   });
 
+  describe("a Scrydex One Piece print whose field match a retained print key disputes (#12713)", () => {
+    const seedLuffy = {
+      catalog_item_id: "cat_seed_one_piece_luffy_romance_dawn",
+      provider_item_keys: ["card:op01-003"],
+      provider_link_keys: [],
+      art_variant: "Standard Art",
+    };
+    const parallelLuffy = {
+      catalog_item_id: "cat_luffy_romance_dawn_parallel",
+      provider_item_keys: ["card:op01-003-p1"],
+      provider_link_keys: [],
+      art_variant: null,
+    };
+    const disputed =
+      "Catalog Item cat_seed_one_piece_luffy_romance_dawn holds scrydex print card:op01-003, not card:op01-003-p1";
+    const cases = [
+      { name: "a single contradicting candidate", rows: [seedLuffy] },
+      { name: "several candidates where one contradicts", rows: [seedLuffy, parallelLuffy] },
+    ];
+
+    function disputedPrintHarness(rows: (typeof cases)[number]["rows"]) {
+      return createChangedObservationRefreshHarness({
+        providerKey: "scrydex",
+        externalKey: "card:op01-003-p1",
+        sourceUrl: "https://api.scrydex.example/onepiece/v1/cards/op01-003-p1",
+        sourceProfileKey: "scrydex-one-piece-card-print",
+        sourceProfileVersion: "2026.06.22",
+        sourceMappingFingerprint: "fingerprint:scrydex:one-piece-card:2026.06.22",
+        status: "observed",
+        promotedCatalogItemId: null,
+        deterministicCatalogItemIds: rows.map((row) => row.catalog_item_id),
+        printIdentityRows: rows,
+        normalized: onePieceCardPrintObservation({ externalCatalogItemReferences: [] }),
+      });
+    }
+
+    it.each(cases)("refuses to promote $name before any Catalog write", async ({ rows }) => {
+      const harness = disputedPrintHarness(rows);
+      const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);
+
+      const refusal = await services
+        .promoteObservation({ observationId: "obs_changed", context })
+        .catch((error: unknown) => error);
+
+      expect(refusal).toBeInstanceOf(Error);
+      expect((refusal as Error).message).toContain(disputed);
+      expect(harness.itemCommands).toEqual([]);
+      expect(harness.appendedSourceEvents).toEqual([]);
+    });
+
+    it.each(cases)("previews $name as a blocking review diagnostic", async ({ rows }) => {
+      const harness = disputedPrintHarness(rows);
+      const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);
+
+      const preview = await services.previewPromoteObservations({ observationIds: ["obs_changed"] });
+
+      expect(preview.validation.diagnostics).toContainEqual(
+        expect.objectContaining({
+          observationId: "obs_changed",
+          code: "ambiguous-duplicate-candidates",
+          path: "duplicatePrevention",
+          diagnosticText: expect.stringContaining(disputed),
+          blocking: true,
+        }),
+      );
+      expect(harness.itemCommands).toEqual([]);
+    });
+  });
+
   it("promotes One Piece card prints with set fields and TCGplayer marketplace references", async () => {
     const harness = createChangedObservationRefreshHarness({
       providerKey: "scrydex",

@@ -68,13 +68,19 @@ Leave the posture by setting `PRODUCTION_MARKETPLACE_SERVED=false` and redeployi
 
 Topology/release-health evidence for profile migration must include connection-budget changes, bootstrap success, query and listener key parity, projection readiness, and projection rebuild for derived read models when a newly activated context lacks compatible read state. For Discovery, that rebuild is the identity-term population command `scripts/discovery-search-identity-terms-populate.mjs`. It runs once per host authorization, outside the deploy, through the [identity-term population receipt](marketplace-production-promotion.md#identity-term-population-receipt) step.
 
+## Production standby proposal
+
+In a quiet window, use **Platform Postgres Convergence Preflight** on trusted `main` with inspection `standby`, environment `production`, current verified major `16`, and the verified primary UUID. This uses the read-only provider credential and a nonlocking targeted refresh. It proposes two nodes without setting any approval variable. Expect one in-place node-count change on the current primary and 22 unchanged context databases. No raw plan is published. A missing, refused or stale receipt is a stop.
+
+This is not an apply or approval. Record the successful run and explicit cost approval before proposing production configuration. The full release plan must independently confirm the same transition without other changes. Keep reads on the primary, verify provider health and recovery evidence, and rehearse reconnect behavior before relying on redundancy. Do not combine this with resizing, a major upgrade or other infrastructure changes.
+
 ## Managed PostgreSQL Major Upgrades
 
 Use a verified encrypted logical backup of the existing primary before any required patch or major upgrade. Check DigitalOcean's compatibility result for the target major, upgrade the same primary once in a quiet release window, and verify it is online on the new major through both the provider and TLS-verified SQL. Compare the database inventory and run the application smoke checks before reconciling Terraform. If the provider response is ambiguous, reconcile its status instead of replaying the submission. See [DigitalOcean's major upgrade guide](https://docs.digitalocean.com/products/databases/postgresql/how-to/upgrade-version/) for compatibility and the prior-version restore limitation.
 
 Run **Platform Postgres Convergence Preflight** from `main` with the environment, the verified major, and the original primary UUID from the upgrade receipt. Run staging first. The job uses existing GitHub environment credentials, refreshes only the managed PostgreSQL plan from that environment's remote state with locking disabled, and reports a sanitized `no-op` only when the exact primary and requested major match and no resource would change. It does not apply, lock or write remote state, or publish the raw plan.
 
-The preflight proposes the version you supplied against trusted `main`; it does not execute PR code or accept a candidate ref. It covers only a version-only configuration change, not changes to sizing, topology, provider or other resources. Do not run it during a deploy. After it passes, reconcile the desired major in reviewed Terraform and use the normal full release plan and guards. A preflight failure or an unexpected change in the full plan is a stop, not an instruction to upgrade through Terraform.
+The default `convergence` inspection proposes the version you supplied against trusted `main`; it does not execute PR code or accept a candidate ref. It covers only a version-only configuration change, not changes to sizing, topology, provider or other resources. Do not run it during a deploy. After it passes, reconcile the desired major in reviewed Terraform and use the normal full release plan and guards. A preflight failure or an unexpected change in the full plan is a stop, not an instruction to upgrade through Terraform.
 
 ## Staging Reset And Recovery Drills
 
