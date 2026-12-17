@@ -1066,6 +1066,7 @@ describe("managed Postgres Rust client recognition", () => {
     "Cargo.toml",
     "examples/market_projection_runner_parity.rs",
     "src/lib.rs",
+    "src/listing_json.rs",
     "src/measures.rs",
     "src/scoring.rs",
     "src/tests.rs",
