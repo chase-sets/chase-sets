@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
+import { drainLocalProjectionHandlerSets, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { module as catalogModule } from "@chase-sets/catalog";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
@@ -75,6 +75,9 @@ describe("seed commands with owned capped pools and preview-shaped waiters", () 
           config: createCappedSeedTestConfig(),
           execution: { deploymentEnvironment: "test", confirmation: "seed staging commerce" },
           evidenceOutPath: null,
+          // No worker runs here, so nothing hosts the native Discovery groups; apply the one the
+          // command waits for in place of the host.
+          nativeHostStandIn: (group) => syncProjectionGroup(group),
           async afterStepCompleted(stepName) {
             completedSteps.push(stepName);
             if (stepName === "seed data profiles") {

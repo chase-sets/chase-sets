@@ -579,7 +579,8 @@ async function runDev(targetName = "all") {
   }
   const selectedProcesses = applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName));
   const worker = selectedProcesses.find(({ name }) => name === "platform-worker");
-  if (worker && discoveryHost) {
+  if (worker) {
+    if (!discoveryHost) throw new Error("The platform worker started without the native Discovery host it requires.");
     // In place, so later env refreshes on these same definitions keep it.
     worker.env = {
       ...worker.env,
