@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -588,6 +588,144 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
     );
     expect(apply["working-directory"]).toBe(plan["working-directory"]);
     expect(/^terraform apply -auto-approve tfplan(?: |$)/m.test(apply.run)).toBe(true);
+  });
+});
+
+describe("Staging PostgreSQL capacity", () => {
+  const steps = parse(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs["deploy-staging"].steps;
+  const plan = steps.find((step) => step.id === "terraform_plan").run;
+  const apply = steps.find((step) => step.name === "Terraform apply").run;
+  const before = {
+    ...existingPostgres,
+    name: "chase-sets-staging-postgres",
+    engine: "pg",
+    region: "nyc3",
+    node_count: 1,
+    size: "db-s-2vcpu-4gb",
+    storage_size_mib: "61440",
+    tags: ["staging"],
+  };
+  const after = { ...before, size: "db-s-4vcpu-8gb" };
+  const resize = postgresChange({ actions: ["update"], before, after });
+  const filter = plan.match(/if ! jq -e '([^']+)' artifacts\/terraform-plans\/staging-tfplan.json/)?.[1];
+  const reads = [...apply.matchAll(/jq -e --arg id "\$cluster_id" '([^']+)'/g)].map((match) => match[1]);
+  const accepts = (program, data) => {
+    const result = spawnSync("jq", ["-e", "--arg", "id", before.id, program], {
+      encoding: "utf8",
+      input: JSON.stringify(data),
+    });
+    expect(result.stderr).toBe("");
+    expect([0, 1]).toContain(result.status);
+    return result.status === 0;
+  };
+
+  it("admits only the reviewed in-place size transition or a converged cluster", () => {
+    expect(filter).toBeTruthy();
+    expect(plan.indexOf(filter)).toBeGreaterThan(plan.indexOf("assert-postgres-major-unchanged"));
+    expect(accepts(filter, savedPlan(resize))).toBe(true);
+    expect(accepts(filter, savedPlan(resize, resourceChange("data.other", ["read"])))).toBe(true);
+    expect(accepts(filter, savedPlan(postgresChange({ before: after, after })))).toBe(true);
+    for (const rejected of [
+      savedPlan(),
+      savedPlan(resize, resize),
+      savedPlan({ ...resize, previous_address: "old" }),
+      savedPlan({ ...resize, deposed: "old" }),
+      savedPlan({ ...resize, change: { ...resize.change, importing: {} } }),
+      savedPlan(resize, resourceChange("digitalocean_record.other", ["update"])),
+      { ...savedPlan(resize), complete: false },
+      { ...savedPlan(resize), errored: true },
+      savedPlan(
+        postgresChange({ actions: ["update"], before: { ...before, id: null }, after: { ...after, id: null } }),
+      ),
+      savedPlan(postgresChange({ before: after, after: { ...after, tags: [] } })),
+      savedPlan(postgresChange({ actions: ["update"], before, after: { ...after, project_id: "different" } })),
+      savedPlan(postgresChange({ actions: ["delete", "create"], before, after })),
+      savedPlan(postgresChange({ actions: ["update"], before: after, after: before })),
+      ...[
+        { node_count: 2 },
+        { name: "production" },
+        { id: "other" },
+        { storage_size_mib: "100000" },
+        { region: "other" },
+        { tags: [] },
+        { version: "16" },
+      ].map((delta) => savedPlan(postgresChange({ actions: ["update"], before, after: { ...after, ...delta } }))),
+    ])
+      expect(accepts(filter, rejected)).toBe(false);
+  });
+
+  it.each(["success", "apply", "output", "invalid-id", "read", "stale"])(
+    "runs the staging apply shell with a stubbed %s path",
+    (scenario) => {
+      const bash =
+        process.platform === "win32"
+          ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+          : "bash";
+      const dir = mkdtempSync(join(tmpdir(), "synthetic-staging-capacity-"));
+      try {
+        mkdirSync(join(dir, "artifacts/terraform-plans"), { recursive: true });
+        writeFileSync(join(dir, "artifacts/terraform-plans/staging-tfplan.json"), JSON.stringify(savedPlan(resize)));
+        const stubs = `
+        export GITHUB_WORKSPACE="$PWD"
+        terraform() {
+          if [[ $1 == apply ]]; then [[ $SCENARIO != apply ]]; return; fi
+          [[ "$*" == "output -raw postgres_cluster_id" ]] || return 2
+          if [[ $SCENARIO == invalid-id ]]; then echo invalid; else echo "$EXPECTED_ID"; fi
+          [[ $SCENARIO != output ]]
+        }
+        doctl() {
+          [[ "$*" == "databases get $EXPECTED_ID --output json" ]] || return 2
+          echo called > provider-called
+          echo "$LIVE"
+          [[ $SCENARIO != read ]]
+        }
+      `;
+        const live = {
+          ...after,
+          num_nodes: 1,
+          status: "online",
+          storage_size_mib: scenario === "stale" ? 61440 : 143360,
+        };
+        const result = spawnSync(bash, ["-c", stubs + apply], {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...process.env, SCENARIO: scenario, EXPECTED_ID: before.id, LIVE: JSON.stringify([live]) },
+        });
+        expect(result.status, result.stderr).toBe(scenario === "success" ? 0 : 1);
+        expect(existsSync(join(dir, "provider-called"))).toBe(["success", "read", "stale"].includes(scenario));
+        expect(result.stdout + result.stderr).not.toContain(before.id);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("requires the same online PostgreSQL 18 instance with the confirmed tier and disk after apply", () => {
+    expect(reads).toHaveLength(2);
+    expect(apply.indexOf("terraform output -raw postgres_cluster_id")).toBeGreaterThan(
+      apply.indexOf("terraform apply"),
+    );
+    expect(apply).toContain('doctl databases get "$cluster_id" --output json');
+    expect(accepts(reads[0], savedPlan(resize))).toBe(true);
+    expect(accepts(reads[0], savedPlan(postgresChange({ before: { ...before, id: "other" } })))).toBe(false);
+    const live = { ...after, num_nodes: 1, status: "online", storage_size_mib: 143360 };
+    expect(accepts(reads[1], [live])).toBe(true);
+    for (const data of [
+      [],
+      [live, live],
+      ...[
+        { id: "other" },
+        { name: "production" },
+        { size: before.size },
+        { num_nodes: 2 },
+        { version: "16" },
+        { status: "resizing" },
+        { storage_size_mib: 61440 },
+        { storage_size_mib: "143360" },
+      ].map((delta) => [{ ...live, ...delta }]),
+    ]) {
+      expect(accepts(reads[1], data)).toBe(false);
+    }
   });
 });
 

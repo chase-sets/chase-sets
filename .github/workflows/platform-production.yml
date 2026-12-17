@@ -2005,6 +2005,30 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/staging-tfplan.json --title="Staging Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
           node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/staging-tfplan.json
+          # A tier change must be an isolated in-place resize, never a fresh cluster or a downgrade.
+          if ! jq -e '
+            [.resource_changes[] | select(.type == "digitalocean_database_cluster")] as $clusters |
+            .complete == true and .errored == false and ($clusters | length) == 1 and
+            ($clusters[0] | .address == "digitalocean_database_cluster.postgres[0]" and
+              .mode == "managed" and .previous_address == null and .deposed == null and
+              .change.importing == null and (.change.before.id | type == "string" and length > 0) and
+              .change.before.id == .change.after.id and
+              .change.before.name == "chase-sets-staging-postgres" and
+              .change.after.name == .change.before.name and .change.after.size == "db-s-4vcpu-8gb" and
+              .change.after.node_count == 1 and .change.after.region == "nyc3" and
+              .change.after.engine == "pg" and .change.after.version == "18" and
+              (.change.actions == ["no-op"] or .change.actions == ["update"])) and
+            (if $clusters[0].change.before.size == "db-s-4vcpu-8gb" then
+              ($clusters[0].change | .actions == ["no-op"] and .before == .after)
+            else
+              ($clusters[0].change | .actions == ["update"] and .before.size == "db-s-2vcpu-4gb" and
+                (.before | del(.size)) == (.after | del(.size))) and
+              all(.resource_changes[]; .address == $clusters[0].address or
+                .change.actions == ["no-op"] or .change.actions == ["read"])
+            end)' artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
+            echo "Staging database plan is outside the reviewed capacity transition." >&2
+            exit 1
+          fi
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload staging Terraform plan
@@ -2035,6 +2059,21 @@ jobs:
           mkdir -p "${GITHUB_WORKSPACE}/artifacts/release-health"
           terraform apply -auto-approve tfplan \
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
+          # Do not give Helm credit for the configured connection budget until the provider confirms it.
+          cluster_id="$(terraform output -raw postgres_cluster_id)"
+          if [[ ! "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+             ! jq -e --arg id "$cluster_id" 'any(.resource_changes[];
+               .address == "digitalocean_database_cluster.postgres[0]" and .change.before.id == $id)' \
+               artifacts/terraform-plans/staging-tfplan.json >/dev/null ||
+             ! doctl databases get "$cluster_id" --output json | jq -e --arg id "$cluster_id" '
+               type == "array" and length == 1 and
+               (.[0] | .id == $id and .name == "chase-sets-staging-postgres" and
+                 .region == "nyc3" and .engine == "pg" and .version == "18" and
+                 .size == "db-s-4vcpu-8gb" and .num_nodes == 1 and .status == "online" and
+                 (.storage_size_mib | type == "number" and . >= 143360))' >/dev/null; then
+            echo "Staging database capacity is not verified; refusing application deployment." >&2
+            exit 1
+          fi
 
       - name: Capture staging Terraform errored state
         env:
@@ -2058,7 +2097,7 @@ jobs:
           else
             echo "captured=false" >> "$GITHUB_OUTPUT"
             echo "### Staging Terraform errored state" >> "$GITHUB_STEP_SUMMARY"
-            echo "No \`errored.tfstate\` file was present after Terraform apply failed." >> "$GITHUB_STEP_SUMMARY"
+            echo "No \`errored.tfstate\` file was present. Check whether apply completed before the failure." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload staging Terraform errored state

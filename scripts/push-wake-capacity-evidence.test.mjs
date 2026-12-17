@@ -50,7 +50,7 @@ describe("push wake capacity evidence", () => {
       "settlement",
     ]);
 
-    expect(evidence.environments.staging).toMatchObject({ upgradeTriggerPercent: 80, upgradeTrigger: 75 });
+    expect(evidence.environments.staging).toMatchObject({ upgradeTriggerPercent: 80, upgradeTrigger: 155 });
     expect(evidence.environments.staging.authPendingRegistrationLocks).toEqual({
       poolMax: 2,
       apiInstances: 2,
@@ -61,19 +61,19 @@ describe("push wake capacity evidence", () => {
       base: 55,
       locks: 4,
       total: 59,
-      limit: 94,
-      headroom: 35,
+      limit: 194,
+      headroom: 135,
     });
     // Runtime-only rolling overlap: the envelope adds worker startup pools.
     expect(evidence.environments.staging.deployOverlap).toMatchObject({
       base: 70,
       locks: 8,
       total: 78,
-      limit: 94,
-      headroom: 16,
-      upgradeTriggerHeadroom: 5,
-      allowance: "Auth pending-registration direct locks",
-      additionalDirectListenerContextsBeforeUpgradeTrigger: 2,
+      limit: 194,
+      headroom: 116,
+      upgradeTriggerHeadroom: 77,
+      allowance: null,
+      additionalDirectListenerContextsBeforeUpgradeTrigger: 38,
     });
     expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(12);
     expect(evidence.environments.doksStaging).toMatchObject({
@@ -81,7 +81,7 @@ describe("push wake capacity evidence", () => {
       apiPoolDemand: 12,
       workerPoolDemand: 12,
       upgradeTriggerPercent: 80,
-      upgradeTrigger: 75,
+      upgradeTrigger: 155,
       apiWaiterListenerDemand: 8,
       workerCapacity: {
         previousDatabasePoolMax: 8,
@@ -92,15 +92,15 @@ describe("push wake capacity evidence", () => {
         steadyStatePoolDelta: 0,
         deployOverlapPoolDelta: 0,
       },
-      steadyState: { base: 55, locks: 4, total: 59, limit: 94, headroom: 35 },
+      steadyState: { base: 55, locks: 4, total: 59, limit: 194, headroom: 135 },
       deployOverlap: {
         base: 70,
         locks: 8,
         total: 78,
-        limit: 94,
-        headroom: 16,
-        allowance: "Auth pending-registration direct locks",
-        additionalDirectListenerContextsBeforeUpgradeTrigger: 2,
+        limit: 194,
+        headroom: 116,
+        allowance: null,
+        additionalDirectListenerContextsBeforeUpgradeTrigger: 38,
       },
     });
     // #4655 converged production query traffic onto managed transaction pools:
@@ -163,14 +163,32 @@ describe("push wake capacity evidence", () => {
       "Rolling-deploy overlap: 59/94 (base 55 + 4 Auth pending-registration direct locks; headroom 35)",
     );
     expect(markdown).toContain(
-      "Rolling-deploy overlap: 78/94 (base 70 + 8 Auth pending-registration direct locks; headroom 16)",
+      "Rolling-deploy overlap: 78/194 (base 70 + 8 Auth pending-registration direct locks; headroom 116)",
     );
-    expect(markdown).toContain("non-lock headroom 5, allowance `Auth pending-registration direct locks`");
+    expect(markdown).toContain("Tier-upgrade trigger: 155/194 (80%; headroom 77, no allowance)");
     expect(markdown).toContain("Worker pool: 8 -> 12; wake max 3; standard lane 2");
     expect(markdown).toContain("Query connection mode: `transaction-pool`");
     expect(markdown).toContain("Tier-upgrade trigger: 75/94 (80%; headroom 16, no allowance)");
     expect(markdown).toContain("Posture: **wave-2-direct-listeners-fit-current-tier**");
     expect(markdown).toContain("Production-like volume load proof for #1363 still requires live load evidence");
+  });
+
+  it("keeps the lock-only allowance and smaller budget on a four GiB staging deployment", () => {
+    const input = loadPushWakeCapacityInputs();
+    const evidence = buildPushWakeCapacityEvidence({
+      ...input,
+      defaults: { ...input.defaults, stagingDatabaseSize: "db-s-2vcpu-4gb" },
+    });
+    expect(evidence.environments.doksStaging.deployOverlap).toMatchObject({
+      limit: 94,
+      upgradeTriggerHeadroom: 5,
+      additionalDirectListenerContextsBeforeUpgradeTrigger: 2,
+      allowance: "Auth pending-registration direct locks",
+    });
+    expect(renderPushWakeCapacityMarkdown(evidence)).toContain(
+      "Tier-upgrade trigger: 75/94 (80%; non-lock headroom 5, allowance `Auth pending-registration direct locks`)",
+    );
+    expect(evidence.environments.production.deployOverlap.allowance).toBeNull();
   });
 
   it("counts the Auth lock pool only from a factory that applies its cap after every override", () => {
