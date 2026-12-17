@@ -3,6 +3,12 @@ name: Platform Postgres Convergence Preflight
 on:
   workflow_dispatch:
     inputs:
+      inspection:
+        description: Check the current major or inspect a production standby proposal without applying.
+        type: choice
+        options: [convergence, standby]
+        default: convergence
+        required: true
       environment:
         description: One managed PostgreSQL environment to read.
         type: choice
@@ -41,6 +47,7 @@ jobs:
         working-directory: infrastructure/digitalocean/platform
         env:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          PG_INSPECTION: ${{ inputs.inspection }}
           TARGET_MAJOR: ${{ inputs.target_major }}
           EXPECTED_CLUSTER_ID: ${{ inputs.expected_cluster_id }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -75,6 +82,20 @@ jobs:
           # Support the shared version variable and the staging-specific selector.
           export TF_VAR_postgres_version="$TARGET_MAJOR"
           export TF_VAR_staging_postgres_version="$TARGET_MAJOR"
+          targets=(-target=digitalocean_database_cluster.postgres)
+          case "$PG_INSPECTION" in
+            convergence) ;;
+            standby)
+              if [[ "$TARGET_ENVIRONMENT" != production || "$TARGET_MAJOR" != 16 ]]; then
+                echo "The standby proposal requires the existing production major." >&2
+                exit 1
+              fi
+              # Propose the count only. Never set the approval flag or supply a fictitious receipt.
+              export TF_VAR_database_node_count=2
+              targets+=(-target=digitalocean_database_db.contexts)
+              ;;
+            *) echo "Invalid inspection." >&2; exit 1 ;;
+          esac
 
           # Terraform diagnostics and saved plans can contain secret data; never publish them.
           if ! terraform init -input=false -lock=false -lockfile=readonly \
@@ -92,13 +113,13 @@ jobs:
             exit 1
           fi
           if ! terraform plan -input=false -refresh=true -lock=false \
-            -target=digitalocean_database_cluster.postgres -out="$scratch/plan" >"$scratch/plan.log" 2>&1; then
-            echo "Live targeted Terraform plan failed; no convergence receipt." >&2
+            "${targets[@]}" -out="$scratch/plan" >"$scratch/plan.log" 2>&1; then
+            echo "Live targeted Terraform plan failed; no inspection receipt." >&2
             exit 1
           fi
           if ! terraform show -json "$scratch/plan" 2>"$scratch/show.log" |
             node ../../../scripts/postgres-convergence-preflight.mjs >"$scratch/receipt"; then
-            echo "Could not prove a no-op against the selected PostgreSQL primary." >&2
+            echo "Could not prove the selected PostgreSQL plan." >&2
             exit 1
           fi
           cat "$scratch/receipt" >>"$GITHUB_STEP_SUMMARY"
