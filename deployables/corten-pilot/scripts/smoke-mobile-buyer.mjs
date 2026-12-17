@@ -403,14 +403,18 @@ async function deliveredCart(page, js, theme) {
   await visit(page, "/account/cart");
   const summary = page.locator(".cart-item__summary");
   const compare = page.getByRole("link", { name: "Compare delivered costs" });
+  const items = page.locator("#cart-costs [data-items]");
   if (!js) {
     assert.deepEqual(reads, []);
     await expect(compare).toBeVisible();
+    await expect(items).toHaveText("2");
     await compare.click();
   }
   const comparison = summary.getByRole("region", { name: "Compare delivered costs", exact: true });
   const costs = comparison.getByRole("table");
   await expect(costs).toBeVisible();
+  await expect(items).toBeVisible();
+  await expect(items).toHaveText("2");
   const totals = costs.getByRole("row", { name: /Delivered total/ }).getByRole("cell");
   async function expectComparisonInView() {
     await expect(costs.getByRole("columnheader", { name: "With the switch" })).toBeInViewport({ ratio: 1 });
