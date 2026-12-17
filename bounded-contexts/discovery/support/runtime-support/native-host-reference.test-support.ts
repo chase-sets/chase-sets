@@ -8,9 +8,9 @@ import {
   type MountedContextRuntimeEntry,
 } from "@chase-sets/bounded-context-runtime";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import contextManifest from "../../context.json" with { type: "json" };
 import { buildDiscoveryCategoryProjectionHandlers } from "../../features/categories/read-model/projection";
 import { buildDiscoverySearchItemProjectionHandlers } from "../../features/search/read-model/projection";
+import { contextManifest } from "../../index";
 
 // The incumbent TypeScript handlers of groups only the native Discovery host applies. They are
 // the parity tests' reference and let TypeScript-only harnesses stand in for the host; no
