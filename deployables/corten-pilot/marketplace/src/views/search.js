@@ -10,8 +10,9 @@
 const opened = new WeakMap();
 
 /**
- * Back restores scroll but not keyboard focus after the list is redrawn (corten-run/corten#3408). Wait for the
+ * Back restores scroll but not keyboard focus after the list is redrawn. Wait for the
  * browser's own restoration and never scroll, interrupt a new focus, or follow a stale row.
+ * See workarounds/open/corten-3408.md for the upstream fix and removal criteria.
  * @param {HTMLOListElement} results
  * @param {AbortSignal} signal
  */
