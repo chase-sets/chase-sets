@@ -21,7 +21,7 @@ use crate::{
         PublicationForm, PublicationPlace, PublicationSaid, PublicationScreen, STATUSES, actions,
     },
     ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupScreen, SetupState},
-    text::{channels_msg::EbayMatchesProgress, pilot, ChannelsMsg, Pilot},
+    text::{ChannelsMsg, Pilot, channels_msg::EbayMatchesProgress, pilot},
     views::on_marketplace,
 };
 
