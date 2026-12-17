@@ -85,6 +85,8 @@ describe("in-pod seed command database selection", () => {
       },
     ] as unknown as ApiContextRegistry;
     const runtime = {
+      projectionGroups: [],
+      subscriptionRunners: [],
       mountedContexts: [
         { contextName: "auth", pool: pools.auth, module, mountRole: "active", services: {}, projectionHandlerSets: [] },
       ],

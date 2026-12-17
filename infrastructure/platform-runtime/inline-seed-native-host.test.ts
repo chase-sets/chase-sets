@@ -16,12 +16,16 @@ vi.mock("../bounded-context-runtime/index", async (original) => ({
   seedApiModuleIfEmpty: vi.fn(async (module: { seed?: () => Promise<void> }) => module.seed?.()),
 }));
 // The synthetic alpha group stands in for a group the native Discovery host owns.
+const hostOwned = vi.hoisted(() => ({ alpha: true }));
 vi.mock("./native-host-projections", async (original) => {
   const actual = await original<typeof import("./native-host-projections")>();
   return {
     ...actual,
     withoutNativeHostProjections: <T extends Parameters<typeof actual.withoutNativeHostProjections>[0]>(runtime: T) =>
-      actual.withoutNativeHostProjections(runtime, [{ targetContextName: "alpha", projectionName: "alpha-items" }]),
+      actual.withoutNativeHostProjections(
+        runtime,
+        hostOwned.alpha ? [{ targetContextName: "alpha", projectionName: "alpha-items" }] : [],
+      ),
   };
 });
 
@@ -45,9 +49,10 @@ describe("inline seed with the native Discovery host", () => {
   beforeEach(() => {
     resetMockPoolState();
     vi.restoreAllMocks();
+    hostOwned.alpha = true;
   });
 
-  it.each(["staging", "production", "preview"])(
+  it.each(["staging", "production", "preview", "dev", "test"])(
     "leaves the host's groups to the host and drains the rest in %s",
     async (environment) => {
       const writes = await seedIn(environment);
@@ -58,7 +63,8 @@ describe("inline seed with the native Discovery host", () => {
     },
   );
 
-  it("still applies every group where the host is not required", async () => {
+  it("drains the same group when the host does not own it", async () => {
+    hostOwned.alpha = false;
     const writes = await seedIn("test");
     expect(writes(syntheticGroupKeys.alpha).map((write) => write.operation)).toEqual(
       expect.arrayContaining(["handler"]),

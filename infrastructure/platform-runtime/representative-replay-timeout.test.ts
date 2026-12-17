@@ -34,6 +34,8 @@ function fixture() {
   }));
   const registry = contexts as unknown as ApiContextRegistry;
   const runtime = {
+    projectionGroups: [],
+    subscriptionRunners: [],
     mountedContexts: contexts.map(({ contextName, module }) => ({
       contextName,
       module,

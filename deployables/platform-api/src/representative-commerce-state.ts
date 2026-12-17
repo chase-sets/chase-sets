@@ -103,6 +103,11 @@ export type RepresentativeCommerceStateRunOptions = Readonly<{
   }>;
   evidenceOutPath?: string | null;
   afterStepCompleted?: (stepName: string) => void | Promise<void>;
+  /**
+   * Test seam for a database test that runs no worker: stands in for the native Discovery host
+   * catching up one of its groups. Every real run waits for the host (awaitNativeHostProjection).
+   */
+  nativeHostStandIn?: (group: ReturnType<typeof getProjectionGroup>) => Promise<void>;
 }>;
 
 export const representativeProductContentsProjectionPlan = {
@@ -481,7 +486,6 @@ export async function runRepresentativeCommerceState(
       execution.deploymentEnvironment,
       config?.runtimeProfile ?? "public",
     );
-    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
     const recoveryBudgetConfigured = Boolean(process.env.REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS);
     const catalogRecovery = recoveryBudgetConfigured
       ? await readCatalogRecoveryState(runtime)
@@ -502,6 +506,7 @@ export async function runRepresentativeCommerceState(
         }),
       );
     }
+    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
     const syncProjection = (
       contextName: string,
       projectionName: string,
@@ -551,13 +556,18 @@ export async function runRepresentativeCommerceState(
     });
     for (const projection of representativeProductContentsProjectionPlan.afterContents) {
       if (
-        nativeHostRequired &&
         isNativeHostProjectionGroup({
           targetContextName: projection.contextName,
           projectionName: projection.projectionName,
         })
       ) {
-        await awaitNativeHostProjection(hostRuntime, projection.contextName, projection.projectionName, {}, runStep);
+        const standIn = options.nativeHostStandIn;
+        if (standIn)
+          await runStep(`stand in for native host ${projection.contextName}.${projection.projectionName}`, () =>
+            standIn(getProjectionGroup(hostRuntime, projection.contextName, projection.projectionName)),
+          );
+        else
+          await awaitNativeHostProjection(hostRuntime, projection.contextName, projection.projectionName, {}, runStep);
       } else {
         await syncProjection(projection.contextName, projection.projectionName);
       }

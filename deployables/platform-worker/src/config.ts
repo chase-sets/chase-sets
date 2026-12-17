@@ -106,9 +106,9 @@ export type PlatformWorkerConfig = Readonly<{
   projectionWakeRelay: PlatformWorkerProjectionWakeRelayConfig;
   projectionWakeDisabledProjections: readonly string[];
   /**
-   * Which runtime serves the Discovery category projection. `off` keeps the
-   * TypeScript group, which only development, local and test stacks may still
-   * run; `native` hands it to the image's Rust host.
+   * Which runtime serves the Discovery category projection: `native`, the Rust
+   * host, in every worker that runs it. `off` only for a landing worker, which
+   * runs no Discovery projections.
    */
   discoveryCategoryHost: "off" | "native";
   /**
@@ -282,7 +282,7 @@ export function loadConfig(): PlatformWorkerConfig {
   });
 
   const port = Number(process.env.PORT ?? 6183);
-  const discoveryHostRequired = discoveryNativeHostRequired(deploymentEnvironment, runtimeProfile);
+  const discoveryHostRequired = discoveryNativeHostRequired(runtimeProfile);
   const discoveryCategoryHost = loadDiscoveryCategoryHostMode(
     process.env.WORKER_DISCOVERY_CATEGORY_HOST,
     discoveryHostRequired,
@@ -803,19 +803,19 @@ function optionalDiscoveryLocalHost(local: DiscoveryLocalHost | undefined) {
   return local ? { discoveryLocalHost: local } : {};
 }
 
-// Production, staging and preview workers serve the Discovery category and search-item groups only on
-// the native host, so a rollback is a release rollback, not `off`. The API's bootstrap seed uses the
-// same rule to leave those groups to the host.
+// Every worker but a landing one (which runs no Discovery projections) serves the Discovery category
+// and search-item groups only on the native host, in every environment: the TypeScript runner is
+// retired, so a rollback is a release rollback, not `off`. Unset means native where it is required.
 export { discoveryNativeHostRequired };
 
 export function loadDiscoveryCategoryHostMode(value: string | undefined, required = false): "off" | "native" {
-  const mode = value?.trim() || "off";
+  const mode = value?.trim() || (required ? "native" : "off");
   if (mode !== "off" && mode !== "native") {
     throw new Error("WORKER_DISCOVERY_CATEGORY_HOST must be off or native.");
   }
   if (required && mode !== "native") {
     throw new Error(
-      "WORKER_DISCOVERY_CATEGORY_HOST must be native in production, staging and preview; the TypeScript runner is retired there.",
+      "WORKER_DISCOVERY_CATEGORY_HOST must be native; the TypeScript runner is retired. Only a landing worker is off.",
     );
   }
   return mode;
@@ -827,7 +827,7 @@ export function loadDiscoverySearchHostMode(
   categoryHost: "off" | "native",
   required = false,
 ): "off" | "native" {
-  const mode = value?.trim() || "off";
+  const mode = value?.trim() || (required ? "native" : "off");
   if (mode !== "off" && mode !== "native") {
     throw new Error("WORKER_DISCOVERY_SEARCH_HOST must be off or native.");
   }
@@ -836,7 +836,7 @@ export function loadDiscoverySearchHostMode(
   }
   if (required && mode !== "native") {
     throw new Error(
-      "WORKER_DISCOVERY_SEARCH_HOST must be native in production, staging and preview; the TypeScript runner is retired there.",
+      "WORKER_DISCOVERY_SEARCH_HOST must be native; the TypeScript runner is retired. Only a landing worker is off.",
     );
   }
   return mode;
