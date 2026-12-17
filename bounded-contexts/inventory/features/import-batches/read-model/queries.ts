@@ -1,3 +1,4 @@
+import { readImportRowHeldReason, type InventoryImportRowHeldReason } from "../domain/row-held-reason";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type {
   InventoryImportExternalReference,
@@ -61,6 +62,8 @@ export type InventoryImportBatchRow = Readonly<{
   /** Opaque resolve fence: `updated_at` as UTC microsecond text. */
   row_version: string;
   needs_seller: boolean;
+  /** Set when the row waits on the seller's TCGplayer listing review rather than on a fix to the row. */
+  held_reason: InventoryImportRowHeldReason | null;
 }>;
 
 export type InventoryImportBatch = Readonly<{
@@ -93,13 +96,14 @@ export type InventoryImportBatchResolution = InventoryImportBatchDetail &
 
 type RawImportBatchRow = Omit<
   InventoryImportBatchRow,
-  "raw_row" | "external_reference" | "selected_options" | "validation_errors" | "needs_seller"
+  "raw_row" | "external_reference" | "selected_options" | "validation_errors" | "needs_seller" | "held_reason"
 > &
   Readonly<{
     raw_row: unknown;
     external_reference: unknown;
     selected_options: unknown;
     validation_errors: unknown;
+    held_reason?: unknown;
   }>;
 
 const IMPORT_BATCH_CREATE_JOB_KINDS_SQL = INVENTORY_IMPORT_CREATE_JOB_KINDS.map((kind) => `'${kind}'`).join(", ");
@@ -346,6 +350,7 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
       productId: row.product_id,
       committedAt: row.committed_at,
     }),
+    held_reason: readImportRowHeldReason(row.held_reason),
     acquisition_occurred_at:
       row.acquisition_occurred_at === null || row.acquisition_occurred_at === undefined
         ? null
@@ -432,6 +437,7 @@ export async function getImportBatch(
        listing_quantity_cap,
        row_note,
        validation_errors,
+       held_reason,
        committed_inventory_item_id,
        CASE WHEN outbox.state = 'failed' THEN NULL
             ELSE import_row.committed_listing_id END AS committed_listing_id,

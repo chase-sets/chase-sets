@@ -79,6 +79,7 @@ function row(overrides: Partial<InventoryImportBatchRow> = {}): InventoryImportB
     created_at: timestamp,
     updated_at: timestamp,
     row_version: "2026-05-09T00:00:00.123456Z",
+    held_reason: null,
     ...overrides,
   };
 }

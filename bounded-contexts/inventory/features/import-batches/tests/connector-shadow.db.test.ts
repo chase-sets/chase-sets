@@ -109,6 +109,8 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
       can_commit: false,
       connector_shadow: { captured_at: "2026-12-16T12:00:00.000Z", superseded: false },
     });
+    // Read back from the row: no SKU link holds this listing, so its error is an ordinary one.
+    expect(detail!.rows.map((row) => [row.status, row.held_reason])).toEqual([["rejected", null]]);
     await expect(inventory.importBatches.commitBatch({ batchId: first.batchId, accountId }, context)).rejects.toThrow(
       "checked automatically from your TCGplayer listings",
     );
@@ -140,6 +142,26 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
       [first.batchId, connectorShadowIdentity(snapshot("cisn_first", "3")).inputId],
     );
     expect(orphans.rows[0]!.count).toBe(0);
+  });
+
+  it("records a listing the seller's TCGplayer listing review holds as a closed code on its row", async () => {
+    await pools.inventory.query(
+      `INSERT INTO inventory_channel_sku_links
+         (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
+       VALUES ($1, 'tcgplayer', '7001001', 'conn_shadow', $2, '{}'::jsonb, 'matching', now(), now())`,
+      [accountId, "d".repeat(64)],
+    );
+    const inventory = createInventoryServices(pools.inventory);
+    const shadow = await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_held", "1"));
+    await drain(inventory);
+    const detail = await inventory.importBatches.getBatch(shadow.batchId, accountId);
+    expect(detail!.rows.map((row) => [row.status, row.held_reason])).toEqual([
+      ["rejected", "tcgplayer_listing_review"],
+    ]);
+    // The seller's message stays as it was.
+    expect(detail!.rows[0]!.validation_errors[0]).toBe(
+      "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
+    );
   });
 
   it("leaves seller attention to the imports a person started", async () => {
@@ -379,12 +401,33 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     expect(audit.rows).toEqual([{ reason: "connector-shadow-superseded" }]);
   });
 
-  it("supersedes alongside the resume-window expiry of the same staged input without a deadlock", async () => {
+  /** A pool whose ingest transactions refuse to wait on any row lock: a wait fails instead of passing slowly. */
+  function refusingLockWaits() {
+    const pool: PgTransactionalPool = {
+      ...pools.inventory,
+      query: ((sql: string, values?: readonly unknown[]) => pools.inventory.query(sql, values)) as PgQueryFunction,
+      connect: async () => {
+        const client = await pools.inventory.connect();
+        return {
+          release: (error) => client.release(error),
+          query: async <Row>(sql: string, values?: readonly unknown[]) => {
+            // The ingest's first statement, inside its transaction.
+            if (sql.includes("pg_advisory_xact_lock")) await client.query("SET LOCAL lock_timeout = '2s'");
+            return client.query<Row>(sql, values);
+          },
+        };
+      },
+    };
+    return pool;
+  }
+
+  it("supersedes alongside the resume-window expiry of the same staged input without waiting on it", async () => {
     const inventory = createInventoryServices(pools.inventory);
     const older = snapshot("cisn_expiring", "3");
     const x = connectorShadowIdentity(older);
     await inventory.importBatches.ingestConnectorLiveSnapshot(older);
     await drain(inventory);
+    const order: string[] = [];
     // The expiry's transaction holds X's staged input, as its statement does before it writes the audit key.
     const expiry = await pools.inventory.connect();
     try {
@@ -394,12 +437,19 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
          WHERE input.input_id = $1 ORDER BY input.created_at ASC, input.input_id ASC FOR UPDATE OF input`,
         [x.inputId],
       );
-      // The newer export supersedes X; its cleanup skips the held input instead of taking the audit key first.
-      const superseding = inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_after_expiry", "7"));
-      const settled = watch(superseding);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(settled()).toBe(true);
-      expect(await superseding).toMatchObject({ outcome: "queued" });
+      // The lock is held: anyone else asking for it now would have to wait.
+      await expect(
+        pools.inventory.query(`SELECT 1 FROM inventory_import_batch_job_inputs WHERE input_id = $1 FOR UPDATE NOWAIT`, [
+          x.inputId,
+        ]),
+      ).rejects.toMatchObject({ code: "55P03" });
+      // The newer export supersedes X. Its cleanup must skip the held input rather than wait: under its lock
+      // timeout a wait would fail the ingest, so success means it never waited.
+      const superseded = await createInventoryServices(refusingLockWaits()).importBatches.ingestConnectorLiveSnapshot(
+        snapshot("cisn_after_expiry", "7"),
+      );
+      expect(superseded).toMatchObject({ outcome: "queued" });
+      order.push("ingest committed");
       // The expiry goes on to its audit key and delete, which nothing else holds.
       await expiry.query(
         `INSERT INTO inventory_import_source_cleanup (input_id, snapshot_version, snapshot_hash, reason, deleted_at)
@@ -410,12 +460,19 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
       );
       await expiry.query(`DELETE FROM inventory_import_batch_job_inputs WHERE input_id = $1`, [x.inputId]);
       await expiry.query("COMMIT");
+      order.push("expiry committed");
     } catch (error) {
       await expiry.query("ROLLBACK");
       throw error;
     } finally {
       expiry.release();
     }
+    // The ingest committed while the expiry still held X's input.
+    expect(order).toEqual(["ingest committed", "expiry committed"]);
+    // X was superseded but left in place, since its input was held.
+    expect(await inventory.importBatches.getBatch(x.batchId, accountId)).toMatchObject({
+      connector_shadow: { superseded: true },
+    });
 
     // The next pass removes X, whose input the expiry already audited and removed.
     await drain(inventory);

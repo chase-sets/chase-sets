@@ -88,6 +88,7 @@ import {
   removeSupersededConnectorShadows,
 } from "../read-model/connector-shadows";
 import { channelSkuHeldMessage } from "../../channel-sku-links/domain/seller-copy";
+import { importRowHeldReason, type InventoryImportRowHeldReason } from "../domain/row-held-reason";
 import {
   channelSkuIdsOf,
   channelSkuImportRefusal,
@@ -310,6 +311,7 @@ type ValidatedImportRow = Readonly<{
   listingQuantityCap: number | null;
   rowNote: string | null;
   validationErrors: readonly string[];
+  heldReason: InventoryImportRowHeldReason | null;
 }>;
 
 type ExistingImportTargetItem = Readonly<{
@@ -1167,6 +1169,7 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
       listingQuantityCap: hasListingDraftFields ? listingQuantityCap : null,
       rowNote: clean(values.rowNote),
       validationErrors: errors,
+      heldReason: importRowHeldReason(channelSkuRefusal),
     };
   };
 }
@@ -1416,6 +1419,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
              listing_quantity_cap = $18,
              row_note = $19,
              validation_errors = $20::jsonb,
+             held_reason = NULL,
              updated_at = clock_timestamp()
          WHERE row_id = $1
            AND batch_id = $21
@@ -2139,12 +2143,13 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         listing_quantity_cap,
         row_note,
         validation_errors,
+        held_reason,
         created_at,
         updated_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17, $18,
-        $19, $20, $21, $22, $23, $24, now(), now()
+        $19, $20, $21, $22, $23, $24, $25, now(), now()
       )
       ON CONFLICT (batch_id, row_number) DO NOTHING`,
       [
@@ -2180,6 +2185,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         validated.listingQuantityCap,
         validated.rowNote,
         JSON.stringify(validated.validationErrors),
+        validated.heldReason,
       ],
     );
     await refreshBatchCounts(queryable, batchId);

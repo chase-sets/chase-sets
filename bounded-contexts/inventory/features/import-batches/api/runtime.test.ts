@@ -78,6 +78,7 @@ type StoredRow = Readonly<{
   listing_quantity_cap: number | null;
   row_note: string | null;
   validation_errors: readonly string[];
+  held_reason?: "tcgplayer_listing_review" | null;
   committed_inventory_item_id: string | null;
   committed_listing_id: string | null;
   committed_at: string | null;
@@ -369,6 +370,7 @@ class ImportBatchDb implements PgQueryable {
           listing_quantity_cap: typeof values[21] === "number" ? values[21] : null,
           row_note: typeof values[22] === "string" ? values[22] : null,
           validation_errors: JSON.parse(String(values[23])) as string[],
+          held_reason: (values[24] ?? null) as StoredRow["held_reason"],
           committed_inventory_item_id: null,
           committed_listing_id: null,
           committed_at: null,
@@ -670,6 +672,7 @@ function runtime(
           listing_quantity_cap: row.listingQuantityCap,
           row_note: row.rowNote,
           validation_errors: row.validationErrors,
+          held_reason: row.heldReason,
           committed_inventory_item_id: null,
           committed_listing_id: null,
           committed_at: null,
@@ -2397,6 +2400,14 @@ describe("inventory import batch runtime", () => {
       "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
     );
     expect(batch.rows[1]).toMatchObject({ resolution_status: "unresolved", catalog_item_id: null });
+    // The hold is a closed code a screen can count, decided with it; matched rows and other accounts' links carry none.
+    expect((await services.getBatch(batch.batch_id, "acc_1"))!.rows.map((row) => row.held_reason)).toEqual([
+      null,
+      "tcgplayer_listing_review",
+      "tcgplayer_listing_review",
+      null,
+      "tcgplayer_listing_review",
+    ]);
     for (const row of batch.rows) {
       expect(row.validation_errors?.join(" ") ?? "").not.toMatch(/choose-|matching'|needs-you|not-in-catalog|cat_/);
     }
@@ -2762,7 +2773,8 @@ describe("inventory import batch runtime", () => {
     expect(shadowCleanup?.sql).toContain("INSERT INTO inventory_import_source_cleanup");
     expect(shadowCleanup?.values).toEqual([null, null, 17]);
     // Both cleanups lock staged inputs first, in one order and skipping held ones, before the shared audit key.
-    const inputLock = /ORDER BY input\.created_at ASC, input\.input_id ASC\s+(?:LIMIT \$\d+\s+)?FOR UPDATE OF input SKIP LOCKED/;
+    const inputLock =
+      /ORDER BY input\.created_at ASC, input\.input_id ASC\s+(?:LIMIT \$\d+\s+)?FOR UPDATE OF input SKIP LOCKED/;
     const expiry = calls.find((call) => call.sql.includes("'precommit-resume-window-expired'"));
     expect(expiry?.sql).toMatch(inputLock);
     expect(shadowCleanup?.sql).toMatch(inputLock);
