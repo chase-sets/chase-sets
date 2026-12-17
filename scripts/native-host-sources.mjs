@@ -32,7 +32,7 @@ function contextRelative(root, absolute, what) {
     throw new Error(`${what} is not in the build context (${absolute}); re-include its Rust inputs in .dockerignore.`);
   }
   const relative = path.relative(root, resolved);
-  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new Error(`${what} resolves outside the build context (${absolute}).`);
   }
   return relative.split(path.sep).join("/");

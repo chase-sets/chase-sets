@@ -5021,8 +5021,19 @@ describe("change-scope", () => {
       const end = dockerfile.indexOf("\nFROM ", start);
       return dockerfile.slice(start, end);
     };
-    // The host builds only what the sources stage projects: the worker crate's Cargo path closure.
-    expect(stage("category-host-sources")).toContain("node /context/scripts/native-host-sources.mjs /context /out");
+    // The host builds only what the sources stage projects, offline from these roots alone: the
+    // worker crate's Cargo path closure.
+    const sources = stage("category-host-sources");
+    expect(sources).toContain("RUN --network=none \\\n");
+    expect([...sources.matchAll(/--mount=(\S+)/gu)].map((match) => match[1])).toEqual(
+      [
+        "scripts/native-host-sources.mjs",
+        "bounded-contexts",
+        "infrastructure",
+        nativeHostRootCrate,
+      ].map((root) => `type=bind,source=${root},target=/context/${root}`),
+    );
+    expect(sources).toContain("node /context/scripts/native-host-sources.mjs /context /out");
     expect([...stage("category-host").matchAll(/^(?:COPY|ADD) .*$/gmu)].map((match) => match[0])).toEqual([
       "COPY --from=category-host-sources /out/ /src/",
     ]);

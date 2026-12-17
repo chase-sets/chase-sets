@@ -27,10 +27,15 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-ini
 FROM rust-toolchain AS category-host-sources
 
 # Project the platform worker's native crate and its Cargo path-dependency closure out of the
-# context, file for file (scripts/native-host-sources.mjs). Like the manifests stage this reruns on
-# every commit, but its output only changes when those crates do, so the host build below stays
-# cached across unrelated changes and its build id digests nothing else.
-RUN --mount=type=bind,target=/context --network=none \
+# context, file for file (scripts/native-host-sources.mjs). This reruns whenever a mounted root
+# changes, but its output only changes when those crates do, so the host build below stays cached
+# across unrelated changes and its build id digests nothing else. A path dependency outside these
+# roots fails the projection until it is mounted here.
+RUN --network=none \
+  --mount=type=bind,source=scripts/native-host-sources.mjs,target=/context/scripts/native-host-sources.mjs \
+  --mount=type=bind,source=bounded-contexts,target=/context/bounded-contexts \
+  --mount=type=bind,source=infrastructure,target=/context/infrastructure \
+  --mount=type=bind,source=deployables/platform-worker/native,target=/context/deployables/platform-worker/native \
   node /context/scripts/native-host-sources.mjs /context /out
 
 FROM rust-toolchain AS category-host
