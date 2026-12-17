@@ -14,6 +14,7 @@ import {
   deriveTcgplayerStagedImportReconciliationVerdict,
   isTcgplayerStagedImportExpectedState,
   type TcgplayerStagedImportReadback,
+  type TcgplayerStagedImportReadbackAuthority,
   type TcgplayerStagedImportReadbackRow,
 } from "../domain/tcgplayer-staged-import-readback-verdict";
 
@@ -36,7 +37,7 @@ function row(
   };
 }
 const complete = (
-  rows: TcgplayerStagedImportReadbackRow[],
+  rows: readonly TcgplayerStagedImportReadbackRow[],
   expectedRows = rows.length,
 ): TcgplayerStagedImportReadback => ({
   rows,
@@ -52,13 +53,13 @@ const members = [
   },
 ];
 const staged = () => [row("101", 1, "-2", "1.00"), row("102", 1, "0", "1.00")];
-const worker = {
+const worker: TcgplayerStagedImportReadbackAuthority = {
   origin: "worker",
   method: "GET",
   path: "/Admin/Pricing/DownloadStagedInventoryExportCSV",
   status: 200,
   contentType: "text/csv",
-} as const;
+};
 
 async function expected() {
   const state = await deriveTcgplayerStagedImportExpectedState(pre, members);
