@@ -175,6 +175,21 @@ struct Problem {
     part: Option<u64>,
     records: Option<Vec<String>>,
 }
+
+#[derive(Deserialize)]
+struct CutoverRefusal {
+    error: CutoverProblem,
+}
+
+#[derive(Deserialize)]
+struct CutoverProblem {
+    drift: Option<Vec<CutoverDrift>>,
+}
+
+#[derive(Deserialize)]
+struct CutoverDrift {
+    sku: Option<String>,
+}
 fn problem(t: Pilot, detail: Problem) -> String {
     let fix = match detail.reason.as_str() {
         "portal-header" => t.ledger_portal_header(),
@@ -299,7 +314,22 @@ pub(crate) async fn fence(
     let result = caller.request(Method::POST, &format!("{API}/fence"), "inventory").json(&body).send().await;
     let notice = match result {
         Ok(response) if response.status().is_success() => Ok(t.ledger_cutover_active().to_owned()),
-        Ok(_) => Err(t.ledger_cutover_refused().to_owned()),
+        Ok(response) => {
+            let drift = response
+                .json::<CutoverRefusal>()
+                .await
+                .ok()
+                .and_then(|body| body.error.drift)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|entry| entry.sku)
+                .collect::<Vec<_>>();
+            if drift.is_empty() {
+                Err(t.ledger_cutover_refused().to_owned())
+            } else {
+                Err(t.ledger_cutover_drift(&drift.join(", ")).to_string())
+            }
+        }
         Err(_) => Err(t.ledger_cutover_unavailable().to_owned()),
     };
     render(&req, &viewer, &config, &headers, Place::default(), Some(notice)).await

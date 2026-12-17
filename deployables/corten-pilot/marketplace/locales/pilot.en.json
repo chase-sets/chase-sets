@@ -36,6 +36,7 @@
     "cutover_refused": "Cutover is still blocked. Review every difference and confirm the old tool has stopped writing.",
     "cutover_unavailable": "Cutover could not be checked. No change was sent.",
     "cutover_fence": "Confirm this Live check after the old tool stopped",
+    "cutover_drift": "These SKUs changed: {skus}. Check again after the next automatic Live check.",
     "missing": "No stock balances were included. Add stock rows to a new export to compare quantities.",
     "parts": "Upload part {part} of {parts} to continue.",
     "saved": "Records saved: {saved} of {expected}",

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { ledgerSummary } from "./ledger";
+import { holdings, ledgerSummary } from "./ledger";
 import { normalizeInventoryImportSellerSku } from "./account-sku-mappings";
 
 export type CutoverBaseline = Readonly<{
@@ -104,7 +104,7 @@ export async function activateCutoverBaseline(
   const existing = await readBaseline(db, input.accountId, true);
   if (existing) {
     if (existing.runId === input.runId) return existing;
-    throw new CutoverRefused("baseline-exists");
+    if (existing.status === "active") throw new CutoverRefused("baseline-exists");
   }
   const summary = await ledgerSummary(db, input.accountId, input.runId, 0, 0, { readOnly: false });
   if (!summary || !("run" in summary) || summary.run !== input.runId) throw new CutoverRefused("run-incomplete");
@@ -143,7 +143,11 @@ export async function activateCutoverBaseline(
   await db.query(
     `INSERT INTO inventory_switch_cutover_baselines
        (account_id,baseline_id,run_id,source,digest,status,old_writer_stopped_at)
-     VALUES ($1,$2,$3,$4,$5,'awaiting-shadow',$6::timestamptz)`,
+     VALUES ($1,$2,$3,$4,$5,'awaiting-shadow',$6::timestamptz)
+     ON CONFLICT (account_id) DO UPDATE SET
+       baseline_id=EXCLUDED.baseline_id,run_id=EXCLUDED.run_id,source=EXCLUDED.source,
+       digest=EXCLUDED.digest,status='awaiting-shadow',old_writer_stopped_at=EXCLUDED.old_writer_stopped_at,
+       shadow_batch_id=NULL,shadow_verified_at=NULL,drift=NULL,activated_at=clock_timestamp()`,
     [input.accountId, baselineId, input.runId, summary.source ?? "ledger", baselineDigest, stoppedAt],
   );
   return (await readBaseline(db, input.accountId, true))!;
@@ -186,15 +190,7 @@ export async function verifyCutoverShadow(
     throw new CutoverRefused("shadow-stale");
   if (shadow.total_count <= 0 || shadow.accepted_count !== shadow.total_count || shadow.rejected_count !== 0)
     throw new CutoverRefused("shadow-incomplete");
-  const baselineRows = (
-    await db.query<{ facts: { kind?: string; sku?: string; quantity?: number; location?: string } }>(
-      `SELECT r.facts FROM inventory_switch_members m
-         JOIN inventory_switch_revisions r USING(account_id,source,kind,record_id,revision)
-        WHERE m.account_id=$1 AND m.run_id=$2 AND m.kind='stock'
-        ORDER BY m.record_id`,
-      [input.accountId, baseline.runId],
-    )
-  ).rows;
+  const baselineRows = await holdings(db, input.accountId, null);
   const shadowRows = (
     await db.query<{ seller_sku: string | null; total_quantity: number | null; status: string }>(
       `SELECT seller_sku,total_quantity,status FROM inventory_import_batch_rows
@@ -203,20 +199,34 @@ export async function verifyCutoverShadow(
     )
   ).rows;
   const expected = new Map<string, number>();
+  const ambiguous = new Set(
+    (
+      await db.query<{ normalized_seller_sku: string }>(
+        `SELECT normalized_seller_sku
+           FROM inventory_import_account_sku_mappings
+          WHERE account_id=$1
+          GROUP BY normalized_seller_sku
+         HAVING count(*) > 1`,
+        [input.accountId],
+      )
+    ).rows.map((row) => row.normalized_seller_sku),
+  );
   const drift: Readonly<Record<string, unknown>>[] = [];
   for (const row of baselineRows) {
-    const sku = normalizeInventoryImportSellerSku(String(row.facts.sku ?? ""));
-    if (!sku || expected.has(sku)) {
-      drift.push({ reason: "duplicate", sku: row.facts.sku ?? null });
-      continue;
+    for (const rawSku of row.skus) {
+      const sku = normalizeInventoryImportSellerSku(rawSku);
+      if (!sku) continue;
+      expected.set(sku, (expected.get(sku) ?? 0) + Number(row.available));
     }
-    expected.set(sku, Number(row.facts.quantity ?? 0));
   }
   const seen = new Set<string>();
   for (const row of shadowRows) {
     const sku = normalizeInventoryImportSellerSku(String(row.seller_sku ?? ""));
-    if (!sku || seen.has(sku) || !expected.has(sku)) {
-      drift.push({ reason: !sku || seen.has(sku) ? "duplicate" : "unresolved", sku: row.seller_sku ?? null });
+    if (!sku || seen.has(sku) || !expected.has(sku) || ambiguous.has(sku)) {
+      drift.push({
+        reason: !sku || seen.has(sku) ? "duplicate" : ambiguous.has(sku) ? "ambiguous" : "unresolved",
+        sku: row.seller_sku ?? null,
+      });
       continue;
     }
     seen.add(sku);

@@ -158,7 +158,7 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
   return receipt;
 }
 
-async function holdings(db: PgQueryable, account: string, portalSkus: string[] | null) {
+export async function holdings(db: PgQueryable, account: string, portalSkus: string[] | null) {
   // An ambiguous seller SKU cannot establish identity. Preserve distinct items
   // (even at the same location) so ambiguity never silently picks the last one.
   const { rows } = await db.query<Holding & { target: string }>(
