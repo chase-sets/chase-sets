@@ -340,7 +340,7 @@ const searchWriter = {
       "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
   },
   consumers: {
-    "examples/search_projection_runner_parity.rs": "878b3929cadd194ef1e9e4b9d83ac1baa87aa183ad55c716078fd7519b5eedcb",
+    "examples/search_projection_runner_parity.rs": "a155fb3add8c8fc21680d5c8da81000c9b8b7aa9c9b7af90bd023e7fab9c8345",
     "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
     "src/postgres.rs": "3bdea092278596c2bfa86ebcadf51a4a368b3191aa3fa4795ac2afba4e29418f",
